@@ -113,8 +113,11 @@ fn track_strip(
         if title(ui, &format!("{} {}", track.id, track.name), &hover, true) {
             actions.push(Action::RemoveTrack(track.id));
         }
-        if let Some(clip) = &track.clip {
-            clip_controls(ui, track, clip, signature, actions);
+        match &track.clip {
+            Some(clip) => clip_controls(ui, track, clip, signature, actions),
+            None => {
+                ui.weak("Loading...");
+            }
         }
         ui.separator();
         for ret in returns {

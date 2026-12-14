@@ -14,12 +14,34 @@ use sounder_io::import::{
 use sounder_model::ClipModel;
 
 /// What to do with the result of an import.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ImportKind {
     /// Make a new track.
     NewTrack,
+    /// Put the clip into a track that exists, at a set position.
+    Place(TrackId, ClipPlacement),
     /// Replace the clip of a track. The engine sample rate changed.
     Reload(TrackId),
+}
+
+/// The position of a new clip on the timeline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipPlacement {
+    /// The clip start in ticks.
+    pub start: f64,
+    /// The clip length in ticks if the clip content repeats, or `None` to play it one time.
+    pub loop_length: Option<f64>,
+}
+
+impl ClipPlacement {
+    /// Give the clip settings for audio of `frames` frames at `sample_rate` Hz.
+    pub fn params(&self, frames: u64, sample_rate: u32) -> ClipParams {
+        ClipParams {
+            looped: self.loop_length.is_some(),
+            loop_length: self.loop_length.unwrap_or(0.0),
+            ..ClipParams::full(frames, self.start, sample_rate as f32)
+        }
+    }
 }
 
 /// A finished import.
@@ -132,6 +154,25 @@ mod tests {
         assert_eq!(clip.params.start, 0.0);
         assert_eq!(clip.params.source_end, 1_000);
         assert!(matches!(clip.source, ClipSource::Memory(_)));
+    }
+
+    #[test]
+    fn placement_gives_looped_clip_at_start() {
+        let placement = ClipPlacement {
+            start: 3_840.0,
+            loop_length: Some(7_680.0),
+        };
+        let params = placement.params(88_200, 44_100);
+        assert_eq!(params.start, 3_840.0);
+        assert!(params.looped);
+        assert_eq!(params.loop_length, 7_680.0);
+        assert_eq!(params.source_end, 88_200);
+
+        let one_time = ClipPlacement {
+            loop_length: None,
+            ..placement
+        };
+        assert!(!one_time.params(88_200, 44_100).looped);
     }
 
     #[test]

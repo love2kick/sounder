@@ -1,0 +1,244 @@
+//! The demo project: CC0 loops and one-shots, arranged at 120 BPM.
+//!
+//! Sounder loads the demo at the start when the command line has no files.
+//! The audio files are in the `demo/audio` folder. `demo/SOURCES.md` gives
+//! the origin and the license of each file.
+//!
+//! All loops are whole bars at 120 BPM, because clips play at their original
+//! speed (there is no warp yet).
+
+use std::path::{Path, PathBuf};
+
+use sounder_core::level::db_to_gain;
+use sounder_core::time::TimeSignature;
+use sounder_engine::{ChannelParam, ChannelTarget};
+
+use crate::controller::Controller;
+
+/// The tempo of all demo loops in BPM.
+pub const TEMPO: f64 = 120.0;
+
+/// The first bar of the transport loop.
+const LOOP_START_BAR: u64 = 1;
+
+/// The length of the transport loop in bars. It includes the tail of the last one-shot.
+const LOOP_BARS: u64 = 19;
+
+/// The name of the return track for the vocal and effect sends.
+const RETURN_NAME: &str = "FX";
+
+/// The master volume in dB. It gives headroom before the limiter.
+const MASTER_VOLUME_DB: f32 = -6.0;
+
+/// A file in the folder that marks a demo folder.
+const MARKER_FILE: &str = "audio/drums_main_120.wav";
+
+/// One track of the demo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DemoTrack {
+    /// The file in `demo/audio`.
+    pub file: &'static str,
+    /// The track name.
+    pub name: &'static str,
+    /// The bar of the clip start.
+    pub start_bar: u64,
+    /// The clip length in bars if the content repeats, or `None` for a one-shot.
+    pub loop_bars: Option<u64>,
+    /// The track volume in dB.
+    pub volume_db: f32,
+    /// The pan position: -1 is left, 0 is center, 1 is right.
+    pub pan: f32,
+    /// The level of the send to the FX return track in dB, or `None` for no send.
+    pub send_db: Option<f32>,
+}
+
+/// The demo tracks, in the order of the mixer strips.
+pub const TRACKS: &[DemoTrack] = &[
+    DemoTrack {
+        file: "drums_main_120.wav",
+        name: "Drums",
+        start_bar: 3,
+        loop_bars: Some(14),
+        volume_db: 0.0,
+        pan: 0.0,
+        send_db: None,
+    },
+    DemoTrack {
+        file: "beat_funky_120.wav",
+        name: "Funky beat",
+        start_bar: 9,
+        loop_bars: Some(8),
+        volume_db: -6.0,
+        pan: 0.0,
+        send_db: None,
+    },
+    DemoTrack {
+        file: "hats_filtered_120.wav",
+        name: "Filter hats",
+        start_bar: 1,
+        loop_bars: Some(16),
+        volume_db: -4.0,
+        pan: -0.3,
+        send_db: None,
+    },
+    DemoTrack {
+        file: "perc_crossed_120.wav",
+        name: "Percussion",
+        start_bar: 7,
+        loop_bars: Some(10),
+        volume_db: -2.0,
+        pan: 0.35,
+        send_db: None,
+    },
+    DemoTrack {
+        file: "bass_sounder_120.wav",
+        name: "Bass",
+        start_bar: 5,
+        loop_bars: Some(12),
+        volume_db: -5.0,
+        pan: 0.0,
+        send_db: None,
+    },
+    DemoTrack {
+        file: "vocal_count_in.wav",
+        name: "Count-in",
+        start_bar: 1,
+        loop_bars: None,
+        volume_db: 2.0,
+        pan: 0.0,
+        send_db: Some(-6.0),
+    },
+    DemoTrack {
+        file: "vocal_word_up.wav",
+        name: "Word up",
+        start_bar: 9,
+        loop_bars: None,
+        volume_db: 6.0,
+        pan: 0.0,
+        send_db: Some(-6.0),
+    },
+    DemoTrack {
+        file: "vocal_check_this_out.wav",
+        name: "Check this out",
+        start_bar: 13,
+        loop_bars: None,
+        volume_db: 2.0,
+        pan: 0.0,
+        send_db: Some(-6.0),
+    },
+    DemoTrack {
+        file: "fx_alien_shot.wav",
+        name: "Alien shot",
+        start_bar: 17,
+        loop_bars: None,
+        volume_db: 1.0,
+        pan: 0.0,
+        send_db: Some(-3.0),
+    },
+];
+
+/// Find the demo folder.
+///
+/// Sounder looks in `demo` next to the program, two folders up from the
+/// program (`target/release` in the source tree), and in the source tree of
+/// this build. Gives `None` if no folder has the demo files.
+pub fn find_dir() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let mut candidates = Vec::new();
+    if let Some(dir) = &exe_dir {
+        candidates.push(dir.join("demo"));
+        if let Some(root) = dir.parent().and_then(Path::parent) {
+            candidates.push(root.join("demo"));
+        }
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("demo"));
+    candidates
+        .into_iter()
+        .find(|dir| dir.join(MARKER_FILE).is_file())
+}
+
+/// Load the demo project from `dir` into an empty project.
+///
+/// The transport settings and the mixer settings apply at once. The clips
+/// come when their imports are complete.
+///
+/// # Errors
+///
+/// Gives a message if the audio output does not run.
+pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
+    controller.set_tempo(TEMPO);
+    controller.set_signature(TimeSignature::default());
+    controller.set_metronome(false);
+    controller.set_loop_bars(LOOP_START_BAR, LOOP_BARS)?;
+    controller.set_channel(
+        ChannelTarget::Master,
+        ChannelParam::Volume(db_to_gain(MASTER_VOLUME_DB)),
+    )?;
+    let fx = controller.add_return(RETURN_NAME);
+
+    for track in TRACKS {
+        let path = dir.join("audio").join(track.file);
+        let id = controller.load_placed(path, track.name, track.start_bar, track.loop_bars)?;
+        let target = ChannelTarget::Track(id);
+        controller.set_channel(target, ChannelParam::Volume(db_to_gain(track.volume_db)))?;
+        controller.set_channel(target, ChannelParam::Pan(track.pan))?;
+        if let Some(db) = track.send_db {
+            controller.set_send(id, fx, db_to_gain(db), false)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_io::import::{ImportOptions, import_audio_file};
+
+    use super::*;
+
+    fn source_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("demo")
+    }
+
+    #[test]
+    fn source_tree_has_demo_folder() {
+        assert!(source_dir().join(MARKER_FILE).is_file());
+        assert!(source_dir().join("SOURCES.md").is_file());
+    }
+
+    #[test]
+    fn all_demo_files_exist() {
+        for track in TRACKS {
+            let path = source_dir().join("audio").join(track.file);
+            assert!(path.is_file(), "missing {}", path.display());
+        }
+    }
+
+    #[test]
+    fn loops_are_whole_bars_at_demo_tempo() {
+        let options = ImportOptions {
+            sample_rate: 44_100,
+            cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+            stream_threshold: u64::MAX,
+        };
+        // One bar of 4/4 at 120 BPM is 2 seconds.
+        let frames_per_bar = (44_100.0 * 60.0 / TEMPO * 4.0) as u64;
+        for track in TRACKS.iter().filter(|t| t.loop_bars.is_some()) {
+            let path = source_dir().join("audio").join(track.file);
+            let audio = import_audio_file(&path, &options).unwrap();
+            assert_eq!(audio.frames % frames_per_bar, 0, "{}", track.file);
+        }
+    }
+
+    #[test]
+    fn arrangement_fits_in_transport_loop() {
+        let loop_end = LOOP_START_BAR + LOOP_BARS;
+        for track in TRACKS {
+            assert!(track.start_bar >= LOOP_START_BAR, "{}", track.name);
+            let end = track.start_bar + track.loop_bars.unwrap_or(1);
+            assert!(end <= loop_end, "{} ends after the loop", track.name);
+            assert!((-1.0..=1.0).contains(&track.pan), "{}", track.name);
+        }
+    }
+}

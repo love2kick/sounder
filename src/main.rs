@@ -4,6 +4,7 @@ mod cli;
 mod console;
 mod console_app;
 mod controller;
+mod demo;
 mod gui;
 mod importer;
 mod views;
@@ -50,6 +51,9 @@ fn main() -> anyhow::Result<()> {
     controller
         .start_audio()
         .context("cannot start the audio output")?;
+    if cli.files.is_empty() && !cli.no_demo {
+        load_demo(&mut controller);
+    }
     for file in cli.files {
         // The audio output runs, so a load cannot fail here.
         if let Err(message) = controller.load(file) {
@@ -62,6 +66,18 @@ fn main() -> anyhow::Result<()> {
         Ok(())
     } else {
         gui::run(controller)
+    }
+}
+
+/// Load the demo project. A missing demo folder or an error is not fatal.
+fn load_demo(controller: &mut Controller) {
+    let Some(dir) = demo::find_dir() else {
+        tracing::warn!("Demo files not found. Starting with an empty project");
+        return;
+    };
+    tracing::info!(folder = %dir.display(), "Loading the demo project");
+    if let Err(message) = demo::load(controller, &dir) {
+        tracing::warn!(message, "Cannot load the demo project");
     }
 }
 

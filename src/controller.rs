@@ -21,7 +21,7 @@ use sounder_engine::{
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_model::Project;
 
-use crate::importer::{ImportDone, ImportKind, Importer};
+use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -348,6 +348,38 @@ impl Controller {
         Ok(())
     }
 
+    /// Make a track now and start the import of its clip.
+    ///
+    /// The track is silent until the import is complete. Then its clip starts
+    /// at `start_bar` and repeats for `loop_bars` bars (or plays one time for
+    /// `None`). Thus the order of the tracks does not depend on the import time.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the audio output does not run.
+    pub fn load_placed(
+        &mut self,
+        path: PathBuf,
+        name: &str,
+        start_bar: u64,
+        loop_bars: Option<u64>,
+    ) -> Result<TrackId, String> {
+        let rate = self
+            .sample_rate()
+            .ok_or("The audio output does not run. Try again later.")?;
+        let signature = self.settings.time_signature;
+        let ticks_per_bar = f64::from(signature.ticks_per_bar());
+        let placement = ClipPlacement {
+            start: bar_to_ticks(start_bar, signature),
+            loop_length: loop_bars.map(|bars| bars as f64 * ticks_per_bar),
+        };
+        let id = self.project.add_track(name, Some(path.clone()), None);
+        self.rebuild_graph();
+        self.importer
+            .start(path, ImportKind::Place(id, placement), rate);
+        Ok(id)
+    }
+
     /// Remove a track.
     ///
     /// # Errors
@@ -569,6 +601,13 @@ impl Controller {
         // A reload keeps the clip settings, with the frame values for the new rate.
         let params = match kind {
             ImportKind::NewTrack => None,
+            ImportKind::Place(id, placement) => {
+                if self.project.track(id).is_none() {
+                    // The user removed the track during the import.
+                    return;
+                }
+                Some(placement.params(audio.frames, audio.sample_rate))
+            }
             ImportKind::Reload(id) => {
                 let Some(old) = self.project.track(id).and_then(|t| t.clip.as_ref()) else {
                     // The user removed the track during the import.
@@ -611,7 +650,7 @@ impl Controller {
                 );
                 id
             }
-            ImportKind::Reload(id) => {
+            ImportKind::Place(id, _) | ImportKind::Reload(id) => {
                 if let Some(track) = self.project.track_mut(id) {
                     track.clip = Some(clip);
                 }

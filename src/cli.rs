@@ -24,9 +24,13 @@ pub struct Cli {
     #[arg(long)]
     pub console: bool,
 
-    /// Audio files to load into new tracks at the start.
+    /// Audio files to load into new tracks at the start. Without files, Sounder loads the demo project.
     #[arg(value_name = "FILE")]
     pub files: Vec<PathBuf>,
+
+    /// Start with an empty project instead of the demo project.
+    #[arg(long)]
+    pub no_demo: bool,
 
     /// Folder for the cache files of long audio files. The default is a folder in the system temporary folder.
     #[arg(long, value_name = "PATH")]

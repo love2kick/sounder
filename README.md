@@ -34,7 +34,8 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 
 ```sh
 cargo build --release
-cargo run --release                              # the window
+cargo run --release                              # the window with the demo project
+cargo run --release -- --no-demo                 # the window with an empty project
 cargo run --release -- drums.wav bass.flac       # the window with two files
 cargo run --release -- --console                 # text commands in the console
 ```
@@ -51,7 +52,8 @@ cargo run --release -- --console                 # text commands in the console
 | `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. The default is `sounder-cache` in the system temporary folder. |
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. The default is 60 seconds. |
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
-| `<FILE>...`            | Load these audio files into new tracks at the start. |
+| `<FILE>...`            | Load these audio files into new tracks at the start. Without files, Sounder loads the demo project. |
+| `--no-demo`            | Start with an empty project. |
 
 Example:
 
@@ -59,6 +61,27 @@ Example:
 cargo run --release -- --list-devices
 cargo run --release -- --device alsa:default --block-size 128
 ```
+
+### Demo project
+
+When the command line has no files, Sounder loads the demo project:
+
+- 9 tracks: drum loops, a bass loop, vocal one-shots and an effect.
+- Tempo 120 BPM, 4/4, metronome off.
+- The transport loop is on: bars 1 to 20 (19 bars).
+- One return track (`FX`). The vocal and effect tracks send to it.
+- The master volume is -6 dB. This gives headroom before the limiter.
+
+Push Play (or the space bar) to hear it. The tracks show "Loading..." until
+their files are ready.
+
+- The demo files are in `demo/audio`. `demo/SOURCES.md` gives the origin
+  and the license of each file. All files are CC0 (public domain).
+- Sounder looks for the `demo` folder next to the program, two folders up
+  from the program (for `target/release`) and in the source tree.
+- The demo is defined in `src/demo.rs`. A project file format comes in phase 11.
+- All loops are whole bars at 120 BPM, because clips play at their original
+  speed. If you change the tempo, the loops do not follow it.
 
 ### Window
 
@@ -389,6 +412,8 @@ for the engine without an audio device.
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
+| `src/demo.rs`         | The demo project: tracks, clip positions, mixer settings |
+| `demo/`               | Demo audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, mixer, meters |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
