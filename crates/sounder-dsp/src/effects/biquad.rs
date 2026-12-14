@@ -1,0 +1,179 @@
+//! A stereo biquad filter with the formulas of the RBJ Audio EQ Cookbook.
+
+use std::f32::consts::PI;
+
+/// The highest filter frequency as a part of the sample rate.
+const MAX_FREQUENCY_RATIO: f32 = 0.49;
+
+/// The shape of a biquad filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BiquadShape {
+    /// Boost or cut the frequencies below the frequency.
+    LowShelf,
+    /// Boost or cut a band around the frequency.
+    Peak,
+    /// Boost or cut the frequencies above the frequency.
+    HighShelf,
+}
+
+/// The coefficients of a biquad, normalized by `a0`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Coefficients {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl Coefficients {
+    /// The coefficients of a filter that changes nothing.
+    const IDENTITY: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
+}
+
+/// A stereo biquad filter (transposed direct form II).
+#[derive(Debug, Clone, Copy)]
+pub struct Biquad {
+    coefficients: Coefficients,
+    /// The filter memory of each channel.
+    state: [[f32; 2]; 2],
+}
+
+impl Default for Biquad {
+    fn default() -> Self {
+        Self {
+            coefficients: Coefficients::IDENTITY,
+            state: [[0.0; 2]; 2],
+        }
+    }
+}
+
+impl Biquad {
+    /// Make a filter that changes nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Calculate the coefficients. The filter memory stays, so a change has no click.
+    ///
+    /// `frequency` is in Hz, `q` is the quality (bandwidth) and `gain_db` is the
+    /// boost or cut in dB.
+    pub fn set(&mut self, shape: BiquadShape, frequency: f32, q: f32, gain_db: f32, rate: f32) {
+        let frequency = frequency.clamp(10.0, rate * MAX_FREQUENCY_RATIO);
+        let a = 10.0_f32.powf(gain_db / 40.0);
+        let w0 = 2.0 * PI * frequency / rate;
+        let (sin, cos) = w0.sin_cos();
+        let alpha = sin / (2.0 * q.max(0.01));
+        let (b0, b1, b2, a0, a1, a2) = match shape {
+            BiquadShape::Peak => (
+                1.0 + alpha * a,
+                -2.0 * cos,
+                1.0 - alpha * a,
+                1.0 + alpha / a,
+                -2.0 * cos,
+                1.0 - alpha / a,
+            ),
+            BiquadShape::LowShelf => {
+                let s = 2.0 * a.sqrt() * alpha;
+                (
+                    a * ((a + 1.0) - (a - 1.0) * cos + s),
+                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
+                    a * ((a + 1.0) - (a - 1.0) * cos - s),
+                    (a + 1.0) + (a - 1.0) * cos + s,
+                    -2.0 * ((a - 1.0) + (a + 1.0) * cos),
+                    (a + 1.0) + (a - 1.0) * cos - s,
+                )
+            }
+            BiquadShape::HighShelf => {
+                let s = 2.0 * a.sqrt() * alpha;
+                (
+                    a * ((a + 1.0) + (a - 1.0) * cos + s),
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
+                    a * ((a + 1.0) + (a - 1.0) * cos - s),
+                    (a + 1.0) - (a - 1.0) * cos + s,
+                    2.0 * ((a - 1.0) - (a + 1.0) * cos),
+                    (a + 1.0) - (a - 1.0) * cos - s,
+                )
+            }
+        };
+        self.coefficients = Coefficients {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        };
+    }
+
+    /// Filter one stereo frame.
+    pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        (self.channel(0, left), self.channel(1, right))
+    }
+
+    /// Clear the filter memory.
+    pub fn reset(&mut self) {
+        self.state = [[0.0; 2]; 2];
+    }
+
+    fn channel(&mut self, index: usize, input: f32) -> f32 {
+        let c = self.coefficients;
+        let [z1, z2] = &mut self.state[index];
+        let output = c.b0 * input + *z1;
+        *z1 = c.b1 * input - c.a1 * output + *z2;
+        *z2 = c.b2 * input - c.a2 * output;
+        output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+
+    /// Give the gain in dB of a sine at `hz` after the filter settles.
+    fn gain_db(filter: &mut Biquad, hz: f32) -> f32 {
+        let mut peak = 0.0_f32;
+        for n in 0..48_000 {
+            let input = (2.0 * PI * hz * n as f32 / RATE).sin();
+            let (output, _) = filter.process(input, input);
+            if n > 24_000 {
+                peak = peak.max(output.abs());
+            }
+        }
+        20.0 * peak.log10()
+    }
+
+    #[test]
+    fn identity_passes_signal() {
+        let mut filter = Biquad::new();
+        assert_eq!(filter.process(0.5, -0.25), (0.5, -0.25));
+    }
+
+    #[test]
+    fn peak_boosts_its_frequency_only() {
+        let mut filter = Biquad::new();
+        filter.set(BiquadShape::Peak, 1_000.0, 1.0, 6.0, RATE);
+        assert!((gain_db(&mut filter, 1_000.0) - 6.0).abs() < 0.2);
+        assert!(gain_db(&mut filter, 50.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn shelves_change_their_side_only() {
+        let mut low = Biquad::new();
+        low.set(BiquadShape::LowShelf, 200.0, 0.707, -12.0, RATE);
+        assert!((gain_db(&mut low, 30.0) + 12.0).abs() < 0.5);
+        assert!(gain_db(&mut low, 5_000.0).abs() < 0.3);
+
+        let mut high = Biquad::new();
+        high.set(BiquadShape::HighShelf, 4_000.0, 0.707, 9.0, RATE);
+        assert!((gain_db(&mut high, 15_000.0) - 9.0).abs() < 0.5);
+        assert!(gain_db(&mut high, 100.0).abs() < 0.3);
+    }
+}

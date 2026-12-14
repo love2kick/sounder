@@ -176,7 +176,34 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
             level,
             pre_fader,
         } => controller.set_send(track, target, level, pre_fader),
-        ConsoleCommand::Latency(id, frames) => controller.set_latency(id, frames),
+        ConsoleCommand::Fx(target) => views::print_fx(controller.project(), target),
+        ConsoleCommand::AddFx(target, kind) => controller.add_device(target, kind).map(|id| {
+            println!("Device {id}: {} on {target}.", kind.name());
+        }),
+        ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
+        ConsoleCommand::MoveFx(id, position) => controller.move_device(id, position),
+        ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
+        ConsoleCommand::FxParam(id, index, value) => {
+            controller.set_device_param(id, index, value).map(|value| {
+                let text = controller
+                    .project()
+                    .device(id)
+                    .and_then(|d| sounder_engine::device_params(d.kind).get(index))
+                    .map(|info| format!("{}: {}", info.name, info.format(value)));
+                if let Some(text) = text {
+                    println!("{text}");
+                }
+            })
+        }
+        ConsoleCommand::LearnFx(id, index) => match controller.project().device(id) {
+            Some(device) if index < sounder_engine::device_params(device.kind).len() => {
+                controller.start_learn(controller::LearnTarget::Device(id, index));
+                println!("Move a MIDI controller. `learn off` stops the wait.");
+                Ok(())
+            }
+            Some(_) => Err(format!("Device {id} has no parameter {}.", index + 1)),
+            None => Err(format!("No device {id}.")),
+        },
         ConsoleCommand::Mixer => {
             views::print_mixer(controller.project());
             Ok(())

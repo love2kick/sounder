@@ -16,6 +16,7 @@
 //! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
 
 mod clip;
+mod devices;
 mod engine;
 mod graph;
 mod metronome;
@@ -26,6 +27,7 @@ mod session;
 mod transport;
 
 pub use clip::{ClipPlayer, TransportFrame};
+pub use devices::{device_latency, device_params, param_changes_latency};
 pub use engine::{
     BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
     Status, ToneParams,
@@ -35,7 +37,7 @@ pub use midi::{MidiClock, MidiMessage, TimedMidi};
 pub use mixer::{ChannelParam, MeterLevels};
 pub use session::{FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{
-    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, InstrumentKind, LaunchMode,
-    Quantization, RecordedEvent, ReturnId, TrackId,
+    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,
+    InstrumentKind, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
 };
 pub use transport::{Beat, LoopRange, Transport};

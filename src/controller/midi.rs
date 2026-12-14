@@ -7,8 +7,8 @@ use std::sync::Arc;
 use sounder_core::level::db_to_gain;
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, Command, FinishedRecording, InstrumentKind, MidiMessage,
-    Quantization, RecordedEvent, TrackId,
+    ChannelParam, ChannelTarget, Command, DeviceId, FinishedRecording, InstrumentKind, MidiMessage,
+    Quantization, RecordedEvent, TrackId, device_params,
 };
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
@@ -39,6 +39,18 @@ pub enum LearnTarget {
     Solo(ChannelTarget),
     /// A parameter of the instrument of a track (track, parameter index).
     Instrument(TrackId, usize),
+    /// A parameter of an effect device (device, parameter index).
+    Device(DeviceId, usize),
+}
+
+impl LearnTarget {
+    /// The effect device of the target, or `None`.
+    pub fn device(self) -> Option<DeviceId> {
+        match self {
+            Self::Device(id, _) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for LearnTarget {
@@ -49,6 +61,7 @@ impl fmt::Display for LearnTarget {
             Self::Mute(target) => write!(f, "mute of {target}"),
             Self::Solo(target) => write!(f, "solo of {target}"),
             Self::Instrument(track, index) => write!(f, "parameter {} of track {track}", index + 1),
+            Self::Device(device, index) => write!(f, "parameter {} of device {device}", index + 1),
         }
     }
 }
@@ -554,6 +567,15 @@ impl Controller {
                     None => Err(format!("The {target} does not exist.")),
                 }
             }
+            LearnTarget::Device(device, index) => {
+                let kind = self.project.device(device).map(|d| d.kind);
+                match kind.and_then(|k| device_params(k).get(index)) {
+                    Some(info) => self
+                        .set_device_param(device, index, learned_value(info, value))
+                        .map(|_| ()),
+                    None => Err(format!("The {target} does not exist.")),
+                }
+            }
         };
         if let Err(text) = result {
             tracing::debug!(text, "MIDI learn target not available");
@@ -599,6 +621,14 @@ mod tests {
         assert_eq!(
             LearnTarget::Instrument(TrackId(2), 3).to_string(),
             "parameter 4 of track 2"
+        );
+        assert_eq!(
+            LearnTarget::Device(DeviceId(5), 0).to_string(),
+            "parameter 1 of device d5"
+        );
+        assert_eq!(
+            LearnTarget::Device(DeviceId(5), 0).device(),
+            Some(DeviceId(5))
         );
     }
 }

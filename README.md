@@ -71,7 +71,9 @@ When the command line has no files, Sounder loads the demo project:
   "Groove" and "Full". The track is armed: the computer keyboard plays it.
 - Tempo 120 BPM, 4/4, metronome off.
 - The transport loop is on: bars 1 to 20 (19 bars).
-- One return track (`FX`). The vocal and effect tracks send to it.
+- One return track (`FX`) with a delay (1/8 dotted) and a reverb. The vocal,
+  effect and chord tracks send to it.
+- A compressor on the drums and an EQ on the bass.
 - The master volume is -6 dB. This gives headroom before the limiter.
 - Three scenes in the Session view: "Intro", "Groove" and "Full". The clip
   slots have the same files as the arrangement. Loops repeat until a stop,
@@ -99,11 +101,11 @@ input and from the computer keyboard.
 |-------------------------|------------------------------------------------------------|
 | + Synth, + Sampler      | Add a MIDI track with the synth or the sampler. The new track is armed. |
 | ● (track header), ● Arm (mixer) | Arm the track. Only one track is armed: it takes the arm from the other tracks. |
-| Instrument panel        | The parameters of the armed MIDI track, at the bottom of the window. A double click on a slider sets the default value. |
+| Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a slider sets the default value. |
 | Load sample… (sampler)  | Load the sample of the sampler. The root note (default C4) plays it at the original speed. |
 | MIDI out (mixer)        | Also send the notes of the track to the MIDI output device. |
 | MIDI… (transport bar)   | The MIDI window: input and output devices, computer keyboard, record quantization, MIDI learn connections. |
-| L (instrument panel)    | MIDI learn for this parameter: click, then move a controller. Right-click to remove the connection. |
+| L (device panel)        | MIDI learn for this parameter: click, then move a controller. Right-click to remove the connection. |
 | Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
 
 The computer keyboard (on by default, see the MIDI window):
@@ -147,6 +149,43 @@ oldest voice) after a 3 ms fade.
 Sampler parameters: Root, Tune, Attack, Decay, Sustain, Release, Volume. The
 sampler has 16 voices. The sample plays one time. A sample longer than the
 stream threshold is not accepted.
+
+### Effects
+
+Each track, each return track and the master track has a device chain. The
+signal goes through the devices from left to right, before the channel
+(volume, pan, mute, solo). On a MIDI track, the instrument comes first.
+
+| Device     | Parameters                                                              |
+|------------|-------------------------------------------------------------------------|
+| EQ         | Low shelf, two peak bands (frequency, gain, Q), high shelf, output gain. |
+| Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix.   |
+| Delay      | Sync (off, 1/16 to 1 bar), free time, feedback, ping-pong, low cut and high cut in the feedback, mix. |
+| Reverb     | Size, damping, width, pre-delay, mix (an algorithmic reverb, Freeverb). |
+| Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
+| Utility    | Gain, pan, stereo width (0 is mono).                                    |
+
+The device panel at the bottom of the window:
+
+| Control            | Function                                                        |
+|--------------------|-----------------------------------------------------------------|
+| Devices (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. |
+| + Add effect       | Add a device at the end of the chain.                           |
+| On                 | Turn the device on or off. Off (bypass) lets the signal go around the device. |
+| ◀ ▶                | Move the device in the chain.                                   |
+| ✕                  | Remove the device.                                              |
+| Slider, menu       | Change a parameter. A double click on a slider sets the default value. |
+| L                  | MIDI learn for the parameter.                                   |
+
+- A parameter change moves to the new value in 20 ms, so it has no zipper
+  noise. A delay time change glides in 100 ms.
+- A bypass change fades in 10 ms. A device that is off continues to process
+  its input, so a reverb or delay tail continues when it comes back.
+- On a return track, set the mix of a reverb or a delay to 1 (only the
+  effect signal). The dry signal comes from the tracks.
+- The compressor lookahead delays the signal. The engine compensates the
+  delay on all tracks, return tracks and the master. A change of the
+  lookahead makes a new render graph.
 
 ### Window
 
@@ -303,7 +342,7 @@ Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 
 | Command                          | Function                                           |
 |----------------------------------|----------------------------------------------------|
-| `mixer`                          | Show all channels: volume, pan, mute, solo, sends and test devices. |
+| `mixer`                          | Show all channels: volume, pan, mute, solo, sends and devices. |
 | `meters`                         | Show the peak, RMS and peak hold of all channels. The command resets the peak hold. |
 | `gain <CHANNEL> <GAIN>`          | Set the volume (0 to 4), or in dB (`gain 2 -6db`, at most +12 dB). |
 | `pan <CHANNEL> <PAN>`            | Set the pan: -1 is left, 0 is center, 1 is right.  |
@@ -312,7 +351,19 @@ Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 | `addreturn [NAME]`               | Add a return track.                                |
 | `removereturn <RETURN>`          | Remove a return track and all sends to it.         |
 | `send <TRACK> <RETURN> <GAIN> [pre\|post]` | Set a send level. The default is post-fader. `send 1 r1 0` turns the send off. |
-| `latency <TRACK> <FRAMES>`       | Put a test device with this latency on a track (0 to 48000 frames). 0 removes it. |
+
+Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
+`compressor`, `delay`, `reverb`, `filter` or `utility`:
+
+| Command                          | Function                                           |
+|----------------------------------|----------------------------------------------------|
+| `fx <CHANNEL>`                   | Show the device chain of a channel with all parameters and their numbers. |
+| `addfx <CHANNEL> <KIND>`         | Add a device at the end of the chain.              |
+| `removefx <DEVICE>`              | Remove a device.                                   |
+| `movefx <DEVICE> <POSITION>`     | Move a device to a position in its chain (from 1). |
+| `bypass <DEVICE> on`, `off`      | Turn the bypass of a device on or off.             |
+| `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24`.   |
+| `learnfx <DEVICE> <N>`           | Connect the next MIDI controller to parameter N.   |
 
 MIDI:
 
@@ -382,9 +433,11 @@ Other:
   -0.3 dBFS. The master meter shows the level before the limiter.
 - The metronome and the test tone go directly to the limiter. The master
   volume does not change them.
-- The `latency` command puts a test device on a track. The test device delays
-  the signal and reports its latency. The engine delays all other tracks by
-  the difference, and the clip players read ahead by the largest latency.
+- A device with latency (the compressor lookahead) delays its signal. The
+  engine compensates on three levels: all tracks get the latency of the
+  slowest track chain, all return tracks get the latency of the slowest
+  return chain (the direct path of each track gets the same delay), and the
+  master chain delays all signals. The clip players read ahead by the sum.
   Thus all tracks stay in time with the transport and the metronome.
 
 ### Audio files
@@ -560,20 +613,36 @@ general device interface.
 ### Render graph
 
 1. The UI thread keeps the project model (`sounder-model`): tracks with clips,
-   channels, sends and test devices, return tracks and the master track.
-2. After a structural change (track, return track, latency), the UI thread
+   channels, sends and device chains, return tracks and the master track.
+2. After a structural change (track, return track, device, latency), the UI thread
    compiles the model into a new render graph (`sounder_engine::compile`).
    The compiler allocates all buffers and delay lines.
 3. The UI thread sends the graph with `Command::SwapGraph`.
 4. At the start of the next block, the engine moves the play state from the
-   old graph to the new graph: clip voices, ramps, delay lines and meters.
+   old graph to the new graph: clip voices, instrument voices, devices with
+   the same ID (with their reverb and delay tails), ramps, delay lines and
+   meters.
    Thus a graph swap does not restart or click the playback.
 5. The engine sends the old graph back through the return queue. The UI
    thread frees it.
-6. Value changes (volume, pan, mute, solo, send level, clip settings) go
-   through the command queue. They do not need a new graph.
+6. Value changes (volume, pan, mute, solo, send level, clip settings, device
+   parameters, bypass) go through the command queue. They do not need a new
+   graph.
 7. The engine sends a meter report for each channel every 30 ms through the
    status queue.
+
+### Devices
+
+- `sounder_dsp::Device` is the interface of all devices: `process` (one
+  stereo frame), `process_block` (a block, for benchmarks), `set_param`,
+  `latency`, `set_tempo` and `reset`. `Instrument` adds note events to it.
+- The engine processes one frame at a time, because the transport and the
+  clip launches are exact to the sample. Thus the chains call `process`.
+- The project model keeps each device as plain data (`DeviceModel`): ID,
+  kind, parameter values and bypass. That is the saved state of a device.
+- `sounder_engine::device_params` gives the parameter list of a device kind.
+  The window and the console make their controls from this list.
+- Run the benchmarks with `cargo bench -p sounder-dsp`.
 
 ### Audio clips
 
@@ -616,9 +685,9 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`) |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, mixer, instrument panel, MIDI window, computer keyboard, status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
@@ -662,6 +731,10 @@ The documentation uses these terms. Each term has one meaning.
 | Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
 | Latency    | The delay of a device in frames.                                        |
+| Device chain | The devices of a channel, in signal order.                            |
+| Effect     | A device that changes a signal: EQ, compressor, delay, reverb, filter or utility. |
+| Bypass     | The state of a device that is off: the signal goes around it.           |
+| Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
 | Instrument | A device that makes sound from notes: the synth or the sampler.         |
 | Arm        | The state of the MIDI track that gets the MIDI input and records.        |

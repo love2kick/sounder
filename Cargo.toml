@@ -24,6 +24,7 @@ midir = "0.11.2"
 assert_no_alloc = "1.1.2"
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 eframe = "0.38.0"
 egui = "0.38.0"
 rfd = "0.18.0"

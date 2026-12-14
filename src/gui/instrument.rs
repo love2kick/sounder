@@ -1,34 +1,19 @@
-//! The instrument panel: the parameters of the instrument on the armed MIDI track.
-//!
-//! Each parameter has a slider on the scale of the parameter (log for times
-//! and frequencies) and a MIDI learn button. A double click on a slider sets
-//! the default value.
+//! The instrument section of the device panel: the parameters of the
+//! instrument of a MIDI track, and the sample of a sampler.
 
-use eframe::egui::{ComboBox, Grid, RichText, Slider, Ui};
-use sounder_dsp::ParamInfo;
+use eframe::egui::{Grid, RichText, Ui};
 use sounder_engine::InstrumentKind;
 use sounder_model::TrackModel;
 
 use super::actions::Action;
+use super::devices::param_control;
 use crate::controller::{Controller, LearnTarget, instrument_params};
 
-/// The width of a parameter slider in points.
-const SLIDER_WIDTH: f32 = 120.0;
-
 /// The number of parameter columns.
-const COLUMNS: usize = 4;
+const COLUMNS: usize = 3;
 
-/// Show the panel for the armed MIDI track. Add the actions of the user to `actions`.
-pub fn show(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    let project = controller.project();
-    let Some(track) = controller
-        .armed_track()
-        .and_then(|id| project.track(id))
-        .filter(|t| t.is_midi())
-    else {
-        ui.weak("Arm a MIDI track (●) to see its instrument here. \"+ Synth\" adds a MIDI track.");
-        return;
-    };
+/// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
+pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &mut Vec<Action>) {
     let Some(instrument) = &track.instrument else {
         return;
     };
@@ -38,7 +23,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             InstrumentKind::Synth => "Synth",
             InstrumentKind::Sampler => "Sampler",
         };
-        ui.label(RichText::new(format!("{} {} — {kind}", track.id, track.name)).strong());
+        ui.label(RichText::new(kind).strong());
         if instrument.kind == InstrumentKind::Sampler {
             ui.separator();
             let sample = instrument
@@ -57,68 +42,32 @@ pub fn show(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         }
     });
 
-    let params = instrument_params(instrument.kind);
-    Grid::new(("instrument", track.id.0))
+    let id = track.id;
+    Grid::new(("instrument", id.0))
         .num_columns(COLUMNS * 3)
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
-            for (index, info) in params.iter().enumerate() {
+            for (index, info) in instrument_params(instrument.kind).iter().enumerate() {
                 let value = instrument
                     .params
                     .get(index)
                     .copied()
                     .unwrap_or(info.default);
-                param_control(ui, controller, track, index, info, value, actions);
+                param_control(
+                    ui,
+                    controller,
+                    ("param", id.0, index),
+                    info,
+                    value,
+                    LearnTarget::Instrument(id, index),
+                    |value| Action::InstrumentParam(id, index, value),
+                    actions,
+                );
                 if (index + 1) % COLUMNS == 0 {
                     ui.end_row();
                 }
             }
         });
-}
-
-/// Show the name, the control and the learn button of one parameter.
-fn param_control(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: &TrackModel,
-    index: usize,
-    info: &ParamInfo,
-    value: f32,
-    actions: &mut Vec<Action>,
-) {
-    let target = LearnTarget::Instrument(track.id, index);
-    ui.label(info.name);
-    if info.steps.is_empty() {
-        let mut position = info.to_normalized(value);
-        let response = ui.add_sized(
-            [SLIDER_WIDTH, 18.0],
-            Slider::new(&mut position, 0.0..=1.0)
-                .show_value(false)
-                .text(info.format(value)),
-        );
-        if response.double_clicked() {
-            actions.push(Action::InstrumentParam(track.id, index, info.default));
-        } else if response.changed() {
-            actions.push(Action::InstrumentParam(
-                track.id,
-                index,
-                info.from_normalized(position),
-            ));
-        }
-    } else {
-        let mut step = value as usize;
-        ComboBox::from_id_salt(("param", track.id.0, index))
-            .width(SLIDER_WIDTH)
-            .selected_text(info.format(value))
-            .show_ui(ui, |ui| {
-                for (n, name) in info.steps.iter().enumerate() {
-                    if ui.selectable_value(&mut step, n, *name).changed() {
-                        actions.push(Action::InstrumentParam(track.id, index, n as f32));
-                    }
-                }
-            });
-    }
-    learn_button(ui, controller, target, actions);
 }
 
 /// Show a small MIDI learn button for a target: it shows the controller number when connected.

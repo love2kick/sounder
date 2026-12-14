@@ -8,14 +8,25 @@ use std::f32::consts::PI;
 /// The highest cutoff as a part of the sample rate. A higher cutoff makes the filter unstable.
 const MAX_CUTOFF_RATIO: f32 = 0.49;
 
-/// A low-pass state variable filter with resonance.
+/// The outputs of a state variable filter for one sample.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SvfOutput {
+    /// The low-pass output.
+    pub low: f32,
+    /// The band-pass output.
+    pub band: f32,
+    /// The high-pass output.
+    pub high: f32,
+}
+
+/// A state variable filter with resonance: low-pass, band-pass and high-pass outputs.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct SvfLowPass {
+pub struct Svf {
     ic1: f32,
     ic2: f32,
 }
 
-impl SvfLowPass {
+impl Svf {
     /// Make a filter with an empty state.
     pub fn new() -> Self {
         Self::default()
@@ -26,11 +37,22 @@ impl SvfLowPass {
         *self = Self::default();
     }
 
-    /// Filter one sample.
+    /// Filter one sample. Give the low-pass output.
     ///
     /// `cutoff` is in Hz. `resonance` goes from 0 (no peak) to 1 (a strong peak, close to
     /// self-oscillation).
     pub fn process(&mut self, input: f32, cutoff: f32, resonance: f32, sample_rate: f32) -> f32 {
+        self.process_all(input, cutoff, resonance, sample_rate).low
+    }
+
+    /// Filter one sample. Give all outputs. The arguments are as for [`Svf::process`].
+    pub fn process_all(
+        &mut self,
+        input: f32,
+        cutoff: f32,
+        resonance: f32,
+        sample_rate: f32,
+    ) -> SvfOutput {
         let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
         let g = (PI * cutoff / sample_rate).tan();
         // Q from 0.5 (resonance 0) to 25 (resonance 1).
@@ -43,7 +65,11 @@ impl SvfLowPass {
         let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
         self.ic1 = 2.0 * v1 - self.ic1;
         self.ic2 = 2.0 * v2 - self.ic2;
-        v2
+        SvfOutput {
+            low: v2,
+            band: v1,
+            high: input - k * v1 - v2,
+        }
     }
 }
 
@@ -55,7 +81,7 @@ mod tests {
 
     /// Give the output amplitude of a sine at `hz` after the filter settles.
     fn gain_at(hz: f32, cutoff: f32, resonance: f32) -> f32 {
-        let mut filter = SvfLowPass::new();
+        let mut filter = Svf::new();
         let mut peak = 0.0_f32;
         for n in 0..48_000 {
             let input = (2.0 * PI * hz * n as f32 / RATE).sin();
@@ -65,6 +91,26 @@ mod tests {
             }
         }
         peak
+    }
+
+    /// Give the high-pass output amplitude of a sine at `hz` after the filter settles.
+    fn high_gain_at(hz: f32, cutoff: f32) -> f32 {
+        let mut filter = Svf::new();
+        let mut peak = 0.0_f32;
+        for n in 0..48_000 {
+            let input = (2.0 * PI * hz * n as f32 / RATE).sin();
+            let output = filter.process_all(input, cutoff, 0.0, RATE).high;
+            if n > 24_000 {
+                peak = peak.max(output.abs());
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn high_pass_cuts_low_frequencies() {
+        assert!(high_gain_at(50.0, 2_000.0) < 0.05);
+        assert!((high_gain_at(10_000.0, 500.0) - 1.0).abs() < 0.05);
     }
 
     #[test]
@@ -81,7 +127,7 @@ mod tests {
 
     #[test]
     fn stays_finite_with_extreme_cutoff() {
-        let mut filter = SvfLowPass::new();
+        let mut filter = Svf::new();
         for n in 0..10_000 {
             let cutoff = if n % 2 == 0 { 1.0e6 } else { 0.0 };
             let output = filter.process(1.0, cutoff, 1.0, RATE);

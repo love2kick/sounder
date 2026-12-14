@@ -2,7 +2,8 @@
 
 use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
-use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
+use sounder_dsp::ParamInfo;
+use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId, device_params};
 use sounder_model::{ChannelModel, Project, SlotState};
 
 use crate::controller::{Controller, Meters, instrument_params, midi_inputs, midi_outputs};
@@ -169,18 +170,14 @@ pub fn print_mixer(project: &Project) {
                 format!("{} {:.1} dB {mode}", send.target, gain_to_db(send.level))
             })
             .collect();
-        let latency = if track.test_latency > 0 {
-            format!(", test device {} frames", track.test_latency)
-        } else {
-            String::new()
-        };
+        let devices = device_names(&track.devices);
         let sends = if sends.is_empty() {
             String::new()
         } else {
             format!(", sends: {}", sends.join("; "))
         };
         println!(
-            "{:>6}  {:<20} {}{sends}{latency}",
+            "{:>6}  {:<20} {}{sends}{devices}",
             track.id,
             track.name,
             channel_text(&track.channel)
@@ -188,17 +185,19 @@ pub fn print_mixer(project: &Project) {
     }
     for ret in project.returns() {
         println!(
-            "{:>6}  {:<20} {}",
+            "{:>6}  {:<20} {}{}",
             ret.id,
             ret.name,
-            channel_text(&ret.channel)
+            channel_text(&ret.channel),
+            device_names(&ret.devices)
         );
     }
     println!(
-        "{:>6}  {:<20} {}",
+        "{:>6}  {:<20} {}{}",
         "master",
         "Master",
-        channel_text(project.master())
+        channel_text(project.master()),
+        device_names(project.devices(ChannelTarget::Master).unwrap_or_default())
     );
 }
 
@@ -239,6 +238,42 @@ pub fn print_meters(project: &Project, meters: &Meters) {
     }
 }
 
+/// Give the device names of a chain for the mixer view, or an empty text.
+fn device_names(devices: &[sounder_model::DeviceModel]) -> String {
+    if devices.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = devices
+        .iter()
+        .map(|d| {
+            let off = if d.bypass { " (bypass)" } else { "" };
+            format!("{} {}{off}", d.id, d.kind.name())
+        })
+        .collect();
+    format!(", devices: {}", names.join(", "))
+}
+
+/// Show the device chain of a channel with all parameters.
+pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> {
+    let devices = project
+        .devices(target)
+        .ok_or_else(|| format!("No channel {target}."))?;
+    if devices.is_empty() {
+        println!("No devices on {target}. Type `addfx {target} <KIND>` to add one.");
+    }
+    for (position, device) in devices.iter().enumerate() {
+        let off = if device.bypass { ", bypass" } else { "" };
+        println!(
+            "{}. {} {}{off}",
+            position + 1,
+            device.id,
+            device.kind.name()
+        );
+        print_param_list(device_params(device.kind), &device.params);
+    }
+    Ok(())
+}
+
 /// Show the instrument parameters of a MIDI track with their numbers.
 pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
     let instrument = project
@@ -246,12 +281,14 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
         .and_then(|t| t.instrument.as_ref())
         .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
     println!("Track {track}: {}", instrument.kind.label());
-    for (index, info) in instrument_params(instrument.kind).iter().enumerate() {
-        let value = instrument
-            .params
-            .get(index)
-            .copied()
-            .unwrap_or(info.default);
+    print_param_list(instrument_params(instrument.kind), &instrument.params);
+    Ok(())
+}
+
+/// Show a parameter list with numbers, values and ranges.
+fn print_param_list(params: &[ParamInfo], values: &[f32]) {
+    for (index, info) in params.iter().enumerate() {
+        let value = values.get(index).copied().unwrap_or(info.default);
         let range = if info.steps.is_empty() {
             format!("{} to {}", info.min, info.max)
         } else {
@@ -269,7 +306,6 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
             info.format(value)
         );
     }
-    Ok(())
 }
 
 /// Show the MIDI ports with their numbers, and the open ports.

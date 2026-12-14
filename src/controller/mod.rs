@@ -25,6 +25,7 @@ use sounder_model::{ClipModel, Project, SlotClip, SlotModel, SlotState};
 use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
+mod devices;
 mod midi;
 
 pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
@@ -471,21 +472,6 @@ impl Controller {
             }
             None => params.looped = false,
         })
-    }
-
-    /// Put a test device with a latency in frames on a track.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track does not exist.
-    pub fn set_latency(&mut self, id: TrackId, frames: u32) -> Result<(), String> {
-        let track = self
-            .project
-            .track_mut(id)
-            .ok_or_else(|| format!("No track {id}."))?;
-        track.test_latency = frames;
-        self.rebuild_graph();
-        Ok(())
     }
 
     // --- Mixer ---

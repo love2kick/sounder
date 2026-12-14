@@ -5,6 +5,8 @@
 
 pub mod click;
 pub mod delay;
+pub mod device;
+pub mod effects;
 pub mod envelope;
 pub mod filter;
 pub mod instrument;
@@ -18,8 +20,15 @@ pub mod synth;
 
 pub use click::ClickVoice;
 pub use delay::DelayLine;
+pub use device::{Device, load_params};
+pub use effects::compressor::Compressor;
+pub use effects::echo::Echo;
+pub use effects::eq::Eq;
+pub use effects::filter::FilterEffect;
+pub use effects::reverb::Reverb;
+pub use effects::utility::Utility;
 pub use envelope::Adsr;
-pub use filter::SvfLowPass;
+pub use filter::{Svf, SvfOutput};
 pub use instrument::Instrument;
 pub use limiter::{DEFAULT_CEILING, Limiter};
 pub use oscillator::{SineOscillator, WaveOscillator, Waveform};

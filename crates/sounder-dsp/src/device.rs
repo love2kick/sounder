@@ -1,0 +1,90 @@
+//! The device interface: one interface for effects and instruments.
+//!
+//! A device has a fixed list of parameters (see [`crate::ParamInfo`]). The
+//! project model keeps the parameter values as plain data: that is the saved
+//! state of a device. A new device instance gets the values with
+//! [`load_params`].
+//!
+//! The engine processes one frame at a time, because the transport and the
+//! clip launches are exact to the sample. Thus [`Device::process`] takes one
+//! stereo frame. [`Device::process_block`] processes a block with the same
+//! result, for benchmarks and for a later block engine.
+
+/// A unit that changes or makes a stereo signal.
+///
+/// All methods run in the audio thread: they must not allocate, lock or do I/O.
+pub trait Device: Send {
+    /// Change parameter `index`. An index out of range does nothing.
+    ///
+    /// A continuous parameter moves to the new value in a short ramp, so a
+    /// change has no zipper noise.
+    fn set_param(&mut self, index: usize, value: f32);
+
+    /// Process one stereo frame. Give the output frame.
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32);
+
+    /// Process a block of frames in place.
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            (*l, *r) = self.process(*l, *r);
+        }
+    }
+
+    /// The delay of the output in frames. The engine compensates it.
+    ///
+    /// The value must not change after the device is made: a change of the
+    /// latency needs a new device.
+    fn latency(&self) -> u32 {
+        0
+    }
+
+    /// Tell the device the tempo in quarter notes per minute. Tempo-synced devices use it.
+    fn set_tempo(&mut self, _bpm: f64) {}
+
+    /// Clear the internal state (delay lines, filter memory, envelopes).
+    fn reset(&mut self) {}
+}
+
+/// Set all parameters of a device from saved values. A missing value keeps the current value.
+pub fn load_params(device: &mut dyn Device, values: &[f32]) {
+    for (index, value) in values.iter().enumerate() {
+        device.set_param(index, *value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device that adds its parameter 0 to both sides.
+    struct Offset(f32);
+
+    impl Device for Offset {
+        fn set_param(&mut self, index: usize, value: f32) {
+            if index == 0 {
+                self.0 = value;
+            }
+        }
+
+        fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+            (left + self.0, right + self.0)
+        }
+    }
+
+    #[test]
+    fn block_gives_same_result_as_frames() {
+        let mut device = Offset(0.5);
+        let mut left = [0.0, 1.0];
+        let mut right = [2.0, 3.0];
+        device.process_block(&mut left, &mut right);
+        assert_eq!(left, [0.5, 1.5]);
+        assert_eq!(right, [2.5, 3.5]);
+    }
+
+    #[test]
+    fn load_params_sets_values() {
+        let mut device = Offset(0.0);
+        load_params(&mut device, &[0.25, 9.0]);
+        assert_eq!(device.process(0.0, 0.0), (0.25, 0.25));
+    }
+}

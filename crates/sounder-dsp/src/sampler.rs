@@ -9,6 +9,7 @@ use std::sync::Arc;
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::db_to_gain;
 
+use crate::device::Device;
 use crate::envelope::Adsr;
 use crate::instrument::{self, Instrument, NoteState, Voice};
 use crate::param::{ParamInfo, Unit};
@@ -139,26 +140,6 @@ impl Instrument for Sampler {
         instrument::release_all(&mut self.voices);
     }
 
-    fn set_param(&mut self, index: usize, value: f32) {
-        let Some(info) = PARAMS.get(index) else {
-            return;
-        };
-        self.params[index] = info.clamp(value);
-        let p = self.params;
-        match index {
-            VOLUME => self.volume.set_target(db_to_gain(p[VOLUME])),
-            ATTACK | DECAY | SUSTAIN | RELEASE => {
-                for voice in &mut self.voices {
-                    voice
-                        .state
-                        .amp
-                        .set(p[ATTACK], p[DECAY], p[SUSTAIN], p[RELEASE]);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn next_frame(&mut self) -> (f32, f32) {
         let volume = self.volume.next_value();
         let Some(sample) = &self.sample else {
@@ -192,6 +173,34 @@ impl Instrument for Sampler {
             voice.position += 2.0_f64.powf(semitones / 12.0);
         }
         (out.0 * volume, out.1 * volume)
+    }
+}
+
+impl Device for Sampler {
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(info) = PARAMS.get(index) else {
+            return;
+        };
+        self.params[index] = info.clamp(value);
+        let p = self.params;
+        match index {
+            VOLUME => self.volume.set_target(db_to_gain(p[VOLUME])),
+            ATTACK | DECAY | SUSTAIN | RELEASE => {
+                for voice in &mut self.voices {
+                    voice
+                        .state
+                        .amp
+                        .set(p[ATTACK], p[DECAY], p[SUSTAIN], p[RELEASE]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Add the instrument signal to the input.
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let (l, r) = self.next_frame();
+        (left + l, right + r)
     }
 }
 

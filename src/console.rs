@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
 use sounder_engine::{
-    ChannelTarget, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY, Quantization,
-    ReturnId, TrackId,
+    ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
+    Quantization, ReturnId, TrackId,
 };
 
 /// The help text for the console commands.
@@ -52,7 +52,14 @@ Mixer (CHANNEL is a track number, a return track such as `r1`, or `master`):
   addreturn [NAME]         Add a return track.
   removereturn <RETURN>    Remove a return track, for example `removereturn r1`.
   send <TRACK> <RETURN> <GAIN> [pre|post]  Set a send level. The default is post-fader.
-  latency <TRACK> <FRAMES> Put a test device with this latency on a track. 0 removes it.
+Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, reverb, filter or utility):
+  fx <CHANNEL>        Show the device chain of a channel with all parameters.
+  addfx <CHANNEL> <KIND>   Add a device at the end of the chain of a channel.
+  removefx <DEVICE>   Remove a device.
+  movefx <DEVICE> <POSITION>  Move a device to a position in its chain (from 1).
+  bypass <DEVICE> on|off   Turn the bypass of a device on or off.
+  fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
+  learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
 MIDI (a MIDI track has an instrument; the armed track gets the MIDI input):
   miditrack synth|sampler  Add a MIDI track with an instrument and arm it.
   mididevices         Show the MIDI input and output ports with their numbers.
@@ -87,9 +94,6 @@ const MAX_LOOP_BARS: u64 = 1_000;
 
 /// The highest channel or send gain in dB.
 const MAX_CHANNEL_GAIN_DB: f32 = 12.0;
-
-/// The largest latency of the test device in frames.
-const MAX_TEST_LATENCY: u32 = 48_000;
 
 /// A console command.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,8 +150,20 @@ pub enum ConsoleCommand {
         /// Tells if the send is pre-fader.
         pre_fader: bool,
     },
-    /// Put a test device with a latency in frames on a track.
-    Latency(TrackId, u32),
+    /// Show the device chain of a channel.
+    Fx(ChannelTarget),
+    /// Add a device at the end of the chain of a channel.
+    AddFx(ChannelTarget, DeviceKind),
+    /// Remove a device.
+    RemoveFx(DeviceId),
+    /// Move a device to a position (from 0) in its chain.
+    MoveFx(DeviceId, usize),
+    /// Turn the bypass of a device on or off.
+    Bypass(DeviceId, bool),
+    /// Set a device parameter (device, parameter index, value).
+    FxParam(DeviceId, usize, f32),
+    /// Connect the next MIDI controller to a device parameter.
+    LearnFx(DeviceId, usize),
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -329,8 +345,29 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             level: parse_gain(level, MAX_CHANNEL_GAIN_DB)?,
             pre_fader: parse_pre_post(mode)?,
         },
-        ("latency", [track, frames]) => {
-            ConsoleCommand::Latency(parse_track(track)?, parse_latency(frames)?)
+        ("fx", [target]) => ConsoleCommand::Fx(parse_target(target)?),
+        ("addfx", [target, kind]) => ConsoleCommand::AddFx(
+            parse_target(target)?,
+            DeviceKind::parse(kind).ok_or_else(|| {
+                format!(
+                    "`{kind}` is not a device. Type eq, compressor, delay, reverb, filter or utility."
+                )
+            })?,
+        ),
+        ("removefx", [device]) => ConsoleCommand::RemoveFx(parse_device(device)?),
+        ("movefx", [device, position]) => {
+            ConsoleCommand::MoveFx(parse_device(device)?, parse_position(position)?)
+        }
+        ("bypass", [device, state]) => {
+            ConsoleCommand::Bypass(parse_device(device)?, parse_on_off(state)?)
+        }
+        ("fxparam", [device, index, value]) => ConsoleCommand::FxParam(
+            parse_device(device)?,
+            parse_param_index(index)?,
+            parse_number(value)?,
+        ),
+        ("learnfx", [device, index]) => {
+            ConsoleCommand::LearnFx(parse_device(device)?, parse_param_index(index)?)
         }
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
@@ -414,7 +451,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
-            | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "latency"
+            | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
+            | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -541,14 +579,23 @@ fn parse_pre_post(value: &str) -> Result<bool, String> {
     }
 }
 
-fn parse_latency(value: &str) -> Result<u32, String> {
-    let frames: u32 = parse_number(value)?;
-    if frames > MAX_TEST_LATENCY {
-        return Err(format!(
-            "The latency must be 0 to {MAX_TEST_LATENCY} frames."
-        ));
+/// Read a device, for example `d3` or `3`.
+fn parse_device(value: &str) -> Result<DeviceId, String> {
+    let number = value.strip_prefix('d').unwrap_or(value);
+    match number.parse::<u32>() {
+        Ok(id) if id > 0 => Ok(DeviceId(id)),
+        _ => Err(format!(
+            "`{value}` is not a device. Type for example `d3`. `fx <CHANNEL>` shows the devices."
+        )),
     }
-    Ok(frames)
+}
+
+/// Read a chain position (from 1). Give the index (from 0).
+fn parse_position(value: &str) -> Result<usize, String> {
+    let number: usize = parse_number(value)?;
+    number
+        .checked_sub(1)
+        .ok_or_else(|| "Positions start at 1.".into())
 }
 
 /// Read a scene number (from 1). Give the scene index (from 0).
@@ -799,7 +846,45 @@ mod tests {
     }
 
     #[test]
-    fn reads_send_and_latency() {
+    fn reads_fx_commands() {
+        assert_eq!(
+            parse("fx r1"),
+            Ok(Some(ConsoleCommand::Fx(ChannelTarget::Return(ReturnId(1)))))
+        );
+        assert_eq!(
+            parse("addfx master reverb"),
+            Ok(Some(ConsoleCommand::AddFx(
+                ChannelTarget::Master,
+                DeviceKind::Reverb
+            )))
+        );
+        assert_eq!(
+            parse("removefx d3"),
+            Ok(Some(ConsoleCommand::RemoveFx(DeviceId(3))))
+        );
+        assert_eq!(
+            parse("movefx 3 1"),
+            Ok(Some(ConsoleCommand::MoveFx(DeviceId(3), 0)))
+        );
+        assert_eq!(
+            parse("bypass d2 on"),
+            Ok(Some(ConsoleCommand::Bypass(DeviceId(2), true)))
+        );
+        assert_eq!(
+            parse("fxparam d2 1 -24"),
+            Ok(Some(ConsoleCommand::FxParam(DeviceId(2), 0, -24.0)))
+        );
+        assert_eq!(
+            parse("learnfx d2 3"),
+            Ok(Some(ConsoleCommand::LearnFx(DeviceId(2), 2)))
+        );
+        assert!(parse("addfx 1 chorus").is_err());
+        assert!(parse("removefx d0").is_err());
+        assert!(parse("movefx d1 0").is_err());
+    }
+
+    #[test]
+    fn reads_send() {
         assert_eq!(
             parse("send 1 r1 -6db pre"),
             Ok(Some(ConsoleCommand::Send {
@@ -814,11 +899,7 @@ mod tests {
         };
         assert!(!pre_fader);
         assert!(parse("send 1 r1 0.5 middle").is_err());
-        assert_eq!(
-            parse("latency 2 256"),
-            Ok(Some(ConsoleCommand::Latency(TrackId(2), 256)))
-        );
-        assert!(parse("latency 2 99999").is_err());
+        assert!(parse("latency 2 256").is_err());
     }
 
     #[test]

@@ -6,12 +6,14 @@
 //!    device events. This never waits for the audio thread.
 //! 2. Updates the meter displays.
 //! 3. Shows the views: the transport bar, the Session view or the mixer, and
-//!    the instrument panel of the armed MIDI track. The views give a list of
-//!    [`Action`] values. The computer keyboard gives note actions.
+//!    the device panel (instrument and effects) of the selected channel. The
+//!    views give a list of [`Action`] values. The computer keyboard gives note
+//!    actions.
 //! 4. Applies the actions to the controller.
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
+mod devices;
 mod instrument;
 mod keyboard;
 mod midi;
@@ -111,6 +113,8 @@ struct SounderApp {
     keyboard: ComputerKeyboard,
     show_midi: bool,
     midi_ports: MidiPorts,
+    /// The channel of the device panel. `None` selects the armed track.
+    device_channel: Option<ChannelTarget>,
 }
 
 impl SounderApp {
@@ -128,6 +132,7 @@ impl SounderApp {
             keyboard: ComputerKeyboard::default(),
             show_midi: false,
             midi_ports: MidiPorts::default(),
+            device_channel: None,
         }
     }
 
@@ -368,13 +373,11 @@ impl eframe::App for SounderApp {
         egui::Panel::bottom("status").show(ui, |ui| {
             self.status_bar(ui, &controller);
         });
-        if controller.project().tracks().iter().any(|t| t.is_midi()) {
-            egui::Panel::bottom("instrument").show(ui, |ui| {
-                ui.add_space(4.0);
-                instrument::show(ui, &controller, &mut actions);
-                ui.add_space(4.0);
-            });
-        }
+        egui::Panel::bottom("devices").show(ui, |ui| {
+            ui.add_space(4.0);
+            devices::show(ui, &controller, &mut self.device_channel, &mut actions);
+            ui.add_space(4.0);
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.view, View::Session, "Session")

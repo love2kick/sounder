@@ -4,11 +4,13 @@
 //! model directly. It gets a compiled render graph instead.
 
 pub mod clip;
+pub mod device;
 pub mod midi;
 pub mod project;
 pub mod session;
 
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
+pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, RecordedEvent,
     SamplerSample, notes_from_recording,

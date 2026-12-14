@@ -4,8 +4,9 @@
 //! its own envelope → amplitude envelope. The voices are mono. The synth adds
 //! them and gives the same signal on both sides.
 
+use crate::device::Device;
 use crate::envelope::Adsr;
-use crate::filter::SvfLowPass;
+use crate::filter::Svf;
 use crate::instrument::{self, Instrument, NoteState, Voice};
 use crate::oscillator::{WaveOscillator, Waveform};
 use crate::param::{ParamInfo, Unit, note_frequency};
@@ -72,7 +73,7 @@ struct SynthVoice {
     filter_env: Adsr,
     osc1: WaveOscillator,
     osc2: WaveOscillator,
-    filter: SvfLowPass,
+    filter: Svf,
 }
 
 impl Voice for SynthVoice {
@@ -135,7 +136,7 @@ impl Synth {
             filter_env,
             osc1: WaveOscillator::default(),
             osc2: WaveOscillator::default(),
-            filter: SvfLowPass::new(),
+            filter: Svf::new(),
         };
         Self {
             sample_rate,
@@ -200,24 +201,6 @@ impl Instrument for Synth {
         }
     }
 
-    fn set_param(&mut self, index: usize, value: f32) {
-        let Some(info) = PARAMS.get(index) else {
-            return;
-        };
-        let value = info.clamp(value);
-        self.params[index] = value;
-        match index {
-            CUTOFF => self.cutoff.set_target(value),
-            RESONANCE => self.resonance.set_target(value),
-            OSC2_MIX => self.osc2_mix.set_target(value),
-            VOLUME => self.volume.set_target(db_to_gain(value)),
-            ATTACK | DECAY | SUSTAIN | RELEASE | FILTER_DECAY | FILTER_SUSTAIN => {
-                self.update_envelopes();
-            }
-            _ => {}
-        }
-    }
-
     fn next_frame(&mut self) -> (f32, f32) {
         let cutoff = self.cutoff.next_value();
         let resonance = self.resonance.next_value();
@@ -248,6 +231,32 @@ impl Instrument for Synth {
         }
         let out = sum * VOICE_GAIN * volume;
         (out, out)
+    }
+}
+
+impl Device for Synth {
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(info) = PARAMS.get(index) else {
+            return;
+        };
+        let value = info.clamp(value);
+        self.params[index] = value;
+        match index {
+            CUTOFF => self.cutoff.set_target(value),
+            RESONANCE => self.resonance.set_target(value),
+            OSC2_MIX => self.osc2_mix.set_target(value),
+            VOLUME => self.volume.set_target(db_to_gain(value)),
+            ATTACK | DECAY | SUSTAIN | RELEASE | FILTER_DECAY | FILTER_SUSTAIN => {
+                self.update_envelopes();
+            }
+            _ => {}
+        }
+    }
+
+    /// Add the instrument signal to the input.
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let (l, r) = self.next_frame();
+        (left + l, right + r)
     }
 }
 

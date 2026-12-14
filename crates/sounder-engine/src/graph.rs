@@ -4,31 +4,41 @@
 //! to the engine. The graph is a flat structure: the audio thread processes it
 //! without allocation. The signal flow for each frame:
 //!
-//! 1. Each track: (arrangement clip + session clips) → test device → latency
+//! 1. Each track: (arrangement clip + session clips) → device chain → latency
 //!    compensation → channel. A session clip that plays mutes the arrangement
 //!    clip of its track (see [`crate::session`]). On a MIDI track, the MIDI
 //!    clips and the MIDI input (if the track is armed) give note events to the
-//!    instrument, and the instrument output joins the track signal.
+//!    instrument, and the instrument output joins the track signal before the
+//!    device chain.
 //! 2. Each track send adds the signal before the channel (pre-fader) or after
 //!    it (post-fader) to the input of a return track.
-//! 3. Each return track: input → channel.
-//! 4. The master channel gets the sum of all tracks and return tracks.
+//! 3. Each return track: input → device chain → latency compensation → channel.
+//! 4. The master gets the sum of all tracks and return tracks: device chain →
+//!    channel.
 //!
-//! Latency compensation: each track gets a delay, so that all tracks have the
-//! same total latency (the largest device latency). The clip players read that
-//! many frames ahead of the transport, so the output stays in time with the
-//! transport and the metronome.
+//! Latency compensation on three levels:
+//!
+//! - Each track gets a delay, so that all tracks have the latency of the
+//!   slowest track chain.
+//! - Each return track gets a delay, so that all return tracks have the
+//!   latency of the slowest return chain. The direct path of each track to
+//!   the master gets the same delay.
+//! - The master chain delays all signals by the same time.
+//!
+//! The clip players read the sum of the three latencies ahead of the
+//! transport, so the output stays in time with the transport and the metronome.
 
 use std::sync::Arc;
 
 use rtrb::Producer;
 use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
 use sounder_model::{
-    ChannelTarget, ClipParams, InstrumentKind, InstrumentModel, LaunchMode, Project, RecordedEvent,
-    ReturnId, TrackId,
+    ChannelTarget, ClipParams, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, Project,
+    RecordedEvent, ReturnId, TrackId,
 };
 
 use crate::clip::{ClipPlayer, TransportFrame};
+use crate::devices::DeviceChain;
 use crate::midi::{MidiMessage, NoteBuffer, TimedMidi};
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
@@ -78,17 +88,21 @@ struct TrackNode {
     /// The note events of the current frame.
     notes: NoteBuffer,
     session: SessionLane,
-    /// The test device: a pure delay that reports its latency.
-    device: DelayLine,
+    devices: DeviceChain,
     /// The delay that brings this track to the latency of the slowest track.
     compensation: DelayLine,
     strip: ChannelStrip,
     sends: Vec<SendNode>,
+    /// The delay of the direct path to the master: the latency of the slowest return chain.
+    direct: DelayLine,
 }
 
 /// A return track in the render graph.
 struct ReturnNode {
     id: ReturnId,
+    devices: DeviceChain,
+    /// The delay that brings this return track to the latency of the slowest return chain.
+    compensation: DelayLine,
     strip: ChannelStrip,
     /// The sum of the sends for the current frame.
     input: (f32, f32),
@@ -99,9 +113,12 @@ pub struct RenderGraph {
     sample_rate: u32,
     tracks: Vec<TrackNode>,
     returns: Vec<ReturnNode>,
+    master_devices: DeviceChain,
     master: ChannelStrip,
-    /// The largest track latency in frames.
+    /// The total latency in frames: slowest track chain + slowest return chain + master chain.
     latency: u32,
+    /// The samples per tick that the devices know, to tell them a tempo change.
+    tempo: f64,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -122,17 +139,36 @@ impl std::fmt::Debug for RenderGraph {
 pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
     let rate = sample_rate as f32;
     let send_ramp = SmoothedValue::ramp_samples_for(SEND_RAMP_SECONDS, rate);
-    let latency = project
+    let track_chains: Vec<DeviceChain> = project
         .tracks()
         .iter()
-        .map(|t| t.test_latency)
+        .map(|t| DeviceChain::new(&t.devices, sample_rate))
+        .collect();
+    let return_chains: Vec<DeviceChain> = project
+        .returns()
+        .iter()
+        .map(|r| DeviceChain::new(&r.devices, sample_rate))
+        .collect();
+    let master_devices = DeviceChain::new(
+        project.devices(ChannelTarget::Master).unwrap_or_default(),
+        sample_rate,
+    );
+    let track_latency = track_chains
+        .iter()
+        .map(DeviceChain::latency)
+        .max()
+        .unwrap_or(0);
+    let return_latency = return_chains
+        .iter()
+        .map(DeviceChain::latency)
         .max()
         .unwrap_or(0);
 
     let tracks = project
         .tracks()
         .iter()
-        .map(|track| {
+        .zip(track_chains)
+        .map(|(track, devices)| {
             let player = track
                 .clip
                 .as_ref()
@@ -167,10 +203,11 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
                 midi_out: track.midi_out,
                 notes: NoteBuffer::default(),
                 session: SessionLane::new(track, sample_rate),
-                device: DelayLine::new(track.test_latency as usize),
-                compensation: DelayLine::new((latency - track.test_latency) as usize),
+                compensation: DelayLine::new((track_latency - devices.latency()) as usize),
+                devices,
                 strip: ChannelStrip::new(&track.channel, rate),
                 sends,
+                direct: DelayLine::new(return_latency as usize),
             }
         })
         .collect();
@@ -178,19 +215,25 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
     let returns = project
         .returns()
         .iter()
-        .map(|ret| ReturnNode {
+        .zip(return_chains)
+        .map(|(ret, devices)| ReturnNode {
             id: ret.id,
+            compensation: DelayLine::new((return_latency - devices.latency()) as usize),
+            devices,
             strip: ChannelStrip::new(&ret.channel, rate),
             input: (0.0, 0.0),
         })
         .collect();
 
+    let latency = track_latency + return_latency + master_devices.latency();
     let mut graph = Box::new(RenderGraph {
         sample_rate,
         tracks,
         returns,
+        master_devices,
         master: ChannelStrip::new(project.master(), rate),
         latency,
+        tempo: 0.0,
     });
     graph.update_solo();
     graph
@@ -240,7 +283,7 @@ impl RenderGraph {
         self.returns.len()
     }
 
-    /// The largest track latency in frames.
+    /// The total latency of the device chains in frames.
     pub fn latency(&self) -> u32 {
         self.latency
     }
@@ -284,8 +327,9 @@ impl RenderGraph {
                 // A clip that played notes is gone: end the notes, so none hangs.
                 node.instrument.release_all();
             }
-            track.device.copy_state_from(&previous.device);
+            track.devices.take_state_from(&mut previous.devices);
             track.compensation.copy_state_from(&previous.compensation);
+            track.direct.copy_state_from(&previous.direct);
             track.strip.take_state_from(&previous.strip);
             for (send, ret) in track.sends.iter_mut().zip(&self.returns) {
                 let old_index = old.returns.iter().position(|r| r.id == ret.id);
@@ -295,11 +339,16 @@ impl RenderGraph {
             }
         }
         for ret in &mut self.returns {
-            if let Some(previous) = old.returns.iter().find(|r| r.id == ret.id) {
+            if let Some(previous) = old.returns.iter_mut().find(|r| r.id == ret.id) {
+                ret.devices.take_state_from(&mut previous.devices);
+                ret.compensation.copy_state_from(&previous.compensation);
                 ret.strip.take_state_from(&previous.strip);
             }
         }
+        self.master_devices.take_state_from(&mut old.master_devices);
         self.master.take_state_from(&old.master);
+        // Tell the devices the tempo at the next frame.
+        self.tempo = 0.0;
         self.update_solo();
     }
 
@@ -366,6 +415,34 @@ impl RenderGraph {
             }
             None => false,
         }
+    }
+
+    /// All device chains of the graph.
+    fn chains_mut(&mut self) -> impl Iterator<Item = &mut DeviceChain> {
+        self.tracks
+            .iter_mut()
+            .map(|t| &mut t.devices)
+            .chain(self.returns.iter_mut().map(|r| &mut r.devices))
+            .chain(std::iter::once(&mut self.master_devices))
+    }
+
+    /// Change a device parameter. Give `false` if the device is not in the graph.
+    pub(crate) fn set_device_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
+        self.chains_mut()
+            .any(|chain| chain.set_param(device, index, value))
+    }
+
+    /// Turn the bypass of a device on or off. Give `false` if the device is not in the graph.
+    pub(crate) fn set_device_bypass(&mut self, device: DeviceId, bypass: bool) -> bool {
+        self.chains_mut()
+            .any(|chain| chain.set_bypass(device, bypass))
+    }
+
+    /// Tell if the graph has the device.
+    pub fn has_device(&self, device: DeviceId) -> bool {
+        self.tracks.iter().any(|t| t.devices.has_device(device))
+            || self.returns.iter().any(|r| r.devices.has_device(device))
+            || self.master_devices.has_device(device)
     }
 
     fn track_mut(&mut self, track: TrackId) -> Option<&mut TrackNode> {
@@ -573,6 +650,13 @@ impl RenderGraph {
             position: transport.position + f64::from(self.latency) / transport.samples_per_tick,
             ..*transport
         };
+        if transport.samples_per_tick != self.tempo {
+            self.tempo = transport.samples_per_tick;
+            let rate = f64::from(self.sample_rate);
+            for chain in self.chains_mut() {
+                chain.set_tempo(transport.samples_per_tick, rate);
+            }
+        }
         for ret in &mut self.returns {
             ret.input = (0.0, 0.0);
         }
@@ -625,7 +709,7 @@ impl RenderGraph {
             track.notes.clear();
             let left = arr_left * level + session_left + inst_left;
             let right = arr_right * level + session_right + inst_right;
-            let (left, right) = track.device.process(left, right);
+            let (left, right) = track.devices.process(left, right);
             let (left, right) = track.compensation.process(left, right);
             let (pre, post) = track.strip.process(left, right);
             for (send, ret) in track.sends.iter_mut().zip(&mut self.returns) {
@@ -634,15 +718,19 @@ impl RenderGraph {
                 ret.input.0 += source.0 * level;
                 ret.input.1 += source.1 * level;
             }
-            sum.0 += post.0;
-            sum.1 += post.1;
+            let direct = track.direct.process(post.0, post.1);
+            sum.0 += direct.0;
+            sum.1 += direct.1;
         }
         for ret in &mut self.returns {
-            let (_, post) = ret.strip.process(ret.input.0, ret.input.1);
+            let (left, right) = ret.devices.process(ret.input.0, ret.input.1);
+            let (left, right) = ret.compensation.process(left, right);
+            let (_, post) = ret.strip.process(left, right);
             sum.0 += post.0;
             sum.1 += post.1;
         }
-        self.master.process(sum.0, sum.1).1
+        let (left, right) = self.master_devices.process(sum.0, sum.1);
+        self.master.process(left, right).1
     }
 }
 
@@ -776,20 +864,72 @@ mod tests {
         assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.125).abs() < 1e-6);
     }
 
+    /// Add a compressor with a lookahead of `frames` frames that does not compress.
+    fn add_lookahead(project: &mut Project, target: ChannelTarget, frames: u32) -> DeviceId {
+        use sounder_dsp::effects::compressor;
+        use sounder_model::DeviceKind;
+
+        let mut params = sounder_dsp::param::defaults(&compressor::PARAMS);
+        params[compressor::THRESHOLD] = 0.0;
+        params[compressor::LOOKAHEAD] = frames as f32 / RATE as f32;
+        project
+            .add_device(target, DeviceKind::Compressor, params)
+            .unwrap()
+    }
+
     #[test]
     fn latency_compensation_aligns_tracks_with_transport() {
         let mut project = Project::new();
         add_constant_track(&mut project, 0.25, 960.0); // sample 24000
         let slow = add_constant_track(&mut project, 0.125, 960.0);
-        project.track_mut(slow).unwrap().test_latency = 100;
+        add_lookahead(&mut project, ChannelTarget::Track(slow), 96);
         let mut graph = compile(&project, RATE);
-        assert_eq!(graph.latency(), 100);
+        assert_eq!(graph.latency(), 96);
         let out = run(&mut graph, &mut playing_transport(), 25_000);
         assert_eq!(out[23_999], 0.0);
         assert!(
             (out[24_000] - 0.375).abs() < 1e-6,
             "both tracks start in time"
         );
+    }
+
+    #[test]
+    fn return_and_master_latency_stay_in_time() {
+        // A dry track, and a send into a return with a lookahead, and a master lookahead:
+        // the dry signal and the return signal start at the same sample, in time with the transport.
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.25, 960.0);
+        let ret = project.add_return("A");
+        project.set_send(track, ret, 1.0, false);
+        add_lookahead(&mut project, ChannelTarget::Return(ret), 48);
+        add_lookahead(&mut project, ChannelTarget::Master, 24);
+        let mut graph = compile(&project, RATE);
+        assert_eq!(graph.latency(), 72);
+        let out = run(&mut graph, &mut playing_transport(), 25_000);
+        assert_eq!(out[23_999], 0.0);
+        assert!((out[24_000] - 0.5).abs() < 1e-6, "{}", out[24_000]);
+    }
+
+    #[test]
+    fn device_commands_reach_chains() {
+        use sounder_dsp::effects::utility;
+        use sounder_model::DeviceKind;
+
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        let mut params = sounder_dsp::param::defaults(&utility::PARAMS);
+        params[utility::GAIN] = -6.0206;
+        let device = project
+            .add_device(ChannelTarget::Track(track), DeviceKind::Utility, params)
+            .unwrap();
+        let mut graph = compile(&project, RATE);
+        let mut transport = playing_transport();
+        assert!((last(&mut graph, &mut transport, 2_000) - 0.25).abs() < 1e-3);
+        assert!(graph.has_device(device));
+        assert!(graph.set_device_param(device, utility::GAIN, 0.0));
+        assert!((last(&mut graph, &mut transport, 2_000) - 0.5).abs() < 1e-3);
+        assert!(graph.set_device_bypass(device, true));
+        assert!(!graph.set_device_bypass(DeviceId(99), true));
     }
 
     #[test]

@@ -1,14 +1,15 @@
 //! The instrument interface and the voice allocation of polyphonic instruments.
 //!
-//! An instrument gets note events and makes a stereo signal. The interface is
-//! small on purpose: a later phase puts it into a general device interface.
+//! An instrument is a [`Device`] that also gets note events. Its
+//! [`Device::process`] adds the instrument signal to the input.
 
+use crate::device::Device;
 use crate::envelope::Adsr;
 
 /// A sound source that notes play.
 ///
 /// All methods run in the audio thread: they must not allocate, lock or do I/O.
-pub trait Instrument: Send {
+pub trait Instrument: Device {
     /// Start a note. `velocity` is from 1 to 127.
     fn note_on(&mut self, pitch: u8, velocity: u8);
 
@@ -17,9 +18,6 @@ pub trait Instrument: Send {
 
     /// End all notes: the release stage starts for all voices.
     fn release_all(&mut self);
-
-    /// Change parameter `index`. An index out of range does nothing.
-    fn set_param(&mut self, index: usize, value: f32);
 
     /// Give the next left and right sample.
     fn next_frame(&mut self) -> (f32, f32);

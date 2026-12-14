@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::clip::ClipModel;
+use crate::device::{DeviceId, DeviceKind, DeviceModel};
 use crate::midi::{InstrumentModel, MidiArrangementClip};
 use crate::session::{SceneModel, SlotModel};
 
@@ -108,11 +109,8 @@ pub struct TrackModel {
     pub channel: ChannelModel,
     /// The sends. A return track without a send entry gets no signal.
     pub sends: Vec<SendModel>,
-    /// The latency of a test device on the track in frames. 0 means no device.
-    ///
-    /// The test device is a pure delay that reports its latency. It lets the
-    /// latency compensation work before real devices exist.
-    pub test_latency: u32,
+    /// The effect devices after the clips and the instrument, in signal order.
+    pub devices: Vec<DeviceModel>,
 }
 
 impl TrackModel {
@@ -131,6 +129,8 @@ pub struct ReturnModel {
     pub name: String,
     /// The mixer channel.
     pub channel: ChannelModel,
+    /// The effect devices before the channel, in signal order.
+    pub devices: Vec<DeviceModel>,
 }
 
 /// The project: the full editable state of the mix.
@@ -140,8 +140,10 @@ pub struct Project {
     returns: Vec<ReturnModel>,
     scenes: Vec<SceneModel>,
     master: ChannelModel,
+    master_devices: Vec<DeviceModel>,
     next_track: u32,
     next_return: u32,
+    next_device: u32,
 }
 
 impl Default for Project {
@@ -158,8 +160,10 @@ impl Project {
             returns: Vec::new(),
             scenes: Vec::new(),
             master: ChannelModel::default(),
+            master_devices: Vec::new(),
             next_track: 1,
             next_return: 1,
+            next_device: 1,
         }
     }
 
@@ -247,7 +251,7 @@ impl Project {
             slots: vec![None; self.scenes.len()],
             channel: ChannelModel::default(),
             sends: Vec::new(),
-            test_latency: 0,
+            devices: Vec::new(),
         });
         id
     }
@@ -289,6 +293,7 @@ impl Project {
             id,
             name: name.into(),
             channel: ChannelModel::default(),
+            devices: Vec::new(),
         });
         id
     }
@@ -327,6 +332,123 @@ impl Project {
                 .map(|r| &mut r.channel),
             ChannelTarget::Master => Some(&mut self.master),
         }
+    }
+
+    /// The device chain of a mixer channel. `None` if the channel does not exist.
+    pub fn devices(&self, target: ChannelTarget) -> Option<&[DeviceModel]> {
+        match target {
+            ChannelTarget::Track(id) => self.track(id).map(|t| &t.devices[..]),
+            ChannelTarget::Return(id) => self.return_track(id).map(|r| &r.devices[..]),
+            ChannelTarget::Master => Some(&self.master_devices),
+        }
+    }
+
+    fn devices_mut(&mut self, target: ChannelTarget) -> Option<&mut Vec<DeviceModel>> {
+        match target {
+            ChannelTarget::Track(id) => self.track_mut(id).map(|t| &mut t.devices),
+            ChannelTarget::Return(id) => self
+                .returns
+                .iter_mut()
+                .find(|r| r.id == id)
+                .map(|r| &mut r.devices),
+            ChannelTarget::Master => Some(&mut self.master_devices),
+        }
+    }
+
+    /// All device chains with their channels.
+    fn chains_mut(&mut self) -> impl Iterator<Item = (ChannelTarget, &mut Vec<DeviceModel>)> {
+        let tracks = self
+            .tracks
+            .iter_mut()
+            .map(|t| (ChannelTarget::Track(t.id), &mut t.devices));
+        let returns = self
+            .returns
+            .iter_mut()
+            .map(|r| (ChannelTarget::Return(r.id), &mut r.devices));
+        tracks.chain(returns).chain(std::iter::once((
+            ChannelTarget::Master,
+            &mut self.master_devices,
+        )))
+    }
+
+    /// Add a device at the end of the chain of a channel. Give its ID.
+    ///
+    /// Gives `None` if the channel does not exist.
+    pub fn add_device(
+        &mut self,
+        target: ChannelTarget,
+        kind: DeviceKind,
+        params: Vec<f32>,
+    ) -> Option<DeviceId> {
+        let id = DeviceId(self.next_device);
+        let chain = self.devices_mut(target)?;
+        chain.push(DeviceModel {
+            id,
+            kind,
+            params,
+            bypass: false,
+        });
+        self.next_device += 1;
+        Some(id)
+    }
+
+    /// Give the channel and the chain position of a device, or `None`.
+    pub fn device_location(&self, id: DeviceId) -> Option<(ChannelTarget, usize)> {
+        let tracks = self
+            .tracks
+            .iter()
+            .map(|t| (ChannelTarget::Track(t.id), &t.devices));
+        let returns = self
+            .returns
+            .iter()
+            .map(|r| (ChannelTarget::Return(r.id), &r.devices));
+        tracks
+            .chain(returns)
+            .chain(std::iter::once((
+                ChannelTarget::Master,
+                &self.master_devices,
+            )))
+            .find_map(|(target, chain)| {
+                chain
+                    .iter()
+                    .position(|d| d.id == id)
+                    .map(|index| (target, index))
+            })
+    }
+
+    /// The device with the ID `id`.
+    pub fn device(&self, id: DeviceId) -> Option<&DeviceModel> {
+        let (target, index) = self.device_location(id)?;
+        self.devices(target)?.get(index)
+    }
+
+    /// The device with the ID `id`, for a change.
+    pub fn device_mut(&mut self, id: DeviceId) -> Option<&mut DeviceModel> {
+        self.chains_mut()
+            .find_map(|(_, chain)| chain.iter_mut().find(|d| d.id == id))
+    }
+
+    /// Remove a device. Give the removed device.
+    pub fn remove_device(&mut self, id: DeviceId) -> Option<DeviceModel> {
+        self.chains_mut().find_map(|(_, chain)| {
+            let index = chain.iter().position(|d| d.id == id)?;
+            Some(chain.remove(index))
+        })
+    }
+
+    /// Move a device to `position` in its chain. A position after the end moves it to the end.
+    ///
+    /// Gives `false` if the device does not exist.
+    pub fn move_device(&mut self, id: DeviceId, position: usize) -> bool {
+        self.chains_mut().any(|(_, chain)| {
+            let Some(index) = chain.iter().position(|d| d.id == id) else {
+                return false;
+            };
+            let device = chain.remove(index);
+            let position = position.min(chain.len());
+            chain.insert(position, device);
+            true
+        })
     }
 
     /// Set a send from a track to a return track. Give the new send.
@@ -386,6 +508,61 @@ mod tests {
             }),
             mode: crate::LaunchMode::Trigger,
         }
+    }
+
+    #[test]
+    fn devices_add_move_and_remove() {
+        let mut project = Project::new();
+        let track = project.add_track("a", None, None);
+        let ret = project.add_return("A");
+        let target = ChannelTarget::Track(track);
+        let eq = project
+            .add_device(target, DeviceKind::Eq, vec![0.0])
+            .unwrap();
+        let comp = project
+            .add_device(target, DeviceKind::Compressor, vec![])
+            .unwrap();
+        let verb = project
+            .add_device(ChannelTarget::Return(ret), DeviceKind::Reverb, vec![])
+            .unwrap();
+        let limit = project
+            .add_device(ChannelTarget::Master, DeviceKind::Utility, vec![])
+            .unwrap();
+        assert_eq!(
+            (eq, comp, verb, limit),
+            (DeviceId(1), DeviceId(2), DeviceId(3), DeviceId(4))
+        );
+        assert!(
+            project
+                .add_device(ChannelTarget::Track(TrackId(9)), DeviceKind::Eq, vec![])
+                .is_none()
+        );
+
+        assert_eq!(
+            project.device_location(verb),
+            Some((ChannelTarget::Return(ret), 0))
+        );
+        assert_eq!(
+            project.device_location(limit),
+            Some((ChannelTarget::Master, 0))
+        );
+        assert!(project.move_device(comp, 0));
+        let order: Vec<DeviceId> = project
+            .devices(target)
+            .unwrap()
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(order, [comp, eq]);
+
+        project.device_mut(eq).unwrap().bypass = true;
+        assert!(project.device(eq).unwrap().bypass);
+        assert_eq!(
+            project.remove_device(eq).map(|d| d.kind),
+            Some(DeviceKind::Eq)
+        );
+        assert!(project.device(eq).is_none());
+        assert!(!project.move_device(eq, 0));
     }
 
     #[test]

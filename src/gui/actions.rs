@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, ClipParams, InstrumentKind, LaunchMode, LoopRange, Quantization,
-    ReturnId, TrackId,
+    ChannelParam, ChannelTarget, ClipParams, DeviceId, DeviceKind, InstrumentKind, LaunchMode,
+    LoopRange, Quantization, ReturnId, TrackId,
 };
 
 use crate::controller::{Controller, LearnTarget};
@@ -130,6 +130,16 @@ pub enum Action {
     CancelLearn,
     /// Remove the MIDI controller connection of a target.
     ForgetLearn(LearnTarget),
+    /// Add an effect device at the end of the chain of a channel.
+    AddDevice(ChannelTarget, DeviceKind),
+    /// Remove an effect device.
+    RemoveDevice(DeviceId),
+    /// Move an effect device to a position (from 0) in its chain.
+    MoveDevice(DeviceId, usize),
+    /// Turn the bypass of an effect device on or off.
+    DeviceBypass(DeviceId, bool),
+    /// Set a parameter of an effect device (device, parameter index, value).
+    DeviceParam(DeviceId, usize, f32),
 }
 
 /// The number of times that "put on timeline" repeats a clip.
@@ -220,6 +230,15 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::Learn(target) => controller.start_learn(target),
         Action::CancelLearn => controller.cancel_learn(),
         Action::ForgetLearn(target) => controller.forget_learn(target),
+        Action::AddDevice(target, kind) => {
+            controller.add_device(target, kind)?;
+        }
+        Action::RemoveDevice(id) => controller.remove_device(id)?,
+        Action::MoveDevice(id, position) => controller.move_device(id, position)?,
+        Action::DeviceBypass(id, bypass) => controller.set_device_bypass(id, bypass)?,
+        Action::DeviceParam(id, index, value) => {
+            controller.set_device_param(id, index, value)?;
+        }
     }
     Ok(())
 }

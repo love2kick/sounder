@@ -11,13 +11,17 @@
 //! three scenes in the Session view with the same files in the clip slots.
 //! A MIDI track with the synth plays chords in the "Groove" and "Full" scenes.
 //! It is armed: the computer keyboard plays it.
+//!
+//! The FX return track has a tempo-synced delay and a reverb. The drums have
+//! a compressor and the bass has an EQ.
 
 use std::path::{Path, PathBuf};
 
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_dsp::effects::{compressor, echo, eq, reverb};
 use sounder_dsp::synth;
-use sounder_engine::{ChannelParam, ChannelTarget, InstrumentKind};
+use sounder_engine::{ChannelParam, ChannelTarget, DeviceKind, InstrumentKind};
 use sounder_model::{MidiClip, Note};
 
 use crate::controller::Controller;
@@ -113,7 +117,53 @@ pub struct DemoTrack {
     /// The scenes (indexes in [`SCENES`]) that have this file in a clip slot.
     /// A loop repeats in the slot, a one-shot plays one time.
     pub scenes: &'static [usize],
+    /// The effects of the track.
+    pub effects: &'static [DemoEffect],
 }
+
+/// An effect device of the demo: its kind and the parameter values that are
+/// not the defaults (parameter index, value).
+pub type DemoEffect = (DeviceKind, &'static [(usize, f32)]);
+
+/// The effects of the FX return track: a dotted-eighth delay into a full-wet reverb.
+const RETURN_EFFECTS: &[DemoEffect] = &[
+    (
+        DeviceKind::Delay,
+        &[(echo::SYNC, 3.0), (echo::FEEDBACK, 0.3), (echo::MIX, 0.3)],
+    ),
+    (
+        DeviceKind::Reverb,
+        &[
+            (reverb::SIZE, 0.8),
+            (reverb::DAMPING, 0.45),
+            (reverb::PRE_DELAY, 0.02),
+            (reverb::MIX, 1.0),
+        ],
+    ),
+];
+
+/// The compressor of the drums.
+const DRUM_EFFECTS: &[DemoEffect] = &[(
+    DeviceKind::Compressor,
+    &[
+        (compressor::THRESHOLD, -20.0),
+        (compressor::RATIO, 3.0),
+        (compressor::ATTACK, 0.005),
+        (compressor::RELEASE, 0.12),
+        (compressor::MAKEUP, 3.0),
+    ],
+)];
+
+/// The EQ of the bass: a little more low end, less high end.
+const BASS_EFFECTS: &[DemoEffect] = &[(
+    DeviceKind::Eq,
+    &[
+        (eq::LOW_FREQ, 80.0),
+        (eq::LOW_GAIN, 2.0),
+        (eq::HIGH_FREQ, 4_000.0),
+        (eq::HIGH_GAIN, -6.0),
+    ],
+)];
 
 /// The demo tracks, in the order of the mixer strips.
 pub const TRACKS: &[DemoTrack] = &[
@@ -126,6 +176,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: None,
         scenes: &[1, 2],
+        effects: DRUM_EFFECTS,
     },
     DemoTrack {
         file: "beat_funky_120.wav",
@@ -136,6 +187,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: None,
         scenes: &[2],
+        effects: &[],
     },
     DemoTrack {
         file: "hats_filtered_120.wav",
@@ -146,6 +198,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: -0.3,
         send_db: None,
         scenes: &[0, 1, 2],
+        effects: &[],
     },
     DemoTrack {
         file: "perc_crossed_120.wav",
@@ -156,6 +209,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.35,
         send_db: None,
         scenes: &[2],
+        effects: &[],
     },
     DemoTrack {
         file: "bass_sounder_120.wav",
@@ -166,6 +220,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: None,
         scenes: &[1, 2],
+        effects: BASS_EFFECTS,
     },
     DemoTrack {
         file: "vocal_count_in.wav",
@@ -176,6 +231,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: Some(-6.0),
         scenes: &[0],
+        effects: &[],
     },
     DemoTrack {
         file: "vocal_word_up.wav",
@@ -186,6 +242,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: Some(-6.0),
         scenes: &[1],
+        effects: &[],
     },
     DemoTrack {
         file: "vocal_check_this_out.wav",
@@ -196,6 +253,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: Some(-6.0),
         scenes: &[2],
+        effects: &[],
     },
     DemoTrack {
         file: "fx_alien_shot.wav",
@@ -206,6 +264,7 @@ pub const TRACKS: &[DemoTrack] = &[
         pan: 0.0,
         send_db: Some(-3.0),
         scenes: &[],
+        effects: &[],
     },
 ];
 
@@ -249,6 +308,7 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         ChannelParam::Volume(db_to_gain(MASTER_VOLUME_DB)),
     )?;
     let fx = controller.add_return(RETURN_NAME);
+    add_effects(controller, ChannelTarget::Return(fx), RETURN_EFFECTS)?;
     for scene in SCENES {
         controller.add_scene(scene);
     }
@@ -262,6 +322,7 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         if let Some(db) = track.send_db {
             controller.set_send(id, fx, db_to_gain(db), false)?;
         }
+        add_effects(controller, target, track.effects)?;
         for &scene in track.scenes {
             let looped = track.loop_bars.is_some();
             controller.load_into_slot(dir.join("audio").join(track.file), id, scene, looped)?;
@@ -282,6 +343,21 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Add the effects `effects` to the chain of a channel.
+fn add_effects(
+    controller: &mut Controller,
+    target: ChannelTarget,
+    effects: &[DemoEffect],
+) -> Result<(), String> {
+    for (kind, values) in effects {
+        let id = controller.add_device(target, *kind)?;
+        for &(index, value) in *values {
+            controller.set_device_param(id, index, value)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use sounder_io::import::{ImportOptions, import_audio_file};
@@ -290,6 +366,18 @@ mod tests {
 
     fn source_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("demo")
+    }
+
+    #[test]
+    fn effect_values_are_in_range() {
+        let all = TRACKS.iter().flat_map(|t| t.effects).chain(RETURN_EFFECTS);
+        for (kind, values) in all {
+            let params = sounder_engine::device_params(*kind);
+            for &(index, value) in *values {
+                let info = &params[index];
+                assert_eq!(info.clamp(value), value, "{kind:?} {}", info.name);
+            }
+        }
     }
 
     #[test]

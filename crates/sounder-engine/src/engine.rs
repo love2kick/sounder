@@ -4,7 +4,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
-    ChannelTarget, ClipParams, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
+    ChannelTarget, ClipParams, DeviceId, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
 };
 
 use crate::clip::TransportFrame;
@@ -72,7 +72,7 @@ pub enum Command {
     SetMetronome(bool),
     /// Use a new render graph. The old graph comes back through
     /// [`EngineHandle::pop_returned`]. Use it for structural changes: tracks,
-    /// return tracks and latency.
+    /// return tracks, devices and latency.
     SwapGraph(Box<RenderGraph>),
     /// Change a value of a mixer channel.
     SetChannel(ChannelTarget, ChannelParam),
@@ -116,6 +116,11 @@ pub enum Command {
     RecordSlot(TrackId, usize),
     /// Play a slot clip (track, scene index) at once, as if it started at the tick.
     PlaySlotFrom(TrackId, usize, f64),
+    /// Change a parameter of an effect device (device, parameter index, value).
+    /// A parameter that changes the latency needs a new render graph instead.
+    SetDeviceParam(DeviceId, usize, f32),
+    /// Turn the bypass of an effect device on or off.
+    SetDeviceBypass(DeviceId, bool),
 }
 
 /// A status message from the engine to the UI thread.
@@ -524,6 +529,12 @@ impl Engine {
                 }
                 Command::PlaySlotFrom(track, slot, tick) => {
                     self.graph.play_slot_from(track, slot, tick);
+                }
+                Command::SetDeviceParam(device, index, value) => {
+                    self.graph.set_device_param(device, index, value);
+                }
+                Command::SetDeviceBypass(device, bypass) => {
+                    self.graph.set_device_bypass(device, bypass);
                 }
             }
         }

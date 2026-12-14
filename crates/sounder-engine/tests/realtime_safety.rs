@@ -9,9 +9,11 @@ use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamCache};
 use sounder_core::time::TimeSignature;
+use sounder_dsp::effects::{compressor, echo, reverb};
+use sounder_dsp::param::defaults;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineSettings,
-    LaunchMode, LoopRange, Quantization, Status, TrackId, compile,
+    ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine,
+    EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, compile, device_params,
 };
 use sounder_model::{ClipModel, Project, SlotClip, SlotModel};
 
@@ -64,11 +66,17 @@ fn process_does_not_allocate() {
             .unwrap();
         handle.send(Command::SetVolume(0.5)).unwrap();
         if i == 20 {
-            // Structural changes: a new return track, sends and a test device latency.
+            // Structural changes: a new return track, sends and a device latency.
             let ret = project.add_return("A");
             project.set_send(first, ret, 0.5, false);
             project.set_send(second, ret, 0.3, true);
-            project.track_mut(second).unwrap().test_latency = 64;
+            let mut lookahead = defaults(&compressor::PARAMS);
+            lookahead[compressor::LOOKAHEAD] = 0.002;
+            project.add_device(
+                ChannelTarget::Track(second),
+                DeviceKind::Compressor,
+                lookahead,
+            );
             project.add_track("third", None, Some(memory_clip()));
             handle
                 .send(Command::SwapGraph(compile(&project, 48_000)))
@@ -381,4 +389,95 @@ fn midi_instruments_and_recording_need_no_allocation() {
         }
     }
     assert!(block.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn devices_do_not_allocate() {
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    let mut block = vec![0.0_f32; 256 * 2];
+
+    // All effect kinds on a track, a reverb return with a delay, and a master chain.
+    let mut project = Project::new();
+    let track = project.add_track("memory", None, Some(memory_clip()));
+    let ret = project.add_return("FX");
+    project.set_send(track, ret, 0.5, false);
+    let mut devices = Vec::new();
+    for kind in DeviceKind::ALL {
+        let params = defaults(device_params(kind));
+        devices.push(
+            project
+                .add_device(ChannelTarget::Track(track), kind, params)
+                .unwrap(),
+        );
+    }
+    let mut verb = defaults(&reverb::PARAMS);
+    verb[reverb::MIX] = 1.0;
+    let delay = project
+        .add_device(
+            ChannelTarget::Return(ret),
+            DeviceKind::Delay,
+            defaults(&echo::PARAMS),
+        )
+        .unwrap();
+    project.add_device(ChannelTarget::Return(ret), DeviceKind::Reverb, verb);
+    project.add_device(
+        ChannelTarget::Master,
+        DeviceKind::Compressor,
+        defaults(&compressor::PARAMS),
+    );
+    engine.set_graph(compile(&project, 48_000));
+    handle.send(Command::Play).unwrap();
+
+    let mut graphs_sent = 0;
+    for i in 0..120 {
+        if i == 10 {
+            // Value changes of all parameters of all devices, and bypass changes.
+            for (device, kind) in devices.iter().zip(DeviceKind::ALL) {
+                for (index, info) in device_params(kind).iter().enumerate() {
+                    handle
+                        .send(Command::SetDeviceParam(*device, index, info.max))
+                        .unwrap();
+                }
+                handle
+                    .send(Command::SetDeviceBypass(*device, true))
+                    .unwrap();
+            }
+            handle.send(Command::SetTempo(90.0)).unwrap();
+        }
+        if i == 30 {
+            for device in &devices {
+                handle
+                    .send(Command::SetDeviceBypass(*device, false))
+                    .unwrap();
+            }
+        }
+        if i == 50 {
+            // Chain changes: move, remove and add devices, and a new lookahead.
+            project.move_device(devices[0], 5);
+            project.remove_device(devices[2]);
+            project.move_device(delay, 1);
+            let mut lookahead = defaults(&compressor::PARAMS);
+            lookahead[compressor::LOOKAHEAD] = 0.005;
+            project.add_device(
+                ChannelTarget::Track(track),
+                DeviceKind::Compressor,
+                lookahead,
+            );
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+            graphs_sent += 1;
+        }
+        if i == 80 {
+            handle.send(Command::Stop).unwrap();
+            handle.send(Command::Play).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+    }
+    assert_eq!(
+        std::iter::from_fn(|| handle.pop_returned()).count(),
+        graphs_sent
+    );
+    assert!(engine.graph().has_device(delay));
 }
