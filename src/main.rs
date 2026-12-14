@@ -3,7 +3,8 @@
 mod app;
 mod cli;
 mod console;
-mod tracks;
+mod importer;
+mod views;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;

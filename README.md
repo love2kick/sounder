@@ -5,8 +5,9 @@ The model for the workflow is Ableton Live: a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer.
 
 > **Status:** early development. The application plays audio files on
-> tracks in time with a transport and a metronome. You control it with text
-> commands in the console.
+> tracks in time with a transport and a metronome. A mixer with return
+> tracks, sends, a master track and meters mixes the tracks. You control it
+> with text commands in the console.
 
 ## Goals
 
@@ -75,12 +76,26 @@ Tracks:
 | Command                   | Function                                                  |
 |---------------------------|-----------------------------------------------------------|
 | `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
-| `tracks`                  | Show the tracks: number, file, clip start, length, gain and storage. |
+| `tracks`                  | Show the tracks: number, file, clip start, length and storage. |
 | `remove <TRACK>`          | Remove a track.                                           |
-| `gain <TRACK> <GAIN>`     | Set the track gain (0 to 4), or in dB (`gain 2 -6db`, at most +12 dB). |
 | `move <TRACK> <BAR>`      | Move the clip of a track to the start of a bar.           |
 | `cliploop <TRACK> <BARS>` | Repeat the clip content for a number of bars.             |
 | `cliploop <TRACK> off`    | Play the clip content one time.                           |
+
+Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
+
+| Command                          | Function                                           |
+|----------------------------------|----------------------------------------------------|
+| `mixer`                          | Show all channels: volume, pan, mute, solo, sends and test devices. |
+| `meters`                         | Show the peak, RMS and peak hold of all channels. The command resets the peak hold. |
+| `gain <CHANNEL> <GAIN>`          | Set the volume (0 to 4), or in dB (`gain 2 -6db`, at most +12 dB). |
+| `pan <CHANNEL> <PAN>`            | Set the pan: -1 is left, 0 is center, 1 is right.  |
+| `mute <CHANNEL> on`, `off`       | Mute or unmute a channel.                          |
+| `solo <CHANNEL> on`, `off`       | Solo a track or a return track.                    |
+| `addreturn [NAME]`               | Add a return track.                                |
+| `removereturn <RETURN>`          | Remove a return track and all sends to it.         |
+| `send <TRACK> <RETURN> <GAIN> [pre\|post]` | Set a send level. The default is post-fader. `send 1 r1 0` turns the send off. |
+| `latency <TRACK> <FRAMES>`       | Put a test device with this latency on a track (0 to 48000 frames). 0 removes it. |
 
 Test tone:
 
@@ -94,7 +109,7 @@ Other:
 
 | Command        | Function                                                      |
 |----------------|---------------------------------------------------------------|
-| `peak`         | Show the peak level since the last `peak` command.            |
+| `peak`         | Show the output peak and the lowest limiter gain since the last `peak` command. |
 | `info`         | Show the output device, the stream format and the underruns.  |
 | `devices`      | Show the output devices.                                      |
 | `help`         | Show the list of commands.                                    |
@@ -110,6 +125,29 @@ Other:
   ticks.
 - If the position is after the loop end when you turn the loop on, the
   transport plays on and does not wrap.
+
+### Mixer behavior
+
+- Each track and each return track has a channel: volume, pan, mute and solo.
+  The master track has volume, pan and mute.
+- The pan is constant power. The center gives 0 dB on both sides. A hard pan
+  gives +3 dB on one side and silence on the other side.
+- A change of volume, pan, mute, solo or send level has a short ramp
+  (5 ms to 20 ms). Thus a change has no click.
+- A soloed track silences the tracks without solo. A soloed return track
+  silences the return tracks without solo. A track solo does not silence the
+  return tracks.
+- A post-fader send takes the signal after volume, pan, mute and solo. A
+  pre-fader send takes the signal before them. Thus a muted track still feeds
+  its pre-fader sends.
+- A limiter after the master track protects the output. No sample goes above
+  -0.3 dBFS. The master meter shows the level before the limiter.
+- The metronome and the test tone go directly to the limiter. The master
+  volume does not change them.
+- The `latency` command puts a test device on a track. The test device delays
+  the signal and reports its latency. The engine delays all other tracks by
+  the difference, and the clip players read ahead by the largest latency.
+  Thus all tracks stay in time with the transport and the metronome.
 
 ### Audio files
 
@@ -211,9 +249,27 @@ cargo test --workspace
   not drift.
 - A beat plays at the first sample at or after its exact time.
 
+### Render graph
+
+1. The UI thread keeps the project model (`sounder-model`): tracks with clips,
+   channels, sends and test devices, return tracks and the master track.
+2. After a structural change (track, return track, latency), the UI thread
+   compiles the model into a new render graph (`sounder_engine::compile`).
+   The compiler allocates all buffers and delay lines.
+3. The UI thread sends the graph with `Command::SwapGraph`.
+4. At the start of the next block, the engine moves the play state from the
+   old graph to the new graph: clip voices, ramps, delay lines and meters.
+   Thus a graph swap does not restart or click the playback.
+5. The engine sends the old graph back through the return queue. The UI
+   thread frees it.
+6. Value changes (volume, pan, mute, solo, send level, clip settings) go
+   through the command queue. They do not need a new graph.
+7. The engine sends a meter report for each channel every 30 ms through the
+   status queue.
+
 ### Audio clips
 
-- A track has one clip player and a gain.
+- A track has one clip player and a mixer channel.
 - A clip is a part of an audio source at a position on the timeline in ticks.
   The source is a buffer in memory or a stream cache.
 - The player follows the transport. When the position jumps (play, locate,
@@ -222,15 +278,6 @@ cargo test --workspace
   Thus there are no clicks.
 - Each clip has a short fade at its start and at its end (4 ms).
 - The engine mixes all tracks in stereo. A mono clip plays on both sides.
-
-### Track changes without allocation in the audio thread
-
-- The UI thread makes each track (`Box<AudioTrack>`) and sends it through the
-  command queue.
-- The engine keeps the tracks in a vector with a fixed capacity (128 tracks).
-  An add does not allocate.
-- A removed track goes back to the UI thread through a return queue. The UI
-  thread frees it.
 
 ### Streaming from disk
 
@@ -263,7 +310,8 @@ for the engine without an audio device.
 | `src/cli.rs`          | Command line flags                            |
 | `src/console.rs`      | Console commands (temporary user interface)   |
 | `src/app.rs`          | Control loop and audio device changes         |
-| `src/tracks.rs`       | Track list and background import of files     |
+| `src/importer.rs`     | Background import of files and the disk thread |
+| `src/views.rs`        | Console views: position, tracks, mixer, meters |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
 | `rustfmt.toml`        | Format rules                                  |
@@ -290,6 +338,13 @@ The documentation uses these terms. Each term has one meaning.
 | Import     | The conversion of an audio file to the engine format: decode, sample rate conversion, storage. |
 | Cache file | A raw copy of a long audio file at the engine sample rate. The disk thread reads it. |
 | Stream cache | The set of chunk slots between the disk thread and the audio thread.  |
+| Render graph | The compiled mix that the audio thread processes without allocation. |
+| Channel    | The volume, pan, mute and solo of a track, a return track or the master track. |
+| Return track | A channel that gets its signal from the sends of the tracks.         |
+| Send       | A part of the track signal that goes to a return track.                 |
+| Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
+| Post-fader | After the volume, pan, mute and solo of a channel.                      |
+| Latency    | The delay of a device in frames.                                        |
 | UI thread  | The thread that shows the interface and reads user input.               |
 
 ## Development rules

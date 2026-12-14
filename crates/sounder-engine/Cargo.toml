@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 sounder-core.workspace = true
 sounder-dsp.workspace = true
+sounder-model.workspace = true
 
 rtrb.workspace = true
 

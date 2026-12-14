@@ -906,6 +906,7 @@ dependencies = [
  "rtrb",
  "sounder-core",
  "sounder-dsp",
+ "sounder-model",
 ]
 
 [[package]]

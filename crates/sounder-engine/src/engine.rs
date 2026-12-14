@@ -2,11 +2,13 @@
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
-use sounder_dsp::{SineOscillator, SmoothedValue};
+use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
+use sounder_model::{ChannelTarget, ClipParams, ReturnId, TrackId};
 
-use crate::clip::{ClipParams, TransportFrame};
+use crate::clip::TransportFrame;
+use crate::graph::RenderGraph;
 use crate::metronome::Metronome;
-use crate::track::{AudioTrack, TrackId};
+use crate::mixer::{ChannelParam, MeterLevels};
 use crate::transport::{LoopRange, Transport};
 
 /// The lowest tone frequency in Hz.
@@ -16,18 +18,18 @@ pub const MIN_FREQUENCY: f32 = 20.0;
 /// the Nyquist frequency of the device.
 pub const MAX_FREQUENCY: f32 = 20_000.0;
 
-/// The largest number of tracks in the engine.
-pub const MAX_TRACKS: usize = 128;
-
-/// The number of items that the return queue holds. Removed tracks go back
-/// to the UI thread through this queue.
-const RETURN_QUEUE_CAPACITY: usize = MAX_TRACKS * 2;
+/// The number of old graphs that the return queue holds.
+const RETURN_QUEUE_CAPACITY: usize = 64;
 
 /// The number of commands that the command queue holds.
-const COMMAND_QUEUE_CAPACITY: usize = 256;
+const COMMAND_QUEUE_CAPACITY: usize = 1024;
 
-/// The number of status messages that the status queue holds.
-const STATUS_QUEUE_CAPACITY: usize = 1024;
+/// The number of status messages that the status queue holds. The meters
+/// send one message for each channel in each meter interval.
+const STATUS_QUEUE_CAPACITY: usize = 8192;
+
+/// The time between two meter reports in seconds.
+const METER_INTERVAL_SECONDS: f32 = 0.03;
 
 /// The length of a parameter ramp in seconds.
 const RAMP_SECONDS: f32 = 0.02;
@@ -61,13 +63,23 @@ pub enum Command {
     SetLoopEnabled(bool),
     /// Turn the metronome on or off.
     SetMetronome(bool),
-    /// Add a track. If the engine has [`MAX_TRACKS`] tracks, the track comes back
-    /// through [`EngineHandle::pop_returned`].
-    AddTrack(Box<AudioTrack>),
-    /// Remove a track. The track comes back through [`EngineHandle::pop_returned`].
-    RemoveTrack(TrackId),
-    /// Change the gain of a track as a linear gain.
-    SetTrackGain(TrackId, f32),
+    /// Use a new render graph. The old graph comes back through
+    /// [`EngineHandle::pop_returned`]. Use it for structural changes: tracks,
+    /// return tracks and latency.
+    SwapGraph(Box<RenderGraph>),
+    /// Change a value of a mixer channel.
+    SetChannel(ChannelTarget, ChannelParam),
+    /// Change a send from a track to a return track.
+    SetSend {
+        /// The track.
+        track: TrackId,
+        /// The return track.
+        target: ReturnId,
+        /// The send level as a linear gain.
+        level: f32,
+        /// Tells if the send takes the signal before the channel.
+        pre_fader: bool,
+    },
     /// Change the clip settings of a track.
     SetClipParams(TrackId, ClipParams),
 }
@@ -77,17 +89,21 @@ pub enum Command {
 pub enum Status {
     /// The status after one block.
     Block(BlockStatus),
+    /// The meter levels of one channel over the last meter interval.
+    Meter(ChannelTarget, MeterLevels),
 }
 
 /// The status of the engine after one block.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockStatus {
-    /// The highest absolute sample value in the block, as a linear gain.
+    /// The highest absolute output sample value in the block, as a linear gain.
     pub peak: f32,
     /// Tells if the transport plays.
     pub playing: bool,
     /// The play position in ticks at the end of the block.
     pub position: f64,
+    /// The gain of the output limiter at the end of the block. 1.0 means no reduction.
+    pub limiter_gain: f32,
 }
 
 /// The parameters of the test tone.
@@ -153,7 +169,7 @@ impl Default for EngineSettings {
 pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
-    returned: Consumer<Box<AudioTrack>>,
+    returned: Consumer<Box<RenderGraph>>,
 }
 
 impl EngineHandle {
@@ -173,10 +189,10 @@ impl EngineHandle {
         self.status.pop().ok()
     }
 
-    /// Give the next track that the engine removed or did not accept.
+    /// Give the next old render graph that the engine replaced.
     ///
-    /// Drop the returned tracks in the UI thread: thus the audio thread never frees memory.
-    pub fn pop_returned(&mut self) -> Option<Box<AudioTrack>> {
+    /// Drop the returned graphs in the UI thread: thus the audio thread never frees memory.
+    pub fn pop_returned(&mut self) -> Option<Box<RenderGraph>> {
         self.returned.pop().ok()
     }
 }
@@ -189,18 +205,17 @@ pub struct Engine {
     volume: SmoothedValue,
     transport: Transport,
     metronome: Metronome,
-    #[expect(
-        clippy::vec_box,
-        reason = "the audio thread moves only the pointer: the UI thread allocates and frees the track"
-    )]
-    tracks: Vec<Box<AudioTrack>>,
+    graph: Box<RenderGraph>,
+    limiter: Limiter,
+    meter_interval: usize,
+    frames_since_meters: usize,
     commands: Consumer<Command>,
     status: Producer<Status>,
-    returned: Producer<Box<AudioTrack>>,
+    returned: Producer<Box<RenderGraph>>,
 }
 
 impl Engine {
-    /// Make an engine and its handle.
+    /// Make an engine with an empty render graph, and its handle.
     ///
     /// The tone volume starts at 0 and moves to `settings.tone.volume` in a
     /// short ramp. Thus the start of the output has no click.
@@ -230,8 +245,10 @@ impl Engine {
             volume: SmoothedValue::new(0.0, ramp),
             transport,
             metronome: Metronome::new(sample_rate, settings.metronome),
-            // Reserve the full capacity now: an add in the audio thread must not allocate.
-            tracks: Vec::with_capacity(MAX_TRACKS),
+            graph: RenderGraph::empty(sample_rate as u32),
+            limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
+            meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
+            frames_since_meters: 0,
             commands: command_rx,
             status: status_tx,
             returned: returned_tx,
@@ -246,35 +263,32 @@ impl Engine {
         (engine, handle)
     }
 
-    /// Add a track before the engine goes to the audio thread.
+    /// Set the render graph before the engine goes to the audio thread.
     ///
-    /// # Errors
-    ///
-    /// Gives the track back if the engine has [`MAX_TRACKS`] tracks.
-    pub fn add_track(&mut self, track: Box<AudioTrack>) -> Result<(), Box<AudioTrack>> {
-        if self.tracks.len() >= MAX_TRACKS {
-            return Err(track);
-        }
-        self.tracks.push(track);
-        Ok(())
+    /// This drops the old graph: do not call it in the audio thread. Use
+    /// [`Command::SwapGraph`] there.
+    pub fn set_graph(&mut self, graph: Box<RenderGraph>) {
+        self.graph = graph;
     }
 
-    /// The number of tracks.
-    pub fn track_count(&self) -> usize {
-        self.tracks.len()
+    /// The current render graph.
+    pub fn graph(&self) -> &RenderGraph {
+        &self.graph
     }
 
     /// Fill one block of interleaved output samples.
     ///
-    /// The engine first applies all commands in the queue. Then it mixes the
-    /// tracks, the metronome and the test tone to stereo and sends the status
-    /// of the block. Channel 1 gets the left side, channel 2 gets the right
-    /// side and other channels are silent. A mono device gets the mean of
-    /// both sides. The length of `output` must be a multiple of `channels`.
+    /// The engine first applies all commands in the queue. Then it processes
+    /// the render graph, adds the metronome and the test tone, and sends the
+    /// result through the output limiter. Channel 1 gets the left side,
+    /// channel 2 gets the right side and other channels are silent. A mono
+    /// device gets the mean of both sides. The length of `output` must be a
+    /// multiple of `channels`.
     pub fn process(&mut self, output: &mut [f32], channels: usize) {
         self.apply_commands();
 
         let mut peak = 0.0_f32;
+        let mut frames = 0;
         for frame in output.chunks_exact_mut(channels.max(1)) {
             let transport = TransportFrame {
                 playing: self.transport.is_playing(),
@@ -289,14 +303,11 @@ impl Engine {
             let tone =
                 self.oscillator.next_sample(self.frequency.next_value()) * self.volume.next_value();
             let mono = tone + self.metronome.next_sample();
-            let (mut left, mut right) = (mono, mono);
-            for track in &mut self.tracks {
-                let (l, r) = track.next_frame(&transport);
-                left += l;
-                right += r;
-            }
+            let (mix_left, mix_right) = self.graph.process_frame(&transport);
+            let (left, right) = self.limiter.process(mix_left + mono, mix_right + mono);
             write_frame(frame, left, right);
             peak = peak.max(left.abs()).max(right.abs());
+            frames += 1;
         }
 
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
@@ -304,7 +315,17 @@ impl Engine {
             peak,
             playing: self.transport.is_playing(),
             position: self.transport.position(),
+            limiter_gain: self.limiter.gain(),
         }));
+
+        self.frames_since_meters += frames;
+        if self.frames_since_meters >= self.meter_interval {
+            self.frames_since_meters = 0;
+            let status = &mut self.status;
+            self.graph.take_meters(|target, levels| {
+                let _ = status.push(Status::Meter(target, levels));
+            });
+        }
     }
 
     /// Apply all commands that are in the queue now.
@@ -324,43 +345,34 @@ impl Engine {
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
-                Command::AddTrack(track) => {
-                    if let Err(track) = self.add_track(track) {
-                        self.return_track(track);
-                    }
+                Command::SwapGraph(mut graph) => {
+                    graph.take_state_from(&self.graph);
+                    let old = std::mem::replace(&mut self.graph, graph);
+                    self.return_graph(old);
                 }
-                Command::RemoveTrack(id) => {
-                    if let Some(index) = self.tracks.iter().position(|t| t.id() == id) {
-                        let track = self.tracks.swap_remove(index);
-                        self.return_track(track);
-                    }
+                Command::SetChannel(target, param) => {
+                    self.graph.set_channel(target, param);
                 }
-                Command::SetTrackGain(id, gain) => {
-                    if let Some(track) = self.track_mut(id) {
-                        track.set_gain(gain);
-                    }
+                Command::SetSend {
+                    track,
+                    target,
+                    level,
+                    pre_fader,
+                } => {
+                    self.graph.set_send(track, target, level, pre_fader);
                 }
                 Command::SetClipParams(id, params) => {
-                    if let Some(track) = self.track_mut(id) {
-                        track.set_clip_params(params);
-                    }
+                    self.graph.set_clip_params(id, params);
                 }
             }
         }
     }
 
-    fn track_mut(&mut self, id: TrackId) -> Option<&mut AudioTrack> {
-        self.tracks
-            .iter_mut()
-            .find(|t| t.id() == id)
-            .map(|t| &mut **t)
-    }
-
-    /// Send a track back to the UI thread, which frees it.
-    fn return_track(&mut self, track: Box<AudioTrack>) {
-        if let Err(rtrb::PushError::Full(track)) = self.returned.push(track) {
+    /// Send an old graph back to the UI thread, which frees it.
+    fn return_graph(&mut self, graph: Box<RenderGraph>) {
+        if let Err(rtrb::PushError::Full(graph)) = self.returned.push(graph) {
             // Never free memory in the audio thread. A leak is the smaller problem.
-            std::mem::forget(track);
+            std::mem::forget(graph);
         }
     }
 }
@@ -412,7 +424,10 @@ mod tests {
 
     fn statuses(handle: &mut EngineHandle) -> Vec<BlockStatus> {
         std::iter::from_fn(|| handle.pop_status())
-            .map(|Status::Block(status)| status)
+            .filter_map(|status| match status {
+                Status::Block(block) => Some(block),
+                Status::Meter(..) => None,
+            })
             .collect()
     }
 
@@ -603,21 +618,28 @@ mod tests {
         assert!(last.position > 960.0 * 3.0);
     }
 
-    fn constant_track(id: u32, value: f32) -> Box<AudioTrack> {
+    fn constant_project(values: &[f32]) -> sounder_model::Project {
         use std::sync::Arc;
 
         use sounder_core::buffer::AudioBuffer;
+        use sounder_model::{ClipModel, ClipSource};
 
-        use crate::clip::{ClipPlayer, ClipSource};
-
-        let buffer = AudioBuffer::new(48_000, vec![vec![value; 48_000], vec![-value; 48_000]]);
-        let params = ClipParams {
-            fade_in: 0,
-            fade_out: 0,
-            ..ClipParams::full(48_000, 0.0, SAMPLE_RATE)
-        };
-        let player = ClipPlayer::new(ClipSource::Memory(Arc::new(buffer)), params, SAMPLE_RATE);
-        Box::new(AudioTrack::new(TrackId(id), player, 1.0, SAMPLE_RATE))
+        let mut project = sounder_model::Project::new();
+        for &value in values {
+            let buffer = AudioBuffer::new(48_000, vec![vec![value; 48_000], vec![-value; 48_000]]);
+            let params = ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                ..ClipParams::full(48_000, 0.0, SAMPLE_RATE)
+            };
+            let clip = ClipModel {
+                source: ClipSource::Memory(Arc::new(buffer)),
+                sample_rate: 48_000,
+                params,
+            };
+            project.add_track("t", None, Some(clip));
+        }
+        project
     }
 
     fn silent_settings() -> EngineSettings {
@@ -637,14 +659,10 @@ mod tests {
     }
 
     #[test]
-    fn tracks_mix_in_stereo() {
+    fn graph_tracks_mix_in_stereo() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        handle
-            .send(Command::AddTrack(constant_track(1, 0.25)))
-            .unwrap();
-        handle
-            .send(Command::AddTrack(constant_track(2, 0.125)))
-            .unwrap();
+        let graph = crate::graph::compile(&constant_project(&[0.25, 0.125]), 48_000);
+        handle.send(Command::SwapGraph(graph)).unwrap();
         handle.send(Command::Play).unwrap();
         assert_eq!(last_stereo_frame(&mut engine, 10), (0.375, -0.375));
     }
@@ -660,50 +678,65 @@ mod tests {
     }
 
     #[test]
-    fn track_gain_changes_level() {
+    fn channel_command_changes_level() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        handle
-            .send(Command::AddTrack(constant_track(1, 0.5)))
-            .unwrap();
+        engine.set_graph(crate::graph::compile(&constant_project(&[0.5]), 48_000));
         handle.send(Command::Play).unwrap();
-        handle.send(Command::SetTrackGain(TrackId(1), 0.5)).unwrap();
+        let target = ChannelTarget::Track(TrackId(1));
+        handle
+            .send(Command::SetChannel(target, ChannelParam::Volume(0.5)))
+            .unwrap();
         assert_eq!(last_stereo_frame(&mut engine, 20), (0.25, -0.25));
     }
 
     #[test]
-    fn removed_track_comes_back_to_ui_thread() {
+    fn old_graph_comes_back_to_ui_thread() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        handle
-            .send(Command::AddTrack(constant_track(7, 0.5)))
-            .unwrap();
+        let graph = crate::graph::compile(&constant_project(&[0.5, 0.5]), 48_000);
+        handle.send(Command::SwapGraph(graph)).unwrap();
         engine.process(&mut [0.0; 4], 2);
-        assert_eq!(engine.track_count(), 1);
-        handle.send(Command::RemoveTrack(TrackId(7))).unwrap();
-        engine.process(&mut [0.0; 4], 2);
-        assert_eq!(engine.track_count(), 0);
-        assert_eq!(handle.pop_returned().map(|t| t.id()), Some(TrackId(7)));
+        assert_eq!(engine.graph().track_count(), 2);
+        assert_eq!(handle.pop_returned().map(|g| g.track_count()), Some(0));
     }
 
     #[test]
-    fn track_over_limit_comes_back() {
+    fn limiter_protects_output() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        for id in 0..MAX_TRACKS as u32 {
-            engine.add_track(constant_track(id, 0.0)).unwrap();
-        }
-        handle
-            .send(Command::AddTrack(constant_track(999, 0.0)))
-            .unwrap();
-        engine.process(&mut [0.0; 4], 2);
-        assert_eq!(engine.track_count(), MAX_TRACKS);
-        assert_eq!(handle.pop_returned().map(|t| t.id()), Some(TrackId(999)));
+        engine.set_graph(crate::graph::compile(
+            &constant_project(&[0.9, 0.9, 0.9]),
+            48_000,
+        ));
+        handle.send(Command::Play).unwrap();
+        let (left, right) = last_stereo_frame(&mut engine, 20);
+        assert!(left <= DEFAULT_CEILING && right >= -DEFAULT_CEILING);
+        let limited = statuses(&mut handle).pop().unwrap();
+        assert!(limited.limiter_gain < 0.5);
+    }
+
+    #[test]
+    fn meters_arrive_in_status_queue() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&constant_project(&[0.5]), 48_000));
+        handle.send(Command::Play).unwrap();
+        last_stereo_frame(&mut engine, 20); // more than 30 ms
+        let meters: Vec<(ChannelTarget, MeterLevels)> = std::iter::from_fn(|| handle.pop_status())
+            .filter_map(|status| match status {
+                Status::Meter(target, levels) => Some((target, levels)),
+                Status::Block(_) => None,
+            })
+            .collect();
+        assert!(
+            meters
+                .iter()
+                .any(|(t, l)| *t == ChannelTarget::Track(TrackId(1)) && l.peak[0] > 0.49)
+        );
+        assert!(meters.iter().any(|(t, _)| *t == ChannelTarget::Master));
     }
 
     #[test]
     fn clip_params_command_moves_clip() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        handle
-            .send(Command::AddTrack(constant_track(1, 0.5)))
-            .unwrap();
+        engine.set_graph(crate::graph::compile(&constant_project(&[0.5]), 48_000));
         let moved = ClipParams {
             start: 3_840.0, // bar 2
             fade_in: 0,

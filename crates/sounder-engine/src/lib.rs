@@ -4,24 +4,30 @@
 //! The audio thread runs the code of this crate. It must not allocate memory,
 //! lock a mutex or do I/O.
 //!
-//! The engine and the UI thread talk through two lock-free queues:
+//! The engine and the UI thread talk through three lock-free queues:
 //!
 //! 1. The command queue sends [`Command`] values from the UI thread to the engine.
 //! 2. The status queue sends [`Status`] values from the engine to the UI thread.
+//! 3. The return queue sends old render graphs back to the UI thread, which frees them.
 //!
 //! [`Engine::new`] makes the engine and the [`EngineHandle`] with the other
-//! ends of the two queues.
+//! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
 
 mod clip;
 mod engine;
+mod graph;
 mod metronome;
-mod track;
+mod mixer;
 mod transport;
 
-pub use clip::{ClipParams, ClipPlayer, ClipSource, DEFAULT_FADE_SECONDS, TransportFrame};
+pub use clip::{ClipPlayer, TransportFrame};
 pub use engine::{
-    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MAX_TRACKS,
-    MIN_FREQUENCY, Status, ToneParams,
+    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
+    Status, ToneParams,
 };
-pub use track::{AudioTrack, TrackId};
+pub use graph::{RenderGraph, compile};
+pub use mixer::{ChannelParam, MeterLevels};
+pub use sounder_model::{
+    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, ReturnId, TrackId,
+};
 pub use transport::{Beat, LoopRange, Transport};

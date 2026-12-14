@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
-use sounder_engine::{MAX_FREQUENCY, MIN_FREQUENCY, TrackId};
+use sounder_engine::{ChannelTarget, MAX_FREQUENCY, MIN_FREQUENCY, ReturnId, TrackId};
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -24,10 +24,20 @@ Tracks:
   load <PATH>         Load an audio file into a new track. The clip starts at bar 1.
   tracks              Show the tracks.
   remove <TRACK>      Remove a track.
-  gain <TRACK> <GAIN> Set the track gain (0 to 4), or in dB, for example `gain 2 -6db`.
   move <TRACK> <BAR>  Move the clip of a track to the start of a bar.
   cliploop <TRACK> <BARS>  Repeat the clip content for a number of bars.
   cliploop <TRACK> off     Play the clip content one time.
+Mixer (CHANNEL is a track number, a return track such as `r1`, or `master`):
+  mixer               Show the mixer: volume, pan, mute, solo and sends.
+  meters              Show the peak and RMS levels of all channels.
+  gain <CHANNEL> <GAIN>    Set the volume (0 to 4), or in dB, for example `gain 2 -6db`.
+  pan <CHANNEL> <PAN>      Set the pan: -1 is left, 0 is center, 1 is right.
+  mute <CHANNEL> on|off    Mute or unmute a channel.
+  solo <CHANNEL> on|off    Solo a track or a return track.
+  addreturn [NAME]         Add a return track.
+  removereturn <RETURN>    Remove a return track, for example `removereturn r1`.
+  send <TRACK> <RETURN> <GAIN> [pre|post]  Set a send level. The default is post-fader.
+  latency <TRACK> <FRAMES> Put a test device with this latency on a track. 0 removes it.
 Test tone:
   freq <HZ>           Set the tone frequency (20 to 20000 Hz).
   vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
@@ -42,8 +52,11 @@ Other:
 /// The longest loop in bars.
 const MAX_LOOP_BARS: u64 = 1_000;
 
-/// The highest track gain in dB.
-const MAX_TRACK_GAIN_DB: f32 = 12.0;
+/// The highest channel or send gain in dB.
+const MAX_CHANNEL_GAIN_DB: f32 = 12.0;
+
+/// The largest latency of the test device in frames.
+const MAX_TEST_LATENCY: u32 = 48_000;
 
 /// A console command.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,8 +90,35 @@ pub enum ConsoleCommand {
     Tracks,
     /// Remove a track.
     Remove(TrackId),
-    /// Set the gain of a track as a linear gain.
-    TrackGain(TrackId, f32),
+    /// Set the volume of a mixer channel as a linear gain.
+    Gain(ChannelTarget, f32),
+    /// Set the pan of a mixer channel: -1 to 1.
+    Pan(ChannelTarget, f32),
+    /// Mute or unmute a mixer channel.
+    Mute(ChannelTarget, bool),
+    /// Solo or unsolo a mixer channel.
+    Solo(ChannelTarget, bool),
+    /// Add a return track with a name. An empty name gives a default name.
+    AddReturn(String),
+    /// Remove a return track.
+    RemoveReturn(ReturnId),
+    /// Set a send from a track to a return track.
+    Send {
+        /// The track.
+        track: TrackId,
+        /// The return track.
+        target: ReturnId,
+        /// The send level as a linear gain.
+        level: f32,
+        /// Tells if the send is pre-fader.
+        pre_fader: bool,
+    },
+    /// Put a test device with a latency in frames on a track.
+    Latency(TrackId, u32),
+    /// Show the mixer.
+    Mixer,
+    /// Show the meters.
+    Meters,
     /// Move the clip of a track to the start of a bar.
     Move(TrackId, u64),
     /// Repeat the clip content for a number of bars, or play it one time (`None`).
@@ -138,9 +178,36 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("metro", [state]) => ConsoleCommand::Metronome(parse_on_off(state)?),
         ("tracks", []) => ConsoleCommand::Tracks,
         ("remove", [track]) => ConsoleCommand::Remove(parse_track(track)?),
-        ("gain", [track, gain]) => {
-            ConsoleCommand::TrackGain(parse_track(track)?, parse_gain(gain, MAX_TRACK_GAIN_DB)?)
+        ("gain", [target, gain]) => ConsoleCommand::Gain(
+            parse_target(target)?,
+            parse_gain(gain, MAX_CHANNEL_GAIN_DB)?,
+        ),
+        ("pan", [target, pan]) => ConsoleCommand::Pan(parse_target(target)?, parse_pan(pan)?),
+        ("mute", [target, state]) => {
+            ConsoleCommand::Mute(parse_target(target)?, parse_on_off(state)?)
         }
+        ("solo", [target, state]) => {
+            ConsoleCommand::Solo(parse_target(target)?, parse_on_off(state)?)
+        }
+        ("addreturn", name) => ConsoleCommand::AddReturn(name.join(" ")),
+        ("removereturn", [target]) => ConsoleCommand::RemoveReturn(parse_return(target)?),
+        ("send", [track, target, level]) => ConsoleCommand::Send {
+            track: parse_track(track)?,
+            target: parse_return(target)?,
+            level: parse_gain(level, MAX_CHANNEL_GAIN_DB)?,
+            pre_fader: false,
+        },
+        ("send", [track, target, level, mode]) => ConsoleCommand::Send {
+            track: parse_track(track)?,
+            target: parse_return(target)?,
+            level: parse_gain(level, MAX_CHANNEL_GAIN_DB)?,
+            pre_fader: parse_pre_post(mode)?,
+        },
+        ("latency", [track, frames]) => {
+            ConsoleCommand::Latency(parse_track(track)?, parse_latency(frames)?)
+        }
+        ("mixer", []) => ConsoleCommand::Mixer,
+        ("meters", []) => ConsoleCommand::Meters,
         ("move", [track, bar]) => ConsoleCommand::Move(parse_track(track)?, parse_bar(bar)?),
         ("cliploop", [track, "off"]) => ConsoleCommand::ClipLoop(parse_track(track)?, None),
         ("cliploop", [track, bars]) => {
@@ -155,7 +222,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
-            | "remove" | "gain" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
+            | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "latency"
+            | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
             | "devices" | "help" | "quit" | "exit",
             _,
         ) => {
@@ -200,6 +268,51 @@ fn parse_track(value: &str) -> Result<TrackId, String> {
         return Err("Track numbers start at 1. Type `tracks` to see them.".into());
     }
     Ok(TrackId(id))
+}
+
+/// Read a mixer channel: a track number, a return track (`r1`) or `master`.
+fn parse_target(value: &str) -> Result<ChannelTarget, String> {
+    match value {
+        "master" | "m" => Ok(ChannelTarget::Master),
+        _ if value.starts_with('r') => parse_return(value).map(ChannelTarget::Return),
+        _ => parse_track(value).map(ChannelTarget::Track),
+    }
+}
+
+/// Read a return track, for example `r1`.
+fn parse_return(value: &str) -> Result<ReturnId, String> {
+    let message = || format!("`{value}` is not a return track. Type for example `r1`.");
+    let number = value.strip_prefix('r').ok_or_else(message)?;
+    match number.parse::<u32>() {
+        Ok(id) if id > 0 => Ok(ReturnId(id)),
+        _ => Err(message()),
+    }
+}
+
+fn parse_pan(value: &str) -> Result<f32, String> {
+    let pan: f32 = parse_number(value)?;
+    if !(-1.0..=1.0).contains(&pan) {
+        return Err("The pan must be -1 (left) to 1 (right).".into());
+    }
+    Ok(pan)
+}
+
+fn parse_pre_post(value: &str) -> Result<bool, String> {
+    match value {
+        "pre" => Ok(true),
+        "post" => Ok(false),
+        _ => Err(format!("Type `pre` or `post`, not `{value}`.")),
+    }
+}
+
+fn parse_latency(value: &str) -> Result<u32, String> {
+    let frames: u32 = parse_number(value)?;
+    if frames > MAX_TEST_LATENCY {
+        return Err(format!(
+            "The latency must be 0 to {MAX_TEST_LATENCY} frames."
+        ));
+    }
+    Ok(frames)
 }
 
 fn parse_loop_bars(value: &str) -> Result<u64, String> {
@@ -375,17 +488,86 @@ mod tests {
     }
 
     #[test]
-    fn reads_track_gain() {
+    fn reads_channel_gain() {
         assert_eq!(
             parse("gain 1 2"),
-            Ok(Some(ConsoleCommand::TrackGain(TrackId(1), 2.0)))
+            Ok(Some(ConsoleCommand::Gain(
+                ChannelTarget::Track(TrackId(1)),
+                2.0
+            )))
         );
-        let Ok(Some(ConsoleCommand::TrackGain(_, gain))) = parse("gain 1 6db") else {
-            panic!("`gain 1 6db` must give a gain");
+        let Ok(Some(ConsoleCommand::Gain(target, gain))) = parse("gain r2 6db") else {
+            panic!("`gain r2 6db` must give a gain");
         };
+        assert_eq!(target, ChannelTarget::Return(ReturnId(2)));
         assert!((gain - 1.995).abs() < 1e-3);
         assert!(parse("gain 1 13db").is_err());
         assert!(parse("gain 1 5").is_err());
+        assert!(parse("gain r0 1").is_err());
+    }
+
+    #[test]
+    fn reads_mixer_commands() {
+        let master = ChannelTarget::Master;
+        assert_eq!(
+            parse("pan master -0.5"),
+            Ok(Some(ConsoleCommand::Pan(master, -0.5)))
+        );
+        assert_eq!(
+            parse("mute m on"),
+            Ok(Some(ConsoleCommand::Mute(master, true)))
+        );
+        assert_eq!(
+            parse("solo 3 off"),
+            Ok(Some(ConsoleCommand::Solo(
+                ChannelTarget::Track(TrackId(3)),
+                false
+            )))
+        );
+        assert_eq!(parse("mixer"), Ok(Some(ConsoleCommand::Mixer)));
+        assert_eq!(parse("meters"), Ok(Some(ConsoleCommand::Meters)));
+        assert!(parse("pan 1 2").is_err());
+        assert!(parse("mute 1").is_err());
+    }
+
+    #[test]
+    fn reads_return_commands() {
+        assert_eq!(
+            parse("addreturn"),
+            Ok(Some(ConsoleCommand::AddReturn(String::new())))
+        );
+        assert_eq!(
+            parse("addreturn Long Reverb"),
+            Ok(Some(ConsoleCommand::AddReturn("Long Reverb".into())))
+        );
+        assert_eq!(
+            parse("removereturn r2"),
+            Ok(Some(ConsoleCommand::RemoveReturn(ReturnId(2))))
+        );
+        assert!(parse("removereturn 2").is_err());
+    }
+
+    #[test]
+    fn reads_send_and_latency() {
+        assert_eq!(
+            parse("send 1 r1 -6db pre"),
+            Ok(Some(ConsoleCommand::Send {
+                track: TrackId(1),
+                target: ReturnId(1),
+                level: sounder_core::level::db_to_gain(-6.0),
+                pre_fader: true
+            }))
+        );
+        let Ok(Some(ConsoleCommand::Send { pre_fader, .. })) = parse("send 1 r1 0.5") else {
+            panic!("`send 1 r1 0.5` must give a send");
+        };
+        assert!(!pre_fader);
+        assert!(parse("send 1 r1 0.5 middle").is_err());
+        assert_eq!(
+            parse("latency 2 256"),
+            Ok(Some(ConsoleCommand::Latency(TrackId(2), 256)))
+        );
+        assert!(parse("latency 2 99999").is_err());
     }
 
     #[test]

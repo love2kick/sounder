@@ -1,6 +1,7 @@
-//! The control loop: reads console commands, sends them to the engine and
-//! keeps the audio output running.
+//! The control loop: reads console commands, changes the project, sends
+//! commands and render graphs to the engine and keeps the audio output running.
 
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
@@ -8,15 +9,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use sounder_core::level::gain_to_db;
-use sounder_core::time::{MusicalPosition, bar_to_ticks};
+use sounder_core::time::bar_to_ticks;
 use sounder_engine::{
-    ClipSource, Command, Engine, EngineHandle, EngineSettings, LoopRange, Status, TrackId,
+    ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
+    EngineSettings, LoopRange, MeterLevels, Status, TrackId, compile,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
+use sounder_model::Project;
 
 use crate::cli::Cli;
 use crate::console::{self, ConsoleCommand};
-use crate::tracks::{ImportDone, ImportKind, Tracks};
+use crate::importer::{ImportDone, ImportKind, Importer};
+use crate::views;
 
 /// The time between two runs of the control loop.
 const TICK: Duration = Duration::from_millis(50);
@@ -48,9 +52,9 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     let cache_dir = cli
         .cache_dir
         .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
-    let tracks =
-        Tracks::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
-    let mut app = App::new(request, tracks);
+    let importer =
+        Importer::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
+    let mut app = App::new(request, importer);
     app.start_audio().context("cannot start the audio output")?;
 
     let lines = spawn_console_reader();
@@ -78,33 +82,50 @@ struct RunningAudio {
     engine: EngineHandle,
 }
 
+/// The meter values that the UI thread keeps.
+#[derive(Default)]
+pub struct Meters {
+    /// The last levels of each channel.
+    pub levels: HashMap<ChannelTarget, MeterLevels>,
+    /// The highest peak of each channel since the last `meters` command.
+    pub hold: HashMap<ChannelTarget, [f32; 2]>,
+}
+
 /// The state of the control loop.
 struct App {
     request: OutputRequest,
     /// The engine state that the user set and the last known play position.
     /// A new engine starts with these values.
     settings: EngineSettings,
+    /// The mix: tracks, return tracks, master. A new render graph comes from it.
+    project: Project,
     audio: Option<RunningAudio>,
-    /// The highest peak since the last `peak` command, as a linear gain.
+    /// The highest output peak since the last `peak` command, as a linear gain.
     peak: f32,
+    /// The lowest limiter gain since the last `peak` command.
+    limiter_gain: f32,
+    meters: Meters,
     xruns: u64,
     /// The time of the next try to open the output. `None` if the output runs.
     restart_at: Option<Instant>,
     next_default_check: Instant,
-    tracks: Tracks,
+    importer: Importer,
 }
 
 impl App {
-    fn new(request: OutputRequest, tracks: Tracks) -> Self {
+    fn new(request: OutputRequest, importer: Importer) -> Self {
         Self {
-            tracks,
             request,
             settings: EngineSettings::default(),
+            project: Project::new(),
             audio: None,
             peak: 0.0,
+            limiter_gain: 1.0,
+            meters: Meters::default(),
             xruns: 0,
             restart_at: None,
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
+            importer,
         }
     }
 
@@ -113,19 +134,19 @@ impl App {
         let device = OutputDevice::open(&self.request)?;
         let rate = device.sample_rate();
         let (mut engine, handle) = Engine::new(rate as f32, &self.settings);
+        engine.set_graph(compile(&self.project, rate));
 
-        // Tracks with a different sample rate need a new import. They play when it is ready.
-        let mut reload = Vec::new();
-        for entry in self.tracks.iter() {
-            if entry.sample_rate != rate {
-                reload.push((entry.id, entry.path.clone()));
-            } else if engine.add_track(entry.engine_track()).is_err() {
-                tracing::warn!(track = %entry.id, "Too many tracks. Track not added");
-            }
-        }
+        // Clips with a different sample rate need a new import. They play when it is ready.
+        let reload: Vec<_> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.clip.as_ref().is_some_and(|c| c.sample_rate != rate))
+            .filter_map(|t| Some((t.id, t.file.clone()?)))
+            .collect();
         for (id, path) in reload {
             tracing::info!(track = %id, "Sample rate changed. Loading the file again");
-            self.tracks.start_import(path, ImportKind::Reload(id), rate);
+            self.importer.start(path, ImportKind::Reload(id), rate);
         }
 
         let output = device.start(move |buffer, channels| engine.process(buffer, channels))?;
@@ -154,12 +175,21 @@ impl App {
         self.restart_at = Some(Instant::now());
     }
 
+    /// Compile the project and send the new render graph to the engine.
+    ///
+    /// Use this for structural changes: tracks, return tracks and latency.
+    fn rebuild_graph(&mut self) {
+        if let Some(rate) = self.sample_rate() {
+            self.send(Command::SwapGraph(compile(&self.project, rate)));
+        }
+    }
+
     /// Do the regular work: read the engine status, handle stream events,
     /// restart a lost output and follow the default device.
     fn tick(&mut self) {
         self.read_engine_status();
         self.handle_stream_events();
-        while let Some(done) = self.tracks.poll_import() {
+        while let Some(done) = self.importer.poll() {
             self.handle_import(done);
         }
 
@@ -181,14 +211,21 @@ impl App {
             match status {
                 Status::Block(block) => {
                     self.peak = self.peak.max(block.peak);
+                    self.limiter_gain = self.limiter_gain.min(block.limiter_gain);
                     self.settings.position = block.position;
                     self.settings.playing = block.playing;
                 }
+                Status::Meter(target, levels) => {
+                    self.meters.levels.insert(target, levels);
+                    let hold = self.meters.hold.entry(target).or_default();
+                    hold[0] = hold[0].max(levels.peak[0]);
+                    hold[1] = hold[1].max(levels.peak[1]);
+                }
             }
         }
-        // Free the removed tracks here: the audio thread never frees memory.
-        while let Some(track) = audio.engine.pop_returned() {
-            drop(track);
+        // Free the old graphs here: the audio thread never frees memory.
+        while let Some(graph) = audio.engine.pop_returned() {
+            drop(graph);
         }
     }
 
@@ -199,7 +236,7 @@ impl App {
             .map(|audio| audio.output.device().sample_rate())
     }
 
-    /// Use the result of an import: make a new track or replace the audio of a track.
+    /// Use the result of an import: make a new track or replace the clip of a track.
     fn handle_import(&mut self, done: ImportDone) {
         let ImportDone { kind, path, result } = done;
         let audio = match result {
@@ -209,40 +246,59 @@ impl App {
                 return;
             }
         };
-        let entry = match kind {
-            ImportKind::NewTrack => self.tracks.add(&path, audio).map(Some),
-            ImportKind::Reload(id) => self.tracks.replace_audio(id, audio),
+
+        // A reload keeps the clip settings, with the frame values for the new rate.
+        let params = match kind {
+            ImportKind::NewTrack => None,
+            ImportKind::Reload(id) => {
+                let Some(old) = self.project.track(id).and_then(|t| t.clip.as_ref()) else {
+                    // The user removed the track during the import.
+                    return;
+                };
+                let ratio = f64::from(audio.sample_rate) / f64::from(old.sample_rate);
+                Some(old.params.rescaled(ratio, audio.frames))
+            }
         };
-        let entry = match entry {
-            Ok(Some(entry)) => entry,
-            // The user removed the track during the import.
-            Ok(None) => return,
+        let clip = match self.importer.clip(&audio, params) {
+            Ok(clip) => clip,
             Err(error) => {
                 println!("Cannot open the stream of {}: {error}", path.display());
                 return;
             }
         };
-        let (id, entry_rate, track) = (entry.id, entry.sample_rate, entry.engine_track());
-        if kind == ImportKind::NewTrack {
-            let storage = if matches!(entry.source, ClipSource::Stream(_)) {
-                "streams from disk"
-            } else {
-                "in memory"
-            };
-            println!(
-                "Track {id}: {} ({:.1} s, {storage}).",
-                entry.name,
-                entry.duration_seconds()
-            );
-        }
+        let clip_rate = clip.sample_rate;
+
+        let id = match kind {
+            ImportKind::NewTrack => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                let storage = if matches!(clip.source, ClipSource::Stream(_)) {
+                    "streams from disk"
+                } else {
+                    "in memory"
+                };
+                let seconds = audio.frames as f64 / f64::from(audio.sample_rate);
+                let id = self
+                    .project
+                    .add_track(name.clone(), Some(path.clone()), Some(clip));
+                println!("Track {id}: {name} ({seconds:.1} s, {storage}).");
+                id
+            }
+            ImportKind::Reload(id) => {
+                if let Some(track) = self.project.track_mut(id) {
+                    track.clip = Some(clip);
+                }
+                id
+            }
+        };
 
         match self.sample_rate() {
-            Some(rate) if rate == entry_rate => {
-                // After a reload, the engine can have the old version of the track.
-                self.send(Command::RemoveTrack(id));
-                self.send(Command::AddTrack(track));
+            Some(rate) if rate != clip_rate => {
+                self.importer.start(path, ImportKind::Reload(id), rate);
             }
-            Some(rate) => self.tracks.start_import(path, ImportKind::Reload(id), rate),
+            Some(_) => self.rebuild_graph(),
             // The next engine gets the track in `start_audio`.
             None => {}
         }
@@ -325,7 +381,7 @@ impl App {
             ConsoleCommand::Goto(bar) => self.send(Command::Locate(bar_to_ticks(bar, signature))),
             ConsoleCommand::Position => {
                 self.read_engine_status();
-                self.print_position();
+                views::print_position(&self.settings);
             }
             ConsoleCommand::Tempo(bpm) => {
                 self.settings.tempo = bpm;
@@ -358,25 +414,19 @@ impl App {
             ConsoleCommand::Load(path) => match self.sample_rate() {
                 Some(rate) => {
                     println!("Loading {} ...", path.display());
-                    self.tracks.start_import(path, ImportKind::NewTrack, rate);
+                    self.importer.start(path, ImportKind::NewTrack, rate);
                 }
                 None => println!("The audio output does not run. Try again later."),
             },
-            ConsoleCommand::Tracks => self.print_tracks(),
+            ConsoleCommand::Tracks => {
+                views::print_tracks(&self.project, signature, self.importer.pending());
+            }
             ConsoleCommand::Remove(id) => {
-                if self.tracks.remove(id).is_some() {
-                    self.send(Command::RemoveTrack(id));
+                if self.project.remove_track(id).is_some() {
+                    self.rebuild_graph();
                 } else {
                     println!("No track {id}.");
                 }
-            }
-            ConsoleCommand::TrackGain(id, gain) => {
-                let Some(entry) = self.tracks.get_mut(id) else {
-                    println!("No track {id}.");
-                    return true;
-                };
-                entry.gain = gain;
-                self.send(Command::SetTrackGain(id, gain));
             }
             ConsoleCommand::Move(id, bar) => {
                 self.change_clip(id, |params| params.start = bar_to_ticks(bar, signature));
@@ -391,6 +441,75 @@ impl App {
                     None => params.looped = false,
                 });
             }
+            ConsoleCommand::Gain(target, gain) => {
+                self.change_channel(target, ChannelParam::Volume(gain), |c| c.volume = gain);
+            }
+            ConsoleCommand::Pan(target, pan) => {
+                self.change_channel(target, ChannelParam::Pan(pan), |c| c.pan = pan);
+            }
+            ConsoleCommand::Mute(target, mute) => {
+                self.change_channel(target, ChannelParam::Mute(mute), |c| c.mute = mute);
+            }
+            ConsoleCommand::Solo(target, solo) => {
+                if target == ChannelTarget::Master {
+                    println!("The master track has no solo.");
+                    return true;
+                }
+                self.change_channel(target, ChannelParam::Solo(solo), |c| c.solo = solo);
+            }
+            ConsoleCommand::AddReturn(name) => {
+                let number = self.project.returns().len() + 1;
+                let name = if name.is_empty() {
+                    format!("Return {number}")
+                } else {
+                    name
+                };
+                let id = self.project.add_return(name.clone());
+                println!("Return track {id}: {name}.");
+                self.rebuild_graph();
+            }
+            ConsoleCommand::RemoveReturn(id) => {
+                if self.project.remove_return(id).is_some() {
+                    self.rebuild_graph();
+                } else {
+                    println!("No return track {id}.");
+                }
+            }
+            ConsoleCommand::Send {
+                track,
+                target,
+                level,
+                pre_fader,
+            } => {
+                if self
+                    .project
+                    .set_send(track, target, level, pre_fader)
+                    .is_none()
+                {
+                    println!("No track {track} or no return track {target}.");
+                    return true;
+                }
+                self.send(Command::SetSend {
+                    track,
+                    target,
+                    level,
+                    pre_fader,
+                });
+            }
+            ConsoleCommand::Latency(id, frames) => {
+                let Some(track) = self.project.track_mut(id) else {
+                    println!("No track {id}.");
+                    return true;
+                };
+                track.test_latency = frames;
+                self.rebuild_graph();
+            }
+            ConsoleCommand::Mixer => views::print_mixer(&self.project),
+            ConsoleCommand::Meters => {
+                self.read_engine_status();
+                views::print_meters(&self.project, &self.meters);
+                self.meters.hold.clear();
+            }
             ConsoleCommand::Frequency(hz) => {
                 self.settings.tone.frequency = hz;
                 self.send(Command::SetFrequency(hz));
@@ -401,8 +520,13 @@ impl App {
             }
             ConsoleCommand::Peak => {
                 self.read_engine_status();
-                println!("Peak: {:.1} dBFS", gain_to_db(self.peak));
+                println!(
+                    "Peak: {:.1} dBFS, limiter: {:.1} dB",
+                    gain_to_db(self.peak),
+                    gain_to_db(self.limiter_gain)
+                );
                 self.peak = 0.0;
+                self.limiter_gain = 1.0;
             }
             ConsoleCommand::Info => self.print_info(),
             ConsoleCommand::Devices => {
@@ -417,18 +541,37 @@ impl App {
     }
 
     /// Change the clip settings of a track and send them to the engine.
-    fn change_clip(&mut self, id: TrackId, change: impl FnOnce(&mut sounder_engine::ClipParams)) {
-        let Some(entry) = self.tracks.get_mut(id) else {
+    fn change_clip(&mut self, id: TrackId, change: impl FnOnce(&mut ClipParams)) {
+        let Some(track) = self.project.track_mut(id) else {
             println!("No track {id}.");
             return;
         };
-        change(&mut entry.params);
-        let params = entry.params;
+        let Some(clip) = &mut track.clip else {
+            println!("Track {id} has no clip.");
+            return;
+        };
+        change(&mut clip.params);
+        let params = clip.params;
         self.send(Command::SetClipParams(id, params));
     }
 
+    /// Change a mixer channel in the project and send the value to the engine.
+    fn change_channel(
+        &mut self,
+        target: ChannelTarget,
+        param: ChannelParam,
+        change: impl FnOnce(&mut sounder_model::ChannelModel),
+    ) {
+        let Some(channel) = self.project.channel_mut(target) else {
+            println!("No channel {target}.");
+            return;
+        };
+        change(channel);
+        self.send(Command::SetChannel(target, param));
+    }
+
     /// Send a command to the engine. If the output does not run, the next
-    /// engine gets the value from `settings`.
+    /// engine gets the state from `settings` and `project`.
     fn send(&mut self, command: Command) {
         let Some(audio) = &mut self.audio else {
             return;
@@ -455,59 +598,6 @@ impl App {
             self.settings.tone.frequency,
             gain_to_db(self.settings.tone.volume)
         );
-    }
-
-    fn print_tracks(&self) {
-        let signature = self.settings.time_signature;
-        let ticks_per_bar = f64::from(signature.ticks_per_bar());
-        let mut empty = true;
-        for entry in self.tracks.iter() {
-            empty = false;
-            let params = &entry.params;
-            let start = MusicalPosition::from_ticks(params.start, signature);
-            let length = if params.looped {
-                format!("loop of {:.1} bars", params.loop_length / ticks_per_bar)
-            } else {
-                format!("{:.1} s", entry.duration_seconds())
-            };
-            let storage = match &entry.source {
-                ClipSource::Memory(_) => "in memory".to_owned(),
-                ClipSource::Stream(cache) => format!("stream, {} missed samples", cache.misses()),
-            };
-            println!(
-                "{:>3}  {}  start {start}, {length}, gain {:.1} dB, {storage}",
-                entry.id,
-                entry.name,
-                gain_to_db(entry.gain)
-            );
-        }
-        if empty {
-            println!("No tracks. Type `load <PATH>` to load an audio file.");
-        }
-        let pending = self.tracks.pending_imports();
-        if pending > 0 {
-            println!("Files in progress: {pending}.");
-        }
-    }
-
-    fn print_position(&self) {
-        let settings = &self.settings;
-        let signature = settings.time_signature;
-        let position = MusicalPosition::from_ticks(settings.position, signature);
-        let state = if settings.playing {
-            "playing"
-        } else {
-            "stopped"
-        };
-        let range = settings.loop_range;
-        let loop_start = MusicalPosition::from_ticks(range.start(), signature);
-        let loop_end = MusicalPosition::from_ticks(range.end(), signature);
-        let loop_state = if settings.loop_enabled { "on" } else { "off" };
-        let metronome = if settings.metronome { "on" } else { "off" };
-        println!("Position:  {position} ({state})");
-        println!("Tempo:     {} BPM, {signature}", settings.tempo);
-        println!("Loop:      {loop_start} to {loop_end} ({loop_state})");
-        println!("Metronome: {metronome}");
     }
 
     /// Fade out and stop the output. Thus the stop has no click.

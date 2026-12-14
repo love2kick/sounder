@@ -9,111 +9,25 @@
 //! the new position. Thus a jump has no click. When the transport stops, the
 //! voice fades out and continues to read the content during the fade.
 
-use std::fmt;
-use std::sync::Arc;
-
-use sounder_core::buffer::AudioBuffer;
-use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamCache, StreamHint};
+use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamHint};
 use sounder_dsp::SmoothedValue;
+use sounder_model::{ClipParams, ClipSource};
 
 /// The length of the fade for a jump or a stop, in seconds.
 const DECLICK_SECONDS: f32 = 0.004;
 
-/// The default fade at the clip start and the clip end, in seconds.
-pub const DEFAULT_FADE_SECONDS: f32 = 0.004;
-
-/// The audio that a clip plays.
-#[derive(Clone)]
-pub enum ClipSource {
-    /// Audio in memory.
-    Memory(Arc<AudioBuffer>),
-    /// Audio that the disk thread streams into a cache.
-    Stream(Arc<StreamCache>),
-}
-
-impl ClipSource {
-    /// The length in frames.
-    pub fn frames(&self) -> u64 {
-        match self {
-            Self::Memory(buffer) => buffer.frames() as u64,
-            Self::Stream(cache) => cache.total_frames(),
-        }
-    }
-
-    /// Give the left and right sample of a frame. A frame that is not in the stream cache is silent.
-    fn read(&self, frame: u64, slot_hint: &mut usize) -> (f32, f32) {
-        match self {
-            Self::Memory(buffer) => buffer.stereo_frame(frame as usize),
-            Self::Stream(cache) => cache.read_stereo(frame, slot_hint).unwrap_or((0.0, 0.0)),
-        }
-    }
-
-    fn set_hint(&self, hint: StreamHint, frame: Option<u64>) {
-        if let Self::Stream(cache) = self {
-            cache.set_hint(hint, frame);
-        }
+/// Give the left and right sample of a frame. A frame that is not in the stream cache is silent.
+fn read_source(source: &ClipSource, frame: u64, slot_hint: &mut usize) -> (f32, f32) {
+    match source {
+        ClipSource::Memory(buffer) => buffer.stereo_frame(frame as usize),
+        ClipSource::Stream(cache) => cache.read_stereo(frame, slot_hint).unwrap_or((0.0, 0.0)),
     }
 }
 
-impl fmt::Debug for ClipSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Memory(_) => write!(f, "Memory({} frames)", self.frames()),
-            Self::Stream(_) => write!(f, "Stream({} frames)", self.frames()),
-        }
-    }
-}
-
-/// The settings of a clip.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ClipParams {
-    /// The clip position on the timeline in ticks.
-    pub start: f64,
-    /// The first frame of the content in the source.
-    pub source_start: u64,
-    /// The frame after the last frame of the content in the source.
-    pub source_end: u64,
-    /// Tells if the content plays again and again for `loop_length`.
-    pub looped: bool,
-    /// The clip length on the timeline in ticks when `looped` is `true`.
-    pub loop_length: f64,
-    /// The clip gain as a linear gain.
-    pub gain: f32,
-    /// The fade at the clip start in frames.
-    pub fade_in: u32,
-    /// The fade at the clip end in frames.
-    pub fade_out: u32,
-}
-
-impl ClipParams {
-    /// Make settings that play the full source one time from `start` ticks.
-    ///
-    /// The clip has the default fades for `sample_rate` Hz.
-    pub fn full(source_frames: u64, start: f64, sample_rate: f32) -> Self {
-        let fade = (DEFAULT_FADE_SECONDS * sample_rate).round() as u32;
-        Self {
-            start,
-            source_start: 0,
-            source_end: source_frames,
-            looped: false,
-            loop_length: 0.0,
-            gain: 1.0,
-            fade_in: fade,
-            fade_out: fade,
-        }
-    }
-
-    /// Give the settings with the content range inside `0..source_frames`.
-    fn clamped(mut self, source_frames: u64) -> Self {
-        self.source_end = self.source_end.min(source_frames);
-        self.source_start = self.source_start.min(self.source_end);
-        self.loop_length = self.loop_length.max(0.0);
-        self
-    }
-
-    /// The content length in frames.
-    fn content_frames(&self) -> u64 {
-        self.source_end - self.source_start
+/// Set a stream hint. A source in memory has no hints.
+fn set_source_hint(source: &ClipSource, hint: StreamHint, frame: Option<u64>) {
+    if let ClipSource::Stream(cache) = source {
+        cache.set_hint(hint, frame);
     }
 }
 
@@ -197,11 +111,35 @@ impl ClipPlayer {
         &self.params
     }
 
+    /// Continue the play state of `old`: the voices, the fades and the sync state.
+    ///
+    /// A new render graph uses this, so a graph swap does not restart the clip.
+    /// The state moves only if both players use the same audio data. If the
+    /// settings changed, the player syncs to the transport again.
+    pub(crate) fn take_state_from(&mut self, old: &ClipPlayer) {
+        if !self.source.same_data(&old.source) || self.declick != old.declick {
+            return;
+        }
+        self.current = old.current;
+        self.fading = old.fading;
+        self.playing = old.playing;
+        self.slot_hint = old.slot_hint;
+        self.hinted_chunk = old.hinted_chunk;
+        self.generation = if self.params == old.params {
+            old.generation
+        } else {
+            None
+        };
+    }
+
     /// Change the clip settings. The player syncs to the transport again at the next sample.
     pub fn set_params(&mut self, params: ClipParams) {
         self.params = params.clamped(self.source.frames());
-        self.source
-            .set_hint(StreamHint::Start, Some(self.params.source_start));
+        set_source_hint(
+            &self.source,
+            StreamHint::Start,
+            Some(self.params.source_start),
+        );
         self.generation = None;
     }
 
@@ -287,14 +225,14 @@ impl ClipPlayer {
         } else {
             source_frame(&self.params, target as u64, spt)
         };
-        self.source.set_hint(StreamHint::Play, play);
+        set_source_hint(&self.source, StreamHint::Play, play);
         self.hinted_chunk = play.map(|frame| frame / STREAM_CHUNK_FRAMES as u64);
 
         let loop_frame = transport.loop_start.map(|start| self.frame_at(start, spt));
         let loop_hint = loop_frame
             .filter(|frame| *frame >= 0)
             .and_then(|frame| source_frame(&self.params, frame as u64, spt));
-        self.source.set_hint(StreamHint::Loop, loop_hint);
+        set_source_hint(&self.source, StreamHint::Loop, loop_hint);
     }
 
     /// Move the play hint when the current voice goes into a new chunk.
@@ -309,7 +247,7 @@ impl ClipPlayer {
         let chunk = frame / STREAM_CHUNK_FRAMES as u64;
         if self.hinted_chunk != Some(chunk) {
             self.hinted_chunk = Some(chunk);
-            self.source.set_hint(StreamHint::Play, Some(frame));
+            set_source_hint(&self.source, StreamHint::Play, Some(frame));
         }
     }
 }
@@ -354,7 +292,7 @@ fn sample_at(
     };
     let region = region_frames(params, samples_per_tick);
     let gain = params.gain * edge_gain(frame, region, params.fade_in, params.fade_out);
-    let (left, right) = source.read(position, slot_hint);
+    let (left, right) = read_source(source, position, slot_hint);
     (left * gain, right * gain)
 }
 
@@ -373,6 +311,10 @@ fn edge_gain(frame: u64, region: u64, fade_in: u32, fade_out: u32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use sounder_core::buffer::AudioBuffer;
+    use sounder_core::stream::StreamCache;
     use sounder_core::time::{TempoMap, TimeSignature};
 
     use super::*;

@@ -2,3 +2,11 @@
 //!
 //! The UI thread owns the model and changes it. The engine never reads the
 //! model directly. It gets a compiled render graph instead.
+
+pub mod clip;
+pub mod project;
+
+pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
+pub use project::{
+    ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
+};
