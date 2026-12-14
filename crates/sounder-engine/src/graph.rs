@@ -6,7 +6,9 @@
 //!
 //! 1. Each track: (arrangement clip + session clips) → test device → latency
 //!    compensation → channel. A session clip that plays mutes the arrangement
-//!    clip of its track (see [`crate::session`]).
+//!    clip of its track (see [`crate::session`]). On a MIDI track, the MIDI
+//!    clips and the MIDI input (if the track is armed) give note events to the
+//!    instrument, and the instrument output joins the track signal.
 //! 2. Each track send adds the signal before the channel (pre-fader) or after
 //!    it (post-fader) to the input of a return track.
 //! 3. Each return track: input → channel.
@@ -17,12 +19,20 @@
 //! many frames ahead of the transport, so the output stays in time with the
 //! transport and the metronome.
 
-use sounder_dsp::{DelayLine, SmoothedValue};
-use sounder_model::{ChannelTarget, ClipParams, LaunchMode, Project, ReturnId, TrackId};
+use std::sync::Arc;
+
+use rtrb::Producer;
+use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
+use sounder_model::{
+    ChannelTarget, ClipParams, InstrumentKind, InstrumentModel, LaunchMode, Project, RecordedEvent,
+    ReturnId, TrackId,
+};
 
 use crate::clip::{ClipPlayer, TransportFrame};
+use crate::midi::{MidiMessage, NoteBuffer, TimedMidi};
+use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
-use crate::session::{LaneStatus, SessionLane};
+use crate::session::{FinishedRecording, LaneStatus, SessionLane};
 
 /// The length of a send level ramp in seconds.
 const SEND_RAMP_SECONDS: f32 = 0.02;
@@ -34,11 +44,39 @@ struct SendNode {
     pre_fader: bool,
 }
 
+/// The instrument of a MIDI track in the render graph.
+struct InstrumentNode {
+    kind: InstrumentKind,
+    /// The address of the sampler sample, to compare two nodes.
+    sample: Option<usize>,
+    /// The parameter values from the model.
+    params: Vec<f32>,
+    instrument: Box<dyn Instrument>,
+}
+
+/// The connections of the graph to the engine for one frame.
+pub(crate) struct FrameIo<'a> {
+    /// The queue to the MIDI output thread.
+    pub midi_out: &'a mut Producer<TimedMidi>,
+    /// The output time of the current frame in nanoseconds of the MIDI clock.
+    pub time: u64,
+}
+
 /// A track in the render graph.
 struct TrackNode {
     id: TrackId,
     /// The arrangement clip.
     player: Option<ClipPlayer>,
+    /// The instrument of a MIDI track.
+    instrument: Option<InstrumentNode>,
+    /// The MIDI clip on the timeline.
+    midi_player: Option<MidiPlayer>,
+    /// Tells if the track gets the MIDI input.
+    armed: bool,
+    /// Tells if the notes of the track also go to the MIDI output.
+    midi_out: bool,
+    /// The note events of the current frame.
+    notes: NoteBuffer,
     session: SessionLane,
     /// The test device: a pure delay that reports its latency.
     device: DelayLine,
@@ -117,6 +155,17 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
             TrackNode {
                 id: track.id,
                 player,
+                instrument: track
+                    .instrument
+                    .as_ref()
+                    .map(|model| instrument_node(model, sample_rate)),
+                midi_player: track
+                    .midi_clip
+                    .as_ref()
+                    .map(|clip| MidiPlayer::new(Arc::clone(&clip.clip), clip.start, clip.length)),
+                armed: track.armed,
+                midi_out: track.midi_out,
+                notes: NoteBuffer::default(),
                 session: SessionLane::new(track, sample_rate),
                 device: DelayLine::new(track.test_latency as usize),
                 compensation: DelayLine::new((latency - track.test_latency) as usize),
@@ -147,6 +196,29 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
     graph
 }
 
+/// Make the instrument of a MIDI track. A sampler sample with a different
+/// sample rate is not used: the sampler is silent until the import for this
+/// rate is ready.
+fn instrument_node(model: &InstrumentModel, sample_rate: u32) -> InstrumentNode {
+    let rate = sample_rate as f32;
+    let sample = model
+        .sample
+        .as_ref()
+        .map(|s| &s.buffer)
+        .filter(|buffer| buffer.sample_rate() == sample_rate)
+        .cloned();
+    let instrument: Box<dyn Instrument> = match model.kind {
+        InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
+        InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample.clone())),
+    };
+    InstrumentNode {
+        kind: model.kind,
+        sample: sample.map(|buffer| Arc::as_ptr(&buffer) as usize),
+        params: model.params.clone(),
+        instrument,
+    }
+}
+
 impl RenderGraph {
     /// Make a graph without tracks and return tracks.
     pub fn empty(sample_rate: u32) -> Box<Self> {
@@ -173,18 +245,45 @@ impl RenderGraph {
         self.latency
     }
 
-    /// Continue the play state of `old`: clip voices, ramps, delay lines and meters.
+    /// Continue the play state of `old`: clip voices, instrument voices, ramps,
+    /// delay lines and meters.
     ///
-    /// The audio thread calls this on a graph swap. It does not allocate.
-    pub(crate) fn take_state_from(&mut self, old: &RenderGraph) {
+    /// The audio thread calls this on a graph swap. It does not allocate. An
+    /// instrument of the same kind (and the same sample) moves from `old` to
+    /// this graph with its voices, and gets the new parameter values. The
+    /// instrument of this graph goes to `old`, which the UI thread frees.
+    pub(crate) fn take_state_from(&mut self, old: &mut RenderGraph) {
         for track in &mut self.tracks {
-            let Some(previous) = old.tracks.iter().find(|t| t.id == track.id) else {
+            let Some(previous) = old.tracks.iter_mut().find(|t| t.id == track.id) else {
                 continue;
             };
             if let (Some(player), Some(old_player)) = (&mut track.player, &previous.player) {
                 player.take_state_from(old_player);
             }
-            track.session.take_state_from(&previous.session);
+            let mut moved = false;
+            if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
+                && node.kind == old_node.kind
+                && node.sample == old_node.sample
+            {
+                std::mem::swap(&mut node.instrument, &mut old_node.instrument);
+                for (index, value) in node.params.iter().enumerate() {
+                    node.instrument.set_param(index, *value);
+                }
+                moved = true;
+            }
+            let mut kept_notes = match (&mut track.midi_player, &previous.midi_player) {
+                (Some(player), Some(old_player)) => player.take_state_from(old_player),
+                (None, Some(old_player)) => old_player.is_quiet(),
+                _ => true,
+            };
+            kept_notes &= track.session.take_state_from(&previous.session);
+            if moved
+                && !kept_notes
+                && let Some(node) = &mut track.instrument
+            {
+                // A clip that played notes is gone: end the notes, so none hangs.
+                node.instrument.release_all();
+            }
             track.device.copy_state_from(&previous.device);
             track.compensation.copy_state_from(&previous.compensation);
             track.strip.take_state_from(&previous.strip);
@@ -266,6 +365,109 @@ impl RenderGraph {
                 true
             }
             None => false,
+        }
+    }
+
+    fn track_mut(&mut self, track: TrackId) -> Option<&mut TrackNode> {
+        self.tracks.iter_mut().find(|t| t.id == track)
+    }
+
+    /// Change a parameter of the instrument of a track.
+    pub(crate) fn set_instrument_param(&mut self, track: TrackId, index: usize, value: f32) {
+        if let Some(node) = self.track_mut(track).and_then(|t| t.instrument.as_mut()) {
+            if let Some(stored) = node.params.get_mut(index) {
+                *stored = value;
+            }
+            node.instrument.set_param(index, value);
+        }
+    }
+
+    /// Arm a track for the MIDI input, or disarm it. A disarmed track ends its input notes.
+    pub(crate) fn set_armed(&mut self, track: TrackId, armed: bool) {
+        if let Some(node) = self.track_mut(track) {
+            if node.armed
+                && !armed
+                && let Some(instrument) = &mut node.instrument
+            {
+                instrument.instrument.release_all();
+            }
+            node.armed = armed;
+        }
+    }
+
+    /// Send the notes of a track to the MIDI output, or stop it.
+    pub(crate) fn set_midi_out(&mut self, track: TrackId, enabled: bool) {
+        if let Some(node) = self.track_mut(track) {
+            node.midi_out = enabled;
+        }
+    }
+
+    /// Start to record into a slot of a track at the next grid step.
+    pub(crate) fn record_slot(&mut self, track: TrackId, slot: usize, now: bool) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.record(slot, now);
+        }
+    }
+
+    /// Play a slot clip at once, as if it started at `tick`.
+    pub(crate) fn play_slot_from(&mut self, track: TrackId, slot: usize, tick: f64) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.play_from(slot, tick);
+        }
+    }
+
+    /// Give a MIDI input message to the armed tracks. `position` is the
+    /// transport position in ticks. A track that records gives the note to
+    /// `record`.
+    pub(crate) fn midi_input(
+        &mut self,
+        message: MidiMessage,
+        position: f64,
+        mut record: impl FnMut(TrackId, RecordedEvent),
+    ) {
+        let (pitch, velocity) = match message {
+            MidiMessage::NoteOn {
+                pitch, velocity, ..
+            } => (pitch, velocity),
+            MidiMessage::NoteOff { pitch, .. } => (pitch, 0),
+            MidiMessage::ControlChange { .. } => return,
+        };
+        for track in self
+            .tracks
+            .iter_mut()
+            .filter(|t| t.armed && t.instrument.is_some())
+        {
+            if velocity > 0 {
+                track.notes.note_on(pitch, velocity);
+            } else {
+                track.notes.note_off(pitch);
+            }
+            if track.session.recording_slot().is_some() {
+                let tick = position;
+                record(
+                    track.id,
+                    RecordedEvent {
+                        tick,
+                        pitch,
+                        velocity,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Give the recordings that ended. `report` gives `false` if it cannot take more now.
+    pub(crate) fn take_recordings(
+        &mut self,
+        mut report: impl FnMut(TrackId, FinishedRecording) -> bool,
+    ) {
+        for track in &mut self.tracks {
+            if let Some(finished) = track.session.take_finished()
+                && !report(track.id, finished)
+            {
+                // Keep it for the next block: give it back to the lane.
+                track.session.keep_finished(finished);
+            }
         }
     }
 
@@ -359,10 +561,12 @@ impl RenderGraph {
     /// Process one frame. Give the output of the master channel.
     ///
     /// `grid` is the launch grid step in ticks, or `None` for launches at once.
+    /// Note events of tracks with MIDI output go to `io`.
     pub(crate) fn process_frame(
         &mut self,
         transport: &TransportFrame,
         grid: Option<f64>,
+        io: &mut FrameIo<'_>,
     ) -> (f32, f32) {
         // The players read ahead by the graph latency. The delays bring them back in time.
         let ahead = TransportFrame {
@@ -380,9 +584,47 @@ impl RenderGraph {
                 .player
                 .as_mut()
                 .map_or((0.0, 0.0), |player| player.next_frame(&ahead));
-            let (session_left, session_right) = track.session.process(&ahead, grid);
-            let left = arr_left * level + session_left;
-            let right = arr_right * level + session_right;
+            if let Some(player) = &mut track.midi_player {
+                player.set_enabled(track.session.is_arrangement());
+                player.next_frame(&ahead, &mut track.notes);
+            }
+            let (session_left, session_right) =
+                track.session.process(&ahead, grid, &mut track.notes);
+            let (inst_left, inst_right) = match &mut track.instrument {
+                Some(node) => {
+                    for event in track.notes.events() {
+                        if event.velocity > 0 {
+                            node.instrument.note_on(event.pitch, event.velocity);
+                        } else {
+                            node.instrument.note_off(event.pitch);
+                        }
+                        if track.midi_out {
+                            let message = if event.velocity > 0 {
+                                MidiMessage::NoteOn {
+                                    channel: 0,
+                                    pitch: event.pitch,
+                                    velocity: event.velocity,
+                                }
+                            } else {
+                                MidiMessage::NoteOff {
+                                    channel: 0,
+                                    pitch: event.pitch,
+                                }
+                            };
+                            // A full queue drops the message: the output thread is slow.
+                            let _ = io.midi_out.push(TimedMidi {
+                                time: io.time,
+                                message,
+                            });
+                        }
+                    }
+                    node.instrument.next_frame()
+                }
+                None => (0.0, 0.0),
+            };
+            track.notes.clear();
+            let left = arr_left * level + session_left + inst_left;
+            let right = arr_right * level + session_right + inst_right;
             let (left, right) = track.device.process(left, right);
             let (left, right) = track.compensation.process(left, right);
             let (pre, post) = track.strip.process(left, right);
@@ -446,6 +688,7 @@ mod tests {
 
     /// Run the graph with a transport for `frames` frames. Give the left output.
     fn run(graph: &mut RenderGraph, transport: &mut Transport, frames: usize) -> Vec<f32> {
+        let (mut midi_out, _midi_rx) = rtrb::RingBuffer::new(16);
         (0..frames)
             .map(|_| {
                 let frame = TransportFrame {
@@ -456,7 +699,11 @@ mod tests {
                     loop_start: transport.active_loop_start(),
                 };
                 transport.step();
-                graph.process_frame(&frame, None).0
+                let mut io = FrameIo {
+                    midi_out: &mut midi_out,
+                    time: 0,
+                };
+                graph.process_frame(&frame, None, &mut io).0
             })
             .collect()
     }
@@ -564,7 +811,7 @@ mod tests {
         // A structural change: a new return track. The clip continues at full level.
         project.add_return("A");
         let mut new = compile(&project, RATE);
-        new.take_state_from(&old);
+        new.take_state_from(&mut old);
         let out = run(&mut new, &mut transport, 100);
         assert!(out.iter().all(|&s| (s - 0.5).abs() < 1e-6));
         assert_eq!(new.return_count(), 1);

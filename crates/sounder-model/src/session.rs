@@ -6,10 +6,12 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 
 use crate::clip::ClipModel;
+use crate::midi::MidiClip;
 
 /// The grid for clip launches and clip stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -140,8 +142,51 @@ pub enum SlotState {
     Playing,
     /// The clip plays and stops at the next grid step.
     Stopping,
-    /// The slot records. Recording comes in a later phase: no slot is in this state yet.
+    /// The slot records MIDI notes.
     Recording,
+}
+
+/// The content of a clip slot: an audio clip or a MIDI clip.
+#[derive(Debug, Clone)]
+pub enum SlotClip {
+    /// An audio clip. Its `params.start` is not used: a launch sets the start.
+    Audio(ClipModel),
+    /// A MIDI clip.
+    Midi(Arc<MidiClip>),
+}
+
+impl SlotClip {
+    /// Tell if the content repeats until a stop.
+    pub fn looped(&self) -> bool {
+        match self {
+            Self::Audio(clip) => clip.params.looped,
+            Self::Midi(clip) => clip.looped,
+        }
+    }
+
+    /// Set if the content repeats until a stop.
+    pub fn set_looped(&mut self, looped: bool) {
+        match self {
+            Self::Audio(clip) => clip.params.looped = looped,
+            Self::Midi(clip) => Arc::make_mut(clip).looped = looped,
+        }
+    }
+
+    /// The audio clip, or `None` for a MIDI clip.
+    pub fn audio(&self) -> Option<&ClipModel> {
+        match self {
+            Self::Audio(clip) => Some(clip),
+            Self::Midi(_) => None,
+        }
+    }
+
+    /// The MIDI clip, or `None` for an audio clip.
+    pub fn midi(&self) -> Option<&Arc<MidiClip>> {
+        match self {
+            Self::Audio(_) => None,
+            Self::Midi(clip) => Some(clip),
+        }
+    }
 }
 
 /// A clip in a clip slot.
@@ -151,9 +196,8 @@ pub struct SlotModel {
     pub name: String,
     /// The source audio file, or `None`.
     pub file: Option<PathBuf>,
-    /// The clip. Its `start` is not used: a launch sets the start.
-    /// If `params.looped` is `true`, the content repeats until a stop.
-    pub clip: ClipModel,
+    /// The clip. If it is looped, the content repeats until a stop.
+    pub clip: SlotClip,
     /// What a press and a release do.
     pub mode: LaunchMode,
 }

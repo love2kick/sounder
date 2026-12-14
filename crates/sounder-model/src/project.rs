@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::clip::ClipModel;
+use crate::midi::{InstrumentModel, MidiArrangementClip};
 use crate::session::{SceneModel, SlotModel};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
@@ -82,7 +83,7 @@ pub struct SendModel {
     pub pre_fader: bool,
 }
 
-/// An audio track.
+/// A track: an audio track, or a MIDI track with an instrument.
 #[derive(Debug, Clone)]
 pub struct TrackModel {
     /// The track ID.
@@ -91,8 +92,16 @@ pub struct TrackModel {
     pub name: String,
     /// The source audio file, or `None`.
     pub file: Option<PathBuf>,
-    /// The clip on the timeline (the arrangement clip), or `None`.
+    /// The audio clip on the timeline (the arrangement clip), or `None`.
     pub clip: Option<ClipModel>,
+    /// The instrument. `Some` makes the track a MIDI track.
+    pub instrument: Option<InstrumentModel>,
+    /// The MIDI clip on the timeline, or `None`.
+    pub midi_clip: Option<MidiArrangementClip>,
+    /// Tells if the track gets the MIDI input and records into its slots.
+    pub armed: bool,
+    /// Tells if the notes of the track also go to the MIDI output device.
+    pub midi_out: bool,
     /// The clip slots of the Session view: one for each scene.
     pub slots: Vec<Option<SlotModel>>,
     /// The mixer channel.
@@ -104,6 +113,13 @@ pub struct TrackModel {
     /// The test device is a pure delay that reports its latency. It lets the
     /// latency compensation work before real devices exist.
     pub test_latency: u32,
+}
+
+impl TrackModel {
+    /// Tell if the track is a MIDI track.
+    pub fn is_midi(&self) -> bool {
+        self.instrument.is_some()
+    }
 }
 
 /// A return track. Sends from the tracks feed it.
@@ -224,11 +240,28 @@ impl Project {
             name: name.into(),
             file,
             clip,
+            instrument: None,
+            midi_clip: None,
+            armed: false,
+            midi_out: false,
             slots: vec![None; self.scenes.len()],
             channel: ChannelModel::default(),
             sends: Vec::new(),
             test_latency: 0,
         });
+        id
+    }
+
+    /// Add a MIDI track with an instrument. Give its ID.
+    pub fn add_midi_track(
+        &mut self,
+        name: impl Into<String>,
+        instrument: InstrumentModel,
+    ) -> TrackId {
+        let id = self.add_track(name, None, None);
+        if let Some(track) = self.track_mut(id) {
+            track.instrument = Some(instrument);
+        }
         id
     }
 
@@ -346,11 +379,11 @@ mod tests {
         SlotModel {
             name: name.into(),
             file: None,
-            clip: ClipModel {
+            clip: crate::SlotClip::Audio(ClipModel {
                 source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0]]))),
                 sample_rate: 48_000,
                 params: ClipParams::full(1, 0.0, 48_000.0),
-            },
+            }),
             mode: crate::LaunchMode::Trigger,
         }
     }
@@ -385,6 +418,36 @@ mod tests {
         assert_eq!(project.scenes().len(), 1);
         assert_eq!(project.slot(track, 0).unwrap().name, "loop");
         assert!(project.remove_scene(3).is_none());
+    }
+
+    #[test]
+    fn midi_track_has_instrument() {
+        let mut project = Project::new();
+        let audio = project.add_track("a", None, None);
+        let midi = project.add_midi_track(
+            "synth",
+            crate::InstrumentModel {
+                kind: crate::InstrumentKind::Synth,
+                params: vec![0.0; 3],
+                sample: None,
+            },
+        );
+        assert!(!project.track(audio).unwrap().is_midi());
+        assert!(project.track(midi).unwrap().is_midi());
+        assert!(!project.track(midi).unwrap().armed);
+    }
+
+    #[test]
+    fn slot_clip_loop_flag() {
+        use std::sync::Arc;
+
+        let mut clip =
+            crate::SlotClip::Midi(Arc::new(crate::MidiClip::new(Vec::new(), 960.0, false)));
+        assert!(!clip.looped());
+        clip.set_looped(true);
+        assert!(clip.looped());
+        assert!(clip.audio().is_none());
+        assert!(clip.midi().is_some());
     }
 
     #[test]

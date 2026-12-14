@@ -9,6 +9,8 @@
 //! 1. The command queue sends [`Command`] values from the UI thread to the engine.
 //! 2. The status queue sends [`Status`] values from the engine to the UI thread.
 //! 3. The return queue sends old render graphs back to the UI thread, which frees them.
+//! 4. The MIDI input queue sends timed MIDI messages from the input threads to
+//!    the engine, and the MIDI output queue sends note messages to the output thread.
 //!
 //! [`Engine::new`] makes the engine and the [`EngineHandle`] with the other
 //! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
@@ -17,6 +19,8 @@ mod clip;
 mod engine;
 mod graph;
 mod metronome;
+mod midi;
+mod midi_player;
 mod mixer;
 mod session;
 mod transport;
@@ -27,10 +31,11 @@ pub use engine::{
     Status, ToneParams,
 };
 pub use graph::{RenderGraph, compile};
+pub use midi::{MidiClock, MidiMessage, TimedMidi};
 pub use mixer::{ChannelParam, MeterLevels};
-pub use session::{LaneStatus, Queued};
+pub use session::{FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{
-    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, LaunchMode, Quantization,
-    ReturnId, TrackId,
+    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, InstrumentKind, LaunchMode,
+    Quantization, RecordedEvent, ReturnId, TrackId,
 };
 pub use transport::{Beat, LoopRange, Transport};

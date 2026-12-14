@@ -3,13 +3,16 @@
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
-use sounder_model::{ChannelTarget, ClipParams, LaunchMode, Quantization, ReturnId, TrackId};
+use sounder_model::{
+    ChannelTarget, ClipParams, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
+};
 
 use crate::clip::TransportFrame;
-use crate::graph::RenderGraph;
+use crate::graph::{FrameIo, RenderGraph};
 use crate::metronome::Metronome;
+use crate::midi::{INPUT_CAPACITY, MidiClock, ScheduledMidi, TimedMidi, input_frame, output_time};
 use crate::mixer::{ChannelParam, MeterLevels};
-use crate::session::LaneStatus;
+use crate::session::{FinishedRecording, LaneStatus};
 use crate::transport::{LoopRange, Transport};
 
 /// The lowest tone frequency in Hz.
@@ -21,6 +24,9 @@ pub const MAX_FREQUENCY: f32 = 20_000.0;
 
 /// The number of old graphs that the return queue holds.
 const RETURN_QUEUE_CAPACITY: usize = 64;
+
+/// The number of messages that the MIDI input queue and the MIDI output queue hold.
+const MIDI_QUEUE_CAPACITY: usize = 1024;
 
 /// The number of commands that the command queue holds.
 const COMMAND_QUEUE_CAPACITY: usize = 1024;
@@ -99,6 +105,17 @@ pub enum Command {
     BackToArrangement,
     /// Change the launch grid.
     SetLaunchQuantization(Quantization),
+    /// Change a parameter of the instrument of a track (track, parameter index, value).
+    SetInstrumentParam(TrackId, usize, f32),
+    /// Arm a track for the MIDI input, or disarm it.
+    SetArmed(TrackId, bool),
+    /// Send the notes of a track to the MIDI output, or stop it.
+    SetMidiOut(TrackId, bool),
+    /// Record into a clip slot (track, scene index) from the next grid step.
+    /// A record with the transport stopped starts the transport and records at once.
+    RecordSlot(TrackId, usize),
+    /// Play a slot clip (track, scene index) at once, as if it started at the tick.
+    PlaySlotFrom(TrackId, usize, f64),
 }
 
 /// A status message from the engine to the UI thread.
@@ -111,6 +128,10 @@ pub enum Status {
     /// The new session state of a track. The engine sends it after each change
     /// and after each graph swap.
     Session(TrackId, LaneStatus),
+    /// A note event that a track recorded.
+    Recorded(TrackId, RecordedEvent),
+    /// A recording of a track ended.
+    RecordingFinished(TrackId, FinishedRecording),
 }
 
 /// The status of the engine after one block.
@@ -193,6 +214,8 @@ pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
     returned: Consumer<Box<RenderGraph>>,
+    midi_input: Option<Producer<TimedMidi>>,
+    midi_output: Option<Consumer<TimedMidi>>,
 }
 
 impl EngineHandle {
@@ -218,6 +241,20 @@ impl EngineHandle {
     pub fn pop_returned(&mut self) -> Option<Box<RenderGraph>> {
         self.returned.pop().ok()
     }
+
+    /// Take the producer of the MIDI input queue. The second call gives `None`.
+    ///
+    /// The timestamps must come from the clock of the engine (see [`Engine::set_midi_clock`]).
+    pub fn take_midi_input(&mut self) -> Option<Producer<TimedMidi>> {
+        self.midi_input.take()
+    }
+
+    /// Take the consumer of the MIDI output queue. The second call gives `None`.
+    ///
+    /// Each message has the time to send it, in nanoseconds of the MIDI clock.
+    pub fn take_midi_output(&mut self) -> Option<Consumer<TimedMidi>> {
+        self.midi_output.take()
+    }
 }
 
 /// The real-time engine. The audio thread owns it.
@@ -233,6 +270,12 @@ pub struct Engine {
     launch_quantization: Quantization,
     meter_interval: usize,
     frames_since_meters: usize,
+    sample_rate: f64,
+    clock: MidiClock,
+    midi_input: Consumer<TimedMidi>,
+    midi_output: Producer<TimedMidi>,
+    /// The input messages of the current block, in time order.
+    scheduled: [ScheduledMidi; INPUT_CAPACITY],
     commands: Consumer<Command>,
     status: Producer<Status>,
     returned: Producer<Box<RenderGraph>>,
@@ -247,6 +290,8 @@ impl Engine {
         let (command_tx, command_rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let (status_tx, status_rx) = RingBuffer::new(STATUS_QUEUE_CAPACITY);
         let (returned_tx, returned_rx) = RingBuffer::new(RETURN_QUEUE_CAPACITY);
+        let (midi_input_tx, midi_input_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
+        let (midi_output_tx, midi_output_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
         let ramp = SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate);
         let max_frequency = MAX_FREQUENCY.min(sample_rate * MAX_FREQUENCY_RATIO);
         let tone = settings.tone;
@@ -274,6 +319,17 @@ impl Engine {
             launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
             frames_since_meters: 0,
+            sample_rate: f64::from(sample_rate),
+            clock: MidiClock::new(),
+            midi_input: midi_input_rx,
+            midi_output: midi_output_tx,
+            scheduled: [ScheduledMidi {
+                frame: 0,
+                message: crate::midi::MidiMessage::NoteOff {
+                    channel: 0,
+                    pitch: 0,
+                },
+            }; INPUT_CAPACITY],
             commands: command_rx,
             status: status_tx,
             returned: returned_tx,
@@ -284,6 +340,8 @@ impl Engine {
             commands: command_tx,
             status: status_rx,
             returned: returned_rx,
+            midi_input: Some(midi_input_tx),
+            midi_output: Some(midi_output_rx),
         };
         (engine, handle)
     }
@@ -301,6 +359,12 @@ impl Engine {
         &self.graph
     }
 
+    /// Use `clock` for the MIDI timestamps. Call this before the engine goes to
+    /// the audio thread. All producers of MIDI input must use the same clock.
+    pub fn set_midi_clock(&mut self, clock: MidiClock) {
+        self.clock = clock;
+    }
+
     /// Fill one block of interleaved output samples.
     ///
     /// The engine first applies all commands in the queue. Then it processes
@@ -310,12 +374,24 @@ impl Engine {
     /// device gets the mean of both sides. The length of `output` must be a
     /// multiple of `channels`.
     pub fn process(&mut self, output: &mut [f32], channels: usize) {
+        let now = self.clock.now();
+        self.process_at(output, channels, now);
+    }
+
+    /// Fill one block like [`Engine::process`], with the time `now` of the MIDI
+    /// clock in nanoseconds. Tests use this to place MIDI input exactly.
+    pub fn process_at(&mut self, output: &mut [f32], channels: usize, now: u64) {
         self.apply_commands();
+
+        let channels = channels.max(1);
+        let block_frames = output.len() / channels;
+        let scheduled = self.schedule_midi_input(now, block_frames);
+        let mut next_input = 0;
 
         let grid = self.launch_quantization.ticks(self.transport.signature());
         let mut peak = 0.0_f32;
         let mut frames = 0;
-        for frame in output.chunks_exact_mut(channels.max(1)) {
+        for (index, frame) in output.chunks_exact_mut(channels).enumerate() {
             let transport = TransportFrame {
                 playing: self.transport.is_playing(),
                 position: self.transport.position(),
@@ -323,13 +399,28 @@ impl Engine {
                 samples_per_tick: self.transport.samples_per_tick(),
                 loop_start: self.transport.active_loop_start(),
             };
+            while let Some(input) = self.scheduled[..scheduled]
+                .get(next_input)
+                .filter(|input| input.frame <= index)
+            {
+                let status = &mut self.status;
+                self.graph
+                    .midi_input(input.message, transport.position, |track, event| {
+                        let _ = status.push(Status::Recorded(track, event));
+                    });
+                next_input += 1;
+            }
             if let Some(beat) = self.transport.step() {
                 self.metronome.on_beat(beat);
             }
             let tone =
                 self.oscillator.next_sample(self.frequency.next_value()) * self.volume.next_value();
             let mono = tone + self.metronome.next_sample();
-            let (mix_left, mix_right) = self.graph.process_frame(&transport, grid);
+            let mut io = FrameIo {
+                midi_out: &mut self.midi_output,
+                time: output_time(now, index, block_frames, self.sample_rate),
+            };
+            let (mix_left, mix_right) = self.graph.process_frame(&transport, grid, &mut io);
             let (left, right) = self.limiter.process(mix_left + mono, mix_right + mono);
             write_frame(frame, left, right);
             peak = peak.max(left.abs()).max(right.abs());
@@ -347,6 +438,11 @@ impl Engine {
         let status = &mut self.status;
         self.graph
             .report_session(|track, lane| status.push(Status::Session(track, lane)).is_ok());
+        self.graph.take_recordings(|track, finished| {
+            status
+                .push(Status::RecordingFinished(track, finished))
+                .is_ok()
+        });
 
         self.frames_since_meters += frames;
         if self.frames_since_meters >= self.meter_interval {
@@ -376,7 +472,7 @@ impl Engine {
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
                 Command::SwapGraph(mut graph) => {
-                    graph.take_state_from(&self.graph);
+                    graph.take_state_from(&mut self.graph);
                     let old = std::mem::replace(&mut self.graph, graph);
                     self.return_graph(old);
                 }
@@ -417,8 +513,49 @@ impl Engine {
                 Command::SetLaunchQuantization(quantization) => {
                     self.launch_quantization = quantization;
                 }
+                Command::SetInstrumentParam(track, index, value) => {
+                    self.graph.set_instrument_param(track, index, value);
+                }
+                Command::SetArmed(track, armed) => self.graph.set_armed(track, armed),
+                Command::SetMidiOut(track, enabled) => self.graph.set_midi_out(track, enabled),
+                Command::RecordSlot(track, slot) => {
+                    let now = self.start_transport();
+                    self.graph.record_slot(track, slot, now);
+                }
+                Command::PlaySlotFrom(track, slot, tick) => {
+                    self.graph.play_slot_from(track, slot, tick);
+                }
             }
         }
+    }
+
+    /// Move the MIDI input messages up to `now` from the queue into the block
+    /// schedule. Give the number of scheduled messages. A message that does not
+    /// fit waits for the next block.
+    fn schedule_midi_input(&mut self, now: u64, frames: usize) -> usize {
+        let mut count = 0;
+        while count < INPUT_CAPACITY {
+            let Ok(input) = self.midi_input.peek().copied() else {
+                break;
+            };
+            if input.time > now {
+                break;
+            }
+            let _ = self.midi_input.pop();
+            let frame = input_frame(input.time, now, frames, self.sample_rate);
+            // Keep the time order also for messages out of order.
+            let frame = if count > 0 {
+                frame.max(self.scheduled[count - 1].frame)
+            } else {
+                frame
+            };
+            self.scheduled[count] = ScheduledMidi {
+                frame,
+                message: input.message,
+            };
+            count += 1;
+        }
+        count
     }
 
     /// Start the transport if it is stopped. Give `true` if it was stopped:
@@ -489,7 +626,7 @@ mod tests {
         std::iter::from_fn(|| handle.pop_status())
             .filter_map(|status| match status {
                 Status::Block(block) => Some(block),
-                Status::Meter(..) | Status::Session(..) => None,
+                _ => None,
             })
             .collect()
     }
@@ -785,7 +922,7 @@ mod tests {
         let meters: Vec<(ChannelTarget, MeterLevels)> = std::iter::from_fn(|| handle.pop_status())
             .filter_map(|status| match status {
                 Status::Meter(target, levels) => Some((target, levels)),
-                Status::Block(_) | Status::Session(..) => None,
+                _ => None,
             })
             .collect();
         assert!(
@@ -828,13 +965,13 @@ mod tests {
                 Some(SlotModel {
                     name: "loop".into(),
                     file: None,
-                    clip: sounder_model::ClipModel {
+                    clip: sounder_model::SlotClip::Audio(sounder_model::ClipModel {
                         params: ClipParams {
                             looped: true,
                             ..clip.params
                         },
                         ..clip
-                    },
+                    }),
                     mode: LaunchMode::Trigger,
                 }),
             )
@@ -862,5 +999,192 @@ mod tests {
         assert_eq!(track, TrackId(1));
         assert_eq!(lane.playing, Some(0));
         assert!(!lane.arrangement);
+    }
+
+    /// A project with one armed MIDI track with the synth (track 1) and one scene.
+    fn synth_project() -> sounder_model::Project {
+        use sounder_model::{InstrumentKind, InstrumentModel};
+
+        let mut project = sounder_model::Project::new();
+        let track = project.add_midi_track(
+            "synth",
+            InstrumentModel {
+                kind: InstrumentKind::Synth,
+                params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
+                sample: None,
+            },
+        );
+        project.track_mut(track).unwrap().armed = true;
+        project.add_scene("one");
+        project
+    }
+
+    fn note_on(time: u64, pitch: u8) -> TimedMidi {
+        TimedMidi {
+            time,
+            message: crate::midi::MidiMessage::NoteOn {
+                channel: 0,
+                pitch,
+                velocity: 100,
+            },
+        }
+    }
+
+    fn note_off(time: u64, pitch: u8) -> TimedMidi {
+        TimedMidi {
+            time,
+            message: crate::midi::MidiMessage::NoteOff { channel: 0, pitch },
+        }
+    }
+
+    /// Process one block of 480 frames (10 ms at 48 kHz) that ends at `now`. Give the left side.
+    fn block_at(engine: &mut Engine, now: u64) -> Vec<f32> {
+        let mut block = vec![0.0; 480 * 2];
+        engine.process_at(&mut block, 2, now);
+        block.iter().step_by(2).copied().collect()
+    }
+
+    const MS: u64 = 1_000_000;
+
+    #[test]
+    fn midi_input_plays_armed_instrument_at_exact_frame() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&synth_project(), 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        assert!(handle.take_midi_input().is_none());
+
+        // The block ends at 1000 ms and plays the period from 990 ms: 995 ms is frame 240.
+        input.push(note_on(995 * MS, 57)).unwrap();
+        let out = block_at(&mut engine, 1_000 * MS);
+        let first = out.iter().position(|&s| s != 0.0).unwrap();
+        assert!((240..=241).contains(&first), "first sound at {first}");
+    }
+
+    #[test]
+    fn disarmed_track_ignores_midi_input() {
+        let mut project = synth_project();
+        project.track_mut(TrackId(1)).unwrap().armed = false;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        input.push(note_on(995 * MS, 57)).unwrap();
+        assert!(block_at(&mut engine, 1_000 * MS).iter().all(|&s| s == 0.0));
+
+        handle.send(Command::SetArmed(TrackId(1), true)).unwrap();
+        input.push(note_on(1_005 * MS, 57)).unwrap();
+        assert!(block_at(&mut engine, 1_010 * MS).iter().any(|&s| s != 0.0));
+    }
+
+    #[test]
+    fn recording_reports_notes_and_end() {
+        let settings = EngineSettings {
+            launch_quantization: Quantization::None,
+            ..silent_settings()
+        };
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+        engine.set_graph(crate::graph::compile(&synth_project(), 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+
+        handle.send(Command::RecordSlot(TrackId(1), 0)).unwrap();
+        block_at(&mut engine, 10 * MS);
+        input.push(note_on(15 * MS, 60)).unwrap();
+        block_at(&mut engine, 20 * MS);
+        input.push(note_off(25 * MS, 60)).unwrap();
+        block_at(&mut engine, 30 * MS);
+        handle.send(Command::PressSlot(TrackId(1), 0)).unwrap();
+        block_at(&mut engine, 40 * MS);
+
+        let mut recorded = Vec::new();
+        let mut finished = None;
+        while let Some(status) = handle.pop_status() {
+            match status {
+                Status::Recorded(TrackId(1), event) => recorded.push(event),
+                Status::RecordingFinished(TrackId(1), f) => finished = Some(f),
+                _ => {}
+            }
+        }
+        // 120 BPM at 48 kHz: one tick is 25 frames. The note starts at frame 720 (28.8 ticks).
+        assert_eq!(recorded.len(), 2);
+        assert!((recorded[0].tick - 28.8).abs() < 0.1, "{:?}", recorded[0]);
+        assert_eq!((recorded[0].pitch, recorded[0].velocity), (60, 100));
+        assert_eq!(recorded[1].velocity, 0);
+        let finished = finished.unwrap();
+        assert_eq!(finished.slot, 0);
+        assert_eq!(finished.start, 0.0);
+        assert!((finished.end - 57.6).abs() < 0.1, "{finished:?}");
+    }
+
+    #[test]
+    fn midi_out_track_sends_timed_notes() {
+        let mut project = synth_project();
+        project.track_mut(TrackId(1)).unwrap().midi_out = true;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        let mut output = handle.take_midi_output().unwrap();
+
+        input.push(note_on(995 * MS, 64)).unwrap();
+        block_at(&mut engine, 1_000 * MS);
+        let sent = output.pop().unwrap();
+        assert_eq!(
+            sent.message,
+            crate::midi::MidiMessage::NoteOn {
+                channel: 0,
+                pitch: 64,
+                velocity: 100
+            }
+        );
+        // Frame 240 of a block that plays one block (10 ms) after 1000 ms.
+        assert_eq!(sent.time, 1_015 * MS);
+    }
+
+    #[test]
+    fn instrument_param_command_changes_level() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&synth_project(), 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        input.push(note_on(0, 57)).unwrap();
+        let loud: f32 = (1..30)
+            .flat_map(|n| block_at(&mut engine, n * 10 * MS))
+            .skip(9_600)
+            .fold(0.0, |m, s| m.max(s.abs()));
+        handle
+            .send(Command::SetInstrumentParam(
+                TrackId(1),
+                sounder_dsp::synth::VOLUME,
+                -46.0,
+            ))
+            .unwrap();
+        let quiet: f32 = (30..60)
+            .flat_map(|n| block_at(&mut engine, n * 10 * MS))
+            .skip(4_800)
+            .fold(0.0, |m, s| m.max(s.abs()));
+        assert!(quiet < loud * 0.02, "loud {loud}, quiet {quiet}");
+    }
+
+    #[test]
+    fn graph_swap_keeps_instrument_voices() {
+        let project = synth_project();
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        input.push(note_on(0, 57)).unwrap();
+        for n in 1..10 {
+            block_at(&mut engine, n * 10 * MS);
+        }
+        handle
+            .send(Command::SwapGraph(crate::graph::compile(&project, 48_000)))
+            .unwrap();
+        let out = block_at(&mut engine, 100 * MS);
+        let max_step = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(out.iter().any(|&s| s.abs() > 0.01), "the note continues");
+        assert!(max_step < 0.1, "no click: {max_step}");
+        // The old graph comes back with the unused new instrument.
+        let mut block = vec![0.0; 2];
+        engine.process_at(&mut block, 2, 101 * MS);
+        assert!(handle.pop_returned().is_some());
     }
 }

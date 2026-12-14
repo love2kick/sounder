@@ -76,6 +76,13 @@ pub fn show(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
         if ui.button("Add return").clicked() {
             actions.push(Action::AddReturn);
         }
+        if ui
+            .button("MIDI…")
+            .on_hover_text("MIDI devices, computer keyboard, record quantization, MIDI learn")
+            .clicked()
+        {
+            actions.push(Action::OpenMidiWindow);
+        }
     });
 }
 

@@ -17,11 +17,18 @@
 //! - A transport stop stops all session clips and clears the pending actions.
 //! - A transport jump (locate, loop wrap, tempo change) moves a pending action
 //!   to the next grid step after the new position.
+//!
+//! A slot holds an audio clip or a MIDI clip. A MIDI clip gives note events to
+//! the instrument of the track. Recording into an empty slot of a MIDI track
+//! starts and ends at grid steps too. The engine sends the recorded notes to
+//! the UI thread, which makes the clip (see [`FinishedRecording`]).
 
 use sounder_dsp::SmoothedValue;
-use sounder_model::{ClipParams, LaunchMode, TrackModel};
+use sounder_model::{ClipParams, LaunchMode, SlotClip, TrackModel};
 
 use crate::clip::{ClipPlayer, TransportFrame};
+use crate::midi::NoteBuffer;
+use crate::midi_player::MidiPlayer;
 use crate::mixer::continued;
 
 /// The fade of the arrangement clip when a session clip takes the track, in seconds.
@@ -37,6 +44,10 @@ pub enum Queued {
     Launch(usize),
     /// Stop the session clip of the track.
     Stop,
+    /// Start to record into this slot (scene index).
+    Record(usize),
+    /// End the recording.
+    EndRecord,
 }
 
 /// The session state of a track, for the user.
@@ -48,6 +59,26 @@ pub struct LaneStatus {
     pub queued: Option<Queued>,
     /// Tells if the track plays its arrangement clip.
     pub arrangement: bool,
+    /// The slot (scene index) that records, or `None`.
+    pub recording: Option<usize>,
+}
+
+/// A recording that ended. The UI thread makes the clip from the recorded notes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FinishedRecording {
+    /// The slot (scene index).
+    pub slot: usize,
+    /// The transport position of the recording start in ticks.
+    pub start: f64,
+    /// The transport position of the recording end in ticks.
+    pub end: f64,
+}
+
+/// A recording in progress.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Recording {
+    slot: usize,
+    start: f64,
 }
 
 /// When a pending action fires.
@@ -76,11 +107,97 @@ enum VoiceState {
     Releasing,
 }
 
+/// The player of a slot clip.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a track has few slots, and a box would add an allocation for each slot"
+)]
+enum SlotPlayer {
+    /// An audio clip with its settings from the model. A launch sets the start.
+    Audio {
+        player: ClipPlayer,
+        base: ClipParams,
+    },
+    /// A MIDI clip.
+    Midi(MidiPlayer),
+}
+
+impl SlotPlayer {
+    /// Tell if both players use the same clip data.
+    fn same_data(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Audio { player: a, .. }, Self::Audio { player: b, .. }) => {
+                a.source().same_data(b.source())
+            }
+            (Self::Midi(a), Self::Midi(b)) => a.same_clip(b),
+            _ => false,
+        }
+    }
+
+    /// Start the clip at `tick`. A looped clip repeats until a stop.
+    fn launch(&mut self, tick: f64) {
+        match self {
+            Self::Audio { player, base } => player.set_params(ClipParams {
+                start: tick,
+                loop_length: if base.looped { f64::INFINITY } else { 0.0 },
+                ..*base
+            }),
+            Self::Midi(player) => player.launch(tick, f64::INFINITY),
+        }
+    }
+
+    fn release(&mut self) {
+        match self {
+            Self::Audio { player, .. } => player.release(),
+            Self::Midi(player) => player.release(),
+        }
+    }
+
+    /// Tell if the fade or the note ends after a release are complete.
+    fn is_silent(&self) -> bool {
+        match self {
+            Self::Audio { player, .. } => player.is_silent(),
+            Self::Midi(player) => player.is_quiet(),
+        }
+    }
+
+    /// Tell if a clip that is not looped played to its end.
+    fn has_ended(&self, transport: &TransportFrame) -> bool {
+        match self {
+            Self::Audio { player, .. } => player.has_ended(transport.samples_per_tick),
+            Self::Midi(player) => player.has_ended(transport.position) && player.is_quiet(),
+        }
+    }
+
+    /// Give the audio of the frame. A MIDI clip adds its note events to `notes`.
+    fn next_frame(&mut self, transport: &TransportFrame, notes: &mut NoteBuffer) -> (f32, f32) {
+        match self {
+            Self::Audio { player, .. } => player.next_frame(transport),
+            Self::Midi(player) => {
+                player.next_frame(transport, notes);
+                (0.0, 0.0)
+            }
+        }
+    }
+
+    /// Continue the full play state of `old`, with its launch position. Give
+    /// `false` if `old` plays MIDI notes that this player cannot continue.
+    fn take_play_state_from(&mut self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Audio { player, .. }, Self::Audio { player: old, .. }) => {
+                player.take_play_state_from(old);
+                true
+            }
+            (Self::Midi(player), Self::Midi(old)) => player.take_full_state_from(old),
+            (_, Self::Midi(old)) => old.is_quiet(),
+            _ => true,
+        }
+    }
+}
+
 /// One clip slot in the audio thread.
 struct SlotNode {
-    player: ClipPlayer,
-    /// The clip settings from the model. A launch sets the start.
-    base: ClipParams,
+    player: SlotPlayer,
     mode: LaunchMode,
     state: VoiceState,
 }
@@ -93,6 +210,9 @@ pub(crate) struct SessionLane {
     pending: Option<Pending>,
     /// The slot that the user holds in repeat mode.
     repeat: Option<usize>,
+    recording: Option<Recording>,
+    /// The last recording that ended, until the engine reports it.
+    finished: Option<FinishedRecording>,
     arrangement: bool,
     arrangement_level: SmoothedValue,
     transport_playing: bool,
@@ -103,7 +223,7 @@ pub(crate) struct SessionLane {
 impl SessionLane {
     /// Make the lane of a track. Call this in the UI thread: it allocates.
     ///
-    /// A slot clip with a different sample rate is not in the lane.
+    /// An audio slot clip with a different sample rate is not in the lane.
     pub(crate) fn new(track: &TrackModel, sample_rate: u32) -> Self {
         let rate = sample_rate as f32;
         let slots = track
@@ -111,10 +231,19 @@ impl SessionLane {
             .iter()
             .map(|slot| {
                 let slot = slot.as_ref()?;
-                let clip = &slot.clip;
-                (clip.sample_rate == sample_rate).then(|| SlotNode {
-                    player: ClipPlayer::new(clip.source.clone(), clip.params, rate),
-                    base: clip.params,
+                let player = match &slot.clip {
+                    SlotClip::Audio(clip) => {
+                        (clip.sample_rate == sample_rate).then(|| SlotPlayer::Audio {
+                            player: ClipPlayer::new(clip.source.clone(), clip.params, rate),
+                            base: clip.params,
+                        })?
+                    }
+                    SlotClip::Midi(clip) => {
+                        SlotPlayer::Midi(MidiPlayer::new(clip.clone(), 0.0, f64::INFINITY))
+                    }
+                };
+                Some(SlotNode {
+                    player,
                     mode: slot.mode,
                     state: VoiceState::Idle,
                 })
@@ -126,6 +255,8 @@ impl SessionLane {
             playing: None,
             pending: None,
             repeat: None,
+            recording: None,
+            finished: None,
             arrangement: true,
             arrangement_level: SmoothedValue::new(1.0, fade),
             transport_playing: false,
@@ -139,7 +270,28 @@ impl SessionLane {
             playing: self.playing,
             queued: self.pending.map(|p| p.action),
             arrangement: self.arrangement,
+            recording: self.recording.map(|r| r.slot),
         }
+    }
+
+    /// Give the recording that ended since the last call, or `None`.
+    pub(crate) fn take_finished(&mut self) -> Option<FinishedRecording> {
+        self.finished.take()
+    }
+
+    /// Keep a finished recording for the next report.
+    pub(crate) fn keep_finished(&mut self, finished: FinishedRecording) {
+        self.finished = Some(finished);
+    }
+
+    /// The slot (scene index) that records now, or `None`.
+    pub(crate) fn recording_slot(&self) -> Option<usize> {
+        self.recording.map(|r| r.slot)
+    }
+
+    /// Tell if the track plays its arrangement clip.
+    pub(crate) fn is_arrangement(&self) -> bool {
+        self.arrangement
     }
 
     /// Give the status if it changed since the last call. `report` gives `false`
@@ -152,9 +304,11 @@ impl SessionLane {
 
     /// Continue the play state of `old` after a graph swap. Does not allocate.
     ///
-    /// The slots match by their audio data, so a new or removed scene does not
-    /// stop a clip that plays.
-    pub(crate) fn take_state_from(&mut self, old: &SessionLane) {
+    /// The slots match by their clip data, so a new or removed scene does not
+    /// stop a clip that plays. Give `false` if `old` played MIDI notes that
+    /// this lane cannot continue: then the caller must end the notes in the
+    /// instrument.
+    pub(crate) fn take_state_from(&mut self, old: &SessionLane) -> bool {
         self.arrangement = old.arrangement;
         self.arrangement_level = continued(
             old.arrangement_level,
@@ -167,39 +321,50 @@ impl SessionLane {
         let playing = map(old.playing);
         let repeat = map(old.repeat);
         let pending = old.pending.and_then(|p| match p.action {
-            Queued::Stop => Some(p),
+            Queued::Stop | Queued::EndRecord | Queued::Record(_) => Some(p),
             Queued::Launch(i) => map(Some(i)).map(|j| Pending {
                 action: Queued::Launch(j),
                 ..p
             }),
         });
 
+        let mut kept_notes = true;
         for (index, old_slot) in old.slots.iter().enumerate() {
             let Some(old_node) = old_slot.as_ref().filter(|n| n.state != VoiceState::Idle) else {
                 continue;
             };
-            if let Some(node) = self
+            match self
                 .matching_slot(old, index)
                 .and_then(|j| self.slots[j].as_mut())
             {
-                node.player.take_play_state_from(&old_node.player);
-                node.state = old_node.state;
+                Some(node) => {
+                    kept_notes &= node.player.take_play_state_from(&old_node.player);
+                    node.state = old_node.state;
+                }
+                None => {
+                    if let SlotPlayer::Midi(player) = &old_node.player {
+                        kept_notes &= player.is_quiet();
+                    }
+                }
             }
         }
         self.playing = playing;
         self.repeat = repeat;
         self.pending = pending;
+        self.recording = old.recording;
+        self.finished = old.finished;
+        kept_notes
     }
 
     /// Give the index of the slot in this lane with the same audio data as slot `index` of `old`.
     fn matching_slot(&self, old: &SessionLane, index: usize) -> Option<usize> {
-        let source = old.slots.get(index)?.as_ref()?.player.source();
+        let player = &old.slots.get(index)?.as_ref()?.player;
         // The same index first: two slots can use the same data.
         let same = |j: usize| {
             self.slots
                 .get(j)
                 .and_then(Option::as_ref)
-                .is_some_and(|n| n.player.source().same_data(source))
+                .is_some_and(|n| n.player.same_data(player))
         };
         if same(index) {
             return Some(index);
@@ -219,7 +384,19 @@ impl SessionLane {
     }
 
     /// Handle a press on a slot. `now` fires the action at the next frame.
+    ///
+    /// A press on the slot that records ends the recording. A press on a slot
+    /// that waits to record cancels the recording.
     pub(crate) fn press(&mut self, slot: usize, now: bool) {
+        if self.recording_slot() == Some(slot) {
+            self.request(Queued::EndRecord, now);
+            return;
+        }
+        if self.pending.map(|p| p.action) == Some(Queued::Record(slot)) {
+            self.pending = None;
+            self.dirty = true;
+            return;
+        }
         let Some(mode) = self
             .slots
             .get(slot)
@@ -281,10 +458,24 @@ impl SessionLane {
         self.request(action, now);
     }
 
-    /// Stop the session clip at the next grid step.
+    /// Stop the session clip (or the recording) at the next grid step.
     pub(crate) fn stop(&mut self, now: bool) {
         self.repeat = None;
         self.request(Queued::Stop, now);
+    }
+
+    /// Start to record into a slot at the next grid step. The UI thread checks
+    /// that the slot is empty and the track is a MIDI track.
+    pub(crate) fn record(&mut self, slot: usize, now: bool) {
+        self.repeat = None;
+        self.request(Queued::Record(slot), now);
+    }
+
+    /// Play a slot clip at once, as if it started at `tick`. The UI thread uses
+    /// this after a recording: the new clip continues at the recording end.
+    pub(crate) fn play_from(&mut self, slot: usize, tick: f64) {
+        self.pending = None;
+        self.fire_launch(slot, tick, 0, None);
     }
 
     /// Stop the session clip now and play the arrangement clip again.
@@ -301,8 +492,16 @@ impl SessionLane {
     }
 
     /// Process one frame: fire a pending action that is due and mix the slot clips.
-    pub(crate) fn process(&mut self, transport: &TransportFrame, grid: Option<f64>) -> (f32, f32) {
+    ///
+    /// MIDI clips add their note events to `notes`.
+    pub(crate) fn process(
+        &mut self,
+        transport: &TransportFrame,
+        grid: Option<f64>,
+        notes: &mut NoteBuffer,
+    ) -> (f32, f32) {
         if self.transport_playing && !transport.playing {
+            self.end_recording(transport.position);
             self.stop_now();
         }
         self.transport_playing = transport.playing;
@@ -315,12 +514,12 @@ impl SessionLane {
             let Some(node) = slot.as_mut().filter(|n| n.state != VoiceState::Idle) else {
                 continue;
             };
-            let (left, right) = node.player.next_frame(transport);
+            let (left, right) = node.player.next_frame(transport, notes);
             out.0 += left;
             out.1 += right;
             let ended = match node.state {
                 VoiceState::Releasing => node.player.is_silent(),
-                _ => node.player.has_ended(transport.samples_per_tick),
+                _ => node.player.has_ended(transport),
             };
             if ended {
                 node.state = VoiceState::Idle;
@@ -367,38 +566,62 @@ impl SessionLane {
         match action {
             Queued::Stop => {
                 self.repeat = None;
+                self.end_recording(tick);
                 if let Some(playing) = self.playing.take() {
                     self.release_slot(playing);
                 }
             }
-            Queued::Launch(slot) => {
-                let Some(node) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
-                    return;
-                };
-                let looped = node.base.looped;
-                node.player.set_params(ClipParams {
-                    start: tick,
-                    // A looped session clip repeats until a stop.
-                    loop_length: if looped { f64::INFINITY } else { 0.0 },
-                    ..node.base
-                });
-                node.state = VoiceState::Playing;
-                if let Some(previous) = self.playing.replace(slot)
-                    && previous != slot
-                {
-                    self.release_slot(previous);
+            Queued::EndRecord => self.end_recording(tick),
+            Queued::Record(slot) => {
+                self.end_recording(tick);
+                if let Some(playing) = self.playing.take() {
+                    self.release_slot(playing);
                 }
+                self.recording = Some(Recording { slot, start: tick });
                 self.arrangement = false;
                 self.arrangement_level.set_target(0.0);
-                if self.repeat == Some(slot)
-                    && let Some(step) = grid
-                {
-                    self.pending = Some(Pending {
-                        action: Queued::Launch(slot),
-                        at: FireAt::Tick(tick + step, generation),
-                    });
-                }
             }
+            Queued::Launch(slot) => {
+                self.end_recording(tick);
+                self.fire_launch(slot, tick, generation, grid);
+            }
+        }
+    }
+
+    /// End the recording at `tick`, if a recording runs.
+    fn end_recording(&mut self, tick: f64) {
+        if let Some(recording) = self.recording.take() {
+            self.finished = Some(FinishedRecording {
+                slot: recording.slot,
+                start: recording.start,
+                end: tick,
+            });
+            self.dirty = true;
+        }
+    }
+
+    /// Start the clip of a slot at `tick`. A repeat slot also gets its next launch.
+    fn fire_launch(&mut self, slot: usize, tick: f64, generation: u64, grid: Option<f64>) {
+        self.dirty = true;
+        let Some(node) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
+            return;
+        };
+        node.player.launch(tick);
+        node.state = VoiceState::Playing;
+        if let Some(previous) = self.playing.replace(slot)
+            && previous != slot
+        {
+            self.release_slot(previous);
+        }
+        self.arrangement = false;
+        self.arrangement_level.set_target(0.0);
+        if self.repeat == Some(slot)
+            && let Some(step) = grid
+        {
+            self.pending = Some(Pending {
+                action: Queued::Launch(slot),
+                at: FireAt::Tick(tick + step, generation),
+            });
         }
     }
 
@@ -455,7 +678,7 @@ mod tests {
         SlotModel {
             name: "clip".into(),
             file: None,
-            clip: ClipModel {
+            clip: SlotClip::Audio(ClipModel {
                 source: ClipSource::Memory(buffer),
                 sample_rate: RATE,
                 params: ClipParams {
@@ -464,9 +687,46 @@ mod tests {
                     fade_out: 0,
                     ..ClipParams::full(frames, 0.0, RATE as f32)
                 },
-            },
+            }),
             mode,
         }
+    }
+
+    /// A slot with a looped MIDI clip of one bar: note 60 at tick 0, 100 ticks long.
+    fn midi_slot() -> SlotModel {
+        let note = sounder_model::Note {
+            start: 0.0,
+            length: 100.0,
+            pitch: 60,
+            velocity: 90,
+        };
+        SlotModel {
+            name: "midi".into(),
+            file: None,
+            clip: SlotClip::Midi(Arc::new(sounder_model::MidiClip::new(
+                vec![note],
+                BAR_TICKS,
+                true,
+            ))),
+            mode: LaunchMode::Trigger,
+        }
+    }
+
+    /// Run `samples` samples. Give the note events with their sample numbers.
+    fn run_notes(
+        lane: &mut SessionLane,
+        t: &mut Transport,
+        samples: usize,
+        grid: Option<f64>,
+    ) -> Vec<(usize, u8, u8)> {
+        let mut events = Vec::new();
+        for n in 0..samples {
+            let mut notes = NoteBuffer::default();
+            lane.process(&frame_of(t), grid, &mut notes);
+            events.extend(notes.events().iter().map(|e| (n, e.pitch, e.velocity)));
+            t.step();
+        }
+        events
     }
 
     fn lane(slots: Vec<Option<SlotModel>>) -> SessionLane {
@@ -509,7 +769,7 @@ mod tests {
     ) -> Vec<f32> {
         (0..samples)
             .map(|_| {
-                let out = lane.process(&frame_of(t), grid);
+                let out = lane.process(&frame_of(t), grid, &mut NoteBuffer::default());
                 t.step();
                 out.0
             })
@@ -773,5 +1033,109 @@ mod tests {
         assert_eq!(next_step(1.0, Some(960.0)), 960.0);
         assert_eq!(next_step(960.0 - 1e-9, Some(960.0)), 960.0);
         assert_eq!(next_step(123.4, None), 123.4);
+    }
+
+    #[test]
+    fn midi_slot_plays_notes_from_launch_and_loops() {
+        let mut lane = lane(vec![Some(midi_slot())]);
+        let mut t = transport();
+        t.play();
+        run_notes(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        lane.press(0, false);
+        let events = run_notes(&mut lane, &mut t, BAR * 2, Some(BAR_TICKS));
+        // The run started at sample 1000. Bars start at 96000 and 192000.
+        let starts: Vec<usize> = events
+            .iter()
+            .filter(|(_, _, velocity)| *velocity > 0)
+            .map(|(n, ..)| *n + 1_000)
+            .collect();
+        assert_eq!(starts, [BAR, BAR * 2]);
+        // 100 ticks are 2500 samples.
+        assert!(events.contains(&(BAR + 2_500 - 1_000, 60, 0)));
+    }
+
+    #[test]
+    fn stop_ends_midi_notes() {
+        let mut lane = lane(vec![Some(midi_slot())]);
+        let mut t = transport();
+        t.play();
+        lane.press(0, true);
+        run_notes(&mut lane, &mut t, 100, None);
+        lane.stop(true);
+        let events = run_notes(&mut lane, &mut t, 100, None);
+        assert_eq!(events, [(0, 60, 0)]);
+        assert_eq!(lane.status().playing, None);
+    }
+
+    #[test]
+    fn recording_starts_and_ends_on_grid() {
+        let mut lane = lane(vec![None]);
+        let mut t = transport();
+        t.play();
+        run(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        lane.record(0, false);
+        assert_eq!(lane.status().queued, Some(Queued::Record(0)));
+        run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        assert_eq!(lane.status().recording, Some(0));
+        assert_eq!(lane.recording_slot(), Some(0));
+        assert!(!lane.status().arrangement);
+
+        lane.press(0, false);
+        assert_eq!(lane.status().queued, Some(Queued::EndRecord));
+        run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        assert_eq!(lane.status().recording, None);
+        assert_eq!(
+            lane.take_finished(),
+            Some(FinishedRecording {
+                slot: 0,
+                start: BAR_TICKS,
+                end: BAR_TICKS * 2.0
+            })
+        );
+        assert_eq!(lane.take_finished(), None);
+    }
+
+    #[test]
+    fn transport_stop_ends_recording() {
+        let mut lane = lane(vec![None]);
+        let mut t = transport();
+        t.play();
+        lane.record(0, true);
+        run(&mut lane, &mut t, 2_500, None);
+        t.stop();
+        run(&mut lane, &mut t, 10, None);
+        let finished = lane.take_finished().unwrap();
+        assert_eq!(finished.start, 0.0);
+        assert!((finished.end - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn press_on_waiting_record_slot_cancels() {
+        let mut lane = lane(vec![None]);
+        let mut t = transport();
+        t.play();
+        lane.record(0, false);
+        lane.press(0, false);
+        assert_eq!(lane.status().queued, None);
+        run(&mut lane, &mut t, BAR + 10, Some(BAR_TICKS));
+        assert_eq!(lane.status().recording, None);
+    }
+
+    #[test]
+    fn play_from_starts_clip_at_once_at_given_start() {
+        let mut lane = lane(vec![Some(midi_slot())]);
+        let mut t = transport();
+        t.play();
+        run_notes(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        // The clip starts at tick 0: its first note is in the past, the next one is at bar 2.
+        lane.play_from(0, 0.0);
+        assert_eq!(lane.status().playing, Some(0));
+        let events = run_notes(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        let starts: Vec<usize> = events
+            .iter()
+            .filter(|(_, _, velocity)| *velocity > 0)
+            .map(|(n, ..)| *n + 1_000)
+            .collect();
+        assert_eq!(starts, [BAR]);
     }
 }

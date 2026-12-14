@@ -1,0 +1,604 @@
+//! MIDI tracks, instruments, recording, MIDI devices and MIDI learn.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sounder_core::level::db_to_gain;
+use sounder_dsp::ParamInfo;
+use sounder_engine::{
+    ChannelParam, ChannelTarget, Command, FinishedRecording, InstrumentKind, MidiMessage,
+    Quantization, RecordedEvent, TrackId,
+};
+use sounder_io::import::{ImportedAudio, ImportedSource};
+use sounder_io::midi::{self as midi_ports, MidiPort};
+use sounder_model::{
+    InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample, SlotClip, SlotModel,
+    notes_from_recording,
+};
+
+use super::{Controller, NoticeKind, file_name};
+use crate::importer::ImportKind;
+
+/// The lowest level of a learned volume control in dB. Value 0 is silence.
+const LEARN_VOLUME_MIN_DB: f32 = -60.0;
+
+/// The highest level of a learned volume control in dB.
+const LEARN_VOLUME_MAX_DB: f32 = 6.0;
+
+/// A value that MIDI learn can connect to a MIDI controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LearnTarget {
+    /// The volume of a mixer channel.
+    Volume(ChannelTarget),
+    /// The pan of a mixer channel.
+    Pan(ChannelTarget),
+    /// The mute of a mixer channel. Values from 64 mute.
+    Mute(ChannelTarget),
+    /// The solo of a mixer channel. Values from 64 solo.
+    Solo(ChannelTarget),
+    /// A parameter of the instrument of a track (track, parameter index).
+    Instrument(TrackId, usize),
+}
+
+impl fmt::Display for LearnTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Volume(target) => write!(f, "volume of {target}"),
+            Self::Pan(target) => write!(f, "pan of {target}"),
+            Self::Mute(target) => write!(f, "mute of {target}"),
+            Self::Solo(target) => write!(f, "solo of {target}"),
+            Self::Instrument(track, index) => write!(f, "parameter {} of track {track}", index + 1),
+        }
+    }
+}
+
+/// The MIDI learn state: the target that waits for a controller, and the connections.
+#[derive(Debug, Default)]
+pub(super) struct Learn {
+    pub waiting: Option<LearnTarget>,
+    /// The connections: (channel, controller number) and the target.
+    pub map: Vec<((u8, u8), LearnTarget)>,
+}
+
+/// Give the parameter list of an instrument kind.
+pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
+    match kind {
+        InstrumentKind::Synth => &sounder_dsp::synth::PARAMS,
+        InstrumentKind::Sampler => &sounder_dsp::sampler::PARAMS,
+    }
+}
+
+/// Give the default instrument of a kind.
+pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
+    InstrumentModel {
+        kind,
+        params: sounder_dsp::param::defaults(instrument_params(kind)),
+        sample: None,
+    }
+}
+
+/// Give the MIDI input ports.
+///
+/// # Errors
+///
+/// Gives a message if the system has no MIDI support.
+pub fn midi_inputs() -> Result<Vec<MidiPort>, String> {
+    midi_ports::input_ports().map_err(|e| e.to_string())
+}
+
+/// Give the MIDI output ports.
+///
+/// # Errors
+///
+/// Gives a message if the system has no MIDI support.
+pub fn midi_outputs() -> Result<Vec<MidiPort>, String> {
+    midi_ports::output_ports().map_err(|e| e.to_string())
+}
+
+/// Give the value of a parameter for a MIDI controller value from 0 to 127.
+fn learned_value(info: &ParamInfo, value: u8) -> f32 {
+    info.from_normalized(f32::from(value) / 127.0)
+}
+
+/// Give the volume (linear gain) for a MIDI controller value from 0 to 127.
+fn learned_volume(value: u8) -> f32 {
+    if value == 0 {
+        return 0.0;
+    }
+    let position = f32::from(value) / 127.0;
+    db_to_gain(LEARN_VOLUME_MIN_DB + (LEARN_VOLUME_MAX_DB - LEARN_VOLUME_MIN_DB) * position)
+}
+
+impl Controller {
+    // --- MIDI tracks and instruments ---
+
+    /// Add a MIDI track with an instrument, and arm it. Give its ID.
+    pub fn add_midi_track(&mut self, kind: InstrumentKind) -> TrackId {
+        let count = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.instrument.as_ref().is_some_and(|i| i.kind == kind))
+            .count();
+        let name = match kind {
+            InstrumentKind::Synth => format!("Synth {}", count + 1),
+            InstrumentKind::Sampler => format!("Sampler {}", count + 1),
+        };
+        let id = self.project.add_midi_track(name, default_instrument(kind));
+        self.rebuild_graph();
+        // A new MIDI track is ready to play: it takes the arm from the other tracks.
+        let _ = self.set_armed(id, true);
+        id
+    }
+
+    /// Set a parameter of the instrument of a track. Give the value in the parameter range.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no instrument or the parameter does not exist.
+    pub fn set_instrument_param(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        value: f32,
+    ) -> Result<f32, String> {
+        let instrument = self
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+            .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+        let info = instrument_params(instrument.kind)
+            .get(index)
+            .ok_or_else(|| format!("No parameter {}.", index + 1))?;
+        let value = info.clamp(value);
+        if let Some(stored) = instrument.params.get_mut(index) {
+            *stored = value;
+        }
+        self.send(Command::SetInstrumentParam(track, index, value));
+        Ok(value)
+    }
+
+    /// Start the import of a sample for the sampler of a track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no sampler or the audio output does not run.
+    pub fn load_sample(&mut self, track: TrackId, path: PathBuf) -> Result<(), String> {
+        let kind = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .map(|i| i.kind);
+        if kind != Some(InstrumentKind::Sampler) {
+            return Err(format!("Track {track} has no sampler."));
+        }
+        let rate = self
+            .sample_rate()
+            .ok_or("The audio output does not run. Try again later.")?;
+        self.importer.start(path, ImportKind::Sample(track), rate);
+        Ok(())
+    }
+
+    /// Put an imported sample into the sampler of a track.
+    pub(super) fn set_sample(&mut self, track: TrackId, path: PathBuf, audio: ImportedAudio) {
+        let ImportedSource::Memory(buffer) = audio.source else {
+            self.notice(
+                NoticeKind::Error,
+                format!(
+                    "{} is too long for the sampler. Use a shorter file.",
+                    file_name(&path)
+                ),
+            );
+            return;
+        };
+        let Some(instrument) = self
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+        else {
+            // The user removed the track during the import.
+            return;
+        };
+        instrument.sample = Some(SamplerSample {
+            buffer,
+            file: Some(path.clone()),
+        });
+        match self.sample_rate() {
+            Some(rate) if rate != audio.sample_rate => {
+                self.importer.start(path, ImportKind::Sample(track), rate);
+            }
+            Some(_) => self.rebuild_graph(),
+            None => {}
+        }
+    }
+
+    /// Arm a track for the MIDI input and the recording, or disarm it.
+    ///
+    /// An armed track takes the arm from all other tracks.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track.
+    pub fn set_armed(&mut self, track: TrackId, armed: bool) -> Result<(), String> {
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        let others: Vec<TrackId> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.armed && t.id != track)
+            .map(|t| t.id)
+            .collect();
+        if armed {
+            for other in others {
+                if let Some(model) = self.project.track_mut(other) {
+                    model.armed = false;
+                }
+                self.send(Command::SetArmed(other, false));
+            }
+        }
+        if let Some(model) = self.project.track_mut(track) {
+            model.armed = armed;
+        }
+        self.send(Command::SetArmed(track, armed));
+        Ok(())
+    }
+
+    /// The armed track, or `None`.
+    pub fn armed_track(&self) -> Option<TrackId> {
+        self.project.tracks().iter().find(|t| t.armed).map(|t| t.id)
+    }
+
+    /// Send the notes of a track to the MIDI output device, or stop it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track.
+    pub fn set_midi_out(&mut self, track: TrackId, enabled: bool) -> Result<(), String> {
+        let model = self
+            .project
+            .track_mut(track)
+            .filter(|t| t.is_midi())
+            .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+        model.midi_out = enabled;
+        self.send(Command::SetMidiOut(track, enabled));
+        Ok(())
+    }
+
+    // --- Recording ---
+
+    /// Record MIDI notes into an empty clip slot from the next grid step. The track gets the arm.
+    ///
+    /// A press on the slot ends the recording at the next grid step. Then the
+    /// new clip plays in a loop.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track or the slot is not empty.
+    pub fn record_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        if self.project.slot(track, scene).is_some() {
+            return Err(format!(
+                "The slot of track {track} in scene {} is not empty.",
+                scene + 1
+            ));
+        }
+        if self.armed_track() != Some(track) {
+            self.set_armed(track, true)?;
+        }
+        self.recorded.remove(&track);
+        self.send(Command::RecordSlot(track, scene));
+        Ok(())
+    }
+
+    /// The grid for the note starts of a recording.
+    pub fn record_quantization(&self) -> Quantization {
+        self.record_quantization
+    }
+
+    /// Set the grid for the note starts of a recording. `None` keeps the played timing.
+    pub fn set_record_quantization(&mut self, quantization: Quantization) {
+        self.record_quantization = quantization;
+    }
+
+    /// Keep a note event of a recording until the recording ends.
+    pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
+        self.recorded.entry(track).or_default().push(event);
+    }
+
+    /// Make the clip of a recording that ended, put it into its slot and play it.
+    pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
+        let events = self.recorded.remove(&track).unwrap_or_default();
+        let length = finished.end - finished.start;
+        let notes = notes_from_recording(&events, finished.start, finished.end);
+        if notes.is_empty() || length < 1.0 {
+            self.notice(
+                NoticeKind::Info,
+                format!("Track {track}: no notes recorded."),
+            );
+            return;
+        }
+        let mut clip = MidiClip::new(notes, length, true);
+        if let Some(step) = self.record_quantization.ticks(self.settings.time_signature) {
+            clip = clip.quantized(step);
+        }
+        let count = clip.notes().len();
+        let slot = SlotModel {
+            name: format!("Rec {}", finished.slot + 1),
+            file: None,
+            clip: SlotClip::Midi(Arc::new(clip)),
+            mode: LaunchMode::default(),
+        };
+        if self.project.slot(track, finished.slot).is_some()
+            || self
+                .project
+                .set_slot(track, finished.slot, Some(slot))
+                .is_none()
+        {
+            self.notice(
+                NoticeKind::Error,
+                format!("Track {track}: the slot of the recording is not free."),
+            );
+            return;
+        }
+        self.notice(
+            NoticeKind::Info,
+            format!("Track {track}: recorded {count} notes."),
+        );
+        self.rebuild_graph();
+        if self.settings.playing {
+            // The clip continues at the recording end: its loop starts there.
+            self.send(Command::PlaySlotFrom(track, finished.slot, finished.end));
+        }
+    }
+
+    /// Put a MIDI clip into a clip slot of a MIDI track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot does not exist or the track is not a MIDI track.
+    pub fn set_midi_slot(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        name: &str,
+        clip: MidiClip,
+    ) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        let slot = SlotModel {
+            name: name.to_owned(),
+            file: None,
+            clip: SlotClip::Midi(Arc::new(clip)),
+            mode: LaunchMode::default(),
+        };
+        let _ = self.project.set_slot(track, scene, Some(slot));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
+    ///
+    /// The timeline clip plays the content `repeats` times.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no MIDI clip.
+    pub fn put_on_timeline(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        bar: u64,
+        repeats: u32,
+    ) -> Result<(), String> {
+        let clip = self
+            .project
+            .slot(track, scene)
+            .and_then(|slot| slot.clip.midi())
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "The slot of track {track} in scene {} has no MIDI clip.",
+                    scene + 1
+                )
+            })?;
+        let start = sounder_core::time::bar_to_ticks(bar, self.settings.time_signature);
+        let length = clip.length() * f64::from(repeats.max(1));
+        if let Some(model) = self.project.track_mut(track) {
+            model.midi_clip = Some(MidiArrangementClip {
+                clip,
+                start,
+                length,
+            });
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    // --- MIDI devices and notes ---
+
+    /// Open a MIDI input port by its ID, or close the input (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the port cannot be opened.
+    pub fn open_midi_input(&mut self, id: Option<&str>) -> Result<(), String> {
+        self.midi.open_input(id)
+    }
+
+    /// Open a MIDI output port by its ID, or close the output (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the port cannot be opened.
+    pub fn open_midi_output(&mut self, id: Option<&str>) -> Result<(), String> {
+        self.midi.open_output(id)
+    }
+
+    /// The open MIDI input port, or `None`.
+    pub fn midi_input_port(&self) -> Option<&MidiPort> {
+        self.midi.input_port()
+    }
+
+    /// The open MIDI output port, or `None`.
+    pub fn midi_output_port(&self) -> Option<MidiPort> {
+        self.midi.output_port()
+    }
+
+    /// Start a note on the armed track, as if it came from a MIDI device.
+    pub fn play_note(&mut self, pitch: u8, velocity: u8) {
+        self.midi.send_input(MidiMessage::NoteOn {
+            channel: 0,
+            pitch: pitch.min(127),
+            velocity: velocity.clamp(1, 127),
+        });
+    }
+
+    /// End a note on the armed track.
+    pub fn release_note(&mut self, pitch: u8) {
+        self.midi.send_input(MidiMessage::NoteOff {
+            channel: 0,
+            pitch: pitch.min(127),
+        });
+    }
+
+    // --- MIDI learn ---
+
+    /// Wait for a MIDI controller to connect to `target`. The next controller message makes the connection.
+    pub fn start_learn(&mut self, target: LearnTarget) {
+        self.learn.waiting = Some(target);
+    }
+
+    /// Stop the wait of MIDI learn.
+    pub fn cancel_learn(&mut self) {
+        self.learn.waiting = None;
+    }
+
+    /// The target that waits for a MIDI controller, or `None`.
+    pub fn learn_waiting(&self) -> Option<LearnTarget> {
+        self.learn.waiting
+    }
+
+    /// The MIDI learn connections: (channel, controller number) and the target.
+    pub fn learned(&self) -> &[((u8, u8), LearnTarget)] {
+        &self.learn.map
+    }
+
+    /// Remove the connection of a target.
+    pub fn forget_learn(&mut self, target: LearnTarget) {
+        self.learn.map.retain(|(_, t)| *t != target);
+    }
+
+    /// Use the controller messages from the MIDI input: connect a waiting
+    /// target, or change the connected values.
+    pub(super) fn handle_controls(&mut self) {
+        for (channel, controller, value) in self.midi.take_controls() {
+            let key = (channel, controller);
+            if let Some(target) = self.learn.waiting.take() {
+                self.learn.map.retain(|(k, t)| *k != key && *t != target);
+                self.learn.map.push((key, target));
+                self.notice(
+                    NoticeKind::Info,
+                    format!(
+                        "MIDI learn: controller {controller} (channel {}) controls the {target}.",
+                        channel + 1
+                    ),
+                );
+            }
+            let targets: Vec<LearnTarget> = self
+                .learn
+                .map
+                .iter()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, t)| *t)
+                .collect();
+            for target in targets {
+                self.apply_control(target, value);
+            }
+        }
+    }
+
+    /// Set the value of a target from a MIDI controller value from 0 to 127.
+    fn apply_control(&mut self, target: LearnTarget, value: u8) {
+        let result = match target {
+            LearnTarget::Volume(channel) => {
+                self.set_channel(channel, ChannelParam::Volume(learned_volume(value)))
+            }
+            LearnTarget::Pan(channel) => self.set_channel(
+                channel,
+                ChannelParam::Pan(f32::from(value) / 127.0 * 2.0 - 1.0),
+            ),
+            LearnTarget::Mute(channel) => {
+                self.set_channel(channel, ChannelParam::Mute(value >= 64))
+            }
+            LearnTarget::Solo(channel) => {
+                self.set_channel(channel, ChannelParam::Solo(value >= 64))
+            }
+            LearnTarget::Instrument(track, index) => {
+                let kind = self
+                    .project
+                    .track(track)
+                    .and_then(|t| t.instrument.as_ref())
+                    .map(|i| i.kind);
+                match kind.and_then(|k| instrument_params(k).get(index)) {
+                    Some(info) => self
+                        .set_instrument_param(track, index, learned_value(info, value))
+                        .map(|_| ()),
+                    None => Err(format!("The {target} does not exist.")),
+                }
+            }
+        };
+        if let Err(text) = result {
+            tracing::debug!(text, "MIDI learn target not available");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn learned_volume_covers_silence_to_plus_six_db() {
+        assert_eq!(learned_volume(0), 0.0);
+        assert!((learned_volume(127) - db_to_gain(6.0)).abs() < 1e-4);
+        assert!(learned_volume(64) < 1.0);
+    }
+
+    #[test]
+    fn learned_value_uses_parameter_scale() {
+        let cutoff = &sounder_dsp::synth::PARAMS[sounder_dsp::synth::CUTOFF];
+        assert_eq!(learned_value(cutoff, 0), cutoff.min);
+        assert_eq!(learned_value(cutoff, 127), cutoff.max);
+        let wave = &sounder_dsp::synth::PARAMS[sounder_dsp::synth::WAVEFORM];
+        assert_eq!(learned_value(wave, 127), 3.0);
+    }
+
+    #[test]
+    fn default_instruments_have_all_parameters() {
+        for kind in InstrumentKind::ALL {
+            let model = default_instrument(kind);
+            assert_eq!(model.params.len(), instrument_params(kind).len());
+            assert!(model.sample.is_none());
+        }
+    }
+
+    #[test]
+    fn learn_targets_have_names() {
+        assert_eq!(
+            LearnTarget::Volume(ChannelTarget::Master).to_string(),
+            "volume of master"
+        );
+        assert_eq!(
+            LearnTarget::Instrument(TrackId(2), 3).to_string(),
+            "parameter 4 of track 2"
+        );
+    }
+}

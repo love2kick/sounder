@@ -9,12 +9,16 @@
 //!
 //! The demo has an arrangement (one clip on the timeline of each track) and
 //! three scenes in the Session view with the same files in the clip slots.
+//! A MIDI track with the synth plays chords in the "Groove" and "Full" scenes.
+//! It is armed: the computer keyboard plays it.
 
 use std::path::{Path, PathBuf};
 
 use sounder_core::level::db_to_gain;
-use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget};
+use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_dsp::synth;
+use sounder_engine::{ChannelParam, ChannelTarget, InstrumentKind};
+use sounder_model::{MidiClip, Note};
 
 use crate::controller::Controller;
 
@@ -35,6 +39,56 @@ const MASTER_VOLUME_DB: f32 = -6.0;
 
 /// The scene names of the Session view, from the top row.
 pub const SCENES: &[&str] = &["Intro", "Groove", "Full"];
+
+/// The name of the MIDI track.
+const CHORDS_NAME: &str = "Chords";
+
+/// The scenes (indexes in [`SCENES`]) with the chord clip.
+const CHORD_SCENES: &[usize] = &[1, 2];
+
+/// The volume of the chord track in dB.
+const CHORDS_VOLUME_DB: f32 = -9.0;
+
+/// The send level of the chord track to the FX return track in dB.
+const CHORDS_SEND_DB: f32 = -12.0;
+
+/// The synth settings of the chord track: (parameter index, value).
+const CHORDS_SYNTH: &[(usize, f32)] = &[
+    (synth::CUTOFF, 1_400.0),
+    (synth::RESONANCE, 0.2),
+    (synth::FILTER_ENV, 2.0),
+    (synth::FILTER_DECAY, 0.2),
+    (synth::DECAY, 0.3),
+    (synth::SUSTAIN, 0.35),
+    (synth::RELEASE, 0.15),
+];
+
+/// The chords of the four bars (they follow the bass loop: A, A, F, G).
+const CHORDS: [[u8; 3]; 4] = [[57, 60, 64], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
+
+/// The chord stabs of one bar: (start, length) in eighth notes.
+const STABS: [(u32, u32); 4] = [(0, 1), (3, 1), (4, 2), (7, 1)];
+
+/// Make the chord clip: four bars of stabs, looped.
+pub fn chord_clip() -> MidiClip {
+    let eighth = f64::from(TICKS_PER_QUARTER / 2);
+    let bar = eighth * 8.0;
+    let mut notes = Vec::new();
+    for (index, chord) in CHORDS.iter().enumerate() {
+        for &(start, length) in &STABS {
+            for &pitch in chord {
+                notes.push(Note {
+                    start: index as f64 * bar + f64::from(start) * eighth,
+                    // A bit shorter than the step: the stabs do not touch.
+                    length: f64::from(length) * eighth * 0.8,
+                    pitch,
+                    velocity: if start == 0 { 100 } else { 80 },
+                });
+            }
+        }
+    }
+    MidiClip::new(notes, bar * CHORDS.len() as f64, true)
+}
 
 /// A file in the folder that marks a demo folder.
 const MARKER_FILE: &str = "audio/drums_main_120.wav";
@@ -213,6 +267,18 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
             controller.load_into_slot(dir.join("audio").join(track.file), id, scene, looped)?;
         }
     }
+
+    let chords = controller.add_midi_track(InstrumentKind::Synth);
+    controller.rename_track(chords, CHORDS_NAME)?;
+    for &(index, value) in CHORDS_SYNTH {
+        controller.set_instrument_param(chords, index, value)?;
+    }
+    let target = ChannelTarget::Track(chords);
+    controller.set_channel(target, ChannelParam::Volume(db_to_gain(CHORDS_VOLUME_DB)))?;
+    controller.set_send(chords, fx, db_to_gain(CHORDS_SEND_DB), false)?;
+    for &scene in CHORD_SCENES {
+        controller.set_midi_slot(chords, scene, CHORDS_NAME, chord_clip())?;
+    }
     Ok(())
 }
 
@@ -282,5 +348,23 @@ mod tests {
             assert!(end <= loop_end, "{} ends after the loop", track.name);
             assert!((-1.0..=1.0).contains(&track.pan), "{}", track.name);
         }
+    }
+
+    #[test]
+    fn chord_clip_is_four_bars_of_three_note_chords() {
+        let clip = chord_clip();
+        assert_eq!(clip.length(), 3_840.0 * 4.0);
+        assert!(clip.looped);
+        assert_eq!(clip.notes().len(), CHORDS.len() * STABS.len() * 3);
+        assert!(
+            clip.notes()
+                .iter()
+                .all(|n| n.start + n.length <= clip.length())
+        );
+    }
+
+    #[test]
+    fn chord_scenes_exist() {
+        assert!(CHORD_SCENES.iter().all(|&s| s < SCENES.len()));
     }
 }

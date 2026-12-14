@@ -5,12 +5,16 @@
 //! 1. Calls [`Controller::tick`]: reads the engine status, finished imports and
 //!    device events. This never waits for the audio thread.
 //! 2. Updates the meter displays.
-//! 3. Shows the views: the transport bar and the Session view or the mixer.
-//!    The views give a list of [`Action`] values.
+//! 3. Shows the views: the transport bar, the Session view or the mixer, and
+//!    the instrument panel of the armed MIDI track. The views give a list of
+//!    [`Action`] values. The computer keyboard gives note actions.
 //! 4. Applies the actions to the controller.
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
+mod instrument;
+mod keyboard;
+mod midi;
 mod mixer;
 mod session;
 mod transport;
@@ -27,6 +31,8 @@ use sounder_engine::{ChannelTarget, TrackId};
 
 use crate::controller::{Controller, Notice, NoticeKind};
 use actions::{AUDIO_EXTENSIONS, Action};
+use keyboard::{ComputerKeyboard, KeyNote};
+use midi::MidiPorts;
 use mixer::MeterDisplay;
 use session::SessionUi;
 
@@ -73,8 +79,19 @@ enum View {
     Mixer,
 }
 
-/// The result of a file dialog: the files, and the clip slot for a slot dialog.
-type DialogResult = (Option<Vec<PathBuf>>, Option<(TrackId, usize)>);
+/// What a file dialog loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogTarget {
+    /// New tracks.
+    Tracks,
+    /// A clip slot (track, scene index).
+    Slot(TrackId, usize),
+    /// The sample of a sampler track.
+    Sample(TrackId),
+}
+
+/// The result of a file dialog: the files and the target.
+type DialogResult = (Option<Vec<PathBuf>>, DialogTarget);
 
 /// The state of the window.
 struct SounderApp {
@@ -91,6 +108,9 @@ struct SounderApp {
     dialog: Option<Receiver<DialogResult>>,
     view: View,
     session: SessionUi,
+    keyboard: ComputerKeyboard,
+    show_midi: bool,
+    midi_ports: MidiPorts,
 }
 
 impl SounderApp {
@@ -105,6 +125,9 @@ impl SounderApp {
             dialog: None,
             view: View::Session,
             session: SessionUi::default(),
+            keyboard: ComputerKeyboard::default(),
+            show_midi: false,
+            midi_ports: MidiPorts::default(),
         }
     }
 
@@ -116,9 +139,7 @@ impl SounderApp {
     }
 
     /// Open the file dialog in a separate thread. The dialog blocks, the window must not.
-    ///
-    /// `slot` is the clip slot (track, scene index) for the file, or `None` for new tracks.
-    fn open_file_dialog(&mut self, ctx: &egui::Context, slot: Option<(TrackId, usize)>) {
+    fn open_file_dialog(&mut self, ctx: &egui::Context, target: DialogTarget) {
         if self.dialog.is_some() {
             return;
         }
@@ -128,15 +149,19 @@ impl SounderApp {
             let dialog = rfd::FileDialog::new()
                 .add_filter("Audio files", AUDIO_EXTENSIONS)
                 .add_filter("All files", &["*"]);
-            let files = match slot {
-                Some(_) => dialog
+            let files = match target {
+                DialogTarget::Slot(..) => dialog
                     .set_title("Load an audio file into the clip slot")
                     .pick_file()
                     .map(|file| vec![file]),
-                None => dialog.set_title("Load audio files").pick_files(),
+                DialogTarget::Sample(_) => dialog
+                    .set_title("Load a sample for the sampler")
+                    .pick_file()
+                    .map(|file| vec![file]),
+                DialogTarget::Tracks => dialog.set_title("Load audio files").pick_files(),
             };
             // The receiver is gone only when the window closed.
-            let _ = tx.send((files, slot));
+            let _ = tx.send((files, target));
             ctx.request_repaint();
         });
         self.dialog = Some(rx);
@@ -146,14 +171,17 @@ impl SounderApp {
     fn poll_file_dialog(&mut self) -> Option<Action> {
         let result = self.dialog.as_ref()?.try_recv();
         match result {
-            Ok((files, slot)) => {
+            Ok((files, target)) => {
                 self.dialog = None;
                 let mut files = files?;
-                match slot {
-                    Some((track, scene)) => {
+                match target {
+                    DialogTarget::Slot(track, scene) => {
                         Some(Action::LoadSlot(files.swap_remove(0), track, scene))
                     }
-                    None => Some(Action::Load(files)),
+                    DialogTarget::Sample(track) => {
+                        Some(Action::LoadSample(files.swap_remove(0), track))
+                    }
+                    DialogTarget::Tracks => Some(Action::Load(files)),
                 }
             }
             Err(mpsc::TryRecvError::Empty) => None,
@@ -310,7 +338,27 @@ impl eframe::App for SounderApp {
                     View::Mixer => View::Session,
                 };
             }
+            if ctx.input(|input| input.key_pressed(Key::Escape))
+                && controller.learn_waiting().is_some()
+            {
+                actions.push(Action::CancelLearn);
+            }
         }
+        // The computer keyboard: notes for the armed track. A text field gets
+        // the keys first. Without the focus, the held notes end.
+        let focused = ctx.input(|input| input.focused);
+        let notes = if !focused || !self.keyboard.enabled {
+            self.keyboard.release_all()
+        } else if ctx.egui_wants_keyboard_input() {
+            Vec::new()
+        } else {
+            let events = ctx.input(|input| input.events.clone());
+            self.keyboard.handle(&events)
+        };
+        actions.extend(notes.into_iter().map(|note| match note {
+            KeyNote::On(pitch, velocity) => Action::NoteOn(pitch, velocity),
+            KeyNote::Off(pitch) => Action::NoteOff(pitch),
+        }));
 
         egui::Panel::top("transport").show(ui, |ui| {
             ui.add_space(4.0);
@@ -320,6 +368,13 @@ impl eframe::App for SounderApp {
         egui::Panel::bottom("status").show(ui, |ui| {
             self.status_bar(ui, &controller);
         });
+        if controller.project().tracks().iter().any(|t| t.is_midi()) {
+            egui::Panel::bottom("instrument").show(ui, |ui| {
+                ui.add_space(4.0);
+                instrument::show(ui, &controller, &mut actions);
+                ui.add_space(4.0);
+            });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.view, View::Session, "Session")
@@ -361,16 +416,37 @@ impl eframe::App for SounderApp {
             }
         }
         self.log_window(&ctx);
+        let mut show_midi = self.show_midi;
+        midi::window(
+            &ctx,
+            &mut show_midi,
+            &controller,
+            &mut self.midi_ports,
+            &mut self.keyboard,
+            &mut actions,
+        );
+        self.show_midi = show_midi;
         drop_overlay(&ctx);
 
         for action in actions {
             match action {
                 Action::OpenFileDialog => {
-                    self.open_file_dialog(&ctx, None);
+                    self.open_file_dialog(&ctx, DialogTarget::Tracks);
                     continue;
                 }
                 Action::OpenSlotDialog(track, scene) => {
-                    self.open_file_dialog(&ctx, Some((track, scene)));
+                    self.open_file_dialog(&ctx, DialogTarget::Slot(track, scene));
+                    continue;
+                }
+                Action::OpenSampleDialog(track) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Sample(track));
+                    continue;
+                }
+                Action::OpenMidiWindow => {
+                    self.show_midi = !self.show_midi;
+                    if self.show_midi {
+                        self.midi_ports = MidiPorts::read();
+                    }
                     continue;
                 }
                 _ => {}

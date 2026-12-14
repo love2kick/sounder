@@ -33,6 +33,8 @@ pub enum ImportKind {
     },
     /// Replace the clip of a clip slot (track, scene index). The engine sample rate changed.
     ReloadSlot(TrackId, usize),
+    /// Put the audio into the sampler of a track.
+    Sample(TrackId),
 }
 
 /// The position of a new clip on the timeline.

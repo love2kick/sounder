@@ -66,7 +66,9 @@ cargo run --release -- --device alsa:default --block-size 128
 
 When the command line has no files, Sounder loads the demo project:
 
-- 9 tracks: drum loops, a bass loop, vocal one-shots and an effect.
+- 9 audio tracks: drum loops, a bass loop, vocal one-shots and an effect.
+- 1 MIDI track ("Chords") with the synth. Its chord clip is in the scenes
+  "Groove" and "Full". The track is armed: the computer keyboard plays it.
 - Tempo 120 BPM, 4/4, metronome off.
 - The transport loop is on: bars 1 to 20 (19 bars).
 - One return track (`FX`). The vocal and effect tracks send to it.
@@ -86,6 +88,65 @@ their files are ready.
 - The demo is defined in `src/demo.rs`. A project file format comes in phase 11.
 - All loops are whole bars at 120 BPM, because clips play at their original
   speed. If you change the tempo, the loops do not follow it.
+
+### MIDI
+
+A MIDI track has an instrument: the synth or the sampler. MIDI clips give
+notes to the instrument. The armed track also gets the notes from the MIDI
+input and from the computer keyboard.
+
+| Control (window)        | Function                                                   |
+|-------------------------|------------------------------------------------------------|
+| + Synth, + Sampler      | Add a MIDI track with the synth or the sampler. The new track is armed. |
+| ● (track header), ● Arm (mixer) | Arm the track. Only one track is armed: it takes the arm from the other tracks. |
+| Instrument panel        | The parameters of the armed MIDI track, at the bottom of the window. A double click on a slider sets the default value. |
+| Load sample… (sampler)  | Load the sample of the sampler. The root note (default C4) plays it at the original speed. |
+| MIDI out (mixer)        | Also send the notes of the track to the MIDI output device. |
+| MIDI… (transport bar)   | The MIDI window: input and output devices, computer keyboard, record quantization, MIDI learn connections. |
+| L (instrument panel)    | MIDI learn for this parameter: click, then move a controller. Right-click to remove the connection. |
+| Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
+
+The computer keyboard (on by default, see the MIDI window):
+
+| Keys                            | Function                                  |
+|---------------------------------|-------------------------------------------|
+| `A S D F G H J K L`             | White keys from C. `A` plays C3 at the start. |
+| `W E T Y U O P`                 | Black keys.                               |
+| `Z`, `X`                        | One octave down, one octave up.           |
+| `C`, `V`                        | Velocity down, velocity up (20 to 127, start 100). |
+| `Esc`                           | Stop the wait of MIDI learn.              |
+
+The keys do not play when a text field has the focus. When the window loses
+the focus, all held notes end.
+
+Recording into a clip slot:
+
+1. Arm a MIDI track.
+2. Click an empty slot of the track ("○ rec"). The recording starts at the
+   next grid step. With the transport stopped, the transport and the
+   recording start at once.
+3. Play notes.
+4. Click the slot again. The recording ends at the next grid step.
+5. The new clip goes into the slot and continues to play in a loop. The clip
+   length is the recording length.
+
+- Record quantization (MIDI window): the note starts move to the nearest
+  step of the grid. The default is 1/16. "None" keeps the played timing.
+- The slot menu of a MIDI clip has "Put on timeline (bar 1, 4 times)": it
+  copies the clip to the timeline of the track.
+- A MIDI controller (CC) changes a learned value: volume (value 0 is silence,
+  127 is +6 dB), pan, mute and solo (from value 64 on), and the instrument
+  parameters on their scale.
+
+Synth parameters: Wave (saw, square, triangle, sine), Detune and level of the
+second oscillator, Cutoff, Resonance, Filter env (in octaves), Filter decay,
+Filter sustain, Attack, Decay, Sustain, Release, Volume. The synth has 16
+voices. A new note in a full synth takes the oldest released voice (or the
+oldest voice) after a 3 ms fade.
+
+Sampler parameters: Root, Tune, Attack, Decay, Sustain, Release, Volume. The
+sampler has 16 voices. The sample plays one time. A sample longer than the
+stream threshold is not accepted.
 
 ### Window
 
@@ -149,7 +210,8 @@ last row has a stop button (■) for each track.
 | ■ Stop all clips     | Stop the session clips of all tracks at the next grid step.  |
 | Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
 | + Scene              | Add a scene at the bottom.                                   |
-| Clip slot            | Press to launch the clip (see the launch modes). A press on an empty slot stops the track. |
+| Clip slot            | Press to launch the clip (see the launch modes). A press on an empty slot stops the track. On the armed MIDI track, a press on an empty slot records into it. |
+| + Synth, + Sampler   | Add a MIDI track (see [MIDI](#midi)).                        |
 | Right-click on a slot | The slot menu: launch mode, loop, "Load file…" and "Clear slot". |
 | ▶ N Name (scene)     | Launch the clips of all tracks in this row. A track with an empty slot stops. Right-click: remove the scene. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
@@ -162,7 +224,7 @@ Colors and marks of a slot:
 | Blinking yellow, ◌      | Queued: the clip starts at the next grid step. |
 | Green, ▶                | Playing.                                       |
 | Orange, ■               | Playing. The clip stops at the next grid step. |
-| Red, ●                  | Recording (comes in a later phase).            |
+| Red, ●                  | Recording.                                     |
 
 Launch modes (the mark after the name: none, [G], [T] or [R]):
 
@@ -251,6 +313,27 @@ Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 | `removereturn <RETURN>`          | Remove a return track and all sends to it.         |
 | `send <TRACK> <RETURN> <GAIN> [pre\|post]` | Set a send level. The default is post-fader. `send 1 r1 0` turns the send off. |
 | `latency <TRACK> <FRAMES>`       | Put a test device with this latency on a track (0 to 48000 frames). 0 removes it. |
+
+MIDI:
+
+| Command                          | Function                                                  |
+|----------------------------------|-----------------------------------------------------------|
+| `miditrack synth\|sampler`       | Add a MIDI track with an instrument and arm it.           |
+| `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
+| `midiin <N>\|off`                | Use MIDI input port N, or close the input.                |
+| `midiout <N>\|off`               | Use MIDI output port N, or close the output.              |
+| `arm <TRACK> on\|off`            | Arm a MIDI track.                                         |
+| `sendout <TRACK> on\|off`        | Also send the notes of a track to the MIDI output.        |
+| `note <PITCH> [VEL]`             | Start a note on the armed track, for example `note 60 100`. |
+| `noteoff <PITCH>`                | End a note on the armed track.                            |
+| `record <TRACK> <SCENE>`         | Record into an empty slot from the next grid step. `launch <TRACK> <SCENE>` ends the recording. |
+| `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
+| `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
+| `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
+| `sample <TRACK> <PATH>`          | Load a sample into the sampler of a track.                |
+| `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the MIDI clip of a slot to the timeline.   |
+| `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
+| `learned`                        | Show the MIDI learn connections.                          |
 
 Test tone:
 
@@ -360,7 +443,8 @@ cargo test --workspace
 | Disk thread  | Reads chunks of cache files into the stream caches.         |
 | Import threads | Decode and convert audio files. One thread for each file. |
 | Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
-| MIDI thread  | Receives MIDI events and adds a timestamp to each event.    |
+| MIDI input thread | The driver thread of `midir`. Adds a timestamp to each note and puts it into the MIDI input queue. Sends the controller messages (CC) to the UI thread. |
+| MIDI output thread | Sends the note messages of the engine to the MIDI output device at their times. |
 
 ### Data flow
 
@@ -428,6 +512,35 @@ cargo test --workspace
   and after each graph swap. The controller keeps the last state of each track.
 - A graph swap keeps the session clips that play. The lane finds each slot
   by its audio data, so a new or removed scene does not stop a clip.
+
+### MIDI in the engine
+
+1. All notes for the engine (MIDI device, computer keyboard, console) go
+   into one MIDI input queue. Each note has a time from the MIDI clock
+   (nanoseconds from the program start). The threads share the producer of
+   the queue behind a mutex. The audio thread reads the consumer without a lock.
+2. At the start of a block, the engine moves the notes up to "now" into a
+   schedule. It plays them one block later, at the same distances in time.
+   Thus the timing in the block is exact to the sample and has no jitter.
+   The cost is a fixed latency of one block.
+3. The notes go to the armed MIDI tracks. A track that records also sends
+   each note with its tick position to the UI thread (status queue).
+4. The MIDI clip players (timeline and session) give note events at the
+   first sample at or after each note tick. A jump, a stop or a loop wrap
+   ends all notes, so no note hangs.
+5. The note events of a frame go to the instrument. A track with "MIDI out"
+   also sends them to the MIDI output queue, with the output time of the frame.
+6. A graph swap moves the instrument (with its voices) to the new graph if
+   the kind and the sample are the same. Then a structural change does not
+   cut the sound. If a clip that played notes is gone, the instrument ends
+   its notes.
+7. The UI thread makes the clip of a recording from the recorded notes
+   (`notes_from_recording`), quantizes it and puts it into the slot. The
+   engine plays it from the recording end ("play slot from").
+
+The instrument interface (`sounder_dsp::Instrument`) is small: note on, note
+off, release all, set parameter, next frame. Phase 8 puts it into the
+general device interface.
 
 ### Time model
 
@@ -503,8 +616,9 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller.rs`   | Controller: project, engine handle, audio device changes |
-| `src/gui/`            | Window: transport bar, Session view, mixer, status bar, actions |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`) |
+| `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
+| `src/gui/`            | Window: transport bar, Session view, mixer, instrument panel, MIDI window, computer keyboard, status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
@@ -548,6 +662,12 @@ The documentation uses these terms. Each term has one meaning.
 | Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
 | Latency    | The delay of a device in frames.                                        |
+| MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
+| Instrument | A device that makes sound from notes: the synth or the sampler.         |
+| Arm        | The state of the MIDI track that gets the MIDI input and records.        |
+| Note       | A MIDI note in a clip: start, length, pitch and velocity.               |
+| MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
+| Record quantization | The grid for the note starts of a recording.                   |
 | UI thread  | The thread that shows the interface and reads user input.               |
 
 ## Development rules

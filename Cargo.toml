@@ -20,6 +20,7 @@ sounder-ui = { path = "crates/sounder-ui" }
 
 anyhow = "1.0.105"
 hound = "3.5.1"
+midir = "0.11.2"
 assert_no_alloc = "1.1.2"
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
@@ -62,6 +63,7 @@ sounder-plugin.workspace = true
 sounder-ui.workspace = true
 
 anyhow.workspace = true
+rtrb.workspace = true
 assert_no_alloc.workspace = true
 clap.workspace = true
 eframe.workspace = true

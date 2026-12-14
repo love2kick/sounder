@@ -4,10 +4,13 @@
 //! A press on a slot sends a press to the engine, the release sends a release.
 //! Thus the gate and repeat launch modes work with the mouse. A right click
 //! on a slot opens its menu: launch mode, loop, load and clear.
+//!
+//! A MIDI track has an arm button (●). A click on an empty slot of the armed
+//! MIDI track records into the slot. A second click ends the recording.
 
-use eframe::egui::{Button, Color32, ComboBox, Rect, RichText, ScrollArea, Ui, vec2};
-use sounder_engine::{LaunchMode, Quantization, TrackId};
-use sounder_model::SlotState;
+use eframe::egui::{Button, Color32, ComboBox, Label, Rect, RichText, ScrollArea, Ui, vec2};
+use sounder_engine::{InstrumentKind, LaunchMode, Quantization, TrackId};
+use sounder_model::{SlotState, TrackModel};
 
 use super::actions::Action;
 use crate::controller::Controller;
@@ -68,7 +71,7 @@ pub fn show(
                 .show(ui, |ui| {
                     ui.label(RichText::new("Scenes").strong());
                     for track in project.tracks() {
-                        track_header(ui, controller, track.id, &track.name);
+                        track_header(ui, controller, track, actions);
                     }
                     ui.end_row();
 
@@ -76,11 +79,11 @@ pub fn show(
                         scene_button(ui, scene, &scene_model.name, actions);
                         for track in project.tracks() {
                             let cell = (track.id, scene);
-                            let response = slot_cell(ui, controller, cell, time, actions);
+                            let response = slot_cell(ui, controller, track, scene, time, actions);
                             if response.is_pointer_button_down_on() && primary_down {
                                 down_now = Some(cell);
                                 if state.held != Some(cell) {
-                                    actions.push(Action::PressSlot(track.id, scene));
+                                    actions.push(press_action(controller, track, scene));
                                 }
                             }
                             state.slot_rects.push((response.rect, track.id, scene));
@@ -149,7 +152,33 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         if ui.button("+ Scene").clicked() {
             actions.push(Action::AddScene);
         }
+        ui.separator();
+        if ui
+            .button("+ Synth")
+            .on_hover_text("Add a MIDI track with the synth")
+            .clicked()
+        {
+            actions.push(Action::AddMidiTrack(InstrumentKind::Synth));
+        }
+        if ui
+            .button("+ Sampler")
+            .on_hover_text("Add a MIDI track with the sampler")
+            .clicked()
+        {
+            actions.push(Action::AddMidiTrack(InstrumentKind::Sampler));
+        }
     });
+}
+
+/// Give the action of a press on a slot: a record on an empty slot of the
+/// armed MIDI track, else a slot press.
+fn press_action(controller: &Controller, track: &TrackModel, scene: usize) -> Action {
+    let empty = controller.slot_state(track.id, scene) == SlotState::Empty;
+    if empty && track.armed && track.is_midi() {
+        Action::RecordSlot(track.id, scene)
+    } else {
+        Action::PressSlot(track.id, scene)
+    }
 }
 
 fn scene_button(ui: &mut Ui, scene: usize, name: &str, actions: &mut Vec<Action>) {
@@ -168,11 +197,16 @@ fn scene_button(ui: &mut Ui, scene: usize, name: &str, actions: &mut Vec<Action>
     });
 }
 
-fn track_header(ui: &mut Ui, controller: &Controller, track: TrackId, name: &str) {
+fn track_header(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
     let off = controller
-        .lane_status(track)
+        .lane_status(track.id)
         .is_some_and(|lane| !lane.arrangement);
-    let mut text = RichText::new(format!("{track} {name}")).strong();
+    let mut text = RichText::new(format!("{} {}", track.id, track.name)).strong();
     if off {
         text = text.color(Color32::from_rgb(255, 170, 60));
     }
@@ -181,23 +215,39 @@ fn track_header(ui: &mut Ui, controller: &Controller, track: TrackId, name: &str
     } else {
         "The track plays its arrangement clip."
     };
-    ui.add_sized(
-        [CELL_WIDTH, CELL_HEIGHT],
-        eframe::egui::Label::new(text).truncate(),
-    )
-    .on_hover_text(hover);
+    ui.horizontal(|ui| {
+        ui.set_width(CELL_WIDTH);
+        if track.is_midi() {
+            let arm = RichText::new("●").color(if track.armed {
+                Color32::from_rgb(230, 60, 60)
+            } else {
+                Color32::GRAY
+            });
+            if ui
+                .selectable_label(track.armed, arm)
+                .on_hover_text("Arm: the track gets the MIDI input and records into an empty slot")
+                .clicked()
+            {
+                actions.push(Action::Arm(track.id, !track.armed));
+            }
+        }
+        ui.add(Label::new(text).truncate()).on_hover_text(hover);
+    });
 }
 
 /// Show one slot cell with its menu. Give the response of the cell.
 fn slot_cell(
     ui: &mut Ui,
     controller: &Controller,
-    (track, scene): (TrackId, usize),
+    track_model: &TrackModel,
+    scene: usize,
     time: f64,
     actions: &mut Vec<Action>,
 ) -> eframe::egui::Response {
+    let track = track_model.id;
     let slot = controller.project().slot(track, scene);
     let state = controller.slot_state(track, scene);
+    let record_hint = track_model.armed && track_model.is_midi();
     let text = match slot {
         Some(slot) => {
             let mode = match slot.mode {
@@ -208,6 +258,8 @@ fn slot_cell(
             };
             format!("{} {}{mode}", state_mark(state), slot.name)
         }
+        None if state != SlotState::Empty => format!("{} Recording", state_mark(state)),
+        None if record_hint => "○ rec".to_owned(),
         None => String::new(),
     };
     let mut button = Button::new(RichText::new(text).color(Color32::WHITE)).truncate();
@@ -220,12 +272,16 @@ fn slot_cell(
             slot.name,
             state_text(state),
             slot.mode.label(),
-            if slot.clip.params.looped {
+            if slot.clip.looped() {
                 "Looped."
             } else {
                 "One time."
             }
         ),
+        None if record_hint => {
+            "Empty slot. A click records MIDI from the next grid step. A second click ends the recording."
+                .to_owned()
+        }
         None => "Empty slot. A click stops the track. Right-click to load a file.".to_owned(),
     };
     let response = ui
@@ -241,11 +297,23 @@ fn slot_cell(
                     ui.close();
                 }
             }
-            let mut looped = slot.clip.params.looped;
+            let mut looped = slot.clip.looped();
             if ui.checkbox(&mut looped, "Loop").changed() {
                 actions.push(Action::SlotLoop(track, scene, looped));
             }
+            if slot.clip.midi().is_some()
+                && ui
+                    .button("Put on timeline (bar 1, 4 times)")
+                    .on_hover_text("Copy the clip to the arrangement of the track")
+                    .clicked()
+            {
+                actions.push(Action::PutOnTimeline(track, scene));
+                ui.close();
+            }
             ui.separator();
+        } else if track_model.is_midi() && ui.button("Record here").clicked() {
+            actions.push(Action::RecordSlot(track, scene));
+            ui.close();
         }
         if ui.button("Load file…").clicked() {
             actions.push(Action::OpenSlotDialog(track, scene));

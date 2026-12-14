@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{Button, DragValue, Frame, Label, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, DragValue, Frame, Label, Response, RichText, ScrollArea, Ui};
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget, ClipSource};
+use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, InstrumentKind};
 use sounder_model::{ChannelModel, ClipModel, Project, ReturnModel, TrackModel};
 use sounder_ui::format::{db_text, duration_text, reduction_text};
 use sounder_ui::widgets::{
@@ -12,6 +12,7 @@ use sounder_ui::widgets::{
 };
 
 use super::actions::{Action, clip_loop_bars, clip_start_bar};
+use crate::controller::LearnTarget;
 
 /// The width of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
@@ -113,9 +114,12 @@ fn track_strip(
         if title(ui, &format!("{} {}", track.id, track.name), &hover, true) {
             actions.push(Action::RemoveTrack(track.id));
         }
-        match &track.clip {
-            Some(clip) => clip_controls(ui, track, clip, signature, actions),
-            None => {
+        match (&track.clip, &track.instrument) {
+            (Some(clip), _) => clip_controls(ui, track, clip, signature, actions),
+            (None, Some(instrument)) => {
+                midi_controls(ui, track, instrument.kind, signature, actions)
+            }
+            (None, None) => {
                 ui.weak("Loading...");
             }
         }
@@ -196,6 +200,49 @@ fn clip_controls(
     ui.weak(format!("{}, {storage}", duration_text(seconds)));
 }
 
+/// Show the instrument, the arm and MIDI output switches and the timeline clip of a MIDI track.
+fn midi_controls(
+    ui: &mut Ui,
+    track: &TrackModel,
+    kind: InstrumentKind,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        let name = match kind {
+            InstrumentKind::Synth => "Synth",
+            InstrumentKind::Sampler => "Sampler",
+        };
+        ui.label(RichText::new(name).italics());
+        if ui
+            .add(Button::new("● Arm").selected(track.armed))
+            .on_hover_text("The track gets the MIDI input and records into an empty slot")
+            .clicked()
+        {
+            actions.push(Action::Arm(track.id, !track.armed));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui
+            .add(Button::new("MIDI out").selected(track.midi_out))
+            .on_hover_text("Also send the notes to the MIDI output device")
+            .clicked()
+        {
+            actions.push(Action::MidiOut(track.id, !track.midi_out));
+        }
+    });
+    match &track.midi_clip {
+        Some(clip) => {
+            let bar = (clip.start / f64::from(signature.ticks_per_bar())).floor() as u64 + 1;
+            let bars = clip.length / f64::from(signature.ticks_per_bar());
+            ui.weak(format!("Timeline: bar {bar}, {bars:.1} bars"));
+        }
+        None => {
+            ui.weak("No timeline clip");
+        }
+    }
+}
+
 fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {
     let target = ChannelTarget::Return(ret.id);
     strip(ui, |ui| {
@@ -238,33 +285,52 @@ fn channel_controls(
     actions: &mut Vec<Action>,
 ) {
     let mut pan = channel.pan;
-    if pan_slider(ui, &mut pan, STRIP_WIDTH - 50.0).changed() {
+    let response = pan_slider(ui, &mut pan, STRIP_WIDTH - 50.0);
+    if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
     }
+    learn_menu(&response, LearnTarget::Pan(target), actions);
     ui.horizontal(|ui| {
-        if ui
+        let response = ui
             .add(Button::new("M").selected(channel.mute))
-            .on_hover_text("Mute")
-            .clicked()
-        {
+            .on_hover_text("Mute. Right-click for MIDI learn.");
+        if response.clicked() {
             actions.push(Action::Channel(target, ChannelParam::Mute(!channel.mute)));
         }
-        if has_solo
-            && ui
+        learn_menu(&response, LearnTarget::Mute(target), actions);
+        if has_solo {
+            let response = ui
                 .add(Button::new("S").selected(channel.solo))
-                .on_hover_text("Solo")
-                .clicked()
-        {
-            actions.push(Action::Channel(target, ChannelParam::Solo(!channel.solo)));
+                .on_hover_text("Solo. Right-click for MIDI learn.");
+            if response.clicked() {
+                actions.push(Action::Channel(target, ChannelParam::Solo(!channel.solo)));
+            }
+            learn_menu(&response, LearnTarget::Solo(target), actions);
         }
     });
     ui.horizontal(|ui| {
         let mut volume = channel.volume;
-        if volume_fader(ui, &mut volume, FADER_HEIGHT).changed() {
+        let response = volume_fader(ui, &mut volume, FADER_HEIGHT);
+        if response.changed() {
             actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
         }
+        learn_menu(&response, LearnTarget::Volume(target), actions);
         let sides = meters.get(&target).copied().unwrap_or_default();
         stereo_meter(ui, &sides, FADER_HEIGHT);
     });
     ui.label(db_text(channel.volume));
+}
+
+/// Add a context menu with MIDI learn to a control.
+fn learn_menu(response: &Response, target: LearnTarget, actions: &mut Vec<Action>) {
+    response.context_menu(|ui| {
+        if ui.button("MIDI learn").clicked() {
+            actions.push(Action::Learn(target));
+            ui.close();
+        }
+        if ui.button("Remove MIDI connection").clicked() {
+            actions.push(Action::ForgetLearn(target));
+            ui.close();
+        }
+    });
 }

@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
 use sounder_engine::{
-    ChannelTarget, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY, Quantization, ReturnId, TrackId,
+    ChannelTarget, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY, Quantization,
+    ReturnId, TrackId,
 };
 
 /// The help text for the console commands.
@@ -52,6 +53,24 @@ Mixer (CHANNEL is a track number, a return track such as `r1`, or `master`):
   removereturn <RETURN>    Remove a return track, for example `removereturn r1`.
   send <TRACK> <RETURN> <GAIN> [pre|post]  Set a send level. The default is post-fader.
   latency <TRACK> <FRAMES> Put a test device with this latency on a track. 0 removes it.
+MIDI (a MIDI track has an instrument; the armed track gets the MIDI input):
+  miditrack synth|sampler  Add a MIDI track with an instrument and arm it.
+  mididevices         Show the MIDI input and output ports with their numbers.
+  midiin <N>|off      Use MIDI input port N, or close the input.
+  midiout <N>|off     Use MIDI output port N, or close the output.
+  arm <TRACK> on|off  Arm a MIDI track (it takes the arm from the other tracks).
+  sendout <TRACK> on|off   Also send the notes of a track to the MIDI output.
+  note <PITCH> [VEL]  Start a note on the armed track, for example `note 60 100`.
+  noteoff <PITCH>     End a note on the armed track.
+  record <TRACK> <SCENE>   Record MIDI into an empty slot. `launch` on the slot ends it.
+  recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
+  params <TRACK>      Show the instrument parameters of a MIDI track.
+  param <TRACK> <N> <VALUE>  Set instrument parameter N, for example `param 3 4 800`.
+  sample <TRACK> <PATH>    Load a sample into the sampler of a track.
+  totimeline <TRACK> <SCENE> <BAR> [TIMES]  Copy a MIDI slot clip to the timeline.
+  learn <TRACK> <N>   Connect the next MIDI controller to instrument parameter N.
+  learn off           Stop the wait of MIDI learn.
+  learned             Show the MIDI learn connections.
 Test tone:
   freq <HZ>           Set the tone frequency (20 to 20000 Hz).
   vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
@@ -159,6 +178,40 @@ pub enum ConsoleCommand {
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if a slot clip repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
+    /// Add a MIDI track with an instrument.
+    MidiTrack(InstrumentKind),
+    /// Show the MIDI ports.
+    MidiDevices,
+    /// Open MIDI input port N (from 1), or close the input (`None`).
+    MidiIn(Option<usize>),
+    /// Open MIDI output port N (from 1), or close the output (`None`).
+    MidiOut(Option<usize>),
+    /// Arm or disarm a MIDI track.
+    Arm(TrackId, bool),
+    /// Send the notes of a track to the MIDI output, or stop it.
+    SendOut(TrackId, bool),
+    /// Start a note on the armed track (pitch, velocity).
+    Note(u8, u8),
+    /// End a note on the armed track.
+    NoteOff(u8),
+    /// Record MIDI into an empty slot (track, scene index).
+    Record(TrackId, usize),
+    /// Set the record quantization.
+    RecordQuantization(Quantization),
+    /// Show the instrument parameters of a track.
+    Params(TrackId),
+    /// Set an instrument parameter (track, parameter index, value).
+    Param(TrackId, usize, f32),
+    /// Load a sample into the sampler of a track.
+    Sample(TrackId, PathBuf),
+    /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
+    ToTimeline(TrackId, usize, u64, u32),
+    /// Connect the next MIDI controller to an instrument parameter (track, parameter index).
+    Learn(TrackId, usize),
+    /// Stop the wait of MIDI learn.
+    LearnOff,
+    /// Show the MIDI learn connections.
+    Learned,
     /// Set the tone frequency in Hz.
     Frequency(f32),
     /// Set the tone volume as a linear gain.
@@ -183,6 +236,22 @@ pub enum ConsoleCommand {
 ///
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
+    // A path can have spaces: `sample` takes the rest of the line after the track.
+    if let Some(rest) = line.trim_start().strip_prefix("sample ") {
+        let message = "Type `sample <TRACK> <PATH>`.";
+        let (track, path) = rest
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .ok_or(message)?;
+        let path = path.trim().trim_matches(|c| c == '"' || c == '\'');
+        if path.is_empty() {
+            return Err(message.into());
+        }
+        return Ok(Some(ConsoleCommand::Sample(
+            parse_track(track)?,
+            PathBuf::from(path),
+        )));
+    }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
         let message = "Type `loadslot <TRACK> <SCENE> <PATH>`.";
@@ -295,6 +364,47 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             parse_scene(scene)?,
             parse_on_off(state)?,
         ),
+        ("miditrack", [kind]) => ConsoleCommand::MidiTrack(
+            InstrumentKind::parse(kind).ok_or("Type `miditrack synth` or `miditrack sampler`.")?,
+        ),
+        ("mididevices", []) => ConsoleCommand::MidiDevices,
+        ("midiin", ["off"]) => ConsoleCommand::MidiIn(None),
+        ("midiin", [port]) => ConsoleCommand::MidiIn(Some(parse_port(port)?)),
+        ("midiout", ["off"]) => ConsoleCommand::MidiOut(None),
+        ("midiout", [port]) => ConsoleCommand::MidiOut(Some(parse_port(port)?)),
+        ("arm", [track, state]) => ConsoleCommand::Arm(parse_track(track)?, parse_on_off(state)?),
+        ("sendout", [track, state]) => {
+            ConsoleCommand::SendOut(parse_track(track)?, parse_on_off(state)?)
+        }
+        ("note", [pitch]) => ConsoleCommand::Note(parse_midi_value(pitch)?, 100),
+        ("note", [pitch, velocity]) => {
+            ConsoleCommand::Note(parse_midi_value(pitch)?, parse_velocity(velocity)?)
+        }
+        ("noteoff", [pitch]) => ConsoleCommand::NoteOff(parse_midi_value(pitch)?),
+        ("record", [track, scene]) => {
+            ConsoleCommand::Record(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("recquant", [value]) => ConsoleCommand::RecordQuantization(parse_quantization(value)?),
+        ("params", [track]) => ConsoleCommand::Params(parse_track(track)?),
+        ("param", [track, index, value]) => ConsoleCommand::Param(
+            parse_track(track)?,
+            parse_param_index(index)?,
+            parse_number(value)?,
+        ),
+        ("totimeline", [track, scene, bar]) => {
+            ConsoleCommand::ToTimeline(parse_track(track)?, parse_scene(scene)?, parse_bar(bar)?, 1)
+        }
+        ("totimeline", [track, scene, bar, times]) => ConsoleCommand::ToTimeline(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            parse_bar(bar)?,
+            parse_repeats(times)?,
+        ),
+        ("learn", ["off"]) => ConsoleCommand::LearnOff,
+        ("learn", [track, index]) => {
+            ConsoleCommand::Learn(parse_track(track)?, parse_param_index(index)?)
+        }
+        ("learned", []) => ConsoleCommand::Learned,
         ("freq", [hz]) => ConsoleCommand::Frequency(parse_frequency(hz)?),
         ("vol", [volume]) => ConsoleCommand::Volume(parse_gain(volume, 0.0)?),
         ("peak", []) => ConsoleCommand::Peak,
@@ -307,7 +417,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "latency"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
-            | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop",
+            | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
+            | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
+            | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned",
             _,
         ) => {
             return Err(format!(
@@ -327,6 +439,47 @@ fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T, String> {
     value
         .parse()
         .map_err(|_| format!("`{value}` is not a correct number."))
+}
+
+/// Read a MIDI value from 0 to 127 (a note number).
+fn parse_midi_value(value: &str) -> Result<u8, String> {
+    let number: u8 = parse_number(value)?;
+    if number > 127 {
+        return Err("A MIDI note must be 0 to 127.".into());
+    }
+    Ok(number)
+}
+
+fn parse_velocity(value: &str) -> Result<u8, String> {
+    let velocity = parse_midi_value(value)?;
+    if velocity == 0 {
+        return Err("The velocity must be 1 to 127.".into());
+    }
+    Ok(velocity)
+}
+
+/// Read a port number from 1. Give the index from 0.
+fn parse_port(value: &str) -> Result<usize, String> {
+    let number: usize = parse_number(value)?;
+    number
+        .checked_sub(1)
+        .ok_or_else(|| "Port numbers start at 1. Type `mididevices` to see them.".into())
+}
+
+/// Read a parameter number from 1. Give the index from 0.
+fn parse_param_index(value: &str) -> Result<usize, String> {
+    let number: usize = parse_number(value)?;
+    number
+        .checked_sub(1)
+        .ok_or_else(|| "Parameter numbers start at 1. Type `params <TRACK>` to see them.".into())
+}
+
+fn parse_repeats(value: &str) -> Result<u32, String> {
+    let times: u32 = parse_number(value)?;
+    if !(1..=256).contains(&times) {
+        return Err("The number of times must be 1 to 256.".into());
+    }
+    Ok(times)
 }
 
 fn parse_on_off(value: &str) -> Result<bool, String> {
@@ -760,5 +913,78 @@ mod tests {
     fn rejects_unknown_command() {
         assert!(parse("rewind").is_err());
         assert!(parse("freq 440 880").is_err());
+    }
+
+    #[test]
+    fn reads_midi_commands() {
+        assert_eq!(
+            parse("miditrack synth"),
+            Ok(Some(ConsoleCommand::MidiTrack(InstrumentKind::Synth)))
+        );
+        assert!(parse("miditrack organ").is_err());
+        assert_eq!(parse("midiin 2"), Ok(Some(ConsoleCommand::MidiIn(Some(1)))));
+        assert_eq!(
+            parse("midiout off"),
+            Ok(Some(ConsoleCommand::MidiOut(None)))
+        );
+        assert!(parse("midiin 0").is_err());
+        assert_eq!(
+            parse("arm 3 on"),
+            Ok(Some(ConsoleCommand::Arm(TrackId(3), true)))
+        );
+        assert_eq!(parse("note 60"), Ok(Some(ConsoleCommand::Note(60, 100))));
+        assert_eq!(parse("note 64 30"), Ok(Some(ConsoleCommand::Note(64, 30))));
+        assert!(parse("note 128").is_err());
+        assert!(parse("note 60 0").is_err());
+        assert_eq!(parse("noteoff 60"), Ok(Some(ConsoleCommand::NoteOff(60))));
+        assert_eq!(
+            parse("record 2 1"),
+            Ok(Some(ConsoleCommand::Record(TrackId(2), 0)))
+        );
+        assert_eq!(
+            parse("recquant 1/16"),
+            Ok(Some(ConsoleCommand::RecordQuantization(
+                Quantization::Sixteenth
+            )))
+        );
+    }
+
+    #[test]
+    fn reads_parameter_and_learn_commands() {
+        assert_eq!(
+            parse("param 3 4 800"),
+            Ok(Some(ConsoleCommand::Param(TrackId(3), 3, 800.0)))
+        );
+        assert!(parse("param 3 0 1").is_err());
+        assert_eq!(
+            parse("params 3"),
+            Ok(Some(ConsoleCommand::Params(TrackId(3))))
+        );
+        assert_eq!(
+            parse("learn 3 4"),
+            Ok(Some(ConsoleCommand::Learn(TrackId(3), 3)))
+        );
+        assert_eq!(parse("learn off"), Ok(Some(ConsoleCommand::LearnOff)));
+        assert_eq!(parse("learned"), Ok(Some(ConsoleCommand::Learned)));
+    }
+
+    #[test]
+    fn reads_sample_and_timeline_commands() {
+        assert_eq!(
+            parse("sample 2 /tmp/my kick.wav"),
+            Ok(Some(ConsoleCommand::Sample(
+                TrackId(2),
+                PathBuf::from("/tmp/my kick.wav")
+            )))
+        );
+        assert!(parse("sample 2").is_err());
+        assert_eq!(
+            parse("totimeline 1 2 5"),
+            Ok(Some(ConsoleCommand::ToTimeline(TrackId(1), 1, 5, 1)))
+        );
+        assert_eq!(
+            parse("totimeline 1 2 5 8"),
+            Ok(Some(ConsoleCommand::ToTimeline(TrackId(1), 1, 5, 8)))
+        );
     }
 }

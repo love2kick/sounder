@@ -2,10 +2,10 @@
 
 use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
-use sounder_engine::{ChannelTarget, ClipSource, EngineSettings};
+use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{ChannelModel, Project, SlotState};
 
-use crate::controller::{Controller, Meters};
+use crate::controller::{Controller, Meters, instrument_params, midi_inputs, midi_outputs};
 
 /// The width of a column in the session view, in characters.
 const SESSION_COLUMN: usize = 16;
@@ -58,11 +58,10 @@ pub fn print_session(controller: &Controller) {
     for (index, scene) in project.scenes().iter().enumerate() {
         let mut row = cell(&format!("{} {}", index + 1, scene.name));
         for track in project.tracks() {
+            let state = controller.slot_state(track.id, index);
             let text = match project.slot(track.id, index) {
-                Some(slot) => {
-                    let state = controller.slot_state(track.id, index);
-                    format!("{} {}", slot_mark(state), slot.name)
-                }
+                Some(slot) => format!("{} {}", slot_mark(state), slot.name),
+                None if state != SlotState::Empty => format!("{} recording", slot_mark(state)),
                 None => "-".to_owned(),
             };
             row.push_str(&cell(&text));
@@ -93,6 +92,27 @@ fn cell(text: &str) -> String {
 pub fn print_tracks(project: &Project, signature: TimeSignature, pending: usize) {
     let ticks_per_bar = f64::from(signature.ticks_per_bar());
     for track in project.tracks() {
+        if let Some(instrument) = &track.instrument {
+            let timeline = track.midi_clip.as_ref().map_or_else(
+                || "no timeline clip".to_owned(),
+                |clip| {
+                    let start = MusicalPosition::from_ticks(clip.start, signature);
+                    format!(
+                        "timeline clip at {start}, {:.1} bars",
+                        clip.length / ticks_per_bar
+                    )
+                },
+            );
+            println!(
+                "{:>3}  {}  MIDI, {}{}{}, {timeline}",
+                track.id,
+                track.name,
+                instrument.kind.label(),
+                if track.armed { ", armed" } else { "" },
+                if track.midi_out { ", MIDI out" } else { "" },
+            );
+            continue;
+        }
         let Some(clip) = &track.clip else {
             println!("{:>3}  {}  (no clip)", track.id, track.name);
             continue;
@@ -217,6 +237,60 @@ pub fn print_meters(project: &Project, meters: &Meters) {
             pair(hold)
         );
     }
+}
+
+/// Show the instrument parameters of a MIDI track with their numbers.
+pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
+    let instrument = project
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+    println!("Track {track}: {}", instrument.kind.label());
+    for (index, info) in instrument_params(instrument.kind).iter().enumerate() {
+        let value = instrument
+            .params
+            .get(index)
+            .copied()
+            .unwrap_or(info.default);
+        let range = if info.steps.is_empty() {
+            format!("{} to {}", info.min, info.max)
+        } else {
+            info.steps
+                .iter()
+                .enumerate()
+                .map(|(n, name)| format!("{n}={name}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!(
+            "{:>3}  {:<15} {:<12} ({range})",
+            index + 1,
+            info.name,
+            info.format(value)
+        );
+    }
+    Ok(())
+}
+
+/// Show the MIDI ports with their numbers, and the open ports.
+pub fn print_midi_ports(controller: &Controller) -> Result<(), String> {
+    let inputs = midi_inputs()?;
+    let outputs = midi_outputs()?;
+    println!("MIDI inputs:");
+    for (index, port) in inputs.iter().enumerate() {
+        println!("{:>3}  {}", index + 1, port.name);
+    }
+    println!("MIDI outputs:");
+    for (index, port) in outputs.iter().enumerate() {
+        println!("{:>3}  {}", index + 1, port.name);
+    }
+    let open = |port: Option<String>| port.unwrap_or_else(|| "none".to_owned());
+    println!(
+        "Open input: {}. Open output: {}.",
+        open(controller.midi_input_port().map(|p| p.name.clone())),
+        open(controller.midi_output_port().map(|p| p.name)),
+    );
+    Ok(())
 }
 
 #[cfg(test)]

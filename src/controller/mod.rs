@@ -16,13 +16,18 @@ use std::time::{Duration, Instant};
 use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
-    EngineSettings, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization, Queued, ReturnId,
-    Status, TrackId, compile,
+    EngineSettings, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization, Queued,
+    RecordedEvent, ReturnId, Status, TrackId, compile,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
-use sounder_model::{ClipModel, Project, SlotModel, SlotState};
+use sounder_model::{ClipModel, Project, SlotClip, SlotModel, SlotState};
 
 use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
+use crate::midi_io::MidiIo;
+
+mod midi;
+
+pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -111,6 +116,11 @@ pub struct Controller {
     next_default_check: Instant,
     importer: Importer,
     notices: Vec<Notice>,
+    midi: MidiIo,
+    /// The note events of the recordings in progress, for each track.
+    recorded: HashMap<TrackId, Vec<RecordedEvent>>,
+    record_quantization: Quantization,
+    learn: midi::Learn,
 }
 
 impl Controller {
@@ -131,6 +141,10 @@ impl Controller {
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
             notices: Vec::new(),
+            midi: MidiIo::new(),
+            recorded: HashMap::new(),
+            record_quantization: Quantization::Sixteenth,
+            learn: midi::Learn::default(),
         }
     }
 
@@ -142,7 +156,9 @@ impl Controller {
     pub fn start_audio(&mut self) -> anyhow::Result<()> {
         let device = OutputDevice::open(&self.request)?;
         let rate = device.sample_rate();
-        let (mut engine, handle) = Engine::new(rate as f32, &self.settings);
+        let (mut engine, mut handle) = Engine::new(rate as f32, &self.settings);
+        engine.set_midi_clock(self.midi.clock());
+        self.midi.connect_engine(&mut handle);
         engine.set_graph(compile(&self.project, rate));
 
         // Clips with a different sample rate need a new import. They play when it is ready.
@@ -155,11 +171,19 @@ impl Controller {
                 reload.push((file.clone(), ImportKind::Reload(track.id)));
             }
             for (scene, slot) in track.slots.iter().enumerate() {
-                if let Some(slot) = slot.as_ref().filter(|s| wrong_rate(&s.clip))
+                if let Some(slot) = slot
+                    .as_ref()
+                    .filter(|s| s.clip.audio().is_some_and(wrong_rate))
                     && let Some(file) = &slot.file
                 {
                     reload.push((file.clone(), ImportKind::ReloadSlot(track.id, scene)));
                 }
+            }
+            if let Some(sample) = track.instrument.as_ref().and_then(|i| i.sample.as_ref())
+                && sample.buffer.sample_rate() != rate
+                && let Some(file) = &sample.file
+            {
+                reload.push((file.clone(), ImportKind::Sample(track.id)));
             }
         }
         for (path, kind) in reload {
@@ -193,6 +217,7 @@ impl Controller {
     /// finished imports, restart a lost output and follow the default device.
     pub fn tick(&mut self) {
         self.read_engine_status();
+        self.handle_controls();
         self.handle_stream_events();
         while let Some(done) = self.importer.poll() {
             self.handle_import(done);
@@ -395,6 +420,20 @@ impl Controller {
         Ok(id)
     }
 
+    /// Change the name of a track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn rename_track(&mut self, id: TrackId, name: &str) -> Result<(), String> {
+        let track = self
+            .project
+            .track_mut(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        track.name = name.to_owned();
+        Ok(())
+    }
+
     /// Remove a track.
     ///
     /// # Errors
@@ -546,10 +585,19 @@ impl Controller {
 
     /// The state of a clip slot for the user.
     pub fn slot_state(&self, track: TrackId, scene: usize) -> SlotState {
+        let lane = self.session.get(&track);
+        if let Some(lane) = lane {
+            if lane.recording == Some(scene) {
+                return SlotState::Recording;
+            }
+            if lane.queued == Some(Queued::Record(scene)) {
+                return SlotState::Queued;
+            }
+        }
         if self.project.slot(track, scene).is_none() {
             return SlotState::Empty;
         }
-        let Some(lane) = self.session.get(&track) else {
+        let Some(lane) = lane else {
             return SlotState::Stopped;
         };
         match (lane.playing == Some(scene), lane.queued) {
@@ -653,7 +701,7 @@ impl Controller {
         scene: usize,
         looped: bool,
     ) -> Result<(), String> {
-        self.slot_mut(track, scene)?.clip.params.looped = looped;
+        self.slot_mut(track, scene)?.clip.set_looped(looped);
         self.rebuild_graph();
         Ok(())
     }
@@ -758,6 +806,8 @@ impl Controller {
         let Some(audio) = &mut self.audio else {
             return;
         };
+        let mut recorded = Vec::new();
+        let mut finished = Vec::new();
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::Block(block) => {
@@ -776,11 +826,19 @@ impl Controller {
                     hold[0] = hold[0].max(levels.peak[0]);
                     hold[1] = hold[1].max(levels.peak[1]);
                 }
+                Status::Recorded(track, event) => recorded.push((track, event)),
+                Status::RecordingFinished(track, recording) => finished.push((track, recording)),
             }
         }
         // Free the old graphs here: the audio thread never frees memory.
         while let Some(graph) = audio.engine.pop_returned() {
             drop(graph);
+        }
+        for (track, event) in recorded {
+            self.add_recorded(track, event);
+        }
+        for (track, recording) in finished {
+            self.finish_recording(track, recording);
         }
     }
 
@@ -805,6 +863,10 @@ impl Controller {
                 return;
             }
         };
+        if let ImportKind::Sample(track) = kind {
+            self.set_sample(track, path, audio);
+            return;
+        }
 
         // A reload keeps the clip settings, with the frame values for the new rate.
         let rescaled = |old: &ClipModel| {
@@ -833,7 +895,9 @@ impl Controller {
             ImportKind::ReloadSlot(track, scene) => self
                 .project
                 .slot(track, scene)
-                .map(|slot| rescaled(&slot.clip)),
+                .and_then(|slot| slot.clip.audio())
+                .map(rescaled),
+            ImportKind::Sample(_) => return,
         };
         if params.is_none() && kind != ImportKind::NewTrack {
             // The user removed the track, the scene or the slot during the import.
@@ -884,7 +948,7 @@ impl Controller {
                 let slot = SlotModel {
                     name,
                     file: Some(path.clone()),
-                    clip,
+                    clip: SlotClip::Audio(clip),
                     mode: LaunchMode::default(),
                 };
                 let _ = self.project.set_slot(track, scene, Some(slot));
@@ -892,10 +956,11 @@ impl Controller {
             }
             ImportKind::ReloadSlot(track, scene) => {
                 if let Some(slot) = self.project.slot_mut(track, scene) {
-                    slot.clip = clip;
+                    slot.clip = SlotClip::Audio(clip);
                 }
                 ImportKind::ReloadSlot(track, scene)
             }
+            ImportKind::Sample(_) => return,
         };
 
         match self.sample_rate() {

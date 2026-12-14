@@ -7,6 +7,7 @@ mod controller;
 mod demo;
 mod gui;
 mod importer;
+mod midi_io;
 mod views;
 
 use anyhow::Context;

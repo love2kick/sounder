@@ -8,10 +8,11 @@ use std::path::PathBuf;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, ClipParams, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
+    ChannelParam, ChannelTarget, ClipParams, InstrumentKind, LaunchMode, LoopRange, Quantization,
+    ReturnId, TrackId,
 };
 
-use crate::controller::Controller;
+use crate::controller::{Controller, LearnTarget};
 
 /// The file name extensions for the file dialog.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -44,6 +45,8 @@ pub enum Action {
     Metronome(bool),
     /// Open the file dialog.
     OpenFileDialog,
+    /// Open or close the MIDI window.
+    OpenMidiWindow,
     /// Load audio files into new tracks.
     Load(Vec<PathBuf>),
     /// Remove a track.
@@ -95,7 +98,42 @@ pub enum Action {
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if the clip of a slot repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
+    /// Add a MIDI track with an instrument.
+    AddMidiTrack(InstrumentKind),
+    /// Set a parameter of the instrument of a track (track, parameter index, value).
+    InstrumentParam(TrackId, usize, f32),
+    /// Open the file dialog for the sample of a sampler track.
+    OpenSampleDialog(TrackId),
+    /// Load a sample into the sampler of a track.
+    LoadSample(PathBuf, TrackId),
+    /// Arm a track for the MIDI input, or disarm it.
+    Arm(TrackId, bool),
+    /// Send the notes of a track to the MIDI output, or stop it.
+    MidiOut(TrackId, bool),
+    /// Record into an empty clip slot (track, scene index).
+    RecordSlot(TrackId, usize),
+    /// Set the grid for the note starts of a recording.
+    RecordQuantization(Quantization),
+    /// Copy the MIDI clip of a slot (track, scene index) to the timeline at bar 1, four times.
+    PutOnTimeline(TrackId, usize),
+    /// Start a note on the armed track (pitch, velocity).
+    NoteOn(u8, u8),
+    /// End a note on the armed track.
+    NoteOff(u8),
+    /// Open a MIDI input port by its ID, or close the input.
+    MidiInput(Option<String>),
+    /// Open a MIDI output port by its ID, or close the output.
+    MidiOutput(Option<String>),
+    /// Wait for a MIDI controller for a target.
+    Learn(LearnTarget),
+    /// Stop the wait of MIDI learn.
+    CancelLearn,
+    /// Remove the MIDI controller connection of a target.
+    ForgetLearn(LearnTarget),
 }
+
+/// The number of times that "put on timeline" repeats a clip.
+const TIMELINE_REPEATS: u32 = 4;
 
 /// Apply an action. The file dialog actions are not applied here: the window opens the dialog.
 ///
@@ -118,7 +156,10 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             }
         }
         Action::Metronome(enabled) => controller.set_metronome(enabled),
-        Action::OpenFileDialog | Action::OpenSlotDialog(..) => {}
+        Action::OpenFileDialog
+        | Action::OpenMidiWindow
+        | Action::OpenSlotDialog(..)
+        | Action::OpenSampleDialog(_) => {}
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
@@ -156,6 +197,29 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SlotLoop(track, scene, looped) => {
             controller.set_slot_looped(track, scene, looped)?;
         }
+        Action::AddMidiTrack(kind) => {
+            controller.add_midi_track(kind);
+        }
+        Action::InstrumentParam(track, index, value) => {
+            controller.set_instrument_param(track, index, value)?;
+        }
+        Action::LoadSample(path, track) => controller.load_sample(track, path)?,
+        Action::Arm(track, armed) => controller.set_armed(track, armed)?,
+        Action::MidiOut(track, enabled) => controller.set_midi_out(track, enabled)?,
+        Action::RecordSlot(track, scene) => controller.record_slot(track, scene)?,
+        Action::RecordQuantization(quantization) => {
+            controller.set_record_quantization(quantization);
+        }
+        Action::PutOnTimeline(track, scene) => {
+            controller.put_on_timeline(track, scene, 1, TIMELINE_REPEATS)?;
+        }
+        Action::NoteOn(pitch, velocity) => controller.play_note(pitch, velocity),
+        Action::NoteOff(pitch) => controller.release_note(pitch),
+        Action::MidiInput(id) => controller.open_midi_input(id.as_deref())?,
+        Action::MidiOutput(id) => controller.open_midi_output(id.as_deref())?,
+        Action::Learn(target) => controller.start_learn(target),
+        Action::CancelLearn => controller.cancel_learn(),
+        Action::ForgetLearn(target) => controller.forget_learn(target),
     }
     Ok(())
 }

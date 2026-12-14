@@ -13,7 +13,7 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineSettings,
     LaunchMode, LoopRange, Quantization, Status, TrackId, compile,
 };
-use sounder_model::{ClipModel, Project, SlotModel};
+use sounder_model::{ClipModel, Project, SlotClip, SlotModel};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -168,7 +168,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
     SlotModel {
         name: "slot".into(),
         file: None,
-        clip,
+        clip: SlotClip::Audio(clip),
         mode,
     }
 }
@@ -245,4 +245,140 @@ fn session_launches_need_no_allocation() {
         std::iter::from_fn(|| handle.pop_returned()).count(),
         graphs_sent
     );
+}
+
+/// A project with a synth track (1), a sampler track (2) and a MIDI clip in a slot of each.
+/// Both tracks are armed. Track 1 sends its notes to the MIDI output.
+fn midi_project() -> Project {
+    use sounder_dsp::param::defaults;
+    use sounder_model::{
+        InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, SamplerSample,
+    };
+
+    let notes = (0..8)
+        .map(|n| Note {
+            start: f64::from(n) * 240.0,
+            length: 200.0,
+            pitch: 48 + n as u8 * 3,
+            velocity: 100,
+        })
+        .collect();
+    let clip = Arc::new(MidiClip::new(notes, 3_840.0, true));
+    let sample = AudioBuffer::new(48_000, vec![vec![0.2; 24_000]]);
+
+    let mut project = Project::new();
+    project.add_scene("one");
+    project.add_scene("two");
+    let synth = project.add_midi_track(
+        "synth",
+        InstrumentModel {
+            kind: InstrumentKind::Synth,
+            params: defaults(&sounder_dsp::synth::PARAMS),
+            sample: None,
+        },
+    );
+    let sampler = project.add_midi_track(
+        "sampler",
+        InstrumentModel {
+            kind: InstrumentKind::Sampler,
+            params: defaults(&sounder_dsp::sampler::PARAMS),
+            sample: Some(SamplerSample {
+                buffer: Arc::new(sample),
+                file: None,
+            }),
+        },
+    );
+    for track in [synth, sampler] {
+        let model = project.track_mut(track).expect("the track exists");
+        model.armed = true;
+        model.midi_clip = Some(MidiArrangementClip {
+            clip: Arc::clone(&clip),
+            start: 0.0,
+            length: 3_840.0 * 4.0,
+        });
+        let slot = SlotModel {
+            name: "midi".into(),
+            file: None,
+            clip: SlotClip::Midi(Arc::clone(&clip)),
+            mode: LaunchMode::Trigger,
+        };
+        project
+            .set_slot(track, 0, Some(slot))
+            .expect("the slot exists");
+    }
+    project.track_mut(synth).expect("the track exists").midi_out = true;
+    project
+}
+
+#[test]
+fn midi_instruments_and_recording_need_no_allocation() {
+    use sounder_engine::{MidiMessage, TimedMidi};
+
+    let settings = EngineSettings {
+        launch_quantization: Quantization::Sixteenth,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut project = midi_project();
+    engine.set_graph(compile(&project, 48_000));
+    let mut input = handle.take_midi_input().unwrap();
+    let mut output = handle.take_midi_output().unwrap();
+    let mut block = vec![0.0_f32; 480 * 2];
+    let ms = 1_000_000_u64;
+    let (synth, sampler) = (TrackId(1), TrackId(2));
+
+    handle.send(Command::Play).unwrap();
+    for i in 0..400_u64 {
+        let now = (i + 1) * 10 * ms;
+        // Chords from the input: notes on and off inside the block.
+        for (offset, pitch) in [(1, 60), (4, 64), (7, 67)] {
+            let message = if i % 2 == 0 {
+                MidiMessage::NoteOn {
+                    channel: 0,
+                    pitch,
+                    velocity: 90,
+                }
+            } else {
+                MidiMessage::NoteOff { channel: 0, pitch }
+            };
+            let _ = input.push(TimedMidi {
+                time: now - 10 * ms + offset * ms,
+                message,
+            });
+        }
+        match i {
+            20 => handle.send(Command::PressSlot(synth, 0)).unwrap(),
+            40 => handle.send(Command::RecordSlot(sampler, 1)).unwrap(),
+            60 => handle
+                .send(Command::SetInstrumentParam(
+                    synth,
+                    sounder_dsp::synth::CUTOFF,
+                    400.0,
+                ))
+                .unwrap(),
+            80 => handle.send(Command::PressSlot(sampler, 1)).unwrap(),
+            100 => {
+                // A structural change while notes play: the instruments move to the new graph.
+                project.add_scene("three");
+                handle
+                    .send(Command::SwapGraph(compile(&project, 48_000)))
+                    .unwrap();
+            }
+            120 => handle.send(Command::PlaySlotFrom(sampler, 0, 0.0)).unwrap(),
+            150 => handle.send(Command::SetArmed(synth, false)).unwrap(),
+            160 => handle.send(Command::SetMidiOut(synth, false)).unwrap(),
+            200 => handle.send(Command::StopClips(None)).unwrap(),
+            250 => handle.send(Command::BackToArrangement).unwrap(),
+            300 => handle.send(Command::Stop).unwrap(),
+            320 => handle.send(Command::Play).unwrap(),
+            _ => {}
+        }
+        assert_no_alloc(|| engine.process_at(&mut block, 2, now));
+        while handle.pop_status().is_some() {}
+        while output.pop().is_ok() {}
+        while let Some(graph) = handle.pop_returned() {
+            drop(graph);
+        }
+    }
+    assert!(block.iter().all(|s| s.is_finite()));
 }

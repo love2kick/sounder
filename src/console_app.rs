@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use sounder_core::level::gain_to_db;
 use sounder_engine::ChannelParam;
+use sounder_model::InstrumentKind;
 
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{self, Controller, NoticeKind};
@@ -186,6 +187,79 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
             controller.clear_meter_hold();
             Ok(())
         }
+        ConsoleCommand::MidiTrack(kind) => {
+            let id = controller.add_midi_track(kind);
+            let hint = match kind {
+                InstrumentKind::Synth => "",
+                InstrumentKind::Sampler => " Type `sample <TRACK> <PATH>` to load a sample.",
+            };
+            println!("Track {id}: {} (armed).{hint}", kind.label());
+            Ok(())
+        }
+        ConsoleCommand::MidiDevices => views::print_midi_ports(controller),
+        ConsoleCommand::MidiIn(port) => open_port(controller, port, true),
+        ConsoleCommand::MidiOut(port) => open_port(controller, port, false),
+        ConsoleCommand::Arm(track, armed) => controller.set_armed(track, armed),
+        ConsoleCommand::SendOut(track, enabled) => controller.set_midi_out(track, enabled),
+        ConsoleCommand::Note(pitch, velocity) => {
+            controller.play_note(pitch, velocity);
+            Ok(())
+        }
+        ConsoleCommand::NoteOff(pitch) => {
+            controller.release_note(pitch);
+            Ok(())
+        }
+        ConsoleCommand::Record(track, scene) => controller.record_slot(track, scene).map(|()| {
+            println!(
+                "Recording starts at the next grid step. `launch {track} {}` ends it.",
+                scene + 1
+            )
+        }),
+        ConsoleCommand::RecordQuantization(quantization) => {
+            controller.set_record_quantization(quantization);
+            Ok(())
+        }
+        ConsoleCommand::Params(track) => views::print_params(controller.project(), track),
+        ConsoleCommand::Param(track, index, value) => controller
+            .set_instrument_param(track, index, value)
+            .map(|value| {
+                let kind = controller
+                    .project()
+                    .track(track)
+                    .and_then(|t| t.instrument.as_ref())
+                    .map(|i| i.kind);
+                if let Some(info) = kind.and_then(|k| controller::instrument_params(k).get(index)) {
+                    println!("{}: {}", info.name, info.format(value));
+                }
+            }),
+        ConsoleCommand::Sample(track, path) => {
+            let text = format!("Loading {} ...", path.display());
+            controller
+                .load_sample(track, path)
+                .map(|()| println!("{text}"))
+        }
+        ConsoleCommand::ToTimeline(track, scene, bar, times) => {
+            controller.put_on_timeline(track, scene, bar, times)
+        }
+        ConsoleCommand::Learn(track, index) => {
+            let target = controller::LearnTarget::Instrument(track, index);
+            controller.start_learn(target);
+            println!("Move a MIDI controller for the {target}.");
+            Ok(())
+        }
+        ConsoleCommand::LearnOff => {
+            controller.cancel_learn();
+            Ok(())
+        }
+        ConsoleCommand::Learned => {
+            if controller.learned().is_empty() {
+                println!("No MIDI learn connections.");
+            }
+            for ((channel, cc), target) in controller.learned() {
+                println!("CC {cc} (channel {}) controls the {target}.", channel + 1);
+            }
+            Ok(())
+        }
         ConsoleCommand::Frequency(hz) => {
             controller.set_tone_frequency(hz);
             Ok(())
@@ -275,4 +349,32 @@ fn spawn_console_reader() -> Receiver<String> {
         }
     });
     rx
+}
+
+/// Open MIDI port number `port` (from 0) of the input or output list, or close it (`None`).
+fn open_port(controller: &mut Controller, port: Option<usize>, input: bool) -> Result<(), String> {
+    let id = match port {
+        Some(index) => {
+            let ports = if input {
+                controller::midi_inputs()?
+            } else {
+                controller::midi_outputs()?
+            };
+            let port = ports
+                .get(index)
+                .ok_or_else(|| format!("No port {}. Type `mididevices`.", index + 1))?;
+            println!(
+                "MIDI {}: {}.",
+                if input { "input" } else { "output" },
+                port.name
+            );
+            Some(port.id.clone())
+        }
+        None => None,
+    };
+    if input {
+        controller.open_midi_input(id.as_deref())
+    } else {
+        controller.open_midi_output(id.as_deref())
+    }
 }

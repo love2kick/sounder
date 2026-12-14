@@ -1,0 +1,398 @@
+//! The MIDI clip player: gives note events in time with the transport.
+//!
+//! A note starts at the first frame at or after its tick, and ends at the
+//! first frame at or after its end. A transport jump, a stop or a loop wrap
+//! ends all notes that play. Thus no note hangs.
+
+use std::sync::Arc;
+
+use sounder_model::MidiClip;
+
+use crate::clip::TransportFrame;
+use crate::midi::NoteBuffer;
+
+/// The largest number of notes that play at the same time in one clip.
+const MAX_ACTIVE: usize = 64;
+
+/// The tolerance in ticks for float errors in note positions.
+const EPSILON: f64 = 1e-6;
+
+/// Plays one MIDI clip.
+pub(crate) struct MidiPlayer {
+    clip: Arc<MidiClip>,
+    /// The clip start on the timeline in ticks.
+    start: f64,
+    /// The clip length on the timeline in ticks. Infinity repeats a looped clip until a stop.
+    region: f64,
+    generation: Option<u64>,
+    playing: bool,
+    /// Tells if the player gives no new notes (a released session clip, or a
+    /// muted arrangement clip).
+    silent: bool,
+    /// The index of the next note to start.
+    cursor: usize,
+    /// The loop pass of the last frame.
+    pass: u64,
+    /// The notes that play: pitch and end tick in the clip.
+    active: [(u8, f64); MAX_ACTIVE],
+    active_len: usize,
+}
+
+impl MidiPlayer {
+    /// Make a player for `clip` at `start` ticks on the timeline, for `region` ticks.
+    pub(crate) fn new(clip: Arc<MidiClip>, start: f64, region: f64) -> Self {
+        Self {
+            clip,
+            start,
+            region,
+            generation: None,
+            playing: false,
+            silent: false,
+            cursor: 0,
+            pass: 0,
+            active: [(0, 0.0); MAX_ACTIVE],
+            active_len: 0,
+        }
+    }
+
+    /// Tell if both players play the same clip data.
+    pub(crate) fn same_clip(&self, other: &MidiPlayer) -> bool {
+        Arc::ptr_eq(&self.clip, &other.clip)
+    }
+
+    /// Continue the play state of `old` after a graph swap. Does not allocate.
+    ///
+    /// Give `false` if `old` played notes that this player cannot continue:
+    /// then the caller must end the notes in the instrument.
+    pub(crate) fn take_state_from(&mut self, old: &MidiPlayer) -> bool {
+        if !self.same_clip(old) || self.start != old.start || self.region != old.region {
+            return old.active_len == 0;
+        }
+        self.generation = old.generation;
+        self.playing = old.playing;
+        self.silent = old.silent;
+        self.cursor = old.cursor;
+        self.pass = old.pass;
+        self.active = old.active;
+        self.active_len = old.active_len;
+        true
+    }
+
+    /// Continue the full play state of `old`, with its launch position.
+    ///
+    /// A session clip uses this on a graph swap: its start is the launch
+    /// position. Give `false` if the clips differ and `old` played notes.
+    pub(crate) fn take_full_state_from(&mut self, old: &MidiPlayer) -> bool {
+        if !self.same_clip(old) {
+            return old.active_len == 0;
+        }
+        self.start = old.start;
+        self.region = old.region;
+        self.take_state_from(old)
+    }
+
+    /// Start to play at `start` ticks on the timeline for `region` ticks.
+    pub(crate) fn launch(&mut self, start: f64, region: f64) {
+        self.start = start;
+        self.region = region;
+        self.silent = false;
+        self.generation = None;
+    }
+
+    /// Stop: end the notes at the next frame and give no new notes.
+    pub(crate) fn release(&mut self) {
+        self.silent = true;
+    }
+
+    /// Give no notes (`false`) or play again (`true`). Notes end when the player goes silent.
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+        if enabled == self.silent {
+            self.silent = !enabled;
+            self.generation = None;
+        }
+    }
+
+    /// Tell if no note plays.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.active_len == 0
+    }
+
+    /// Tell if a clip that is not looped has played to its end.
+    pub(crate) fn has_ended(&self, position: f64) -> bool {
+        !self.clip.looped && position - self.start >= self.clip.length().min(self.region)
+    }
+
+    /// Give the note events of the current frame to `out`.
+    pub(crate) fn next_frame(&mut self, transport: &TransportFrame, out: &mut NoteBuffer) {
+        if self.silent || !transport.playing {
+            self.end_all(out);
+            self.playing = transport.playing;
+            self.generation = None;
+            return;
+        }
+        let offset = transport.position - self.start;
+        let length = self.clip.length();
+        let end = if self.clip.looped {
+            self.region
+        } else {
+            length.min(self.region)
+        };
+        if offset < -EPSILON || offset >= end {
+            self.end_all(out);
+            self.generation = None;
+            return;
+        }
+        let offset = offset.max(0.0);
+        let (pass, position) = if self.clip.looped {
+            let pass = (offset / length).floor();
+            (pass as u64, offset - pass * length)
+        } else {
+            (0, offset)
+        };
+
+        if self.generation != Some(transport.generation) || !self.playing {
+            // A jump: end the notes and continue at the new position without
+            // the notes that started before it.
+            self.end_all(out);
+            self.generation = Some(transport.generation);
+            self.playing = true;
+            self.pass = pass;
+            self.cursor = self
+                .clip
+                .notes()
+                .partition_point(|n| n.start < position - EPSILON);
+        } else if pass != self.pass {
+            // The loop wraps: the notes end at the loop end.
+            self.end_all(out);
+            self.pass = pass;
+            self.cursor = 0;
+        }
+
+        let mut index = 0;
+        while index < self.active_len {
+            let (pitch, end) = self.active[index];
+            if position + EPSILON >= end {
+                out.note_off(pitch);
+                self.active_len -= 1;
+                self.active[index] = self.active[self.active_len];
+            } else {
+                index += 1;
+            }
+        }
+
+        let notes = self.clip.notes();
+        while let Some(note) = notes.get(self.cursor) {
+            if note.start > position + EPSILON {
+                break;
+            }
+            self.cursor += 1;
+            if let Some(index) = self.active[..self.active_len]
+                .iter()
+                .position(|(pitch, _)| *pitch == note.pitch)
+            {
+                // The same note again: end the old one first.
+                out.note_off(note.pitch);
+                self.active_len -= 1;
+                self.active[index] = self.active[self.active_len];
+            }
+            if self.active_len < MAX_ACTIVE {
+                out.note_on(note.pitch, note.velocity);
+                self.active[self.active_len] = (note.pitch, note.start + note.length);
+                self.active_len += 1;
+            }
+        }
+    }
+
+    fn end_all(&mut self, out: &mut NoteBuffer) {
+        for &(pitch, _) in &self.active[..self.active_len] {
+            out.note_off(pitch);
+        }
+        self.active_len = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_core::time::{TempoMap, TimeSignature};
+    use sounder_model::Note;
+
+    use super::*;
+    use crate::midi::NoteEvent;
+    use crate::transport::{LoopRange, Transport};
+
+    /// At 48 kHz and 120 BPM, one tick is 25 samples.
+    fn transport() -> Transport {
+        Transport::new(
+            TempoMap::new(48_000.0, 120.0),
+            TimeSignature::default(),
+            LoopRange::new(0.0, 3_840.0).unwrap(),
+            false,
+        )
+    }
+
+    fn frame_of(transport: &Transport) -> TransportFrame {
+        TransportFrame {
+            playing: transport.is_playing(),
+            position: transport.position(),
+            generation: transport.generation(),
+            samples_per_tick: transport.samples_per_tick(),
+            loop_start: transport.active_loop_start(),
+        }
+    }
+
+    /// Run for `samples` samples. Give each event with its sample number.
+    fn run(
+        player: &mut MidiPlayer,
+        transport: &mut Transport,
+        samples: usize,
+    ) -> Vec<(usize, NoteEvent)> {
+        let mut events = Vec::new();
+        for n in 0..samples {
+            let mut buffer = NoteBuffer::default();
+            player.next_frame(&frame_of(transport), &mut buffer);
+            events.extend(buffer.events().iter().map(|e| (n, *e)));
+            transport.step();
+        }
+        events
+    }
+
+    fn on(pitch: u8, velocity: u8) -> NoteEvent {
+        NoteEvent { pitch, velocity }
+    }
+
+    fn off(pitch: u8) -> NoteEvent {
+        NoteEvent { pitch, velocity: 0 }
+    }
+
+    fn clip(notes: &[(f64, f64, u8)], length: f64, looped: bool) -> Arc<MidiClip> {
+        let notes = notes
+            .iter()
+            .map(|&(start, length, pitch)| Note {
+                start,
+                length,
+                pitch,
+                velocity: 100,
+            })
+            .collect();
+        Arc::new(MidiClip::new(notes, length, looped))
+    }
+
+    #[test]
+    fn notes_start_and_end_on_their_samples() {
+        let mut player = MidiPlayer::new(
+            clip(&[(0.0, 10.0, 60), (20.0, 4.0, 64)], 960.0, false),
+            40.0,
+            f64::INFINITY,
+        );
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 2_000);
+        // The clip starts at tick 40: sample 1000.
+        assert_eq!(
+            events,
+            [
+                (1_000, on(60, 100)),
+                (1_250, off(60)),
+                (1_500, on(64, 100)),
+                (1_600, off(64))
+            ]
+        );
+    }
+
+    #[test]
+    fn looped_clip_repeats_and_ends_notes_at_loop_end() {
+        let mut player = MidiPlayer::new(
+            clip(&[(0.0, 10.0, 60), (30.0, 20.0, 62)], 40.0, true),
+            0.0,
+            100.0,
+        );
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 3_000);
+        let starts: Vec<usize> = events
+            .iter()
+            .filter(|(_, e)| e.velocity > 0 && e.pitch == 60)
+            .map(|(n, _)| *n)
+            .collect();
+        // Content of 40 ticks (1000 samples), region of 100 ticks: starts at 0, 1000, 2000.
+        assert_eq!(starts, [0, 1_000, 2_000]);
+        // The note 62 at tick 30 is longer than the loop: it ends at the loop end.
+        assert!(events.contains(&(1_000, off(62))));
+        assert!(events.contains(&(2_000, off(62))));
+        // The third pass ends at tick 100 (sample 2500), before the note 62 at tick 110.
+        assert_eq!(events.iter().filter(|(_, e)| e.pitch == 62).count(), 4);
+        assert!(player.is_quiet());
+    }
+
+    #[test]
+    fn stop_and_jump_end_notes() {
+        let mut player =
+            MidiPlayer::new(clip(&[(0.0, 960.0, 60)], 960.0, false), 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        run(&mut player, &mut t, 100);
+        t.stop();
+        let events = run(&mut player, &mut t, 10);
+        assert_eq!(events, [(0, off(60))]);
+        t.play();
+        let events = run(&mut player, &mut t, 10);
+        // The note started before the new position: it does not start again.
+        assert!(events.is_empty());
+        t.locate(0.0);
+        let events = run(&mut player, &mut t, 10);
+        assert_eq!(events, [(0, on(60, 100))]);
+    }
+
+    #[test]
+    fn release_ends_notes_and_silences() {
+        let mut player = MidiPlayer::new(
+            clip(&[(0.0, 960.0, 60), (10.0, 10.0, 64)], 960.0, true),
+            0.0,
+            f64::INFINITY,
+        );
+        let mut t = transport();
+        t.play();
+        run(&mut player, &mut t, 10);
+        player.release();
+        let events = run(&mut player, &mut t, 1_000);
+        assert_eq!(events, [(0, off(60))]);
+        assert!(player.is_quiet());
+    }
+
+    #[test]
+    fn one_shot_ends_after_content() {
+        let player = MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), 100.0, f64::INFINITY);
+        assert!(!player.has_ended(500.0));
+        assert!(player.has_ended(1_060.0));
+    }
+
+    #[test]
+    fn same_pitch_again_ends_old_note_first() {
+        let mut player = MidiPlayer::new(
+            clip(&[(0.0, 100.0, 60), (10.0, 10.0, 60)], 960.0, false),
+            0.0,
+            f64::INFINITY,
+        );
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 300);
+        assert_eq!(
+            events[..3],
+            [(0, on(60, 100)), (250, off(60)), (250, on(60, 100))]
+        );
+    }
+
+    #[test]
+    fn state_moves_to_player_with_same_clip() {
+        let data = clip(&[(0.0, 960.0, 60)], 960.0, false);
+        let mut old = MidiPlayer::new(Arc::clone(&data), 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        run(&mut old, &mut t, 10);
+        let mut new = MidiPlayer::new(Arc::clone(&data), 0.0, f64::INFINITY);
+        assert!(new.take_state_from(&old));
+        assert!(!new.is_quiet());
+        let mut other = MidiPlayer::new(clip(&[], 960.0, false), 0.0, f64::INFINITY);
+        assert!(!other.take_state_from(&old), "the notes of `old` must end");
+    }
+}
