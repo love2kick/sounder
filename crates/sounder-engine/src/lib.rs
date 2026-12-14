@@ -12,12 +12,16 @@
 //! [`Engine::new`] makes the engine and the [`EngineHandle`] with the other
 //! ends of the two queues.
 
+mod clip;
 mod engine;
 mod metronome;
+mod track;
 mod transport;
 
+pub use clip::{ClipParams, ClipPlayer, ClipSource, DEFAULT_FADE_SECONDS, TransportFrame};
 pub use engine::{
-    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
-    Status, ToneParams,
+    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MAX_TRACKS,
+    MIN_FREQUENCY, Status, ToneParams,
 };
+pub use track::{AudioTrack, TrackId};
 pub use transport::{Beat, LoopRange, Transport};

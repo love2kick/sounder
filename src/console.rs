@@ -2,9 +2,11 @@
 //!
 //! This is the temporary user interface until the window interface is ready.
 
+use std::path::PathBuf;
+
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
-use sounder_engine::{MAX_FREQUENCY, MIN_FREQUENCY};
+use sounder_engine::{MAX_FREQUENCY, MIN_FREQUENCY, TrackId};
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -18,6 +20,14 @@ Transport:
   loop <BAR> <BARS>   Set the loop start and length in bars and turn the loop on.
   loop on|off         Turn the loop on or off.
   metro on|off        Turn the metronome on or off.
+Tracks:
+  load <PATH>         Load an audio file into a new track. The clip starts at bar 1.
+  tracks              Show the tracks.
+  remove <TRACK>      Remove a track.
+  gain <TRACK> <GAIN> Set the track gain (0 to 4), or in dB, for example `gain 2 -6db`.
+  move <TRACK> <BAR>  Move the clip of a track to the start of a bar.
+  cliploop <TRACK> <BARS>  Repeat the clip content for a number of bars.
+  cliploop <TRACK> off     Play the clip content one time.
 Test tone:
   freq <HZ>           Set the tone frequency (20 to 20000 Hz).
   vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
@@ -32,8 +42,11 @@ Other:
 /// The longest loop in bars.
 const MAX_LOOP_BARS: u64 = 1_000;
 
+/// The highest track gain in dB.
+const MAX_TRACK_GAIN_DB: f32 = 12.0;
+
 /// A console command.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ConsoleCommand {
     /// Start to play.
     Play,
@@ -58,6 +71,18 @@ pub enum ConsoleCommand {
     LoopEnabled(bool),
     /// Turn the metronome on or off.
     Metronome(bool),
+    /// Load an audio file into a new track.
+    Load(PathBuf),
+    /// Show the tracks.
+    Tracks,
+    /// Remove a track.
+    Remove(TrackId),
+    /// Set the gain of a track as a linear gain.
+    TrackGain(TrackId, f32),
+    /// Move the clip of a track to the start of a bar.
+    Move(TrackId, u64),
+    /// Repeat the clip content for a number of bars, or play it one time (`None`).
+    ClipLoop(TrackId, Option<u64>),
     /// Set the tone frequency in Hz.
     Frequency(f32),
     /// Set the tone volume as a linear gain.
@@ -82,6 +107,17 @@ pub enum ConsoleCommand {
 ///
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
+    // A path can have spaces: `load` takes the rest of the line.
+    if let Some(rest) = line.trim_start().strip_prefix("load") {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            let path = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+            if path.is_empty() {
+                return Err("`load` needs the path of an audio file.".into());
+            }
+            return Ok(Some(ConsoleCommand::Load(PathBuf::from(path))));
+        }
+    }
+
     let words: Vec<&str> = line.split_whitespace().collect();
     let Some((&name, args)) = words.split_first() else {
         return Ok(None);
@@ -100,16 +136,27 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             bars: parse_loop_bars(bars)?,
         },
         ("metro", [state]) => ConsoleCommand::Metronome(parse_on_off(state)?),
+        ("tracks", []) => ConsoleCommand::Tracks,
+        ("remove", [track]) => ConsoleCommand::Remove(parse_track(track)?),
+        ("gain", [track, gain]) => {
+            ConsoleCommand::TrackGain(parse_track(track)?, parse_gain(gain, MAX_TRACK_GAIN_DB)?)
+        }
+        ("move", [track, bar]) => ConsoleCommand::Move(parse_track(track)?, parse_bar(bar)?),
+        ("cliploop", [track, "off"]) => ConsoleCommand::ClipLoop(parse_track(track)?, None),
+        ("cliploop", [track, bars]) => {
+            ConsoleCommand::ClipLoop(parse_track(track)?, Some(parse_loop_bars(bars)?))
+        }
         ("freq", [hz]) => ConsoleCommand::Frequency(parse_frequency(hz)?),
-        ("vol", [volume]) => ConsoleCommand::Volume(parse_volume(volume)?),
+        ("vol", [volume]) => ConsoleCommand::Volume(parse_gain(volume, 0.0)?),
         ("peak", []) => ConsoleCommand::Peak,
         ("info", []) => ConsoleCommand::Info,
         ("devices", []) => ConsoleCommand::Devices,
         ("help", []) => ConsoleCommand::Help,
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
-            "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "freq" | "vol"
-            | "peak" | "info" | "devices" | "help" | "quit" | "exit",
+            "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
+            | "remove" | "gain" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
+            | "devices" | "help" | "quit" | "exit",
             _,
         ) => {
             return Err(format!(
@@ -145,6 +192,14 @@ fn parse_bar(value: &str) -> Result<u64, String> {
         return Err("Bars start at 1.".into());
     }
     Ok(bar)
+}
+
+fn parse_track(value: &str) -> Result<TrackId, String> {
+    let id: u32 = parse_number(value)?;
+    if id == 0 {
+        return Err("Track numbers start at 1. Type `tracks` to see them.".into());
+    }
+    Ok(TrackId(id))
 }
 
 fn parse_loop_bars(value: &str) -> Result<u64, String> {
@@ -184,25 +239,29 @@ fn parse_frequency(value: &str) -> Result<f32, String> {
     Ok(hz)
 }
 
-/// Read a volume as a linear gain (`0.5`) or in decibels (`-6db`).
-fn parse_volume(value: &str) -> Result<f32, String> {
+/// Read a gain as a linear gain (`0.5`) or in decibels (`-6db`).
+///
+/// The highest gain is `max_db` dB.
+fn parse_gain(value: &str, max_db: f32) -> Result<f32, String> {
     let lower = value.to_ascii_lowercase();
+    let max_gain = db_to_gain(max_db);
     let gain = match lower.strip_suffix("db") {
         Some(db) => {
             let db: f32 = db
                 .parse()
                 .map_err(|_| format!("`{value}` is not a level in dB."))?;
-            if db > 0.0 {
-                return Err("The level must be 0 dB or less.".into());
+            if db > max_db {
+                return Err(format!("The level must be {max_db} dB or less."));
             }
             db_to_gain(db)
         }
         None => parse_number(&lower)?,
     };
-    if !(0.0..=1.0).contains(&gain) {
-        return Err("The volume must be 0 to 1.".into());
+    // A small tolerance: `db_to_gain` of 0 dB is not always exactly 1.
+    if !(0.0..=max_gain + 1e-6).contains(&gain) {
+        return Err(format!("The gain must be 0 to {max_gain:.0}."));
     }
-    Ok(gain)
+    Ok(gain.min(max_gain))
 }
 
 #[cfg(test)]
@@ -274,6 +333,59 @@ mod tests {
             Ok(Some(ConsoleCommand::Metronome(false)))
         );
         assert!(parse("metro").is_err());
+    }
+
+    #[test]
+    fn reads_load_with_spaces_in_path() {
+        assert_eq!(
+            parse("load /tmp/my song.wav"),
+            Ok(Some(ConsoleCommand::Load(PathBuf::from(
+                "/tmp/my song.wav"
+            ))))
+        );
+        assert_eq!(
+            parse("load \"/tmp/a b.flac\""),
+            Ok(Some(ConsoleCommand::Load(PathBuf::from("/tmp/a b.flac"))))
+        );
+        assert!(parse("load").is_err());
+        assert!(parse("loader").is_err());
+    }
+
+    #[test]
+    fn reads_track_commands() {
+        assert_eq!(parse("tracks"), Ok(Some(ConsoleCommand::Tracks)));
+        assert_eq!(
+            parse("remove 2"),
+            Ok(Some(ConsoleCommand::Remove(TrackId(2))))
+        );
+        assert_eq!(
+            parse("move 1 5"),
+            Ok(Some(ConsoleCommand::Move(TrackId(1), 5)))
+        );
+        assert_eq!(
+            parse("cliploop 3 4"),
+            Ok(Some(ConsoleCommand::ClipLoop(TrackId(3), Some(4))))
+        );
+        assert_eq!(
+            parse("cliploop 3 off"),
+            Ok(Some(ConsoleCommand::ClipLoop(TrackId(3), None)))
+        );
+        assert!(parse("remove 0").is_err());
+        assert!(parse("move 1").is_err());
+    }
+
+    #[test]
+    fn reads_track_gain() {
+        assert_eq!(
+            parse("gain 1 2"),
+            Ok(Some(ConsoleCommand::TrackGain(TrackId(1), 2.0)))
+        );
+        let Ok(Some(ConsoleCommand::TrackGain(_, gain))) = parse("gain 1 6db") else {
+            panic!("`gain 1 6db` must give a gain");
+        };
+        assert!((gain - 1.995).abs() < 1e-3);
+        assert!(parse("gain 1 13db").is_err());
+        assert!(parse("gain 1 5").is_err());
     }
 
     #[test]

@@ -19,10 +19,13 @@ sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
 
 anyhow = "1.0.105"
+hound = "3.5.1"
 assert_no_alloc = "1.1.2"
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
 rtrb = "0.4.1"
+rubato = "5.1.1"
+symphonia = { version = "0.6.1", features = ["aac", "aiff", "alac", "isomp4", "mp3"] }
 thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

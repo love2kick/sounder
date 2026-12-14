@@ -4,7 +4,7 @@
 ///
 /// A sudden change of gain or frequency causes a click. This type spreads the
 /// change over a fixed number of samples.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct SmoothedValue {
     current: f32,
     target: f32,

@@ -1,5 +1,7 @@
 //! Command line flags.
 
+use std::path::PathBuf;
+
 use clap::Parser;
 
 /// Sounder: audio sequencer and DAW.
@@ -17,4 +19,23 @@ pub struct Cli {
     /// Show the output devices and stop.
     #[arg(long)]
     pub list_devices: bool,
+
+    /// Folder for the cache files of long audio files. The default is a folder in the system temporary folder.
+    #[arg(long, value_name = "PATH")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Audio files longer than this stream from disk.
+    #[arg(long, value_name = "SECONDS", default_value_t = 60.0, value_parser = parse_seconds)]
+    pub stream_threshold: f64,
+}
+
+/// Read a number of seconds that is 0 or more.
+fn parse_seconds(value: &str) -> Result<f64, String> {
+    let seconds: f64 = value
+        .parse()
+        .map_err(|_| format!("`{value}` is not a number"))?;
+    if seconds.is_nan() || seconds < 0.0 {
+        return Err("the value must be 0 or more".into());
+    }
+    Ok(seconds)
 }

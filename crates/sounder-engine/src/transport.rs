@@ -63,6 +63,9 @@ pub struct Transport {
     loop_end: Option<u64>,
     /// The `elapsed` value and the number of the next beat.
     next_beat: (u64, u64),
+    /// The number of anchor changes. A change tells the clip players that the
+    /// position can jump.
+    generation: u64,
 }
 
 impl Transport {
@@ -83,6 +86,7 @@ impl Transport {
             loop_enabled,
             loop_end: None,
             next_beat: (0, 0),
+            generation: 0,
         };
         transport.set_anchor(0.0);
         transport
@@ -96,6 +100,25 @@ impl Transport {
     /// The play position in ticks.
     pub fn position(&self) -> f64 {
         self.anchor_tick + self.tempo_map.samples_to_ticks(self.elapsed as f64)
+    }
+
+    /// The number of anchor changes since the start.
+    ///
+    /// The value changes on play, locate, tempo change, time signature change,
+    /// loop change and loop wrap. Between two changes, the position moves
+    /// exactly one sample for each [`Transport::step`].
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The number of samples in one tick.
+    pub fn samples_per_tick(&self) -> f64 {
+        self.tempo_map.samples_per_tick()
+    }
+
+    /// The loop start in ticks if the loop is on, or `None`.
+    pub fn active_loop_start(&self) -> Option<f64> {
+        self.loop_enabled.then_some(self.loop_range.start)
     }
 
     /// The tempo in quarter notes per minute.
@@ -196,6 +219,7 @@ impl Transport {
     fn set_anchor(&mut self, tick: f64) {
         self.anchor_tick = tick;
         self.elapsed = 0;
+        self.generation += 1;
 
         let samples_per_tick = self.tempo_map.samples_per_tick();
         let range = self.loop_range;

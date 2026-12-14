@@ -4,7 +4,9 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{SineOscillator, SmoothedValue};
 
+use crate::clip::{ClipParams, TransportFrame};
 use crate::metronome::Metronome;
+use crate::track::{AudioTrack, TrackId};
 use crate::transport::{LoopRange, Transport};
 
 /// The lowest tone frequency in Hz.
@@ -13,6 +15,13 @@ pub const MIN_FREQUENCY: f32 = 20.0;
 /// The highest tone frequency in Hz. The engine also keeps the frequency below
 /// the Nyquist frequency of the device.
 pub const MAX_FREQUENCY: f32 = 20_000.0;
+
+/// The largest number of tracks in the engine.
+pub const MAX_TRACKS: usize = 128;
+
+/// The number of items that the return queue holds. Removed tracks go back
+/// to the UI thread through this queue.
+const RETURN_QUEUE_CAPACITY: usize = MAX_TRACKS * 2;
 
 /// The number of commands that the command queue holds.
 const COMMAND_QUEUE_CAPACITY: usize = 256;
@@ -30,7 +39,7 @@ const MAX_FREQUENCY_RATIO: f32 = 0.45;
 const DEFAULT_LOOP_BARS: u32 = 4;
 
 /// A command from the UI thread to the engine.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug)]
 pub enum Command {
     /// Change the tone frequency in Hz. The engine clamps the value.
     SetFrequency(f32),
@@ -52,6 +61,15 @@ pub enum Command {
     SetLoopEnabled(bool),
     /// Turn the metronome on or off.
     SetMetronome(bool),
+    /// Add a track. If the engine has [`MAX_TRACKS`] tracks, the track comes back
+    /// through [`EngineHandle::pop_returned`].
+    AddTrack(Box<AudioTrack>),
+    /// Remove a track. The track comes back through [`EngineHandle::pop_returned`].
+    RemoveTrack(TrackId),
+    /// Change the gain of a track as a linear gain.
+    SetTrackGain(TrackId, f32),
+    /// Change the clip settings of a track.
+    SetClipParams(TrackId, ClipParams),
 }
 
 /// A status message from the engine to the UI thread.
@@ -135,6 +153,7 @@ impl Default for EngineSettings {
 pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
+    returned: Consumer<Box<AudioTrack>>,
 }
 
 impl EngineHandle {
@@ -153,6 +172,13 @@ impl EngineHandle {
     pub fn pop_status(&mut self) -> Option<Status> {
         self.status.pop().ok()
     }
+
+    /// Give the next track that the engine removed or did not accept.
+    ///
+    /// Drop the returned tracks in the UI thread: thus the audio thread never frees memory.
+    pub fn pop_returned(&mut self) -> Option<Box<AudioTrack>> {
+        self.returned.pop().ok()
+    }
 }
 
 /// The real-time engine. The audio thread owns it.
@@ -163,8 +189,14 @@ pub struct Engine {
     volume: SmoothedValue,
     transport: Transport,
     metronome: Metronome,
+    #[expect(
+        clippy::vec_box,
+        reason = "the audio thread moves only the pointer: the UI thread allocates and frees the track"
+    )]
+    tracks: Vec<Box<AudioTrack>>,
     commands: Consumer<Command>,
     status: Producer<Status>,
+    returned: Producer<Box<AudioTrack>>,
 }
 
 impl Engine {
@@ -175,6 +207,7 @@ impl Engine {
     pub fn new(sample_rate: f32, settings: &EngineSettings) -> (Self, EngineHandle) {
         let (command_tx, command_rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let (status_tx, status_rx) = RingBuffer::new(STATUS_QUEUE_CAPACITY);
+        let (returned_tx, returned_rx) = RingBuffer::new(RETURN_QUEUE_CAPACITY);
         let ramp = SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate);
         let max_frequency = MAX_FREQUENCY.min(sample_rate * MAX_FREQUENCY_RATIO);
         let tone = settings.tone;
@@ -197,36 +230,73 @@ impl Engine {
             volume: SmoothedValue::new(0.0, ramp),
             transport,
             metronome: Metronome::new(sample_rate, settings.metronome),
+            // Reserve the full capacity now: an add in the audio thread must not allocate.
+            tracks: Vec::with_capacity(MAX_TRACKS),
             commands: command_rx,
             status: status_tx,
+            returned: returned_tx,
         };
         engine.volume.set_target(tone.volume.clamp(0.0, 1.0));
 
         let handle = EngineHandle {
             commands: command_tx,
             status: status_rx,
+            returned: returned_rx,
         };
         (engine, handle)
     }
 
+    /// Add a track before the engine goes to the audio thread.
+    ///
+    /// # Errors
+    ///
+    /// Gives the track back if the engine has [`MAX_TRACKS`] tracks.
+    pub fn add_track(&mut self, track: Box<AudioTrack>) -> Result<(), Box<AudioTrack>> {
+        if self.tracks.len() >= MAX_TRACKS {
+            return Err(track);
+        }
+        self.tracks.push(track);
+        Ok(())
+    }
+
+    /// The number of tracks.
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
     /// Fill one block of interleaved output samples.
     ///
-    /// The engine first applies all commands in the queue. Then it writes the
-    /// same signal to all `channels` and sends the status of the block.
-    /// The length of `output` must be a multiple of `channels`.
+    /// The engine first applies all commands in the queue. Then it mixes the
+    /// tracks, the metronome and the test tone to stereo and sends the status
+    /// of the block. Channel 1 gets the left side, channel 2 gets the right
+    /// side and other channels are silent. A mono device gets the mean of
+    /// both sides. The length of `output` must be a multiple of `channels`.
     pub fn process(&mut self, output: &mut [f32], channels: usize) {
         self.apply_commands();
 
         let mut peak = 0.0_f32;
         for frame in output.chunks_exact_mut(channels.max(1)) {
+            let transport = TransportFrame {
+                playing: self.transport.is_playing(),
+                position: self.transport.position(),
+                generation: self.transport.generation(),
+                samples_per_tick: self.transport.samples_per_tick(),
+                loop_start: self.transport.active_loop_start(),
+            };
             if let Some(beat) = self.transport.step() {
                 self.metronome.on_beat(beat);
             }
             let tone =
                 self.oscillator.next_sample(self.frequency.next_value()) * self.volume.next_value();
-            let value = tone + self.metronome.next_sample();
-            frame.fill(value);
-            peak = peak.max(value.abs());
+            let mono = tone + self.metronome.next_sample();
+            let (mut left, mut right) = (mono, mono);
+            for track in &mut self.tracks {
+                let (l, r) = track.next_frame(&transport);
+                left += l;
+                right += r;
+            }
+            write_frame(frame, left, right);
+            peak = peak.max(left.abs()).max(right.abs());
         }
 
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
@@ -254,8 +324,57 @@ impl Engine {
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
+                Command::AddTrack(track) => {
+                    if let Err(track) = self.add_track(track) {
+                        self.return_track(track);
+                    }
+                }
+                Command::RemoveTrack(id) => {
+                    if let Some(index) = self.tracks.iter().position(|t| t.id() == id) {
+                        let track = self.tracks.swap_remove(index);
+                        self.return_track(track);
+                    }
+                }
+                Command::SetTrackGain(id, gain) => {
+                    if let Some(track) = self.track_mut(id) {
+                        track.set_gain(gain);
+                    }
+                }
+                Command::SetClipParams(id, params) => {
+                    if let Some(track) = self.track_mut(id) {
+                        track.set_clip_params(params);
+                    }
+                }
             }
         }
+    }
+
+    fn track_mut(&mut self, id: TrackId) -> Option<&mut AudioTrack> {
+        self.tracks
+            .iter_mut()
+            .find(|t| t.id() == id)
+            .map(|t| &mut **t)
+    }
+
+    /// Send a track back to the UI thread, which frees it.
+    fn return_track(&mut self, track: Box<AudioTrack>) {
+        if let Err(rtrb::PushError::Full(track)) = self.returned.push(track) {
+            // Never free memory in the audio thread. A leak is the smaller problem.
+            std::mem::forget(track);
+        }
+    }
+}
+
+/// Write the stereo signal into one frame of the device.
+fn write_frame(frame: &mut [f32], left: f32, right: f32) {
+    match frame {
+        [mono] => *mono = 0.5 * (left + right),
+        [first, second, rest @ ..] => {
+            *first = left;
+            *second = right;
+            rest.fill(0.0);
+        }
+        [] => {}
     }
 }
 
@@ -416,10 +535,10 @@ mod tests {
         for _ in 0..COMMAND_QUEUE_CAPACITY {
             handle.send(Command::SetVolume(0.1)).unwrap();
         }
-        assert_eq!(
+        assert!(matches!(
             handle.send(Command::SetVolume(0.2)),
-            Err(Command::SetVolume(0.2))
-        );
+            Err(Command::SetVolume(v)) if v == 0.2
+        ));
     }
 
     #[test]
@@ -482,5 +601,119 @@ mod tests {
         let last = statuses(&mut handle).pop().unwrap();
         assert!(last.playing);
         assert!(last.position > 960.0 * 3.0);
+    }
+
+    fn constant_track(id: u32, value: f32) -> Box<AudioTrack> {
+        use std::sync::Arc;
+
+        use sounder_core::buffer::AudioBuffer;
+
+        use crate::clip::{ClipPlayer, ClipSource};
+
+        let buffer = AudioBuffer::new(48_000, vec![vec![value; 48_000], vec![-value; 48_000]]);
+        let params = ClipParams {
+            fade_in: 0,
+            fade_out: 0,
+            ..ClipParams::full(48_000, 0.0, SAMPLE_RATE)
+        };
+        let player = ClipPlayer::new(ClipSource::Memory(Arc::new(buffer)), params, SAMPLE_RATE);
+        Box::new(AudioTrack::new(TrackId(id), player, 1.0, SAMPLE_RATE))
+    }
+
+    fn silent_settings() -> EngineSettings {
+        EngineSettings {
+            metronome: false,
+            ..EngineSettings::default()
+        }
+    }
+
+    /// Run the engine on a stereo output. Give the left and right samples of the last frame.
+    fn last_stereo_frame(engine: &mut Engine, blocks: usize) -> (f32, f32) {
+        let mut block = vec![0.0; BLOCK_FRAMES * 2];
+        for _ in 0..blocks {
+            engine.process(&mut block, 2);
+        }
+        (block[block.len() - 2], block[block.len() - 1])
+    }
+
+    #[test]
+    fn tracks_mix_in_stereo() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        handle
+            .send(Command::AddTrack(constant_track(1, 0.25)))
+            .unwrap();
+        handle
+            .send(Command::AddTrack(constant_track(2, 0.125)))
+            .unwrap();
+        handle.send(Command::Play).unwrap();
+        assert_eq!(last_stereo_frame(&mut engine, 10), (0.375, -0.375));
+    }
+
+    #[test]
+    fn mono_device_gets_mean_of_both_sides() {
+        let mut frame = [0.0];
+        write_frame(&mut frame, 0.5, 0.25);
+        assert_eq!(frame, [0.375]);
+        let mut frame = [9.0; 4];
+        write_frame(&mut frame, 0.5, 0.25);
+        assert_eq!(frame, [0.5, 0.25, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn track_gain_changes_level() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        handle
+            .send(Command::AddTrack(constant_track(1, 0.5)))
+            .unwrap();
+        handle.send(Command::Play).unwrap();
+        handle.send(Command::SetTrackGain(TrackId(1), 0.5)).unwrap();
+        assert_eq!(last_stereo_frame(&mut engine, 20), (0.25, -0.25));
+    }
+
+    #[test]
+    fn removed_track_comes_back_to_ui_thread() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        handle
+            .send(Command::AddTrack(constant_track(7, 0.5)))
+            .unwrap();
+        engine.process(&mut [0.0; 4], 2);
+        assert_eq!(engine.track_count(), 1);
+        handle.send(Command::RemoveTrack(TrackId(7))).unwrap();
+        engine.process(&mut [0.0; 4], 2);
+        assert_eq!(engine.track_count(), 0);
+        assert_eq!(handle.pop_returned().map(|t| t.id()), Some(TrackId(7)));
+    }
+
+    #[test]
+    fn track_over_limit_comes_back() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        for id in 0..MAX_TRACKS as u32 {
+            engine.add_track(constant_track(id, 0.0)).unwrap();
+        }
+        handle
+            .send(Command::AddTrack(constant_track(999, 0.0)))
+            .unwrap();
+        engine.process(&mut [0.0; 4], 2);
+        assert_eq!(engine.track_count(), MAX_TRACKS);
+        assert_eq!(handle.pop_returned().map(|t| t.id()), Some(TrackId(999)));
+    }
+
+    #[test]
+    fn clip_params_command_moves_clip() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        handle
+            .send(Command::AddTrack(constant_track(1, 0.5)))
+            .unwrap();
+        let moved = ClipParams {
+            start: 3_840.0, // bar 2
+            fade_in: 0,
+            fade_out: 0,
+            ..ClipParams::full(48_000, 0.0, SAMPLE_RATE)
+        };
+        handle
+            .send(Command::SetClipParams(TrackId(1), moved))
+            .unwrap();
+        handle.send(Command::Play).unwrap();
+        assert_eq!(last_stereo_frame(&mut engine, 10), (0.0, 0.0));
     }
 }

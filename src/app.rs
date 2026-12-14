@@ -9,11 +9,14 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, bar_to_ticks};
-use sounder_engine::{Command, Engine, EngineHandle, EngineSettings, LoopRange, Status};
+use sounder_engine::{
+    ClipSource, Command, Engine, EngineHandle, EngineSettings, LoopRange, Status, TrackId,
+};
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 
 use crate::cli::Cli;
 use crate::console::{self, ConsoleCommand};
+use crate::tracks::{ImportDone, ImportKind, Tracks};
 
 /// The time between two runs of the control loop.
 const TICK: Duration = Duration::from_millis(50);
@@ -23,6 +26,9 @@ const RESTART_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The time between two checks of the default output device.
 const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The name of the cache folder in the system temporary folder.
+const CACHE_DIR_NAME: &str = "sounder-cache";
 
 /// The time for the fade-out before the output stops. It is longer than the engine
 /// ramp and the metronome click.
@@ -39,7 +45,12 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         device_id: cli.device,
         block_size: cli.block_size,
     };
-    let mut app = App::new(request);
+    let cache_dir = cli
+        .cache_dir
+        .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
+    let tracks =
+        Tracks::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
+    let mut app = App::new(request, tracks);
     app.start_audio().context("cannot start the audio output")?;
 
     let lines = spawn_console_reader();
@@ -80,11 +91,13 @@ struct App {
     /// The time of the next try to open the output. `None` if the output runs.
     restart_at: Option<Instant>,
     next_default_check: Instant,
+    tracks: Tracks,
 }
 
 impl App {
-    fn new(request: OutputRequest) -> Self {
+    fn new(request: OutputRequest, tracks: Tracks) -> Self {
         Self {
+            tracks,
             request,
             settings: EngineSettings::default(),
             audio: None,
@@ -98,7 +111,23 @@ impl App {
     /// Open the output device and start a new engine on it.
     fn start_audio(&mut self) -> anyhow::Result<()> {
         let device = OutputDevice::open(&self.request)?;
-        let (mut engine, handle) = Engine::new(device.sample_rate() as f32, &self.settings);
+        let rate = device.sample_rate();
+        let (mut engine, handle) = Engine::new(rate as f32, &self.settings);
+
+        // Tracks with a different sample rate need a new import. They play when it is ready.
+        let mut reload = Vec::new();
+        for entry in self.tracks.iter() {
+            if entry.sample_rate != rate {
+                reload.push((entry.id, entry.path.clone()));
+            } else if engine.add_track(entry.engine_track()).is_err() {
+                tracing::warn!(track = %entry.id, "Too many tracks. Track not added");
+            }
+        }
+        for (id, path) in reload {
+            tracing::info!(track = %id, "Sample rate changed. Loading the file again");
+            self.tracks.start_import(path, ImportKind::Reload(id), rate);
+        }
+
         let output = device.start(move |buffer, channels| engine.process(buffer, channels))?;
 
         let device = output.device();
@@ -130,6 +159,9 @@ impl App {
     fn tick(&mut self) {
         self.read_engine_status();
         self.handle_stream_events();
+        while let Some(done) = self.tracks.poll_import() {
+            self.handle_import(done);
+        }
 
         if self.restart_at.is_some_and(|at| Instant::now() >= at) {
             self.try_restart();
@@ -153,6 +185,66 @@ impl App {
                     self.settings.playing = block.playing;
                 }
             }
+        }
+        // Free the removed tracks here: the audio thread never frees memory.
+        while let Some(track) = audio.engine.pop_returned() {
+            drop(track);
+        }
+    }
+
+    /// The sample rate of the running output, or `None`.
+    fn sample_rate(&self) -> Option<u32> {
+        self.audio
+            .as_ref()
+            .map(|audio| audio.output.device().sample_rate())
+    }
+
+    /// Use the result of an import: make a new track or replace the audio of a track.
+    fn handle_import(&mut self, done: ImportDone) {
+        let ImportDone { kind, path, result } = done;
+        let audio = match result {
+            Ok(audio) => audio,
+            Err(error) => {
+                println!("Cannot load {}: {error}", path.display());
+                return;
+            }
+        };
+        let entry = match kind {
+            ImportKind::NewTrack => self.tracks.add(&path, audio).map(Some),
+            ImportKind::Reload(id) => self.tracks.replace_audio(id, audio),
+        };
+        let entry = match entry {
+            Ok(Some(entry)) => entry,
+            // The user removed the track during the import.
+            Ok(None) => return,
+            Err(error) => {
+                println!("Cannot open the stream of {}: {error}", path.display());
+                return;
+            }
+        };
+        let (id, entry_rate, track) = (entry.id, entry.sample_rate, entry.engine_track());
+        if kind == ImportKind::NewTrack {
+            let storage = if matches!(entry.source, ClipSource::Stream(_)) {
+                "streams from disk"
+            } else {
+                "in memory"
+            };
+            println!(
+                "Track {id}: {} ({:.1} s, {storage}).",
+                entry.name,
+                entry.duration_seconds()
+            );
+        }
+
+        match self.sample_rate() {
+            Some(rate) if rate == entry_rate => {
+                // After a reload, the engine can have the old version of the track.
+                self.send(Command::RemoveTrack(id));
+                self.send(Command::AddTrack(track));
+            }
+            Some(rate) => self.tracks.start_import(path, ImportKind::Reload(id), rate),
+            // The next engine gets the track in `start_audio`.
+            None => {}
         }
     }
 
@@ -263,6 +355,42 @@ impl App {
                 self.settings.metronome = enabled;
                 self.send(Command::SetMetronome(enabled));
             }
+            ConsoleCommand::Load(path) => match self.sample_rate() {
+                Some(rate) => {
+                    println!("Loading {} ...", path.display());
+                    self.tracks.start_import(path, ImportKind::NewTrack, rate);
+                }
+                None => println!("The audio output does not run. Try again later."),
+            },
+            ConsoleCommand::Tracks => self.print_tracks(),
+            ConsoleCommand::Remove(id) => {
+                if self.tracks.remove(id).is_some() {
+                    self.send(Command::RemoveTrack(id));
+                } else {
+                    println!("No track {id}.");
+                }
+            }
+            ConsoleCommand::TrackGain(id, gain) => {
+                let Some(entry) = self.tracks.get_mut(id) else {
+                    println!("No track {id}.");
+                    return true;
+                };
+                entry.gain = gain;
+                self.send(Command::SetTrackGain(id, gain));
+            }
+            ConsoleCommand::Move(id, bar) => {
+                self.change_clip(id, |params| params.start = bar_to_ticks(bar, signature));
+            }
+            ConsoleCommand::ClipLoop(id, bars) => {
+                let ticks_per_bar = f64::from(signature.ticks_per_bar());
+                self.change_clip(id, |params| match bars {
+                    Some(bars) => {
+                        params.looped = true;
+                        params.loop_length = bars as f64 * ticks_per_bar;
+                    }
+                    None => params.looped = false,
+                });
+            }
             ConsoleCommand::Frequency(hz) => {
                 self.settings.tone.frequency = hz;
                 self.send(Command::SetFrequency(hz));
@@ -288,13 +416,24 @@ impl App {
         true
     }
 
+    /// Change the clip settings of a track and send them to the engine.
+    fn change_clip(&mut self, id: TrackId, change: impl FnOnce(&mut sounder_engine::ClipParams)) {
+        let Some(entry) = self.tracks.get_mut(id) else {
+            println!("No track {id}.");
+            return;
+        };
+        change(&mut entry.params);
+        let params = entry.params;
+        self.send(Command::SetClipParams(id, params));
+    }
+
     /// Send a command to the engine. If the output does not run, the next
     /// engine gets the value from `settings`.
     fn send(&mut self, command: Command) {
         let Some(audio) = &mut self.audio else {
             return;
         };
-        if audio.engine.send(command).is_err() {
+        if let Err(command) = audio.engine.send(command) {
             tracing::warn!(?command, "Engine command queue is full. Command dropped");
         }
     }
@@ -316,6 +455,39 @@ impl App {
             self.settings.tone.frequency,
             gain_to_db(self.settings.tone.volume)
         );
+    }
+
+    fn print_tracks(&self) {
+        let signature = self.settings.time_signature;
+        let ticks_per_bar = f64::from(signature.ticks_per_bar());
+        let mut empty = true;
+        for entry in self.tracks.iter() {
+            empty = false;
+            let params = &entry.params;
+            let start = MusicalPosition::from_ticks(params.start, signature);
+            let length = if params.looped {
+                format!("loop of {:.1} bars", params.loop_length / ticks_per_bar)
+            } else {
+                format!("{:.1} s", entry.duration_seconds())
+            };
+            let storage = match &entry.source {
+                ClipSource::Memory(_) => "in memory".to_owned(),
+                ClipSource::Stream(cache) => format!("stream, {} missed samples", cache.misses()),
+            };
+            println!(
+                "{:>3}  {}  start {start}, {length}, gain {:.1} dB, {storage}",
+                entry.id,
+                entry.name,
+                gain_to_db(entry.gain)
+            );
+        }
+        if empty {
+            println!("No tracks. Type `load <PATH>` to load an audio file.");
+        }
+        let pending = self.tracks.pending_imports();
+        if pending > 0 {
+            println!("Files in progress: {pending}.");
+        }
     }
 
     fn print_position(&self) {

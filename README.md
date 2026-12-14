@@ -4,8 +4,9 @@ Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
 The model for the workflow is Ableton Live: a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer.
 
-> **Status:** early development. The application has a transport with a
-> metronome and a test tone. You control it with text commands in the console.
+> **Status:** early development. The application plays audio files on
+> tracks in time with a transport and a metronome. You control it with text
+> commands in the console.
 
 ## Goals
 
@@ -40,6 +41,8 @@ cargo run --release
 | `--list-devices`       | Show the output devices and stop. `*` marks the default device. |
 | `--device <ID>`        | Use the output device with this ID, for example `alsa:default`. |
 | `--block-size <FRAMES>`| Set the block size (16 to 8192 frames). Without this flag, the driver selects the size. |
+| `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. The default is `sounder-cache` in the system temporary folder. |
+| `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. The default is 60 seconds. |
 
 Example:
 
@@ -66,6 +69,18 @@ Transport:
 | `loop <BAR> <BARS>` | Set the loop start and length in bars. This turns the loop on. |
 | `loop on`, `loop off` | Turn the loop on or off.                                 |
 | `metro on`, `metro off` | Turn the metronome on or off.                          |
+
+Tracks:
+
+| Command                   | Function                                                  |
+|---------------------------|-----------------------------------------------------------|
+| `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
+| `tracks`                  | Show the tracks: number, file, clip start, length, gain and storage. |
+| `remove <TRACK>`          | Remove a track.                                           |
+| `gain <TRACK> <GAIN>`     | Set the track gain (0 to 4), or in dB (`gain 2 -6db`, at most +12 dB). |
+| `move <TRACK> <BAR>`      | Move the clip of a track to the start of a bar.           |
+| `cliploop <TRACK> <BARS>` | Repeat the clip content for a number of bars.             |
+| `cliploop <TRACK> off`    | Play the clip content one time.                           |
 
 Test tone:
 
@@ -95,6 +110,21 @@ Other:
   ticks.
 - If the position is after the loop end when you turn the loop on, the
   transport plays on and does not wrap.
+
+### Audio files
+
+- Sounder reads WAV, AIFF, FLAC, MP3, OGG Vorbis, AAC (M4A, MP4) and ALAC files.
+- The import converts each file to the sample rate of the audio device. It
+  keeps at most two channels.
+- A file shorter than the stream threshold stays in memory.
+- A longer file goes into a cache file. The disk thread streams it from there.
+  A second load of the same file uses the cache file and is fast.
+- A clip plays at the original speed of the file. A tempo change does not
+  change the speed of the clip. Warp comes in a later version.
+- A jump to a far position in a long file (`goto`) can give up to about 10 ms
+  of silence. The `tracks` command shows the number of missed samples.
+- If the sample rate of the device changes, Sounder loads the files again at
+  the new rate. The clip positions do not change.
 
 ### Audio device changes
 
@@ -134,7 +164,8 @@ cargo test --workspace
 |--------------|-------------------------------------------------------------|
 | Audio thread | Makes the output samples for each block. Real-time safe.    |
 | UI thread    | Shows the interface. Owns and changes the project model.    |
-| Disk thread  | Reads audio files. Streams long files to the engine.        |
+| Disk thread  | Reads chunks of cache files into the stream caches.         |
+| Import threads | Decode and convert audio files. One thread for each file. |
 | MIDI thread  | Receives MIDI events and adds a timestamp to each event.    |
 
 ### Data flow
@@ -180,6 +211,40 @@ cargo test --workspace
   not drift.
 - A beat plays at the first sample at or after its exact time.
 
+### Audio clips
+
+- A track has one clip player and a gain.
+- A clip is a part of an audio source at a position on the timeline in ticks.
+  The source is a buffer in memory or a stream cache.
+- The player follows the transport. When the position jumps (play, locate,
+  loop wrap), the player fades out the old position and fades in the new
+  position in 4 ms. When the transport stops, the player fades out in 4 ms.
+  Thus there are no clicks.
+- Each clip has a short fade at its start and at its end (4 ms).
+- The engine mixes all tracks in stereo. A mono clip plays on both sides.
+
+### Track changes without allocation in the audio thread
+
+- The UI thread makes each track (`Box<AudioTrack>`) and sends it through the
+  command queue.
+- The engine keeps the tracks in a vector with a fixed capacity (128 tracks).
+  An add does not allocate.
+- A removed track goes back to the UI thread through a return queue. The UI
+  thread frees it.
+
+### Streaming from disk
+
+1. The import writes a long file as raw 32-bit float samples into a cache file.
+   Thus the disk thread can read any chunk with one seek and one read.
+2. Each streamed clip has a stream cache with 16 slots. Each slot holds one
+   chunk of 32768 frames.
+3. The clip player sets hints: the play position, the clip content start and
+   the transport loop start.
+4. The disk thread loads the chunks at the hints into free slots.
+5. The audio thread reads the slots without locks. A seqlock (a tag before and
+   after the read) finds a slot that the disk thread changed during the read.
+   Then the read gives silence and counts a miss.
+
 ### Real-time safety check
 
 In debug builds, the audio callback runs inside `assert_no_alloc`. If the
@@ -198,6 +263,7 @@ for the engine without an audio device.
 | `src/cli.rs`          | Command line flags                            |
 | `src/console.rs`      | Console commands (temporary user interface)   |
 | `src/app.rs`          | Control loop and audio device changes         |
+| `src/tracks.rs`       | Track list and background import of files     |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
 | `rustfmt.toml`        | Format rules                                  |
@@ -221,6 +287,9 @@ The documentation uses these terms. Each term has one meaning.
 | Tick       | The musical time unit: 1/960 of a quarter note.                         |
 | Beat       | One note value of the time signature denominator, for example a quarter note in 4/4. |
 | Loop       | A range of the timeline that the transport plays again and again.      |
+| Import     | The conversion of an audio file to the engine format: decode, sample rate conversion, storage. |
+| Cache file | A raw copy of a long audio file at the engine sample rate. The disk thread reads it. |
+| Stream cache | The set of chunk slots between the disk thread and the audio thread.  |
 | UI thread  | The thread that shows the interface and reads user input.               |
 
 ## Development rules

@@ -2,5 +2,7 @@
 //!
 //! All other crates of the workspace use this crate.
 
+pub mod buffer;
 pub mod level;
+pub mod stream;
 pub mod time;
