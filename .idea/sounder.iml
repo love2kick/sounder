@@ -2,6 +2,13 @@
 <module type="EMPTY_MODULE" version="4">
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-core/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-dsp/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-engine/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-io/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-model/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-plugin/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-ui/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>

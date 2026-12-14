@@ -1,0 +1,15 @@
+[package]
+name = "sounder-engine"
+description = "Real-time audio engine of Sounder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sounder-core.workspace = true
+sounder-dsp.workspace = true
+
+[lints]
+workspace = true
