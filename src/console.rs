@@ -3,26 +3,64 @@
 //! This is the temporary user interface until the window interface is ready.
 
 use sounder_core::level::db_to_gain;
+use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
 use sounder_engine::{MAX_FREQUENCY, MIN_FREQUENCY};
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
-Commands:
-  freq <HZ>       Set the tone frequency (20 to 20000 Hz).
-  vol <GAIN>      Set the volume (0 to 1), for example `vol 0.5`.
-  vol <DB>db      Set the volume in dB, for example `vol -12db`.
-  peak            Show the peak level since the last `peak` command.
-  info            Show the output device and the stream format.
-  devices         Show the output devices.
-  help            Show this text.
-  quit            Stop Sounder.";
+Transport:
+  play                Start to play from the current position.
+  stop                Stop. Type `stop` again to go to the start.
+  goto <BAR>          Go to the start of a bar, for example `goto 5`.
+  pos                 Show the position, the tempo and the loop.
+  tempo <BPM>         Set the tempo (20 to 999 BPM).
+  sig <N>/<D>         Set the time signature, for example `sig 6/8`.
+  loop <BAR> <BARS>   Set the loop start and length in bars and turn the loop on.
+  loop on|off         Turn the loop on or off.
+  metro on|off        Turn the metronome on or off.
+Test tone:
+  freq <HZ>           Set the tone frequency (20 to 20000 Hz).
+  vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
+  vol <DB>db          Set the tone volume in dB, for example `vol -12db`.
+Other:
+  peak                Show the peak level since the last `peak` command.
+  info                Show the output device and the stream format.
+  devices             Show the output devices.
+  help                Show this text.
+  quit                Stop Sounder.";
+
+/// The longest loop in bars.
+const MAX_LOOP_BARS: u64 = 1_000;
 
 /// A console command.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConsoleCommand {
+    /// Start to play.
+    Play,
+    /// Stop, or go to the start if already stopped.
+    Stop,
+    /// Go to the start of a bar. Bars start at 1.
+    Goto(u64),
+    /// Show the position, the tempo and the loop.
+    Position,
+    /// Set the tempo in BPM.
+    Tempo(f64),
+    /// Set the time signature.
+    Signature(TimeSignature),
+    /// Set the loop range in bars and turn the loop on.
+    Loop {
+        /// The first bar of the loop. Bars start at 1.
+        start_bar: u64,
+        /// The loop length in bars.
+        bars: u64,
+    },
+    /// Turn the loop on or off.
+    LoopEnabled(bool),
+    /// Turn the metronome on or off.
+    Metronome(bool),
     /// Set the tone frequency in Hz.
     Frequency(f32),
-    /// Set the volume as a linear gain.
+    /// Set the tone volume as a linear gain.
     Volume(f32),
     /// Show the peak level.
     Peak,
@@ -44,26 +82,39 @@ pub enum ConsoleCommand {
 ///
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
-    let mut words = line.split_whitespace();
-    let Some(name) = words.next() else {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some((&name, args)) = words.split_first() else {
         return Ok(None);
     };
-    let argument = words.next();
-    if words.next().is_some() {
-        return Err("Too many arguments. Type `help` to see the commands.".into());
-    }
 
-    let command = match (name, argument) {
-        ("freq", Some(value)) => ConsoleCommand::Frequency(parse_frequency(value)?),
-        ("vol", Some(value)) => ConsoleCommand::Volume(parse_volume(value)?),
-        ("freq" | "vol", None) => return Err(format!("`{name}` needs a value.")),
-        ("peak", None) => ConsoleCommand::Peak,
-        ("info", None) => ConsoleCommand::Info,
-        ("devices", None) => ConsoleCommand::Devices,
-        ("help", None) => ConsoleCommand::Help,
-        ("quit" | "exit", None) => ConsoleCommand::Quit,
-        (_, Some(_)) if ["peak", "info", "devices", "help", "quit", "exit"].contains(&name) => {
-            return Err(format!("`{name}` has no arguments."));
+    let command = match (name, args) {
+        ("play", []) => ConsoleCommand::Play,
+        ("stop", []) => ConsoleCommand::Stop,
+        ("goto", [bar]) => ConsoleCommand::Goto(parse_bar(bar)?),
+        ("pos", []) => ConsoleCommand::Position,
+        ("tempo", [bpm]) => ConsoleCommand::Tempo(parse_tempo(bpm)?),
+        ("sig", [signature]) => ConsoleCommand::Signature(parse_signature(signature)?),
+        ("loop", [state]) => ConsoleCommand::LoopEnabled(parse_on_off(state)?),
+        ("loop", [start, bars]) => ConsoleCommand::Loop {
+            start_bar: parse_bar(start)?,
+            bars: parse_loop_bars(bars)?,
+        },
+        ("metro", [state]) => ConsoleCommand::Metronome(parse_on_off(state)?),
+        ("freq", [hz]) => ConsoleCommand::Frequency(parse_frequency(hz)?),
+        ("vol", [volume]) => ConsoleCommand::Volume(parse_volume(volume)?),
+        ("peak", []) => ConsoleCommand::Peak,
+        ("info", []) => ConsoleCommand::Info,
+        ("devices", []) => ConsoleCommand::Devices,
+        ("help", []) => ConsoleCommand::Help,
+        ("quit" | "exit", []) => ConsoleCommand::Quit,
+        (
+            "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "freq" | "vol"
+            | "peak" | "info" | "devices" | "help" | "quit" | "exit",
+            _,
+        ) => {
+            return Err(format!(
+                "Incorrect arguments for `{name}`. Type `help` to see the commands."
+            ));
         }
         _ => {
             return Err(format!(
@@ -74,10 +125,57 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     Ok(Some(command))
 }
 
-fn parse_frequency(value: &str) -> Result<f32, String> {
-    let hz: f32 = value
+fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T, String> {
+    value
         .parse()
-        .map_err(|_| format!("`{value}` is not a number."))?;
+        .map_err(|_| format!("`{value}` is not a correct number."))
+}
+
+fn parse_on_off(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("Type `on` or `off`, not `{value}`.")),
+    }
+}
+
+fn parse_bar(value: &str) -> Result<u64, String> {
+    let bar: u64 = parse_number(value)?;
+    if bar == 0 {
+        return Err("Bars start at 1.".into());
+    }
+    Ok(bar)
+}
+
+fn parse_loop_bars(value: &str) -> Result<u64, String> {
+    let bars: u64 = parse_number(value)?;
+    if !(1..=MAX_LOOP_BARS).contains(&bars) {
+        return Err(format!(
+            "The loop length must be 1 to {MAX_LOOP_BARS} bars."
+        ));
+    }
+    Ok(bars)
+}
+
+fn parse_tempo(value: &str) -> Result<f64, String> {
+    let bpm: f64 = parse_number(value)?;
+    if !(MIN_TEMPO..=MAX_TEMPO).contains(&bpm) {
+        return Err(format!("The tempo must be {MIN_TEMPO} to {MAX_TEMPO} BPM."));
+    }
+    Ok(bpm)
+}
+
+fn parse_signature(value: &str) -> Result<TimeSignature, String> {
+    let message =
+        || format!("`{value}` is not a correct time signature. Type for example `4/4` or `6/8`.");
+    let (numerator, denominator) = value.split_once('/').ok_or_else(message)?;
+    let numerator: u8 = numerator.parse().map_err(|_| message())?;
+    let denominator: u8 = denominator.parse().map_err(|_| message())?;
+    TimeSignature::new(numerator, denominator).ok_or_else(message)
+}
+
+fn parse_frequency(value: &str) -> Result<f32, String> {
+    let hz: f32 = parse_number(value)?;
     if !(MIN_FREQUENCY..=MAX_FREQUENCY).contains(&hz) {
         return Err(format!(
             "The frequency must be {MIN_FREQUENCY} to {MAX_FREQUENCY} Hz."
@@ -99,9 +197,7 @@ fn parse_volume(value: &str) -> Result<f32, String> {
             }
             db_to_gain(db)
         }
-        None => lower
-            .parse()
-            .map_err(|_| format!("`{value}` is not a number."))?,
+        None => parse_number(&lower)?,
     };
     if !(0.0..=1.0).contains(&gain) {
         return Err("The volume must be 0 to 1.".into());
@@ -116,6 +212,68 @@ mod tests {
     #[test]
     fn empty_line_is_no_command() {
         assert_eq!(parse("   "), Ok(None));
+    }
+
+    #[test]
+    fn reads_transport_commands() {
+        assert_eq!(parse("play"), Ok(Some(ConsoleCommand::Play)));
+        assert_eq!(parse("stop"), Ok(Some(ConsoleCommand::Stop)));
+        assert_eq!(parse("pos"), Ok(Some(ConsoleCommand::Position)));
+        assert_eq!(parse("goto 5"), Ok(Some(ConsoleCommand::Goto(5))));
+        assert!(parse("goto 0").is_err());
+        assert!(parse("play now").is_err());
+    }
+
+    #[test]
+    fn reads_tempo() {
+        assert_eq!(parse("tempo 128.5"), Ok(Some(ConsoleCommand::Tempo(128.5))));
+        assert!(parse("tempo 10").is_err());
+        assert!(parse("tempo 1000").is_err());
+        assert!(parse("tempo").is_err());
+    }
+
+    #[test]
+    fn reads_time_signature() {
+        let six_eight = TimeSignature::new(6, 8).unwrap();
+        assert_eq!(
+            parse("sig 6/8"),
+            Ok(Some(ConsoleCommand::Signature(six_eight)))
+        );
+        assert!(parse("sig 4/3").is_err());
+        assert!(parse("sig 4").is_err());
+        assert!(parse("sig x/4").is_err());
+    }
+
+    #[test]
+    fn reads_loop_commands() {
+        assert_eq!(
+            parse("loop 3 4"),
+            Ok(Some(ConsoleCommand::Loop {
+                start_bar: 3,
+                bars: 4
+            }))
+        );
+        assert_eq!(
+            parse("loop on"),
+            Ok(Some(ConsoleCommand::LoopEnabled(true)))
+        );
+        assert_eq!(
+            parse("loop off"),
+            Ok(Some(ConsoleCommand::LoopEnabled(false)))
+        );
+        assert!(parse("loop 0 4").is_err());
+        assert!(parse("loop 1 0").is_err());
+        assert!(parse("loop maybe").is_err());
+        assert!(parse("loop").is_err());
+    }
+
+    #[test]
+    fn reads_metronome_switch() {
+        assert_eq!(
+            parse("metro off"),
+            Ok(Some(ConsoleCommand::Metronome(false)))
+        );
+        assert!(parse("metro").is_err());
     }
 
     #[test]
@@ -147,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_commands_without_arguments() {
+    fn reads_other_commands() {
         assert_eq!(parse("peak"), Ok(Some(ConsoleCommand::Peak)));
         assert_eq!(parse("info"), Ok(Some(ConsoleCommand::Info)));
         assert_eq!(parse("devices"), Ok(Some(ConsoleCommand::Devices)));
@@ -158,7 +316,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_command() {
-        assert!(parse("play").is_err());
+        assert!(parse("rewind").is_err());
         assert!(parse("freq 440 880").is_err());
     }
 }

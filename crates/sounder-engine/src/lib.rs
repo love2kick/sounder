@@ -13,5 +13,11 @@
 //! ends of the two queues.
 
 mod engine;
+mod metronome;
+mod transport;
 
-pub use engine::{Command, Engine, EngineHandle, MAX_FREQUENCY, MIN_FREQUENCY, Status, ToneParams};
+pub use engine::{
+    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
+    Status, ToneParams,
+};
+pub use transport::{Beat, LoopRange, Transport};

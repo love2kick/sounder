@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use sounder_core::level::gain_to_db;
-use sounder_engine::{Command, Engine, EngineHandle, Status, ToneParams};
+use sounder_core::time::{MusicalPosition, bar_to_ticks};
+use sounder_engine::{Command, Engine, EngineHandle, EngineSettings, LoopRange, Status};
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 
 use crate::cli::Cli;
@@ -23,7 +24,8 @@ const RESTART_INTERVAL: Duration = Duration::from_secs(2);
 /// The time between two checks of the default output device.
 const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
-/// The time for the fade-out before the output stops. It is longer than the engine ramp.
+/// The time for the fade-out before the output stops. It is longer than the engine
+/// ramp and the metronome click.
 const FADE_OUT: Duration = Duration::from_millis(60);
 
 /// Run Sounder until the user types `quit` or closes the console input.
@@ -68,8 +70,9 @@ struct RunningAudio {
 /// The state of the control loop.
 struct App {
     request: OutputRequest,
-    /// The tone parameters that the user set. A new engine starts with them.
-    params: ToneParams,
+    /// The engine state that the user set and the last known play position.
+    /// A new engine starts with these values.
+    settings: EngineSettings,
     audio: Option<RunningAudio>,
     /// The highest peak since the last `peak` command, as a linear gain.
     peak: f32,
@@ -83,7 +86,7 @@ impl App {
     fn new(request: OutputRequest) -> Self {
         Self {
             request,
-            params: ToneParams::default(),
+            settings: EngineSettings::default(),
             audio: None,
             peak: 0.0,
             xruns: 0,
@@ -95,7 +98,7 @@ impl App {
     /// Open the output device and start a new engine on it.
     fn start_audio(&mut self) -> anyhow::Result<()> {
         let device = OutputDevice::open(&self.request)?;
-        let (mut engine, handle) = Engine::new(device.sample_rate() as f32, self.params);
+        let (mut engine, handle) = Engine::new(device.sample_rate() as f32, &self.settings);
         let output = device.start(move |buffer, channels| engine.process(buffer, channels))?;
 
         let device = output.device();
@@ -144,7 +147,11 @@ impl App {
         };
         while let Some(status) = audio.engine.pop_status() {
             match status {
-                Status::Peak(peak) => self.peak = self.peak.max(peak),
+                Status::Block(block) => {
+                    self.peak = self.peak.max(block.peak);
+                    self.settings.position = block.position;
+                    self.settings.playing = block.playing;
+                }
             }
         }
     }
@@ -219,13 +226,49 @@ impl App {
             }
         };
 
+        let signature = self.settings.time_signature;
         match command {
+            ConsoleCommand::Play => self.send(Command::Play),
+            ConsoleCommand::Stop => self.send(Command::Stop),
+            ConsoleCommand::Goto(bar) => self.send(Command::Locate(bar_to_ticks(bar, signature))),
+            ConsoleCommand::Position => {
+                self.read_engine_status();
+                self.print_position();
+            }
+            ConsoleCommand::Tempo(bpm) => {
+                self.settings.tempo = bpm;
+                self.send(Command::SetTempo(bpm));
+            }
+            ConsoleCommand::Signature(signature) => {
+                self.settings.time_signature = signature;
+                self.send(Command::SetTimeSignature(signature));
+            }
+            ConsoleCommand::Loop { start_bar, bars } => {
+                let start = bar_to_ticks(start_bar, signature);
+                let end = start + (bars * u64::from(signature.ticks_per_bar())) as f64;
+                let Some(range) = LoopRange::new(start, end) else {
+                    println!("Incorrect loop range.");
+                    return true;
+                };
+                self.settings.loop_range = range;
+                self.settings.loop_enabled = true;
+                self.send(Command::SetLoopRange(range));
+                self.send(Command::SetLoopEnabled(true));
+            }
+            ConsoleCommand::LoopEnabled(enabled) => {
+                self.settings.loop_enabled = enabled;
+                self.send(Command::SetLoopEnabled(enabled));
+            }
+            ConsoleCommand::Metronome(enabled) => {
+                self.settings.metronome = enabled;
+                self.send(Command::SetMetronome(enabled));
+            }
             ConsoleCommand::Frequency(hz) => {
-                self.params.frequency = hz;
+                self.settings.tone.frequency = hz;
                 self.send(Command::SetFrequency(hz));
             }
             ConsoleCommand::Volume(gain) => {
-                self.params.volume = gain;
+                self.settings.tone.volume = gain;
                 self.send(Command::SetVolume(gain));
             }
             ConsoleCommand::Peak => {
@@ -246,7 +289,7 @@ impl App {
     }
 
     /// Send a command to the engine. If the output does not run, the next
-    /// engine gets the value from `params`.
+    /// engine gets the value from `settings`.
     fn send(&mut self, command: Command) {
         let Some(audio) = &mut self.audio else {
             return;
@@ -270,14 +313,38 @@ impl App {
         println!("Underruns:   {}", self.xruns);
         println!(
             "Tone:        {} Hz, {:.1} dB",
-            self.params.frequency,
-            gain_to_db(self.params.volume)
+            self.settings.tone.frequency,
+            gain_to_db(self.settings.tone.volume)
         );
+    }
+
+    fn print_position(&self) {
+        let settings = &self.settings;
+        let signature = settings.time_signature;
+        let position = MusicalPosition::from_ticks(settings.position, signature);
+        let state = if settings.playing {
+            "playing"
+        } else {
+            "stopped"
+        };
+        let range = settings.loop_range;
+        let loop_start = MusicalPosition::from_ticks(range.start(), signature);
+        let loop_end = MusicalPosition::from_ticks(range.end(), signature);
+        let loop_state = if settings.loop_enabled { "on" } else { "off" };
+        let metronome = if settings.metronome { "on" } else { "off" };
+        println!("Position:  {position} ({state})");
+        println!("Tempo:     {} BPM, {signature}", settings.tempo);
+        println!("Loop:      {loop_start} to {loop_end} ({loop_state})");
+        println!("Metronome: {metronome}");
     }
 
     /// Fade out and stop the output. Thus the stop has no click.
     fn stop(mut self) {
+        // Stop the transport too: no new metronome click starts, and the last click ends.
         self.send(Command::SetVolume(0.0));
+        if self.settings.playing {
+            self.send(Command::Stop);
+        }
         if self.audio.is_some() {
             thread::sleep(FADE_OUT);
         }

@@ -4,8 +4,8 @@ Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
 The model for the workflow is Ableton Live: a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer.
 
-> **Status:** early development. The application plays a test tone. You
-> control it with text commands in the console.
+> **Status:** early development. The application has a transport with a
+> metronome and a test tone. You control it with text commands in the console.
 
 ## Goals
 
@@ -50,19 +50,51 @@ cargo run --release -- --device alsa:default --block-size 128
 
 ### Console commands
 
-When Sounder starts, it plays a test tone of 440 Hz. Type these commands in
-the console:
+When Sounder starts, the transport is stopped at bar 1. The metronome is on.
+The test tone is off. Type these commands in the console.
+
+Transport:
+
+| Command             | Function                                                   |
+|---------------------|------------------------------------------------------------|
+| `play`              | Start to play from the current position.                   |
+| `stop`              | Stop. Type `stop` again to go to the start (bar 1).        |
+| `goto <BAR>`        | Go to the start of a bar, for example `goto 5`.            |
+| `pos`               | Show the position (bar.beat.tick), the tempo and the loop. |
+| `tempo <BPM>`       | Set the tempo (20 to 999 BPM). The default is 120 BPM.     |
+| `sig <N>/<D>`       | Set the time signature, for example `sig 6/8`.             |
+| `loop <BAR> <BARS>` | Set the loop start and length in bars. This turns the loop on. |
+| `loop on`, `loop off` | Turn the loop on or off.                                 |
+| `metro on`, `metro off` | Turn the metronome on or off.                          |
+
+Test tone:
 
 | Command        | Function                                                      |
 |----------------|---------------------------------------------------------------|
 | `freq <HZ>`    | Set the tone frequency (20 to 20000 Hz).                      |
-| `vol <GAIN>`   | Set the volume (0 to 1), for example `vol 0.5`.               |
-| `vol <DB>db`   | Set the volume in dB, for example `vol -12db`.                |
+| `vol <GAIN>`   | Set the tone volume (0 to 1), for example `vol 0.5`. `vol 0` turns the tone off. |
+| `vol <DB>db`   | Set the tone volume in dB, for example `vol -12db`.           |
+
+Other:
+
+| Command        | Function                                                      |
+|----------------|---------------------------------------------------------------|
 | `peak`         | Show the peak level since the last `peak` command.            |
 | `info`         | Show the output device, the stream format and the underruns.  |
 | `devices`      | Show the output devices.                                      |
 | `help`         | Show the list of commands.                                    |
 | `quit`         | Stop Sounder. `Ctrl+D` also stops Sounder.                    |
+
+### Transport behavior
+
+- The metronome clicks on each beat. The first beat of a bar has a higher and
+  louder click.
+- The beat is the note value of the time signature denominator. In 6/8, the
+  metronome clicks on each eighth note.
+- A change of the tempo or the time signature does not change the position in
+  ticks.
+- If the position is after the loop end when you turn the loop on, the
+  transport plays on and does not wrap.
 
 ### Audio device changes
 
@@ -71,6 +103,8 @@ the console:
   uses the default device.
 - If you did not select a device, Sounder follows the default device of the
   system. Sounder checks the default device every 2 seconds.
+- After a device change, the transport continues at the same position with
+  the same settings.
 
 ### Logs
 
@@ -131,6 +165,21 @@ cargo test --workspace
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
 
+### Time model
+
+- The engine counts time in samples.
+- The musical time unit is the tick: 960 ticks for each quarter note.
+- `TempoMap` (`sounder-core`) converts ticks to samples and samples to ticks.
+  Now the map has one tempo. The API uses absolute positions, so tempo
+  changes can come later without a change of the API.
+- The transport keeps an anchor tick and a count of samples since the anchor.
+  The transport sets a new anchor only on play, locate, tempo change, time
+  signature change, loop change and loop wrap.
+- Each beat time comes from the beat number and the anchor directly. Thus
+  rounding errors do not add up from block to block, and the metronome does
+  not drift.
+- A beat plays at the first sample at or after its exact time.
+
 ### Real-time safety check
 
 In debug builds, the audio callback runs inside `assert_no_alloc`. If the
@@ -169,6 +218,9 @@ The documentation uses these terms. Each term has one meaning.
 | Track      | A line of clips with one device chain and one mixer channel.            |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |
 | Transport  | The global play position, tempo and time signature.                     |
+| Tick       | The musical time unit: 1/960 of a quarter note.                         |
+| Beat       | One note value of the time signature denominator, for example a quarter note in 4/4. |
+| Loop       | A range of the timeline that the transport plays again and again.      |
 | UI thread  | The thread that shows the interface and reads user input.               |
 
 ## Development rules

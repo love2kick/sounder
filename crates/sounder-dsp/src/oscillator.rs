@@ -22,6 +22,11 @@ impl SineOscillator {
         }
     }
 
+    /// The sample rate in Hz.
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// Give the next sample in the range `-1.0..=1.0` and move the phase.
     ///
     /// `frequency` is the frequency in Hz for this sample.

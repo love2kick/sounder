@@ -3,3 +3,4 @@
 //! All other crates of the workspace use this crate.
 
 pub mod level;
+pub mod time;
