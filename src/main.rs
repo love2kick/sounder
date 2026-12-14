@@ -1,13 +1,26 @@
 //! Sounder application: starts the threads and connects the crates.
 
+mod app;
+mod cli;
+mod console;
+
+use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
 /// The log filter when `RUST_LOG` is not set.
 const DEFAULT_LOG_FILTER: &str = "info";
 
-fn main() {
+// In debug builds, an allocation inside `assert_no_alloc` stops the program.
+// The audio callback runs inside `assert_no_alloc`.
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+fn main() -> anyhow::Result<()> {
+    let cli = cli::Cli::parse();
     init_logging();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Sounder starts");
+    app::run(cli)
 }
 
 /// Configure the global log output.

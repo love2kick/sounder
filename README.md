@@ -4,7 +4,8 @@ Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
 The model for the workflow is Ableton Live: a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer.
 
-> **Status:** early development. The application does not make sound yet.
+> **Status:** early development. The application plays a test tone. You
+> control it with text commands in the console.
 
 ## Goals
 
@@ -29,6 +30,47 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 cargo build --release
 cargo run --release
 ```
+
+## Usage
+
+### Command line flags
+
+| Flag                   | Function                                                   |
+|------------------------|------------------------------------------------------------|
+| `--list-devices`       | Show the output devices and stop. `*` marks the default device. |
+| `--device <ID>`        | Use the output device with this ID, for example `alsa:default`. |
+| `--block-size <FRAMES>`| Set the block size (16 to 8192 frames). Without this flag, the driver selects the size. |
+
+Example:
+
+```sh
+cargo run --release -- --list-devices
+cargo run --release -- --device alsa:default --block-size 128
+```
+
+### Console commands
+
+When Sounder starts, it plays a test tone of 440 Hz. Type these commands in
+the console:
+
+| Command        | Function                                                      |
+|----------------|---------------------------------------------------------------|
+| `freq <HZ>`    | Set the tone frequency (20 to 20000 Hz).                      |
+| `vol <GAIN>`   | Set the volume (0 to 1), for example `vol 0.5`.               |
+| `vol <DB>db`   | Set the volume in dB, for example `vol -12db`.                |
+| `peak`         | Show the peak level since the last `peak` command.            |
+| `info`         | Show the output device, the stream format and the underruns.  |
+| `devices`      | Show the output devices.                                      |
+| `help`         | Show the list of commands.                                    |
+| `quit`         | Stop Sounder. `Ctrl+D` also stops Sounder.                    |
+
+### Audio device changes
+
+- If the output device stops, Sounder tries to open it again every 2 seconds.
+- If you selected a device with `--device` and it is not available, Sounder
+  uses the default device.
+- If you did not select a device, Sounder follows the default device of the
+  system. Sounder checks the default device every 2 seconds.
 
 ### Logs
 
@@ -89,11 +131,24 @@ cargo test --workspace
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
 
+### Real-time safety check
+
+In debug builds, the audio callback runs inside `assert_no_alloc`. If the
+callback allocates or frees memory, the program stops at once. Thus each
+real-time error shows during development. Release builds do not have this
+check.
+
+The test `crates/sounder-engine/tests/realtime_safety.rs` does the same check
+for the engine without an audio device.
+
 ## Project structure
 
 | Path                  | Contents                                      |
 |-----------------------|-----------------------------------------------|
-| `src/`                | Source code of the `sounder` application      |
+| `src/main.rs`         | Start of the program and log setup            |
+| `src/cli.rs`          | Command line flags                            |
+| `src/console.rs`      | Console commands (temporary user interface)   |
+| `src/app.rs`          | Control loop and audio device changes         |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
 | `rustfmt.toml`        | Format rules                                  |

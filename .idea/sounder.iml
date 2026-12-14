@@ -5,6 +5,7 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-core/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-dsp/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-engine/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/sounder-engine/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-io/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-model/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/sounder-plugin/src" isTestSource="false" />

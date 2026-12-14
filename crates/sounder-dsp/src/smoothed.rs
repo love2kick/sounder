@@ -1,0 +1,113 @@
+//! Smooth changes of parameter values.
+
+/// A value that moves to its target in a linear ramp.
+///
+/// A sudden change of gain or frequency causes a click. This type spreads the
+/// change over a fixed number of samples.
+#[derive(Debug, Clone)]
+pub struct SmoothedValue {
+    current: f32,
+    target: f32,
+    step: f32,
+    remaining: u32,
+    ramp_samples: u32,
+}
+
+impl SmoothedValue {
+    /// Make a value that starts at `initial` with no ramp in progress.
+    ///
+    /// `ramp_samples` is the length of each ramp in samples. 0 means no ramp.
+    pub fn new(initial: f32, ramp_samples: u32) -> Self {
+        Self {
+            current: initial,
+            target: initial,
+            step: 0.0,
+            remaining: 0,
+            ramp_samples,
+        }
+    }
+
+    /// Give the number of samples for a ramp of `seconds` at `sample_rate` Hz.
+    pub fn ramp_samples_for(seconds: f32, sample_rate: f32) -> u32 {
+        (seconds * sample_rate).round().max(0.0) as u32
+    }
+
+    /// Start a ramp from the current value to `target`.
+    pub fn set_target(&mut self, target: f32) {
+        self.target = target;
+        if self.ramp_samples == 0 {
+            self.current = target;
+            self.remaining = 0;
+            return;
+        }
+        self.step = (target - self.current) / self.ramp_samples as f32;
+        self.remaining = self.ramp_samples;
+    }
+
+    /// Give the next value and move one sample along the ramp.
+    pub fn next_value(&mut self) -> f32 {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            // The last step sets the exact target. Thus float errors do not add up.
+            self.current = if self.remaining == 0 {
+                self.target
+            } else {
+                self.current + self.step
+            };
+        }
+        self.current
+    }
+
+    /// The current value.
+    pub fn current(&self) -> f32 {
+        self.current
+    }
+
+    /// The target value.
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// Tell if a ramp is in progress.
+    pub fn is_smoothing(&self) -> bool {
+        self.remaining > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reaches_target_after_ramp() {
+        let mut value = SmoothedValue::new(0.0, 4);
+        value.set_target(1.0);
+        let ramp: Vec<f32> = (0..4).map(|_| value.next_value()).collect();
+        assert_eq!(ramp, [0.25, 0.5, 0.75, 1.0]);
+        assert!(!value.is_smoothing());
+        assert_eq!(value.next_value(), 1.0);
+    }
+
+    #[test]
+    fn new_target_during_ramp_starts_from_current_value() {
+        let mut value = SmoothedValue::new(0.0, 4);
+        value.set_target(1.0);
+        value.next_value();
+        value.next_value();
+        value.set_target(0.0);
+        assert!((value.next_value() - 0.375).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zero_ramp_sets_value_at_once() {
+        let mut value = SmoothedValue::new(0.0, 0);
+        value.set_target(0.7);
+        assert_eq!(value.current(), 0.7);
+        assert!(!value.is_smoothing());
+    }
+
+    #[test]
+    fn ramp_samples_for_20_ms() {
+        assert_eq!(SmoothedValue::ramp_samples_for(0.02, 48_000.0), 960);
+    }
+}

@@ -18,6 +18,12 @@ sounder-io = { path = "crates/sounder-io" }
 sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
 
+anyhow = "1.0.105"
+assert_no_alloc = "1.1.2"
+clap = { version = "4.6.10", features = ["derive"] }
+cpal = "0.18.2"
+rtrb = "0.4.1"
+thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
@@ -49,6 +55,9 @@ sounder-io.workspace = true
 sounder-plugin.workspace = true
 sounder-ui.workspace = true
 
+anyhow.workspace = true
+assert_no_alloc.workspace = true
+clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
