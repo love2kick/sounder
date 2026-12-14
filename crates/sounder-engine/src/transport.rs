@@ -204,7 +204,7 @@ impl Transport {
             self.next_beat = (self.beat_sample(index + 1), index + 1);
             Beat {
                 index,
-                is_bar_start: index % u64::from(self.signature.numerator()) == 0,
+                is_bar_start: index.is_multiple_of(u64::from(self.signature.numerator())),
             }
         });
 

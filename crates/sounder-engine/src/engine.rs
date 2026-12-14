@@ -468,8 +468,8 @@ mod tests {
         let (mut engine, _handle) = Engine::new(SAMPLE_RATE, &tone(440.0, 0.25));
         let mut block = vec![0.0; BLOCK_FRAMES * 2];
         engine.process(&mut block, 2);
-        for frame in block.chunks_exact(2) {
-            assert_eq!(frame[0], frame[1]);
+        for [left, right] in block.as_chunks::<2>().0 {
+            assert_eq!(left, right);
         }
     }
 

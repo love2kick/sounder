@@ -7,7 +7,7 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 > **Status:** early development. The application plays audio files on
 > tracks in time with a transport and a metronome. A mixer with return
 > tracks, sends, a master track and meters mixes the tracks. You control it
-> with text commands in the console.
+> in a window with the mouse, or with text commands in the console.
 
 ## Goals
 
@@ -21,16 +21,22 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 
 ## Requirements
 
-- Rust 1.85 or later (edition 2024).
+- Rust 1.95 or later (edition 2024). The window library `egui` 0.38 needs 1.95.
 - Linux: ALSA development files. On Debian or Ubuntu, install them with
   `sudo apt install libasound2-dev`.
+- Linux: an X11 or Wayland session for the window. The build links
+  `libwayland-client` (package `libwayland-dev` on Debian or Ubuntu).
+- Linux: the file dialog uses the XDG desktop portal
+  (`xdg-desktop-portal`). Most desktops have it.
 - Optional: JACK or PipeWire for low latency.
 
 ## Build and run
 
 ```sh
 cargo build --release
-cargo run --release
+cargo run --release                              # the window
+cargo run --release -- drums.wav bass.flac       # the window with two files
+cargo run --release -- --console                 # text commands in the console
 ```
 
 ## Usage
@@ -44,6 +50,8 @@ cargo run --release
 | `--block-size <FRAMES>`| Set the block size (16 to 8192 frames). Without this flag, the driver selects the size. |
 | `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. The default is `sounder-cache` in the system temporary folder. |
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. The default is 60 seconds. |
+| `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
+| `<FILE>...`            | Load these audio files into new tracks at the start. |
 
 Example:
 
@@ -51,6 +59,53 @@ Example:
 cargo run --release -- --list-devices
 cargo run --release -- --device alsa:default --block-size 128
 ```
+
+### Window
+
+The window has three parts:
+
+1. The transport bar at the top.
+2. The mixer in the middle: one channel strip for each track, then the return
+   tracks, then the master track. Scroll to the side if the strips do not fit.
+3. The status bar at the bottom: the audio device, the underruns, the files in
+   progress and the last message.
+
+Transport bar, from left to right:
+
+| Control          | Function                                                        |
+|------------------|-----------------------------------------------------------------|
+| ⏮               | Go to bar 1.                                                    |
+| Play             | Start to play. The button is blue while the transport plays.    |
+| Stop             | Stop. Click again to go to bar 1.                               |
+| Position         | The play position as bar.beat.tick.                             |
+| BPM              | The tempo. Drag the value, or double-click and type it.         |
+| N / D            | The time signature: beats in one bar, and the note value of a beat. |
+| Metronome        | Turn the metronome on or off.                                   |
+| Loop             | Turn the loop on or off. "from bar" and "length" set the loop range. |
+| Load files…      | Open the file dialog. Each file goes into a new track.          |
+| Add return       | Add a return track.                                             |
+
+Channel strip of a track, from top to bottom:
+
+| Control       | Function                                                          |
+|---------------|-------------------------------------------------------------------|
+| ✕ and name    | Remove the track. Hold the pointer on the name to see the file path. |
+| Bar           | The bar where the clip starts.                                    |
+| Loop, bars    | Repeat the clip content for a number of bars.                     |
+| Info line     | The clip length and the storage: memory or disk. For a disk stream, the number of missed samples. |
+| r1, r2 ...    | The send level to each return track in dB. "pre" makes the send pre-fader. Double-click: off. |
+| Pan           | The pan position. Double-click: center. Type `L50`, `C` or `R25`. |
+| M, S          | Mute and solo.                                                    |
+| Fader         | The volume from -inf to +12 dB. Double-click: 0 dB.               |
+| Meter         | Left and right levels. The bar is RMS, the colored line is the peak, the white line is the peak hold. The gray line is 0 dB. |
+
+The master strip also has the limiter gain reduction (orange bar).
+
+Other actions:
+
+- Drag audio files from a file manager onto the window to load them.
+- Press Space to play or stop (when no text field has the focus).
+- Click "Messages" in the status bar to see all messages. Errors are red.
 
 ### Console commands
 
@@ -204,6 +259,7 @@ cargo test --workspace
 | UI thread    | Shows the interface. Owns and changes the project model.    |
 | Disk thread  | Reads chunks of cache files into the stream caches.         |
 | Import threads | Decode and convert audio files. One thread for each file. |
+| Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
 | MIDI thread  | Receives MIDI events and adds a timestamp to each event.    |
 
 ### Data flow
@@ -233,6 +289,26 @@ cargo test --workspace
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
+
+### User interface
+
+- The controller (`src/controller.rs`) owns the project and the engine
+  handle. It keeps the audio output running and changes the project. It never
+  prints and never waits for the audio thread. The console and the window use
+  the same controller.
+- The window (`src/gui/`) calls `Controller::tick` at each frame. Then the
+  views read the state and give a list of actions. The window applies the
+  actions after the views.
+- The window asks for a new frame every 16 ms (60 frames per second) while
+  the transport plays, a meter moves, a file loads or the file dialog is
+  open. Else it asks every 100 ms, so the controller still follows the device
+  and the imports.
+- `sounder-ui` has the widgets (fader, pan slider, meters) and the display
+  logic (scales, meter ballistics, text formats). It depends only on `egui`
+  and `sounder-core`. It has no engine types.
+- The window code is in the binary, not in `sounder-ui`, because it needs the
+  controller. The controller needs the engine, the model and the I/O crates.
+  Thus `sounder-ui` stays small and easy to test.
 
 ### Time model
 
@@ -308,8 +384,10 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/console.rs`      | Console commands (temporary user interface)   |
-| `src/app.rs`          | Control loop and audio device changes         |
+| `src/controller.rs`   | Controller: project, engine handle, audio device changes |
+| `src/gui/`            | Window: transport bar, mixer, status bar, actions |
+| `src/console.rs`      | Console command parser                        |
+| `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/views.rs`        | Console views: position, tracks, mixer, meters |
 | `crates/`             | Library crates of the workspace               |

@@ -5,7 +5,7 @@ use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings};
 use sounder_model::{ChannelModel, Project};
 
-use crate::app::Meters;
+use crate::controller::Meters;
 
 /// Show the transport position, the tempo, the loop and the metronome.
 pub fn print_position(settings: &EngineSettings) {

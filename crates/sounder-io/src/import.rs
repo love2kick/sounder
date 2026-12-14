@@ -415,9 +415,8 @@ fn read_cache_file(path: &Path, channels: usize, sample_rate: u32) -> io::Result
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
     let mut planar = vec![Vec::with_capacity(bytes.len() / SAMPLE_BYTES / channels); channels];
-    for (index, sample) in bytes.chunks_exact(SAMPLE_BYTES).enumerate() {
-        let value = f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]);
-        planar[index % channels].push(value);
+    for (index, sample) in bytes.as_chunks::<SAMPLE_BYTES>().0.iter().enumerate() {
+        planar[index % channels].push(f32::from_le_bytes(*sample));
     }
     Ok(AudioBuffer::new(sample_rate, planar))
 }

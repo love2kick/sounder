@@ -148,14 +148,14 @@ pub enum ConsoleCommand {
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     // A path can have spaces: `load` takes the rest of the line.
-    if let Some(rest) = line.trim_start().strip_prefix("load") {
-        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-            let path = rest.trim().trim_matches(|c| c == '"' || c == '\'');
-            if path.is_empty() {
-                return Err("`load` needs the path of an audio file.".into());
-            }
-            return Ok(Some(ConsoleCommand::Load(PathBuf::from(path))));
+    if let Some(rest) = line.trim_start().strip_prefix("load")
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        let path = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+        if path.is_empty() {
+            return Err("`load` needs the path of an audio file.".into());
         }
+        return Ok(Some(ConsoleCommand::Load(PathBuf::from(path))));
     }
 
     let words: Vec<&str> = line.split_whitespace().collect();

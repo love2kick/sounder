@@ -20,6 +20,14 @@ pub struct Cli {
     #[arg(long)]
     pub list_devices: bool,
 
+    /// Use text commands in the console instead of the window.
+    #[arg(long)]
+    pub console: bool,
+
+    /// Audio files to load into new tracks at the start.
+    #[arg(value_name = "FILE")]
+    pub files: Vec<PathBuf>,
+
     /// Folder for the cache files of long audio files. The default is a folder in the system temporary folder.
     #[arg(long, value_name = "PATH")]
     pub cache_dir: Option<PathBuf>,

@@ -1,4 +1,11 @@
-//! User interface of Sounder.
+//! User interface parts of Sounder: widgets and display logic for `egui`.
 //!
 //! The UI thread runs the code of this crate. It must never wait for the
 //! audio thread.
+//!
+//! This crate has no engine types. The window code in the `sounder` binary
+//! connects these widgets to the controller.
+
+pub mod format;
+pub mod level;
+pub mod widgets;

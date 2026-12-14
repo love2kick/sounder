@@ -1,0 +1,264 @@
+//! Widgets for the mixer: faders, pan sliders, meters.
+
+use egui::{Align2, Color32, FontId, Rect, Response, Sense, Slider, Stroke, Ui, Vec2, pos2, vec2};
+use sounder_core::level::gain_to_db;
+
+use crate::format::pan_text;
+use crate::level::{
+    FADER_MAX_DB, FADER_MIN_DB, METER_MIN_DB, MeterBallistics, fader_to_gain, gain_to_fader,
+    meter_fraction,
+};
+
+/// The meter color below -18 dB.
+const GREEN: Color32 = Color32::from_rgb(70, 190, 90);
+/// The meter color from -18 dB to -6 dB.
+const YELLOW: Color32 = Color32::from_rgb(220, 200, 60);
+/// The meter color above -6 dB.
+const RED: Color32 = Color32::from_rgb(230, 70, 60);
+/// The color of the limiter gain reduction.
+const ORANGE: Color32 = Color32::from_rgb(240, 150, 40);
+/// The background of a meter.
+const METER_BACKGROUND: Color32 = Color32::from_rgb(45, 45, 50);
+
+/// The largest gain reduction that the reduction meter shows, in dB.
+const MAX_REDUCTION_DB: f32 = 24.0;
+
+/// The width of one meter bar in points.
+const BAR_WIDTH: f32 = 7.0;
+
+/// Show a vertical volume fader in dB. Give the response: `changed()` tells if `gain` changed.
+///
+/// `gain` is a linear gain. A double click sets 0 dB.
+pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
+    let mut db = gain_to_fader(*gain);
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = height;
+            ui.add(
+                Slider::new(&mut db, FADER_MIN_DB..=FADER_MAX_DB)
+                    .vertical()
+                    .show_value(false)
+                    .trailing_fill(true),
+            )
+        })
+        .inner;
+    if response.double_clicked() {
+        db = 0.0;
+        response.mark_changed();
+    }
+    if response.changed() {
+        *gain = fader_to_gain(db);
+    }
+    response.on_hover_text("Volume. Double-click: 0 dB.")
+}
+
+/// Show a horizontal level slider in dB, for example for a send. Give the response.
+///
+/// `gain` is a linear gain. The lowest position is silence. A double click sets silence.
+pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
+    let mut db = gain_to_fader(*gain);
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = width;
+            ui.add(
+                Slider::new(&mut db, FADER_MIN_DB..=FADER_MAX_DB)
+                    .trailing_fill(true)
+                    .custom_formatter(|value, _| {
+                        if value <= f64::from(FADER_MIN_DB) {
+                            "-inf".to_owned()
+                        } else {
+                            format!("{value:.1}")
+                        }
+                    }),
+            )
+        })
+        .inner;
+    if response.double_clicked() {
+        db = FADER_MIN_DB;
+        response.mark_changed();
+    }
+    if response.changed() {
+        *gain = fader_to_gain(db);
+    }
+    response.on_hover_text("Level in dB. Double-click: off.")
+}
+
+/// Show a horizontal pan slider (-1 to 1). Give the response. A double click sets the center.
+pub fn pan_slider(ui: &mut Ui, pan: &mut f32, width: f32) -> Response {
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = width;
+            ui.add(
+                Slider::new(pan, -1.0..=1.0)
+                    .custom_formatter(|value, _| pan_text(value as f32))
+                    .custom_parser(parse_pan),
+            )
+        })
+        .inner;
+    if response.double_clicked() {
+        *pan = 0.0;
+        response.mark_changed();
+    }
+    response.on_hover_text("Pan. Double-click: center.")
+}
+
+/// Read a pan value that a user typed: `C`, `L50`, `R25` or a number from -1 to 1.
+pub fn parse_pan(text: &str) -> Option<f64> {
+    let text = text.trim().to_ascii_uppercase();
+    if text == "C" {
+        return Some(0.0);
+    }
+    let percent = |rest: &str| {
+        rest.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|p| p.clamp(0.0, 100.0) / 100.0)
+    };
+    if let Some(rest) = text.strip_prefix('L') {
+        return percent(rest).map(|p| -p);
+    }
+    if let Some(rest) = text.strip_prefix('R') {
+        return percent(rest);
+    }
+    text.parse::<f64>().ok().map(|v| v.clamp(-1.0, 1.0))
+}
+
+/// The values for one side of a stereo meter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MeterSide {
+    /// The peak display with ballistics.
+    pub peak: MeterBallistics,
+    /// The RMS display with ballistics.
+    pub rms: MeterBallistics,
+}
+
+/// Show a stereo meter: one bar for each side.
+///
+/// The bar is the RMS level. The thin bright line is the peak level. The
+/// short line is the peak hold. The scale is -60 dB to +6 dB, with a mark at 0 dB.
+pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Response {
+    let size = vec2(BAR_WIDTH * 2.0 + 3.0, height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter_at(rect);
+    for (index, side) in sides.iter().enumerate() {
+        let left = rect.left() + index as f32 * (BAR_WIDTH + 3.0);
+        let bar = Rect::from_min_size(pos2(left, rect.top()), vec2(BAR_WIDTH, height));
+        painter.rect_filled(bar, 1.0, METER_BACKGROUND);
+
+        let rms_top = level_y(bar, side.rms.level_db);
+        painter.rect_filled(
+            Rect::from_min_max(pos2(bar.left(), rms_top), bar.right_bottom()),
+            1.0,
+            zone_color(side.rms.level_db),
+        );
+        if side.peak.level_db > METER_MIN_DB {
+            let y = level_y(bar, side.peak.level_db);
+            painter.line_segment(
+                [pos2(bar.left(), y), pos2(bar.right(), y)],
+                Stroke::new(2.0, zone_color(side.peak.level_db)),
+            );
+        }
+        if side.peak.hold_db > METER_MIN_DB {
+            let y = level_y(bar, side.peak.hold_db);
+            painter.line_segment(
+                [pos2(bar.left(), y), pos2(bar.right(), y)],
+                Stroke::new(1.0, Color32::WHITE),
+            );
+        }
+    }
+    let zero = level_y(rect, 0.0);
+    painter.line_segment(
+        [pos2(rect.left(), zero), pos2(rect.right(), zero)],
+        Stroke::new(1.0, Color32::from_gray(140)),
+    );
+    let hold = sides[0].peak.hold_db.max(sides[1].peak.hold_db);
+    response.on_hover_text(format!(
+        "Peak hold: {}",
+        if hold <= METER_MIN_DB {
+            "-inf dB".to_owned()
+        } else {
+            format!("{hold:.1} dB")
+        }
+    ))
+}
+
+/// Show the gain reduction of a limiter as a bar from the top down (0 to -24 dB).
+pub fn reduction_meter(ui: &mut Ui, limiter_gain: f32, height: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(BAR_WIDTH, height), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    let reduction = (-gain_to_db(limiter_gain.clamp(0.0, 1.0))).clamp(0.0, MAX_REDUCTION_DB);
+    let bottom = rect.top() + rect.height() * reduction / MAX_REDUCTION_DB;
+    painter.rect_filled(
+        Rect::from_min_max(rect.left_top(), pos2(rect.right(), bottom)),
+        1.0,
+        ORANGE,
+    );
+    response.on_hover_text("Limiter gain reduction")
+}
+
+/// Show a small text label in a fixed width, centered.
+pub fn small_label(ui: &mut Ui, text: &str, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(11.0),
+        ui.visuals().text_color(),
+    );
+}
+
+/// Give the y position of a level in a meter rect.
+fn level_y(rect: Rect, db: f32) -> f32 {
+    rect.bottom() - rect.height() * meter_fraction(db)
+}
+
+/// Give the meter color for a level.
+fn zone_color(db: f32) -> Color32 {
+    if db >= -6.0 {
+        RED
+    } else if db >= -18.0 {
+        YELLOW
+    } else {
+        GREEN
+    }
+}
+
+/// The size of a meter for a height, for layout.
+pub fn meter_size(height: f32) -> Vec2 {
+    vec2(BAR_WIDTH * 2.0 + 3.0, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::Pos2;
+
+    use super::*;
+    use crate::level::METER_MAX_DB;
+
+    #[test]
+    fn parse_pan_values() {
+        assert_eq!(parse_pan("C"), Some(0.0));
+        assert_eq!(parse_pan("l50"), Some(-0.5));
+        assert_eq!(parse_pan("R 25"), Some(0.25));
+        assert_eq!(parse_pan("R200"), Some(1.0));
+        assert_eq!(parse_pan("-0.3"), Some(-0.3));
+        assert_eq!(parse_pan("x"), None);
+    }
+
+    #[test]
+    fn meter_y_positions() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(10.0, 66.0));
+        assert_eq!(level_y(rect, METER_MAX_DB), 0.0);
+        assert_eq!(level_y(rect, METER_MIN_DB), 66.0);
+        assert_eq!(level_y(rect, 0.0), 6.0);
+    }
+
+    #[test]
+    fn zone_colors() {
+        assert_eq!(zone_color(-30.0), GREEN);
+        assert_eq!(zone_color(-10.0), YELLOW);
+        assert_eq!(zone_color(0.0), RED);
+    }
+}

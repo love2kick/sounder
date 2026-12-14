@@ -142,8 +142,10 @@ impl Stream {
         self.samples.clear();
         self.samples.extend(
             self.bytes
-                .chunks_exact(SAMPLE_BYTES)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+                .as_chunks::<SAMPLE_BYTES>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes)),
         );
         Ok(())
     }

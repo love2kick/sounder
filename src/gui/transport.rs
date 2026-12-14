@@ -1,0 +1,127 @@
+//! The transport bar: play, stop, position, tempo, time signature, metronome and loop.
+
+use eframe::egui::{Button, ComboBox, DragValue, RichText, Ui};
+use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
+use sounder_engine::EngineSettings;
+
+use super::actions::{Action, loop_bars};
+
+/// The denominators that the time signature menu offers.
+const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
+
+/// The longest loop that the loop length field accepts, in bars.
+const MAX_LOOP_BARS: u64 = 1_000;
+
+/// The highest bar that the loop start field accepts.
+const MAX_BAR: u64 = 9_999;
+
+/// Show the transport bar. Add the actions of the user to `actions`.
+pub fn show(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        if ui.button("⏮").on_hover_text("Go to bar 1").clicked() {
+            actions.push(Action::ToStart);
+        }
+        if ui
+            .add(Button::new("▶ Play").selected(settings.playing))
+            .on_hover_text("Play (Space)")
+            .clicked()
+        {
+            actions.push(Action::Play);
+        }
+        if ui
+            .button("■ Stop")
+            .on_hover_text("Stop. Click again to go to the start. (Space)")
+            .clicked()
+        {
+            actions.push(Action::Stop);
+        }
+
+        ui.separator();
+        let signature = settings.time_signature;
+        let position = MusicalPosition::from_ticks(settings.position, signature);
+        ui.label(RichText::new(position.to_string()).monospace().size(20.0))
+            .on_hover_text("Position: bar.beat.tick");
+
+        ui.separator();
+        let mut tempo = settings.tempo;
+        if ui
+            .add(
+                DragValue::new(&mut tempo)
+                    .range(MIN_TEMPO..=MAX_TEMPO)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" BPM"),
+            )
+            .on_hover_text("Tempo. Drag or double-click to type.")
+            .changed()
+        {
+            actions.push(Action::Tempo(tempo));
+        }
+
+        signature_controls(ui, signature, actions);
+
+        ui.separator();
+        let mut metronome = settings.metronome;
+        if ui.toggle_value(&mut metronome, "Metronome").changed() {
+            actions.push(Action::Metronome(metronome));
+        }
+
+        ui.separator();
+        loop_controls(ui, settings, actions);
+
+        ui.separator();
+        if ui.button("Load files…").clicked() {
+            actions.push(Action::OpenFileDialog);
+        }
+        if ui.button("Add return").clicked() {
+            actions.push(Action::AddReturn);
+        }
+    });
+}
+
+fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<Action>) {
+    let mut numerator = signature.numerator();
+    let mut denominator = signature.denominator();
+    let mut changed = ui
+        .add(DragValue::new(&mut numerator).range(1..=TimeSignature::MAX_NUMERATOR))
+        .on_hover_text("Beats in one bar")
+        .changed();
+    ui.label("/");
+    ComboBox::from_id_salt("denominator")
+        .width(40.0)
+        .selected_text(denominator.to_string())
+        .show_ui(ui, |ui| {
+            for value in DENOMINATORS {
+                changed |= ui
+                    .selectable_value(&mut denominator, value, value.to_string())
+                    .changed();
+            }
+        });
+    if changed && let Some(signature) = TimeSignature::new(numerator, denominator) {
+        actions.push(Action::Signature(signature));
+    }
+}
+
+fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
+    let mut enabled = settings.loop_enabled;
+    if ui.toggle_value(&mut enabled, "Loop").changed() {
+        actions.push(Action::LoopEnabled(enabled));
+    }
+    let (mut start_bar, mut bars) = loop_bars(settings.loop_range, settings.time_signature);
+    ui.label("from bar");
+    let start_changed = ui
+        .add(DragValue::new(&mut start_bar).range(1..=MAX_BAR).speed(0.1))
+        .changed();
+    ui.label("length");
+    let length_changed = ui
+        .add(
+            DragValue::new(&mut bars)
+                .range(1..=MAX_LOOP_BARS)
+                .speed(0.1)
+                .suffix(" bars"),
+        )
+        .changed();
+    if start_changed || length_changed {
+        actions.push(Action::LoopRange { start_bar, bars });
+    }
+}

@@ -1,0 +1,181 @@
+//! User actions of the window and their effect on the controller.
+//!
+//! The views read the controller state and give a list of actions. The
+//! window applies the actions after the views. Thus the views need only a
+//! shared reference to the controller.
+
+use std::path::PathBuf;
+
+use sounder_core::time::TimeSignature;
+use sounder_engine::{ChannelParam, ChannelTarget, ClipParams, LoopRange, ReturnId, TrackId};
+
+use crate::controller::Controller;
+
+/// The file name extensions for the file dialog.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "wav", "wave", "aif", "aiff", "flac", "mp3", "ogg", "oga", "m4a", "mp4", "aac", "caf",
+];
+
+/// A change that the user asks for in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Start to play.
+    Play,
+    /// Stop, or go to the start if already stopped.
+    Stop,
+    /// Go to bar 1.
+    ToStart,
+    /// Set the tempo in BPM.
+    Tempo(f64),
+    /// Set the time signature.
+    Signature(TimeSignature),
+    /// Turn the loop on or off.
+    LoopEnabled(bool),
+    /// Set the loop range in bars. The loop state (on or off) does not change.
+    LoopRange {
+        /// The first bar. Bars start at 1.
+        start_bar: u64,
+        /// The length in bars.
+        bars: u64,
+    },
+    /// Turn the metronome on or off.
+    Metronome(bool),
+    /// Open the file dialog.
+    OpenFileDialog,
+    /// Load audio files into new tracks.
+    Load(Vec<PathBuf>),
+    /// Remove a track.
+    RemoveTrack(TrackId),
+    /// Move a clip to the start of a bar.
+    MoveClip(TrackId, u64),
+    /// Repeat a clip for a number of bars, or play it one time (`None`).
+    ClipLoop(TrackId, Option<u64>),
+    /// Change a mixer channel.
+    Channel(ChannelTarget, ChannelParam),
+    /// Set a send.
+    Send {
+        /// The track.
+        track: TrackId,
+        /// The return track.
+        target: ReturnId,
+        /// The level as a linear gain.
+        level: f32,
+        /// Tells if the send is pre-fader.
+        pre_fader: bool,
+    },
+    /// Add a return track.
+    AddReturn,
+    /// Remove a return track.
+    RemoveReturn(ReturnId),
+}
+
+/// Apply an action. The file dialog action is not applied here: the window opens the dialog.
+///
+/// # Errors
+///
+/// Gives a message for the user if the controller rejects the action.
+pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> {
+    match action {
+        Action::Play => controller.play(),
+        Action::Stop => controller.stop(),
+        Action::ToStart => controller.locate_bar(1),
+        Action::Tempo(bpm) => controller.set_tempo(bpm),
+        Action::Signature(signature) => controller.set_signature(signature),
+        Action::LoopEnabled(enabled) => controller.set_loop_enabled(enabled),
+        Action::LoopRange { start_bar, bars } => {
+            let enabled = controller.settings().loop_enabled;
+            controller.set_loop_bars(start_bar, bars)?;
+            if !enabled {
+                controller.set_loop_enabled(false);
+            }
+        }
+        Action::Metronome(enabled) => controller.set_metronome(enabled),
+        Action::OpenFileDialog => {}
+        Action::Load(paths) => {
+            for path in paths {
+                controller.load(path)?;
+            }
+        }
+        Action::RemoveTrack(id) => controller.remove_track(id)?,
+        Action::MoveClip(id, bar) => controller.move_clip(id, bar)?,
+        Action::ClipLoop(id, bars) => controller.set_clip_loop(id, bars)?,
+        Action::Channel(target, param) => controller.set_channel(target, param)?,
+        Action::Send {
+            track,
+            target,
+            level,
+            pre_fader,
+        } => controller.set_send(track, target, level, pre_fader)?,
+        Action::AddReturn => {
+            controller.add_return("");
+        }
+        Action::RemoveReturn(id) => controller.remove_return(id)?,
+    }
+    Ok(())
+}
+
+/// Give the loop start bar (from 1) and the loop length in bars.
+///
+/// A range that does not start or end on a bar line gives the nearest bars.
+pub fn loop_bars(range: LoopRange, signature: TimeSignature) -> (u64, u64) {
+    let per_bar = f64::from(signature.ticks_per_bar());
+    let start = (range.start() / per_bar).round() as u64 + 1;
+    let bars = ((range.end() - range.start()) / per_bar).round().max(1.0) as u64;
+    (start, bars)
+}
+
+/// Give the bar (from 1) of the clip start. A start between bar lines gives the bar before.
+pub fn clip_start_bar(params: &ClipParams, signature: TimeSignature) -> u64 {
+    (params.start / f64::from(signature.ticks_per_bar())).floor() as u64 + 1
+}
+
+/// Give the loop length of a clip in bars, at least 1.
+pub fn clip_loop_bars(params: &ClipParams, signature: TimeSignature) -> u64 {
+    (params.loop_length / f64::from(signature.ticks_per_bar()))
+        .round()
+        .max(1.0) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn four_four() -> TimeSignature {
+        TimeSignature::default()
+    }
+
+    #[test]
+    fn loop_bars_from_range() {
+        let range = LoopRange::new(3_840.0 * 2.0, 3_840.0 * 6.0).unwrap();
+        assert_eq!(loop_bars(range, four_four()), (3, 4));
+    }
+
+    #[test]
+    fn loop_bars_has_at_least_one_bar() {
+        let range = LoopRange::new(0.0, 100.0).unwrap();
+        assert_eq!(loop_bars(range, four_four()), (1, 1));
+    }
+
+    #[test]
+    fn clip_bars() {
+        let params = ClipParams {
+            start: 3_840.0 * 4.0 + 10.0,
+            looped: true,
+            loop_length: 3_840.0 * 2.0,
+            ..ClipParams::full(1_000, 0.0, 48_000.0)
+        };
+        assert_eq!(clip_start_bar(&params, four_four()), 5);
+        assert_eq!(clip_loop_bars(&params, four_four()), 2);
+        let six_eight = TimeSignature::new(6, 8).unwrap();
+        assert_eq!(clip_loop_bars(&params, six_eight), 3);
+    }
+
+    #[test]
+    fn audio_extensions_are_lower_case() {
+        assert!(
+            AUDIO_EXTENSIONS
+                .iter()
+                .all(|e| *e == e.to_ascii_lowercase())
+        );
+    }
+}

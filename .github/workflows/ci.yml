@@ -13,9 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # cpal needs the ALSA development files on Linux.
+      # cpal needs the ALSA development files. The window (rfd, winit) links libwayland-client.
       - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libwayland-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:

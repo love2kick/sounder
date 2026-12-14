@@ -1,0 +1,369 @@
+//! The window interface (`eframe` and `egui`).
+//!
+//! At each frame, the window:
+//!
+//! 1. Calls [`Controller::tick`]: reads the engine status, finished imports and
+//!    device events. This never waits for the audio thread.
+//! 2. Updates the meter displays.
+//! 3. Shows the views. The views give a list of [`Action`] values.
+//! 4. Applies the actions to the controller.
+//! 5. Asks for the next frame: at 60 frames per second when something moves.
+
+mod actions;
+mod mixer;
+mod transport;
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Ui};
+use sounder_core::level::{db_to_gain, gain_to_db};
+use sounder_engine::ChannelTarget;
+
+use crate::controller::{Controller, Notice, NoticeKind};
+use actions::{AUDIO_EXTENSIONS, Action};
+use mixer::MeterDisplay;
+
+/// The frame time when something moves: 60 frames per second.
+const ACTIVE_FRAME: Duration = Duration::from_millis(16);
+
+/// The frame time when nothing moves. The controller still checks the device and the imports.
+const IDLE_FRAME: Duration = Duration::from_millis(100);
+
+/// The largest number of messages in the message window.
+const MAX_LOG: usize = 200;
+
+/// The rise speed of the limiter display after a gain reduction, in dB for each second.
+const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
+
+/// Open the window and run it until the user closes it.
+///
+/// # Errors
+///
+/// Gives an error if the window cannot open, for example without a display.
+pub fn run(controller: Controller) -> anyhow::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Sounder")
+            .with_inner_size([1180.0, 640.0])
+            .with_min_inner_size([640.0, 420.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Sounder",
+        options,
+        Box::new(|_| Ok(Box::new(SounderApp::new(controller)))),
+    )
+    .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
+}
+
+/// The state of the window.
+struct SounderApp {
+    /// The controller. `None` after the window closed.
+    controller: Option<Controller>,
+    meters: MeterDisplay,
+    /// The limiter gain that the display shows.
+    limiter_gain: f32,
+    last_frame: Instant,
+    /// All messages for the user, the newest last.
+    log: VecDeque<Notice>,
+    show_log: bool,
+    /// The result of an open file dialog.
+    dialog: Option<Receiver<Option<Vec<PathBuf>>>>,
+}
+
+impl SounderApp {
+    fn new(controller: Controller) -> Self {
+        Self {
+            controller: Some(controller),
+            meters: MeterDisplay::new(),
+            limiter_gain: 1.0,
+            last_frame: Instant::now(),
+            log: VecDeque::new(),
+            show_log: false,
+            dialog: None,
+        }
+    }
+
+    fn add_notice(&mut self, notice: Notice) {
+        if self.log.len() >= MAX_LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back(notice);
+    }
+
+    /// Open the file dialog in a separate thread. The dialog blocks, the window must not.
+    fn open_file_dialog(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let files = rfd::FileDialog::new()
+                .set_title("Load audio files")
+                .add_filter("Audio files", AUDIO_EXTENSIONS)
+                .add_filter("All files", &["*"])
+                .pick_files();
+            // The receiver is gone only when the window closed.
+            let _ = tx.send(files);
+            ctx.request_repaint();
+        });
+        self.dialog = Some(rx);
+    }
+
+    /// Give the files from a closed file dialog.
+    fn poll_file_dialog(&mut self) -> Option<Vec<PathBuf>> {
+        let result = self.dialog.as_ref()?.try_recv();
+        match result {
+            Ok(files) => {
+                self.dialog = None;
+                files
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.dialog = None;
+                None
+            }
+        }
+    }
+
+    /// Move the meter displays to the newest engine values.
+    fn update_meters(&mut self, controller: &mut Controller, seconds: f32) {
+        let project = controller.project();
+        let targets: Vec<ChannelTarget> = project
+            .tracks()
+            .iter()
+            .map(|t| ChannelTarget::Track(t.id))
+            .chain(
+                project
+                    .returns()
+                    .iter()
+                    .map(|r| ChannelTarget::Return(r.id)),
+            )
+            .chain([ChannelTarget::Master])
+            .collect();
+        self.meters.retain(|target, _| targets.contains(target));
+        for target in targets {
+            let levels = controller
+                .meters()
+                .levels
+                .get(&target)
+                .copied()
+                .unwrap_or_default();
+            let sides = self.meters.entry(target).or_default();
+            for (index, side) in sides.iter_mut().enumerate() {
+                side.peak.update(levels.peak[index], seconds);
+                side.rms.update(levels.rms[index], seconds);
+            }
+        }
+
+        let newest = controller.take_recent_limiter_gain();
+        let released =
+            db_to_gain(gain_to_db(self.limiter_gain) + LIMITER_RELEASE_DB_PER_SECOND * seconds);
+        self.limiter_gain = newest.min(released.min(1.0));
+    }
+
+    /// Tell if a meter or the limiter display moves.
+    fn meters_move(&self) -> bool {
+        self.limiter_gain < 1.0
+            || self
+                .meters
+                .values()
+                .flatten()
+                .any(|side| side.peak.is_active() || side.rms.is_active())
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui, controller: &Controller) {
+        ui.horizontal(|ui| {
+            match controller.device_info() {
+                Some(device) => {
+                    let block = device
+                        .block_size
+                        .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
+                    ui.label(format!(
+                        "{} · {} Hz · {block} · {} · {} ch",
+                        device.name, device.sample_rate, device.format, device.channels
+                    ))
+                    .on_hover_text(device.id);
+                }
+                None => {
+                    ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
+                }
+            }
+            ui.separator();
+            ui.label(format!("Underruns: {}", controller.xruns()));
+            let pending = controller.pending_imports();
+            if pending > 0 {
+                ui.separator();
+                ui.spinner();
+                ui.label(format!("Loading {pending} file(s)…"));
+            }
+            ui.separator();
+            if ui.button("Messages").clicked() {
+                self.show_log = !self.show_log;
+            }
+            if let Some(last) = self.log.back() {
+                ui.label(notice_text(last));
+            }
+        });
+    }
+
+    fn log_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_log;
+        egui::Window::new("Messages")
+            .open(&mut open)
+            .default_size([500.0, 300.0])
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for notice in &self.log {
+                            ui.label(notice_text(notice));
+                        }
+                        if self.log.is_empty() {
+                            ui.weak("No messages.");
+                        }
+                    });
+            });
+        self.show_log = open;
+    }
+}
+
+impl eframe::App for SounderApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let Some(mut controller) = self.controller.take() else {
+            return;
+        };
+
+        let now = Instant::now();
+        let seconds = now.duration_since(self.last_frame).as_secs_f32().min(0.5);
+        self.last_frame = now;
+
+        controller.tick();
+        for notice in controller.take_notices() {
+            self.add_notice(notice);
+        }
+        self.update_meters(&mut controller, seconds);
+
+        let mut actions = Vec::new();
+        if let Some(files) = self.poll_file_dialog() {
+            actions.push(Action::Load(files));
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_owned())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            actions.push(Action::Load(dropped));
+        }
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|input| input.key_pressed(Key::Space)) {
+            if controller.settings().playing {
+                actions.push(Action::Stop);
+            } else {
+                actions.push(Action::Play);
+            }
+        }
+
+        egui::Panel::top("transport").show(ui, |ui| {
+            ui.add_space(4.0);
+            transport::show(ui, controller.settings(), &mut actions);
+            ui.add_space(4.0);
+        });
+        egui::Panel::bottom("status").show(ui, |ui| {
+            self.status_bar(ui, &controller);
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            mixer::show(
+                ui,
+                controller.project(),
+                controller.settings().time_signature,
+                &self.meters,
+                self.limiter_gain,
+                &mut actions,
+            );
+        });
+        self.log_window(&ctx);
+        drop_overlay(&ctx);
+
+        for action in actions {
+            if action == Action::OpenFileDialog {
+                self.open_file_dialog(&ctx);
+                continue;
+            }
+            if let Err(text) = actions::apply(&mut controller, action) {
+                self.add_notice(Notice {
+                    kind: NoticeKind::Error,
+                    text,
+                });
+            }
+        }
+
+        let busy = controller.settings().playing
+            || controller.pending_imports() > 0
+            || self.dialog.is_some()
+            || self.meters_move();
+        ctx.request_repaint_after(if busy { ACTIVE_FRAME } else { IDLE_FRAME });
+        self.controller = Some(controller);
+    }
+
+    fn on_exit(&mut self) {
+        if let Some(controller) = self.controller.take() {
+            controller.shutdown();
+        }
+    }
+}
+
+/// Give a message as colored text: errors are red.
+fn notice_text(notice: &Notice) -> RichText {
+    match notice.kind {
+        NoticeKind::Info => RichText::new(&notice.text),
+        NoticeKind::Error => RichText::new(&notice.text).color(Color32::LIGHT_RED),
+    }
+}
+
+/// Show a hint over the window while the user drags files over it.
+fn drop_overlay(ctx: &egui::Context) {
+    let hovering = ctx.input(|input| !input.raw.hovered_files.is_empty());
+    if !hovering {
+        return;
+    }
+    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, egui::Id::unique("drop")));
+    let rect = ctx.content_rect();
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drop audio files to load them into new tracks",
+        egui::FontId::proportional(24.0),
+        Color32::WHITE,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notice_text_marks_errors() {
+        let error = Notice {
+            kind: NoticeKind::Error,
+            text: "bad".into(),
+        };
+        let info = Notice {
+            kind: NoticeKind::Info,
+            text: "good".into(),
+        };
+        assert_eq!(notice_text(&error).text(), "bad");
+        assert_eq!(notice_text(&info).text(), "good");
+    }
+}

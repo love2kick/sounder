@@ -9,7 +9,8 @@ publish.workspace = true
 
 [dependencies]
 sounder-core.workspace = true
-sounder-model.workspace = true
+
+egui.workspace = true
 
 [lints]
 workspace = true
