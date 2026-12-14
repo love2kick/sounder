@@ -103,6 +103,49 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
             Ok(())
         }
         ConsoleCommand::Remove(id) => controller.remove_track(id),
+        ConsoleCommand::Session => {
+            controller.tick();
+            views::print_session(controller);
+            Ok(())
+        }
+        ConsoleCommand::LaunchSlot(track, scene) => {
+            controller.press_slot(track, scene);
+            Ok(())
+        }
+        ConsoleCommand::ReleaseSlot(track, scene) => {
+            controller.release_slot(track, scene);
+            Ok(())
+        }
+        ConsoleCommand::LaunchScene(scene) => controller.launch_scene(scene),
+        ConsoleCommand::StopClip(track) => {
+            controller.stop_clips(track);
+            Ok(())
+        }
+        ConsoleCommand::BackToArrangement => {
+            controller.back_to_arrangement();
+            Ok(())
+        }
+        ConsoleCommand::Quantization(quantization) => {
+            controller.set_launch_quantization(quantization);
+            Ok(())
+        }
+        ConsoleCommand::AddScene(name) => {
+            let scene = controller.add_scene(&name);
+            println!("Scene {} added.", scene + 1);
+            Ok(())
+        }
+        ConsoleCommand::LoadSlot(track, scene, path) => {
+            let text = format!("Loading {} ...", path.display());
+            controller
+                .load_into_slot(path, track, scene, true)
+                .map(|()| println!("{text}"))
+        }
+        ConsoleCommand::SlotMode(track, scene, mode) => {
+            controller.set_slot_mode(track, scene, mode)
+        }
+        ConsoleCommand::SlotLoop(track, scene, looped) => {
+            controller.set_slot_looped(track, scene, looped)
+        }
         ConsoleCommand::Move(id, bar) => controller.move_clip(id, bar),
         ConsoleCommand::ClipLoop(id, bars) => controller.set_clip_loop(id, bars),
         ConsoleCommand::Gain(target, gain) => {

@@ -6,6 +6,9 @@
 //!
 //! All loops are whole bars at 120 BPM, because clips play at their original
 //! speed (there is no warp yet).
+//!
+//! The demo has an arrangement (one clip on the timeline of each track) and
+//! three scenes in the Session view with the same files in the clip slots.
 
 use std::path::{Path, PathBuf};
 
@@ -30,6 +33,9 @@ const RETURN_NAME: &str = "FX";
 /// The master volume in dB. It gives headroom before the limiter.
 const MASTER_VOLUME_DB: f32 = -6.0;
 
+/// The scene names of the Session view, from the top row.
+pub const SCENES: &[&str] = &["Intro", "Groove", "Full"];
+
 /// A file in the folder that marks a demo folder.
 const MARKER_FILE: &str = "audio/drums_main_120.wav";
 
@@ -50,6 +56,9 @@ pub struct DemoTrack {
     pub pan: f32,
     /// The level of the send to the FX return track in dB, or `None` for no send.
     pub send_db: Option<f32>,
+    /// The scenes (indexes in [`SCENES`]) that have this file in a clip slot.
+    /// A loop repeats in the slot, a one-shot plays one time.
+    pub scenes: &'static [usize],
 }
 
 /// The demo tracks, in the order of the mixer strips.
@@ -62,6 +71,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: 0.0,
         pan: 0.0,
         send_db: None,
+        scenes: &[1, 2],
     },
     DemoTrack {
         file: "beat_funky_120.wav",
@@ -71,6 +81,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: -6.0,
         pan: 0.0,
         send_db: None,
+        scenes: &[2],
     },
     DemoTrack {
         file: "hats_filtered_120.wav",
@@ -80,6 +91,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: -4.0,
         pan: -0.3,
         send_db: None,
+        scenes: &[0, 1, 2],
     },
     DemoTrack {
         file: "perc_crossed_120.wav",
@@ -89,6 +101,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: -2.0,
         pan: 0.35,
         send_db: None,
+        scenes: &[2],
     },
     DemoTrack {
         file: "bass_sounder_120.wav",
@@ -98,6 +111,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: -5.0,
         pan: 0.0,
         send_db: None,
+        scenes: &[1, 2],
     },
     DemoTrack {
         file: "vocal_count_in.wav",
@@ -107,6 +121,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: 2.0,
         pan: 0.0,
         send_db: Some(-6.0),
+        scenes: &[0],
     },
     DemoTrack {
         file: "vocal_word_up.wav",
@@ -116,6 +131,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: 6.0,
         pan: 0.0,
         send_db: Some(-6.0),
+        scenes: &[1],
     },
     DemoTrack {
         file: "vocal_check_this_out.wav",
@@ -125,6 +141,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: 2.0,
         pan: 0.0,
         send_db: Some(-6.0),
+        scenes: &[2],
     },
     DemoTrack {
         file: "fx_alien_shot.wav",
@@ -134,6 +151,7 @@ pub const TRACKS: &[DemoTrack] = &[
         volume_db: 1.0,
         pan: 0.0,
         send_db: Some(-3.0),
+        scenes: &[],
     },
 ];
 
@@ -177,6 +195,9 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         ChannelParam::Volume(db_to_gain(MASTER_VOLUME_DB)),
     )?;
     let fx = controller.add_return(RETURN_NAME);
+    for scene in SCENES {
+        controller.add_scene(scene);
+    }
 
     for track in TRACKS {
         let path = dir.join("audio").join(track.file);
@@ -186,6 +207,10 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         controller.set_channel(target, ChannelParam::Pan(track.pan))?;
         if let Some(db) = track.send_db {
             controller.set_send(id, fx, db_to_gain(db), false)?;
+        }
+        for &scene in track.scenes {
+            let looped = track.loop_bars.is_some();
+            controller.load_into_slot(dir.join("audio").join(track.file), id, scene, looped)?;
         }
     }
     Ok(())
@@ -228,6 +253,23 @@ mod tests {
             let path = source_dir().join("audio").join(track.file);
             let audio = import_audio_file(&path, &options).unwrap();
             assert_eq!(audio.frames % frames_per_bar, 0, "{}", track.file);
+        }
+    }
+
+    #[test]
+    fn slots_use_existing_scenes_and_each_scene_has_clips() {
+        for track in TRACKS {
+            assert!(
+                track.scenes.iter().all(|&s| s < SCENES.len()),
+                "{}",
+                track.name
+            );
+        }
+        for scene in 0..SCENES.len() {
+            assert!(
+                TRACKS.iter().any(|t| t.scenes.contains(&scene)),
+                "scene {scene}"
+            );
         }
     }
 

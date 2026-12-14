@@ -1,9 +1,10 @@
-//! The project: tracks, return tracks, the master track and the sends.
+//! The project: tracks, return tracks, the master track, the sends and the scenes.
 
 use std::fmt;
 use std::path::PathBuf;
 
 use crate::clip::ClipModel;
+use crate::session::{SceneModel, SlotModel};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -90,8 +91,10 @@ pub struct TrackModel {
     pub name: String,
     /// The source audio file, or `None`.
     pub file: Option<PathBuf>,
-    /// The clip, or `None` for an empty track.
+    /// The clip on the timeline (the arrangement clip), or `None`.
     pub clip: Option<ClipModel>,
+    /// The clip slots of the Session view: one for each scene.
+    pub slots: Vec<Option<SlotModel>>,
     /// The mixer channel.
     pub channel: ChannelModel,
     /// The sends. A return track without a send entry gets no signal.
@@ -119,6 +122,7 @@ pub struct ReturnModel {
 pub struct Project {
     tracks: Vec<TrackModel>,
     returns: Vec<ReturnModel>,
+    scenes: Vec<SceneModel>,
     master: ChannelModel,
     next_track: u32,
     next_return: u32,
@@ -136,6 +140,7 @@ impl Project {
         Self {
             tracks: Vec::new(),
             returns: Vec::new(),
+            scenes: Vec::new(),
             master: ChannelModel::default(),
             next_track: 1,
             next_return: 1,
@@ -157,6 +162,54 @@ impl Project {
         &self.master
     }
 
+    /// The scenes, from the top row.
+    pub fn scenes(&self) -> &[SceneModel] {
+        &self.scenes
+    }
+
+    /// Add a scene at the bottom. Each track gets an empty slot. Give the scene index.
+    pub fn add_scene(&mut self, name: impl Into<String>) -> usize {
+        self.scenes.push(SceneModel { name: name.into() });
+        for track in &mut self.tracks {
+            track.slots.push(None);
+        }
+        self.scenes.len() - 1
+    }
+
+    /// Remove a scene and its slots. Give the removed scene.
+    pub fn remove_scene(&mut self, scene: usize) -> Option<SceneModel> {
+        if scene >= self.scenes.len() {
+            return None;
+        }
+        for track in &mut self.tracks {
+            track.slots.remove(scene);
+        }
+        Some(self.scenes.remove(scene))
+    }
+
+    /// The clip slot of a track in a scene. `None` if the slot is empty or does not exist.
+    pub fn slot(&self, track: TrackId, scene: usize) -> Option<&SlotModel> {
+        self.track(track)?.slots.get(scene)?.as_ref()
+    }
+
+    /// The clip slot of a track in a scene, for a change.
+    pub fn slot_mut(&mut self, track: TrackId, scene: usize) -> Option<&mut SlotModel> {
+        self.track_mut(track)?.slots.get_mut(scene)?.as_mut()
+    }
+
+    /// Put a clip into a slot, or empty the slot (`None`). Give the old content.
+    ///
+    /// Gives `None` if the track or the scene does not exist.
+    pub fn set_slot(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        slot: Option<SlotModel>,
+    ) -> Option<Option<SlotModel>> {
+        let cell = self.track_mut(track)?.slots.get_mut(scene)?;
+        Some(std::mem::replace(cell, slot))
+    }
+
     /// Add a track. Give its ID.
     pub fn add_track(
         &mut self,
@@ -171,6 +224,7 @@ impl Project {
             name: name.into(),
             file,
             clip,
+            slots: vec![None; self.scenes.len()],
             channel: ChannelModel::default(),
             sends: Vec::new(),
             test_latency: 0,
@@ -280,6 +334,57 @@ mod tests {
         let c = project.add_track("c", None, None);
         assert_eq!((a, b, c), (TrackId(1), TrackId(2), TrackId(3)));
         assert_eq!(project.add_return("A"), ReturnId(1));
+    }
+
+    fn slot(name: &str) -> SlotModel {
+        use std::sync::Arc;
+
+        use sounder_core::buffer::AudioBuffer;
+
+        use crate::clip::{ClipParams, ClipSource};
+
+        SlotModel {
+            name: name.into(),
+            file: None,
+            clip: ClipModel {
+                source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0]]))),
+                sample_rate: 48_000,
+                params: ClipParams::full(1, 0.0, 48_000.0),
+            },
+            mode: crate::LaunchMode::Trigger,
+        }
+    }
+
+    #[test]
+    fn scenes_give_each_track_a_slot() {
+        let mut project = Project::new();
+        let a = project.add_track("a", None, None);
+        assert_eq!(project.add_scene("one"), 0);
+        let b = project.add_track("b", None, None);
+        assert_eq!(project.add_scene("two"), 1);
+        assert_eq!(project.track(a).unwrap().slots.len(), 2);
+        assert_eq!(project.track(b).unwrap().slots.len(), 2);
+    }
+
+    #[test]
+    fn set_slot_and_remove_scene() {
+        let mut project = Project::new();
+        let track = project.add_track("a", None, None);
+        project.add_scene("one");
+        project.add_scene("two");
+        assert!(
+            project
+                .set_slot(track, 1, Some(slot("loop")))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(project.slot(track, 1).unwrap().name, "loop");
+        assert!(project.set_slot(track, 5, Some(slot("x"))).is_none());
+
+        project.remove_scene(0).unwrap();
+        assert_eq!(project.scenes().len(), 1);
+        assert_eq!(project.slot(track, 0).unwrap().name, "loop");
+        assert!(project.remove_scene(3).is_none());
     }
 
     #[test]

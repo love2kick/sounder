@@ -5,8 +5,10 @@
 
 pub mod clip;
 pub mod project;
+pub mod session;
 
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use project::{
     ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
 };
+pub use session::{LaunchMode, Quantization, SceneModel, SlotModel, SlotState};

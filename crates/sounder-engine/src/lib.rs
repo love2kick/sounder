@@ -18,6 +18,7 @@ mod engine;
 mod graph;
 mod metronome;
 mod mixer;
+mod session;
 mod transport;
 
 pub use clip::{ClipPlayer, TransportFrame};
@@ -27,7 +28,9 @@ pub use engine::{
 };
 pub use graph::{RenderGraph, compile};
 pub use mixer::{ChannelParam, MeterLevels};
+pub use session::{LaneStatus, Queued};
 pub use sounder_model::{
-    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, ReturnId, TrackId,
+    ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, LaunchMode, Quantization,
+    ReturnId, TrackId,
 };
 pub use transport::{Beat, LoopRange, Transport};

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
-use sounder_engine::{ChannelTarget, MAX_FREQUENCY, MIN_FREQUENCY, ReturnId, TrackId};
+use sounder_engine::{
+    ChannelTarget, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY, Quantization, ReturnId, TrackId,
+};
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -27,6 +29,18 @@ Tracks:
   move <TRACK> <BAR>  Move the clip of a track to the start of a bar.
   cliploop <TRACK> <BARS>  Repeat the clip content for a number of bars.
   cliploop <TRACK> off     Play the clip content one time.
+Session (SCENE is a scene number from 1):
+  session             Show the clip slots: tracks are columns, scenes are rows.
+  launch <TRACK> <SCENE>   Press a clip slot. The launch mode of the slot gives the effect.
+  release <TRACK> <SCENE>  Release a clip slot (stops gate and repeat slots).
+  scene <SCENE>       Launch all clips of a scene.
+  stopclip <TRACK>|all     Stop the session clip of a track or of all tracks.
+  arrangement         Stop all session clips and play the arrangement again.
+  quant <Q>           Set the launch grid: none, 1/16, 1/8, 1/4, 1, 2 or 4 bars.
+  addscene [NAME]     Add a scene at the bottom.
+  loadslot <TRACK> <SCENE> <PATH>  Load an audio file into a clip slot (looped).
+  slotmode <TRACK> <SCENE> <MODE>  Set the launch mode: trigger, gate, toggle or repeat.
+  slotloop <TRACK> <SCENE> on|off  Repeat the slot clip until a stop, or play it one time.
 Mixer (CHANNEL is a track number, a return track such as `r1`, or `master`):
   mixer               Show the mixer: volume, pan, mute, solo and sends.
   meters              Show the peak and RMS levels of all channels.
@@ -123,6 +137,28 @@ pub enum ConsoleCommand {
     Move(TrackId, u64),
     /// Repeat the clip content for a number of bars, or play it one time (`None`).
     ClipLoop(TrackId, Option<u64>),
+    /// Show the clip slots.
+    Session,
+    /// Press a clip slot (track, scene index).
+    LaunchSlot(TrackId, usize),
+    /// Release a clip slot (track, scene index).
+    ReleaseSlot(TrackId, usize),
+    /// Launch a scene (scene index).
+    LaunchScene(usize),
+    /// Stop the session clip of a track, or of all tracks for `None`.
+    StopClip(Option<TrackId>),
+    /// Stop all session clips and play the arrangement again.
+    BackToArrangement,
+    /// Set the launch grid.
+    Quantization(Quantization),
+    /// Add a scene with a name. An empty name gives a default name.
+    AddScene(String),
+    /// Load an audio file into a clip slot (track, scene index).
+    LoadSlot(TrackId, usize, PathBuf),
+    /// Set the launch mode of a clip slot (track, scene index).
+    SlotMode(TrackId, usize, LaunchMode),
+    /// Set if a slot clip repeats (track, scene index).
+    SlotLoop(TrackId, usize, bool),
     /// Set the tone frequency in Hz.
     Frequency(f32),
     /// Set the tone volume as a linear gain.
@@ -147,6 +183,27 @@ pub enum ConsoleCommand {
 ///
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
+    // A path can have spaces: `loadslot` takes the rest of the line after the slot.
+    if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
+        let message = "Type `loadslot <TRACK> <SCENE> <PATH>`.";
+        let (track, rest) = rest
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .ok_or(message)?;
+        let (scene, path) = rest
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .ok_or(message)?;
+        let path = path.trim().trim_matches(|c| c == '"' || c == '\'');
+        if path.is_empty() {
+            return Err(message.into());
+        }
+        return Ok(Some(ConsoleCommand::LoadSlot(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            PathBuf::from(path),
+        )));
+    }
     // A path can have spaces: `load` takes the rest of the line.
     if let Some(rest) = line.trim_start().strip_prefix("load")
         && (rest.is_empty() || rest.starts_with(char::is_whitespace))
@@ -213,6 +270,31 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("cliploop", [track, bars]) => {
             ConsoleCommand::ClipLoop(parse_track(track)?, Some(parse_loop_bars(bars)?))
         }
+        ("session", []) => ConsoleCommand::Session,
+        ("launch", [track, scene]) => {
+            ConsoleCommand::LaunchSlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("release", [track, scene]) => {
+            ConsoleCommand::ReleaseSlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("scene", [scene]) => ConsoleCommand::LaunchScene(parse_scene(scene)?),
+        ("stopclip", ["all"]) => ConsoleCommand::StopClip(None),
+        ("stopclip", [track]) => ConsoleCommand::StopClip(Some(parse_track(track)?)),
+        ("arrangement", []) => ConsoleCommand::BackToArrangement,
+        ("quant", [value]) => ConsoleCommand::Quantization(parse_quantization(value)?),
+        ("addscene", name) => ConsoleCommand::AddScene(name.join(" ")),
+        ("slotmode", [track, scene, mode]) => ConsoleCommand::SlotMode(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            LaunchMode::parse(mode).ok_or_else(|| {
+                format!("`{mode}` is not a launch mode. Type trigger, gate, toggle or repeat.")
+            })?,
+        ),
+        ("slotloop", [track, scene, state]) => ConsoleCommand::SlotLoop(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            parse_on_off(state)?,
+        ),
         ("freq", [hz]) => ConsoleCommand::Frequency(parse_frequency(hz)?),
         ("vol", [volume]) => ConsoleCommand::Volume(parse_gain(volume, 0.0)?),
         ("peak", []) => ConsoleCommand::Peak,
@@ -224,7 +306,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "latency"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
-            | "devices" | "help" | "quit" | "exit",
+            | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
+            | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop",
             _,
         ) => {
             return Err(format!(
@@ -313,6 +396,21 @@ fn parse_latency(value: &str) -> Result<u32, String> {
         ));
     }
     Ok(frames)
+}
+
+/// Read a scene number (from 1). Give the scene index (from 0).
+fn parse_scene(value: &str) -> Result<usize, String> {
+    let scene: usize = parse_number(value)?;
+    if scene == 0 {
+        return Err("Scene numbers start at 1. Type `session` to see them.".into());
+    }
+    Ok(scene - 1)
+}
+
+fn parse_quantization(value: &str) -> Result<Quantization, String> {
+    Quantization::parse(value).ok_or_else(|| {
+        format!("`{value}` is not a launch grid. Type none, 1/16, 1/8, 1/4, 1, 2 or 4.")
+    })
 }
 
 fn parse_loop_bars(value: &str) -> Result<u64, String> {
@@ -568,6 +666,56 @@ mod tests {
             Ok(Some(ConsoleCommand::Latency(TrackId(2), 256)))
         );
         assert!(parse("latency 2 99999").is_err());
+    }
+
+    #[test]
+    fn reads_session_commands() {
+        use ConsoleCommand as C;
+        assert_eq!(parse("session"), Ok(Some(C::Session)));
+        assert_eq!(parse("launch 2 3"), Ok(Some(C::LaunchSlot(TrackId(2), 2))));
+        assert_eq!(
+            parse("release 2 1"),
+            Ok(Some(C::ReleaseSlot(TrackId(2), 0)))
+        );
+        assert_eq!(parse("scene 1"), Ok(Some(C::LaunchScene(0))));
+        assert_eq!(parse("stopclip all"), Ok(Some(C::StopClip(None))));
+        assert_eq!(parse("stopclip 4"), Ok(Some(C::StopClip(Some(TrackId(4))))));
+        assert_eq!(parse("arrangement"), Ok(Some(C::BackToArrangement)));
+        assert_eq!(
+            parse("quant 1/16"),
+            Ok(Some(C::Quantization(Quantization::Sixteenth)))
+        );
+        assert_eq!(
+            parse("quant none"),
+            Ok(Some(C::Quantization(Quantization::None)))
+        );
+        assert_eq!(parse("addscene Drop"), Ok(Some(C::AddScene("Drop".into()))));
+        assert_eq!(
+            parse("slotmode 1 2 gate"),
+            Ok(Some(C::SlotMode(TrackId(1), 1, LaunchMode::Gate)))
+        );
+        assert_eq!(
+            parse("slotloop 1 2 off"),
+            Ok(Some(C::SlotLoop(TrackId(1), 1, false)))
+        );
+        assert!(parse("scene 0").is_err());
+        assert!(parse("quant 3").is_err());
+        assert!(parse("slotmode 1 1 hold").is_err());
+        assert!(parse("launch 1").is_err());
+    }
+
+    #[test]
+    fn reads_loadslot_with_spaces_in_path() {
+        assert_eq!(
+            parse("loadslot 3 2 /tmp/my loop.wav"),
+            Ok(Some(ConsoleCommand::LoadSlot(
+                TrackId(3),
+                1,
+                PathBuf::from("/tmp/my loop.wav")
+            )))
+        );
+        assert!(parse("loadslot 3 2").is_err());
+        assert!(parse("loadslot x 2 /a.wav").is_err());
     }
 
     #[test]

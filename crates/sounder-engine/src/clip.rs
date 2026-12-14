@@ -76,6 +76,8 @@ pub struct ClipPlayer {
     /// The transport generation of the last sync, or `None` to force a sync.
     generation: Option<u64>,
     playing: bool,
+    /// Tells if the player fades out and ignores the transport. See [`ClipPlayer::release`].
+    released: bool,
     slot_hint: usize,
     /// The last chunk that the play hint points to.
     hinted_chunk: Option<u64>,
@@ -93,6 +95,7 @@ impl ClipPlayer {
             fading: Voice::silent(declick),
             generation: None,
             playing: false,
+            released: false,
             slot_hint: 0,
             hinted_chunk: None,
             declick,
@@ -123,6 +126,7 @@ impl ClipPlayer {
         self.current = old.current;
         self.fading = old.fading;
         self.playing = old.playing;
+        self.released = old.released;
         self.slot_hint = old.slot_hint;
         self.hinted_chunk = old.hinted_chunk;
         self.generation = if self.params == old.params {
@@ -130,6 +134,38 @@ impl ClipPlayer {
         } else {
             None
         };
+    }
+
+    /// Continue the full play state of `old`, with its clip settings.
+    ///
+    /// A session clip uses this on a graph swap: its start is the launch
+    /// position, not the start in the model. Nothing moves if the audio data
+    /// is different.
+    pub(crate) fn take_play_state_from(&mut self, old: &ClipPlayer) {
+        if self.source.same_data(&old.source) {
+            // With the same settings, `take_state_from` also keeps the sync state.
+            self.params = old.params;
+            self.take_state_from(old);
+        }
+    }
+
+    /// Fade out now. The player reads the content during the fade and ignores
+    /// the transport until the next [`ClipPlayer::set_params`].
+    pub(crate) fn release(&mut self) {
+        self.released = true;
+        self.current.envelope.set_target(0.0);
+        self.fading.envelope.set_target(0.0);
+    }
+
+    /// Tell if both voices are silent.
+    pub(crate) fn is_silent(&self) -> bool {
+        !self.current.is_active() && !self.fading.is_active()
+    }
+
+    /// Tell if the clip played to its end and the fade of a jump is complete.
+    pub(crate) fn has_ended(&self, samples_per_tick: f64) -> bool {
+        let region = region_frames(&self.params, samples_per_tick);
+        self.current.frame >= 0 && self.current.frame as u64 >= region && !self.fading.is_active()
     }
 
     /// Change the clip settings. The player syncs to the transport again at the next sample.
@@ -141,11 +177,14 @@ impl ClipPlayer {
             Some(self.params.source_start),
         );
         self.generation = None;
+        self.released = false;
     }
 
     /// Give the left and right sample for the current transport sample.
     pub fn next_frame(&mut self, transport: &TransportFrame) -> (f32, f32) {
-        if self.generation != Some(transport.generation) || self.playing != transport.playing {
+        let moved =
+            self.generation != Some(transport.generation) || self.playing != transport.playing;
+        if moved && !self.released {
             self.sync(transport);
         }
 

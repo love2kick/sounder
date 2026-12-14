@@ -5,12 +5,14 @@
 //! 1. Calls [`Controller::tick`]: reads the engine status, finished imports and
 //!    device events. This never waits for the audio thread.
 //! 2. Updates the meter displays.
-//! 3. Shows the views. The views give a list of [`Action`] values.
+//! 3. Shows the views: the transport bar and the Session view or the mixer.
+//!    The views give a list of [`Action`] values.
 //! 4. Applies the actions to the controller.
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
 mod mixer;
+mod session;
 mod transport;
 
 use std::collections::VecDeque;
@@ -21,11 +23,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Ui};
 use sounder_core::level::{db_to_gain, gain_to_db};
-use sounder_engine::ChannelTarget;
+use sounder_engine::{ChannelTarget, TrackId};
 
 use crate::controller::{Controller, Notice, NoticeKind};
 use actions::{AUDIO_EXTENSIONS, Action};
 use mixer::MeterDisplay;
+use session::SessionUi;
 
 /// The frame time when something moves: 60 frames per second.
 const ACTIVE_FRAME: Duration = Duration::from_millis(16);
@@ -61,6 +64,18 @@ pub fn run(controller: Controller) -> anyhow::Result<()> {
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
 }
 
+/// The view in the center of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// The grid of clip slots.
+    Session,
+    /// The channel strips.
+    Mixer,
+}
+
+/// The result of a file dialog: the files, and the clip slot for a slot dialog.
+type DialogResult = (Option<Vec<PathBuf>>, Option<(TrackId, usize)>);
+
 /// The state of the window.
 struct SounderApp {
     /// The controller. `None` after the window closed.
@@ -73,7 +88,9 @@ struct SounderApp {
     log: VecDeque<Notice>,
     show_log: bool,
     /// The result of an open file dialog.
-    dialog: Option<Receiver<Option<Vec<PathBuf>>>>,
+    dialog: Option<Receiver<DialogResult>>,
+    view: View,
+    session: SessionUi,
 }
 
 impl SounderApp {
@@ -86,6 +103,8 @@ impl SounderApp {
             log: VecDeque::new(),
             show_log: false,
             dialog: None,
+            view: View::Session,
+            session: SessionUi::default(),
         }
     }
 
@@ -97,32 +116,45 @@ impl SounderApp {
     }
 
     /// Open the file dialog in a separate thread. The dialog blocks, the window must not.
-    fn open_file_dialog(&mut self, ctx: &egui::Context) {
+    ///
+    /// `slot` is the clip slot (track, scene index) for the file, or `None` for new tracks.
+    fn open_file_dialog(&mut self, ctx: &egui::Context, slot: Option<(TrackId, usize)>) {
         if self.dialog.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let files = rfd::FileDialog::new()
-                .set_title("Load audio files")
+            let dialog = rfd::FileDialog::new()
                 .add_filter("Audio files", AUDIO_EXTENSIONS)
-                .add_filter("All files", &["*"])
-                .pick_files();
+                .add_filter("All files", &["*"]);
+            let files = match slot {
+                Some(_) => dialog
+                    .set_title("Load an audio file into the clip slot")
+                    .pick_file()
+                    .map(|file| vec![file]),
+                None => dialog.set_title("Load audio files").pick_files(),
+            };
             // The receiver is gone only when the window closed.
-            let _ = tx.send(files);
+            let _ = tx.send((files, slot));
             ctx.request_repaint();
         });
         self.dialog = Some(rx);
     }
 
-    /// Give the files from a closed file dialog.
-    fn poll_file_dialog(&mut self) -> Option<Vec<PathBuf>> {
+    /// Give the actions for the files from a closed file dialog.
+    fn poll_file_dialog(&mut self) -> Option<Action> {
         let result = self.dialog.as_ref()?.try_recv();
         match result {
-            Ok(files) => {
+            Ok((files, slot)) => {
                 self.dialog = None;
-                files
+                let mut files = files?;
+                match slot {
+                    Some((track, scene)) => {
+                        Some(Action::LoadSlot(files.swap_remove(0), track, scene))
+                    }
+                    None => Some(Action::Load(files)),
+                }
             }
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -252,25 +284,31 @@ impl eframe::App for SounderApp {
         self.update_meters(&mut controller, seconds);
 
         let mut actions = Vec::new();
-        if let Some(files) = self.poll_file_dialog() {
-            actions.push(Action::Load(files));
+        if let Some(action) = self.poll_file_dialog() {
+            actions.push(action);
         }
-        let dropped: Vec<PathBuf> = ctx.input(|input| {
-            input
+        let (dropped, drop_position) = ctx.input(|input| {
+            let files: Vec<PathBuf> = input
                 .raw
                 .dropped_files
                 .iter()
                 .map(|file| file.path().to_owned())
-                .collect()
+                .collect();
+            (files, input.pointer.latest_pos())
         });
-        if !dropped.is_empty() {
-            actions.push(Action::Load(dropped));
-        }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|input| input.key_pressed(Key::Space)) {
-            if controller.settings().playing {
-                actions.push(Action::Stop);
-            } else {
-                actions.push(Action::Play);
+        if !ctx.egui_wants_keyboard_input() {
+            if ctx.input(|input| input.key_pressed(Key::Space)) {
+                if controller.settings().playing {
+                    actions.push(Action::Stop);
+                } else {
+                    actions.push(Action::Play);
+                }
+            }
+            if ctx.input(|input| input.key_pressed(Key::Tab)) {
+                self.view = match self.view {
+                    View::Session => View::Mixer,
+                    View::Mixer => View::Session,
+                };
             }
         }
 
@@ -283,22 +321,59 @@ impl eframe::App for SounderApp {
             self.status_bar(ui, &controller);
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            mixer::show(
-                ui,
-                controller.project(),
-                controller.settings().time_signature,
-                &self.meters,
-                self.limiter_gain,
-                &mut actions,
-            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.view, View::Session, "Session")
+                    .on_hover_text("The grid of clip slots (Tab)");
+                ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
+                    .on_hover_text("The channel strips (Tab)");
+            });
+            ui.separator();
+            match self.view {
+                View::Session => session::show(ui, &controller, &mut self.session, &mut actions),
+                View::Mixer => mixer::show(
+                    ui,
+                    controller.project(),
+                    controller.settings().time_signature,
+                    &self.meters,
+                    self.limiter_gain,
+                    &mut actions,
+                ),
+            }
         });
+
+        // A file dropped on a clip slot goes into the slot. Other files make new tracks.
+        if !dropped.is_empty() {
+            let slot = drop_position
+                .filter(|_| self.view == View::Session)
+                .and_then(|position| self.session.slot_at(position));
+            match slot {
+                Some((track, scene)) => {
+                    let mut files = dropped.into_iter();
+                    if let Some(file) = files.next() {
+                        actions.push(Action::LoadSlot(file, track, scene));
+                    }
+                    let rest: Vec<PathBuf> = files.collect();
+                    if !rest.is_empty() {
+                        actions.push(Action::Load(rest));
+                    }
+                }
+                None => actions.push(Action::Load(dropped)),
+            }
+        }
         self.log_window(&ctx);
         drop_overlay(&ctx);
 
         for action in actions {
-            if action == Action::OpenFileDialog {
-                self.open_file_dialog(&ctx);
-                continue;
+            match action {
+                Action::OpenFileDialog => {
+                    self.open_file_dialog(&ctx, None);
+                    continue;
+                }
+                Action::OpenSlotDialog(track, scene) => {
+                    self.open_file_dialog(&ctx, Some((track, scene)));
+                    continue;
+                }
+                _ => {}
             }
             if let Err(text) = actions::apply(&mut controller, action) {
                 self.add_notice(Notice {
@@ -309,6 +384,7 @@ impl eframe::App for SounderApp {
         }
 
         let busy = controller.settings().playing
+            || controller.has_queued_actions()
             || controller.pending_imports() > 0
             || self.dialog.is_some()
             || self.meters_move();
@@ -343,7 +419,7 @@ fn drop_overlay(ctx: &egui::Context) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "Drop audio files to load them into new tracks",
+        "Drop audio files: on a clip slot, or anywhere for new tracks",
         egui::FontId::proportional(24.0),
         Color32::WHITE,
     );

@@ -22,6 +22,17 @@ pub enum ImportKind {
     Place(TrackId, ClipPlacement),
     /// Replace the clip of a track. The engine sample rate changed.
     Reload(TrackId),
+    /// Put the clip into a clip slot (track, scene index).
+    Slot {
+        /// The track.
+        track: TrackId,
+        /// The scene index.
+        scene: usize,
+        /// Tells if the clip repeats until a stop.
+        looped: bool,
+    },
+    /// Replace the clip of a clip slot (track, scene index). The engine sample rate changed.
+    ReloadSlot(TrackId, usize),
 }
 
 /// The position of a new clip on the timeline.

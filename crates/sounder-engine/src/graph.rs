@@ -4,7 +4,9 @@
 //! to the engine. The graph is a flat structure: the audio thread processes it
 //! without allocation. The signal flow for each frame:
 //!
-//! 1. Each track: clip player → test device → latency compensation → channel.
+//! 1. Each track: (arrangement clip + session clips) → test device → latency
+//!    compensation → channel. A session clip that plays mutes the arrangement
+//!    clip of its track (see [`crate::session`]).
 //! 2. Each track send adds the signal before the channel (pre-fader) or after
 //!    it (post-fader) to the input of a return track.
 //! 3. Each return track: input → channel.
@@ -16,10 +18,11 @@
 //! transport and the metronome.
 
 use sounder_dsp::{DelayLine, SmoothedValue};
-use sounder_model::{ChannelTarget, ClipParams, Project, ReturnId, TrackId};
+use sounder_model::{ChannelTarget, ClipParams, LaunchMode, Project, ReturnId, TrackId};
 
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
+use crate::session::{LaneStatus, SessionLane};
 
 /// The length of a send level ramp in seconds.
 const SEND_RAMP_SECONDS: f32 = 0.02;
@@ -34,7 +37,9 @@ struct SendNode {
 /// A track in the render graph.
 struct TrackNode {
     id: TrackId,
+    /// The arrangement clip.
     player: Option<ClipPlayer>,
+    session: SessionLane,
     /// The test device: a pure delay that reports its latency.
     device: DelayLine,
     /// The delay that brings this track to the latency of the slowest track.
@@ -112,6 +117,7 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
             TrackNode {
                 id: track.id,
                 player,
+                session: SessionLane::new(track, sample_rate),
                 device: DelayLine::new(track.test_latency as usize),
                 compensation: DelayLine::new((latency - track.test_latency) as usize),
                 strip: ChannelStrip::new(&track.channel, rate),
@@ -178,6 +184,7 @@ impl RenderGraph {
             if let (Some(player), Some(old_player)) = (&mut track.player, &previous.player) {
                 player.take_state_from(old_player);
             }
+            track.session.take_state_from(&previous.session);
             track.device.copy_state_from(&previous.device);
             track.compensation.copy_state_from(&previous.compensation);
             track.strip.take_state_from(&previous.strip);
@@ -262,6 +269,66 @@ impl RenderGraph {
         }
     }
 
+    fn session_mut(&mut self, track: TrackId) -> Option<&mut SessionLane> {
+        self.tracks
+            .iter_mut()
+            .find(|t| t.id == track)
+            .map(|t| &mut t.session)
+    }
+
+    /// Handle a press on a clip slot. `now` fires the action at the next frame.
+    pub(crate) fn press_slot(&mut self, track: TrackId, slot: usize, now: bool) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.press(slot, now);
+        }
+    }
+
+    /// Handle the release of a clip slot.
+    pub(crate) fn release_slot(&mut self, track: TrackId, slot: usize, now: bool) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.release(slot, now);
+        }
+    }
+
+    /// Change the launch mode of a clip slot.
+    pub(crate) fn set_slot_mode(&mut self, track: TrackId, slot: usize, mode: LaunchMode) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.set_mode(slot, mode);
+        }
+    }
+
+    /// Launch all slots of a scene. Tracks with an empty slot stop.
+    pub(crate) fn launch_scene(&mut self, scene: usize, now: bool) {
+        for track in &mut self.tracks {
+            track.session.launch(scene, now);
+        }
+    }
+
+    /// Stop the session clip of a track, or of all tracks for `None`.
+    pub(crate) fn stop_clips(&mut self, track: Option<TrackId>, now: bool) {
+        for node in &mut self.tracks {
+            if track.is_none_or(|id| id == node.id) {
+                node.session.stop(now);
+            }
+        }
+    }
+
+    /// Stop all session clips now and play the arrangement clips again.
+    pub(crate) fn back_to_arrangement(&mut self) {
+        for track in &mut self.tracks {
+            track.session.back_to_arrangement();
+        }
+    }
+
+    /// Give the session state of each track that changed. `report` gives `false`
+    /// if it cannot take more now.
+    pub(crate) fn report_session(&mut self, mut report: impl FnMut(TrackId, LaneStatus) -> bool) {
+        for track in &mut self.tracks {
+            let id = track.id;
+            track.session.report_change(|status| report(id, status));
+        }
+    }
+
     /// Calculate the solo state of the tracks and of the return tracks again.
     ///
     /// A soloed track silences the tracks without solo. A soloed return track
@@ -290,7 +357,13 @@ impl RenderGraph {
     }
 
     /// Process one frame. Give the output of the master channel.
-    pub(crate) fn process_frame(&mut self, transport: &TransportFrame) -> (f32, f32) {
+    ///
+    /// `grid` is the launch grid step in ticks, or `None` for launches at once.
+    pub(crate) fn process_frame(
+        &mut self,
+        transport: &TransportFrame,
+        grid: Option<f64>,
+    ) -> (f32, f32) {
         // The players read ahead by the graph latency. The delays bring them back in time.
         let ahead = TransportFrame {
             position: transport.position + f64::from(self.latency) / transport.samples_per_tick,
@@ -302,10 +375,14 @@ impl RenderGraph {
 
         let mut sum = (0.0, 0.0);
         for track in &mut self.tracks {
-            let (left, right) = track
+            let level = track.session.next_arrangement_level();
+            let (arr_left, arr_right) = track
                 .player
                 .as_mut()
                 .map_or((0.0, 0.0), |player| player.next_frame(&ahead));
+            let (session_left, session_right) = track.session.process(&ahead, grid);
+            let left = arr_left * level + session_left;
+            let right = arr_right * level + session_right;
             let (left, right) = track.device.process(left, right);
             let (left, right) = track.compensation.process(left, right);
             let (pre, post) = track.strip.process(left, right);
@@ -379,7 +456,7 @@ mod tests {
                     loop_start: transport.active_loop_start(),
                 };
                 transport.step();
-                graph.process_frame(&frame).0
+                graph.process_frame(&frame, None).0
             })
             .collect()
     }

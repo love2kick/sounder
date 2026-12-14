@@ -7,7 +7,9 @@
 use std::path::PathBuf;
 
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget, ClipParams, LoopRange, ReturnId, TrackId};
+use sounder_engine::{
+    ChannelParam, ChannelTarget, ClipParams, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
+};
 
 use crate::controller::Controller;
 
@@ -67,9 +69,35 @@ pub enum Action {
     AddReturn,
     /// Remove a return track.
     RemoveReturn(ReturnId),
+    /// Press a clip slot (track, scene index).
+    PressSlot(TrackId, usize),
+    /// Release a clip slot (track, scene index).
+    ReleaseSlot(TrackId, usize),
+    /// Launch a scene (scene index).
+    LaunchScene(usize),
+    /// Stop the session clip of a track, or of all tracks for `None`.
+    StopClips(Option<TrackId>),
+    /// Stop all session clips and play the arrangement again.
+    BackToArrangement,
+    /// Set the launch grid.
+    Quantization(Quantization),
+    /// Add a scene.
+    AddScene,
+    /// Remove a scene (scene index).
+    RemoveScene(usize),
+    /// Open the file dialog for a clip slot (track, scene index).
+    OpenSlotDialog(TrackId, usize),
+    /// Load an audio file into a clip slot. The clip is looped.
+    LoadSlot(PathBuf, TrackId, usize),
+    /// Empty a clip slot (track, scene index).
+    ClearSlot(TrackId, usize),
+    /// Set the launch mode of a clip slot (track, scene index).
+    SlotMode(TrackId, usize, LaunchMode),
+    /// Set if the clip of a slot repeats (track, scene index).
+    SlotLoop(TrackId, usize, bool),
 }
 
-/// Apply an action. The file dialog action is not applied here: the window opens the dialog.
+/// Apply an action. The file dialog actions are not applied here: the window opens the dialog.
 ///
 /// # Errors
 ///
@@ -90,7 +118,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             }
         }
         Action::Metronome(enabled) => controller.set_metronome(enabled),
-        Action::OpenFileDialog => {}
+        Action::OpenFileDialog | Action::OpenSlotDialog(..) => {}
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
@@ -110,6 +138,24 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_return("");
         }
         Action::RemoveReturn(id) => controller.remove_return(id)?,
+        Action::PressSlot(track, scene) => controller.press_slot(track, scene),
+        Action::ReleaseSlot(track, scene) => controller.release_slot(track, scene),
+        Action::LaunchScene(scene) => controller.launch_scene(scene)?,
+        Action::StopClips(track) => controller.stop_clips(track),
+        Action::BackToArrangement => controller.back_to_arrangement(),
+        Action::Quantization(quantization) => controller.set_launch_quantization(quantization),
+        Action::AddScene => {
+            controller.add_scene("");
+        }
+        Action::RemoveScene(scene) => controller.remove_scene(scene)?,
+        Action::LoadSlot(path, track, scene) => {
+            controller.load_into_slot(path, track, scene, true)?;
+        }
+        Action::ClearSlot(track, scene) => controller.clear_slot(track, scene)?,
+        Action::SlotMode(track, scene, mode) => controller.set_slot_mode(track, scene, mode)?,
+        Action::SlotLoop(track, scene, looped) => {
+            controller.set_slot_looped(track, scene, looped)?;
+        }
     }
     Ok(())
 }

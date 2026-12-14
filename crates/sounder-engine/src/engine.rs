@@ -3,12 +3,13 @@
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
-use sounder_model::{ChannelTarget, ClipParams, ReturnId, TrackId};
+use sounder_model::{ChannelTarget, ClipParams, LaunchMode, Quantization, ReturnId, TrackId};
 
 use crate::clip::TransportFrame;
 use crate::graph::RenderGraph;
 use crate::metronome::Metronome;
 use crate::mixer::{ChannelParam, MeterLevels};
+use crate::session::LaneStatus;
 use crate::transport::{LoopRange, Transport};
 
 /// The lowest tone frequency in Hz.
@@ -82,6 +83,22 @@ pub enum Command {
     },
     /// Change the clip settings of a track.
     SetClipParams(TrackId, ClipParams),
+    /// Press a clip slot (track, scene index). The launch mode of the slot
+    /// gives the effect. A press with the transport stopped starts the
+    /// transport and acts at once.
+    PressSlot(TrackId, usize),
+    /// Release a clip slot (track, scene index). Gate and repeat slots stop.
+    ReleaseSlot(TrackId, usize),
+    /// Change the launch mode of a clip slot (track, scene index).
+    SetSlotMode(TrackId, usize, LaunchMode),
+    /// Launch all slots of a scene. Tracks with an empty slot stop.
+    LaunchScene(usize),
+    /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
+    StopClips(Option<TrackId>),
+    /// Stop all session clips now and play the arrangement clips again.
+    BackToArrangement,
+    /// Change the launch grid.
+    SetLaunchQuantization(Quantization),
 }
 
 /// A status message from the engine to the UI thread.
@@ -91,6 +108,9 @@ pub enum Status {
     Block(BlockStatus),
     /// The meter levels of one channel over the last meter interval.
     Meter(ChannelTarget, MeterLevels),
+    /// The new session state of a track. The engine sends it after each change
+    /// and after each graph swap.
+    Session(TrackId, LaneStatus),
 }
 
 /// The status of the engine after one block.
@@ -146,6 +166,8 @@ pub struct EngineSettings {
     pub position: f64,
     /// Tells if the transport plays at the start.
     pub playing: bool,
+    /// The grid for clip launches and clip stops.
+    pub launch_quantization: Quantization,
 }
 
 impl Default for EngineSettings {
@@ -161,6 +183,7 @@ impl Default for EngineSettings {
             metronome: true,
             position: 0.0,
             playing: false,
+            launch_quantization: Quantization::default(),
         }
     }
 }
@@ -207,6 +230,7 @@ pub struct Engine {
     metronome: Metronome,
     graph: Box<RenderGraph>,
     limiter: Limiter,
+    launch_quantization: Quantization,
     meter_interval: usize,
     frames_since_meters: usize,
     commands: Consumer<Command>,
@@ -247,6 +271,7 @@ impl Engine {
             metronome: Metronome::new(sample_rate, settings.metronome),
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
+            launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
             frames_since_meters: 0,
             commands: command_rx,
@@ -287,6 +312,7 @@ impl Engine {
     pub fn process(&mut self, output: &mut [f32], channels: usize) {
         self.apply_commands();
 
+        let grid = self.launch_quantization.ticks(self.transport.signature());
         let mut peak = 0.0_f32;
         let mut frames = 0;
         for frame in output.chunks_exact_mut(channels.max(1)) {
@@ -303,7 +329,7 @@ impl Engine {
             let tone =
                 self.oscillator.next_sample(self.frequency.next_value()) * self.volume.next_value();
             let mono = tone + self.metronome.next_sample();
-            let (mix_left, mix_right) = self.graph.process_frame(&transport);
+            let (mix_left, mix_right) = self.graph.process_frame(&transport, grid);
             let (left, right) = self.limiter.process(mix_left + mono, mix_right + mono);
             write_frame(frame, left, right);
             peak = peak.max(left.abs()).max(right.abs());
@@ -317,6 +343,10 @@ impl Engine {
             position: self.transport.position(),
             limiter_gain: self.limiter.gain(),
         }));
+
+        let status = &mut self.status;
+        self.graph
+            .report_session(|track, lane| status.push(Status::Session(track, lane)).is_ok());
 
         self.frames_since_meters += frames;
         if self.frames_since_meters >= self.meter_interval {
@@ -364,8 +394,41 @@ impl Engine {
                 Command::SetClipParams(id, params) => {
                     self.graph.set_clip_params(id, params);
                 }
+                Command::PressSlot(track, slot) => {
+                    let now = self.start_transport();
+                    self.graph.press_slot(track, slot, now);
+                }
+                Command::ReleaseSlot(track, slot) => {
+                    let now = !self.transport.is_playing();
+                    self.graph.release_slot(track, slot, now);
+                }
+                Command::SetSlotMode(track, slot, mode) => {
+                    self.graph.set_slot_mode(track, slot, mode);
+                }
+                Command::LaunchScene(scene) => {
+                    let now = self.start_transport();
+                    self.graph.launch_scene(scene, now);
+                }
+                Command::StopClips(track) => {
+                    let now = !self.transport.is_playing();
+                    self.graph.stop_clips(track, now);
+                }
+                Command::BackToArrangement => self.graph.back_to_arrangement(),
+                Command::SetLaunchQuantization(quantization) => {
+                    self.launch_quantization = quantization;
+                }
             }
         }
+    }
+
+    /// Start the transport if it is stopped. Give `true` if it was stopped:
+    /// then a launch acts at once, not at the next grid step.
+    fn start_transport(&mut self) -> bool {
+        let stopped = !self.transport.is_playing();
+        if stopped {
+            self.transport.play();
+        }
+        stopped
     }
 
     /// Send an old graph back to the UI thread, which frees it.
@@ -426,7 +489,7 @@ mod tests {
         std::iter::from_fn(|| handle.pop_status())
             .filter_map(|status| match status {
                 Status::Block(block) => Some(block),
-                Status::Meter(..) => None,
+                Status::Meter(..) | Status::Session(..) => None,
             })
             .collect()
     }
@@ -722,7 +785,7 @@ mod tests {
         let meters: Vec<(ChannelTarget, MeterLevels)> = std::iter::from_fn(|| handle.pop_status())
             .filter_map(|status| match status {
                 Status::Meter(target, levels) => Some((target, levels)),
-                Status::Block(_) => None,
+                Status::Block(_) | Status::Session(..) => None,
             })
             .collect();
         assert!(
@@ -748,5 +811,56 @@ mod tests {
             .unwrap();
         handle.send(Command::Play).unwrap();
         assert_eq!(last_stereo_frame(&mut engine, 10), (0.0, 0.0));
+    }
+
+    #[test]
+    fn slot_press_with_transport_stopped_starts_transport_and_clip_at_once() {
+        use sounder_model::{LaunchMode, SlotModel};
+
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let mut project = constant_project(&[0.5]);
+        project.add_scene("one");
+        let clip = project.tracks()[0].clip.clone().unwrap();
+        project
+            .set_slot(
+                TrackId(1),
+                0,
+                Some(SlotModel {
+                    name: "loop".into(),
+                    file: None,
+                    clip: sounder_model::ClipModel {
+                        params: ClipParams {
+                            looped: true,
+                            ..clip.params
+                        },
+                        ..clip
+                    },
+                    mode: LaunchMode::Trigger,
+                }),
+            )
+            .unwrap();
+        // Move the arrangement clip far away: only the session clip can sound.
+        project
+            .track_mut(TrackId(1))
+            .unwrap()
+            .clip
+            .as_mut()
+            .unwrap()
+            .params
+            .start = 1.0e6;
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+
+        handle.send(Command::PressSlot(TrackId(1), 0)).unwrap();
+        assert_eq!(last_stereo_frame(&mut engine, 2), (0.5, -0.5));
+        let sessions: Vec<_> = std::iter::from_fn(|| handle.pop_status())
+            .filter_map(|status| match status {
+                Status::Session(track, lane) => Some((track, lane)),
+                _ => None,
+            })
+            .collect();
+        let (track, lane) = sessions.last().copied().unwrap();
+        assert_eq!(track, TrackId(1));
+        assert_eq!(lane.playing, Some(0));
+        assert!(!lane.arrangement);
     }
 }

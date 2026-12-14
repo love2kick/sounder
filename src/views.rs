@@ -1,11 +1,14 @@
-//! Text views for the console: position, tracks, mixer and meters.
+//! Text views for the console: position, tracks, session, mixer and meters.
 
 use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings};
-use sounder_model::{ChannelModel, Project};
+use sounder_model::{ChannelModel, Project, SlotState};
 
-use crate::controller::Meters;
+use crate::controller::{Controller, Meters};
+
+/// The width of a column in the session view, in characters.
+const SESSION_COLUMN: usize = 16;
 
 /// Show the transport position, the tempo, the loop and the metronome.
 pub fn print_position(settings: &EngineSettings) {
@@ -25,6 +28,65 @@ pub fn print_position(settings: &EngineSettings) {
     println!("Tempo:     {} BPM, {signature}", settings.tempo);
     println!("Loop:      {loop_start} to {loop_end} ({loop_state})");
     println!("Metronome: {metronome}");
+}
+
+/// Show the clip slots: one column for each track, one row for each scene.
+///
+/// A mark before each clip name gives the state: `>` plays, `*` waits for the
+/// launch grid, `x` stops at the next grid step, `.` does not play.
+pub fn print_session(controller: &Controller) {
+    let project = controller.project();
+    let settings = controller.settings();
+    println!(
+        "Launch grid: {}. Arrangement: {}.",
+        settings.launch_quantization,
+        if controller.is_off_arrangement() {
+            "off on some tracks (type `arrangement`)"
+        } else {
+            "on"
+        }
+    );
+    if project.scenes().is_empty() {
+        println!("No scenes. Type `addscene` to add one.");
+        return;
+    }
+    let mut header = format!("{:<SESSION_COLUMN$}", "Scene");
+    for track in project.tracks() {
+        header.push_str(&cell(&format!("{} {}", track.id, track.name)));
+    }
+    println!("{header}");
+    for (index, scene) in project.scenes().iter().enumerate() {
+        let mut row = cell(&format!("{} {}", index + 1, scene.name));
+        for track in project.tracks() {
+            let text = match project.slot(track.id, index) {
+                Some(slot) => {
+                    let state = controller.slot_state(track.id, index);
+                    format!("{} {}", slot_mark(state), slot.name)
+                }
+                None => "-".to_owned(),
+            };
+            row.push_str(&cell(&text));
+        }
+        println!("{row}");
+    }
+}
+
+/// Give the state mark of a clip slot.
+fn slot_mark(state: SlotState) -> &'static str {
+    match state {
+        SlotState::Empty => "-",
+        SlotState::Stopped => ".",
+        SlotState::Queued => "*",
+        SlotState::Playing => ">",
+        SlotState::Stopping => "x",
+        SlotState::Recording => "o",
+    }
+}
+
+/// Give a text as one session column: cut or padded to the column width.
+fn cell(text: &str) -> String {
+    let cut: String = text.chars().take(SESSION_COLUMN - 1).collect();
+    format!("{cut:<SESSION_COLUMN$}")
 }
 
 /// Show the tracks with their clips.
@@ -154,5 +216,31 @@ pub fn print_meters(project: &Project, meters: &Meters) {
             pair(levels.rms),
             pair(hold)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_has_fixed_width() {
+        assert_eq!(cell("ab").chars().count(), SESSION_COLUMN);
+        assert_eq!(cell(&"x".repeat(40)).chars().count(), SESSION_COLUMN);
+        assert!(cell(&"x".repeat(40)).ends_with(' '));
+    }
+
+    #[test]
+    fn each_slot_state_has_its_own_mark() {
+        let states = [
+            SlotState::Empty,
+            SlotState::Stopped,
+            SlotState::Queued,
+            SlotState::Playing,
+            SlotState::Stopping,
+            SlotState::Recording,
+        ];
+        let marks: std::collections::HashSet<_> = states.into_iter().map(slot_mark).collect();
+        assert_eq!(marks.len(), states.len());
     }
 }

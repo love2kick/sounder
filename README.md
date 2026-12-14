@@ -71,8 +71,12 @@ When the command line has no files, Sounder loads the demo project:
 - The transport loop is on: bars 1 to 20 (19 bars).
 - One return track (`FX`). The vocal and effect tracks send to it.
 - The master volume is -6 dB. This gives headroom before the limiter.
+- Three scenes in the Session view: "Intro", "Groove" and "Full". The clip
+  slots have the same files as the arrangement. Loops repeat until a stop,
+  vocals play one time.
 
-Push Play (or the space bar) to hear it. The tracks show "Loading..." until
+Push Play (or the space bar) to hear the arrangement. Click a scene button
+(for example "▶ 2 Groove") to launch the clips of a scene at the next bar. The tracks show "Loading..." until
 their files are ready.
 
 - The demo files are in `demo/audio`. `demo/SOURCES.md` gives the origin
@@ -88,8 +92,11 @@ their files are ready.
 The window has three parts:
 
 1. The transport bar at the top.
-2. The mixer in the middle: one channel strip for each track, then the return
-   tracks, then the master track. Scroll to the side if the strips do not fit.
+2. The view in the middle. "Session" and "Mixer" at the top of the view (or
+   the Tab key) select it:
+   - The Session view: a grid of clip slots. See "Session view" below.
+   - The mixer: one channel strip for each track, then the return tracks,
+     then the master track. Scroll to the side if the strips do not fit.
 3. The status bar at the bottom: the audio device, the underruns, the files in
    progress and the last message.
 
@@ -130,6 +137,60 @@ Other actions:
 - Press Space to play or stop (when no text field has the focus).
 - Click "Messages" in the status bar to see all messages. Errors are red.
 
+### Session view
+
+The Session view is a grid. The tracks are the columns, the scenes are the
+rows. Each cell is a clip slot. The first column has the scene buttons. The
+last row has a stop button (■) for each track.
+
+| Control              | Function                                                     |
+|----------------------|--------------------------------------------------------------|
+| Launch grid          | The grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
+| ■ Stop all clips     | Stop the session clips of all tracks at the next grid step.  |
+| Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
+| + Scene              | Add a scene at the bottom.                                   |
+| Clip slot            | Press to launch the clip (see the launch modes). A press on an empty slot stops the track. |
+| Right-click on a slot | The slot menu: launch mode, loop, "Load file…" and "Clear slot". |
+| ▶ N Name (scene)     | Launch the clips of all tracks in this row. A track with an empty slot stops. Right-click: remove the scene. |
+| ■ (last row)         | Stop the session clip of this track at the next grid step.   |
+
+Colors and marks of a slot:
+
+| Look                    | State                                          |
+|-------------------------|------------------------------------------------|
+| Gray, ▷                 | Stopped.                                       |
+| Blinking yellow, ◌      | Queued: the clip starts at the next grid step. |
+| Green, ▶                | Playing.                                       |
+| Orange, ■               | Playing. The clip stops at the next grid step. |
+| Red, ●                  | Recording (comes in a later phase).            |
+
+Launch modes (the mark after the name: none, [G], [T] or [R]):
+
+| Mode    | Press                         | Release                      |
+|---------|-------------------------------|------------------------------|
+| Trigger | Launch. A second press launches again from the start. | Nothing.   |
+| Gate    | Launch.                       | Stop.                        |
+| Toggle  | Launch, or stop if the clip plays. | Nothing.                |
+| Repeat  | Launch, and launch again at each grid step while you hold the slot. | Stop. |
+
+Rules:
+
+- One session clip plays on each track at a time. A launch stops the clip
+  that plays on the same track.
+- A launch and a stop wait for the next grid step. They start exactly on the
+  sample of the grid step, the same as the metronome click.
+- When the transport is stopped, a launch starts the transport and the clip
+  at once.
+- A session clip takes the track from the arrangement: the arrangement clip
+  of the track fades out. The track name becomes orange. "Back to
+  arrangement" gives the track back.
+- A stop of the transport stops all session clips and cancels the queued
+  launches.
+- A looped slot clip repeats until a stop. A slot clip that is not looped
+  plays one time.
+- Drop an audio file on a clip slot to load it into the slot (looped).
+  Files dropped elsewhere make new tracks.
+
 ### Console commands
 
 When Sounder starts, the transport is stopped at bar 1. The metronome is on.
@@ -159,6 +220,22 @@ Tracks:
 | `move <TRACK> <BAR>`      | Move the clip of a track to the start of a bar.           |
 | `cliploop <TRACK> <BARS>` | Repeat the clip content for a number of bars.             |
 | `cliploop <TRACK> off`    | Play the clip content one time.                           |
+
+Session. `<SCENE>` is a scene number from 1:
+
+| Command                          | Function                                                    |
+|----------------------------------|-------------------------------------------------------------|
+| `session`                        | Show the clip slots: `>` plays, `*` is queued, `x` stops at the next grid step, `.` is stopped, `-` is empty. |
+| `launch <TRACK> <SCENE>`         | Press a clip slot. The launch mode of the slot gives the effect. |
+| `release <TRACK> <SCENE>`        | Release a clip slot (stops gate and repeat slots).          |
+| `scene <SCENE>`                  | Launch all clips of a scene.                                |
+| `stopclip <TRACK>`, `stopclip all` | Stop the session clip of a track or of all tracks.        |
+| `arrangement`                    | Stop all session clips and play the arrangement again.      |
+| `quant <Q>`                      | Set the launch grid: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4` (bars). |
+| `addscene [NAME]`                | Add a scene at the bottom.                                  |
+| `loadslot <TRACK> <SCENE> <PATH>` | Load an audio file into a clip slot (looped). The path can have spaces. |
+| `slotmode <TRACK> <SCENE> <MODE>` | Set the launch mode: `trigger`, `gate`, `toggle` or `repeat`. |
+| `slotloop <TRACK> <SCENE> on\|off` | Repeat the slot clip until a stop, or play it one time.  |
 
 Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 
@@ -333,6 +410,25 @@ cargo test --workspace
   controller. The controller needs the engine, the model and the I/O crates.
   Thus `sounder-ui` stays small and easy to test.
 
+### Session in the audio thread
+
+- Each track node in the render graph has a session lane
+  (`sounder-engine/src/session.rs`) with one clip player for each slot.
+- A press, a release or a stop makes a pending action. At each frame, the
+  lane calculates the next grid step after the position and fires the action
+  at the first sample at or after it. A transport jump moves the action to the
+  next grid step after the new position.
+- The lane uses the read-ahead position of the latency compensation, so
+  session clips stay in time with the arrangement clips.
+- A stopped slot fades out in 4 ms and reads its content during the fade. A
+  launch over a clip that plays gives a 4 ms crossfade.
+- The arrangement clip of a track has a level ramp (4 ms): 0 while a session
+  clip has the track, 1 after "back to arrangement".
+- The engine sends `Status::Session(track, LaneStatus)` after each change
+  and after each graph swap. The controller keeps the last state of each track.
+- A graph swap keeps the session clips that play. The lane finds each slot
+  by its audio data, so a new or removed scene does not stop a clip.
+
 ### Time model
 
 - The engine counts time in samples.
@@ -408,13 +504,13 @@ for the engine without an audio device.
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
 | `src/controller.rs`   | Controller: project, engine handle, audio device changes |
-| `src/gui/`            | Window: transport bar, mixer, status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, mixer, status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/demo.rs`         | The demo project: tracks, clip positions, mixer settings |
 | `demo/`               | Demo audio files (CC0) and their sources (`SOURCES.md`) |
-| `src/views.rs`        | Console views: position, tracks, mixer, meters |
+| `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
 | `rustfmt.toml`        | Format rules                                  |
@@ -434,6 +530,10 @@ The documentation uses these terms. Each term has one meaning.
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |
 | Track      | A line of clips with one device chain and one mixer channel.            |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |
+| Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
+| Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |
+| Launch mode | What a press and a release of a clip slot do: trigger, gate, toggle or repeat. |
+| Arrangement clip | The clip of a track on the timeline.                              |
 | Transport  | The global play position, tempo and time signature.                     |
 | Tick       | The musical time unit: 1/960 of a quarter note.                         |
 | Beat       | One note value of the time signature denominator, for example a quarter note in 4/4. |

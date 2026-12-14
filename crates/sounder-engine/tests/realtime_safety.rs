@@ -11,9 +11,9 @@ use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamCache};
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineSettings,
-    LoopRange, Status, TrackId, compile,
+    LaunchMode, LoopRange, Quantization, Status, TrackId, compile,
 };
-use sounder_model::{ClipModel, Project};
+use sounder_model::{ClipModel, Project, SlotModel};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -160,4 +160,89 @@ fn meters_need_no_allocation() {
         }
     }
     assert!(meters > 0);
+}
+
+fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
+    let mut clip = memory_clip();
+    clip.params.looped = looped;
+    SlotModel {
+        name: "slot".into(),
+        file: None,
+        clip,
+        mode,
+    }
+}
+
+#[test]
+fn session_launches_need_no_allocation() {
+    let settings = EngineSettings {
+        launch_quantization: Quantization::Sixteenth,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut project = Project::new();
+    let first = project.add_track("a", None, Some(memory_clip()));
+    let second = project.add_track("b", None, Some(stream_clip()));
+    for _ in 0..3 {
+        project.add_scene("scene");
+    }
+    project
+        .set_slot(first, 0, Some(session_slot(LaunchMode::Trigger, true)))
+        .unwrap();
+    project
+        .set_slot(first, 1, Some(session_slot(LaunchMode::Repeat, true)))
+        .unwrap();
+    project
+        .set_slot(second, 0, Some(session_slot(LaunchMode::Gate, false)))
+        .unwrap();
+    project
+        .set_slot(second, 2, Some(session_slot(LaunchMode::Toggle, true)))
+        .unwrap();
+    engine.set_graph(compile(&project, 48_000));
+
+    let mut block = vec![0.0_f32; 256 * 2];
+    let mut session_reports = 0;
+    let mut graphs_sent = 0;
+    for i in 0..300 {
+        let command = match i {
+            // A launch with the transport stopped starts the transport.
+            0 => Some(Command::PressSlot(first, 0)),
+            10 => Some(Command::PressSlot(second, 0)),
+            30 => Some(Command::ReleaseSlot(second, 0)),
+            40 => Some(Command::PressSlot(first, 1)),
+            70 => Some(Command::ReleaseSlot(first, 1)),
+            80 => Some(Command::LaunchScene(2)),
+            90 => Some(Command::SetLaunchQuantization(Quantization::Bar)),
+            100 => Some(Command::SetSlotMode(first, 0, LaunchMode::Toggle)),
+            110 => Some(Command::LaunchScene(0)),
+            120 => {
+                // A new scene at the top moves all slots one row down.
+                project.remove_scene(1);
+                project.add_scene("new");
+                graphs_sent += 1;
+                Some(Command::SwapGraph(compile(&project, 48_000)))
+            }
+            150 => Some(Command::StopClips(Some(first))),
+            160 => Some(Command::SetLaunchQuantization(Quantization::None)),
+            170 => Some(Command::StopClips(None)),
+            180 => Some(Command::BackToArrangement),
+            200 => Some(Command::PressSlot(second, 2)),
+            220 => Some(Command::Stop),
+            _ => None,
+        };
+        if let Some(command) = command {
+            handle.send(command).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while let Some(status) = handle.pop_status() {
+            if matches!(status, Status::Session(..)) {
+                session_reports += 1;
+            }
+        }
+    }
+    assert!(session_reports > 10);
+    assert_eq!(
+        std::iter::from_fn(|| handle.pop_returned()).count(),
+        graphs_sent
+    );
 }
