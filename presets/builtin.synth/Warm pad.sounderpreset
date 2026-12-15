@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.synth",
+    name: "Warm pad",
+    state: Some("RGV0dW5lID0gMTQKQ3V0b2ZmID0gOTAwCkZpbHRlciBlbnYgPSAxCkF0dGFjayA9IDAuNgpTdXN0YWluID0gMC44ClJlbGVhc2UgPSAxLjUK"),
+)

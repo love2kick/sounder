@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.arp",
+    name: "Up and down triplets",
+    state: Some("U3R5bGUgPSAyClJhdGUgPSAyCk9jdGF2ZXMgPSAyCg=="),
+)

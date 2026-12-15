@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Send (full wet)",
+    state: Some("U2l6ZSA9IDAuNzUKTWl4ID0gMQo="),
+)

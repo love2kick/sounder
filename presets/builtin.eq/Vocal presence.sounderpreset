@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Vocal presence",
+    state: Some("TG93IGZyZXEgPSAxMjAKTG93IGdhaW4gPSAtNgpNaWQgMiBmcmVxID0gMzUwMApNaWQgMiBnYWluID0gMwo="),
+)

@@ -1,15 +1,19 @@
-//! Presets of plugin effects and plugin instruments: list, load and save.
+//! Presets of devices and instruments: list, load and save.
+//!
+//! Plugins and built-in devices use the same preset files (see [`crate::presets`]).
 
 use std::path::{Path, PathBuf};
 
-use sounder_model::PluginPreset;
+use sounder_dsp::param::ParamInfo;
+use sounder_engine::{instrument_model_params, model_params};
+use sounder_model::{InstrumentKind, PluginPreset};
 use sounder_plugin::Owner;
 
 use super::{Controller, NoticeKind};
 use crate::presets::{self, PresetEntry};
 
 impl Controller {
-    /// Give the plugin ID of the plugin of `owner`.
+    /// Give the plugin ID of the plugin of `owner`, or `None` for a built-in device.
     fn owner_plugin_id(&self, owner: Owner) -> Option<String> {
         let plugin = match owner {
             Owner::Device(id) => self.project.device(id)?.plugin.as_ref(),
@@ -24,9 +28,38 @@ impl Controller {
         plugin.map(|p| p.id.clone())
     }
 
-    /// List the factory and user presets of the plugin of `owner`.
-    pub fn plugin_presets(&self, owner: Owner) -> Vec<PresetEntry> {
-        let Some(id) = self.owner_plugin_id(owner) else {
+    /// Give the preset ID of the device of `owner`: the plugin ID, or
+    /// `builtin.<label>` for a built-in device. `None` if `owner` does not exist.
+    pub fn preset_id(&self, owner: Owner) -> Option<String> {
+        if let Some(id) = self.owner_plugin_id(owner) {
+            return Some(id);
+        }
+        let label = match owner {
+            Owner::Device(id) => self.project.device(id)?.kind.label(),
+            Owner::Instrument(track) => {
+                let kind = self.project.track(track)?.instrument.as_ref()?.kind;
+                (kind != InstrumentKind::Plugin).then(|| kind.label())?
+            }
+        };
+        Some(presets::builtin_id(label))
+    }
+
+    /// Give the parameter list of the built-in device of `owner`.
+    fn builtin_params(&self, owner: Owner) -> Option<&'static [ParamInfo]> {
+        match owner {
+            Owner::Device(id) => self.project.device(id).map(model_params),
+            Owner::Instrument(track) => self
+                .project
+                .track(track)?
+                .instrument
+                .as_ref()
+                .map(instrument_model_params),
+        }
+    }
+
+    /// List the factory and user presets of the device of `owner`.
+    pub fn presets(&self, owner: Owner) -> Vec<PresetEntry> {
+        let Some(id) = self.preset_id(owner) else {
             return Vec::new();
         };
         presets::list(
@@ -36,32 +69,41 @@ impl Controller {
         )
     }
 
-    /// The name of the last preset that the plugin of `owner` loaded or saved.
-    pub fn plugin_preset_name(&self, owner: Owner) -> Option<&str> {
+    /// The name of the last preset that the device of `owner` loaded or saved.
+    pub fn preset_name(&self, owner: Owner) -> Option<&str> {
         self.preset_names.get(&owner).map(String::as_str)
     }
 
-    /// Load the preset file `path` into the plugin of `owner`. It is one undo step.
+    /// Load the preset file `path` into the device of `owner`. It is one undo step.
     ///
     /// # Errors
     ///
-    /// Gives a message if the file is not a preset of this plugin or the plugin does not run.
-    pub fn load_plugin_preset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
-        let id = self
-            .owner_plugin_id(owner)
-            .ok_or("The device has no plugin.")?;
+    /// Gives a message if the file is not a preset of this device or a plugin does not run.
+    pub fn load_preset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
+        let id = self.preset_id(owner).ok_or("The device does not exist.")?;
         let preset = presets::read(path)?;
         if preset.plugin_id != id {
-            return Err(format!(
-                "The preset is for the plugin {}.",
-                preset.plugin_id
-            ));
+            let catalog = self.plugin_catalog();
+            let plugins: Vec<_> = catalog
+                .effects()
+                .chain(catalog.instruments())
+                .cloned()
+                .collect();
+            let device = crate::browser::preset_device(&preset.plugin_id, &plugins);
+            return Err(format!("The preset is for {device}."));
         }
-        let state = preset.state.ok_or("The preset has no plugin state.")?;
-        let values = self
-            .plugins
-            .load_preset_state(owner, &state)
-            .map_err(|e| format!("Cannot load the preset: {e}."))?;
+        let state = preset.state.ok_or("The preset has no state.")?;
+        let plugin = self.owner_plugin_id(owner).is_some();
+        let values = if plugin {
+            self.plugins
+                .load_preset_state(owner, &state)
+                .map_err(|e| format!("Cannot load the preset: {e}."))?
+        } else {
+            let params = self
+                .builtin_params(owner)
+                .ok_or("The device does not exist.")?;
+            presets::decode_values(params, &state)?
+        };
         self.checkpoint(&format!("Load preset {}", preset.name), None);
         let model = match owner {
             Owner::Device(id) => self
@@ -74,14 +116,15 @@ impl Controller {
                 .and_then(|t| t.instrument.as_mut())
                 .map(|i| (&mut i.params, i.plugin.as_mut())),
         };
-        if let Some((params, plugin)) = model {
+        if let Some((params, plugin_ref)) = model {
             *params = values;
-            if let Some(plugin) = plugin {
-                plugin.state = Some(state);
+            if let Some(plugin_ref) = plugin_ref {
+                plugin_ref.state = Some(state);
             }
         }
         self.preset_names.insert(owner, preset.name);
-        // The new graph has the new values. The plugin instance moves to it.
+        // The new graph has the new values. A plugin instance or a built-in
+        // device with its running state moves to it.
         self.rebuild_graph();
         Ok(())
     }
@@ -90,36 +133,49 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// Gives a message if the plugin has no presets or the load fails.
-    pub fn step_plugin_preset(&mut self, owner: Owner, step: isize) -> Result<(), String> {
-        let list = self.plugin_presets(owner);
+    /// Gives a message if the device has no presets or the load fails.
+    pub fn step_preset(&mut self, owner: Owner, step: isize) -> Result<(), String> {
+        let list = self.presets(owner);
         if list.is_empty() {
-            return Err("The plugin has no presets.".into());
+            return Err("The device has no presets.".into());
         }
         let current = self
-            .plugin_preset_name(owner)
+            .preset_name(owner)
             .and_then(|name| list.iter().position(|e| e.name == name));
         let next = match current {
             Some(index) => (index as isize + step).rem_euclid(list.len() as isize) as usize,
             None if step < 0 => list.len() - 1,
             None => 0,
         };
-        self.load_plugin_preset(owner, &list[next].path)
+        self.load_preset(owner, &list[next].path)
     }
 
-    /// Save the current state of the plugin of `owner` as the user preset `name`.
+    /// Save the current state of the device of `owner` as the user preset `name`.
     ///
     /// # Errors
     ///
-    /// Gives a message if the plugin does not run, has no state or the file cannot be written.
-    pub fn save_plugin_preset(&mut self, owner: Owner, name: &str) -> Result<PathBuf, String> {
-        let plugin_id = self
-            .owner_plugin_id(owner)
-            .ok_or("The device has no plugin.")?;
-        let state = self
-            .plugins
-            .current_state(owner)
-            .ok_or("The plugin does not run or cannot save its state.")?;
+    /// Gives a message if a plugin does not run or has no state, or the file cannot be written.
+    pub fn save_preset(&mut self, owner: Owner, name: &str) -> Result<PathBuf, String> {
+        let plugin_id = self.preset_id(owner).ok_or("The device does not exist.")?;
+        let state = if self.owner_plugin_id(owner).is_some() {
+            self.plugins
+                .current_state(owner)
+                .ok_or("The plugin does not run or cannot save its state.")?
+        } else {
+            let params = self
+                .builtin_params(owner)
+                .ok_or("The device does not exist.")?;
+            let values = match owner {
+                Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
+                Owner::Instrument(track) => self
+                    .project
+                    .track(track)
+                    .and_then(|t| t.instrument.as_ref())
+                    .map(|i| i.params.as_slice()),
+            }
+            .unwrap_or_default();
+            presets::encode_values(params, values)
+        };
         let root = presets::user_root().ok_or("The data folder is unknown.")?;
         let preset = PluginPreset {
             plugin_id,
@@ -181,7 +237,7 @@ impl Controller {
             first.get_or_insert(saved);
         }
         if let Some(first) = first {
-            self.load_plugin_preset(owner, &first)?;
+            self.load_preset(owner, &first)?;
         }
         Ok(decoded.voices.len())
     }
@@ -204,7 +260,7 @@ impl Controller {
         let mut voice = sounder_fm6::state_voice(&String::from_utf8_lossy(&state))
             .map_err(|e| format!("Cannot read the plugin state: {e}."))?;
         if voice.name().is_empty()
-            && let Some(name) = self.plugin_preset_name(owner)
+            && let Some(name) = self.preset_name(owner)
         {
             voice.set_name(name);
         }

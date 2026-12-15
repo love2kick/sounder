@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.random",
+    name: "Small steps",
+    state: Some("Q2hhbmNlID0gMC41ClJhbmdlID0gMgo="),
+)

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.random",
+    name: "Octave jumps",
+    state: Some("Q2hhbmNlID0gMC4zClJhbmdlID0gMTIK"),
+)

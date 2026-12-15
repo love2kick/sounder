@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Octaves",
+    state: Some("U2hpZnQgMSA9IDEyClNoaWZ0IDIgPSAtMTIK"),
+)

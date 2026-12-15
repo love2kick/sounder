@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Limiter",
+    state: Some("VGhyZXNob2xkID0gLTMKUmF0aW8gPSAyMApBdHRhY2sgPSAwLjAwMDEKUmVsZWFzZSA9IDAuMDUKS25lZSA9IDAKTG9va2FoZWFkID0gMC4wMDUK"),
+)

@@ -10,10 +10,10 @@ use sounder_model::TrackModel;
 use sounder_plugin::Owner;
 
 use super::actions::Action;
-use super::devices::plugin_status;
+use super::devices::{plugin_status, preset_bar};
 use super::params::{self, ParamTarget};
 use super::{layouts, menus};
-use crate::controller::{Controller, LearnTarget};
+use crate::controller::{Controller, LearnTarget, Place};
 
 /// The size of the sample drop zone of the sampler in points.
 const DROP_SIZE: [f32; 2] = [260.0, 36.0];
@@ -65,14 +65,19 @@ pub fn show(
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .on_hover_text("MIDI activity: lights up when a note starts");
         let mut title = instrument.name().to_owned();
-        if let Some(preset) = controller.plugin_preset_name(owner) {
+        if let Some(preset) = controller.preset_name(owner) {
             title = format!("{title} · {preset}");
         }
         ui.label(RichText::new(title).strong())
             .on_hover_text("Click the box to select the instrument: Delete removes it.");
-        if instrument.plugin.is_some() && !collapsed {
-            plugin_status(ui, controller, owner, actions);
+        if !collapsed {
+            if instrument.plugin.is_some() {
+                plugin_status(ui, controller, owner, actions);
+            } else {
+                preset_bar(ui, controller, owner, actions);
+            }
         }
+        super::browser::hot_swap_button(ui, Place::Replace(owner), instrument.name(), actions);
         // A plugin does not tell its voices.
         if instrument.plugin.is_none() {
             let voices = status.map_or(0, |s| s.voices);

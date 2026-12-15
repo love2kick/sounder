@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "High-pass thin",
+    state: Some("VHlwZSA9IDEKQ3V0b2ZmID0gNDAwCg=="),
+)

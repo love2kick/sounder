@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Dark echo",
+    state: Some("RmVlZGJhY2sgPSAwLjYKSGlnaCBjdXQgPSAyNTAwCk1peCA9IDAuMjUK"),
+)

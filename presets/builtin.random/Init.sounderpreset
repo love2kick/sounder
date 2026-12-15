@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.random",
+    name: "Init",
+    state: Some(""),
+)

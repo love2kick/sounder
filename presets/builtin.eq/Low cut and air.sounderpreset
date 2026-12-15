@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Low cut and air",
+    state: Some("TG93IGdhaW4gPSAtMTIKSGlnaCBnYWluID0gMwpIaWdoIGZyZXEgPSAxMDAwMAo="),
+)

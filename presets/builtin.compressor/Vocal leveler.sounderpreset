@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Vocal leveler",
+    state: Some("VGhyZXNob2xkID0gLTI0ClJhdGlvID0gMwpBdHRhY2sgPSAwLjAwNQpSZWxlYXNlID0gMC4yCk1ha2V1cCA9IDYK"),
+)

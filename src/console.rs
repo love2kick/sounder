@@ -141,15 +141,20 @@ Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, 
   bypass <DEVICE> on|off   Turn the bypass of a device on or off.
   fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
   learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
+Browser (N is a number from `browse`):
+  browse [WORDS]      Show the instruments, effects, plugins, presets, kits and samples that contain the words.
+  additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
+  previewitem <N>     Play a sample or the first sample of a kit once.
+  stoppreview         Stop the preview.
 CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugins             Show the found CLAP plugins.
   rescan              Search the CLAP folders again (~/.clap, /usr/lib/clap, CLAP_PATH).
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
-  presets <DEVICE>|<TRACK>  Show the presets of a plugin effect or of a plugin instrument.
+  presets <DEVICE>|<TRACK>  Show the presets of an effect or of an instrument.
   preset <DEVICE>|<TRACK> <N>  Load preset N of the list.
-  savepreset <DEVICE>|<TRACK> <NAME>  Save the plugin state as a user preset.
+  savepreset <DEVICE>|<TRACK> <NAME>  Save the device state as a user preset.
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
   exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
@@ -309,7 +314,7 @@ pub enum ConsoleCommand {
     DeviceWindow(DeviceId),
     /// Open the window of the plugin instrument of a track.
     InstrumentWindow(TrackId),
-    /// Show the presets of a plugin.
+    /// Show the presets of a device or an instrument.
     Presets(PluginOwner),
     /// Load a preset (a number from 1 in the preset list) into a plugin.
     Preset(PluginOwner, usize),
@@ -319,6 +324,14 @@ pub enum ConsoleCommand {
     ImportSysex(PluginOwner, PathBuf),
     /// Export the voice of an FM6 plugin as a SysEx file.
     ExportSysex(PluginOwner, PathBuf),
+    /// Show the browser entries that contain all words of the text (all for an empty text).
+    Browse(String),
+    /// Put browser entry N (from 1) on a track, or on a new track (`None`).
+    AddItem(usize, Option<TrackId>),
+    /// Play browser entry N (from 1) once: a sample or a kit.
+    PreviewItem(usize),
+    /// Stop the preview.
+    StopPreview,
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -852,6 +865,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("learnfx", [device, index]) => {
             ConsoleCommand::LearnFx(parse_device(device)?, parse_param_index(index)?)
         }
+        ("browse", words) => ConsoleCommand::Browse(words.join(" ")),
+        ("additem", [number, "new"]) => ConsoleCommand::AddItem(parse_list_number(number)?, None),
+        ("additem", [number, track]) => {
+            ConsoleCommand::AddItem(parse_list_number(number)?, Some(parse_track(track)?))
+        }
+        ("previewitem", [number]) => ConsoleCommand::PreviewItem(parse_list_number(number)?),
+        ("stoppreview", []) => ConsoleCommand::StopPreview,
         ("plugins", []) => ConsoleCommand::Plugins,
         ("rescan", []) => ConsoleCommand::Rescan,
         ("addplugin", [target, plugin]) => {
@@ -1190,7 +1210,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
-            | "importsyx" | "exportsyx"
+            | "importsyx" | "exportsyx" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -2109,6 +2129,28 @@ mod tests {
         );
         assert!(parse("addplugin 2").is_err());
         assert!(parse("window").is_err());
+        assert_eq!(
+            parse("browse round bass"),
+            Ok(Some(ConsoleCommand::Browse("round bass".into())))
+        );
+        assert_eq!(
+            parse("browse"),
+            Ok(Some(ConsoleCommand::Browse(String::new())))
+        );
+        assert_eq!(
+            parse("additem 4 2"),
+            Ok(Some(ConsoleCommand::AddItem(4, Some(TrackId(2)))))
+        );
+        assert_eq!(
+            parse("additem 4 new"),
+            Ok(Some(ConsoleCommand::AddItem(4, None)))
+        );
+        assert!(parse("additem 0 new").is_err());
+        assert_eq!(
+            parse("previewitem 7"),
+            Ok(Some(ConsoleCommand::PreviewItem(7)))
+        );
+        assert_eq!(parse("stoppreview"), Ok(Some(ConsoleCommand::StopPreview)));
         assert_eq!(
             parse("presets d4"),
             Ok(Some(ConsoleCommand::Presets(PluginOwner::Device(

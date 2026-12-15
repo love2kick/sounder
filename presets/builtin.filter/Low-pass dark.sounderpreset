@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Low-pass dark",
+    state: Some("Q3V0b2ZmID0gNjAwClJlc29uYW5jZSA9IDAuMQo="),
+)

@@ -63,6 +63,10 @@ Quick start:
 - Click a device box to select it: Delete, Ctrl+D, Ctrl+C and Ctrl+V remove,
   duplicate, copy and paste it. Drag the name of a device to move it (Ctrl:
   copy), also to a track header.
+- The browser at the left (Ctrl+Alt+B, search with Ctrl+F) has all
+  instruments, effects, plugins, presets, drum kits and samples. Double-click
+  an item or drag it to a track, a chain, a slot or a pad. Add your sample
+  folders in Settings.
 
 ### Synth plugins
 
@@ -97,6 +101,12 @@ standard CLAP folders. The factory presets are files in `presets/<plugin ID>/`.
 A test of each synth compares them with the presets in the code. Run
 `SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again.
 
+The built-in devices use the same preset files in `presets/builtin.<kind>/`.
+Their state is a text with one `<parameter name> = <value>` line for each
+parameter. A missing name gets the default value. The table of the factory
+presets is in `src/factory_presets.rs`: run
+`SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory` to write the files.
+
 ### Release package
 
 ```sh
@@ -120,6 +130,17 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+Screenshot of the window for a check (no X11 capture, so other windows are
+never in the picture):
+
+```sh
+SOUNDER_SCREENSHOT=/tmp/shot.png SOUNDER_SCREENSHOT_DELAY=4 SOUNDER_SCREENSHOT_EXIT=1 \
+    cargo run --release
+```
+
+The window saves its own content as a PNG file after the delay (default 3 s)
+and closes if `SOUNDER_SCREENSHOT_EXIT` is set.
 
 ## Architecture
 
@@ -427,6 +448,27 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   The note `chance` (1 to 100 %) is the only new note field: the MIDI clip
   player skips a note by chance at each pass.
 
+### Browser and preview
+
+- `crate::browser::scan` makes the catalog (`Catalog`, a flat list of
+  `Entry`): the built-in devices, the plugins of the plugin catalog, the
+  preset folders, the demo folder and the user folders of the settings (at
+  most 20 000 files and 8 levels for each folder, hidden files skipped). The
+  window runs the scan in a worker thread when the folders or the plugin
+  count change, after "⟳" and after a preset save.
+- `Controller::use_item(item, place)` is the only path from the browser into
+  the project. The window (double-click, drag and drop) and the console
+  (`additem`) use it. Each item kind chooses the action from the place: a new
+  instrument or track, `insert_device`, `replace_device`, `load_preset`,
+  `load_kit`, `load_sample` or `load_into_slot`. A preset on a new device is
+  two undo steps (the add and the load).
+- The preview: the importer loads the file off the audio thread
+  (`ImportKind::Preview`). The controller sends the buffer with
+  `Command::Preview` and keeps its own `Arc`, so the audio thread only
+  decrements the count. `Controller::tick` drops the buffers that the engine
+  let go. The engine plays the buffer once with a 5 ms fade in and out,
+  before the output limiter, at about -3 dB.
+
 ### Plugin host
 
 The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
@@ -649,8 +691,14 @@ for the engine without an audio device.
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |
-| `src/presets.rs`      | Plugin preset files: list, read, save         |
-| `src/controller/presets.rs` | Load, step and save the presets of a plugin |
+| `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
+| `src/controller/presets.rs` | Load, step and save the presets of a device |
+| `src/factory_presets.rs` | The factory presets of the built-in devices (test that writes and checks the files) |
+| `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
+| `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
+| `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
+| `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`) |
+| `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |

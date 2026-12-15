@@ -72,7 +72,18 @@ pub struct Settings {
     pub cache_dir: Option<PathBuf>,
     /// The height of the device panel in points.
     pub device_panel_height: f32,
+    /// Tells if the browser is open.
+    pub show_browser: bool,
+    /// The user folders with samples, kits and presets that the browser shows.
+    pub user_folders: Vec<PathBuf>,
+    /// The browser items that the user marked as favorites (see `BrowserItem::key`).
+    pub favorites: Vec<String>,
+    /// The browser items that the user added last, the newest first (see `BrowserItem::key`).
+    pub recent: Vec<String>,
 }
+
+/// The largest number of items in the recent list of the browser.
+pub const MAX_RECENT: usize = 12;
 
 /// The default height of the device panel in points.
 pub const DEFAULT_PANEL_HEIGHT: f32 = 320.0;
@@ -95,6 +106,10 @@ impl Default for Settings {
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
+            show_browser: true,
+            user_folders: Vec::new(),
+            favorites: Vec::new(),
+            recent: Vec::new(),
         }
     }
 }
@@ -120,6 +135,22 @@ impl Settings {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
         Ok(settings)
+    }
+
+    /// Put a browser item at the start of the recent list. The list keeps [`MAX_RECENT`] items.
+    pub fn add_recent(&mut self, key: String) {
+        self.recent.retain(|k| *k != key);
+        self.recent.insert(0, key);
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    /// Add a browser item to the favorites, or remove it.
+    pub fn toggle_favorite(&mut self, key: String) {
+        if let Some(index) = self.favorites.iter().position(|k| *k == key) {
+            self.favorites.remove(index);
+        } else {
+            self.favorites.push(key);
+        }
     }
 
     /// Write the settings to `path`. The write is atomic: a temporary file, then a rename.
@@ -231,6 +262,10 @@ mod tests {
             threads: 3,
             stream_threshold: 30.0,
             cache_dir: Some("/tmp/cache".into()),
+            show_browser: false,
+            user_folders: vec!["/music/samples".into()],
+            favorites: vec!["effect:eq".into()],
+            recent: vec!["instrument:synth".into()],
             ..Settings::default()
         };
         settings.save(&path).unwrap();
@@ -251,6 +286,22 @@ mod tests {
         assert_eq!(settings.threads, MAX_THREADS);
         assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
         assert_eq!(settings.output_device, None);
+    }
+
+    #[test]
+    fn recent_list_keeps_the_newest_items_once() {
+        let mut settings = Settings::default();
+        for index in 0..MAX_RECENT + 3 {
+            settings.add_recent(format!("item {index}"));
+        }
+        settings.add_recent("item 5".into());
+        assert_eq!(settings.recent.len(), MAX_RECENT);
+        assert_eq!(settings.recent[0], "item 5");
+        assert_eq!(settings.recent.iter().filter(|k| *k == "item 5").count(), 1);
+        settings.toggle_favorite("effect:eq".into());
+        settings.toggle_favorite("effect:delay".into());
+        settings.toggle_favorite("effect:eq".into());
+        assert_eq!(settings.favorites, ["effect:delay"]);
     }
 
     #[test]

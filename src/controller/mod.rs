@@ -32,6 +32,7 @@ use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod automation;
+mod browser;
 mod devices;
 mod drums;
 mod feedback;
@@ -48,6 +49,7 @@ mod timeline;
 mod tracks;
 
 pub use automation::{ClipRef, ValueScale};
+pub use browser::Place;
 pub use devices::DeviceChoice;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
@@ -167,6 +169,7 @@ pub struct Controller {
     /// The device that [`Controller::copy_device`] copied.
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
+    preview: browser::PreviewState,
 }
 
 impl Controller {
@@ -205,6 +208,7 @@ impl Controller {
             scenes: scenes::SceneState::default(),
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
+            preview: browser::PreviewState::default(),
         }
     }
 
@@ -309,6 +313,7 @@ impl Controller {
             self.handle_import(done);
         }
         self.handle_warp_results();
+        self.preview_tick();
         self.autosave_tick();
         self.poll_export();
         // A stop of the transport ends all automation touches.
@@ -1078,6 +1083,14 @@ impl Controller {
             self.set_sample(track, index, path, audio);
             return;
         }
+        if let ImportKind::Preview = kind {
+            let buffer = match audio.source {
+                sounder_io::import::ImportedSource::Memory(buffer) => Some(buffer),
+                sounder_io::import::ImportedSource::Stream(_) => None,
+            };
+            self.play_preview(&path, buffer);
+            return;
+        }
         let Some(clip) = self.import_clip(&audio, &path) else {
             return;
         };
@@ -1205,7 +1218,7 @@ impl Controller {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
             }
-            ImportKind::Sample(..) => return,
+            ImportKind::Sample(..) | ImportKind::Preview => return,
         };
 
         match self.sample_rate() {

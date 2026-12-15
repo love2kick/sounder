@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Band-pass radio",
+    state: Some("VHlwZSA9IDIKQ3V0b2ZmID0gMTUwMApSZXNvbmFuY2UgPSAwLjUK"),
+)

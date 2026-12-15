@@ -43,6 +43,8 @@ pub enum ImportKind {
     /// Put the audio into the sampler of a track, or into a drum machine pad
     /// (track, sample index).
     Sample(TrackId, usize),
+    /// Play the audio once through the preview voice of the engine (the browser).
+    Preview,
     /// Put the audio into all clips and slots of the file: a project load.
     /// The clips have placeholder audio and the settings from the project file.
     Open,

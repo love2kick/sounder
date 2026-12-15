@@ -106,19 +106,22 @@ The tracks show "Loading..." until their files are ready.
 
 ## 3. The window
 
-The window has four parts:
+The window has five parts:
 
 1. The transport bar at the top.
-2. The view in the middle. "Session", "Arrangement" and "Mixer" at the top of
+2. The browser at the left: instruments, effects, plugins, presets, drum
+   kits and samples. See [Browser](#browser) below. "☰ Browser" at the top
+   of the view (or Ctrl+Alt+B) shows or hides it.
+3. The view in the middle. "Session", "Arrangement" and "Mixer" at the top of
    the view (or the Tab key) select it:
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track, then the return tracks,
      then the master track. Scroll to the side if the strips do not fit.
-3. The device panel above the status bar: the devices of one channel (see
+4. The device panel above the status bar: the devices of one channel (see
    [Effects and plugins](#9-effects-and-plugins)). Drag its top edge to make
    it higher or lower. Sounder keeps the height in the settings.
-4. The status bar at the bottom: the audio device, the CPU load, the
+5. The status bar at the bottom: the audio device, the CPU load, the
    underruns, the files in progress, the computer keyboard item, the buttons
    "Messages", "Settings" and "Help", and the last message.
 
@@ -204,6 +207,69 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
   device panel shows the selected track. The Delete key removes the
   selected track (in the Arrangement view only when no clip is selected).
   Ctrl+T and Ctrl+Shift+T add the new track after the selected track.
+
+### Browser
+
+The browser shows all things that you can add, in one list with a search
+field. Drag its right edge to make it wider.
+
+| Section       | Items                                                              |
+|---------------|--------------------------------------------------------------------|
+| Favorites     | The items that you marked (right-click → "Add to favorites"). A favorite has a ★. |
+| Recent        | The items that you added last, the newest first.                   |
+| Instruments   | Synth, Sampler, Drum machine.                                      |
+| MIDI effects  | Arpeggiator, Chord, Scale, Note length, Velocity, Random.          |
+| Audio effects | EQ, Compressor, Delay, Reverb, Filter, Utility.                    |
+| Plugins       | The CLAP instruments and effects, with the vendor.                 |
+| Presets       | The factory presets and your presets, in one group for each device. |
+| Drum kits     | The kit files of Sounder and of your folders.                      |
+| Samples       | The audio and MIDI files of Sounder (the demo).                    |
+| Your folders  | One section for each folder in the settings, with its subfolders.  |
+
+Use an item:
+
+- Double-click: add the item. An instrument goes to the selected track (an
+  audio track gets a new MIDI track after it). An effect or a preset goes to
+  the end of the chain that the device panel shows. A kit goes to the drum
+  machine of the selected track, else to a new drum machine track. A sample
+  goes to the sampler, to the first free pad of a drum machine, or to the
+  first empty slot of an audio track. With no selected track, the item makes
+  a new track.
+- Drag the item and drop it:
+
+  | Drop on                     | Result                                          |
+  |-----------------------------|-------------------------------------------------|
+  | A track header or a mixer strip | The same as a double-click with this track. |
+  | A device box (left or right half) | An effect goes before or after the box.   |
+  | The instrument box          | An instrument replaces it. A preset, a kit or a sample loads into it. |
+  | The "+" at the end of the chain | An effect goes to the end of the chain.     |
+  | A clip slot                 | A sample loads into the slot.                   |
+  | A drum pad                  | A sample loads into the pad.                    |
+  | The empty area of a view    | A new track with the item.                      |
+
+- Right-click: add to the selected track, add to a new track, preview, add
+  to or remove from the favorites.
+- Type in the search field (Ctrl+F) to show only the items that contain all
+  words. The search also finds the device of a preset and the folder of a
+  sample, for example `bass sketch` or `drums kick`.
+- "⟳" reads the folders and the presets again. Sounder also does this after
+  a preset save and when the folders or the plugins change.
+
+Preview:
+
+- Turn "Preview" on. Then a click on a sample plays it once, and a click on a
+  kit plays its first sample. The preview goes to the master output, a bit
+  quieter than the mix, and does not change the project.
+- "■" stops the preview. A new preview stops the last one with a short fade.
+- A file that streams from disk (longer than the stream setting) has no preview.
+
+Hot-swap:
+
+- Click "⇄" in the title bar of a device or of the instrument. The browser
+  shows "Hot-swap: <name>". The next double-click replaces the device, or
+  loads a preset of the same device into it. "Cancel" stops the hot-swap.
+- In the right-click menu of a drum pad, "Hot-swap sample" selects the pad:
+  the next double-click on a sample loads it into the pad.
 
 ## 4. Session view
 
@@ -870,11 +936,19 @@ In the window:
 
 Presets:
 
-- A preset is a file with the plugin state. Presets work for all plugins
-  that save a state.
-- Your presets are in `presets/<plugin ID>/` in the data folder
-  (`~/.local/share/sounder` on Linux). Factory presets are in the `presets`
-  folder next to the program.
+- A preset is a file with the state of a device. Presets work for all
+  plugins that save a state, and for all built-in instruments and effects.
+- Each device box has the preset bar: the presets menu, ◀ and ▶, "Save…".
+  The browser shows all presets in the "Presets" section.
+- Your presets are in `presets/<ID>/` in the data folder
+  (`~/.local/share/sounder` on Linux). The ID is the plugin ID, or
+  `builtin.<kind>` for a built-in device (for example `builtin.reverb`).
+  Factory presets are in the `presets` folder next to the program.
+- Each built-in device has factory presets, for example "Warm pad" and
+  "Pluck" for the synth, "Drum punch" for the compressor, "Large hall" for
+  the reverb, "Tight" for the drum machine. "Init" has the default values.
+- A preset of a built-in device keeps the parameter values, not the samples
+  of the sampler or the drum machine. A drum kit file keeps the samples.
 - A preset load is one undo step. The preset name shows in the menu until
   Sounder stops.
 
@@ -1290,6 +1364,7 @@ window. "Apply" changes the running program and writes the settings file.
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
+| Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. The change applies at once, without "Apply". |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -1353,6 +1428,8 @@ the focus.
 | Ctrl+Alt+T     | Add a return track.                              |
 | Ctrl+Shift+I   | Add a scene.                                     |
 | Ctrl+.         | Stop all session clips.                          |
+| Ctrl+Alt+B     | Show or hide the browser.                        |
+| Ctrl+F         | Search in the browser.                           |
 | Ctrl+B         | Back to arrangement.                             |
 | Ctrl+= (or Ctrl++), Ctrl+- | Zoom in, zoom out on the timeline.   |
 | Ctrl+,         | Open the Settings window.                        |
@@ -1523,9 +1600,13 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
 | `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
-| `presets <DEVICE>`, `presets <TRACK>` | Show the presets of a plugin effect or of a plugin instrument, with numbers. |
+| `presets <DEVICE>`, `presets <TRACK>` | Show the presets of an effect or of an instrument, with numbers. |
 | `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
-| `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the plugin state as your preset NAME. |
+| `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the state of the device as your preset NAME. |
+| `browse [WORDS]`                 | Show the browser entries that contain the words, with numbers. |
+| `additem <N> <TRACK>`, `additem <N> new` | Put browser entry N on a track or on a new track (the same as a double-click). |
+| `previewitem <N>`                | Play a sample or the first sample of a kit once.  |
+| `stoppreview`                    | Stop the preview.                                  |
 | `importsyx <TRACK> <FILE>` | Import a SysEx voice or a bank of 32 voices as FM6 presets. Load the first voice. |
 | `exportsyx <TRACK> <FILE>` | Save the voice of the FM6 plugin of a track as a SysEx file. |
 

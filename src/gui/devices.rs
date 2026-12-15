@@ -28,9 +28,11 @@ use sounder_model::{DeviceModel, Project};
 use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
+use super::browser::{self, BrowserDrag};
 use super::params::{self, ParamTarget};
 use super::{curves, instrument, layouts, menus};
-use crate::controller::{Controller, LearnTarget, percent};
+use crate::browser::BrowserItem;
+use crate::controller::{Controller, LearnTarget, Place, percent};
 
 /// The size of the "+" button at the end of the chain in points.
 const ADD_SIZE: [f32; 2] = [56.0, 56.0];
@@ -78,6 +80,11 @@ impl DevicePanelUi {
         self.channel = Some(target);
         self.selected = Some(Selected::Device(device));
         self.scroll = true;
+    }
+
+    /// The channel that the panel shows, or `None` before the first frame.
+    pub fn channel(&self) -> Option<ChannelTarget> {
+        self.channel
     }
 
     /// Clear the device selection: the Delete key and the copy keys go to the views again.
@@ -286,7 +293,20 @@ fn instrument_box(
     if response.clicked() && track.instrument.is_some() {
         panel.selected = Some(Selected::Instrument(id));
     }
-    drop_target(ui, &response, target, position, actions);
+    // A browser item on the instrument replaces it, or loads into it (a preset, a kit, a sample).
+    let item_on_instrument = response
+        .dnd_hover_payload::<BrowserDrag>()
+        .is_some_and(|drag| !matches!(drag.0, BrowserItem::Effect(_)));
+    if item_on_instrument {
+        browser::accept_drop(
+            ui,
+            &response,
+            Place::Replace(Owner::Instrument(id)),
+            actions,
+        );
+    } else {
+        drop_target(ui, &response, target, position, actions);
+    }
     response.context_menu(|ui| {
         menus::instrument_menu(ui, controller, track, actions);
     });
@@ -338,6 +358,11 @@ pub fn accept_device_drop(
             copy: ui.input(|i| i.modifiers.command),
         });
     }
+    let place = match target {
+        ChannelTarget::Track(track) => Place::Track(track),
+        other => Place::Chain(other, None),
+    };
+    browser::accept_drop(ui, response, place, actions);
 }
 
 /// Accept a device that the user drops on a device box: it goes before the
@@ -353,7 +378,9 @@ fn drop_target(
         return;
     };
     let after = pointer.x > response.rect.center().x;
-    if response.dnd_hover_payload::<DeviceDrag>().is_some() {
+    let hover = response.dnd_hover_payload::<DeviceDrag>().is_some()
+        || response.dnd_hover_payload::<BrowserDrag>().is_some();
+    if hover {
         let x = if after {
             response.rect.right()
         } else {
@@ -375,6 +402,12 @@ fn drop_target(
             position: Some(position + usize::from(after)),
             copy: ui.input(|i| i.modifiers.command),
         });
+    }
+    if let Some(drag) = response.dnd_release_payload::<BrowserDrag>() {
+        actions.push(Action::UseItem(
+            drag.0.clone(),
+            Place::Chain(target, Some(position + usize::from(after))),
+        ));
     }
 }
 
@@ -443,7 +476,7 @@ fn channel_summary(controller: &Controller, target: ChannelTarget) -> String {
         ChannelTarget::Track(id) => project.track(id).filter(|t| t.is_midi()).map(|t| {
             t.instrument.as_ref().map_or_else(
                 || "no instrument".to_owned(),
-                |i| match controller.plugin_preset_name(Owner::Instrument(id)) {
+                |i| match controller.preset_name(Owner::Instrument(id)) {
                     Some(preset) => format!("{} ({preset})", i.name()),
                     None => i.name().to_owned(),
                 },
@@ -560,9 +593,19 @@ fn device_box(
             "Drag to move the device: in the chain, to the + or to a track header. \
              Ctrl at the drop makes a copy. Right-click for more.",
         );
-        if device.plugin.is_some() && !collapsed {
-            plugin_status(ui, controller, Owner::Device(device.id), actions);
+        if !collapsed {
+            if device.plugin.is_some() {
+                plugin_status(ui, controller, Owner::Device(device.id), actions);
+            } else {
+                preset_bar(ui, controller, Owner::Device(device.id), actions);
+            }
         }
+        browser::hot_swap_button(
+            ui,
+            Place::Replace(Owner::Device(device.id)),
+            device.name(),
+            actions,
+        );
         let status = controller.device_status(device.id);
         output_meter(
             ui,
@@ -718,11 +761,12 @@ pub fn plugin_status(
     }
 }
 
-/// Show the preset menu of a running plugin, the previous and next buttons and "Save".
-fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
-    let current = controller.plugin_preset_name(owner).unwrap_or("Presets");
+/// Show the preset menu of a device (a running plugin or a built-in device),
+/// the previous and next buttons and "Save".
+pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
+    let current = controller.preset_name(owner).unwrap_or("Presets");
     ui.menu_button(current, |ui| {
-        let list = controller.plugin_presets(owner);
+        let list = controller.presets(owner);
         if list.is_empty() {
             ui.weak("No presets");
         }
@@ -739,7 +783,7 @@ fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut 
         }
     })
     .response
-    .on_hover_text("Load a preset of the plugin");
+    .on_hover_text("Load a preset of the device");
     if ui
         .small_button("◀")
         .on_hover_text("Previous preset")
@@ -752,7 +796,7 @@ fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut 
     }
     if ui
         .small_button("Save…")
-        .on_hover_text("Save the plugin state as a user preset")
+        .on_hover_text("Save the state of the device as a user preset")
         .clicked()
     {
         actions.push(Action::OpenSavePreset(owner));

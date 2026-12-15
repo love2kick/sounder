@@ -32,7 +32,7 @@ use sounder_model::{FollowAction, FollowKind, SceneModel, SlotState, TrackModel}
 
 use super::actions::Action;
 use super::menus;
-use crate::controller::{ClipRef, Controller, LearnTarget};
+use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 
 /// The width of a slot cell in points.
 const CELL_WIDTH: f32 = 130.0;
@@ -124,6 +124,7 @@ pub fn show(
                 ui.set_min_size(ui.available_size());
                 grid(ui, controller, state, selected, &mut down_now, actions);
             });
+            super::browser::accept_drop(ui, &background, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
 
@@ -698,6 +699,7 @@ fn slot_cell(
             egui::StrokeKind::Inside,
         );
     }
+    super::browser::accept_drop(ui, &whole, Place::Slot(track, scene), actions);
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, whole.rect)
 }

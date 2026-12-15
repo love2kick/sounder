@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Major",
+    state: Some(""),
+)

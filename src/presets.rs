@@ -1,15 +1,19 @@
-//! Plugin presets: one file for each preset, in a folder for each plugin ID.
+//! Device presets: one file for each preset, in a folder for each device.
 //!
-//! - Factory presets come with Sounder: `presets/<plugin ID>/` next to the
+//! - Factory presets come with Sounder: `presets/<ID>/` next to the
 //!   program (the package) or in the source tree (see [`factory_root`]).
-//! - User presets are in `presets/<plugin ID>/` in the data folder.
+//! - User presets are in `presets/<ID>/` in the data folder.
 //!
-//! A preset file is a [`PluginPreset`] in RON. The state is the plugin state
-//! of the CLAP state extension, so presets work for all plugins with that extension.
+//! A preset file is a [`PluginPreset`] in RON. The ID of a plugin is its
+//! plugin ID, and the state is the plugin state of the CLAP state extension.
+//! A built-in device has the ID `builtin.<label>` (see [`builtin_id`]), and
+//! its state is a text with one line `<parameter name> = <value>` for each
+//! parameter (see [`encode_values`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sounder_dsp::param::ParamInfo;
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
 
 /// The name of the preset folder.
@@ -47,6 +51,57 @@ pub fn factory_root() -> Option<PathBuf> {
     }
     candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(FOLDER));
     candidates.into_iter().find(|dir| dir.is_dir())
+}
+
+/// The start of the preset ID of a built-in device.
+const BUILTIN_PREFIX: &str = "builtin.";
+
+/// Give the preset ID of a built-in device: `builtin.` and the label of its kind.
+pub fn builtin_id(label: &str) -> String {
+    format!("{BUILTIN_PREFIX}{label}")
+}
+
+/// Give the label of a built-in device from its preset ID, or `None` for a plugin ID.
+pub fn builtin_label(id: &str) -> Option<&str> {
+    id.strip_prefix(BUILTIN_PREFIX)
+}
+
+/// Make the state text of a built-in device: one line `<name> = <value>` for each parameter.
+pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
+    params
+        .iter()
+        .zip(values)
+        .map(|(info, value)| format!("{} = {value}\n", info.name))
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// Read the state text of a built-in device into a full list of values.
+///
+/// A parameter that the text does not name gets its default value, so a
+/// preset can list only the values that differ. Unknown names are skipped
+/// (an older or newer Sounder can have other parameters). Each value is
+/// clamped into its range.
+///
+/// # Errors
+///
+/// Gives a message if the text is not UTF-8 or a line has no number.
+pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, String> {
+    let text = std::str::from_utf8(state).map_err(|_| "The preset is not text.".to_owned())?;
+    let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (name, value) = line
+            .rsplit_once('=')
+            .ok_or_else(|| format!("The preset line `{line}` has no `=`."))?;
+        let value: f32 = value
+            .trim()
+            .parse()
+            .map_err(|_| format!("The preset line `{line}` has no number."))?;
+        if let Some(index) = params.iter().position(|info| info.name == name.trim()) {
+            values[index] = params[index].clamp(value);
+        }
+    }
+    Ok(values)
 }
 
 /// Give a folder name for a plugin ID: characters other than letters,
@@ -173,6 +228,23 @@ mod tests {
         let file = user.join("broken.sounderpreset");
         fs::write(&file, "not ron").unwrap();
         assert!(read(&file).is_err());
+    }
+
+    #[test]
+    fn values_round_trip_and_missing_names_get_defaults() {
+        let params = sounder_dsp::effects::reverb::PARAMS;
+        let values: Vec<f32> = params.iter().map(|info| info.max).collect();
+        let text = encode_values(&params, &values);
+        assert_eq!(decode_values(&params, &text).unwrap(), values);
+        let partial = decode_values(&params, b"Size = 0.25\nUnknown = 3\nMix = 9\n").unwrap();
+        assert_eq!(partial[0], 0.25);
+        assert_eq!(partial[1], params[1].default);
+        // Clamped into the range.
+        assert_eq!(partial[4], params[4].max);
+        assert!(decode_values(&params, b"Size 0.25").is_err());
+        assert!(decode_values(&params, b"Size = loud").is_err());
+        assert_eq!(builtin_label(&builtin_id("eq")), Some("eq"));
+        assert_eq!(builtin_label("org.sounder.mono"), None);
     }
 
     #[test]

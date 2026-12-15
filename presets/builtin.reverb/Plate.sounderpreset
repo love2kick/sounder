@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Plate",
+    state: Some("U2l6ZSA9IDAuNgpEYW1waW5nID0gMC4xNQpQcmUtZGVsYXkgPSAwLjAxCk1peCA9IDAuMwo="),
+)

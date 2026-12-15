@@ -30,7 +30,7 @@ use sounder_model::{
 use super::actions::Action;
 use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
 use super::menus;
-use crate::controller::{ClipRef, Controller};
+use crate::controller::{ClipRef, Controller, Place};
 
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
@@ -322,6 +322,7 @@ pub fn show(
                 state.snapped(state.tick_of(position.x), settings.time_signature),
             ));
         }
+        super::browser::accept_drop(ui, &row, Place::Track(track.id), actions);
         let paste_at = row
             .interact_pointer_pos()
             .map(|p| state.snapped(state.tick_of(p.x), settings.time_signature));
@@ -364,6 +365,8 @@ pub fn show(
     }
 
     keyboard(ui, controller, state, keyboard_piano, actions);
+    // Last: a drop on a row or a header took the item before.
+    super::browser::accept_drop(ui, &response, Place::NewTrack, actions);
 }
 
 /// The buttons above the timeline.

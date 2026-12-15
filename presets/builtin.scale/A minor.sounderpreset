@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "A minor",
+    state: Some("Um9vdCA9IDkKU2NhbGUgPSAxCg=="),
+)

@@ -63,6 +63,10 @@ pub enum Shortcut {
     ZoomIn,
     /// Zoom out on the timeline.
     ZoomOut,
+    /// Open or close the browser.
+    Browser,
+    /// Open the browser and put the focus into its search field.
+    Search,
     /// Open or close the Settings window.
     Settings,
     /// Open or close the Help window with this list.
@@ -221,6 +225,20 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::StopAllClips,
         "Ctrl+.",
         "Stop all session clips",
+    ),
+    bind(
+        CMD_ALT,
+        Key::B,
+        Shortcut::Browser,
+        "Ctrl+Alt+B",
+        "Open or close the browser",
+    ),
+    bind(
+        CMD,
+        Key::F,
+        Shortcut::Search,
+        "Ctrl+F",
+        "Search in the browser",
     ),
     bind(
         CMD,
@@ -415,6 +433,8 @@ mod tests {
             Shortcut::BackToArrangement,
             Shortcut::ZoomIn,
             Shortcut::ZoomOut,
+            Shortcut::Browser,
+            Shortcut::Search,
             Shortcut::Settings,
             Shortcut::Help,
         ];

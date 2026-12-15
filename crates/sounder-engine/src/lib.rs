@@ -28,6 +28,7 @@ mod midi_player;
 mod mixer;
 mod offline;
 mod plugins;
+mod preview;
 mod scenes;
 mod session;
 mod transport;

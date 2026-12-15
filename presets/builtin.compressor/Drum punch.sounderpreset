@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Drum punch",
+    state: Some("VGhyZXNob2xkID0gLTIwClJhdGlvID0gNApBdHRhY2sgPSAwLjAxNQpSZWxlYXNlID0gMC4xCk1ha2V1cCA9IDQK"),
+)

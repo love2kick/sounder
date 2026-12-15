@@ -2,9 +2,10 @@
 //!
 //! "Apply" changes the running program and writes the settings file. A change
 //! of the output device, the block size, the sample rate or the threads
-//! starts the audio output again.
+//! starts the audio output again. The browser folders change at once.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, ComboBox, DragValue, Grid, RichText, Ui};
 use sounder_io::audio::{self, DeviceInfo, OutputRequest};
@@ -37,6 +38,10 @@ pub struct SettingsUi {
     cache_text: String,
     /// The last message of the window: an error or a confirmation.
     message: Option<(bool, String)>,
+    /// The text for a new browser folder.
+    folder_text: String,
+    /// The result of an open folder dialog.
+    folder_dialog: Option<Receiver<Option<PathBuf>>>,
 }
 
 impl SettingsUi {
@@ -53,6 +58,8 @@ impl SettingsUi {
             midi_outputs: Vec::new(),
             cache_text: String::new(),
             message: None,
+            folder_text: String::new(),
+            folder_dialog: None,
         }
     }
 
@@ -74,6 +81,25 @@ impl SettingsUi {
     pub fn set_device_panel_height(&mut self, height: f32) -> Result<(), String> {
         self.saved.device_panel_height = height;
         self.draft.device_panel_height = height;
+        match &self.path {
+            Some(path) => self.saved.save(path),
+            None => Ok(()),
+        }
+    }
+
+    /// The saved settings.
+    pub fn saved(&self) -> &Settings {
+        &self.saved
+    }
+
+    /// Change the saved settings at once (browser state, folders) and write the file.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the settings file cannot be written.
+    pub fn update(&mut self, change: impl Fn(&mut Settings)) -> Result<(), String> {
+        change(&mut self.saved);
+        change(&mut self.draft);
         match &self.path {
             Some(path) => self.saved.save(path),
             None => Ok(()),
@@ -124,6 +150,8 @@ impl SettingsUi {
                 self.midi_section(ui);
                 ui.separator();
                 self.other_section(ui);
+                ui.separator();
+                self.folder_section(ui);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("Apply").clicked() {
@@ -279,6 +307,95 @@ impl SettingsUi {
             .on_hover_text("Sounder uses a new folder at the next start.");
             ui.end_row();
         });
+    }
+
+    /// Show the user folders of the browser. A change applies and saves at once.
+    fn folder_section(&mut self, ui: &mut Ui) {
+        ui.strong("Browser folders");
+        ui.weak("The browser shows the samples, kits and presets in these folders.");
+        if let Some(path) = self
+            .folder_dialog
+            .as_ref()
+            .and_then(|receiver| receiver.try_recv().ok())
+        {
+            self.folder_dialog = None;
+            if let Some(path) = path {
+                self.add_folder(path);
+            }
+        }
+        let mut remove = None;
+        for (index, folder) in self.saved.user_folders.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Remove the folder from the browser")
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+                let text = folder.display().to_string();
+                if folder.is_dir() {
+                    ui.label(text);
+                } else {
+                    ui.colored_label(ui.visuals().error_fg_color, text)
+                        .on_hover_text("The folder does not exist.");
+                }
+            });
+        }
+        if let Some(index) = remove {
+            let result = self.update(|s| {
+                if index < s.user_folders.len() {
+                    s.user_folders.remove(index);
+                }
+            });
+            self.report(result);
+        }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.folder_text)
+                    .hint_text("Folder path")
+                    .desired_width(260.0),
+            );
+            if ui.button("Add").clicked() && !self.folder_text.trim().is_empty() {
+                let path = PathBuf::from(self.folder_text.trim());
+                self.folder_text.clear();
+                self.add_folder(path);
+            }
+            if ui
+                .add_enabled(self.folder_dialog.is_none(), egui::Button::new("Choose…"))
+                .clicked()
+            {
+                let (sender, receiver) = mpsc::channel();
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    // The receiver can be gone when the window closed: nothing to do then.
+                    let _ = sender.send(rfd::FileDialog::new().pick_folder());
+                    ctx.request_repaint();
+                });
+                self.folder_dialog = Some(receiver);
+            }
+        });
+    }
+
+    /// Add a browser folder if it exists and is not in the list yet.
+    fn add_folder(&mut self, path: PathBuf) {
+        if !path.is_dir() {
+            self.message = Some((true, format!("{} is not a folder.", path.display())));
+            return;
+        }
+        let result = self.update(|s| {
+            if !s.user_folders.contains(&path) {
+                s.user_folders.push(path.clone());
+            }
+        });
+        self.report(result);
+    }
+
+    /// Show the error of a settings write in the window.
+    fn report(&mut self, result: Result<(), String>) {
+        if let Err(error) = result {
+            self.message = Some((true, error));
+        }
     }
 
     /// Apply the settings to the program and write the settings file.

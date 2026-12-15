@@ -1,0 +1,619 @@
+//! The browser catalog: all instruments, effects, plugins, presets, drum kits
+//! and samples that the user can add from one place.
+//!
+//! [`scan`] makes a [`Catalog`] from the plugin list and the folders. It reads
+//! folders, so the window runs it in a worker thread. The catalog is plain
+//! data: the window shows it, and [`crate::controller::Controller::use_item`]
+//! puts an item into the project.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use sounder_model::{DeviceKind, InstrumentKind, PRESET_EXTENSION};
+use sounder_plugin::PluginInfo;
+
+use crate::controller::{DeviceChoice, InstrumentChoice};
+use crate::kit::KIT_EXTENSION;
+use crate::presets;
+
+/// The file name extensions of audio files.
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "wav", "wave", "aif", "aiff", "flac", "mp3", "ogg", "oga", "m4a", "caf",
+];
+
+/// The file name extensions of MIDI files.
+const MIDI_EXTENSIONS: &[&str] = &["mid", "midi"];
+
+/// The largest number of files that the scan of one folder reads.
+const MAX_FILES: usize = 20_000;
+
+/// The deepest folder level that the scan of a folder reads.
+const MAX_DEPTH: usize = 8;
+
+/// A group of the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    /// The built-in instruments.
+    Instruments,
+    /// The built-in MIDI effects.
+    MidiEffects,
+    /// The built-in audio effects.
+    AudioEffects,
+    /// The CLAP plugins.
+    Plugins,
+    /// The presets of all devices.
+    Presets,
+    /// The drum kit files.
+    Kits,
+    /// The audio and MIDI files of Sounder (the demo).
+    Samples,
+    /// The files of a user folder (index in [`Catalog::folders`]).
+    Folder(usize),
+}
+
+impl Category {
+    /// The categories that do not depend on the user folders, in the order of the browser.
+    pub const FIXED: [Self; 7] = [
+        Self::Instruments,
+        Self::MidiEffects,
+        Self::AudioEffects,
+        Self::Plugins,
+        Self::Presets,
+        Self::Kits,
+        Self::Samples,
+    ];
+
+    /// The title for people. A user folder has the folder name as its title.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Instruments => "Instruments",
+            Self::MidiEffects => "MIDI effects",
+            Self::AudioEffects => "Audio effects",
+            Self::Plugins => "Plugins",
+            Self::Presets => "Presets",
+            Self::Kits => "Drum kits",
+            Self::Samples => "Samples",
+            Self::Folder(_) => "Folder",
+        }
+    }
+}
+
+/// Something that the user can add from the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserItem {
+    /// An instrument: a built-in kind or a CLAP instrument.
+    Instrument(InstrumentChoice),
+    /// An effect: a built-in MIDI or audio effect, or a CLAP effect.
+    Effect(DeviceChoice),
+    /// A preset file of the device with this preset ID (see [`crate::presets`]).
+    Preset {
+        /// The preset ID: a plugin ID or `builtin.<label>`.
+        device: String,
+        /// The preset file.
+        path: PathBuf,
+    },
+    /// A drum kit file.
+    Kit(PathBuf),
+    /// An audio file or a MIDI file.
+    Sample(PathBuf),
+}
+
+impl BrowserItem {
+    /// Give a text that names the item in the favorites and the recent list of the settings.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Instrument(InstrumentChoice::Builtin(kind)) => {
+                format!("instrument:{}", kind.label())
+            }
+            Self::Instrument(InstrumentChoice::Plugin(id)) => format!("plugin:{id}"),
+            Self::Effect(DeviceChoice::Builtin(kind)) => format!("effect:{}", kind.label()),
+            Self::Effect(DeviceChoice::Plugin(id)) => format!("plugin:{id}"),
+            Self::Preset { path, .. } => format!("preset:{}", path.display()),
+            Self::Kit(path) => format!("kit:{}", path.display()),
+            Self::Sample(path) => format!("sample:{}", path.display()),
+        }
+    }
+
+    /// Tell if the item is a file that the preview can play: a sample or a kit.
+    pub fn can_preview(&self) -> bool {
+        match self {
+            Self::Sample(path) => !has_extension(path, MIDI_EXTENSIONS),
+            Self::Kit(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// One line of the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The name for people.
+    pub name: String,
+    /// A short description, the vendor or the folder, for the hover text and the search.
+    pub detail: String,
+    /// The subgroup in the category, for example the device of a preset or a
+    /// folder of samples. Empty for no subgroup.
+    pub group: String,
+    /// The category.
+    pub category: Category,
+    /// What the entry adds.
+    pub item: BrowserItem,
+}
+
+impl Entry {
+    /// Tell if the entry contains all words of `query` in its name, detail or group (case is ignored).
+    pub fn matches(&self, query: &str) -> bool {
+        let text = format!("{} {} {}", self.name, self.detail, self.group).to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|word| text.contains(word))
+    }
+}
+
+/// All entries of the browser.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Catalog {
+    /// The entries, in the order of the categories.
+    pub entries: Vec<Entry>,
+    /// The user folders, in the order of [`Category::Folder`].
+    pub folders: Vec<PathBuf>,
+}
+
+impl Catalog {
+    /// Give the entries of one category.
+    pub fn category(&self, category: Category) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(move |e| e.category == category)
+    }
+
+    /// Find the entry with this key (see [`BrowserItem::key`]).
+    pub fn find(&self, key: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.item.key() == key)
+    }
+}
+
+/// The places that the scan reads.
+#[derive(Debug, Clone, Default)]
+pub struct ScanInput {
+    /// The CLAP plugins.
+    pub plugins: Vec<PluginInfo>,
+    /// The folder of the factory presets.
+    pub factory_presets: Option<PathBuf>,
+    /// The folder of the user presets.
+    pub user_presets: Option<PathBuf>,
+    /// The demo folder: its kits and audio files.
+    pub demo: Option<PathBuf>,
+    /// The user folders of the settings.
+    pub folders: Vec<PathBuf>,
+}
+
+impl ScanInput {
+    /// Give the scan input for the plugins of a controller, the preset
+    /// folders, the demo folder and the user folders `folders`.
+    pub fn new(controller: &crate::controller::Controller, folders: Vec<PathBuf>) -> Self {
+        let catalog = controller.plugin_catalog();
+        Self {
+            plugins: catalog
+                .effects()
+                .chain(catalog.instruments())
+                .cloned()
+                .collect(),
+            factory_presets: presets::factory_root(),
+            user_presets: presets::user_root(),
+            demo: crate::demo::find_dir(),
+            folders,
+        }
+    }
+}
+
+/// Make the catalog. It reads the preset roots, the demo folder and the user folders.
+pub fn scan(input: &ScanInput) -> Catalog {
+    let mut entries = Vec::new();
+    for kind in InstrumentKind::ALL {
+        entries.push(builtin(
+            Category::Instruments,
+            instrument_name(kind),
+            instrument_detail(kind),
+            BrowserItem::Instrument(InstrumentChoice::Builtin(kind)),
+        ));
+    }
+    for kind in DeviceKind::MIDI_EFFECTS {
+        entries.push(builtin(
+            Category::MidiEffects,
+            kind.name(),
+            effect_detail(kind),
+            BrowserItem::Effect(DeviceChoice::Builtin(kind)),
+        ));
+    }
+    for kind in DeviceKind::ALL {
+        entries.push(builtin(
+            Category::AudioEffects,
+            kind.name(),
+            effect_detail(kind),
+            BrowserItem::Effect(DeviceChoice::Builtin(kind)),
+        ));
+    }
+    let mut plugins: Vec<&PluginInfo> = input.plugins.iter().collect();
+    plugins.sort_by_key(|p| p.name.to_lowercase());
+    for plugin in plugins {
+        let (group, item) = if plugin.is_instrument() {
+            (
+                "Instruments",
+                BrowserItem::Instrument(InstrumentChoice::Plugin(plugin.id.clone())),
+            )
+        } else {
+            (
+                "Effects",
+                BrowserItem::Effect(DeviceChoice::Plugin(plugin.id.clone())),
+            )
+        };
+        entries.push(Entry {
+            name: plugin.name.clone(),
+            detail: format!("{} {}", plugin.vendor, plugin.version)
+                .trim()
+                .to_owned(),
+            group: group.to_owned(),
+            category: Category::Plugins,
+            item,
+        });
+    }
+    entries.extend(preset_entries(input));
+    if let Some(demo) = &input.demo {
+        for file in files(demo) {
+            if let Some(entry) = file_entry(&file, demo, Category::Samples) {
+                // The demo project and the kits of the demo are not samples.
+                let category = if matches!(entry.item, BrowserItem::Kit(_)) {
+                    Category::Kits
+                } else {
+                    entry.category
+                };
+                entries.push(Entry { category, ..entry });
+            }
+        }
+    }
+    for (index, folder) in input.folders.iter().enumerate() {
+        for file in files(folder) {
+            if let Some(entry) = file_entry(&file, folder, Category::Folder(index)) {
+                entries.push(entry);
+            }
+        }
+    }
+    // The kits of user folders also show in the kit category.
+    let kits: Vec<Entry> = entries
+        .iter()
+        .filter(|e| {
+            matches!(e.category, Category::Folder(_)) && matches!(e.item, BrowserItem::Kit(_))
+        })
+        .map(|e| Entry {
+            category: Category::Kits,
+            ..e.clone()
+        })
+        .collect();
+    entries.extend(kits);
+    Catalog {
+        entries,
+        folders: input.folders.clone(),
+    }
+}
+
+/// Make the entry of a built-in device.
+fn builtin(category: Category, name: &str, detail: &str, item: BrowserItem) -> Entry {
+    Entry {
+        name: name.to_owned(),
+        detail: detail.to_owned(),
+        group: String::new(),
+        category,
+        item,
+    }
+}
+
+/// The name for people of a built-in instrument.
+pub fn instrument_name(kind: InstrumentKind) -> &'static str {
+    match kind {
+        InstrumentKind::Synth => "Synth",
+        InstrumentKind::Sampler => "Sampler",
+        InstrumentKind::Drums => "Drum machine",
+        InstrumentKind::Plugin => "Plugin",
+    }
+}
+
+/// A short description of a built-in instrument.
+fn instrument_detail(kind: InstrumentKind) -> &'static str {
+    match kind {
+        InstrumentKind::Synth => "Two oscillators, a resonant filter and two envelopes",
+        InstrumentKind::Sampler => "Plays one sample at the pitch of each note",
+        InstrumentKind::Drums => "16 pads with samples or drum voices, and a step view",
+        InstrumentKind::Plugin => "A CLAP instrument",
+    }
+}
+
+/// A short description of a built-in effect.
+fn effect_detail(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Eq => "Four bands: low shelf, two peaks, high shelf",
+        DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
+        DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
+        DeviceKind::Reverb => "Room and hall reverb",
+        DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
+        DeviceKind::Utility => "Gain, pan and stereo width",
+        DeviceKind::Plugin => "A CLAP effect",
+        DeviceKind::Arpeggiator => "Plays the held notes one after the other",
+        DeviceKind::Chord => "Adds notes at fixed intervals to each note",
+        DeviceKind::Scale => "Moves each note to the nearest note of a scale",
+        DeviceKind::NoteLength => "Gives each note a fixed length",
+        DeviceKind::Velocity => "Changes the note velocities",
+        DeviceKind::Random => "Changes the note pitches by chance",
+    }
+}
+
+/// Give the name for people of the device of a preset ID: a built-in kind
+/// name, the plugin name, or the ID itself.
+pub fn preset_device(id: &str, plugins: &[PluginInfo]) -> String {
+    if let Some(label) = presets::builtin_label(id) {
+        if let Some(kind) = InstrumentKind::parse(label) {
+            return instrument_name(kind).to_owned();
+        }
+        if let Some(kind) = DeviceKind::parse(label) {
+            return kind.name().to_owned();
+        }
+        return label.to_owned();
+    }
+    plugins
+        .iter()
+        .find(|p| p.id == id)
+        .map_or_else(|| id.to_owned(), |p| p.name.clone())
+}
+
+/// Make the entries of the factory and user presets: one subgroup for each device.
+fn preset_entries(input: &ScanInput) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let roots = [
+        (&input.factory_presets, "factory"),
+        (&input.user_presets, "user"),
+    ];
+    for (root, origin) in roots {
+        let Some(root) = root else { continue };
+        let Ok(folders) = fs::read_dir(root) else {
+            continue;
+        };
+        let mut folders: Vec<PathBuf> = folders
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        folders.sort();
+        for folder in folders {
+            let Some(first) = fs::read_dir(&folder).ok().and_then(|mut files| {
+                files.find_map(|f| {
+                    f.ok()
+                        .map(|f| f.path())
+                        .filter(|p| has_extension(p, &[PRESET_EXTENSION]))
+                })
+            }) else {
+                continue;
+            };
+            // The folder name is a file-safe form of the ID: read the real ID from a file.
+            let Ok(preset) = presets::read(&first) else {
+                continue;
+            };
+            let device = preset.plugin_id;
+            let group = preset_device(&device, &input.plugins);
+            for entry in presets::list(&device, Some(root), None) {
+                entries.push(Entry {
+                    name: entry.name,
+                    detail: origin.to_owned(),
+                    group: group.clone(),
+                    category: Category::Presets,
+                    item: BrowserItem::Preset {
+                        device: device.clone(),
+                        path: entry.path,
+                    },
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        (a.group.to_lowercase(), a.detail != "factory")
+            .cmp(&(b.group.to_lowercase(), b.detail != "factory"))
+    });
+    entries
+}
+
+/// Make the entry of a file in a folder, or `None` if the browser does not show the file kind.
+fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
+    let item = if has_extension(path, AUDIO_EXTENSIONS) || has_extension(path, MIDI_EXTENSIONS) {
+        BrowserItem::Sample(path.to_owned())
+    } else if has_extension(path, &[KIT_EXTENSION]) {
+        BrowserItem::Kit(path.to_owned())
+    } else if has_extension(path, &[PRESET_EXTENSION]) {
+        let preset = presets::read(path).ok()?;
+        BrowserItem::Preset {
+            device: preset.plugin_id,
+            path: path.to_owned(),
+        }
+    } else {
+        return None;
+    };
+    let name = path.file_stem()?.to_string_lossy().into_owned();
+    let group = path
+        .parent()
+        .and_then(|parent| parent.strip_prefix(root).ok())
+        .map(|relative| relative.display().to_string())
+        .unwrap_or_default();
+    Some(Entry {
+        name,
+        detail: path.display().to_string(),
+        group,
+        category,
+        item,
+    })
+}
+
+/// List the files of a folder and its subfolders, sorted. Hidden files and
+/// folders are skipped. At most [`MAX_FILES`] files and [`MAX_DEPTH`] levels.
+pub fn files(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![(root.to_owned(), 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        let Ok(items) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for item in items.flatten() {
+            let path = item.path();
+            let hidden = item.file_name().to_string_lossy().starts_with('.');
+            let Ok(kind) = item.file_type() else { continue };
+            if hidden {
+                continue;
+            }
+            if kind.is_dir() {
+                if depth + 1 < MAX_DEPTH {
+                    folders.push((path, depth + 1));
+                }
+            } else if found.len() < MAX_FILES {
+                found.push(path);
+            }
+        }
+    }
+    found.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    found
+}
+
+/// Tell if `path` has one of the extensions (case is ignored).
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("sounder-test-browser-{name}"));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn plugin(id: &str, name: &str, instrument: bool) -> PluginInfo {
+        PluginInfo {
+            id: id.into(),
+            name: name.into(),
+            vendor: "Vendor".into(),
+            version: "1.0".into(),
+            path: PathBuf::from("/x.clap"),
+            features: vec![
+                if instrument {
+                    "instrument"
+                } else {
+                    "audio-effect"
+                }
+                .into(),
+            ],
+        }
+    }
+
+    #[test]
+    fn catalog_has_builtins_plugins_presets_kits_and_samples() {
+        let input = ScanInput {
+            plugins: vec![
+                plugin("org.a.syn", "Syn", true),
+                plugin("org.a.fx", "Fx", false),
+            ],
+            factory_presets: presets::factory_root(),
+            user_presets: None,
+            demo: crate::demo::find_dir(),
+            folders: Vec::new(),
+        };
+        let catalog = scan(&input);
+        assert_eq!(catalog.category(Category::Instruments).count(), 3);
+        assert_eq!(catalog.category(Category::MidiEffects).count(), 6);
+        assert_eq!(catalog.category(Category::AudioEffects).count(), 6);
+        let plugins: Vec<_> = catalog.category(Category::Plugins).collect();
+        assert_eq!(plugins.len(), 2);
+        assert_eq!(
+            plugins[1].item,
+            BrowserItem::Instrument(InstrumentChoice::Plugin("org.a.syn".into()))
+        );
+        // Factory presets of the bundled synths and of the built-in devices.
+        assert!(
+            catalog
+                .category(Category::Presets)
+                .any(|e| e.group == "org.sounder.sketch")
+        );
+        assert!(
+            catalog
+                .category(Category::Presets)
+                .any(|e| e.group == "Reverb")
+        );
+        assert!(catalog.category(Category::Kits).any(|e| e.name == "drums"));
+        assert!(
+            catalog
+                .category(Category::Samples)
+                .any(|e| e.name == "bass_sounder_120" && e.item.can_preview())
+        );
+        // The demo project file is not an entry.
+        assert!(!catalog.entries.iter().any(|e| e.name == "demo"));
+    }
+
+    #[test]
+    fn user_folders_list_their_files_by_subfolder() {
+        let root = temp("folder");
+        fs::create_dir_all(root.join("loops/drums")).unwrap();
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        fs::write(root.join("loops/drums/Beat.WAV"), b"").unwrap();
+        fs::write(root.join("Lead.mid"), b"").unwrap();
+        fs::write(root.join("notes.txt"), b"").unwrap();
+        fs::write(root.join(".hidden/x.wav"), b"").unwrap();
+        fs::write(root.join("Mine.sounderkit"), b"").unwrap();
+        let catalog = scan(&ScanInput {
+            folders: vec![root.clone()],
+            ..ScanInput::default()
+        });
+        let names: Vec<(&str, &str)> = catalog
+            .category(Category::Folder(0))
+            .map(|e| (e.name.as_str(), e.group.as_str()))
+            .collect();
+        assert_eq!(names, [("Lead", ""), ("Beat", "loops/drums"), ("Mine", "")]);
+        let lead = catalog.category(Category::Folder(0)).next().unwrap();
+        assert!(!lead.item.can_preview());
+        // The kit also shows in the kit category.
+        assert!(catalog.category(Category::Kits).any(|e| e.name == "Mine"));
+    }
+
+    #[test]
+    fn search_needs_all_words_in_any_field() {
+        let entry = Entry {
+            name: "Round bass".into(),
+            detail: "factory".into(),
+            group: "Sketch".into(),
+            category: Category::Presets,
+            item: BrowserItem::Kit(PathBuf::from("x")),
+        };
+        assert!(entry.matches("bass sketch"));
+        assert!(entry.matches("ROUND"));
+        assert!(entry.matches(""));
+        assert!(!entry.matches("bass pad"));
+    }
+
+    #[test]
+    fn keys_name_each_item() {
+        let items = [
+            BrowserItem::Instrument(InstrumentChoice::Builtin(InstrumentKind::Synth)),
+            BrowserItem::Effect(DeviceChoice::Builtin(DeviceKind::Eq)),
+            BrowserItem::Effect(DeviceChoice::Plugin("org.x".into())),
+            BrowserItem::Sample(PathBuf::from("/a.wav")),
+        ];
+        let keys: Vec<String> = items.iter().map(BrowserItem::key).collect();
+        assert_eq!(
+            keys,
+            [
+                "instrument:synth",
+                "effect:eq",
+                "plugin:org.x",
+                "sample:/a.wav"
+            ]
+        );
+    }
+}

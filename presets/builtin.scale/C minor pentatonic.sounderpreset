@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "C minor pentatonic",
+    state: Some("U2NhbGUgPSAxMAo="),
+)

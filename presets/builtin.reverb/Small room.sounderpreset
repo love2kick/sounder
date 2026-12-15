@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Small room",
+    state: Some("U2l6ZSA9IDAuMzUKRGFtcGluZyA9IDAuNgpNaXggPSAwLjIK"),
+)

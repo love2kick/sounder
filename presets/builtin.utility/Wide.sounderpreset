@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.utility",
+    name: "Wide",
+    state: Some("V2lkdGggPSAxLjYK"),
+)

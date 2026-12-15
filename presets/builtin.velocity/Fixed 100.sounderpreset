@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.velocity",
+    name: "Fixed 100",
+    state: Some("T3V0IGxvdyA9IDEwMApPdXQgaGlnaCA9IDEwMAo="),
+)

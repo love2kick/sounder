@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Gentle glue",
+    state: Some("VGhyZXNob2xkID0gLTEyClJhdGlvID0gMgpBdHRhY2sgPSAwLjAzClJlbGVhc2UgPSAwLjMKTWFrZXVwID0gMgo="),
+)

@@ -17,8 +17,9 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
+use crate::browser::BrowserItem;
 use crate::controller::{
-    ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack,
+    ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
 };
 
 /// The file name extensions for the file dialog.
@@ -318,6 +319,18 @@ pub enum Action {
     AutomationWrite(bool),
     /// Turn on again the lanes that a manual change turned off.
     ReenableAutomation,
+    /// Put a browser item at a place: add, replace or load it.
+    UseItem(BrowserItem, Place),
+    /// Play a sample or the first sample of a kit once.
+    PreviewItem(BrowserItem),
+    /// Stop the preview.
+    StopPreview,
+    /// Show (`true`) or hide the browser.
+    ShowBrowser(bool),
+    /// Select a device for a hot-swap from the browser (place, name for people).
+    HotSwap(Place, String),
+    /// Add a browser item to the favorites, or remove it (item key).
+    FavoriteItem(String),
 }
 
 /// The number of times that "put on timeline" repeats a clip.
@@ -356,7 +369,13 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSysexDialog(..)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_)
-        | Action::SelectDevice(..) => {}
+        | Action::SelectDevice(..)
+        | Action::ShowBrowser(_)
+        | Action::HotSwap(..)
+        | Action::FavoriteItem(_) => {}
+        Action::UseItem(item, place) => controller.use_item(&item, place)?,
+        Action::PreviewItem(item) => controller.preview(&item)?,
+        Action::StopPreview => controller.stop_preview(),
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
@@ -502,10 +521,10 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RescanPlugins => controller.start_plugin_scan(true),
         Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,
-        Action::LoadPreset(owner, path) => controller.load_plugin_preset(owner, &path)?,
-        Action::StepPreset(owner, step) => controller.step_plugin_preset(owner, step)?,
+        Action::LoadPreset(owner, path) => controller.load_preset(owner, &path)?,
+        Action::StepPreset(owner, step) => controller.step_preset(owner, step)?,
         Action::SavePreset(owner, name) => {
-            controller.save_plugin_preset(owner, &name)?;
+            controller.save_preset(owner, &name)?;
         }
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,

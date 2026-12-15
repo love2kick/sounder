@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Resonant sweep",
+    state: Some("Q3V0b2ZmID0gMTAwMApSZXNvbmFuY2UgPSAwLjgK"),
+)

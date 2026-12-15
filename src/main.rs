@@ -1,10 +1,13 @@
 //! Sounder application: starts the threads and connects the crates.
 
+mod browser;
 mod cli;
 mod console;
 mod console_app;
 mod controller;
 mod demo;
+#[cfg(test)]
+mod factory_presets;
 mod gui;
 mod importer;
 mod kit;

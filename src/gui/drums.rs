@@ -13,7 +13,7 @@ use sounder_model::{InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Step, StepS
 use super::actions::Action;
 use super::layouts;
 use super::params::{self, ParamTarget};
-use crate::controller::{ClipRef, Controller, LearnTarget};
+use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 
 /// The size of a pad button.
 const PAD_SIZE: Vec2 = Vec2::new(78.0, 44.0);
@@ -159,6 +159,7 @@ fn pads(
                     held = None;
                     actions.push(Action::PreviewPad(track, pad, 0));
                 }
+                super::browser::accept_drop(ui, &response, Place::Pad(track, pad), actions);
                 response
                     .on_hover_text(
                         "Click to play and select. Drop a sample here. Right-click for the menu.",
@@ -201,6 +202,17 @@ fn pad_menu(
     }
     if instrument.sample(pad).is_some() && ui.button("Clear sample").clicked() {
         actions.push(Action::ClearSample(track, pad));
+        ui.close();
+    }
+    if ui
+        .button("Hot-swap sample")
+        .on_hover_text("Double-click a sample in the browser to load it into this pad")
+        .clicked()
+    {
+        actions.push(Action::HotSwap(
+            Place::Pad(track, pad),
+            format!("pad {}", pad + 1),
+        ));
         ui.close();
     }
     ui.separator();

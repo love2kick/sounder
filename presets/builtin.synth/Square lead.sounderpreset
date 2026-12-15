@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.synth",
+    name: "Square lead",
+    state: Some("V2F2ZSA9IDEKRGV0dW5lID0gNApDdXRvZmYgPSAzMDAwClJlc29uYW5jZSA9IDAuMwpTdXN0YWluID0gMC45Cg=="),
+)

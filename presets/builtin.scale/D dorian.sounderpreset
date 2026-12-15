@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "D dorian",
+    state: Some("Um9vdCA9IDIKU2NhbGUgPSAyCg=="),
+)

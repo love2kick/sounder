@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Warm",
+    state: Some("TG93IGdhaW4gPSAzCk1pZCAyIGdhaW4gPSAtMgpIaWdoIGdhaW4gPSAtNApIaWdoIGZyZXEgPSA2MDAwCg=="),
+)

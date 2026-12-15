@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.synth",
+    name: "Brass",
+    state: Some("RGV0dW5lID0gMTAKQ3V0b2ZmID0gNzAwCkZpbHRlciBlbnYgPSAzCkZpbHRlciBkZWNheSA9IDAuNApGaWx0ZXIgc3VzdGFpbiA9IDAuNQpBdHRhY2sgPSAwLjA1ClN1c3RhaW4gPSAwLjgK"),
+)

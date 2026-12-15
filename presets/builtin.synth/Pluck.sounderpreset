@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.synth",
+    name: "Pluck",
+    state: Some("Q3V0b2ZmID0gNDAwCkZpbHRlciBlbnYgPSA0CkZpbHRlciBkZWNheSA9IDAuMTUKRmlsdGVyIHN1c3RhaW4gPSAwCkRlY2F5ID0gMC4yNQpTdXN0YWluID0gMApSZWxlYXNlID0gMC4yCg=="),
+)

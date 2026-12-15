@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Slapback",
+    state: Some("U3luYyA9IDAKVGltZSA9IDAuMDkKRmVlZGJhY2sgPSAwLjEKTWl4ID0gMC4yNQo="),
+)

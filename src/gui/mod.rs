@@ -14,6 +14,7 @@
 
 mod actions;
 mod arrangement;
+mod browser;
 mod clip_editor;
 mod control_lane;
 mod curves;
@@ -29,6 +30,7 @@ mod midi;
 mod mixer;
 mod params;
 mod routing;
+mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
@@ -77,6 +79,12 @@ const HIGH_LOAD: f32 = 0.8;
 
 /// The smallest height of the device panel in points.
 const MIN_PANEL_HEIGHT: f32 = 120.0;
+
+/// The default width of the browser in points.
+const BROWSER_WIDTH: f32 = 260.0;
+
+/// The smallest width of the browser in points.
+const MIN_BROWSER_WIDTH: f32 = 180.0;
 
 /// The largest height of the device panel as a part of the window height.
 const MAX_PANEL_PART: f32 = 0.8;
@@ -212,6 +220,10 @@ struct SounderApp {
     file: FileUi,
     settings: SettingsUi,
     show_help: bool,
+    /// The browser panel.
+    browser: browser::BrowserUi,
+    /// The screenshot that `SOUNDER_SCREENSHOT` asks for, or `None`.
+    screenshot: Option<screenshot::Screenshot>,
 }
 
 impl SounderApp {
@@ -238,6 +250,8 @@ impl SounderApp {
             file: FileUi::default(),
             settings,
             show_help: false,
+            browser: browser::BrowserUi::default(),
+            screenshot: screenshot::Screenshot::from_env(),
         }
     }
 
@@ -255,6 +269,16 @@ impl SounderApp {
             self.log.pop_front();
         }
         self.log.push_back(notice);
+    }
+
+    /// Change the saved settings (browser state) and show an error if the file cannot be written.
+    fn update_settings(&mut self, change: impl Fn(&mut crate::settings::Settings)) {
+        if let Err(text) = self.settings.update(change) {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
     }
 
     /// Open the file dialog in a separate thread. The dialog blocks, the window must not.
@@ -425,7 +449,11 @@ impl SounderApp {
             DialogTarget::Relink(old) => controller.relink(&old, first),
             DialogTarget::MidiExport(clip) => controller.export_midi_clip(clip, &first).map(|_| ()),
             DialogTarget::Sysex(owner, true) => controller.export_sysex(owner, &first),
-            DialogTarget::Sysex(owner, false) => controller.import_sysex(owner, &first).map(|_| ()),
+            DialogTarget::Sysex(owner, false) => {
+                // The new user presets show in the browser.
+                self.browser.rescan();
+                controller.import_sysex(owner, &first).map(|_| ())
+            }
         };
         if let Err(text) = result {
             self.add_notice(Notice {
@@ -774,6 +802,14 @@ impl SounderApp {
             Shortcut::BackToArrangement => actions.push(Action::BackToArrangement),
             Shortcut::ZoomIn => self.arrangement.zoom_in(),
             Shortcut::ZoomOut => self.arrangement.zoom_out(),
+            Shortcut::Browser => {
+                let show = !self.settings.saved().show_browser;
+                self.update_settings(move |s| s.show_browser = show);
+            }
+            Shortcut::Search => {
+                self.update_settings(|s| s.show_browser = true);
+                self.browser.focus_search();
+            }
             Shortcut::Settings => self.settings.toggle(controller),
             Shortcut::Help => self.show_help = !self.show_help,
         }
@@ -999,8 +1035,34 @@ impl eframe::App for SounderApp {
                 text: error,
             });
         }
+        if self.settings.saved().show_browser {
+            egui::Panel::left("browser")
+                .resizable(true)
+                .default_size(BROWSER_WIDTH)
+                .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART)
+                .show(ui, |ui| {
+                    browser::show(
+                        ui,
+                        &controller,
+                        &mut self.browser,
+                        self.settings.saved(),
+                        self.selected_track,
+                        self.devices.channel(),
+                        &mut actions,
+                    );
+                });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
+                let shown = self.settings.saved().show_browser;
+                if ui
+                    .selectable_label(shown, "☰ Browser")
+                    .on_hover_text("Show or hide the browser (Ctrl+Alt+B)")
+                    .clicked()
+                {
+                    actions.push(Action::ShowBrowser(!shown));
+                }
+                ui.separator();
                 ui.selectable_value(&mut self.view, View::Session, "Session")
                     .on_hover_text("The grid of clip slots (Tab)");
                 ui.selectable_value(&mut self.view, View::Arrangement, "Arrangement")
@@ -1114,6 +1176,9 @@ impl eframe::App for SounderApp {
         );
         self.show_midi = show_midi;
         drop_overlay(&ctx);
+        if let Some(shot) = &mut self.screenshot {
+            shot.update(&ctx);
+        }
 
         for action in actions {
             match action {
@@ -1167,7 +1232,7 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenSavePreset(owner) => {
                     let name = controller
-                        .plugin_preset_name(owner)
+                        .preset_name(owner)
                         .unwrap_or("New preset")
                         .to_owned();
                     self.rename = Some((RenameTarget::Preset(owner), name));
@@ -1179,6 +1244,25 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
+                Action::ShowBrowser(show) => {
+                    self.update_settings(move |s| s.show_browser = show);
+                    continue;
+                }
+                Action::HotSwap(place, name) => {
+                    self.update_settings(|s| s.show_browser = true);
+                    self.browser.set_hot_swap(place, name);
+                    continue;
+                }
+                Action::FavoriteItem(key) => {
+                    self.update_settings(move |s| s.toggle_favorite(key.clone()));
+                    continue;
+                }
+                Action::UseItem(ref item, _) => {
+                    let key = item.key();
+                    self.update_settings(move |s| s.add_recent(key.clone()));
+                }
+                // A new user preset or SysEx voices show in the browser.
+                Action::SavePreset(..) => self.browser.rescan(),
                 Action::OpenMidiWindow => {
                     self.show_midi = !self.show_midi;
                     if self.show_midi {

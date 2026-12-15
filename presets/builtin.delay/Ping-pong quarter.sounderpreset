@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Ping-pong quarter",
+    state: Some("U3luYyA9IDQKUGluZy1wb25nID0gMQpGZWVkYmFjayA9IDAuNAo="),
+)

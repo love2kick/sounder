@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Power",
+    state: Some("U2hpZnQgMSA9IDcKU2hpZnQgMiA9IDEyCg=="),
+)

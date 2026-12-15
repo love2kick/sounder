@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.sampler",
+    name: "One-shot",
+    state: Some("U3VzdGFpbiA9IDAKRGVjYXkgPSAyClJlbGVhc2UgPSAyCg=="),
+)

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Large hall",
+    state: Some("U2l6ZSA9IDAuOQpEYW1waW5nID0gMC4zClByZS1kZWxheSA9IDAuMDMKTWl4ID0gMC4zNQo="),
+)

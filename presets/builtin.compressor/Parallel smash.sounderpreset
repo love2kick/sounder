@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Parallel smash",
+    state: Some("VGhyZXNob2xkID0gLTQwClJhdGlvID0gMjAKQXR0YWNrID0gMC4wMDEKTWFrZXVwID0gMTIKTWl4ID0gMC4zCg=="),
+)

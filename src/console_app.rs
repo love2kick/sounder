@@ -9,9 +9,10 @@ use sounder_core::level::gain_to_db;
 use sounder_engine::{ChannelParam, ChannelTarget, TrackId};
 use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
 
+use crate::browser;
 use crate::console::{self, ConsoleCommand, PortChoice, SceneChoice};
 use crate::controller::{
-    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, percent,
+    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, percent,
 };
 use crate::views;
 
@@ -380,6 +381,43 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             .insert_device(target, None, &DeviceChoice::Builtin(kind))
             .map(|id| println!("Device {id}: {} on {target}.", kind.name())),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
+        ConsoleCommand::Browse(query) => {
+            let catalog = browse_catalog(controller);
+            let mut found = 0;
+            for (number, entry) in catalog.entries.iter().enumerate() {
+                if entry.matches(&query) {
+                    found += 1;
+                    let group = if entry.group.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} / ", entry.group)
+                    };
+                    println!(
+                        "{:>4}  {:<13} {group}{}",
+                        number + 1,
+                        category_name(&catalog, entry.category),
+                        entry.name
+                    );
+                }
+            }
+            println!("{found} entries.");
+            Ok(())
+        }
+        ConsoleCommand::AddItem(number, track) => {
+            browse_item(controller, number).and_then(|item| {
+                let place = track.map_or(Place::NewTrack, Place::Track);
+                controller
+                    .use_item(&item, place)
+                    .map(|()| println!("Done: {}.", item.key()))
+            })
+        }
+        ConsoleCommand::PreviewItem(number) => {
+            browse_item(controller, number).and_then(|item| controller.preview(&item))
+        }
+        ConsoleCommand::StopPreview => {
+            controller.stop_preview();
+            Ok(())
+        }
         ConsoleCommand::Plugins => {
             views::print_plugins(controller.plugin_catalog());
             Ok(())
@@ -408,9 +446,9 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.open_plugin_window(sounder_plugin::Owner::Device(id))
         }
         ConsoleCommand::Presets(owner) => {
-            let list = controller.plugin_presets(owner);
+            let list = controller.presets(owner);
             if list.is_empty() {
-                println!("The plugin has no presets.");
+                println!("The device has no presets.");
             }
             for (number, entry) in list.iter().enumerate() {
                 let kind = if entry.factory { "factory" } else { "user" };
@@ -419,16 +457,16 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             Ok(())
         }
         ConsoleCommand::Preset(owner, number) => {
-            let list = controller.plugin_presets(owner);
+            let list = controller.presets(owner);
             match list.get(number - 1) {
                 Some(entry) => controller
-                    .load_plugin_preset(owner, &entry.path)
+                    .load_preset(owner, &entry.path)
                     .map(|()| println!("Loaded the preset {}.", entry.name)),
-                None => Err(format!("The plugin has {} presets.", list.len())),
+                None => Err(format!("The device has {} presets.", list.len())),
             }
         }
         ConsoleCommand::SavePreset(owner, name) => controller
-            .save_plugin_preset(owner, &name)
+            .save_preset(owner, &name)
             .map(|path| println!("Saved {}.", path.display())),
         ConsoleCommand::ImportSysex(owner, path) => {
             controller.import_sysex(owner, &path).map(|count| {
@@ -933,6 +971,35 @@ fn edit_notes(
 }
 
 /// Give the plugin ID for a plugin number of the `plugins` list or a plugin ID.
+/// Make the browser catalog with the user folders of the settings file.
+fn browse_catalog(controller: &Controller) -> browser::Catalog {
+    let folders = crate::settings::settings_path()
+        .and_then(|path| crate::settings::Settings::load(&path).ok())
+        .map(|settings| settings.user_folders)
+        .unwrap_or_default();
+    browser::scan(&browser::ScanInput::new(controller, folders))
+}
+
+/// Give browser entry `number` (from 1) of the catalog.
+fn browse_item(controller: &Controller, number: usize) -> Result<browser::BrowserItem, String> {
+    let catalog = browse_catalog(controller);
+    catalog
+        .entries
+        .get(number - 1)
+        .map(|entry| entry.item.clone())
+        .ok_or_else(|| format!("The browser has {} entries.", catalog.entries.len()))
+}
+
+/// The name of a browser category for the console: the folder name for a user folder.
+fn category_name(catalog: &browser::Catalog, category: browser::Category) -> String {
+    match category {
+        browser::Category::Folder(index) => catalog.folders[index]
+            .file_name()
+            .map_or_else(|| "Folder".to_owned(), |n| n.to_string_lossy().into_owned()),
+        other => other.title().to_owned(),
+    }
+}
+
 fn plugin_id(controller: &Controller, text: &str) -> Result<String, String> {
     let catalog = controller.plugin_catalog();
     if let Ok(number) = text.parse::<usize>() {

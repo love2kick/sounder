@@ -19,7 +19,7 @@ use sounder_ui::widgets::{
 use super::actions::Action;
 use super::menus;
 use super::routing::{self, PortNames};
-use crate::controller::{Controller, CpuLoad, LearnTarget, percent};
+use crate::controller::{Controller, CpuLoad, LearnTarget, Place, percent};
 
 /// The width of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
@@ -110,6 +110,7 @@ pub fn show(
                     );
                 });
             });
+            super::browser::accept_drop(ui, &background, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
 }

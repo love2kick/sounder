@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Init",
+    state: Some(""),
+)

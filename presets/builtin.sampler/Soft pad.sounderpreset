@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.sampler",
+    name: "Soft pad",
+    state: Some("QXR0YWNrID0gMC40ClJlbGVhc2UgPSAxLjIK"),
+)

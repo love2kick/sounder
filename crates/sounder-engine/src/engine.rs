@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rtrb::{Consumer, Producer, RingBuffer};
+use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
@@ -19,6 +20,7 @@ use crate::midi::{
 };
 use crate::midi_clock::{ClockOut, ClockSettings};
 use crate::mixer::{ChannelParam, MeterLevels};
+use crate::preview::Preview;
 use crate::scenes::{SceneEvent, ScenePlayer, SceneStatus};
 use crate::session::{FinishedRecording, LaneStatus, next_step};
 use crate::transport::{LoopRange, Transport};
@@ -156,6 +158,10 @@ pub enum Command {
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
+    /// Play an audio buffer once on top of the mix, or stop the preview
+    /// (`None`). The buffer must have the engine sample rate. Keep a
+    /// reference in the UI thread: the engine must not free the buffer.
+    Preview(Option<Arc<AudioBuffer>>),
 }
 
 /// A status message from the engine to the UI thread.
@@ -365,6 +371,7 @@ pub struct Engine {
     volume: SmoothedValue,
     transport: Transport,
     metronome: Metronome,
+    preview: Preview,
     graph: Box<RenderGraph>,
     limiter: Limiter,
     limiter_enabled: bool,
@@ -434,6 +441,7 @@ impl Engine {
             volume: SmoothedValue::new(0.0, ramp),
             transport,
             metronome: Metronome::new(sample_rate, settings.metronome),
+            preview: Preview::new(f64::from(sample_rate)),
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
             limiter_enabled: true,
@@ -618,10 +626,13 @@ impl Engine {
                 .zip(&self.block_mix[..count])
                 .zip(&self.block_mono[..count])
             {
+                let (preview_left, preview_right) = self.preview.next_frame();
+                let mix_left = mix_left + mono + preview_left;
+                let mix_right = mix_right + mono + preview_right;
                 let (left, right) = if self.limiter_enabled {
-                    self.limiter.process(mix_left + mono, mix_right + mono)
+                    self.limiter.process(mix_left, mix_right)
                 } else {
-                    (mix_left + mono, mix_right + mono)
+                    (mix_left, mix_right)
                 };
                 write_frame(frame, left, right);
                 peak = peak.max(left.abs()).max(right.abs());
@@ -725,6 +736,7 @@ impl Engine {
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
+                Command::Preview(buffer) => self.preview.play(buffer),
                 Command::SwapGraph(mut graph) => {
                     graph.take_state_from(&mut self.graph);
                     let mut old = std::mem::replace(&mut self.graph, graph);

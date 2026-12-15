@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.utility",
+    name: "Minus 6 dB",
+    state: Some("R2FpbiA9IC02Cg=="),
+)

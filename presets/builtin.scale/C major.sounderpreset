@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "C major",
+    state: Some(""),
+)
