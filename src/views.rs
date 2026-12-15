@@ -4,7 +4,7 @@ use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId, device_params};
-use sounder_model::{ChannelModel, Project, SlotState};
+use sounder_model::{ChannelModel, Project, SlotState, TimelineContent};
 
 use crate::controller::{Controller, Meters, instrument_params, midi_inputs, midi_outputs};
 
@@ -89,50 +89,24 @@ fn cell(text: &str) -> String {
     format!("{cut:<SESSION_COLUMN$}")
 }
 
-/// Show the tracks with their clips.
-pub fn print_tracks(project: &Project, signature: TimeSignature, pending: usize) {
-    let ticks_per_bar = f64::from(signature.ticks_per_bar());
+/// Show the tracks: kind, arm state and number of timeline clips.
+pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize) {
     for track in project.tracks() {
-        if let Some(instrument) = &track.instrument {
-            let timeline = track.midi_clip.as_ref().map_or_else(
-                || "no timeline clip".to_owned(),
-                |clip| {
-                    let start = MusicalPosition::from_ticks(clip.start, signature);
-                    format!(
-                        "timeline clip at {start}, {:.1} bars",
-                        clip.length / ticks_per_bar
-                    )
-                },
-            );
-            println!(
-                "{:>3}  {}  MIDI, {}{}{}, {timeline}",
-                track.id,
-                track.name,
-                instrument.kind.label(),
-                if track.armed { ", armed" } else { "" },
-                if track.midi_out { ", MIDI out" } else { "" },
-            );
-            continue;
-        }
-        let Some(clip) = &track.clip else {
-            println!("{:>3}  {}  (no clip)", track.id, track.name);
-            continue;
+        let kind = match &track.instrument {
+            Some(instrument) => format!("MIDI, {}", instrument.kind.label()),
+            None => "audio".to_owned(),
         };
-        let params = &clip.params;
-        let start = MusicalPosition::from_ticks(params.start, signature);
-        let length = if params.looped {
-            format!("loop of {:.1} bars", params.loop_length / ticks_per_bar)
-        } else {
-            let seconds = params.content_frames() as f64 / f64::from(clip.sample_rate);
-            format!("{seconds:.1} s")
-        };
-        let storage = match &clip.source {
-            ClipSource::Memory(_) => "in memory".to_owned(),
-            ClipSource::Stream(cache) => format!("stream, {} missed samples", cache.misses()),
+        let clips = match track.clips.len() {
+            0 => "no timeline clips".to_owned(),
+            1 => "1 timeline clip".to_owned(),
+            count => format!("{count} timeline clips"),
         };
         println!(
-            "{:>3}  {}  start {start}, {length}, {storage}",
-            track.id, track.name
+            "{:>3}  {}  {kind}{}{}, {clips}",
+            track.id,
+            track.name,
+            if track.armed { ", armed" } else { "" },
+            if track.midi_out { ", MIDI out" } else { "" },
         );
     }
     if project.tracks().is_empty() {
@@ -140,6 +114,47 @@ pub fn print_tracks(project: &Project, signature: TimeSignature, pending: usize)
     }
     if pending > 0 {
         println!("Files in progress: {pending}.");
+    }
+}
+
+/// Show the timeline clips of all tracks: ID, track, position, length and content.
+pub fn print_clips(project: &Project, settings: &EngineSettings) {
+    let signature = settings.time_signature;
+    let tempo = settings.tempo;
+    let ticks_per_bar = f64::from(signature.ticks_per_bar());
+    let mut empty = true;
+    for track in project.tracks() {
+        for clip in &track.clips {
+            empty = false;
+            let start = MusicalPosition::from_ticks(clip.start(), signature);
+            let end = MusicalPosition::from_ticks(clip.end(tempo), signature);
+            let bars = clip.length(tempo) / ticks_per_bar;
+            let detail = match &clip.content {
+                TimelineContent::Audio(audio) => {
+                    let storage = match &audio.clip.source {
+                        ClipSource::Memory(_) => "in memory".to_owned(),
+                        ClipSource::Stream(cache) => {
+                            format!("stream, {} missed samples", cache.misses())
+                        }
+                    };
+                    let warp = match (audio.warp, &audio.stretched) {
+                        (None, _) => String::new(),
+                        (Some(bpm), Some(s)) if s.tempo == tempo => format!(", warp {bpm} BPM"),
+                        (Some(bpm), _) => format!(", warp {bpm} BPM (stretch in progress)"),
+                    };
+                    format!("audio, {storage}{warp}")
+                }
+                TimelineContent::Midi(midi) => format!("MIDI, {} notes", midi.clip.notes().len()),
+            };
+            let looped = if clip.is_looped() { ", looped" } else { "" };
+            println!(
+                "{:>4}  track {}  {start} to {end} ({bars:.2} bars{looped})  {}  {detail}",
+                clip.id, track.id, clip.name
+            );
+        }
+    }
+    if empty {
+        println!("No timeline clips.");
     }
 }
 

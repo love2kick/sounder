@@ -93,6 +93,9 @@ pub struct MidiArrangementClip {
     /// content in this length. A clip that is not looped plays its content
     /// one time, at most for this length.
     pub length: f64,
+    /// The content position at the clip start in ticks. A clip after a split
+    /// or a trim of its start starts inside its content.
+    pub offset: f64,
 }
 
 /// A note event that the engine recorded.

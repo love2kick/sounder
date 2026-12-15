@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
-use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
+use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
+use sounder_model::ClipId;
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -27,9 +28,24 @@ Tracks:
   load <PATH>         Load an audio file into a new track. The clip starts at bar 1.
   tracks              Show the tracks.
   remove <TRACK>      Remove a track.
-  move <TRACK> <BAR>  Move the clip of a track to the start of a bar.
-  cliploop <TRACK> <BARS>  Repeat the clip content for a number of bars.
-  cliploop <TRACK> off     Play the clip content one time.
+Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like 5 or 5.3):
+  clips               Show the timeline clips of all tracks.
+  addclip <TRACK> <POS> <PATH>  Load an audio file into a new clip on a track.
+  move <CLIP> <POS> [TRACK]     Move a clip, also to another track.
+  trim <CLIP> start|end <POS>   Move the start or the end of a clip.
+  split <CLIP> <POS>  Split a clip in two.
+  dup <CLIP>          Put a copy of a clip directly after it.
+  copy <CLIP>         Copy a clip.
+  paste <TRACK> <POS> Put the copied clip on a track.
+  delete <CLIP>       Remove a clip from the timeline.
+  cliploop <CLIP> <BARS>   Repeat the clip content for a number of bars.
+  cliploop <CLIP> off      Play the clip content one time.
+  warp <CLIP> <BPM>   Make an audio clip follow the tempo. BPM is the original tempo of the file.
+  warp <CLIP> off     Play an audio clip at its original speed.
+  undo                Undo the last edit.
+  redo                Do the last undone edit again.
+  rec on|off          Start or stop the arrangement recording: the audio input goes to the
+                      armed audio tracks, and the session clips that play go to the timeline.
 Session (SCENE is a scene number from 1):
   session             Show the clip slots: tracks are columns, scenes are rows.
   launch <TRACK> <SCENE>   Press a clip slot. The launch mode of the slot gives the effect.
@@ -65,7 +81,7 @@ MIDI (a MIDI track has an instrument; the armed track gets the MIDI input):
   mididevices         Show the MIDI input and output ports with their numbers.
   midiin <N>|off      Use MIDI input port N, or close the input.
   midiout <N>|off     Use MIDI output port N, or close the output.
-  arm <TRACK> on|off  Arm a MIDI track (it takes the arm from the other tracks).
+  arm <TRACK> on|off  Arm a track for recording. A MIDI track takes the arm from the other MIDI tracks.
   sendout <TRACK> on|off   Also send the notes of a track to the MIDI output.
   note <PITCH> [VEL]  Start a note on the armed track, for example `note 60 100`.
   noteoff <PITCH>     End a note on the armed track.
@@ -168,10 +184,34 @@ pub enum ConsoleCommand {
     Mixer,
     /// Show the meters.
     Meters,
-    /// Move the clip of a track to the start of a bar.
-    Move(TrackId, u64),
+    /// Show the timeline clips.
+    Clips,
+    /// Load an audio file into a new clip on a track.
+    AddClip(TrackId, BarPosition, PathBuf),
+    /// Move a clip, and to another track if `Some`.
+    Move(ClipId, BarPosition, Option<TrackId>),
+    /// Move the start (`true`) or the end (`false`) of a clip.
+    Trim(ClipId, bool, BarPosition),
+    /// Split a clip.
+    Split(ClipId, BarPosition),
+    /// Put a copy of a clip directly after it.
+    Duplicate(ClipId),
+    /// Copy a clip.
+    Copy(ClipId),
+    /// Put the copied clip on a track.
+    Paste(TrackId, BarPosition),
+    /// Remove a clip from the timeline.
+    Delete(ClipId),
     /// Repeat the clip content for a number of bars, or play it one time (`None`).
-    ClipLoop(TrackId, Option<u64>),
+    ClipLoop(ClipId, Option<u64>),
+    /// Turn warp on with the original tempo in BPM, or off (`None`).
+    Warp(ClipId, Option<f64>),
+    /// Undo the last edit.
+    Undo,
+    /// Do the last undone edit again.
+    Redo,
+    /// Start or stop the arrangement recording.
+    ArrangementRecord(bool),
     /// Show the clip slots.
     Session,
     /// Press a clip slot (track, scene index).
@@ -265,6 +305,27 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         return Ok(Some(ConsoleCommand::Sample(
             parse_track(track)?,
+            PathBuf::from(path),
+        )));
+    }
+    // A path can have spaces: `addclip` takes the rest of the line after the position.
+    if let Some(rest) = line.trim_start().strip_prefix("addclip ") {
+        let message = "Type `addclip <TRACK> <POS> <PATH>`.";
+        let (track, rest) = rest
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .ok_or(message)?;
+        let (position, path) = rest
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .ok_or(message)?;
+        let path = path.trim().trim_matches(|c| c == '"' || c == '\'');
+        if path.is_empty() {
+            return Err(message.into());
+        }
+        return Ok(Some(ConsoleCommand::AddClip(
+            parse_track(track)?,
+            parse_bar_position(position)?,
             PathBuf::from(path),
         )));
     }
@@ -371,10 +432,40 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
-        ("move", [track, bar]) => ConsoleCommand::Move(parse_track(track)?, parse_bar(bar)?),
-        ("cliploop", [track, "off"]) => ConsoleCommand::ClipLoop(parse_track(track)?, None),
+        ("clips", []) => ConsoleCommand::Clips,
+        ("move", [clip, position]) => {
+            ConsoleCommand::Move(parse_clip(clip)?, parse_bar_position(position)?, None)
+        }
+        ("move", [clip, position, track]) => ConsoleCommand::Move(
+            parse_clip(clip)?,
+            parse_bar_position(position)?,
+            Some(parse_track(track)?),
+        ),
+        ("trim", [clip, edge, position]) => {
+            let start = match *edge {
+                "start" => true,
+                "end" => false,
+                _ => return Err(format!("Type `start` or `end`, not `{edge}`.")),
+            };
+            ConsoleCommand::Trim(parse_clip(clip)?, start, parse_bar_position(position)?)
+        }
+        ("split", [clip, position]) => {
+            ConsoleCommand::Split(parse_clip(clip)?, parse_bar_position(position)?)
+        }
+        ("dup", [clip]) => ConsoleCommand::Duplicate(parse_clip(clip)?),
+        ("copy", [clip]) => ConsoleCommand::Copy(parse_clip(clip)?),
+        ("paste", [track, position]) => {
+            ConsoleCommand::Paste(parse_track(track)?, parse_bar_position(position)?)
+        }
+        ("delete" | "del", [clip]) => ConsoleCommand::Delete(parse_clip(clip)?),
+        ("warp", [clip, "off"]) => ConsoleCommand::Warp(parse_clip(clip)?, None),
+        ("warp", [clip, bpm]) => ConsoleCommand::Warp(parse_clip(clip)?, Some(parse_tempo(bpm)?)),
+        ("undo", []) => ConsoleCommand::Undo,
+        ("redo", []) => ConsoleCommand::Redo,
+        ("rec", [state]) => ConsoleCommand::ArrangementRecord(parse_on_off(state)?),
+        ("cliploop", [clip, "off"]) => ConsoleCommand::ClipLoop(parse_clip(clip)?, None),
         ("cliploop", [track, bars]) => {
-            ConsoleCommand::ClipLoop(parse_track(track)?, Some(parse_loop_bars(bars)?))
+            ConsoleCommand::ClipLoop(parse_clip(track)?, Some(parse_loop_bars(bars)?))
         }
         ("session", []) => ConsoleCommand::Session,
         ("launch", [track, scene]) => {
@@ -457,7 +548,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
-            | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned",
+            | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
+            | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
+            | "undo" | "redo" | "rec",
             _,
         ) => {
             return Err(format!(
@@ -580,6 +673,64 @@ fn parse_pre_post(value: &str) -> Result<bool, String> {
 }
 
 /// Read a device, for example `d3` or `3`.
+/// A position on the timeline: a bar, a beat in the bar and a tick in the beat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarPosition {
+    /// The bar, from 1.
+    pub bar: u64,
+    /// The beat in the bar, from 1.
+    pub beat: u32,
+    /// The tick in the beat, from 0.
+    pub tick: u32,
+}
+
+impl BarPosition {
+    /// Give the position in ticks for the time signature `signature`.
+    pub fn ticks(self, signature: TimeSignature) -> f64 {
+        let beat = f64::from(signature.ticks_per_beat());
+        bar_to_ticks(self.bar, signature)
+            + f64::from(self.beat.saturating_sub(1)) * beat
+            + f64::from(self.tick)
+    }
+}
+
+/// Read a position: `BAR`, `BAR.BEAT` or `BAR.BEAT.TICK`. Bars and beats start at 1.
+fn parse_bar_position(value: &str) -> Result<BarPosition, String> {
+    let message = || {
+        format!(
+            "`{value}` is not a position. Type BAR, BAR.BEAT or BAR.BEAT.TICK, for example `5.3`."
+        )
+    };
+    let mut parts = value.split('.');
+    let bar: u64 = parts
+        .next()
+        .and_then(|p| p.parse().ok())
+        .ok_or_else(message)?;
+    let beat: u32 = match parts.next() {
+        Some(part) => part.parse().map_err(|_| message())?,
+        None => 1,
+    };
+    let tick: u32 = match parts.next() {
+        Some(part) => part.parse().map_err(|_| message())?,
+        None => 0,
+    };
+    if bar == 0 || beat == 0 || parts.next().is_some() {
+        return Err(message());
+    }
+    Ok(BarPosition { bar, beat, tick })
+}
+
+/// Read a clip ID: `c3` or `3`.
+fn parse_clip(value: &str) -> Result<ClipId, String> {
+    let number = value.strip_prefix('c').unwrap_or(value);
+    match number.parse::<u32>() {
+        Ok(id) if id > 0 => Ok(ClipId(id)),
+        _ => Err(format!(
+            "`{value}` is not a clip. Type for example `c3`. `clips` shows the clips."
+        )),
+    }
+}
+
 fn parse_device(value: &str) -> Result<DeviceId, String> {
     let number = value.strip_prefix('d').unwrap_or(value);
     match number.parse::<u32>() {
@@ -770,19 +921,91 @@ mod tests {
             Ok(Some(ConsoleCommand::Remove(TrackId(2))))
         );
         assert_eq!(
-            parse("move 1 5"),
-            Ok(Some(ConsoleCommand::Move(TrackId(1), 5)))
-        );
-        assert_eq!(
-            parse("cliploop 3 4"),
-            Ok(Some(ConsoleCommand::ClipLoop(TrackId(3), Some(4))))
+            parse("cliploop c3 4"),
+            Ok(Some(ConsoleCommand::ClipLoop(ClipId(3), Some(4))))
         );
         assert_eq!(
             parse("cliploop 3 off"),
-            Ok(Some(ConsoleCommand::ClipLoop(TrackId(3), None)))
+            Ok(Some(ConsoleCommand::ClipLoop(ClipId(3), None)))
         );
         assert!(parse("remove 0").is_err());
-        assert!(parse("move 1").is_err());
+    }
+
+    fn pos(bar: u64, beat: u32, tick: u32) -> BarPosition {
+        BarPosition { bar, beat, tick }
+    }
+
+    #[test]
+    fn reads_bar_positions() {
+        assert_eq!(parse_bar_position("5"), Ok(pos(5, 1, 0)));
+        assert_eq!(parse_bar_position("5.3"), Ok(pos(5, 3, 0)));
+        assert_eq!(parse_bar_position("5.3.240"), Ok(pos(5, 3, 240)));
+        assert!(parse_bar_position("0").is_err());
+        assert!(parse_bar_position("2.0").is_err());
+        assert!(parse_bar_position("2.1.0.1").is_err());
+        assert!(parse_bar_position("x").is_err());
+        let four_four = TimeSignature::default();
+        assert_eq!(pos(2, 3, 10).ticks(four_four), 3_840.0 + 1_920.0 + 10.0);
+    }
+
+    #[test]
+    fn reads_timeline_commands() {
+        assert_eq!(parse("clips"), Ok(Some(ConsoleCommand::Clips)));
+        assert_eq!(
+            parse("move c2 5.2"),
+            Ok(Some(ConsoleCommand::Move(ClipId(2), pos(5, 2, 0), None)))
+        );
+        assert_eq!(
+            parse("move c2 5 3"),
+            Ok(Some(ConsoleCommand::Move(
+                ClipId(2),
+                pos(5, 1, 0),
+                Some(TrackId(3))
+            )))
+        );
+        assert_eq!(
+            parse("trim c1 end 9"),
+            Ok(Some(ConsoleCommand::Trim(ClipId(1), false, pos(9, 1, 0))))
+        );
+        assert!(parse("trim c1 middle 9").is_err());
+        assert_eq!(
+            parse("split c4 3.3"),
+            Ok(Some(ConsoleCommand::Split(ClipId(4), pos(3, 3, 0))))
+        );
+        assert_eq!(
+            parse("dup c4"),
+            Ok(Some(ConsoleCommand::Duplicate(ClipId(4))))
+        );
+        assert_eq!(parse("copy 4"), Ok(Some(ConsoleCommand::Copy(ClipId(4)))));
+        assert_eq!(
+            parse("paste 2 7"),
+            Ok(Some(ConsoleCommand::Paste(TrackId(2), pos(7, 1, 0))))
+        );
+        assert_eq!(parse("del c4"), Ok(Some(ConsoleCommand::Delete(ClipId(4)))));
+        assert_eq!(
+            parse("warp c4 128"),
+            Ok(Some(ConsoleCommand::Warp(ClipId(4), Some(128.0))))
+        );
+        assert_eq!(
+            parse("warp c4 off"),
+            Ok(Some(ConsoleCommand::Warp(ClipId(4), None)))
+        );
+        assert_eq!(parse("undo"), Ok(Some(ConsoleCommand::Undo)));
+        assert_eq!(parse("redo"), Ok(Some(ConsoleCommand::Redo)));
+        assert_eq!(
+            parse("rec on"),
+            Ok(Some(ConsoleCommand::ArrangementRecord(true)))
+        );
+        assert_eq!(
+            parse("addclip 2 3.2 /tmp/a b.wav"),
+            Ok(Some(ConsoleCommand::AddClip(
+                TrackId(2),
+                pos(3, 2, 0),
+                PathBuf::from("/tmp/a b.wav")
+            )))
+        );
+        assert!(parse("addclip 2 3.2").is_err());
+        assert!(parse("move c0 1").is_err());
     }
 
     #[test]

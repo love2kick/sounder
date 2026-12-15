@@ -24,6 +24,8 @@ pub(crate) struct MidiPlayer {
     start: f64,
     /// The clip length on the timeline in ticks. Infinity repeats a looped clip until a stop.
     region: f64,
+    /// The content position at the clip start in ticks.
+    offset: f64,
     generation: Option<u64>,
     playing: bool,
     /// Tells if the player gives no new notes (a released session clip, or a
@@ -45,6 +47,7 @@ impl MidiPlayer {
             clip,
             start,
             region,
+            offset: 0.0,
             generation: None,
             playing: false,
             silent: false,
@@ -53,6 +56,12 @@ impl MidiPlayer {
             active: [(0, 0.0); MAX_ACTIVE],
             active_len: 0,
         }
+    }
+
+    /// Start the content at `offset` ticks: the clip start plays this content position.
+    pub(crate) fn with_offset(mut self, offset: f64) -> Self {
+        self.offset = offset.max(0.0);
+        self
     }
 
     /// Tell if both players play the same clip data.
@@ -65,7 +74,11 @@ impl MidiPlayer {
     /// Give `false` if `old` played notes that this player cannot continue:
     /// then the caller must end the notes in the instrument.
     pub(crate) fn take_state_from(&mut self, old: &MidiPlayer) -> bool {
-        if !self.same_clip(old) || self.start != old.start || self.region != old.region {
+        if !self.same_clip(old)
+            || self.start != old.start
+            || self.region != old.region
+            || self.offset != old.offset
+        {
             return old.active_len == 0;
         }
         self.generation = old.generation;
@@ -88,6 +101,7 @@ impl MidiPlayer {
         }
         self.start = old.start;
         self.region = old.region;
+        self.offset = old.offset;
         self.take_state_from(old)
     }
 
@@ -95,6 +109,7 @@ impl MidiPlayer {
     pub(crate) fn launch(&mut self, start: f64, region: f64) {
         self.start = start;
         self.region = region;
+        self.offset = 0.0;
         self.silent = false;
         self.generation = None;
     }
@@ -119,7 +134,8 @@ impl MidiPlayer {
 
     /// Tell if a clip that is not looped has played to its end.
     pub(crate) fn has_ended(&self, position: f64) -> bool {
-        !self.clip.looped && position - self.start >= self.clip.length().min(self.region)
+        !self.clip.looped
+            && position - self.start >= (self.clip.length() - self.offset).min(self.region)
     }
 
     /// Give the note events of the current frame to `out`.
@@ -135,14 +151,15 @@ impl MidiPlayer {
         let end = if self.clip.looped {
             self.region
         } else {
-            length.min(self.region)
+            (length - self.offset).min(self.region)
         };
         if offset < -EPSILON || offset >= end {
             self.end_all(out);
             self.generation = None;
             return;
         }
-        let offset = offset.max(0.0);
+        // The position in the content: the clip start plays the content at `self.offset`.
+        let offset = offset.max(0.0) + self.offset;
         let (pass, position) = if self.clip.looped {
             let pass = (offset / length).floor();
             (pass as u64, offset - pass * length)
@@ -295,6 +312,33 @@ mod tests {
                 (1_250, off(60)),
                 (1_500, on(64, 100)),
                 (1_600, off(64))
+            ]
+        );
+    }
+
+    #[test]
+    fn offset_skips_content_before_it() {
+        // The clip starts at tick 0 and plays its content from tick 20: note 64 at once.
+        let mut player = MidiPlayer::new(
+            clip(
+                &[(0.0, 10.0, 60), (20.0, 4.0, 64), (60.0, 4.0, 67)],
+                960.0,
+                false,
+            ),
+            0.0,
+            f64::INFINITY,
+        )
+        .with_offset(20.0);
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 2_000);
+        assert_eq!(
+            events,
+            [
+                (0, on(64, 100)),
+                (100, off(64)),
+                (1_000, on(67, 100)),
+                (1_100, off(67))
             ]
         );
     }

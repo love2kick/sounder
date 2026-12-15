@@ -4,4 +4,5 @@ pub mod audio;
 pub mod disk;
 pub mod import;
 pub mod midi;
+pub mod record;
 mod resample;

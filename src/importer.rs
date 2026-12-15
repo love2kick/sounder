@@ -14,14 +14,25 @@ use sounder_io::import::{
 use sounder_model::ClipModel;
 
 /// What to do with the result of an import.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ImportKind {
     /// Make a new track.
     NewTrack,
-    /// Put the clip into a track that exists, at a set position.
-    Place(TrackId, ClipPlacement),
-    /// Replace the clip of a track. The engine sample rate changed.
-    Reload(TrackId),
+    /// Put clips onto the timeline of a track that exists. All clips use the same audio.
+    Place {
+        /// The track.
+        track: TrackId,
+        /// The positions of the clips.
+        placements: Vec<ClipPlacement>,
+        /// Tells if the clips are an edit of the user with an undo step.
+        /// Without an undo step, the clips also go into the states of the
+        /// undo history (for example the clips of the demo project).
+        undo: bool,
+        /// Tells if the clips replace the timeline content in their range (a recording).
+        replace: bool,
+    },
+    /// Replace the audio of all timeline clips from this file. The engine sample rate changed.
+    ReloadClips,
     /// Put the clip into a clip slot (track, scene index).
     Slot {
         /// The track.
@@ -30,6 +41,8 @@ pub enum ImportKind {
         scene: usize,
         /// Tells if the clip repeats until a stop.
         looped: bool,
+        /// Tells if the clip is an edit of the user with an undo step.
+        undo: bool,
     },
     /// Replace the clip of a clip slot (track, scene index). The engine sample rate changed.
     ReloadSlot(TrackId, usize),
@@ -38,20 +51,24 @@ pub enum ImportKind {
 }
 
 /// The position of a new clip on the timeline.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ClipPlacement {
     /// The clip start in ticks.
     pub start: f64,
     /// The clip length in ticks if the clip content repeats, or `None` to play it one time.
     pub loop_length: Option<f64>,
+    /// The time in seconds at the start of the audio that the clip does not play.
+    pub skip_seconds: f64,
 }
 
 impl ClipPlacement {
     /// Give the clip settings for audio of `frames` frames at `sample_rate` Hz.
     pub fn params(&self, frames: u64, sample_rate: u32) -> ClipParams {
+        let skip = (self.skip_seconds.max(0.0) * f64::from(sample_rate)).round() as u64;
         ClipParams {
             looped: self.loop_length.is_some(),
             loop_length: self.loop_length.unwrap_or(0.0),
+            source_start: skip.min(frames),
             ..ClipParams::full(frames, self.start, sample_rate as f32)
         }
     }
@@ -174,6 +191,7 @@ mod tests {
         let placement = ClipPlacement {
             start: 3_840.0,
             loop_length: Some(7_680.0),
+            skip_seconds: 0.0,
         };
         let params = placement.params(88_200, 44_100);
         assert_eq!(params.start, 3_840.0);
@@ -186,6 +204,11 @@ mod tests {
             ..placement
         };
         assert!(!one_time.params(88_200, 44_100).looped);
+        let skipped = ClipPlacement {
+            skip_seconds: 0.5,
+            ..one_time
+        };
+        assert_eq!(skipped.params(88_200, 44_100).source_start, 22_050);
     }
 
     #[test]

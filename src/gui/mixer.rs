@@ -2,16 +2,16 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{Button, DragValue, Frame, Label, Response, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Frame, Label, Response, RichText, ScrollArea, Ui};
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, InstrumentKind};
-use sounder_model::{ChannelModel, ClipModel, Project, ReturnModel, TrackModel};
-use sounder_ui::format::{db_text, duration_text, reduction_text};
+use sounder_model::{ChannelModel, Project, ReturnModel, TimelineContent, TrackModel};
+use sounder_ui::format::{db_text, reduction_text};
 use sounder_ui::widgets::{
     MeterSide, level_slider, pan_slider, reduction_meter, stereo_meter, volume_fader,
 };
 
-use super::actions::{Action, clip_loop_bars, clip_start_bar};
+use super::actions::Action;
 use crate::controller::LearnTarget;
 
 /// The width of a channel strip in points.
@@ -22,12 +22,6 @@ const FADER_HEIGHT: f32 = 170.0;
 
 /// The width of a send slider in points.
 const SEND_WIDTH: f32 = 45.0;
-
-/// The highest bar for a clip start.
-const MAX_BAR: u64 = 9_999;
-
-/// The longest clip loop in bars.
-const MAX_CLIP_LOOP_BARS: u64 = 256;
 
 /// The meter display state of each channel.
 pub type MeterDisplay = HashMap<ChannelTarget, [MeterSide; 2]>;
@@ -108,21 +102,16 @@ fn track_strip(
     let target = ChannelTarget::Track(track.id);
     strip(ui, |ui| {
         let hover = track
-            .file
-            .as_ref()
+            .file()
             .map_or_else(|| track.name.clone(), |f| f.display().to_string());
         if title(ui, &format!("{} {}", track.id, track.name), &hover, true) {
             actions.push(Action::RemoveTrack(track.id));
         }
-        match (&track.clip, &track.instrument) {
-            (Some(clip), _) => clip_controls(ui, track, clip, signature, actions),
-            (None, Some(instrument)) => {
-                midi_controls(ui, track, instrument.kind, signature, actions)
-            }
-            (None, None) => {
-                ui.weak("Loading...");
-            }
+        match &track.instrument {
+            Some(instrument) => midi_controls(ui, track, instrument.kind, actions),
+            None => audio_controls(ui, track, actions),
         }
+        ui.weak(clips_text(track, signature));
         ui.separator();
         for ret in returns {
             let send = track.sends.iter().find(|s| s.target == ret.id);
@@ -150,64 +139,46 @@ fn track_strip(
     });
 }
 
-fn clip_controls(
-    ui: &mut Ui,
-    track: &TrackModel,
-    clip: &ClipModel,
-    signature: TimeSignature,
-    actions: &mut Vec<Action>,
-) {
-    let params = &clip.params;
+/// Show the arm switch of an audio track.
+fn audio_controls(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.label("Bar");
-        let mut bar = clip_start_bar(params, signature);
+        ui.label(RichText::new("Audio").italics());
         if ui
-            .add(DragValue::new(&mut bar).range(1..=MAX_BAR).speed(0.1))
-            .on_hover_text("Clip start bar")
-            .changed()
+            .add(Button::new("● Arm").selected(track.armed))
+            .on_hover_text("The arrangement recording puts the audio input on this track")
+            .clicked()
         {
-            actions.push(Action::MoveClip(track.id, bar));
+            actions.push(Action::Arm(track.id, !track.armed));
         }
     });
-    ui.horizontal(|ui| {
-        let mut looped = params.looped;
-        let mut bars = clip_loop_bars(params, signature);
-        let mut changed = ui
-            .checkbox(&mut looped, "Loop")
-            .on_hover_text("Repeat the clip content")
-            .changed();
-        changed |= ui
-            .add_enabled(
-                looped,
-                DragValue::new(&mut bars)
-                    .range(1..=MAX_CLIP_LOOP_BARS)
-                    .speed(0.1)
-                    .suffix(" bars"),
-            )
-            .changed();
-        if changed {
-            actions.push(Action::ClipLoop(track.id, looped.then_some(bars)));
-        }
-    });
-    let seconds = params.content_frames() as f64 / f64::from(clip.sample_rate);
-    let storage = match &clip.source {
-        ClipSource::Memory(_) => "memory".to_owned(),
-        ClipSource::Stream(cache) if cache.misses() > 0 => {
-            format!("disk, {} missed", cache.misses())
-        }
-        ClipSource::Stream(_) => "disk".to_owned(),
-    };
-    ui.weak(format!("{}, {storage}", duration_text(seconds)));
 }
 
-/// Show the instrument, the arm and MIDI output switches and the timeline clip of a MIDI track.
-fn midi_controls(
-    ui: &mut Ui,
-    track: &TrackModel,
-    kind: InstrumentKind,
-    signature: TimeSignature,
-    actions: &mut Vec<Action>,
-) {
+/// Give a short text about the timeline clips of a track: their number and storage.
+fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
+    let mut misses = 0;
+    let mut streams = 0;
+    for clip in &track.clips {
+        if let TimelineContent::Audio(audio) = &clip.content
+            && let ClipSource::Stream(cache) = &audio.clip.source
+        {
+            streams += 1;
+            misses += cache.misses();
+        }
+    }
+    let count = match track.clips.len() {
+        0 if track.instrument.is_none() => return "Loading...".to_owned(),
+        1 => "1 clip".to_owned(),
+        n => format!("{n} clips"),
+    };
+    match (streams, misses) {
+        (0, _) => count,
+        (_, 0) => format!("{count}, disk"),
+        (_, misses) => format!("{count}, disk, {misses} missed"),
+    }
+}
+
+/// Show the instrument and the arm and MIDI output switches of a MIDI track.
+fn midi_controls(ui: &mut Ui, track: &TrackModel, kind: InstrumentKind, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let name = match kind {
             InstrumentKind::Synth => "Synth",
@@ -231,16 +202,6 @@ fn midi_controls(
             actions.push(Action::MidiOut(track.id, !track.midi_out));
         }
     });
-    match &track.midi_clip {
-        Some(clip) => {
-            let bar = (clip.start / f64::from(signature.ticks_per_bar())).floor() as u64 + 1;
-            let bars = clip.length / f64::from(signature.ticks_per_bar());
-            ui.weak(format!("Timeline: bar {bar}, {bars:.1} bars"));
-        }
-        None => {
-            ui.weak("No timeline clip");
-        }
-    }
 }
 
 fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {

@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn channel_list_has_tracks_returns_and_master() {
         let mut project = Project::new();
-        let track = project.add_track("Drums", None, None);
+        let track = project.add_track("Drums");
         let ret = project.add_return("FX");
         assert_eq!(
             channels(&project),

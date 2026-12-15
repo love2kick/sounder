@@ -17,5 +17,9 @@ criterion.workspace = true
 name = "devices"
 harness = false
 
+[[bench]]
+name = "stretch"
+harness = false
+
 [lints]
 workspace = true

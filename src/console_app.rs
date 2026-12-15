@@ -147,8 +147,54 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
         ConsoleCommand::SlotLoop(track, scene, looped) => {
             controller.set_slot_looped(track, scene, looped)
         }
-        ConsoleCommand::Move(id, bar) => controller.move_clip(id, bar),
-        ConsoleCommand::ClipLoop(id, bars) => controller.set_clip_loop(id, bars),
+        ConsoleCommand::Clips => {
+            views::print_clips(controller.project(), controller.settings());
+            Ok(())
+        }
+        ConsoleCommand::AddClip(track, position, path) => {
+            let start = position.ticks(controller.settings().time_signature);
+            let text = format!("Loading {} ...", path.display());
+            controller
+                .add_clip_from_file(track, path, start)
+                .map(|()| println!("{text}"))
+        }
+        ConsoleCommand::Move(id, position, track) => {
+            let start = position.ticks(controller.settings().time_signature);
+            controller.move_clip(id, start, track)
+        }
+        ConsoleCommand::Trim(id, start, position) => {
+            let at = position.ticks(controller.settings().time_signature);
+            if start {
+                controller.trim_clip_start(id, at)
+            } else {
+                controller.trim_clip_end(id, at)
+            }
+        }
+        ConsoleCommand::Split(id, position) => {
+            let at = position.ticks(controller.settings().time_signature);
+            controller
+                .split_clip(id, at)
+                .map(|right| println!("New clip {right}."))
+        }
+        ConsoleCommand::Duplicate(id) => controller
+            .duplicate_clip(id)
+            .map(|copy| println!("New clip {copy}.")),
+        ConsoleCommand::Copy(id) => controller.copy_clip(id),
+        ConsoleCommand::Paste(track, position) => {
+            let at = position.ticks(controller.settings().time_signature);
+            controller
+                .paste_clip(track, at)
+                .map(|copy| println!("New clip {copy}."))
+        }
+        ConsoleCommand::Delete(id) => controller.delete_clip(id),
+        ConsoleCommand::ClipLoop(id, bars) => {
+            let ticks_per_bar = f64::from(controller.settings().time_signature.ticks_per_bar());
+            controller.set_clip_loop(id, bars.map(|bars| bars as f64 * ticks_per_bar))
+        }
+        ConsoleCommand::Warp(id, bpm) => controller.set_warp(id, bpm),
+        ConsoleCommand::Undo => controller.undo().map(|label| println!("Undo: {label}.")),
+        ConsoleCommand::Redo => controller.redo().map(|label| println!("Redo: {label}.")),
+        ConsoleCommand::ArrangementRecord(on) => controller.set_arrangement_record(on),
         ConsoleCommand::Gain(target, gain) => {
             controller.set_channel(target, ChannelParam::Volume(gain))
         }

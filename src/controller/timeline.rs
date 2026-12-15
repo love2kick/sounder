@@ -1,0 +1,845 @@
+//! The timeline (Arrangement view): clip edits, undo and redo, warp, and the
+//! arrangement recording (audio input and Session play).
+//!
+//! Positions are in ticks. The caller snaps them to its grid.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use sounder_core::buffer::AudioBuffer;
+use sounder_engine::{BlockStatus, LaneStatus, TrackId};
+use sounder_io::record::{AudioRecorder, RecordingResult};
+use sounder_model::{
+    AudioTimelineClip, ClipId, ClipModel, ClipSource, MIN_CLIP_TICKS, MidiArrangementClip, Project,
+    SlotClip, Stretched, TimelineClip, TimelineContent,
+};
+
+use super::{Controller, NoticeKind};
+use crate::importer::{ClipPlacement, ImportKind};
+
+/// The number of block timings that the controller keeps (about 20 s of audio).
+const MAX_TIMINGS: usize = 4_000;
+
+/// The lowest and the highest original tempo of a warped clip in BPM.
+const WARP_TEMPO_RANGE: std::ops::RangeInclusive<f64> = 20.0..=999.0;
+
+/// The timeline state of the controller.
+pub(super) struct TimelineState {
+    pub(super) clipboard: Option<TimelineClip>,
+    /// Tells if the arrangement recording runs.
+    pub(super) recording: bool,
+    pub(super) recorder: Option<AudioRecorder>,
+    /// The tracks that get the recorded audio.
+    pub(super) record_tracks: Vec<TrackId>,
+    /// The folder for new recordings.
+    pub(super) record_dir: PathBuf,
+    /// The input device ID for recordings, or `None` for the default input device.
+    pub(super) input_device: Option<String>,
+    /// The session clip that plays on each track during the arrangement
+    /// recording: the scene index and the launch position.
+    pub(super) capture: HashMap<TrackId, (usize, f64)>,
+    /// The timing of the last blocks, for the placement of recordings.
+    pub(super) timings: VecDeque<BlockStatus>,
+    warp_tx: Sender<WarpDone>,
+    warp_rx: Receiver<WarpDone>,
+    /// The warp renders in progress: clip and tempo.
+    warp_pending: Vec<(ClipId, u64)>,
+    takes: u32,
+}
+
+impl TimelineState {
+    pub(super) fn new(record_dir: PathBuf) -> Self {
+        let (warp_tx, warp_rx) = mpsc::channel();
+        Self {
+            clipboard: None,
+            recording: false,
+            recorder: None,
+            record_tracks: Vec::new(),
+            record_dir,
+            input_device: None,
+            capture: HashMap::new(),
+            timings: VecDeque::new(),
+            warp_tx,
+            warp_rx,
+            warp_pending: Vec::new(),
+            takes: 0,
+        }
+    }
+}
+
+/// A finished warp render.
+struct WarpDone {
+    clip: ClipId,
+    /// The source that the render used.
+    original: Arc<AudioBuffer>,
+    tempo: f64,
+    stretched: Arc<AudioBuffer>,
+}
+
+impl Controller {
+    // --- Undo and redo ---
+
+    /// Record an undo step before an edit. Fast edits with the same `merge` key give one step.
+    pub(super) fn checkpoint(&mut self, label: &str, merge: Option<&str>) {
+        self.history.record(label, merge, &self.project);
+    }
+
+    /// Put back the project before the last edit. Give the label of the edit.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if there is nothing to undo.
+    pub fn undo(&mut self) -> Result<String, String> {
+        let flags = self.track_flags();
+        let label = self
+            .history
+            .undo(&mut self.project)
+            .ok_or("Nothing to undo.")?;
+        self.after_history_change(&flags);
+        Ok(label)
+    }
+
+    /// Do the last undone edit again. Give the label of the edit.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if there is nothing to redo.
+    pub fn redo(&mut self) -> Result<String, String> {
+        let flags = self.track_flags();
+        let label = self
+            .history
+            .redo(&mut self.project)
+            .ok_or("Nothing to redo.")?;
+        self.after_history_change(&flags);
+        Ok(label)
+    }
+
+    /// Remove all undo and redo steps.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
+    /// The label of the edit that undo puts back, or `None`.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.history.undo_label()
+    }
+
+    /// The label of the edit that redo does again, or `None`.
+    pub fn redo_label(&self) -> Option<&str> {
+        self.history.redo_label()
+    }
+
+    /// The arm and MIDI output flags of each track. Undo does not change them.
+    fn track_flags(&self) -> Vec<(TrackId, bool, bool)> {
+        self.project
+            .tracks()
+            .iter()
+            .map(|t| (t.id, t.armed, t.midi_out))
+            .collect()
+    }
+
+    fn after_history_change(&mut self, flags: &[(TrackId, bool, bool)]) {
+        for &(id, armed, midi_out) in flags {
+            if let Some(track) = self.project.track_mut(id) {
+                track.armed = armed;
+                track.midi_out = midi_out;
+            }
+        }
+        self.rebuild_graph();
+        self.refresh_warp();
+    }
+
+    /// Apply a change to the project and to all states of the undo history.
+    ///
+    /// Use this for changes that are not edits of the user: audio that an
+    /// import gives for a new sample rate, or a warp render.
+    pub(super) fn apply_everywhere(&mut self, mut change: impl FnMut(&mut Project)) {
+        change(&mut self.project);
+        for state in self.history.states_mut() {
+            change(state);
+        }
+    }
+
+    // --- Clip edits ---
+
+    fn clip_track(&self, id: ClipId) -> Result<TrackId, String> {
+        self.project
+            .clip(id)
+            .map(|(track, _)| track)
+            .ok_or_else(|| format!("No clip {id}."))
+    }
+
+    /// Change a clip with an undo step and send the new render graph.
+    fn edit_clip(
+        &mut self,
+        id: ClipId,
+        label: &str,
+        change: impl FnOnce(&mut TimelineClip, f64),
+    ) -> Result<(), String> {
+        self.clip_track(id)?;
+        self.checkpoint(label, None);
+        let tempo = self.settings.tempo;
+        self.project.change_clip(id, |clip| change(clip, tempo));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Move a clip to `start` ticks, and to another track if `track` is `Some`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip or the track does not exist, or if a MIDI
+    /// clip goes to an audio track (or an audio clip to a MIDI track).
+    pub fn move_clip(
+        &mut self,
+        id: ClipId,
+        start: f64,
+        track: Option<TrackId>,
+    ) -> Result<(), String> {
+        let from = self.clip_track(id)?;
+        let to = track.unwrap_or(from);
+        if to != from {
+            let target = self
+                .project
+                .track(to)
+                .ok_or_else(|| format!("No track {to}."))?;
+            let is_midi_clip = self
+                .project
+                .clip(id)
+                .is_some_and(|(_, c)| matches!(c.content, TimelineContent::Midi(_)));
+            if target.is_midi() != is_midi_clip {
+                return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
+            }
+        }
+        self.checkpoint("Move clip", None);
+        if let Some((_, mut clip)) = self.project.remove_clip(id) {
+            clip.set_start(start);
+            self.project.insert_clip(to, clip);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Move the start of a clip to `start` ticks. The content stays in place.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn trim_clip_start(&mut self, id: ClipId, start: f64) -> Result<(), String> {
+        self.edit_clip(id, "Trim clip", |clip, tempo| clip.trim_start(start, tempo))
+    }
+
+    /// Move the end of a clip to `end` ticks.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn trim_clip_end(&mut self, id: ClipId, end: f64) -> Result<(), String> {
+        self.edit_clip(id, "Trim clip", |clip, tempo| clip.trim_end(end, tempo))
+    }
+
+    /// Repeat the clip content for `length` ticks, or play it one time (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn set_clip_loop(&mut self, id: ClipId, length: Option<f64>) -> Result<(), String> {
+        self.edit_clip(id, "Clip loop", |clip, _| match &mut clip.content {
+            TimelineContent::Audio(audio) => {
+                let params = &mut audio.clip.params;
+                params.looped = length.is_some();
+                params.loop_offset = 0;
+                if let Some(length) = length {
+                    params.loop_length = length.max(MIN_CLIP_TICKS);
+                }
+            }
+            TimelineContent::Midi(midi) => {
+                let mut content = (*midi.clip).clone();
+                content.looped = length.is_some();
+                midi.clip = Arc::new(content);
+                midi.length = length.unwrap_or(midi.clip.length()).max(MIN_CLIP_TICKS);
+                midi.offset = 0.0;
+            }
+        })
+    }
+
+    /// Split a clip at `at` ticks. Give the ID of the right part.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist or `at` is not inside it.
+    pub fn split_clip(&mut self, id: ClipId, at: f64) -> Result<ClipId, String> {
+        let track = self.clip_track(id)?;
+        let tempo = self.settings.tempo;
+        let (left, mut right) = self
+            .project
+            .clip(id)
+            .and_then(|(_, clip)| clip.split(at, tempo))
+            .ok_or("The split position must be inside the clip.")?;
+        self.checkpoint("Split clip", None);
+        right.id = self.project.new_clip_id();
+        let right_id = right.id;
+        self.project.change_clip(id, |clip| *clip = left);
+        self.project.insert_clip(track, right);
+        self.rebuild_graph();
+        Ok(right_id)
+    }
+
+    /// Put a copy of a clip directly after it. Give the ID of the copy.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn duplicate_clip(&mut self, id: ClipId) -> Result<ClipId, String> {
+        let (track, clip) = self
+            .project
+            .clip(id)
+            .map(|(t, c)| (t, c.clone()))
+            .ok_or_else(|| format!("No clip {id}."))?;
+        let end = clip.end(self.settings.tempo);
+        self.paste(track, end, clip, "Duplicate clip")
+    }
+
+    /// Copy a clip to the clipboard.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn copy_clip(&mut self, id: ClipId) -> Result<(), String> {
+        let clip = self
+            .project
+            .clip(id)
+            .map(|(_, c)| c.clone())
+            .ok_or_else(|| format!("No clip {id}."))?;
+        self.timeline.clipboard = Some(clip);
+        Ok(())
+    }
+
+    /// Tell if the clipboard has a clip.
+    pub fn has_clipboard(&self) -> bool {
+        self.timeline.clipboard.is_some()
+    }
+
+    /// Put the clip of the clipboard on a track at `at` ticks. Give the ID of the new clip.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clipboard is empty, the track does not exist,
+    /// or the clip kind does not fit the track.
+    pub fn paste_clip(&mut self, track: TrackId, at: f64) -> Result<ClipId, String> {
+        let clip = self
+            .timeline
+            .clipboard
+            .clone()
+            .ok_or("The clipboard is empty. Copy a clip first.")?;
+        self.paste(track, at, clip, "Paste clip")
+    }
+
+    fn paste(
+        &mut self,
+        track: TrackId,
+        at: f64,
+        mut clip: TimelineClip,
+        label: &str,
+    ) -> Result<ClipId, String> {
+        let target = self
+            .project
+            .track(track)
+            .ok_or_else(|| format!("No track {track}."))?;
+        if target.is_midi() != matches!(clip.content, TimelineContent::Midi(_)) {
+            return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
+        }
+        self.checkpoint(label, None);
+        clip.id = self.project.new_clip_id();
+        clip.set_start(at);
+        let id = clip.id;
+        self.project.insert_clip(track, clip);
+        self.rebuild_graph();
+        Ok(id)
+    }
+
+    /// Remove a clip from the timeline.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn delete_clip(&mut self, id: ClipId) -> Result<(), String> {
+        self.clip_track(id)?;
+        self.checkpoint("Delete clip", None);
+        self.project.remove_clip(id);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Load an audio file into a new clip on a track at `start` ticks.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the audio output does not run or the track is not an audio track.
+    pub fn add_clip_from_file(
+        &mut self,
+        track: TrackId,
+        path: PathBuf,
+        start: f64,
+    ) -> Result<(), String> {
+        let rate = self
+            .sample_rate()
+            .ok_or("The audio output does not run. Try again later.")?;
+        if !self.project.track(track).is_some_and(|t| !t.is_midi()) {
+            return Err(format!("Track {track} is not an audio track."));
+        }
+        let placement = ClipPlacement {
+            start,
+            ..ClipPlacement::default()
+        };
+        let kind = ImportKind::Place {
+            track,
+            placements: vec![placement],
+            undo: true,
+            replace: false,
+        };
+        self.importer.start(path, kind, rate);
+        Ok(())
+    }
+
+    // --- Warp ---
+
+    /// Turn warp on with the original tempo `bpm` of the audio, or off (`None`).
+    ///
+    /// With warp, the clip follows the project tempo. A stretch in a worker
+    /// thread makes the audio for the tempo: until it is ready, the clip plays
+    /// at its original speed.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not an audio clip in memory, or the tempo is not valid.
+    pub fn set_warp(&mut self, id: ClipId, bpm: Option<f64>) -> Result<(), String> {
+        let (_, clip) = self
+            .project
+            .clip(id)
+            .ok_or_else(|| format!("No clip {id}."))?;
+        let TimelineContent::Audio(audio) = &clip.content else {
+            return Err("Warp is for audio clips only.".into());
+        };
+        if bpm.is_some() && !matches!(audio.clip.source, ClipSource::Memory(_)) {
+            return Err("Warp needs a clip in memory. This clip streams from disk.".into());
+        }
+        if let Some(bpm) = bpm
+            && !WARP_TEMPO_RANGE.contains(&bpm)
+        {
+            return Err("The original tempo must be 20 to 999 BPM.".into());
+        }
+        self.edit_clip(id, "Warp", |clip, _| {
+            if let TimelineContent::Audio(audio) = &mut clip.content {
+                audio.warp = bpm;
+                audio.stretched = None;
+            }
+        })?;
+        self.refresh_warp();
+        Ok(())
+    }
+
+    /// Start the stretch of each warped clip that has no audio for the current tempo.
+    pub(super) fn refresh_warp(&mut self) {
+        let tempo = self.settings.tempo;
+        let jobs: Vec<(ClipId, Arc<AudioBuffer>, f64)> = self
+            .project
+            .tracks()
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(|clip| {
+                let TimelineContent::Audio(audio) = &clip.content else {
+                    return None;
+                };
+                let bpm = audio.warp?;
+                let ClipSource::Memory(buffer) = &audio.clip.source else {
+                    return None;
+                };
+                let ready = audio.stretched.as_ref().is_some_and(|s| s.tempo == tempo);
+                (!ready).then(|| (clip.id, Arc::clone(buffer), bpm))
+            })
+            .collect();
+        for (clip, original, bpm) in jobs {
+            let key = (clip, tempo.to_bits());
+            if self.timeline.warp_pending.contains(&key) {
+                continue;
+            }
+            self.timeline.warp_pending.push(key);
+            let done = self.timeline.warp_tx.clone();
+            thread::spawn(move || {
+                let stretched = Arc::new(sounder_dsp::stretch(&original, bpm / tempo));
+                // The receiver is gone only when Sounder stops.
+                let _ = done.send(WarpDone {
+                    clip,
+                    original,
+                    tempo,
+                    stretched,
+                });
+            });
+        }
+    }
+
+    /// Use the finished warp renders.
+    pub(super) fn handle_warp_results(&mut self) {
+        let mut changed = false;
+        while let Ok(done) = self.timeline.warp_rx.try_recv() {
+            self.timeline
+                .warp_pending
+                .retain(|key| *key != (done.clip, done.tempo.to_bits()));
+            if done.tempo != self.settings.tempo {
+                // The tempo changed again: a newer render comes.
+                continue;
+            }
+            let stretched = Stretched {
+                tempo: done.tempo,
+                source: ClipSource::Memory(Arc::clone(&done.stretched)),
+            };
+            let original = ClipSource::Memory(Arc::clone(&done.original));
+            self.apply_everywhere(|project| {
+                project.change_clip(done.clip, |clip| {
+                    if let TimelineContent::Audio(audio) = &mut clip.content
+                        && audio.warp.is_some()
+                        && audio.clip.source.same_data(&original)
+                    {
+                        audio.stretched = Some(stretched.clone());
+                    }
+                });
+            });
+            changed = true;
+        }
+        if changed {
+            self.rebuild_graph();
+        }
+    }
+
+    // --- Arrangement recording ---
+
+    /// Set the folder for new audio recordings.
+    pub fn set_record_dir(&mut self, dir: PathBuf) {
+        self.timeline.record_dir = dir;
+    }
+
+    /// Set the input device for recordings by its ID, or the default input device (`None`).
+    pub fn set_input_device(&mut self, id: Option<String>) {
+        self.timeline.input_device = id;
+    }
+
+    /// Tell if the arrangement recording runs.
+    pub fn is_arrangement_recording(&self) -> bool {
+        self.timeline.recording
+    }
+
+    /// Start or stop the arrangement recording.
+    ///
+    /// The recording puts two things on the timeline:
+    ///
+    /// - The audio input, on each armed audio track.
+    /// - The session clips that play, as timeline clips on their tracks.
+    ///
+    /// A start with the transport stopped starts the transport. A transport
+    /// stop ends the recording.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the audio output does not run or the input device cannot start.
+    pub fn set_arrangement_record(&mut self, on: bool) -> Result<(), String> {
+        if on == self.timeline.recording {
+            return Ok(());
+        }
+        if !on {
+            self.end_arrangement_recording();
+            return Ok(());
+        }
+        self.sample_rate()
+            .ok_or("The audio output does not run. Try again later.")?;
+        let tracks: Vec<TrackId> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.armed && !t.is_midi())
+            .map(|t| t.id)
+            .collect();
+        if !tracks.is_empty() {
+            self.timeline.takes += 1;
+            let path = self
+                .timeline
+                .record_dir
+                .join(take_name(self.timeline.takes));
+            let recorder = AudioRecorder::start(
+                self.timeline.input_device.as_deref(),
+                &path,
+                self.midi.clock().origin(),
+            )
+            .map_err(|error| format!("Cannot start the audio input: {error}."))?;
+            self.notice(
+                NoticeKind::Info,
+                format!(
+                    "Recording from {} into {}.",
+                    recorder.device_name(),
+                    path.display()
+                ),
+            );
+            self.timeline.recorder = Some(recorder);
+        }
+        self.timeline.record_tracks = tracks;
+        self.timeline.recording = true;
+        self.timeline.capture.clear();
+        let position = self.settings.position;
+        let playing: Vec<(TrackId, usize)> = self
+            .session
+            .iter()
+            .filter_map(|(track, lane)| lane.playing.map(|slot| (*track, slot)))
+            .collect();
+        for (track, slot) in playing {
+            self.timeline.capture.insert(track, (slot, position));
+        }
+        if !self.settings.playing {
+            self.play();
+        }
+        Ok(())
+    }
+
+    /// Keep the timing of a block, for the placement of audio recordings.
+    pub(super) fn keep_timing(&mut self, block: BlockStatus) {
+        let timings = &mut self.timeline.timings;
+        if timings.len() >= MAX_TIMINGS {
+            timings.pop_front();
+        }
+        timings.push_back(block);
+    }
+
+    /// Follow the session state of a track during the arrangement recording:
+    /// a session clip that ends becomes a timeline clip.
+    pub(super) fn capture_session(&mut self, track: TrackId, lane: &LaneStatus) {
+        if !self.timeline.recording {
+            return;
+        }
+        let open = self.timeline.capture.get(&track).copied();
+        let same =
+            open.is_some_and(|(slot, since)| lane.playing == Some(slot) && lane.since == since);
+        if same {
+            return;
+        }
+        if let Some((slot, since)) = open {
+            self.timeline.capture.remove(&track);
+            self.capture_clip(track, slot, since, lane.changed_at);
+        }
+        if let Some(slot) = lane.playing {
+            self.timeline.capture.insert(track, (slot, lane.since));
+        }
+    }
+
+    /// End the arrangement recording: the open session clips become timeline
+    /// clips, and the recorded audio goes to the armed tracks.
+    pub(super) fn end_arrangement_recording(&mut self) {
+        if !self.timeline.recording {
+            return;
+        }
+        self.timeline.recording = false;
+        let end = self.settings.position;
+        let open: Vec<(TrackId, (usize, f64))> = self.timeline.capture.drain().collect();
+        for (track, (slot, since)) in open {
+            self.capture_clip(track, slot, since, end);
+        }
+        let Some(recorder) = self.timeline.recorder.take() else {
+            return;
+        };
+        match recorder.finish() {
+            Ok(result) => self.place_recording(result),
+            Err(error) => self.notice(
+                NoticeKind::Error,
+                format!("Cannot write the recording: {error}."),
+            ),
+        }
+    }
+
+    /// Put the clip of a slot on the timeline from `start` to `end` ticks.
+    fn capture_clip(&mut self, track: TrackId, slot: usize, start: f64, end: f64) {
+        let tempo = self.settings.tempo;
+        if end - start < MIN_CLIP_TICKS {
+            return;
+        }
+        let Some(model) = self.project.slot(track, slot).cloned() else {
+            return;
+        };
+        let content = match &model.clip {
+            SlotClip::Audio(clip) => {
+                let mut clip: ClipModel = clip.clone();
+                clip.params.start = start;
+                let mut audio = AudioTimelineClip::new(clip);
+                if audio.clip.params.looped {
+                    audio.clip.params.loop_length = end - start;
+                }
+                TimelineContent::Audio(audio)
+            }
+            SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
+                clip: Arc::clone(clip),
+                start,
+                length: end - start,
+                offset: 0.0,
+            }),
+        };
+        self.checkpoint("Record session", None);
+        self.project.clear_range(track, start, end, tempo);
+        if let Some(id) =
+            self.project
+                .add_clip(track, model.name.clone(), model.file.clone(), content)
+        {
+            // A one-shot clip that is shorter than the range keeps its own length.
+            self.project.change_clip(id, |clip| {
+                if clip.end(tempo) > end {
+                    clip.trim_end(end, tempo);
+                }
+            });
+        }
+        self.rebuild_graph();
+    }
+
+    /// Import a finished audio recording onto the record tracks, at the
+    /// position where its first frame was audible.
+    fn place_recording(&mut self, result: RecordingResult) {
+        if result.dropped > 0 {
+            self.notice(
+                NoticeKind::Error,
+                format!(
+                    "The recording lost {} frames: the disk was too slow.",
+                    result.dropped
+                ),
+            );
+        }
+        let (Some(rate), Some(time)) = (self.sample_rate(), result.start_time) else {
+            self.notice(NoticeKind::Error, "The recording has no audio.".into());
+            return;
+        };
+        if result.frames == 0 {
+            self.notice(NoticeKind::Error, "The recording has no audio.".into());
+            return;
+        }
+        let tick = self.tick_at_time(time).unwrap_or(self.settings.position);
+        // Audio before the timeline start is cut away.
+        let skip_seconds = if tick < 0.0 {
+            -tick * self.timeline_spt() / f64::from(rate)
+        } else {
+            0.0
+        };
+        let placement = ClipPlacement {
+            start: tick.max(0.0),
+            loop_length: None,
+            skip_seconds,
+        };
+        self.notice(
+            NoticeKind::Info,
+            format!(
+                "Recorded {:.1} s at {} Hz.",
+                result.frames as f64 / f64::from(result.sample_rate),
+                result.sample_rate
+            ),
+        );
+        for track in std::mem::take(&mut self.timeline.record_tracks) {
+            let kind = ImportKind::Place {
+                track,
+                placements: vec![placement],
+                undo: true,
+                replace: true,
+            };
+            self.importer.start(result.path.clone(), kind, rate);
+        }
+    }
+
+    /// The samples per tick of the last block, or of the project tempo.
+    fn timeline_spt(&self) -> f64 {
+        self.timeline.timings.back().map_or_else(
+            || {
+                let rate = self.sample_rate().unwrap_or(48_000);
+                sounder_model::frames_per_tick(rate, self.settings.tempo)
+            },
+            |block| block.samples_per_tick,
+        )
+    }
+
+    /// Give the transport position in ticks that was audible at `time`
+    /// (nanoseconds on the engine clock), or `None` without block timings.
+    fn tick_at_time(&self, time: u64) -> Option<f64> {
+        let latency = self
+            .audio
+            .as_ref()
+            .map_or(0, |audio| audio.output.latency_nanos());
+        let rate = self.sample_rate()?;
+        tick_at(&self.timeline.timings, latency, rate, time)
+    }
+}
+
+/// Give the transport position in ticks that was audible at `time` (nanoseconds
+/// on the engine clock), from the block timings.
+///
+/// The first frame of a block is audible `latency` nanoseconds after the
+/// block time. The function uses the last playing block that was audible
+/// before `time`, or else the first playing block after it. Gives `None`
+/// without playing blocks.
+fn tick_at(timings: &VecDeque<BlockStatus>, latency: u64, rate: u32, time: u64) -> Option<f64> {
+    let playing = || timings.iter().filter(|b| b.playing);
+    let block = playing()
+        .rev()
+        .find(|b| b.time + latency <= time)
+        .or_else(|| playing().next())?;
+    let audible = (block.time + latency) as f64;
+    let frames = (time as f64 - audible) * f64::from(rate) / 1e9;
+    Some(block.start_position + frames / block.samples_per_tick)
+}
+
+/// Give the file name of the take number `take`: the time and the number.
+fn take_name(take: u32) -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!("take-{seconds}-{take}.wav")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block of 512 frames at 48 kHz and 120 BPM (25 samples per tick).
+    fn block(time_ms: u64, start: f64, playing: bool) -> BlockStatus {
+        BlockStatus {
+            peak: 0.0,
+            playing,
+            position: start + 512.0 / 25.0,
+            limiter_gain: 1.0,
+            start_position: start,
+            time: time_ms * 1_000_000,
+            samples_per_tick: 25.0,
+        }
+    }
+
+    #[test]
+    fn audible_tick_uses_latency_and_block_position() {
+        let timings: VecDeque<BlockStatus> = [block(0, 0.0, true), block(10, 1_000.0, true)].into();
+        // 20 ms latency: block 2 is audible from 30 ms. At 40 ms, 10 ms (480
+        // frames, 19.2 ticks) of block 2 played.
+        let tick = tick_at(&timings, 20_000_000, 48_000, 40_000_000).unwrap();
+        assert!((tick - 1_019.2).abs() < 1e-9, "tick {tick}");
+        // At 25 ms, 5 ms (240 frames, 9.6 ticks) of block 1 played.
+        let tick = tick_at(&timings, 20_000_000, 48_000, 25_000_000).unwrap();
+        assert!((tick - 9.6).abs() < 1e-9, "tick {tick}");
+    }
+
+    #[test]
+    fn audible_tick_before_the_first_block_extrapolates() {
+        let timings: VecDeque<BlockStatus> = [block(0, 0.0, false), block(10, 0.0, true)].into();
+        // 5 ms before the first playing block: a negative position, which the import cuts away.
+        let tick = tick_at(&timings, 0, 48_000, 5_000_000).unwrap();
+        assert!((tick + 9.6).abs() < 1e-9, "tick {tick}");
+        assert!(tick_at(&VecDeque::new(), 0, 48_000, 0).is_none());
+    }
+
+    #[test]
+    fn take_names_differ_by_number() {
+        assert_ne!(take_name(1), take_name(2));
+        assert!(take_name(3).ends_with("-3.wav"));
+    }
+}

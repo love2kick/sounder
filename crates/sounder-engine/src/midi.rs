@@ -130,6 +130,11 @@ impl MidiClock {
     pub fn now(&self) -> u64 {
         self.start.elapsed().as_nanos() as u64
     }
+
+    /// The clock start. Other threads use it to give times on this clock.
+    pub fn origin(&self) -> Instant {
+        self.start
+    }
 }
 
 /// A note event inside the engine. A velocity of 0 is a note end.

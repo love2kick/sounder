@@ -5,12 +5,15 @@
 
 pub mod clip;
 pub mod device;
+pub mod history;
 pub mod midi;
 pub mod project;
 pub mod session;
+pub mod timeline;
 
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
+pub use history::History;
 pub use midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, RecordedEvent,
     SamplerSample, notes_from_recording,
@@ -19,3 +22,7 @@ pub use project::{
     ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
 };
 pub use session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel, SlotState};
+pub use timeline::{
+    AudioTimelineClip, ClipId, MIN_CLIP_TICKS, Stretched, TimelineClip, TimelineContent,
+    frames_per_tick,
+};

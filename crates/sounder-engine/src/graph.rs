@@ -4,9 +4,9 @@
 //! to the engine. The graph is a flat structure: the audio thread processes it
 //! without allocation. The signal flow for each frame:
 //!
-//! 1. Each track: (arrangement clip + session clips) → device chain → latency
+//! 1. Each track: (arrangement clips + session clips) → device chain → latency
 //!    compensation → channel. A session clip that plays mutes the arrangement
-//!    clip of its track (see [`crate::session`]). On a MIDI track, the MIDI
+//!    clips of its track (see [`crate::session`]). On a MIDI track, the MIDI
 //!    clips and the MIDI input (if the track is armed) give note events to the
 //!    instrument, and the instrument output joins the track signal before the
 //!    device chain.
@@ -33,8 +33,8 @@ use std::sync::Arc;
 use rtrb::Producer;
 use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
 use sounder_model::{
-    ChannelTarget, ClipParams, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, Project,
-    RecordedEvent, ReturnId, TrackId,
+    ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, Project,
+    RecordedEvent, ReturnId, TimelineContent, TrackId,
 };
 
 use crate::clip::{ClipPlayer, TransportFrame};
@@ -75,12 +75,12 @@ pub(crate) struct FrameIo<'a> {
 /// A track in the render graph.
 struct TrackNode {
     id: TrackId,
-    /// The arrangement clip.
-    player: Option<ClipPlayer>,
+    /// The audio clips on the timeline.
+    players: Vec<(ClipId, ClipPlayer)>,
     /// The instrument of a MIDI track.
     instrument: Option<InstrumentNode>,
-    /// The MIDI clip on the timeline.
-    midi_player: Option<MidiPlayer>,
+    /// The MIDI clips on the timeline.
+    midi_players: Vec<(ClipId, MidiPlayer)>,
     /// Tells if the track gets the MIDI input.
     armed: bool,
     /// Tells if the notes of the track also go to the MIDI output.
@@ -169,11 +169,25 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
         .iter()
         .zip(track_chains)
         .map(|(track, devices)| {
-            let player = track
-                .clip
-                .as_ref()
-                .filter(|clip| clip.sample_rate == sample_rate)
-                .map(|clip| ClipPlayer::new(clip.source.clone(), clip.params, rate));
+            let mut players = Vec::new();
+            let mut midi_players = Vec::new();
+            for clip in &track.clips {
+                match &clip.content {
+                    TimelineContent::Audio(audio) => {
+                        let model = audio.playback();
+                        if model.sample_rate == sample_rate {
+                            let player = ClipPlayer::new(model.source, model.params, rate);
+                            players.push((clip.id, player));
+                        }
+                    }
+                    TimelineContent::Midi(midi) => {
+                        let player =
+                            MidiPlayer::new(Arc::clone(&midi.clip), midi.start, midi.length)
+                                .with_offset(midi.offset);
+                        midi_players.push((clip.id, player));
+                    }
+                }
+            }
             let sends = project
                 .returns()
                 .iter()
@@ -190,15 +204,12 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
                 .collect();
             TrackNode {
                 id: track.id,
-                player,
+                players,
                 instrument: track
                     .instrument
                     .as_ref()
                     .map(|model| instrument_node(model, sample_rate)),
-                midi_player: track
-                    .midi_clip
-                    .as_ref()
-                    .map(|clip| MidiPlayer::new(Arc::clone(&clip.clip), clip.start, clip.length)),
+                midi_players,
                 armed: track.armed,
                 midi_out: track.midi_out,
                 notes: NoteBuffer::default(),
@@ -300,8 +311,10 @@ impl RenderGraph {
             let Some(previous) = old.tracks.iter_mut().find(|t| t.id == track.id) else {
                 continue;
             };
-            if let (Some(player), Some(old_player)) = (&mut track.player, &previous.player) {
-                player.take_state_from(old_player);
+            for (id, player) in &mut track.players {
+                if let Some((_, old_player)) = previous.players.iter().find(|(old, _)| old == id) {
+                    player.take_state_from(old_player);
+                }
             }
             let mut moved = false;
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
@@ -314,11 +327,13 @@ impl RenderGraph {
                 }
                 moved = true;
             }
-            let mut kept_notes = match (&mut track.midi_player, &previous.midi_player) {
-                (Some(player), Some(old_player)) => player.take_state_from(old_player),
-                (None, Some(old_player)) => old_player.is_quiet(),
-                _ => true,
-            };
+            let mut kept_notes = true;
+            for (old_id, old_player) in &previous.midi_players {
+                kept_notes &= match track.midi_players.iter_mut().find(|(id, _)| id == old_id) {
+                    Some((_, player)) => player.take_state_from(old_player),
+                    None => old_player.is_quiet(),
+                };
+            }
             kept_notes &= track.session.take_state_from(&previous.session);
             if moved
                 && !kept_notes
@@ -399,22 +414,6 @@ impl RenderGraph {
         send.level.set_target(level.max(0.0));
         send.pre_fader = pre_fader;
         true
-    }
-
-    /// Change the clip settings of a track. Give `false` if the track has no clip.
-    pub(crate) fn set_clip_params(&mut self, track: TrackId, params: ClipParams) -> bool {
-        match self
-            .tracks
-            .iter_mut()
-            .find(|t| t.id == track)
-            .and_then(|t| t.player.as_mut())
-        {
-            Some(player) => {
-                player.set_params(params);
-                true
-            }
-            None => false,
-        }
     }
 
     /// All device chains of the graph.
@@ -664,12 +663,15 @@ impl RenderGraph {
         let mut sum = (0.0, 0.0);
         for track in &mut self.tracks {
             let level = track.session.next_arrangement_level();
-            let (arr_left, arr_right) = track
-                .player
-                .as_mut()
-                .map_or((0.0, 0.0), |player| player.next_frame(&ahead));
-            if let Some(player) = &mut track.midi_player {
-                player.set_enabled(track.session.is_arrangement());
+            let (mut arr_left, mut arr_right) = (0.0, 0.0);
+            for (_, player) in &mut track.players {
+                let (left, right) = player.next_frame(&ahead);
+                arr_left += left;
+                arr_right += right;
+            }
+            let arrangement = track.session.is_arrangement();
+            for (_, player) in &mut track.midi_players {
+                player.set_enabled(arrangement);
                 player.next_frame(&ahead, &mut track.notes);
             }
             let (session_left, session_right) =
@@ -740,7 +742,7 @@ mod tests {
 
     use sounder_core::buffer::AudioBuffer;
     use sounder_core::time::{TempoMap, TimeSignature};
-    use sounder_model::{ClipModel, ClipSource};
+    use sounder_model::{ClipModel, ClipParams, ClipSource};
 
     use super::*;
     use crate::transport::{LoopRange, Transport};
@@ -760,7 +762,7 @@ mod tests {
             sample_rate: RATE,
             params,
         };
-        project.add_track("t", None, Some(clip))
+        project.add_audio_track("t", None, clip)
     }
 
     fn playing_transport() -> Transport {
@@ -807,6 +809,30 @@ mod tests {
         add_constant_track(&mut project, 0.125, 0.0);
         let mut graph = compile(&project, RATE);
         assert!((last(&mut graph, &mut playing_transport(), 1_000) - 0.375).abs() < 1e-6);
+    }
+
+    #[test]
+    fn clips_of_one_track_play_at_their_positions() {
+        // Two clips on one track: 0.25 from tick 0, 0.5 from tick 2000 (sample 50000).
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.25, 0.0);
+        let buffer = AudioBuffer::new(RATE, vec![vec![0.5; 48_000], vec![0.5; 48_000]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: RATE,
+            params: ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                ..ClipParams::full(48_000, 2_000.0, RATE as f32)
+            },
+        };
+        let content = TimelineContent::Audio(sounder_model::AudioTimelineClip::new(clip));
+        project.add_clip(track, "b", None, content).unwrap();
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 60_000);
+        assert!((out[1_000] - 0.25).abs() < 1e-6);
+        assert!(out[49_000].abs() < 1e-6);
+        assert!((out[55_000] - 0.5).abs() < 1e-6);
     }
 
     #[test]

@@ -20,13 +20,18 @@ use sounder_engine::{
     RecordedEvent, ReturnId, Status, TrackId, compile,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
-use sounder_model::{ClipModel, Project, SlotClip, SlotModel, SlotState};
+use sounder_io::import::ImportedAudio;
+use sounder_model::{
+    AudioTimelineClip, ClipModel, History, Project, SlotClip, SlotModel, SlotState, TimelineClip,
+    TimelineContent,
+};
 
 use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod devices;
 mod midi;
+mod timeline;
 
 pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
 
@@ -122,6 +127,9 @@ pub struct Controller {
     recorded: HashMap<TrackId, Vec<RecordedEvent>>,
     record_quantization: Quantization,
     learn: midi::Learn,
+    /// The undo and redo history of the project.
+    history: History,
+    timeline: timeline::TimelineState,
 }
 
 impl Controller {
@@ -146,6 +154,8 @@ impl Controller {
             recorded: HashMap::new(),
             record_quantization: Quantization::Sixteenth,
             learn: midi::Learn::default(),
+            history: History::new(),
+            timeline: timeline::TimelineState::new(default_record_dir()),
         }
     }
 
@@ -166,10 +176,14 @@ impl Controller {
         let wrong_rate = |clip: &ClipModel| clip.sample_rate != rate;
         let mut reload = Vec::new();
         for track in self.project.tracks() {
-            if track.clip.as_ref().is_some_and(wrong_rate)
-                && let Some(file) = &track.file
-            {
-                reload.push((file.clone(), ImportKind::Reload(track.id)));
+            for clip in &track.clips {
+                if let TimelineContent::Audio(audio) = &clip.content
+                    && wrong_rate(&audio.clip)
+                    && let Some(file) = &clip.file
+                    && !reload.iter().any(|(f, _)| f == file)
+                {
+                    reload.push((file.clone(), ImportKind::ReloadClips));
+                }
             }
             for (scene, slot) in track.slots.iter().enumerate() {
                 if let Some(slot) = slot
@@ -223,6 +237,7 @@ impl Controller {
         while let Some(done) = self.importer.poll() {
             self.handle_import(done);
         }
+        self.handle_warp_results();
 
         if self.restart_at.is_some_and(|at| Instant::now() >= at) {
             self.try_restart();
@@ -319,10 +334,17 @@ impl Controller {
         self.send(Command::Locate(ticks));
     }
 
+    /// Go to a position in ticks. A negative position goes to the start.
+    pub fn locate(&mut self, ticks: f64) {
+        self.send(Command::Locate(ticks.max(0.0)));
+    }
+
     /// Set the tempo in BPM. The engine clamps the value.
     pub fn set_tempo(&mut self, bpm: f64) {
-        self.settings.tempo = bpm;
+        self.settings.tempo =
+            bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
         self.send(Command::SetTempo(bpm));
+        self.refresh_warp();
     }
 
     /// Set the time signature.
@@ -389,11 +411,13 @@ impl Controller {
         Ok(())
     }
 
-    /// Make a track now and start the import of its clip.
+    /// Make a track now and start the import of its clips.
     ///
-    /// The track is silent until the import is complete. Then its clip starts
-    /// at `start_bar` and repeats for `loop_bars` bars (or plays one time for
-    /// `None`). Thus the order of the tracks does not depend on the import time.
+    /// The track is silent until the import is complete. Then it gets one
+    /// clip for each item of `clips`: the start bar and the loop length in
+    /// bars (`None` plays the content one time). All clips use the same audio.
+    /// Thus the order of the tracks does not depend on the import time. The
+    /// track and its clips are not an undo step.
     ///
     /// # Errors
     ///
@@ -402,22 +426,30 @@ impl Controller {
         &mut self,
         path: PathBuf,
         name: &str,
-        start_bar: u64,
-        loop_bars: Option<u64>,
+        clips: &[(u64, Option<u64>)],
     ) -> Result<TrackId, String> {
         let rate = self
             .sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
         let signature = self.settings.time_signature;
         let ticks_per_bar = f64::from(signature.ticks_per_bar());
-        let placement = ClipPlacement {
-            start: bar_to_ticks(start_bar, signature),
-            loop_length: loop_bars.map(|bars| bars as f64 * ticks_per_bar),
-        };
-        let id = self.project.add_track(name, Some(path.clone()), None);
+        let placements = clips
+            .iter()
+            .map(|&(start_bar, loop_bars)| ClipPlacement {
+                start: bar_to_ticks(start_bar, signature),
+                loop_length: loop_bars.map(|bars| bars as f64 * ticks_per_bar),
+                skip_seconds: 0.0,
+            })
+            .collect();
+        let id = self.project.add_track(name);
         self.rebuild_graph();
-        self.importer
-            .start(path, ImportKind::Place(id, placement), rate);
+        let kind = ImportKind::Place {
+            track: id,
+            placements,
+            undo: false,
+            replace: false,
+        };
+        self.importer.start(path, kind, rate);
         Ok(id)
     }
 
@@ -427,6 +459,10 @@ impl Controller {
     ///
     /// Gives a message if the track does not exist.
     pub fn rename_track(&mut self, id: TrackId, name: &str) -> Result<(), String> {
+        self.project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.checkpoint("Rename track", Some(&format!("rename {id}")));
         let track = self
             .project
             .track_mut(id)
@@ -442,36 +478,14 @@ impl Controller {
     /// Gives a message if the track does not exist.
     pub fn remove_track(&mut self, id: TrackId) -> Result<(), String> {
         self.project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.checkpoint("Remove track", None);
+        self.project
             .remove_track(id)
             .ok_or_else(|| format!("No track {id}."))?;
         self.rebuild_graph();
         Ok(())
-    }
-
-    /// Move the clip of a track to the start of a bar.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track or its clip does not exist.
-    pub fn move_clip(&mut self, id: TrackId, bar: u64) -> Result<(), String> {
-        let start = bar_to_ticks(bar, self.settings.time_signature);
-        self.change_clip(id, |params| params.start = start)
-    }
-
-    /// Repeat the clip content for a number of bars, or play it one time (`None`).
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track or its clip does not exist.
-    pub fn set_clip_loop(&mut self, id: TrackId, bars: Option<u64>) -> Result<(), String> {
-        let ticks_per_bar = f64::from(self.settings.time_signature.ticks_per_bar());
-        self.change_clip(id, |params| match bars {
-            Some(bars) => {
-                params.looped = true;
-                params.loop_length = bars as f64 * ticks_per_bar;
-            }
-            None => params.looped = false,
-        })
     }
 
     // --- Mixer ---
@@ -489,6 +503,16 @@ impl Controller {
         if target == ChannelTarget::Master && matches!(param, ChannelParam::Solo(_)) {
             return Err("The master track has no solo.".into());
         }
+        if !self.project.has_channel(target) {
+            return Err(format!("No channel {target}."));
+        }
+        let (label, kind) = match param {
+            ChannelParam::Volume(_) => ("Volume", "volume"),
+            ChannelParam::Pan(_) => ("Pan", "pan"),
+            ChannelParam::Mute(_) => ("Mute", "mute"),
+            ChannelParam::Solo(_) => ("Solo", "solo"),
+        };
+        self.checkpoint(label, Some(&format!("{kind} {target}")));
         let channel = self
             .project
             .channel_mut(target)
@@ -510,6 +534,7 @@ impl Controller {
         } else {
             name.to_owned()
         };
+        self.checkpoint("Add return track", None);
         let id = self.project.add_return(name);
         self.rebuild_graph();
         id
@@ -521,6 +546,10 @@ impl Controller {
     ///
     /// Gives a message if the return track does not exist.
     pub fn remove_return(&mut self, id: ReturnId) -> Result<(), String> {
+        self.project
+            .return_track(id)
+            .ok_or_else(|| format!("No return track {id}."))?;
+        self.checkpoint("Remove return track", None);
         self.project
             .remove_return(id)
             .ok_or_else(|| format!("No return track {id}."))?;
@@ -540,6 +569,10 @@ impl Controller {
         level: f32,
         pre_fader: bool,
     ) -> Result<(), String> {
+        if self.project.track(track).is_none() || self.project.return_track(target).is_none() {
+            return Err(format!("No track {track} or no return track {target}."));
+        }
+        self.checkpoint("Send", Some(&format!("send {track} {target}")));
         self.project
             .set_send(track, target, level, pre_fader)
             .ok_or_else(|| format!("No track {track} or no return track {target}."))?;
@@ -602,6 +635,7 @@ impl Controller {
         } else {
             name.to_owned()
         };
+        self.checkpoint("Add scene", None);
         let scene = self.project.add_scene(name);
         self.rebuild_graph();
         scene
@@ -613,6 +647,10 @@ impl Controller {
     ///
     /// Gives a message if the scene does not exist.
     pub fn remove_scene(&mut self, scene: usize) -> Result<(), String> {
+        if scene >= self.project.scenes().len() {
+            return Err(format!("No scene {}.", scene + 1));
+        }
+        self.checkpoint("Remove scene", None);
         self.project
             .remove_scene(scene)
             .ok_or_else(|| format!("No scene {}.", scene + 1))?;
@@ -635,6 +673,34 @@ impl Controller {
         scene: usize,
         looped: bool,
     ) -> Result<(), String> {
+        self.start_slot_import(path, track, scene, looped, true)
+    }
+
+    /// Start the import of an audio file into a clip slot, without an undo step.
+    ///
+    /// Use this to set up a project, for example the demo.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot does not exist or the audio output does not run.
+    pub fn preload_slot(
+        &mut self,
+        path: PathBuf,
+        track: TrackId,
+        scene: usize,
+        looped: bool,
+    ) -> Result<(), String> {
+        self.start_slot_import(path, track, scene, looped, false)
+    }
+
+    fn start_slot_import(
+        &mut self,
+        path: PathBuf,
+        track: TrackId,
+        scene: usize,
+        looped: bool,
+        undo: bool,
+    ) -> Result<(), String> {
         self.check_slot(track, scene)?;
         let rate = self
             .sample_rate()
@@ -643,6 +709,7 @@ impl Controller {
             track,
             scene,
             looped,
+            undo,
         };
         self.importer.start(path, kind, rate);
         Ok(())
@@ -655,6 +722,7 @@ impl Controller {
     /// Gives a message if the slot does not exist.
     pub fn clear_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
         self.check_slot(track, scene)?;
+        self.checkpoint("Clear slot", None);
         let _ = self.project.set_slot(track, scene, None);
         self.rebuild_graph();
         Ok(())
@@ -671,6 +739,8 @@ impl Controller {
         scene: usize,
         mode: LaunchMode,
     ) -> Result<(), String> {
+        self.slot_mut(track, scene)?;
+        self.checkpoint("Launch mode", None);
         self.slot_mut(track, scene)?.mode = mode;
         self.send(Command::SetSlotMode(track, scene, mode));
         Ok(())
@@ -687,6 +757,8 @@ impl Controller {
         scene: usize,
         looped: bool,
     ) -> Result<(), String> {
+        self.slot_mut(track, scene)?;
+        self.checkpoint("Slot loop", None);
         self.slot_mut(track, scene)?.clip.set_looped(looped);
         self.rebuild_graph();
         Ok(())
@@ -794,16 +866,25 @@ impl Controller {
         };
         let mut recorded = Vec::new();
         let mut finished = Vec::new();
+        let mut sessions = Vec::new();
+        let mut timings = Vec::new();
+        let mut stops = false;
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::Block(block) => {
                     self.peak = self.peak.max(block.peak);
                     self.limiter_gain = self.limiter_gain.min(block.limiter_gain);
                     self.recent_limiter_gain = self.recent_limiter_gain.min(block.limiter_gain);
+                    let stopped = self.settings.playing && !block.playing;
                     self.settings.position = block.position;
                     self.settings.playing = block.playing;
+                    timings.push(block);
+                    if stopped {
+                        stops = true;
+                    }
                 }
                 Status::Session(track, lane) => {
+                    sessions.push((track, lane));
                     self.session.insert(track, lane);
                 }
                 Status::Meter(target, levels) => {
@@ -826,6 +907,16 @@ impl Controller {
         for (track, recording) in finished {
             self.finish_recording(track, recording);
         }
+        for block in timings {
+            self.keep_timing(block);
+        }
+        for (track, lane) in sessions {
+            self.capture_session(track, &lane);
+        }
+        if stops {
+            // A transport stop ends the arrangement recording.
+            self.end_arrangement_recording();
+        }
     }
 
     /// The sample rate of the running output, or `None`.
@@ -835,8 +926,22 @@ impl Controller {
             .map(|audio| audio.output.device().sample_rate())
     }
 
-    /// Use the result of an import: make a new track, fill a track or a clip
-    /// slot, or replace a clip after a sample rate change.
+    /// Make the clip model for imported audio, or give a notice and `None`.
+    fn import_clip(&mut self, audio: &ImportedAudio, path: &std::path::Path) -> Option<ClipModel> {
+        match self.importer.clip(audio, None) {
+            Ok(clip) => Some(clip),
+            Err(error) => {
+                self.notice(
+                    NoticeKind::Error,
+                    format!("Cannot open the stream of {}: {error}", path.display()),
+                );
+                None
+            }
+        }
+    }
+
+    /// Use the result of an import: make a new track, put clips on a track or
+    /// into a slot, or replace audio after a sample rate change.
     fn handle_import(&mut self, done: ImportDone) {
         let ImportDone { kind, path, result } = done;
         let audio = match result {
@@ -853,51 +958,8 @@ impl Controller {
             self.set_sample(track, path, audio);
             return;
         }
-
-        // A reload keeps the clip settings, with the frame values for the new rate.
-        let rescaled = |old: &ClipModel| {
-            let ratio = f64::from(audio.sample_rate) / f64::from(old.sample_rate);
-            old.params.rescaled(ratio, audio.frames)
-        };
-        let params = match kind {
-            ImportKind::NewTrack => None,
-            ImportKind::Place(id, placement) => self
-                .project
-                .track(id)
-                .map(|_| placement.params(audio.frames, audio.sample_rate)),
-            ImportKind::Reload(id) => self
-                .project
-                .track(id)
-                .and_then(|t| t.clip.as_ref())
-                .map(rescaled),
-            ImportKind::Slot {
-                track,
-                scene,
-                looped,
-            } => self.check_slot(track, scene).ok().map(|()| ClipParams {
-                looped,
-                ..ClipParams::full(audio.frames, 0.0, audio.sample_rate as f32)
-            }),
-            ImportKind::ReloadSlot(track, scene) => self
-                .project
-                .slot(track, scene)
-                .and_then(|slot| slot.clip.audio())
-                .map(rescaled),
-            ImportKind::Sample(_) => return,
-        };
-        if params.is_none() && kind != ImportKind::NewTrack {
-            // The user removed the track, the scene or the slot during the import.
+        let Some(clip) = self.import_clip(&audio, &path) else {
             return;
-        }
-        let clip = match self.importer.clip(&audio, params) {
-            Ok(clip) => clip,
-            Err(error) => {
-                self.notice(
-                    NoticeKind::Error,
-                    format!("Cannot open the stream of {}: {error}", path.display()),
-                );
-                return;
-            }
         };
         let clip_rate = clip.sample_rate;
         let name = file_name(&path);
@@ -911,39 +973,131 @@ impl Controller {
                     "in memory"
                 };
                 let seconds = audio.frames as f64 / f64::from(audio.sample_rate);
+                self.checkpoint(&format!("Load {name}"), None);
                 let id = self
                     .project
-                    .add_track(name.clone(), Some(path.clone()), Some(clip));
+                    .add_audio_track(name.clone(), Some(path.clone()), clip);
                 self.notice(
                     NoticeKind::Info,
                     format!("Track {id}: {name} ({seconds:.1} s, {storage})."),
                 );
-                ImportKind::Reload(id)
+                ImportKind::ReloadClips
             }
-            ImportKind::Place(id, _) | ImportKind::Reload(id) => {
-                if let Some(track) = self.project.track_mut(id) {
-                    track.clip = Some(clip);
+            ImportKind::Place {
+                track,
+                placements,
+                undo,
+                replace,
+            } => {
+                if self.project.track(track).is_none() {
+                    // The user removed the track during the import.
+                    return;
                 }
-                ImportKind::Reload(id)
+                if undo {
+                    self.checkpoint(&format!("Add {name}"), None);
+                }
+                for placement in &placements {
+                    let content = TimelineContent::Audio(AudioTimelineClip::new(ClipModel {
+                        params: placement.params(audio.frames, audio.sample_rate),
+                        ..clip.clone()
+                    }));
+                    let id = self.project.new_clip_id();
+                    let timeline_clip = TimelineClip {
+                        id,
+                        name: name.clone(),
+                        file: Some(path.clone()),
+                        content,
+                    };
+                    if replace {
+                        let tempo = self.settings.tempo;
+                        let (start, end) = (timeline_clip.start(), timeline_clip.end(tempo));
+                        self.project.clear_range(track, start, end, tempo);
+                    }
+                    if undo {
+                        self.project.insert_clip(track, timeline_clip);
+                    } else {
+                        // Not an edit: the clip also goes into the undo history.
+                        self.apply_everywhere(|project| {
+                            project.insert_clip(track, timeline_clip.clone());
+                        });
+                    }
+                }
+                ImportKind::ReloadClips
             }
-            ImportKind::Slot { track, scene, .. } => {
+            ImportKind::ReloadClips => {
+                let frames = audio.frames;
+                self.apply_everywhere(|project| {
+                    for timeline_clip in project.clips_mut() {
+                        if timeline_clip.file.as_ref() != Some(&path) {
+                            continue;
+                        }
+                        let TimelineContent::Audio(old) = &mut timeline_clip.content else {
+                            continue;
+                        };
+                        if old.clip.sample_rate == clip_rate {
+                            continue;
+                        }
+                        let ratio = f64::from(clip_rate) / f64::from(old.clip.sample_rate);
+                        old.clip = ClipModel {
+                            params: old.clip.params.rescaled(ratio, frames),
+                            ..clip.clone()
+                        };
+                        old.stretched = None;
+                    }
+                });
+                ImportKind::ReloadClips
+            }
+            ImportKind::Slot {
+                track,
+                scene,
+                looped,
+                undo,
+            } => {
+                if self.check_slot(track, scene).is_err() {
+                    return;
+                }
                 // A slot is narrow: its name has no file extension.
-                let name = path
+                let slot_name = path
                     .file_stem()
                     .map_or(name, |stem| stem.to_string_lossy().into_owned());
                 let slot = SlotModel {
-                    name,
+                    name: slot_name,
                     file: Some(path.clone()),
-                    clip: SlotClip::Audio(clip),
+                    clip: SlotClip::Audio(ClipModel {
+                        params: ClipParams {
+                            looped,
+                            ..ClipParams::full(audio.frames, 0.0, audio.sample_rate as f32)
+                        },
+                        ..clip
+                    }),
                     mode: LaunchMode::default(),
                 };
-                let _ = self.project.set_slot(track, scene, Some(slot));
+                if undo {
+                    self.checkpoint("Load into slot", None);
+                    let _ = self.project.set_slot(track, scene, Some(slot));
+                } else {
+                    // Not an edit: the clip also goes into the undo history.
+                    self.apply_everywhere(|project| {
+                        let _ = project.set_slot(track, scene, Some(slot.clone()));
+                    });
+                }
                 ImportKind::ReloadSlot(track, scene)
             }
             ImportKind::ReloadSlot(track, scene) => {
-                if let Some(slot) = self.project.slot_mut(track, scene) {
-                    slot.clip = SlotClip::Audio(clip);
-                }
+                let frames = audio.frames;
+                self.apply_everywhere(|project| {
+                    if let Some(slot) = project.slot_mut(track, scene)
+                        && slot.file.as_ref() == Some(&path)
+                        && let SlotClip::Audio(old) = &mut slot.clip
+                        && old.sample_rate != clip_rate
+                    {
+                        let ratio = f64::from(clip_rate) / f64::from(old.sample_rate);
+                        *old = ClipModel {
+                            params: old.params.rescaled(ratio, frames),
+                            ..clip.clone()
+                        };
+                    }
+                });
                 ImportKind::ReloadSlot(track, scene)
             }
             ImportKind::Sample(_) => return,
@@ -951,7 +1105,10 @@ impl Controller {
 
         match self.sample_rate() {
             Some(rate) if rate != clip_rate => self.importer.start(path, reload, rate),
-            Some(_) => self.rebuild_graph(),
+            Some(_) => {
+                self.rebuild_graph();
+                self.refresh_warp();
+            }
             // The next engine gets the clip in `start_audio`.
             None => {}
         }
@@ -1026,26 +1183,6 @@ impl Controller {
         }
     }
 
-    /// Change the clip settings of a track and send them to the engine.
-    fn change_clip(
-        &mut self,
-        id: TrackId,
-        change: impl FnOnce(&mut ClipParams),
-    ) -> Result<(), String> {
-        let track = self
-            .project
-            .track_mut(id)
-            .ok_or_else(|| format!("No track {id}."))?;
-        let clip = track
-            .clip
-            .as_mut()
-            .ok_or_else(|| format!("Track {id} has no clip."))?;
-        change(&mut clip.params);
-        let params = clip.params;
-        self.send(Command::SetClipParams(id, params));
-        Ok(())
-    }
-
     /// Send a command to the engine. If the output does not run, the next
     /// engine gets the state from `settings` and `project`.
     fn send(&mut self, command: Command) {
@@ -1063,6 +1200,15 @@ fn file_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Give the default folder for audio recordings: `Sounder/Recordings` in the
+/// home folder, or in the system temporary folder without a home folder.
+fn default_record_dir() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(
+        || std::env::temp_dir().join("sounder-recordings"),
+        |home| PathBuf::from(home).join("Sounder").join("Recordings"),
     )
 }
 

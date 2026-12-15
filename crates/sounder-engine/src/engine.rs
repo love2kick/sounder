@@ -4,7 +4,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
-    ChannelTarget, ClipParams, DeviceId, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
+    ChannelTarget, DeviceId, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
 };
 
 use crate::clip::TransportFrame;
@@ -87,8 +87,6 @@ pub enum Command {
         /// Tells if the send takes the signal before the channel.
         pre_fader: bool,
     },
-    /// Change the clip settings of a track.
-    SetClipParams(TrackId, ClipParams),
     /// Press a clip slot (track, scene index). The launch mode of the slot
     /// gives the effect. A press with the transport stopped starts the
     /// transport and acts at once.
@@ -150,6 +148,13 @@ pub struct BlockStatus {
     pub position: f64,
     /// The gain of the output limiter at the end of the block. 1.0 means no reduction.
     pub limiter_gain: f32,
+    /// The play position in ticks at the start of the block.
+    pub start_position: f64,
+    /// The time of the block start on the engine clock ([`MidiClock`]) in nanoseconds.
+    /// The first frame of the block is audible one output latency later.
+    pub time: u64,
+    /// The number of samples in one tick during the block.
+    pub samples_per_tick: f64,
 }
 
 /// The parameters of the test tone.
@@ -394,6 +399,8 @@ impl Engine {
         let mut next_input = 0;
 
         let grid = self.launch_quantization.ticks(self.transport.signature());
+        let start_position = self.transport.position();
+        let samples_per_tick = self.transport.samples_per_tick();
         let mut peak = 0.0_f32;
         let mut frames = 0;
         for (index, frame) in output.chunks_exact_mut(channels).enumerate() {
@@ -438,6 +445,9 @@ impl Engine {
             playing: self.transport.is_playing(),
             position: self.transport.position(),
             limiter_gain: self.limiter.gain(),
+            start_position,
+            time: now,
+            samples_per_tick,
         }));
 
         let status = &mut self.status;
@@ -491,9 +501,6 @@ impl Engine {
                     pre_fader,
                 } => {
                     self.graph.set_send(track, target, level, pre_fader);
-                }
-                Command::SetClipParams(id, params) => {
-                    self.graph.set_clip_params(id, params);
                 }
                 Command::PressSlot(track, slot) => {
                     let now = self.start_transport();
@@ -603,6 +610,8 @@ fn write_frame(frame: &mut [f32], left: f32, right: f32) {
 
 #[cfg(test)]
 mod tests {
+    use sounder_model::ClipParams;
+
     use super::*;
 
     const SAMPLE_RATE: f32 = 48_000.0;
@@ -848,7 +857,7 @@ mod tests {
                 sample_rate: 48_000,
                 params,
             };
-            project.add_track("t", None, Some(clip));
+            project.add_audio_track("t", None, clip);
         }
         project
     }
@@ -945,17 +954,14 @@ mod tests {
     }
 
     #[test]
-    fn clip_params_command_moves_clip() {
+    fn graph_swap_moves_clip() {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
-        engine.set_graph(crate::graph::compile(&constant_project(&[0.5]), 48_000));
-        let moved = ClipParams {
-            start: 3_840.0, // bar 2
-            fade_in: 0,
-            fade_out: 0,
-            ..ClipParams::full(48_000, 0.0, SAMPLE_RATE)
-        };
+        let mut project = constant_project(&[0.5]);
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let id = project.tracks()[0].clips[0].id;
+        project.change_clip(id, |clip| clip.set_start(3_840.0)); // bar 2
         handle
-            .send(Command::SetClipParams(TrackId(1), moved))
+            .send(Command::SwapGraph(crate::graph::compile(&project, 48_000)))
             .unwrap();
         handle.send(Command::Play).unwrap();
         assert_eq!(last_stereo_frame(&mut engine, 10), (0.0, 0.0));
@@ -968,7 +974,10 @@ mod tests {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
         let mut project = constant_project(&[0.5]);
         project.add_scene("one");
-        let clip = project.tracks()[0].clip.clone().unwrap();
+        let clip = match &project.tracks()[0].clips[0].content {
+            sounder_model::TimelineContent::Audio(audio) => audio.clip.clone(),
+            sounder_model::TimelineContent::Midi(_) => unreachable!("an audio track"),
+        };
         project
             .set_slot(
                 TrackId(1),
@@ -988,14 +997,8 @@ mod tests {
             )
             .unwrap();
         // Move the arrangement clip far away: only the session clip can sound.
-        project
-            .track_mut(TrackId(1))
-            .unwrap()
-            .clip
-            .as_mut()
-            .unwrap()
-            .params
-            .start = 1.0e6;
+        let id = project.tracks()[0].clips[0].id;
+        project.change_clip(id, |clip| clip.set_start(1.0e6));
         engine.set_graph(crate::graph::compile(&project, 48_000));
 
         handle.send(Command::PressSlot(TrackId(1), 0)).unwrap();

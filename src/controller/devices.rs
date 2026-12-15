@@ -22,6 +22,10 @@ impl Controller {
         target: ChannelTarget,
         kind: DeviceKind,
     ) -> Result<DeviceId, String> {
+        if !self.project.has_channel(target) {
+            return Err(format!("No channel {target}."));
+        }
+        self.checkpoint("Add device", None);
         let params = defaults(device_params(kind));
         let id = self
             .project
@@ -38,6 +42,10 @@ impl Controller {
     /// Gives a message if the device does not exist.
     pub fn remove_device(&mut self, id: DeviceId) -> Result<(), String> {
         self.project
+            .device(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        self.checkpoint("Remove device", None);
+        self.project
             .remove_device(id)
             .ok_or_else(|| format!("No device {id}."))?;
         self.learn
@@ -53,6 +61,9 @@ impl Controller {
     ///
     /// Gives a message if the device does not exist.
     pub fn move_device(&mut self, id: DeviceId, position: usize) -> Result<(), String> {
+        if self.project.device(id).is_some() {
+            self.checkpoint("Move device", None);
+        }
         if !self.project.move_device(id, position) {
             return Err(format!("No device {id}."));
         }
@@ -66,6 +77,10 @@ impl Controller {
     ///
     /// Gives a message if the device does not exist.
     pub fn set_device_bypass(&mut self, id: DeviceId, bypass: bool) -> Result<(), String> {
+        self.project
+            .device(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        self.checkpoint("Bypass", None);
         let device = self
             .project
             .device_mut(id)
@@ -87,6 +102,10 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
+        self.project
+            .device(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        self.checkpoint("Device parameter", Some(&format!("device {id} {index}")));
         let device = self
             .project
             .device_mut(id)

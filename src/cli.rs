@@ -28,6 +28,14 @@ pub struct Cli {
     #[arg(value_name = "FILE")]
     pub files: Vec<PathBuf>,
 
+    /// Folder for audio recordings. The default is `Sounder/Recordings` in the home folder.
+    #[arg(long, value_name = "PATH")]
+    pub record_dir: Option<PathBuf>,
+
+    /// Input device ID for audio recordings. Without this flag, Sounder uses the default input device.
+    #[arg(long, value_name = "ID")]
+    pub input_device: Option<String>,
+
     /// Start with an empty project instead of the demo project.
     #[arg(long)]
     pub no_demo: bool,

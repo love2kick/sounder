@@ -54,6 +54,8 @@ cargo run --release -- --console                 # text commands in the console
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
 | `<FILE>...`            | Load these audio files into new tracks at the start. Without files, Sounder loads the demo project. |
 | `--no-demo`            | Start with an empty project. |
+| `--record-dir <PATH>`  | Set the folder for audio recordings. The default is `Sounder/Recordings` in the home folder. |
+| `--input-device <ID>`  | Use this input device for audio recordings. Without this flag, Sounder uses the default input device. |
 
 Example:
 
@@ -75,6 +77,8 @@ When the command line has no files, Sounder loads the demo project:
   effect and chord tracks send to it.
 - A compressor on the drums and an EQ on the bass.
 - The master volume is -6 dB. This gives headroom before the limiter.
+- The arrangement has several clips on each track, with a break at bars 11
+  and 12. The chord clip is also on the timeline, from bar 9.
 - Three scenes in the Session view: "Intro", "Groove" and "Full". The clip
   slots have the same files as the arrangement. Loops repeat until a stop,
   vocals play one time.
@@ -88,8 +92,10 @@ their files are ready.
 - Sounder looks for the `demo` folder next to the program, two folders up
   from the program (for `target/release`) and in the source tree.
 - The demo is defined in `src/demo.rs`. A project file format comes in phase 11.
-- All loops are whole bars at 120 BPM, because clips play at their original
-  speed. If you change the tempo, the loops do not follow it.
+- All loops are whole bars at 120 BPM. Warp is off in the demo: if you change
+  the tempo, the loops do not follow it. Turn on warp for a clip (Arrangement
+  view, "Warp" with 120 BPM) to make it follow the tempo.
+- The demo setup is not an undo step: undo starts with your first edit.
 
 ### MIDI
 
@@ -192,9 +198,10 @@ The device panel at the bottom of the window:
 The window has three parts:
 
 1. The transport bar at the top.
-2. The view in the middle. "Session" and "Mixer" at the top of the view (or
-   the Tab key) select it:
+2. The view in the middle. "Session", "Arrangement" and "Mixer" at the top of
+   the view (or the Tab key) select it:
    - The Session view: a grid of clip slots. See "Session view" below.
+   - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track, then the return tracks,
      then the master track. Scroll to the side if the strips do not fit.
 3. The status bar at the bottom: the audio device, the underruns, the files in
@@ -220,9 +227,8 @@ Channel strip of a track, from top to bottom:
 | Control       | Function                                                          |
 |---------------|-------------------------------------------------------------------|
 | ✕ and name    | Remove the track. Hold the pointer on the name to see the file path. |
-| Bar           | The bar where the clip starts.                                    |
-| Loop, bars    | Repeat the clip content for a number of bars.                     |
-| Info line     | The clip length and the storage: memory or disk. For a disk stream, the number of missed samples. |
+| ● Arm         | Arm the track for recording. See "Arrangement view".              |
+| Info line     | The number of timeline clips and the storage. For a disk stream, the number of missed samples. |
 | r1, r2 ...    | The send level to each return track in dB. "pre" makes the send pre-fader. Double-click: off. |
 | Pan           | The pan position. Double-click: center. Type `L50`, `C` or `R25`. |
 | M, S          | Mute and solo.                                                    |
@@ -235,7 +241,78 @@ Other actions:
 
 - Drag audio files from a file manager onto the window to load them.
 - Press Space to play or stop (when no text field has the focus).
+- Press Ctrl+Z to undo the last edit, Ctrl+Shift+Z or Ctrl+Y to redo it. Undo
+  works for the timeline, the mixer, the sends, the devices, the instruments,
+  the tracks, the scenes and the clip slots. Undo does not change the
+  transport (tempo, loop) and the arm state.
 - Click "Messages" in the status bar to see all messages. Errors are red.
+
+### Arrangement view
+
+The Arrangement view shows the timeline: a ruler, the track headers on the
+left and the clips of each track.
+
+Toolbar, from left to right:
+
+| Control          | Function                                                        |
+|------------------|-----------------------------------------------------------------|
+| ● Rec            | Start or stop the arrangement recording (see below). Red while it records. |
+| Snap             | The grid for edits: Off, 1/16, 1/8, 1/4, 1, 2 or 4 bars.        |
+| −, +             | Zoom out and in.                                                |
+| Follow           | Scroll with the play head.                                      |
+| ↶ Undo, ↷ Redo   | Undo or redo an edit. Hold the pointer on the button to see the edit. |
+| Selected clip    | Split, Duplicate, Delete, Loop and Warp for the selected clip.  |
+
+Mouse:
+
+- Click a clip to select it. Drag a clip to move it, also to another track
+  of the same kind (audio or MIDI). Drag the left or the right edge of a clip
+  to trim it. The positions snap to the grid.
+- Click the ruler to go to a position. Drag on the ruler to set the loop range
+  in full bars (this turns the loop on).
+- Right-click a clip: "Split here", "Duplicate", "Copy", "Delete".
+  Right-click an empty part of a track: "Paste here".
+- Double-click an empty part of a track to go to that position.
+- Drop audio files on an audio track to put them there as new clips.
+- Mouse wheel: scroll the tracks. Shift and the wheel: scroll the time.
+  Ctrl and the wheel: zoom.
+
+Keys (when no text field has the focus):
+
+| Key             | Function                                                       |
+|-----------------|----------------------------------------------------------------|
+| Delete, Backspace | Remove the selected clip.                                    |
+| Ctrl+D          | Put a copy of the selected clip directly after it.             |
+| Ctrl+C, Ctrl+V  | Copy the selected clip. Paste it on the selected track at the play position. |
+| Ctrl+E          | Split the selected clip at the play position.                  |
+| S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
+
+Clip loop and warp:
+
+- "Loop" repeats the clip content in the clip length. Drag the right edge to
+  set the length.
+- "Warp" makes an audio clip follow the tempo. Set the original tempo of the
+  file in BPM. A worker thread stretches the audio for the current tempo
+  (the pitch does not change). The spinner shows a stretch in progress: until
+  it is ready, the clip plays at its original speed. Warp needs a clip in
+  memory, not a clip that streams from disk.
+- A clip without warp plays at the original speed of the file. If the tempo
+  changes, its length in bars changes.
+
+Arrangement recording ("● Rec" or `rec on` in the console):
+
+1. Arm the audio tracks that record the input ("●" in the track header or
+   "● Arm" in the mixer).
+2. Push "● Rec". If the transport is stopped, it starts.
+3. The audio input goes into a WAV file (32-bit float) in the recording
+   folder. The session clips that you launch go to the timeline of their tracks.
+4. Push "● Rec" again, or stop the transport. Then the recording goes onto
+   each armed audio track. It replaces the clips under it.
+
+- The recording goes to the position that was audible when the first frame
+  came in: Sounder uses the latency of the input and of the output.
+- A session clip becomes a timeline clip from its launch to its stop. The
+  timeline content under it goes away.
 
 ### Session view
 
@@ -316,11 +393,26 @@ Tracks:
 | Command                   | Function                                                  |
 |---------------------------|-----------------------------------------------------------|
 | `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
-| `tracks`                  | Show the tracks: number, file, clip start, length and storage. |
+| `tracks`                  | Show the tracks: number, kind, arm state and number of clips. |
 | `remove <TRACK>`          | Remove a track.                                           |
-| `move <TRACK> <BAR>`      | Move the clip of a track to the start of a bar.           |
-| `cliploop <TRACK> <BARS>` | Repeat the clip content for a number of bars.             |
-| `cliploop <TRACK> off`    | Play the clip content one time.                           |
+
+Timeline. `<CLIP>` is a clip ID like `c3` (`clips` shows them). `<POS>` is
+`BAR`, `BAR.BEAT` or `BAR.BEAT.TICK`, for example `5` or `5.3`:
+
+| Command                        | Function                                                 |
+|--------------------------------|----------------------------------------------------------|
+| `clips`                        | Show the timeline clips: ID, track, start, end, length and content. |
+| `addclip <TRACK> <POS> <PATH>` | Load an audio file into a new clip on a track. The path can have spaces. |
+| `move <CLIP> <POS> [TRACK]`    | Move a clip, also to another track.                      |
+| `trim <CLIP> start\|end <POS>` | Move the start or the end of a clip.                     |
+| `split <CLIP> <POS>`           | Split a clip in two.                                     |
+| `dup <CLIP>`                   | Put a copy of a clip directly after it.                  |
+| `copy <CLIP>`, `paste <TRACK> <POS>` | Copy a clip, and put the copy on a track.          |
+| `delete <CLIP>`                | Remove a clip.                                           |
+| `cliploop <CLIP> <BARS>`, `cliploop <CLIP> off` | Repeat the clip content for a number of bars, or play it one time. |
+| `warp <CLIP> <BPM>`, `warp <CLIP> off` | Make an audio clip follow the tempo (BPM is the original tempo of the file), or not. |
+| `undo`, `redo`                 | Undo the last edit, or do it again.                      |
+| `rec on`, `rec off`            | Start or stop the arrangement recording.                 |
 
 Session. `<SCENE>` is a scene number from 1:
 
@@ -373,7 +465,7 @@ MIDI:
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N>\|off`                | Use MIDI input port N, or close the input.                |
 | `midiout <N>\|off`               | Use MIDI output port N, or close the output.              |
-| `arm <TRACK> on\|off`            | Arm a MIDI track.                                         |
+| `arm <TRACK> on\|off`            | Arm a track for recording. A MIDI track takes the arm from the other MIDI tracks. |
 | `sendout <TRACK> on\|off`        | Also send the notes of a track to the MIDI output.        |
 | `note <PITCH> [VEL]`             | Start a note on the armed track, for example `note 60 100`. |
 | `noteoff <PITCH>`                | End a note on the armed track.                            |
@@ -642,19 +734,60 @@ general device interface.
   kind, parameter values and bypass. That is the saved state of a device.
 - `sounder_engine::device_params` gives the parameter list of a device kind.
   The window and the console make their controls from this list.
-- Run the benchmarks with `cargo bench -p sounder-dsp`.
+- Run the benchmarks with `cargo bench -p sounder-dsp` (devices and the warp stretch).
 
 ### Audio clips
 
-- A track has one clip player and a mixer channel.
+- A track has a list of timeline clips (`TimelineClip` in `sounder-model`).
+  The render graph has one clip player for each audio clip and one MIDI
+  player for each MIDI clip. A graph swap keeps the play state of each clip
+  by its clip ID.
 - A clip is a part of an audio source at a position on the timeline in ticks.
-  The source is a buffer in memory or a stream cache.
+  The source is a buffer in memory or a stream cache. A looped clip can start
+  inside its content (`loop_offset`), for example after a split.
 - The player follows the transport. When the position jumps (play, locate,
   loop wrap), the player fades out the old position and fades in the new
   position in 4 ms. When the transport stops, the player fades out in 4 ms.
   Thus there are no clicks.
 - Each clip has a short fade at its start and at its end (4 ms).
 - The engine mixes all tracks in stereo. A mono clip plays on both sides.
+
+### Timeline edits and undo
+
+- The edits (move, trim, split) are pure functions of `TimelineClip`. A trim
+  of the start keeps the content in place on the timeline.
+- The length of an audio clip without loop comes from its content: frames
+  at the project tempo, or at the original tempo if warp is on.
+- Each edit of the controller first records an undo step: a copy of the
+  project (`History` in `sounder-model`). A copy is cheap, because the audio
+  data and the MIDI clips are shared through `Arc`. Fast edits of the same
+  control (for example one fader drag) give one step.
+- Changes that are not edits of the user (the audio of an import for a new
+  sample rate, a warp render, the clips of the demo) go into the current
+  project and into all states of the history.
+
+### Warp
+
+- The time-stretch (`sounder_dsp::stretch`) is WSOLA: frames of 40 ms with 50%
+  overlap. Near each nominal input position (±10 ms), it uses the input frame
+  that matches the previous frame best (cross-correlation). It keeps the pitch.
+- The stretch runs in a worker thread, never in the audio thread. The result
+  is a new buffer for the current tempo (`Stretched`). The engine plays it as a
+  normal clip. The frame values of the clip settings change by the factor
+  original tempo / project tempo.
+
+### Audio recording
+
+- `sounder_io::record::AudioRecorder` opens the input device. The input
+  callback copies the samples into a lock-free ring buffer (10 s). A writer
+  thread writes the WAV file.
+- The input callback gives the capture time of the first frame on the engine
+  clock (`MidiClock`). Each block status gives the block time, the position
+  at the block start and the samples per tick. The output stream gives its
+  latency. From these values, the controller finds the tick that was audible
+  at the capture time.
+- The recorded file then goes through the normal import (sample rate
+  conversion, memory or disk).
 
 ### Streaming from disk
 
@@ -685,9 +818,9 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`) |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
@@ -716,7 +849,14 @@ The documentation uses these terms. Each term has one meaning.
 | Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
 | Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |
 | Launch mode | What a press and a release of a clip slot do: trigger, gate, toggle or repeat. |
-| Arrangement clip | The clip of a track on the timeline.                              |
+| Arrangement clip | A clip of a track on the timeline (timeline clip).               |
+| Timeline   | The Arrangement view: the clips of each track in time.                  |
+| Snap       | The grid that the positions of timeline edits go to.                    |
+| Split      | The cut of a clip into two clips at a position.                         |
+| Trim       | A change of the start or the end of a clip. The content stays in place. |
+| Undo step  | A copy of the project before an edit. Undo puts it back.                |
+| Warp       | The time-stretch of an audio clip, so it follows the project tempo.     |
+| Arrangement recording | The recording of the audio input and of the session clips onto the timeline. |
 | Transport  | The global play position, tempo and time signature.                     |
 | Tick       | The musical time unit: 1/960 of a quarter note.                         |
 | Beat       | One note value of the time signature denominator, for example a quarter note in 4/4. |
@@ -737,7 +877,7 @@ The documentation uses these terms. Each term has one meaning.
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
 | Instrument | A device that makes sound from notes: the synth or the sampler.         |
-| Arm        | The state of the MIDI track that gets the MIDI input and records.        |
+| Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
 | Note       | A MIDI note in a clip: start, length, pitch and velocity.               |
 | MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
 | Record quantization | The grid for the note starts of a recording.                   |

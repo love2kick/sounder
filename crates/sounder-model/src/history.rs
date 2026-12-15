@@ -1,0 +1,211 @@
+//! Undo and redo: copies of the project before each edit.
+//!
+//! An edit records the project state before the change. Undo puts that state
+//! back and keeps the current state for redo. A copy is cheap: the audio data
+//! and the MIDI clips are shared through `Arc`.
+//!
+//! Edits with the same merge key that come fast one after the other (for
+//! example the values of one fader drag) give one undo step.
+
+use std::time::{Duration, Instant};
+
+use crate::project::Project;
+
+/// The largest number of undo steps.
+const MAX_STEPS: usize = 200;
+
+/// The longest pause between two edits that merge into one step.
+const MERGE_WINDOW: Duration = Duration::from_millis(1_500);
+
+/// One undo or redo step.
+#[derive(Debug, Clone)]
+struct Step {
+    label: String,
+    project: Project,
+}
+
+/// The undo and redo history.
+#[derive(Debug, Default)]
+pub struct History {
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    /// The merge key and the time of the last edit.
+    last: Option<(String, Instant)>,
+}
+
+impl History {
+    /// Make an empty history.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record an edit. `before` is the project before the change.
+    ///
+    /// An edit with the same `merge` key as the last edit, less than 1.5 s
+    /// later, adds no step. Each edit clears the redo steps.
+    pub fn record(&mut self, label: &str, merge: Option<&str>, before: &Project) {
+        self.record_at(label, merge, before, Instant::now());
+    }
+
+    fn record_at(&mut self, label: &str, merge: Option<&str>, before: &Project, now: Instant) {
+        self.redo.clear();
+        if let (Some(key), Some((last, time))) = (merge, &mut self.last)
+            && key == last
+            && now.duration_since(*time) < MERGE_WINDOW
+        {
+            *time = now;
+            return;
+        }
+        if self.undo.len() >= MAX_STEPS {
+            self.undo.remove(0);
+        }
+        self.undo.push(Step {
+            label: label.to_owned(),
+            project: before.clone(),
+        });
+        self.last = merge.map(|key| (key.to_owned(), now));
+    }
+
+    /// Put back the project before the last edit. Give the label of the edit.
+    pub fn undo(&mut self, current: &mut Project) -> Option<String> {
+        let step = self.undo.pop()?;
+        self.last = None;
+        let after = std::mem::replace(current, step.project);
+        self.redo.push(Step {
+            label: step.label.clone(),
+            project: after,
+        });
+        Some(step.label)
+    }
+
+    /// Do the last undone edit again. Give the label of the edit.
+    pub fn redo(&mut self, current: &mut Project) -> Option<String> {
+        let step = self.redo.pop()?;
+        self.last = None;
+        let before = std::mem::replace(current, step.project);
+        self.undo.push(Step {
+            label: step.label.clone(),
+            project: before,
+        });
+        Some(step.label)
+    }
+
+    /// The label of the edit that undo puts back, or `None`.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|step| step.label.as_str())
+    }
+
+    /// The label of the edit that redo does again, or `None`.
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|step| step.label.as_str())
+    }
+
+    /// All stored project states. Use this for a change that must apply to
+    /// each state, for example audio that a new import gives for a sample rate.
+    pub fn states_mut(&mut self) -> impl Iterator<Item = &mut Project> {
+        self.undo
+            .iter_mut()
+            .chain(self.redo.iter_mut())
+            .map(|step| &mut step.project)
+    }
+
+    /// Remove all steps.
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.last = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(project: &Project) -> Vec<String> {
+        project.tracks().iter().map(|t| t.name.clone()).collect()
+    }
+
+    #[test]
+    fn undo_and_redo_swap_states() {
+        let mut history = History::new();
+        let mut project = Project::new();
+        history.record("Add a", None, &project);
+        project.add_track("a");
+        history.record("Add b", None, &project);
+        project.add_track("b");
+
+        assert_eq!(history.undo(&mut project).as_deref(), Some("Add b"));
+        assert_eq!(names(&project), ["a"]);
+        assert_eq!(history.undo(&mut project).as_deref(), Some("Add a"));
+        assert!(project.tracks().is_empty());
+        assert!(history.undo(&mut project).is_none());
+
+        assert_eq!(history.redo(&mut project).as_deref(), Some("Add a"));
+        assert_eq!(history.redo(&mut project).as_deref(), Some("Add b"));
+        assert_eq!(names(&project), ["a", "b"]);
+        assert!(history.redo(&mut project).is_none());
+    }
+
+    #[test]
+    fn new_edit_clears_redo() {
+        let mut history = History::new();
+        let mut project = Project::new();
+        history.record("Add a", None, &project);
+        project.add_track("a");
+        history.undo(&mut project);
+        history.record("Add b", None, &project);
+        project.add_track("b");
+        assert!(history.redo_label().is_none());
+        assert_eq!(history.undo_label(), Some("Add b"));
+    }
+
+    #[test]
+    fn fast_edits_with_same_key_merge() {
+        let mut history = History::new();
+        let project = Project::new();
+        let start = Instant::now();
+        history.record_at("Volume", Some("vol 1"), &project, start);
+        history.record_at(
+            "Volume",
+            Some("vol 1"),
+            &project,
+            start + Duration::from_millis(500),
+        );
+        history.record_at(
+            "Volume",
+            Some("vol 1"),
+            &project,
+            start + Duration::from_millis(1_900),
+        );
+        assert_eq!(history.undo.len(), 1);
+        history.record_at(
+            "Volume",
+            Some("vol 1"),
+            &project,
+            start + Duration::from_secs(4),
+        );
+        history.record_at(
+            "Pan",
+            Some("pan 1"),
+            &project,
+            start + Duration::from_millis(4_100),
+        );
+        assert_eq!(history.undo.len(), 3);
+    }
+
+    #[test]
+    fn states_mut_reaches_all_states() {
+        let mut history = History::new();
+        let mut project = Project::new();
+        history.record("one", None, &project);
+        project.add_track("a");
+        history.record("two", None, &project);
+        history.undo(&mut project);
+        for state in history.states_mut() {
+            state.add_track("x");
+        }
+        assert_eq!(history.states_mut().count(), 2);
+        history.redo(&mut project);
+        assert!(names(&project).contains(&"x".to_owned()));
+    }
+}

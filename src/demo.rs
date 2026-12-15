@@ -4,13 +4,14 @@
 //! The audio files are in the `demo/audio` folder. `demo/SOURCES.md` gives
 //! the origin and the license of each file.
 //!
-//! All loops are whole bars at 120 BPM, because clips play at their original
-//! speed (there is no warp yet).
+//! All loops are whole bars at 120 BPM. The clips play at their original
+//! speed: warp is off in the demo.
 //!
-//! The demo has an arrangement (one clip on the timeline of each track) and
-//! three scenes in the Session view with the same files in the clip slots.
-//! A MIDI track with the synth plays chords in the "Groove" and "Full" scenes.
-//! It is armed: the computer keyboard plays it.
+//! The demo has an arrangement (several clips on the timeline of each track,
+//! with a break at bars 11 and 12) and three scenes in the Session view with
+//! the same files in the clip slots. A MIDI track with the synth plays chords
+//! in the "Groove" and "Full" scenes and on the timeline from bar 9. It is
+//! armed: the computer keyboard plays it.
 //!
 //! The FX return track has a tempo-synced delay and a reverb. The drums have
 //! a compressor and the bass has an EQ.
@@ -46,6 +47,9 @@ pub const SCENES: &[&str] = &["Intro", "Groove", "Full"];
 
 /// The name of the MIDI track.
 const CHORDS_NAME: &str = "Chords";
+
+/// The timeline clip of the chord track: the start bar and the number of repeats of the clip.
+const CHORDS_TIMELINE: (u64, u32) = (9, 2);
 
 /// The scenes (indexes in [`SCENES`]) with the chord clip.
 const CHORD_SCENES: &[usize] = &[1, 2];
@@ -104,10 +108,9 @@ pub struct DemoTrack {
     pub file: &'static str,
     /// The track name.
     pub name: &'static str,
-    /// The bar of the clip start.
-    pub start_bar: u64,
-    /// The clip length in bars if the content repeats, or `None` for a one-shot.
-    pub loop_bars: Option<u64>,
+    /// The timeline clips: the start bar and the clip length in bars if the
+    /// content repeats (`None` for a one-shot).
+    pub clips: &'static [(u64, Option<u64>)],
     /// The track volume in dB.
     pub volume_db: f32,
     /// The pan position: -1 is left, 0 is center, 1 is right.
@@ -119,6 +122,13 @@ pub struct DemoTrack {
     pub scenes: &'static [usize],
     /// The effects of the track.
     pub effects: &'static [DemoEffect],
+}
+
+impl DemoTrack {
+    /// Tell if the file is a loop: the clips repeat it.
+    pub fn is_loop(&self) -> bool {
+        self.clips.first().is_some_and(|(_, bars)| bars.is_some())
+    }
 }
 
 /// An effect device of the demo: its kind and the parameter values that are
@@ -170,8 +180,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "drums_main_120.wav",
         name: "Drums",
-        start_bar: 3,
-        loop_bars: Some(14),
+        clips: &[(3, Some(8)), (13, Some(4))],
         volume_db: 0.0,
         pan: 0.0,
         send_db: None,
@@ -181,8 +190,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "beat_funky_120.wav",
         name: "Funky beat",
-        start_bar: 9,
-        loop_bars: Some(8),
+        clips: &[(9, Some(2)), (13, Some(4))],
         volume_db: -6.0,
         pan: 0.0,
         send_db: None,
@@ -192,8 +200,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "hats_filtered_120.wav",
         name: "Filter hats",
-        start_bar: 1,
-        loop_bars: Some(16),
+        clips: &[(1, Some(10)), (11, Some(6))],
         volume_db: -4.0,
         pan: -0.3,
         send_db: None,
@@ -203,8 +210,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "perc_crossed_120.wav",
         name: "Percussion",
-        start_bar: 7,
-        loop_bars: Some(10),
+        clips: &[(7, Some(4)), (13, Some(4))],
         volume_db: -2.0,
         pan: 0.35,
         send_db: None,
@@ -214,8 +220,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "bass_sounder_120.wav",
         name: "Bass",
-        start_bar: 5,
-        loop_bars: Some(12),
+        clips: &[(5, Some(6)), (13, Some(4))],
         volume_db: -5.0,
         pan: 0.0,
         send_db: None,
@@ -225,8 +230,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "vocal_count_in.wav",
         name: "Count-in",
-        start_bar: 1,
-        loop_bars: None,
+        clips: &[(1, None), (11, None)],
         volume_db: 2.0,
         pan: 0.0,
         send_db: Some(-6.0),
@@ -236,8 +240,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "vocal_word_up.wav",
         name: "Word up",
-        start_bar: 9,
-        loop_bars: None,
+        clips: &[(9, None)],
         volume_db: 6.0,
         pan: 0.0,
         send_db: Some(-6.0),
@@ -247,8 +250,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "vocal_check_this_out.wav",
         name: "Check this out",
-        start_bar: 13,
-        loop_bars: None,
+        clips: &[(13, None)],
         volume_db: 2.0,
         pan: 0.0,
         send_db: Some(-6.0),
@@ -258,8 +260,7 @@ pub const TRACKS: &[DemoTrack] = &[
     DemoTrack {
         file: "fx_alien_shot.wav",
         name: "Alien shot",
-        start_bar: 17,
-        loop_bars: None,
+        clips: &[(17, None)],
         volume_db: 1.0,
         pan: 0.0,
         send_db: Some(-3.0),
@@ -315,7 +316,7 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
 
     for track in TRACKS {
         let path = dir.join("audio").join(track.file);
-        let id = controller.load_placed(path, track.name, track.start_bar, track.loop_bars)?;
+        let id = controller.load_placed(path, track.name, track.clips)?;
         let target = ChannelTarget::Track(id);
         controller.set_channel(target, ChannelParam::Volume(db_to_gain(track.volume_db)))?;
         controller.set_channel(target, ChannelParam::Pan(track.pan))?;
@@ -324,8 +325,8 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         }
         add_effects(controller, target, track.effects)?;
         for &scene in track.scenes {
-            let looped = track.loop_bars.is_some();
-            controller.load_into_slot(dir.join("audio").join(track.file), id, scene, looped)?;
+            let looped = track.is_loop();
+            controller.preload_slot(dir.join("audio").join(track.file), id, scene, looped)?;
         }
     }
 
@@ -340,6 +341,10 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
     for &scene in CHORD_SCENES {
         controller.set_midi_slot(chords, scene, CHORDS_NAME, chord_clip())?;
     }
+    let (bar, repeats) = CHORDS_TIMELINE;
+    controller.put_on_timeline(chords, CHORD_SCENES[0], bar, repeats)?;
+    // The demo setup is not an edit of the user: undo starts after it.
+    controller.clear_history();
     Ok(())
 }
 
@@ -403,7 +408,7 @@ mod tests {
         };
         // One bar of 4/4 at 120 BPM is 2 seconds.
         let frames_per_bar = (44_100.0 * 60.0 / TEMPO * 4.0) as u64;
-        for track in TRACKS.iter().filter(|t| t.loop_bars.is_some()) {
+        for track in TRACKS.iter().filter(|t| t.is_loop()) {
             let path = source_dir().join("audio").join(track.file);
             let audio = import_audio_file(&path, &options).unwrap();
             assert_eq!(audio.frames % frames_per_bar, 0, "{}", track.file);
@@ -431,11 +436,22 @@ mod tests {
     fn arrangement_fits_in_transport_loop() {
         let loop_end = LOOP_START_BAR + LOOP_BARS;
         for track in TRACKS {
-            assert!(track.start_bar >= LOOP_START_BAR, "{}", track.name);
-            let end = track.start_bar + track.loop_bars.unwrap_or(1);
-            assert!(end <= loop_end, "{} ends after the loop", track.name);
+            for &(start, bars) in track.clips {
+                assert!(start >= LOOP_START_BAR, "{}", track.name);
+                let end = start + bars.unwrap_or(1);
+                assert!(end <= loop_end, "{} ends after the loop", track.name);
+            }
             assert!((-1.0..=1.0).contains(&track.pan), "{}", track.name);
+            // One file is a loop or a one-shot in all its clips.
+            let loops = track
+                .clips
+                .iter()
+                .filter(|(_, bars)| bars.is_some())
+                .count();
+            assert!(loops == 0 || loops == track.clips.len(), "{}", track.name);
         }
+        let (bar, repeats) = CHORDS_TIMELINE;
+        assert!(bar + 4 * u64::from(repeats) <= loop_end);
     }
 
     #[test]

@@ -13,6 +13,7 @@
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
+mod arrangement;
 mod devices;
 mod instrument;
 mod keyboard;
@@ -33,6 +34,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 
 use crate::controller::{Controller, Notice, NoticeKind};
 use actions::{AUDIO_EXTENSIONS, Action};
+use arrangement::ArrangementUi;
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::MeterDisplay;
@@ -77,8 +79,21 @@ pub fn run(controller: Controller) -> anyhow::Result<()> {
 enum View {
     /// The grid of clip slots.
     Session,
+    /// The timeline with the clips of each track.
+    Arrangement,
     /// The channel strips.
     Mixer,
+}
+
+impl View {
+    /// The next view for the Tab key.
+    fn next(self) -> Self {
+        match self {
+            Self::Session => Self::Arrangement,
+            Self::Arrangement => Self::Mixer,
+            Self::Mixer => Self::Session,
+        }
+    }
 }
 
 /// What a file dialog loads.
@@ -110,6 +125,7 @@ struct SounderApp {
     dialog: Option<Receiver<DialogResult>>,
     view: View,
     session: SessionUi,
+    arrangement: ArrangementUi,
     keyboard: ComputerKeyboard,
     show_midi: bool,
     midi_ports: MidiPorts,
@@ -129,6 +145,7 @@ impl SounderApp {
             dialog: None,
             view: View::Session,
             session: SessionUi::default(),
+            arrangement: ArrangementUi::default(),
             keyboard: ComputerKeyboard::default(),
             show_midi: false,
             midi_ports: MidiPorts::default(),
@@ -320,7 +337,7 @@ impl eframe::App for SounderApp {
         if let Some(action) = self.poll_file_dialog() {
             actions.push(action);
         }
-        let (dropped, drop_position) = ctx.input(|input| {
+        let (mut dropped, drop_position) = ctx.input(|input| {
             let files: Vec<PathBuf> = input
                 .raw
                 .dropped_files
@@ -338,10 +355,21 @@ impl eframe::App for SounderApp {
                 }
             }
             if ctx.input(|input| input.key_pressed(Key::Tab)) {
-                self.view = match self.view {
-                    View::Session => View::Mixer,
-                    View::Mixer => View::Session,
-                };
+                self.view = self.view.next();
+            }
+            let (undo, redo) = ctx.input(|input| {
+                let command = input.modifiers.command;
+                let z = input.key_pressed(Key::Z);
+                (
+                    command && z && !input.modifiers.shift,
+                    command && ((z && input.modifiers.shift) || input.key_pressed(Key::Y)),
+                )
+            });
+            if undo {
+                actions.push(Action::Undo);
+            }
+            if redo {
+                actions.push(Action::Redo);
             }
             if ctx.input(|input| input.key_pressed(Key::Escape))
                 && controller.learn_waiting().is_some()
@@ -382,12 +410,21 @@ impl eframe::App for SounderApp {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.view, View::Session, "Session")
                     .on_hover_text("The grid of clip slots (Tab)");
+                ui.selectable_value(&mut self.view, View::Arrangement, "Arrangement")
+                    .on_hover_text("The timeline with the clips of each track (Tab)");
                 ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
                     .on_hover_text("The channel strips (Tab)");
             });
             ui.separator();
             match self.view {
                 View::Session => session::show(ui, &controller, &mut self.session, &mut actions),
+                View::Arrangement => arrangement::show(
+                    ui,
+                    &controller,
+                    &mut self.arrangement,
+                    self.keyboard.enabled,
+                    &mut actions,
+                ),
                 View::Mixer => mixer::show(
                     ui,
                     controller.project(),
@@ -399,7 +436,23 @@ impl eframe::App for SounderApp {
             }
         });
 
-        // A file dropped on a clip slot goes into the slot. Other files make new tracks.
+        // A file dropped on a clip slot goes into the slot, a file dropped on an
+        // audio track of the timeline makes a clip there. Other files make new tracks.
+        let signature = controller.settings().time_signature;
+        let timeline_drop = drop_position
+            .filter(|_| self.view == View::Arrangement)
+            .and_then(|position| self.arrangement.drop_target(position, signature))
+            .filter(|(track, _)| {
+                controller
+                    .project()
+                    .track(*track)
+                    .is_some_and(|t| !t.is_midi())
+            });
+        if let Some((track, at)) = timeline_drop {
+            for path in dropped.drain(..) {
+                actions.push(Action::AddClipFromFile(track, path, at));
+            }
+        }
         if !dropped.is_empty() {
             let slot = drop_position
                 .filter(|_| self.view == View::Session)

@@ -14,7 +14,7 @@ use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
 use sounder_model::{
     InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample, SlotClip, SlotModel,
-    notes_from_recording,
+    TimelineContent, notes_from_recording,
 };
 
 use super::{Controller, NoticeKind, file_name};
@@ -138,6 +138,7 @@ impl Controller {
             InstrumentKind::Synth => format!("Synth {}", count + 1),
             InstrumentKind::Sampler => format!("Sampler {}", count + 1),
         };
+        self.checkpoint("Add MIDI track", None);
         let id = self.project.add_midi_track(name, default_instrument(kind));
         self.rebuild_graph();
         // A new MIDI track is ready to play: it takes the arm from the other tracks.
@@ -156,6 +157,13 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        self.checkpoint(
+            "Instrument parameter",
+            Some(&format!("instrument {track} {index}")),
+        );
         let instrument = self
             .project
             .track_mut(track)
@@ -226,22 +234,32 @@ impl Controller {
         }
     }
 
-    /// Arm a track for the MIDI input and the recording, or disarm it.
+    /// Arm a track for the recording, or disarm it.
     ///
-    /// An armed track takes the arm from all other tracks.
+    /// An armed MIDI track gets the MIDI input and takes the arm from all
+    /// other MIDI tracks. An armed audio track records the audio input in the
+    /// arrangement recording. More than one audio track can be armed.
     ///
     /// # Errors
     ///
-    /// Gives a message if the track is not a MIDI track.
+    /// Gives a message if the track does not exist.
     pub fn set_armed(&mut self, track: TrackId, armed: bool) -> Result<(), String> {
-        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
-            return Err(format!("Track {track} is not a MIDI track."));
+        let is_midi = self
+            .project
+            .track(track)
+            .ok_or_else(|| format!("No track {track}."))?
+            .is_midi();
+        if !is_midi {
+            if let Some(model) = self.project.track_mut(track) {
+                model.armed = armed;
+            }
+            return Ok(());
         }
         let others: Vec<TrackId> = self
             .project
             .tracks()
             .iter()
-            .filter(|t| t.armed && t.id != track)
+            .filter(|t| t.armed && t.id != track && t.is_midi())
             .map(|t| t.id)
             .collect();
         if armed {
@@ -347,6 +365,9 @@ impl Controller {
             clip: SlotClip::Midi(Arc::new(clip)),
             mode: LaunchMode::default(),
         };
+        if self.project.slot(track, finished.slot).is_none() {
+            self.checkpoint("Record MIDI", None);
+        }
         if self.project.slot(track, finished.slot).is_some()
             || self
                 .project
@@ -424,13 +445,18 @@ impl Controller {
             })?;
         let start = sounder_core::time::bar_to_ticks(bar, self.settings.time_signature);
         let length = clip.length() * f64::from(repeats.max(1));
-        if let Some(model) = self.project.track_mut(track) {
-            model.midi_clip = Some(MidiArrangementClip {
-                clip,
-                start,
-                length,
-            });
-        }
+        let name = self
+            .project
+            .slot(track, scene)
+            .map_or_else(String::new, |slot| slot.name.clone());
+        self.checkpoint("Put on timeline", None);
+        let content = TimelineContent::Midi(MidiArrangementClip {
+            clip,
+            start,
+            length,
+            offset: 0.0,
+        });
+        self.project.add_clip(track, name, None, content);
         self.rebuild_graph();
         Ok(())
     }

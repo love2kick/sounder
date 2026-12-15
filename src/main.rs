@@ -49,6 +49,10 @@ fn main() -> anyhow::Result<()> {
     let importer =
         Importer::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer);
+    if let Some(dir) = cli.record_dir {
+        controller.set_record_dir(dir);
+    }
+    controller.set_input_device(cli.input_device);
     controller
         .start_audio()
         .context("cannot start the audio output")?;

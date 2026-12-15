@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
-use crate::midi::{InstrumentModel, MidiArrangementClip};
+use crate::midi::InstrumentModel;
 use crate::session::{SceneModel, SlotModel};
+use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -91,15 +92,12 @@ pub struct TrackModel {
     pub id: TrackId,
     /// The name for people.
     pub name: String,
-    /// The source audio file, or `None`.
-    pub file: Option<PathBuf>,
-    /// The audio clip on the timeline (the arrangement clip), or `None`.
-    pub clip: Option<ClipModel>,
+    /// The clips on the timeline (the arrangement clips), sorted by start.
+    pub clips: Vec<TimelineClip>,
     /// The instrument. `Some` makes the track a MIDI track.
     pub instrument: Option<InstrumentModel>,
-    /// The MIDI clip on the timeline, or `None`.
-    pub midi_clip: Option<MidiArrangementClip>,
-    /// Tells if the track gets the MIDI input and records into its slots.
+    /// Tells if the track records: a MIDI track gets the MIDI input and records
+    /// into its slots, an audio track records the audio input on the timeline.
     pub armed: bool,
     /// Tells if the notes of the track also go to the MIDI output device.
     pub midi_out: bool,
@@ -117,6 +115,15 @@ impl TrackModel {
     /// Tell if the track is a MIDI track.
     pub fn is_midi(&self) -> bool {
         self.instrument.is_some()
+    }
+
+    /// The source file of the first clip with a file, or `None`.
+    pub fn file(&self) -> Option<&PathBuf> {
+        self.clips.iter().find_map(|clip| clip.file.as_ref())
+    }
+
+    fn sort_clips(&mut self) {
+        self.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
     }
 }
 
@@ -144,6 +151,7 @@ pub struct Project {
     next_track: u32,
     next_return: u32,
     next_device: u32,
+    next_clip: u32,
 }
 
 impl Default for Project {
@@ -164,6 +172,7 @@ impl Project {
             next_track: 1,
             next_return: 1,
             next_device: 1,
+            next_clip: 1,
         }
     }
 
@@ -230,22 +239,15 @@ impl Project {
         Some(std::mem::replace(cell, slot))
     }
 
-    /// Add a track. Give its ID.
-    pub fn add_track(
-        &mut self,
-        name: impl Into<String>,
-        file: Option<PathBuf>,
-        clip: Option<ClipModel>,
-    ) -> TrackId {
+    /// Add an audio track without clips. Give its ID.
+    pub fn add_track(&mut self, name: impl Into<String>) -> TrackId {
         let id = TrackId(self.next_track);
         self.next_track += 1;
         self.tracks.push(TrackModel {
             id,
             name: name.into(),
-            file,
-            clip,
+            clips: Vec::new(),
             instrument: None,
-            midi_clip: None,
             armed: false,
             midi_out: false,
             slots: vec![None; self.scenes.len()],
@@ -256,13 +258,27 @@ impl Project {
         id
     }
 
+    /// Add an audio track with one clip on the timeline. Give the track ID.
+    pub fn add_audio_track(
+        &mut self,
+        name: impl Into<String>,
+        file: Option<PathBuf>,
+        clip: ClipModel,
+    ) -> TrackId {
+        let name = name.into();
+        let id = self.add_track(name.clone());
+        let content = TimelineContent::Audio(AudioTimelineClip::new(clip));
+        self.add_clip(id, name, file, content);
+        id
+    }
+
     /// Add a MIDI track with an instrument. Give its ID.
     pub fn add_midi_track(
         &mut self,
         name: impl Into<String>,
         instrument: InstrumentModel,
     ) -> TrackId {
-        let id = self.add_track(name, None, None);
+        let id = self.add_track(name);
         if let Some(track) = self.track_mut(id) {
             track.instrument = Some(instrument);
         }
@@ -283,6 +299,124 @@ impl Project {
     /// The track with the ID `id`, for a change.
     pub fn track_mut(&mut self, id: TrackId) -> Option<&mut TrackModel> {
         self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Add a clip to the timeline of a track. Give its ID.
+    ///
+    /// Gives `None` if the track does not exist.
+    pub fn add_clip(
+        &mut self,
+        track: TrackId,
+        name: impl Into<String>,
+        file: Option<PathBuf>,
+        content: TimelineContent,
+    ) -> Option<ClipId> {
+        self.track(track)?;
+        let id = ClipId(self.next_clip);
+        let clip = TimelineClip {
+            id,
+            name: name.into(),
+            file,
+            content,
+        };
+        self.insert_clip(track, clip).then_some(id)
+    }
+
+    /// Put a clip with its own ID on the timeline of a track. Give `false` if
+    /// the track does not exist or a clip with the same ID exists.
+    ///
+    /// Later new clips get higher IDs than this clip.
+    pub fn insert_clip(&mut self, track: TrackId, clip: TimelineClip) -> bool {
+        if self.clip(clip.id).is_some() {
+            return false;
+        }
+        let next = clip.id.0 + 1;
+        let Some(model) = self.track_mut(track) else {
+            return false;
+        };
+        model.clips.push(clip);
+        model.sort_clips();
+        self.next_clip = self.next_clip.max(next);
+        true
+    }
+
+    /// The timeline clip with the ID `id`, and its track.
+    pub fn clip(&self, id: ClipId) -> Option<(TrackId, &TimelineClip)> {
+        self.tracks
+            .iter()
+            .find_map(|t| t.clips.iter().find(|c| c.id == id).map(|c| (t.id, c)))
+    }
+
+    /// Change a timeline clip. The clips of the track stay sorted by start.
+    ///
+    /// Gives `None` if the clip does not exist.
+    pub fn change_clip<R>(
+        &mut self,
+        id: ClipId,
+        change: impl FnOnce(&mut TimelineClip) -> R,
+    ) -> Option<R> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|t| t.clips.iter().any(|c| c.id == id))?;
+        let clip = track.clips.iter_mut().find(|c| c.id == id)?;
+        let result = change(clip);
+        track.sort_clips();
+        Some(result)
+    }
+
+    /// Remove a timeline clip. Give its track and the clip.
+    pub fn remove_clip(&mut self, id: ClipId) -> Option<(TrackId, TimelineClip)> {
+        self.tracks.iter_mut().find_map(|track| {
+            let index = track.clips.iter().position(|c| c.id == id)?;
+            Some((track.id, track.clips.remove(index)))
+        })
+    }
+
+    /// All timeline clips of all tracks, for a change that keeps their starts.
+    pub fn clips_mut(&mut self) -> impl Iterator<Item = &mut TimelineClip> {
+        self.tracks.iter_mut().flat_map(|t| t.clips.iter_mut())
+    }
+
+    /// Give a new clip ID. The ID is not used again.
+    pub fn new_clip_id(&mut self) -> ClipId {
+        let id = ClipId(self.next_clip);
+        self.next_clip += 1;
+        id
+    }
+
+    /// Remove the timeline content of a track from `start` to `end` ticks.
+    ///
+    /// Clips inside the range go away. Clips over a range edge lose the part
+    /// in the range: a clip over the full range becomes two clips. `tempo` is
+    /// the project tempo in BPM.
+    pub fn clear_range(&mut self, track: TrackId, start: f64, end: f64, tempo: f64) {
+        let Some(model) = self.track(track) else {
+            return;
+        };
+        let overlapping: Vec<ClipId> = model
+            .clips
+            .iter()
+            .filter(|c| c.start() < end && c.end(tempo) > start)
+            .map(|c| c.id)
+            .collect();
+        for id in overlapping {
+            let Some((_, clip)) = self.remove_clip(id) else {
+                continue;
+            };
+            let clip_end = clip.end(tempo);
+            if clip.start() < start {
+                let mut left = clip.clone();
+                left.trim_end(start, tempo);
+                self.insert_clip(track, left);
+            }
+            if clip_end > end {
+                let mut right = clip;
+                right.trim_start(end, tempo);
+                right.id = self.new_clip_id();
+                self.insert_clip(track, right);
+            }
+        }
     }
 
     /// Add a return track. Give its ID.
@@ -483,10 +617,10 @@ mod tests {
     #[test]
     fn ids_increase_and_are_not_used_again() {
         let mut project = Project::new();
-        let a = project.add_track("a", None, None);
-        let b = project.add_track("b", None, None);
+        let a = project.add_track("a");
+        let b = project.add_track("b");
         project.remove_track(b);
-        let c = project.add_track("c", None, None);
+        let c = project.add_track("c");
         assert_eq!((a, b, c), (TrackId(1), TrackId(2), TrackId(3)));
         assert_eq!(project.add_return("A"), ReturnId(1));
     }
@@ -501,7 +635,7 @@ mod tests {
         SlotModel {
             name: name.into(),
             file: None,
-            clip: crate::SlotClip::Audio(ClipModel {
+            clip: crate::SlotClip::Audio(crate::ClipModel {
                 source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0]]))),
                 sample_rate: 48_000,
                 params: ClipParams::full(1, 0.0, 48_000.0),
@@ -513,7 +647,7 @@ mod tests {
     #[test]
     fn devices_add_move_and_remove() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         let ret = project.add_return("A");
         let target = ChannelTarget::Track(track);
         let eq = project
@@ -568,9 +702,9 @@ mod tests {
     #[test]
     fn scenes_give_each_track_a_slot() {
         let mut project = Project::new();
-        let a = project.add_track("a", None, None);
+        let a = project.add_track("a");
         assert_eq!(project.add_scene("one"), 0);
-        let b = project.add_track("b", None, None);
+        let b = project.add_track("b");
         assert_eq!(project.add_scene("two"), 1);
         assert_eq!(project.track(a).unwrap().slots.len(), 2);
         assert_eq!(project.track(b).unwrap().slots.len(), 2);
@@ -579,7 +713,7 @@ mod tests {
     #[test]
     fn set_slot_and_remove_scene() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         project.add_scene("one");
         project.add_scene("two");
         assert!(
@@ -600,7 +734,7 @@ mod tests {
     #[test]
     fn midi_track_has_instrument() {
         let mut project = Project::new();
-        let audio = project.add_track("a", None, None);
+        let audio = project.add_track("a");
         let midi = project.add_midi_track(
             "synth",
             crate::InstrumentModel {
@@ -630,7 +764,7 @@ mod tests {
     #[test]
     fn set_send_adds_or_changes_send() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         let ret = project.add_return("A");
         project.set_send(track, ret, 0.5, false).unwrap();
         project.set_send(track, ret, 0.25, true).unwrap();
@@ -642,14 +776,14 @@ mod tests {
     #[test]
     fn send_to_missing_return_is_rejected() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         assert!(project.set_send(track, ReturnId(9), 1.0, false).is_none());
     }
 
     #[test]
     fn remove_return_removes_sends() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         let ret = project.add_return("A");
         project.set_send(track, ret, 0.5, false);
         project.remove_return(ret).unwrap();
@@ -657,10 +791,117 @@ mod tests {
         assert!(!project.has_channel(ChannelTarget::Return(ret)));
     }
 
+    fn audio_content(frames: usize, start: f64) -> TimelineContent {
+        use std::sync::Arc;
+
+        use sounder_core::buffer::AudioBuffer;
+
+        use crate::clip::{ClipParams, ClipSource};
+
+        TimelineContent::Audio(crate::AudioTimelineClip::new(crate::ClipModel {
+            source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; frames]]))),
+            sample_rate: 48_000,
+            params: ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                ..ClipParams::full(frames as u64, start, 48_000.0)
+            },
+        }))
+    }
+
+    #[test]
+    fn clips_get_ids_and_stay_sorted() {
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let late = project
+            .add_clip(track, "late", None, audio_content(100, 960.0))
+            .unwrap();
+        let early = project
+            .add_clip(track, "early", None, audio_content(100, 0.0))
+            .unwrap();
+        assert_eq!((late, early), (ClipId(1), ClipId(2)));
+        let order: Vec<ClipId> = project
+            .track(track)
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(order, [early, late]);
+        project
+            .change_clip(early, |clip| clip.set_start(2_000.0))
+            .unwrap();
+        let order: Vec<ClipId> = project
+            .track(track)
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(order, [late, early]);
+        assert_eq!(project.clip(late).unwrap().0, track);
+        assert!(
+            project
+                .add_clip(TrackId(9), "x", None, audio_content(1, 0.0))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn inserted_clip_raises_next_id() {
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let mut clip = TimelineClip {
+            id: ClipId(10),
+            name: "x".into(),
+            file: None,
+            content: audio_content(10, 0.0),
+        };
+        assert!(project.insert_clip(track, clip.clone()));
+        assert!(!project.insert_clip(track, clip.clone()));
+        clip.id = project.new_clip_id();
+        assert_eq!(clip.id, ClipId(11));
+    }
+
+    #[test]
+    fn clear_range_cuts_clips() {
+        // At 120 BPM, 48000 frames are 1920 ticks.
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let long = project
+            .add_clip(track, "long", None, audio_content(48_000, 0.0))
+            .unwrap();
+        let inside = project
+            .add_clip(track, "in", None, audio_content(2_500, 800.0))
+            .unwrap();
+        project.clear_range(track, 500.0, 1_000.0, 120.0);
+        assert!(project.clip(inside).is_none());
+        let clips = &project.track(track).unwrap().clips;
+        assert_eq!(clips.len(), 2);
+        assert_eq!(clips[0].id, long);
+        assert_eq!(clips[0].end(120.0), 500.0);
+        assert_eq!(clips[1].start(), 1_000.0);
+        assert_eq!(clips[1].end(120.0), 1_920.0);
+    }
+
+    #[test]
+    fn remove_clip_gives_track() {
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let id = project
+            .add_clip(track, "a", None, audio_content(10, 0.0))
+            .unwrap();
+        assert_eq!(
+            project.remove_clip(id).map(|(t, c)| (t, c.id)),
+            Some((track, id))
+        );
+        assert!(project.remove_clip(id).is_none());
+    }
+
     #[test]
     fn channel_mut_finds_each_kind() {
         let mut project = Project::new();
-        let track = project.add_track("a", None, None);
+        let track = project.add_track("a");
         let ret = project.add_return("A");
         project
             .channel_mut(ChannelTarget::Track(track))

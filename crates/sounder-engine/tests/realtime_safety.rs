@@ -15,7 +15,7 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine,
     EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, compile, device_params,
 };
-use sounder_model::{ClipModel, Project, SlotClip, SlotModel};
+use sounder_model::{ClipModel, Project, SlotClip, SlotModel, TimelineContent};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -54,8 +54,8 @@ fn process_does_not_allocate() {
     let loop_range = LoopRange::new(0.0, 1_920.0).unwrap();
 
     let mut project = Project::new();
-    let first = project.add_track("memory", None, Some(memory_clip()));
-    let second = project.add_track("stream", None, Some(stream_clip()));
+    let first = project.add_audio_track("memory", None, memory_clip());
+    let second = project.add_audio_track("stream", None, stream_clip());
     engine.set_graph(compile(&project, 48_000));
     handle.send(Command::Play).unwrap();
 
@@ -77,7 +77,7 @@ fn process_does_not_allocate() {
                 DeviceKind::Compressor,
                 lookahead,
             );
-            project.add_track("third", None, Some(memory_clip()));
+            project.add_audio_track("third", None, memory_clip());
             handle
                 .send(Command::SwapGraph(compile(&project, 48_000)))
                 .unwrap();
@@ -115,8 +115,12 @@ fn process_does_not_allocate() {
                     pre_fader: true,
                 })
                 .unwrap();
-            let moved = ClipParams::full(20_000, 480.0, SAMPLE_RATE);
-            handle.send(Command::SetClipParams(first, moved)).unwrap();
+            let clip = project.track(first).expect("the track exists").clips[0].id;
+            project.change_clip(clip, |clip| clip.set_start(480.0));
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+            graphs_sent += 1;
         }
         if i == 50 {
             handle.send(Command::SetTempo(171.0)).unwrap();
@@ -153,7 +157,7 @@ fn process_does_not_allocate() {
 fn meters_need_no_allocation() {
     let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
     let mut project = Project::new();
-    project.add_track("memory", None, Some(memory_clip()));
+    project.add_audio_track("memory", None, memory_clip());
     project.add_return("A");
     engine.set_graph(compile(&project, 48_000));
     handle.send(Command::Play).unwrap();
@@ -189,8 +193,8 @@ fn session_launches_need_no_allocation() {
     };
     let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
     let mut project = Project::new();
-    let first = project.add_track("a", None, Some(memory_clip()));
-    let second = project.add_track("b", None, Some(stream_clip()));
+    let first = project.add_audio_track("a", None, memory_clip());
+    let second = project.add_audio_track("b", None, stream_clip());
     for _ in 0..3 {
         project.add_scene("scene");
     }
@@ -297,13 +301,14 @@ fn midi_project() -> Project {
         },
     );
     for track in [synth, sampler] {
-        let model = project.track_mut(track).expect("the track exists");
-        model.armed = true;
-        model.midi_clip = Some(MidiArrangementClip {
+        project.track_mut(track).expect("the track exists").armed = true;
+        let content = TimelineContent::Midi(MidiArrangementClip {
             clip: Arc::clone(&clip),
             start: 0.0,
             length: 3_840.0 * 4.0,
+            offset: 0.0,
         });
+        project.add_clip(track, "midi", None, content);
         let slot = SlotModel {
             name: "midi".into(),
             file: None,
@@ -398,7 +403,7 @@ fn devices_do_not_allocate() {
 
     // All effect kinds on a track, a reverb return with a delay, and a master chain.
     let mut project = Project::new();
-    let track = project.add_track("memory", None, Some(memory_clip()));
+    let track = project.add_audio_track("memory", None, memory_clip());
     let ret = project.add_return("FX");
     project.set_send(track, ret, 0.5, false);
     let mut devices = Vec::new();
@@ -480,4 +485,95 @@ fn devices_do_not_allocate() {
         graphs_sent
     );
     assert!(engine.graph().has_device(delay));
+}
+
+/// A project with many timeline clips: audio clips with loop offsets, a warped
+/// clip with stretched audio, and MIDI clips with content offsets.
+fn timeline_project() -> Project {
+    use sounder_model::{AudioTimelineClip, MidiArrangementClip, Stretched};
+
+    let mut project = midi_project();
+    let synth = project.tracks()[0].id;
+    let audio = project.add_track("audio");
+    for index in 0..40_u32 {
+        let mut clip = memory_clip();
+        clip.params.start = f64::from(index) * 960.0;
+        clip.params.loop_length = 960.0;
+        clip.params.loop_offset = u64::from(index) * 100;
+        let content = TimelineContent::Audio(AudioTimelineClip::new(clip));
+        project.add_clip(audio, "loop", None, content);
+    }
+    let stretched = AudioBuffer::new(48_000, vec![vec![0.2; 40_000], vec![0.1; 40_000]]);
+    let warped = AudioTimelineClip {
+        clip: memory_clip(),
+        warp: Some(240.0),
+        stretched: Some(Stretched {
+            tempo: 120.0,
+            source: ClipSource::Memory(Arc::new(stretched)),
+        }),
+    };
+    project.add_clip(audio, "warped", None, TimelineContent::Audio(warped));
+    let notes = project.tracks()[0].clips[0].clone();
+    if let TimelineContent::Midi(midi) = &notes.content {
+        for index in 0..8 {
+            let content = TimelineContent::Midi(MidiArrangementClip {
+                clip: Arc::clone(&midi.clip),
+                start: f64::from(index) * 1_920.0,
+                length: 1_920.0,
+                offset: f64::from(index) * 240.0,
+            });
+            project.add_clip(synth, "notes", None, content);
+        }
+    }
+    project
+}
+
+#[test]
+fn timeline_clips_and_warp_need_no_allocation() {
+    let settings = EngineSettings {
+        loop_range: LoopRange::new(0.0, 7_680.0).unwrap(),
+        loop_enabled: true,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut project = timeline_project();
+    engine.set_graph(compile(&project, 48_000));
+    let mut block = vec![0.0_f32; 512 * 2];
+    let mut graphs_sent = 0;
+
+    handle.send(Command::Play).unwrap();
+    for i in 0..400 {
+        if i == 100 {
+            // A structural edit: a moved and a removed clip, as after a drag and a delete.
+            let audio = project
+                .tracks()
+                .iter()
+                .find(|t| t.name == "audio")
+                .expect("the audio track exists")
+                .id;
+            let first = project.track(audio).unwrap().clips[0].id;
+            let second = project.track(audio).unwrap().clips[1].id;
+            project.change_clip(first, |clip| clip.set_start(5_000.0));
+            project.remove_clip(second);
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+            graphs_sent += 1;
+        }
+        if i == 200 {
+            handle.send(Command::SetTempo(97.0)).unwrap();
+            handle.send(Command::Locate(3_000.0)).unwrap();
+        }
+        if i == 300 {
+            handle.send(Command::Stop).unwrap();
+            handle.send(Command::Play).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+    }
+
+    // Free the old graphs here, outside the audio thread.
+    let returned = std::iter::from_fn(|| handle.pop_returned()).count();
+    assert_eq!(returned, graphs_sent);
+    assert!(block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
 }

@@ -59,6 +59,9 @@ pub struct ClipParams {
     pub looped: bool,
     /// The clip length on the timeline in ticks when `looped` is `true`.
     pub loop_length: f64,
+    /// The content frame at the clip start when `looped` is `true`, from
+    /// `source_start`. A clip that is split in a loop pass starts there.
+    pub loop_offset: u64,
     /// The clip gain as a linear gain.
     pub gain: f32,
     /// The fade at the clip start in frames.
@@ -79,6 +82,7 @@ impl ClipParams {
             source_end: source_frames,
             looped: false,
             loop_length: 0.0,
+            loop_offset: 0,
             gain: 1.0,
             fade_in: fade,
             fade_out: fade,
@@ -90,6 +94,10 @@ impl ClipParams {
         self.source_end = self.source_end.min(source_frames);
         self.source_start = self.source_start.min(self.source_end);
         self.loop_length = self.loop_length.max(0.0);
+        self.loop_offset = self
+            .loop_offset
+            .checked_rem(self.content_frames())
+            .unwrap_or(0);
         self
     }
 
@@ -106,6 +114,7 @@ impl ClipParams {
         let scale = |frames: u64| (frames as f64 * ratio).round() as u64;
         self.source_start = scale(self.source_start);
         self.source_end = scale(self.source_end);
+        self.loop_offset = scale(self.loop_offset);
         self.fade_in = scale(u64::from(self.fade_in)) as u32;
         self.fade_out = scale(u64::from(self.fade_out)) as u32;
         self.clamped(source_frames)

@@ -8,9 +8,10 @@ use std::path::PathBuf;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, ClipParams, DeviceId, DeviceKind, InstrumentKind, LaunchMode,
-    LoopRange, Quantization, ReturnId, TrackId,
+    ChannelParam, ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, LoopRange,
+    Quantization, ReturnId, TrackId,
 };
+use sounder_model::ClipId;
 
 use crate::controller::{Controller, LearnTarget};
 
@@ -51,10 +52,36 @@ pub enum Action {
     Load(Vec<PathBuf>),
     /// Remove a track.
     RemoveTrack(TrackId),
-    /// Move a clip to the start of a bar.
-    MoveClip(TrackId, u64),
-    /// Repeat a clip for a number of bars, or play it one time (`None`).
-    ClipLoop(TrackId, Option<u64>),
+    /// Go to a position in ticks.
+    Locate(f64),
+    /// Move a timeline clip to a position in ticks, and to another track if `Some`.
+    MoveClip(ClipId, f64, Option<TrackId>),
+    /// Move the start of a timeline clip to a position in ticks.
+    TrimClipStart(ClipId, f64),
+    /// Move the end of a timeline clip to a position in ticks.
+    TrimClipEnd(ClipId, f64),
+    /// Split a timeline clip at a position in ticks.
+    SplitClip(ClipId, f64),
+    /// Put a copy of a timeline clip directly after it.
+    DuplicateClip(ClipId),
+    /// Copy a timeline clip.
+    CopyClip(ClipId),
+    /// Put the copied clip on a track at a position in ticks.
+    PasteClip(TrackId, f64),
+    /// Remove a timeline clip.
+    DeleteClip(ClipId),
+    /// Repeat the content of a timeline clip for a length in ticks, or play it one time (`None`).
+    ClipLoop(ClipId, Option<f64>),
+    /// Turn warp on with the original tempo in BPM, or off (`None`).
+    Warp(ClipId, Option<f64>),
+    /// Load an audio file into a new clip on a track at a position in ticks.
+    AddClipFromFile(TrackId, PathBuf, f64),
+    /// Undo the last edit.
+    Undo,
+    /// Do the last undone edit again.
+    Redo,
+    /// Start or stop the arrangement recording.
+    ArrangementRecord(bool),
     /// Change a mixer channel.
     Channel(ChannelTarget, ChannelParam),
     /// Set a send.
@@ -176,8 +203,33 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             }
         }
         Action::RemoveTrack(id) => controller.remove_track(id)?,
-        Action::MoveClip(id, bar) => controller.move_clip(id, bar)?,
-        Action::ClipLoop(id, bars) => controller.set_clip_loop(id, bars)?,
+        Action::Locate(ticks) => controller.locate(ticks),
+        Action::MoveClip(id, start, track) => controller.move_clip(id, start, track)?,
+        Action::TrimClipStart(id, start) => controller.trim_clip_start(id, start)?,
+        Action::TrimClipEnd(id, end) => controller.trim_clip_end(id, end)?,
+        Action::SplitClip(id, at) => {
+            controller.split_clip(id, at)?;
+        }
+        Action::DuplicateClip(id) => {
+            controller.duplicate_clip(id)?;
+        }
+        Action::CopyClip(id) => controller.copy_clip(id)?,
+        Action::PasteClip(track, at) => {
+            controller.paste_clip(track, at)?;
+        }
+        Action::DeleteClip(id) => controller.delete_clip(id)?,
+        Action::ClipLoop(id, length) => controller.set_clip_loop(id, length)?,
+        Action::Warp(id, bpm) => controller.set_warp(id, bpm)?,
+        Action::AddClipFromFile(track, path, at) => {
+            controller.add_clip_from_file(track, path, at)?
+        }
+        Action::Undo => {
+            controller.undo()?;
+        }
+        Action::Redo => {
+            controller.redo()?;
+        }
+        Action::ArrangementRecord(on) => controller.set_arrangement_record(on)?,
         Action::Channel(target, param) => controller.set_channel(target, param)?,
         Action::Send {
             track,
@@ -253,18 +305,6 @@ pub fn loop_bars(range: LoopRange, signature: TimeSignature) -> (u64, u64) {
     (start, bars)
 }
 
-/// Give the bar (from 1) of the clip start. A start between bar lines gives the bar before.
-pub fn clip_start_bar(params: &ClipParams, signature: TimeSignature) -> u64 {
-    (params.start / f64::from(signature.ticks_per_bar())).floor() as u64 + 1
-}
-
-/// Give the loop length of a clip in bars, at least 1.
-pub fn clip_loop_bars(params: &ClipParams, signature: TimeSignature) -> u64 {
-    (params.loop_length / f64::from(signature.ticks_per_bar()))
-        .round()
-        .max(1.0) as u64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,20 +323,6 @@ mod tests {
     fn loop_bars_has_at_least_one_bar() {
         let range = LoopRange::new(0.0, 100.0).unwrap();
         assert_eq!(loop_bars(range, four_four()), (1, 1));
-    }
-
-    #[test]
-    fn clip_bars() {
-        let params = ClipParams {
-            start: 3_840.0 * 4.0 + 10.0,
-            looped: true,
-            loop_length: 3_840.0 * 2.0,
-            ..ClipParams::full(1_000, 0.0, 48_000.0)
-        };
-        assert_eq!(clip_start_bar(&params, four_four()), 5);
-        assert_eq!(clip_loop_bars(&params, four_four()), 2);
-        let six_eight = TimeSignature::new(6, 8).unwrap();
-        assert_eq!(clip_loop_bars(&params, six_eight), 3);
     }
 
     #[test]

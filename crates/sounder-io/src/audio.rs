@@ -9,6 +9,8 @@
 //!    [`StreamEvent::Lost`], the caller drops the output and opens it again.
 
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use assert_no_alloc::assert_no_alloc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -33,9 +35,15 @@ pub enum AudioError {
     /// The system has no default output device.
     #[error("no default output device")]
     NoDefaultDevice,
-    /// No output device has the requested ID.
-    #[error("output device \"{0}\" not found")]
+    /// The system has no default input device.
+    #[error("no default input device")]
+    NoDefaultInput,
+    /// No audio device has the requested ID.
+    #[error("audio device \"{0}\" not found")]
     DeviceNotFound(String),
+    /// A file operation for a recording failed.
+    #[error("file error: {0}")]
+    Io(String),
     /// The requested block size is not in the range of the device.
     #[error("block size {requested} is out of the device range {min}..={max}")]
     BlockSizeOutOfRange {
@@ -221,18 +229,37 @@ impl OutputDevice {
         F: FnMut(&mut [f32], usize) + Send + 'static,
     {
         let (error_tx, error_rx) = RingBuffer::new(ERROR_QUEUE_CAPACITY);
+        let latency = Arc::new(AtomicU64::new(0));
         let device = &self.device;
         let config = self.config;
         let stream = match self.sample_format {
-            SampleFormat::F32 => build_stream::<f32, F>(device, config, render, error_tx),
-            SampleFormat::F64 => build_stream::<f64, F>(device, config, render, error_tx),
-            SampleFormat::I8 => build_stream::<i8, F>(device, config, render, error_tx),
-            SampleFormat::I16 => build_stream::<i16, F>(device, config, render, error_tx),
-            SampleFormat::I24 => build_stream::<cpal::I24, F>(device, config, render, error_tx),
-            SampleFormat::I32 => build_stream::<i32, F>(device, config, render, error_tx),
-            SampleFormat::U8 => build_stream::<u8, F>(device, config, render, error_tx),
-            SampleFormat::U16 => build_stream::<u16, F>(device, config, render, error_tx),
-            SampleFormat::U32 => build_stream::<u32, F>(device, config, render, error_tx),
+            SampleFormat::F32 => {
+                build_stream::<f32, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::F64 => {
+                build_stream::<f64, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::I8 => {
+                build_stream::<i8, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::I16 => {
+                build_stream::<i16, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::I24 => {
+                build_stream::<cpal::I24, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::I32 => {
+                build_stream::<i32, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::U8 => {
+                build_stream::<u8, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::U16 => {
+                build_stream::<u16, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
+            SampleFormat::U32 => {
+                build_stream::<u32, F>(device, config, render, error_tx, Arc::clone(&latency))
+            }
             other => return Err(AudioError::UnsupportedFormat(other)),
         }?;
         stream.play()?;
@@ -240,6 +267,7 @@ impl OutputDevice {
         Ok(AudioOutput {
             stream,
             errors: error_rx,
+            latency,
             device: self,
         })
     }
@@ -249,10 +277,19 @@ impl OutputDevice {
 pub struct AudioOutput {
     stream: cpal::Stream,
     errors: rtrb::Consumer<cpal::Error>,
+    /// The output latency of the last callback in nanoseconds.
+    latency: Arc<AtomicU64>,
     device: OutputDevice,
 }
 
 impl AudioOutput {
+    /// The output latency in nanoseconds: the time from the start of the
+    /// render callback to the moment the first frame plays. 0 before the
+    /// first callback, or if the driver does not tell it.
+    pub fn latency_nanos(&self) -> u64 {
+        self.latency.load(Ordering::Relaxed)
+    }
+
     /// The device of the stream.
     pub fn device(&self) -> &OutputDevice {
         &self.device
@@ -320,6 +357,7 @@ fn build_stream<T, F>(
     config: StreamConfig,
     mut render: F,
     mut errors: Producer<cpal::Error>,
+    latency: Arc<AtomicU64>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -332,7 +370,10 @@ where
 
     device.build_output_stream(
         config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            let time = info.timestamp();
+            let nanos = time.playback.duration_since(time.callback).as_nanos();
+            latency.store(nanos as u64, Ordering::Relaxed);
             assert_no_alloc(|| {
                 for chunk in data.chunks_mut(scratch.len()) {
                     let buffer = &mut scratch[..chunk.len()];

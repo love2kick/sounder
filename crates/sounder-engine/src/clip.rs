@@ -307,7 +307,7 @@ fn source_frame(params: &ClipParams, frame: u64, samples_per_tick: f64) -> Optio
         return None;
     }
     let offset = if params.looped {
-        frame % content
+        (frame + params.loop_offset) % content
     } else {
         frame
     };
@@ -461,6 +461,24 @@ mod tests {
             assert_eq!(out[n], content[n % 100], "sample {n}");
         }
         assert!(out[1_000..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn looped_clip_starts_at_loop_offset() {
+        let content: Vec<f32> = (0..100).map(|n| n as f32 / 100.0).collect();
+        let params = no_fades(ClipParams {
+            looped: true,
+            loop_length: 40.0,
+            loop_offset: 30,
+            ..ClipParams::full(100, 0.0, SAMPLE_RATE)
+        });
+        let mut player = ClipPlayer::new(memory(content.clone()), params, SAMPLE_RATE);
+        let mut t = transport();
+        t.play();
+        let out = run(&mut player, &mut t, 1_000);
+        for n in 300..1_000 {
+            assert_eq!(out[n], content[(n + 30) % 100], "sample {n}");
+        }
     }
 
     #[test]

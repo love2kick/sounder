@@ -16,6 +16,7 @@ pub mod pan;
 pub mod param;
 pub mod sampler;
 pub mod smoothed;
+pub mod stretch;
 pub mod synth;
 
 pub use click::ClickVoice;
@@ -36,4 +37,5 @@ pub use pan::constant_power_pan;
 pub use param::{ParamInfo, Unit};
 pub use sampler::Sampler;
 pub use smoothed::SmoothedValue;
+pub use stretch::stretch;
 pub use synth::Synth;

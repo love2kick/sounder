@@ -51,7 +51,7 @@ pub enum Queued {
 }
 
 /// The session state of a track, for the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LaneStatus {
     /// The slot (scene index) that plays, or `None`.
     pub playing: Option<usize>,
@@ -61,6 +61,10 @@ pub struct LaneStatus {
     pub arrangement: bool,
     /// The slot (scene index) that records, or `None`.
     pub recording: Option<usize>,
+    /// The launch position of the slot that plays, in ticks.
+    pub since: f64,
+    /// The transport position of the last start or stop of a slot clip, in ticks.
+    pub changed_at: f64,
 }
 
 /// A recording that ended. The UI thread makes the clip from the recorded notes.
@@ -216,6 +220,12 @@ pub(crate) struct SessionLane {
     arrangement: bool,
     arrangement_level: SmoothedValue,
     transport_playing: bool,
+    /// The launch position of the slot that plays, in ticks.
+    since: f64,
+    /// The transport position of the last start or stop of a slot clip, in ticks.
+    changed_at: f64,
+    /// The transport position of the last frame, in ticks.
+    position: f64,
     /// Tells if the status changed since the last report.
     dirty: bool,
 }
@@ -260,6 +270,9 @@ impl SessionLane {
             arrangement: true,
             arrangement_level: SmoothedValue::new(1.0, fade),
             transport_playing: false,
+            since: 0.0,
+            changed_at: 0.0,
+            position: 0.0,
             dirty: true,
         }
     }
@@ -271,6 +284,8 @@ impl SessionLane {
             queued: self.pending.map(|p| p.action),
             arrangement: self.arrangement,
             recording: self.recording.map(|r| r.slot),
+            since: self.since,
+            changed_at: self.changed_at,
         }
     }
 
@@ -315,6 +330,9 @@ impl SessionLane {
             if old.arrangement { 1.0 } else { 0.0 },
         );
         self.transport_playing = old.transport_playing;
+        self.since = old.since;
+        self.changed_at = old.changed_at;
+        self.position = old.position;
         self.dirty = true;
 
         let map = |index: Option<usize>| index.and_then(|i| self.matching_slot(old, i));
@@ -500,6 +518,7 @@ impl SessionLane {
         grid: Option<f64>,
         notes: &mut NoteBuffer,
     ) -> (f32, f32) {
+        self.position = transport.position;
         if self.transport_playing && !transport.playing {
             self.end_recording(transport.position);
             self.stop_now();
@@ -525,6 +544,7 @@ impl SessionLane {
                 node.state = VoiceState::Idle;
                 if self.playing == Some(index) {
                     self.playing = None;
+                    self.changed_at = transport.position;
                     self.dirty = true;
                 }
             }
@@ -568,6 +588,7 @@ impl SessionLane {
                 self.repeat = None;
                 self.end_recording(tick);
                 if let Some(playing) = self.playing.take() {
+                    self.changed_at = tick;
                     self.release_slot(playing);
                 }
             }
@@ -575,6 +596,7 @@ impl SessionLane {
             Queued::Record(slot) => {
                 self.end_recording(tick);
                 if let Some(playing) = self.playing.take() {
+                    self.changed_at = tick;
                     self.release_slot(playing);
                 }
                 self.recording = Some(Recording { slot, start: tick });
@@ -608,6 +630,8 @@ impl SessionLane {
         };
         node.player.launch(tick);
         node.state = VoiceState::Playing;
+        self.since = tick;
+        self.changed_at = tick;
         if let Some(previous) = self.playing.replace(slot)
             && previous != slot
         {
@@ -628,6 +652,7 @@ impl SessionLane {
     /// Stop now: fade out the session clip and clear the pending action.
     fn stop_now(&mut self) {
         if let Some(playing) = self.playing.take() {
+            self.changed_at = self.position;
             self.release_slot(playing);
         }
         self.pending = None;
@@ -734,7 +759,7 @@ mod tests {
         for _ in &slots {
             project.add_scene("scene");
         }
-        let track = project.add_track("t", None, None);
+        let track = project.add_track("t");
         for (scene, slot) in slots.into_iter().enumerate() {
             project.set_slot(track, scene, slot).unwrap();
         }
@@ -794,6 +819,22 @@ mod tests {
         assert_eq!(lane.status().playing, Some(0));
         assert_eq!(lane.status().queued, None);
         assert_eq!(out[out.len() - 1], 0.5);
+    }
+
+    #[test]
+    fn status_gives_launch_and_stop_positions() {
+        let mut lane = lane(vec![Some(slot(0.5, 1_000, true, LaunchMode::Trigger))]);
+        let mut t = transport();
+        t.play();
+        run(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        lane.press(0, false);
+        run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        assert_eq!(lane.status().since, BAR_TICKS);
+        assert_eq!(lane.status().changed_at, BAR_TICKS);
+        lane.stop(false);
+        run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        assert_eq!(lane.status().playing, None);
+        assert_eq!(lane.status().changed_at, BAR_TICKS * 2.0);
     }
 
     #[test]
