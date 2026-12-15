@@ -3831,6 +3831,7 @@ dependencies = [
  "sounder-core",
  "sounder-dsp",
  "sounder-engine",
+ "sounder-fm6",
  "sounder-io",
  "sounder-model",
  "sounder-plugin",
@@ -3864,6 +3865,16 @@ dependencies = [
  "sounder-core",
  "sounder-dsp",
  "sounder-model",
+]
+
+[[package]]
+name = "sounder-fm6"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "sounder-dsp",
+ "sounder-model",
+ "sounder-synths",
 ]
 
 [[package]]
@@ -3916,6 +3927,7 @@ dependencies = [
  "sounder-core",
  "sounder-dsp",
  "sounder-engine",
+ "sounder-fm6",
  "sounder-model",
  "sounder-mono",
  "sounder-sketch",

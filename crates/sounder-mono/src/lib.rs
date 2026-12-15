@@ -23,6 +23,7 @@ use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, db_to_gain, export_synth, note_frequency,
+    set_smoothed,
 };
 
 use crate::arp::{ArpEvent, ArpMode, ArpSettings, Arpeggiator, HeldKeys, Priority};
@@ -715,8 +716,8 @@ impl SynthEngine for MonoEngine {
         let changed = *slot != value;
         *slot = value;
         match index {
-            index::CUTOFF => self.cutoff.set_target(value),
-            index::VOLUME => self.volume.set_target(db_to_gain(value)),
+            index::CUTOFF => set_smoothed(&mut self.cutoff, value, !self.active),
+            index::VOLUME => set_smoothed(&mut self.volume, db_to_gain(value), !self.active),
             index::FILTER_ATTACK..=index::AMP_RELEASE => self.update_envelopes(),
             index::ARP_MODE if changed => {
                 // The notes of the arpeggiator and of the keys must not mix.

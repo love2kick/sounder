@@ -37,6 +37,18 @@ pub fn note_frequency(note: f32) -> f32 {
     440.0 * ((note - 69.0) / 12.0).exp2()
 }
 
+/// Set the target of a smoothed value: with its ramp while voices play, else at once.
+///
+/// A preset load sets all values before the first note. Without the jump, the
+/// first notes would play with the old value for one ramp time.
+pub fn set_smoothed(value: &mut sounder_dsp::SmoothedValue, target: f32, silent: bool) {
+    if silent {
+        value.set_target_in(target, 0);
+    } else {
+        value.set_target(target);
+    }
+}
+
 /// Give the linear gain for a level in dB.
 pub fn db_to_gain(db: f32) -> f32 {
     10.0_f32.powf(db / 20.0)

@@ -156,6 +156,8 @@ enum DialogTarget {
     Relink(PathBuf),
     /// A MIDI file for the export of a MIDI clip.
     MidiExport(ClipRef),
+    /// A SysEx file to import into (`false`) or to export from (`true`) an FM6 plugin.
+    Sysex(sounder_plugin::Owner, bool),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -303,6 +305,20 @@ impl SounderApp {
                     .set_file_name("clip.mid")
                     .save_file()
                     .map(|file| vec![file]),
+                DialogTarget::Sysex(_, export) => {
+                    let sysex = rfd::FileDialog::new().add_filter("SysEx file", &["syx"]);
+                    if *export {
+                        sysex
+                            .set_title("Export the FM6 voice as a SysEx file")
+                            .set_file_name("voice.syx")
+                            .save_file()
+                    } else {
+                        sysex
+                            .set_title("Import a SysEx voice or bank as FM6 presets")
+                            .pick_file()
+                    }
+                    .map(|file| vec![file])
+                }
             };
             // The receiver is gone only when the window closed.
             let _ = tx.send((files, target));
@@ -387,6 +403,8 @@ impl SounderApp {
             }
             DialogTarget::Relink(old) => controller.relink(&old, first),
             DialogTarget::MidiExport(clip) => controller.export_midi_clip(clip, &first).map(|_| ()),
+            DialogTarget::Sysex(owner, true) => controller.export_sysex(owner, &first),
+            DialogTarget::Sysex(owner, false) => controller.import_sysex(owner, &first).map(|_| ()),
         };
         if let Err(text) = result {
             self.add_notice(Notice {
@@ -1031,6 +1049,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenKitDialog(track, save) => {
                     self.open_file_dialog(&ctx, DialogTarget::Kit(track, save));
+                    continue;
+                }
+                Action::OpenSysexDialog(owner, export) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Sysex(owner, export));
                     continue;
                 }
                 Action::OpenEditor(clip) => {

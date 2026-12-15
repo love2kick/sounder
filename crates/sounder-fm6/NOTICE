@@ -1,0 +1,10 @@
+FM6 (sounder-fm6)
+
+The level, rate, scaling and LFO tables and formulas in src/tables.rs follow
+the FM synth engine of the Music Synthesizer for Android (MSFA):
+
+    Copyright 2012 Google Inc.
+    Licensed under the Apache License, Version 2.0.
+    https://github.com/google/music-synthesizer-for-android
+
+No source code of MSFA is copied. No code of other emulations is used.

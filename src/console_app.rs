@@ -430,6 +430,14 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::SavePreset(owner, name) => controller
             .save_plugin_preset(owner, &name)
             .map(|path| println!("Saved {}.", path.display())),
+        ConsoleCommand::ImportSysex(owner, path) => {
+            controller.import_sysex(owner, &path).map(|count| {
+                println!("Imported {count} voices as presets. The first voice is loaded.");
+            })
+        }
+        ConsoleCommand::ExportSysex(owner, path) => controller
+            .export_sysex(owner, &path)
+            .map(|()| println!("Saved {}.", path.display())),
         ConsoleCommand::InstrumentWindow(track) => {
             controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
         }

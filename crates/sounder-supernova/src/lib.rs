@@ -30,7 +30,7 @@ use sounder_synths::arp::{self, ArpEvent, ArpMode, ArpSettings, Arpeggiator, Hel
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
-    export_synth, note_frequency,
+    export_synth, note_frequency, set_smoothed,
 };
 
 use crate::filter::{FilterType, VoiceFilter};
@@ -1335,18 +1335,6 @@ struct FrameValues {
     lfo2: f32,
     /// The base cutoff in Hz (the knob or the motion, with a ramp).
     cutoff: f32,
-}
-
-/// Set the target of a smoothed value: with the ramp while voices play, else at once.
-///
-/// A preset load sets all values before the first note. Without the jump, the
-/// first notes would play with the old volume and cutoff for one ramp time.
-fn set_smoothed(value: &mut SmoothedValue, target: f32, silent: bool) {
-    if silent {
-        value.set_target_in(target, 0);
-    } else {
-        value.set_target(target);
-    }
 }
 
 /// The settings for a voice start.

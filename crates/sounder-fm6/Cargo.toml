@@ -1,0 +1,28 @@
+[package]
+name = "sounder-fm6"
+description = "FM6: a six-operator FM synth plugin (CLAP) on the Sounder synth base, with the voice format of the reference."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# `cdylib` makes the plugin file. `rlib` lets the tests, the benchmarks and the
+# SysEx import of Sounder use the library.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sounder-dsp.workspace = true
+sounder-synths.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+sounder-model.workspace = true
+
+[[bench]]
+name = "fm6"
+harness = false
+
+[lints]
+workspace = true

@@ -145,6 +145,8 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   presets <DEVICE>|<TRACK>  Show the presets of a plugin effect or of a plugin instrument.
   preset <DEVICE>|<TRACK> <N>  Load preset N of the list.
   savepreset <DEVICE>|<TRACK> <NAME>  Save the plugin state as a user preset.
+  importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
+  exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
   miditrack synth|sampler|drums|none  Add a MIDI track with an instrument (or none) and arm it.
   instrument <TRACK> synth|sampler|drums|none  Replace or remove the instrument of a MIDI track.
@@ -298,6 +300,10 @@ pub enum ConsoleCommand {
     Preset(PluginOwner, usize),
     /// Save the state of a plugin as a user preset with a name.
     SavePreset(PluginOwner, String),
+    /// Import the voices of a SysEx file as FM6 presets and load the first voice.
+    ImportSysex(PluginOwner, PathBuf),
+    /// Export the voice of an FM6 plugin as a SysEx file.
+    ExportSysex(PluginOwner, PathBuf),
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -839,6 +845,12 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("savepreset", [owner, name @ ..]) if !name.is_empty() => {
             ConsoleCommand::SavePreset(parse_plugin_owner(owner)?, name.join(" "))
         }
+        ("importsyx", [owner, path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::ImportSysex(parse_plugin_owner(owner)?, PathBuf::from(path.join(" ")))
+        }
+        ("exportsyx", [owner, path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::ExportSysex(parse_plugin_owner(owner)?, PathBuf::from(path.join(" ")))
+        }
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
         ("clips", []) => ConsoleCommand::Clips,
@@ -1153,6 +1165,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
+            | "importsyx" | "exportsyx"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -2068,6 +2081,21 @@ mod tests {
             )))
         );
         assert!(parse("savepreset 2").is_err());
+        assert_eq!(
+            parse("importsyx 2 /tmp/my bank.syx"),
+            Ok(Some(ConsoleCommand::ImportSysex(
+                PluginOwner::Instrument(TrackId(2)),
+                PathBuf::from("/tmp/my bank.syx")
+            )))
+        );
+        assert_eq!(
+            parse("exportsyx 2 voice.syx"),
+            Ok(Some(ConsoleCommand::ExportSysex(
+                PluginOwner::Instrument(TrackId(2)),
+                PathBuf::from("voice.syx")
+            )))
+        );
+        assert!(parse("importsyx 2").is_err());
         assert!(parse("preset 2 0").is_err());
     }
 

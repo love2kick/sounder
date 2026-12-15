@@ -50,7 +50,7 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
-4. To use the synth plugins of Sounder (Sketch, Mono and Supernova), build them
+4. To use the synth plugins of Sounder (Sketch, Mono, Supernova and FM6), build them
    first: `scripts/build-plugins.sh release`. The script puts them into
    `target/release/plugins`, and Sounder finds them there.
 
@@ -807,6 +807,7 @@ Synth plugins of Sounder:
 
 | Mono | A monophonic synth of the analog type. See "Mono" below. |
 | Supernova | A polyphonic virtual analog synth with a supersaw. See "Supernova" below. |
+| FM6 | A six-operator FM synth that reads SysEx voices. See "FM6" below. |
 
 More synth plugins come in the next versions (see the plan).
 
@@ -923,6 +924,71 @@ then through the chorus and the delay.
 
 Supernova has 33 factory presets: leads, pads, plucks, basses, arpeggios,
 and dual and split sounds.
+
+### FM6
+
+FM6 is a polyphonic FM synth with six operators. An operator is a sine
+oscillator with its own envelope. A modulator changes the phase of the
+operator below it: this makes the harmonics. A carrier goes to the output.
+The algorithm sets which operators are modulators and which are carriers.
+
+- **Algorithm.** "Algorithm" has 32 steps. The step name shows the routing:
+  "2>1" means operator 2 modulates operator 1, "6>5>4>3" is a chain, "fb6"
+  is the feedback of operator 6 to itself, and "fb4>6" (algorithm 4) is a
+  feedback loop from operator 4 to operator 6. The operators without ">" after
+  them are carriers. "Feedback" (0 to 7) sets the feedback amount.
+- **Operators.** Each operator has 21 parameters with the name "Op N ...":
+  - "rate 1" to "rate 4" and "level 1" to "level 4" (0 to 99): the envelope.
+    At the note start the envelope goes to level 1 with rate 1, then to
+    level 2 and level 3. It stays at level 3 while you hold the key. After
+    the key release it goes to level 4 with rate 4. A higher rate is faster.
+    For a carrier, level 4 above 0 keeps the note on after the release.
+  - "output level" (0 to 99): 8 steps are 6 dB. For a modulator, a higher
+    level gives more harmonics.
+  - "mode", "coarse" and "fine": in "Ratio" mode the frequency is the key
+    frequency times the coarse value (0 is 0.5) times 1 + fine / 100. In
+    "Fixed" mode the frequency does not follow the key: coarse 0 to 3 gives
+    1, 10, 100 or 1000 Hz, and fine multiplies it by up to 9.8.
+  - "detune" (-7 to 7): about one cent for each step.
+  - "break point", "left depth", "right depth", "left curve" and "right
+    curve": the keyboard level scaling. The level changes below and above the
+    break point (C3 is the middle C, MIDI note 60). "-Lin" and "-Exp" make the
+    level lower, "+Lin" and "+Exp" make it higher.
+  - "rate scaling" (0 to 7): the envelope is faster on high keys.
+  - "velocity sens" (0 to 7): the velocity changes the level.
+  - "amp mod sens" (0 to 3): how much the LFO changes the level.
+- **Pitch envelope.** "Pitch rate 1" to "Pitch rate 4" and "Pitch level 1" to
+  "Pitch level 4". Level 50 is no pitch change, 0 and 99 are 4 octaves down
+  and up.
+- **LFO.** One LFO for all voices: "LFO wave" (triangle, saw down, saw up,
+  square, sine, sample and hold), "LFO speed", "LFO delay" (the time before
+  the LFO starts, then it fades in), "LFO pitch depth" with "Pitch mod sens",
+  and "LFO amp depth" with the "amp mod sens" of each operator. With "LFO key
+  sync" on, each note starts the LFO again. The mod wheel adds pitch depth
+  ("Wheel to pitch") and amplitude depth ("Wheel to amp").
+- **Other parameters.** "Osc key sync": the operators start at phase 0 with
+  each note. "Transpose" (-24 to 24 semitones). "Voice mode" (poly, mono,
+  legato) with "Glide". "Bend range" for the pitch bend. "Output" "12-bit"
+  makes the output coarse, as a 12-bit converter does. FM6 has 16 voices.
+
+**SysEx voices.** The parameters of FM6 have the values and the steps of the
+voice format of the reference synth. FM6 reads voice files (`.syx`) in this
+format:
+
+1. Add FM6 to a MIDI track and select the track in the device panel.
+2. Click "Import .syx…" in the preset bar of FM6, and select a file. The file
+   can have one voice or a bank of 32 voices.
+3. Each voice becomes a user preset with the file name, the voice number and
+   the voice name, for example "FM6 Factory 05 Glass Bell". FM6 loads the
+   first voice. A wrong checksum gives a message, but the voices load.
+4. Click "Export .syx…" to save the current voice as a single voice file.
+   FM6 keeps the voice name of an imported voice.
+
+In the console: `importsyx <TRACK> <FILE>` and `exportsyx <TRACK> <FILE>`.
+
+FM6 has 32 factory presets and "Init" (one sine). The file
+`presets/org.sounder.fm6/FM6 Factory.syx` has the 32 factory presets as a bank.
+Use it to try the import. Sounder does not include voices of other people.
 
 Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
 frames of latency and a sine instrument). To try them:
@@ -1291,6 +1357,8 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 | `presets <DEVICE>`, `presets <TRACK>` | Show the presets of a plugin effect or of a plugin instrument, with numbers. |
 | `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
 | `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the plugin state as your preset NAME. |
+| `importsyx <TRACK> <FILE>` | Import a SysEx voice or a bank of 32 voices as FM6 presets. Load the first voice. |
+| `exportsyx <TRACK> <FILE>` | Save the voice of the FM6 plugin of a track as a SysEx file. |
 
 MIDI:
 

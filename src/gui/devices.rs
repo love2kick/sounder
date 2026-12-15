@@ -369,6 +369,22 @@ fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut 
     {
         actions.push(Action::OpenSavePreset(owner));
     }
+    if controller.is_fm6(owner) {
+        if ui
+            .small_button("Import .syx…")
+            .on_hover_text("Import a SysEx voice or a bank of 32 voices as user presets")
+            .clicked()
+        {
+            actions.push(Action::OpenSysexDialog(owner, false));
+        }
+        if ui
+            .small_button("Export .syx…")
+            .on_hover_text("Save the current voice as a SysEx file")
+            .clicked()
+        {
+            actions.push(Action::OpenSysexDialog(owner, true));
+        }
+    }
 }
 
 /// Show the name, the control and the MIDI learn button of one parameter.

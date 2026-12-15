@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sounder_model::PluginPreset;
 use sounder_plugin::Owner;
 
-use super::Controller;
+use super::{Controller, NoticeKind};
 use crate::presets::{self, PresetEntry};
 
 impl Controller {
@@ -129,5 +129,111 @@ impl Controller {
         let path = presets::save(&root, &preset)?;
         self.preset_names.insert(owner, preset.name);
         Ok(path)
+    }
+
+    /// Tell if the plugin of `owner` is FM6, the plugin that reads SysEx voices.
+    pub fn is_fm6(&self, owner: Owner) -> bool {
+        self.owner_plugin_id(owner).as_deref() == Some(sounder_fm6::ID)
+    }
+
+    /// Import the voices of a SysEx file (one voice or a bank of 32) as user presets of FM6.
+    /// Then load the first voice into the plugin of `owner` (one undo step).
+    ///
+    /// The presets get the file name, the voice number and the voice name. Give the number of voices.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the plugin is not FM6, the file is not a voice or a
+    /// bank, or a preset cannot be written.
+    pub fn import_sysex(&mut self, owner: Owner, path: &Path) -> Result<usize, String> {
+        if !self.is_fm6(owner) {
+            return Err("SysEx voices are for the FM6 plugin.".into());
+        }
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}.", path.display()))?;
+        let decoded = sounder_fm6::sysex::decode(&bytes).map_err(|e| e.to_string())?;
+        if !decoded.checksum_ok {
+            self.notice(
+                NoticeKind::Info,
+                format!(
+                    "The checksum of {} is wrong. The voices load, but some values can be wrong.",
+                    path.display()
+                ),
+            );
+        }
+        let root = presets::user_root().ok_or("The data folder is unknown.")?;
+        let stem = path
+            .file_stem()
+            .map_or_else(|| "SysEx".to_owned(), |s| s.to_string_lossy().into_owned());
+        let mut first = None;
+        for (number, voice) in decoded.voices.iter().enumerate() {
+            let name = if decoded.voices.len() == 1 {
+                format!("{stem} {}", voice.name())
+            } else {
+                format!("{stem} {:02} {}", number + 1, voice.name())
+            };
+            let preset = PluginPreset {
+                plugin_id: sounder_fm6::ID.to_owned(),
+                name: file_safe(&name),
+                state: Some(sounder_fm6::voice_state(voice).into_bytes()),
+            };
+            let saved = presets::save(&root, &preset)?;
+            first.get_or_insert(saved);
+        }
+        if let Some(first) = first {
+            self.load_plugin_preset(owner, &first)?;
+        }
+        Ok(decoded.voices.len())
+    }
+
+    /// Export the current voice of the FM6 plugin of `owner` as a single voice SysEx file.
+    ///
+    /// A voice without a name gets the name of the last preset.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the plugin is not FM6, does not run, or the file cannot be written.
+    pub fn export_sysex(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
+        if !self.is_fm6(owner) {
+            return Err("SysEx voices are for the FM6 plugin.".into());
+        }
+        let state = self
+            .plugins
+            .current_state(owner)
+            .ok_or("The plugin does not run or cannot save its state.")?;
+        let mut voice = sounder_fm6::state_voice(&String::from_utf8_lossy(&state))
+            .map_err(|e| format!("Cannot read the plugin state: {e}."))?;
+        if voice.name().is_empty()
+            && let Some(name) = self.plugin_preset_name(owner)
+        {
+            voice.set_name(name);
+        }
+        std::fs::write(path, sounder_fm6::sysex::encode_voice(&voice))
+            .map_err(|e| format!("Cannot write {}: {e}.", path.display()))
+    }
+}
+
+/// Give a preset name that is a valid file name on all systems.
+fn file_safe(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    safe.trim().trim_end_matches('.').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_names_become_safe_file_names() {
+        assert_eq!(file_safe("bank 01 E.PIANO 1"), "bank 01 E.PIANO 1");
+        assert_eq!(file_safe("bank 02 A/B:C*?"), "bank 02 A-B-C--");
+        assert_eq!(file_safe(" name.\u{7}"), "name");
     }
 }

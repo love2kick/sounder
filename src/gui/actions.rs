@@ -258,6 +258,8 @@ pub enum Action {
     OpenSavePreset(Owner),
     /// Save the state of a plugin as a user preset with this name.
     SavePreset(Owner, String),
+    /// Open the file dialog that imports (`false`) or exports (`true`) an FM6 SysEx voice.
+    OpenSysexDialog(Owner, bool),
     /// Remove an effect device.
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
@@ -325,6 +327,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
         | Action::OpenSavePreset(_)
+        | Action::OpenSysexDialog(..)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_) => {}
         Action::Load(paths) => {

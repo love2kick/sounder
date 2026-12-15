@@ -22,6 +22,7 @@ sounder-synths = { path = "crates/sounder-synths" }
 sounder-sketch = { path = "crates/sounder-sketch" }
 sounder-mono = { path = "crates/sounder-mono" }
 sounder-supernova = { path = "crates/sounder-supernova" }
+sounder-fm6 = { path = "crates/sounder-fm6" }
 
 anyhow = "1.0.105"
 base64 = "0.23.1"
@@ -74,6 +75,7 @@ sounder-dsp.workspace = true
 sounder-io.workspace = true
 sounder-plugin.workspace = true
 sounder-ui.workspace = true
+sounder-fm6.workspace = true
 
 anyhow.workspace = true
 rtrb.workspace = true

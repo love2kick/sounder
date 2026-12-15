@@ -283,3 +283,14 @@ fn preset_changes_are_in_range() {
         }
     }
 }
+
+#[test]
+fn preset_volume_applies_to_the_first_note() {
+    let first_peak = |volume: f64| {
+        let mut engine = engine_with::<Mono>(RATE, &open(&[(index::VOLUME, volume)]));
+        peak(&render_note(&mut engine, 69, 1.0, 480, 0))
+    };
+    // -12 dB against -24 dB: a factor of 4, also in the first milliseconds.
+    let ratio = first_peak(-12.0) / first_peak(-24.0);
+    assert!((ratio - 3.98).abs() < 0.1, "{ratio}");
+}

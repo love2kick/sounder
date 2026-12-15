@@ -73,7 +73,8 @@ a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
    (UTF-8 text, `sounder-synth 1` and one `ID value` line for each
    parameter), events at the exact frame, the sustain pedal, the transport.
    A synth can also save an extra state (`SynthDef::EXTRA_STATE`, lines
-   `x <index> <value>`), for example the motion recordings of Supernova.
+   `x <index> <value>`), for example the motion recordings of Supernova or
+   the voice name of FM6.
 4. Test the engine with `sounder_synths::testing` (offline render, pitch,
    aliasing, bad samples) and through the CLAP host (`sounder-plugin`
    tests). Add a `criterion` benchmark.
@@ -159,6 +160,7 @@ cargo test --workspace
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
 | `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
 | `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, dual and split modes, motion control and effects. |
+| `sounder-fm6`    | FM6: a six-operator FM synth plugin with 32 algorithms and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -582,6 +584,7 @@ for the engine without an audio device.
 | `crates/sounder-sketch/` | The Sketch synth plugin                    |
 | `crates/sounder-mono/` | The Mono synth plugin                        |
 | `crates/sounder-supernova/` | The Supernova synth plugin              |
+| `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`)       |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |

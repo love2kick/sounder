@@ -13,7 +13,7 @@ use sounder_dsp::{
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
-    export_synth, note_frequency,
+    export_synth, note_frequency, set_smoothed,
 };
 
 /// The number of voices.
@@ -303,8 +303,14 @@ impl SynthEngine for SketchEngine {
         };
         *slot = value;
         match index {
-            index::CUTOFF => self.cutoff.set_target(value),
-            index::VOLUME => self.volume.set_target(db_to_gain(value)),
+            index::CUTOFF => {
+                let silent = self.active_voices() == 0;
+                set_smoothed(&mut self.cutoff, value, silent);
+            }
+            index::VOLUME => {
+                let silent = self.active_voices() == 0;
+                set_smoothed(&mut self.volume, db_to_gain(value), silent);
+            }
             index::ATTACK | index::DECAY | index::SUSTAIN | index::RELEASE => {
                 self.update_envelopes();
             }
