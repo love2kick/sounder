@@ -82,6 +82,10 @@ When the command line has no files, Sounder loads the demo project:
 - Three scenes in the Session view: "Intro", "Groove" and "Full". The clip
   slots have the same files as the arrangement. Loops repeat until a stop,
   vocals play one time.
+- Automation: the filter hats fade in over bars 1 and 2 (a Volume lane).
+  The cutoff of the chord synth opens and closes from bar 9 to bar 17
+  (a "Synth: Cutoff" lane). The chord clip in the scene "Full" has a clip
+  envelope: its cutoff opens and closes with each pass of the clip.
 
 Push Play (or the space bar) to hear the arrangement. Click a scene button
 (for example "▶ 2 Groove") to launch the clips of a scene at the next bar. The tracks show "Loading..." until
@@ -314,6 +318,101 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 - A session clip becomes a timeline clip from its launch to its stop. The
   timeline content under it goes away.
 
+### Clip editor (piano roll)
+
+The clip editor shows the notes of a MIDI clip. Open it:
+
+- Double-click a MIDI clip in the Arrangement view, or right-click it and
+  select "Edit notes…".
+- Right-click a clip slot in the Session view and select "Edit clip…". For a
+  slot clip, the editor also shows the clip envelopes (see "Automation").
+
+The "Clip" tab returns to the editor. Tab goes to the other views.
+
+Toolbar:
+
+| Control          | Function                                                       |
+|------------------|----------------------------------------------------------------|
+| Grid             | The grid for positions and lengths: None, 1/16 to 4 bars.      |
+| Snap             | Positions and lengths snap to the grid.                        |
+| Quantize         | Move the selected notes (or all notes, if none is selected) toward the grid. |
+| strength         | The part of the way to the grid: 100 % puts the notes on the grid. |
+| ends             | Also move the note ends to the grid.                           |
+
+Mouse:
+
+- Double-click an empty place to add a note of one grid step. Double-click a
+  note to remove it.
+- Click a note to select it. Shift and a click add a note to the selection or
+  remove it. Drag on an empty place to select the notes in a box.
+- Drag a note to move the selected notes in time and in pitch. Drag the right
+  end of a note to change the length of the selected notes.
+- Click a key on the left, or a note, to hear it on the instrument of the track.
+- Velocity lane (below the notes): drag a bar up or down to set the velocity
+  of its note and of the other selected notes.
+- Mouse wheel: scroll the pitches. Shift and the wheel: scroll the time. Ctrl
+  and the wheel: zoom.
+
+Keys (when no text field has the focus):
+
+| Key              | Function                                                      |
+|------------------|---------------------------------------------------------------|
+| Delete, Backspace | Remove the selected notes.                                   |
+| Ctrl+A           | Select all notes.                                             |
+| Ctrl+C, Ctrl+V   | Copy the selected notes. Paste them at the insert position (the yellow line: the last click). |
+| Ctrl+D           | Put a copy of the selected notes after them.                  |
+| Up, Down         | Move the selected notes one semitone up or down. With Shift: one octave. |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo. Each edit of the notes is one undo step.      |
+
+### Automation
+
+An automation lane changes one parameter of a track over time: the volume,
+the pan, the mute, a send, a parameter of an effect device on the track, or a
+parameter of the instrument. A parameter that changes the latency (the
+lookahead of the compressor) has no automation.
+
+Arrangement lanes (Arrangement view):
+
+- Click "A" in a track header and select a parameter. The lane shows under
+  the clips of the track. "✕" in the lane header removes the lane.
+- Double-click a lane to add a point. Drag a point to move it. Double-click a
+  point (or right-click it, "Delete point") to remove it. The positions snap
+  to the grid of the view.
+- Between two points, the value moves in a straight line. The mute and the
+  stepped parameters (for example the filter type) hold each value until the
+  next point.
+- The lanes play while the track plays its arrangement. A session clip that
+  plays on the track stops them, "Back to arrangement" starts them again.
+
+Clip envelopes (clip editor of a slot):
+
+- Select the parameter in the "Clip envelope" menu. A "●" marks the
+  parameters with points. Edit the points as on an arrangement lane.
+- The positions are from the clip start. The envelope repeats with each pass
+  of a looped clip.
+- While the clip plays, its envelopes replace the arrangement lanes of the track.
+
+Override (as in Ableton Live):
+
+- A manual change of a parameter with an arrangement lane (with the mouse,
+  in the console or from a MIDI controller) turns that lane off. The lane is
+  gray, with "off".
+- "Re-enable automation" in the transport bar turns all these lanes on again.
+
+Automation recording ("● Automation" in the transport bar):
+
+1. Push "● Automation".
+2. Play, and change a parameter: move a fader or a slider, or turn a MIDI
+   controller that MIDI learn connects to the parameter.
+3. The changes write points into the arrangement lane of the track. If a
+   session clip plays on the track, they write into the clip envelope of its slot.
+4. While you change a parameter, your value plays. 0.4 s after the last
+   change, or when the transport stops, the lane plays again.
+
+- The new points replace the old points between two changes. The curve
+  before your first change stays.
+- All changes of one control in a short time are one undo step.
+
 ### Session view
 
 The Session view is a grid. The tracks are the columns, the scenes are the
@@ -477,6 +576,29 @@ MIDI:
 | `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the MIDI clip of a slot to the timeline.   |
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
 | `learned`                        | Show the MIDI learn connections.                          |
+
+Notes (CLIP is a timeline clip such as `c3`, or a slot `TRACK:SCENE` such as `10:2`.
+POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
+
+| Command                              | Function                                         |
+|--------------------------------------|--------------------------------------------------|
+| `notes <CLIP>`                       | Show the notes of a MIDI clip with their numbers. |
+| `addnote <CLIP> <POS> <TICKS> <PITCH> [VEL]` | Add a note. 960 ticks are one quarter note. |
+| `delnote <CLIP> <N>`                 | Remove note N.                                   |
+| `quantize <CLIP> <Q> [STRENGTH] [ends]` | Move the notes toward the grid Q. STRENGTH is 0 to 100 % (default 100). `ends` also moves the note ends. |
+
+Automation (OWNER is a track such as `3`, or a slot `TRACK:SCENE` for clip envelopes.
+TARGET is `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3, parameter 2) or `inst:4`
+(instrument parameter 4). POS is on the timeline for a track, from the clip start for a slot):
+
+| Command                              | Function                                         |
+|--------------------------------------|--------------------------------------------------|
+| `auto <OWNER>`                       | Show the lanes and their points.                 |
+| `autopoint <OWNER> <TARGET> <POS> <VALUE>` | Add a point. A gain can be in dB (`-6db`). The mute takes `on` or `off`. |
+| `autodel <OWNER> <TARGET> <N>`       | Remove point N.                                  |
+| `autoclear <OWNER> [TARGET]`         | Remove the points of one lane or of all lanes.   |
+| `autorec on`, `autorec off`          | Turn the automation recording on or off.         |
+| `reenable`                           | Turn on again the lanes that a manual change turned off. |
 
 Test tone:
 
@@ -766,6 +888,30 @@ general device interface.
   sample rate, a warp render, the clips of the demo) go into the current
   project and into all states of the history.
 
+### Automation in the engine
+
+- The model keeps the automation as plain data: `AutomationLane` (target,
+  `Envelope` with sorted points, override flag) in `sounder-model`. A track
+  has its arrangement lanes, a slot has its clip envelopes.
+- The compiler gives each track a list of lane nodes (point arrays) for its
+  arrangement lanes and for the clip envelopes of each slot. Lanes without
+  points and overridden lanes are not in the graph. A change of the points
+  makes a new render graph.
+- The graph reads the lanes every 32 frames at the position of the clip
+  players. A lane node keeps the index of the last point, so a read in play
+  order needs few comparisons and no allocation.
+- Volume, pan and send levels follow the envelope in straight lines: each
+  read starts a ramp to the next value that ends at the next read. The first
+  ramp after a start is 20 ms long, so the start of automation has no click.
+- Device and instrument parameters get the value at each read. The device
+  smooths it (20 ms), so a fast curve has a small delay.
+- When a lane stops (a session clip takes the track, a clip stops, an
+  override), its parameter goes back to the value of the model in a 20 ms ramp.
+- On a graph swap, the automated mixer values continue. A value without a
+  lane in the new graph goes back to the model value.
+- `Command::TrackNote` plays a note on the instrument of one track: the
+  piano roll uses it to play the notes that the user clicks.
+
 ### Warp
 
 - The time-stretch (`sounder_dsp::stretch`) is WSOLA: frames of 40 ms with 50%
@@ -818,9 +964,9 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`) |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, velocity lane, clip envelopes), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
@@ -881,6 +1027,14 @@ The documentation uses these terms. Each term has one meaning.
 | Note       | A MIDI note in a clip: start, length, pitch and velocity.               |
 | MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
 | Record quantization | The grid for the note starts of a recording.                   |
+| Piano roll | The editor of the notes of a MIDI clip: pitch from top to bottom, time from left to right. |
+| Quantize   | The move of notes toward a grid. The strength is the part of the way.   |
+| Automation lane | An envelope that changes one parameter of a track on the timeline. |
+| Clip envelope | An automation envelope of a slot clip. It repeats with the clip.     |
+| Point      | A position and a value on an automation lane.                           |
+| Override   | The state of a lane that a manual change turned off.                    |
+| Automation recording | The write of manual changes into lanes while the transport plays. |
+| Touch      | A series of changes of one parameter during automation recording.       |
 | UI thread  | The thread that shows the interface and reads user input.               |
 
 ## Development rules

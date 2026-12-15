@@ -44,6 +44,16 @@ impl SmoothedValue {
         self.remaining = self.ramp_samples;
     }
 
+    /// Start a ramp from the current value to `target` in `samples` samples.
+    ///
+    /// The ramp length of the next [`SmoothedValue::set_target`] does not change.
+    pub fn set_target_in(&mut self, target: f32, samples: u32) {
+        let ramp = self.ramp_samples;
+        self.ramp_samples = samples;
+        self.set_target(target);
+        self.ramp_samples = ramp;
+    }
+
     /// Give the next value and move one sample along the ramp.
     pub fn next_value(&mut self) -> f32 {
         if self.remaining > 0 {
@@ -86,6 +96,20 @@ mod tests {
         assert_eq!(ramp, [0.25, 0.5, 0.75, 1.0]);
         assert!(!value.is_smoothing());
         assert_eq!(value.next_value(), 1.0);
+    }
+
+    #[test]
+    fn set_target_in_uses_given_length_once() {
+        let mut value = SmoothedValue::new(0.0, 4);
+        value.set_target_in(1.0, 2);
+        let ramp: Vec<f32> = (0..2).map(|_| value.next_value()).collect();
+        assert_eq!(ramp, [0.5, 1.0]);
+        value.set_target(0.0);
+        assert_eq!(
+            value.next_value(),
+            0.75,
+            "the normal ramp is 4 samples again"
+        );
     }
 
     #[test]

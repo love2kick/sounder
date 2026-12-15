@@ -59,6 +59,11 @@ impl MidiClip {
         self.length
     }
 
+    /// Give a copy with other notes. The length and the loop do not change.
+    pub fn with_notes(&self, notes: Vec<Note>) -> Self {
+        Self::new(notes, self.length, self.looped)
+    }
+
     /// Give a copy with the note starts moved to the nearest step of `step` ticks.
     ///
     /// The note lengths do not change. A note that moves to the clip end
@@ -80,6 +85,46 @@ impl MidiClip {
             .collect();
         Self::new(notes, self.length, self.looped)
     }
+}
+
+/// Move notes toward the nearest steps of a grid.
+///
+/// `step` is the grid step in ticks. `strength` is the part of the way to the
+/// grid step, from 0 to 1 (1 puts the notes on the grid). With `ends`, the
+/// note ends also move. A note end that comes at or before its start gets one
+/// step of length. A start that comes at or after `length` (the clip end)
+/// goes to 0: the next loop of the clip.
+pub fn quantize_notes(
+    notes: &[Note],
+    step: f64,
+    strength: f32,
+    ends: bool,
+    length: f64,
+) -> Vec<Note> {
+    if step <= 0.0 {
+        return notes.to_vec();
+    }
+    let strength = f64::from(strength.clamp(0.0, 1.0));
+    let toward_grid = |tick: f64| tick + ((tick / step).round() * step - tick) * strength;
+    notes
+        .iter()
+        .map(|note| {
+            let start = toward_grid(note.start);
+            let mut end = note.start + note.length;
+            if ends {
+                end = toward_grid(end);
+                if end <= start {
+                    end = start + step;
+                }
+            }
+            let start = if start >= length { 0.0 } else { start.max(0.0) };
+            Note {
+                start,
+                length: (end - start).max(1.0),
+                ..*note
+            }
+        })
+        .collect()
 }
 
 /// A MIDI clip on the timeline.
@@ -284,5 +329,41 @@ mod tests {
         for kind in InstrumentKind::ALL {
             assert_eq!(InstrumentKind::parse(kind.label()), Some(kind));
         }
+    }
+
+    #[test]
+    fn quantize_moves_starts_by_strength() {
+        let notes = [note(100.0, 200.0, 60), note(1_000.0, 100.0, 62)];
+        let full = quantize_notes(&notes, 240.0, 1.0, false, 3_840.0);
+        assert_eq!(full[0].start, 0.0);
+        assert_eq!(full[0].length, 300.0, "the end stays in place");
+        assert_eq!(full[1].start, 960.0);
+        let half = quantize_notes(&notes, 240.0, 0.5, false, 3_840.0);
+        assert_eq!(half[0].start, 50.0);
+        assert_eq!(half[1].start, 980.0);
+    }
+
+    #[test]
+    fn quantize_ends_gives_at_least_one_step() {
+        let notes = [note(10.0, 50.0, 60), note(230.0, 260.0, 61)];
+        let out = quantize_notes(&notes, 240.0, 1.0, true, 3_840.0);
+        assert_eq!((out[0].start, out[0].length), (0.0, 240.0));
+        assert_eq!((out[1].start, out[1].length), (240.0, 240.0));
+    }
+
+    #[test]
+    fn quantize_wraps_start_at_clip_end() {
+        let notes = [note(3_830.0, 5.0, 60)];
+        let out = quantize_notes(&notes, 240.0, 1.0, false, 3_840.0);
+        assert_eq!(out[0].start, 0.0);
+    }
+
+    #[test]
+    fn with_notes_keeps_length_and_loop() {
+        let clip = MidiClip::new(vec![note(0.0, 10.0, 60)], 1_920.0, true);
+        let other = clip.with_notes(vec![note(960.0, 100.0, 64), note(5_000.0, 1.0, 65)]);
+        assert_eq!(other.length(), 1_920.0);
+        assert!(other.looped);
+        assert_eq!(other.notes().len(), 1, "a note after the end is removed");
     }
 }

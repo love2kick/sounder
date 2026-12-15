@@ -9,6 +9,8 @@ use sounder_engine::{
     ChannelTarget, Command, DeviceId, DeviceKind, device_params, param_changes_latency,
 };
 
+use sounder_model::AutomationTarget;
+
 use super::Controller;
 
 impl Controller {
@@ -123,6 +125,9 @@ impl Controller {
             self.rebuild_graph();
         } else {
             self.send(Command::SetDeviceParam(id, index, value));
+        }
+        if let Some(track) = self.track_of_device(id) {
+            self.touch_parameter(track, AutomationTarget::Device(id, index), value);
         }
         Ok(value)
     }

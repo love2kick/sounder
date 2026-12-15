@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
 use crate::midi::InstrumentModel;
@@ -109,6 +110,8 @@ pub struct TrackModel {
     pub sends: Vec<SendModel>,
     /// The effect devices after the clips and the instrument, in signal order.
     pub devices: Vec<DeviceModel>,
+    /// The automation lanes of the arrangement. The point positions are ticks on the timeline.
+    pub automation: Vec<AutomationLane>,
 }
 
 impl TrackModel {
@@ -254,6 +257,7 @@ impl Project {
             channel: ChannelModel::default(),
             sends: Vec::new(),
             devices: Vec::new(),
+            automation: Vec::new(),
         });
         id
     }
@@ -438,6 +442,7 @@ impl Project {
         for track in &mut self.tracks {
             track.sends.retain(|send| send.target != id);
         }
+        self.retain_lanes(|target| target != AutomationTarget::Send(id));
         Some(self.returns.remove(index))
     }
 
@@ -562,12 +567,44 @@ impl Project {
             .find_map(|(_, chain)| chain.iter_mut().find(|d| d.id == id))
     }
 
-    /// Remove a device. Give the removed device.
+    /// Remove a device and its automation lanes. Give the removed device.
     pub fn remove_device(&mut self, id: DeviceId) -> Option<DeviceModel> {
-        self.chains_mut().find_map(|(_, chain)| {
+        let removed = self.chains_mut().find_map(|(_, chain)| {
             let index = chain.iter().position(|d| d.id == id)?;
             Some(chain.remove(index))
-        })
+        })?;
+        self.retain_lanes(|target| !matches!(target, AutomationTarget::Device(d, _) if d == id));
+        Some(removed)
+    }
+
+    /// The automation lanes of an owner, or `None` if the track or the slot does not exist.
+    pub fn lanes(&self, owner: AutomationOwner) -> Option<&[AutomationLane]> {
+        match owner {
+            AutomationOwner::Track(track) => self.track(track).map(|t| &t.automation[..]),
+            AutomationOwner::Slot(track, scene) => {
+                self.slot(track, scene).map(|s| &s.envelopes[..])
+            }
+        }
+    }
+
+    /// The automation lanes of an owner, for a change.
+    pub fn lanes_mut(&mut self, owner: AutomationOwner) -> Option<&mut Vec<AutomationLane>> {
+        match owner {
+            AutomationOwner::Track(track) => self.track_mut(track).map(|t| &mut t.automation),
+            AutomationOwner::Slot(track, scene) => {
+                self.slot_mut(track, scene).map(|s| &mut s.envelopes)
+            }
+        }
+    }
+
+    /// Keep only the lanes (of all tracks and slots) with a target that `keep` accepts.
+    fn retain_lanes(&mut self, keep: impl Fn(AutomationTarget) -> bool) {
+        for track in &mut self.tracks {
+            track.automation.retain(|lane| keep(lane.target));
+            for slot in track.slots.iter_mut().flatten() {
+                slot.envelopes.retain(|lane| keep(lane.target));
+            }
+        }
     }
 
     /// Move a device to `position` in its chain. A position after the end moves it to the end.
@@ -641,6 +678,7 @@ mod tests {
                 params: ClipParams::full(1, 0.0, 48_000.0),
             }),
             mode: crate::LaunchMode::Trigger,
+            envelopes: Vec::new(),
         }
     }
 
@@ -917,5 +955,27 @@ mod tests {
                 .channel_mut(ChannelTarget::Track(TrackId(9)))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn removed_device_and_return_take_their_lanes() {
+        use crate::automation::{AutomationLane, AutomationTarget};
+
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let ret = project.add_return("FX");
+        let device = project
+            .add_device(ChannelTarget::Track(track), DeviceKind::Eq, vec![0.0])
+            .unwrap();
+        project.track_mut(track).unwrap().automation = vec![
+            AutomationLane::new(AutomationTarget::Volume),
+            AutomationLane::new(AutomationTarget::Device(device, 0)),
+            AutomationLane::new(AutomationTarget::Send(ret)),
+        ];
+        project.remove_device(device);
+        project.remove_return(ret);
+        let lanes = project.lanes(AutomationOwner::Track(track)).unwrap();
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].target, AutomationTarget::Volume);
     }
 }

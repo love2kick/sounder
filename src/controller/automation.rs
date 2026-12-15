@@ -1,0 +1,743 @@
+//! Automation and the notes of MIDI clips: edits for the piano roll and the
+//! automation lanes, the override of lanes, and automation recording.
+//!
+//! Override: a manual change of a parameter with an active arrangement lane
+//! turns that lane off (as in Ableton Live). [`Controller::reenable_automation`]
+//! turns all lanes on again.
+//!
+//! Automation recording: with the automation write on and the transport
+//! playing, a manual change of a parameter writes points instead. The
+//! points go into the arrangement lane, or into the clip envelope of the
+//! session clip that plays on the track. A change "touches" the lane: until
+//! [`TOUCH_TIMEOUT`] after the last change, the user value plays and the new
+//! points replace the old points between two changes.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sounder_core::level::{db_to_gain, gain_to_db};
+use sounder_dsp::ParamInfo;
+use sounder_engine::{
+    ChannelTarget, Command, TrackId, device_params, instrument_params, param_changes_latency,
+};
+use sounder_model::automation::{lane, lane_or_insert};
+use sounder_model::{
+    AutomationOwner, AutomationPoint, AutomationTarget, ClipId, MidiClip, Note, Quantization,
+    SlotClip, TimelineContent, frames_per_tick, quantize_notes,
+};
+
+use super::{Controller, NoticeKind};
+
+/// The time after the last change of a parameter that ends an automation touch.
+pub const TOUCH_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// The distance in ticks of the point that keeps the old curve before a touch.
+const ANCHOR_TICKS: f64 = 1.0;
+
+/// The lowest gain of a gain lane in dB. The bottom of the lane is silence.
+const LANE_MIN_DB: f32 = -60.0;
+
+/// The highest gain of a gain lane in dB.
+const LANE_MAX_DB: f32 = 6.0;
+
+/// A MIDI clip that the piano roll edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClipRef {
+    /// A clip on the timeline.
+    Timeline(ClipId),
+    /// The clip of a slot (track, scene index).
+    Slot(TrackId, usize),
+}
+
+/// The value scale of an automation target, for the views.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ValueScale {
+    /// A linear gain on a dB scale from -60 dB to +6 dB. The bottom is silence.
+    Gain,
+    /// The pan from -1 to 1.
+    Pan,
+    /// Off (0) or on (1).
+    Toggle,
+    /// A device or instrument parameter.
+    Param(&'static ParamInfo),
+}
+
+impl ValueScale {
+    /// Give the position from 0 (bottom) to 1 (top) of a value.
+    pub fn position_of(self, value: f32) -> f32 {
+        match self {
+            Self::Gain => {
+                if value <= 0.0 {
+                    0.0
+                } else {
+                    ((gain_to_db(value) - LANE_MIN_DB) / (LANE_MAX_DB - LANE_MIN_DB))
+                        .clamp(0.0, 1.0)
+                }
+            }
+            Self::Pan => ((value + 1.0) / 2.0).clamp(0.0, 1.0),
+            Self::Toggle => {
+                if value >= 0.5 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Self::Param(info) => info.to_normalized(value),
+        }
+    }
+
+    /// Give the value at a position from 0 (bottom) to 1 (top).
+    pub fn value_at(self, position: f32) -> f32 {
+        let position = position.clamp(0.0, 1.0);
+        match self {
+            Self::Gain => {
+                if position <= 0.0 {
+                    0.0
+                } else {
+                    db_to_gain(LANE_MIN_DB + (LANE_MAX_DB - LANE_MIN_DB) * position)
+                }
+            }
+            Self::Pan => position * 2.0 - 1.0,
+            Self::Toggle => (position >= 0.5) as u8 as f32,
+            Self::Param(info) => info.from_normalized(position),
+        }
+    }
+
+    /// Tell if each value holds until the next point (toggles and stepped parameters).
+    pub fn holds(self) -> bool {
+        match self {
+            Self::Toggle => true,
+            Self::Param(info) => !info.steps.is_empty(),
+            Self::Gain | Self::Pan => false,
+        }
+    }
+
+    /// Give a value in the range of the scale.
+    pub fn clamp(self, value: f32) -> f32 {
+        match self {
+            Self::Gain => value.clamp(0.0, db_to_gain(LANE_MAX_DB)),
+            Self::Pan => value.clamp(-1.0, 1.0),
+            Self::Toggle => (value >= 0.5) as u8 as f32,
+            Self::Param(info) => info.clamp(value),
+        }
+    }
+
+    /// Give the value as text with its unit.
+    pub fn format(self, value: f32) -> String {
+        match self {
+            Self::Gain => {
+                if value <= 0.0 {
+                    "-inf dB".to_owned()
+                } else {
+                    format!("{:.1} dB", gain_to_db(value))
+                }
+            }
+            Self::Pan => {
+                let percent = (value * 100.0).round() as i32;
+                match percent {
+                    0 => "C".to_owned(),
+                    p if p < 0 => format!("L{}", -p),
+                    p => format!("R{p}"),
+                }
+            }
+            Self::Toggle => if value >= 0.5 { "on" } else { "off" }.to_owned(),
+            Self::Param(info) => info.format(value),
+        }
+    }
+}
+
+/// The name and the value scale of an automation target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetInfo {
+    /// The target.
+    pub target: AutomationTarget,
+    /// The name for people.
+    pub name: String,
+    /// The value scale.
+    pub scale: ValueScale,
+}
+
+/// A touch of a lane by the automation recording.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Touch {
+    /// The position of the last written point in ticks.
+    tick: f64,
+    time: Instant,
+}
+
+/// The automation recording state.
+#[derive(Debug, Default)]
+pub(super) struct AutomationState {
+    /// Tells if manual changes write automation while the transport plays.
+    pub write: bool,
+    pub touches: Vec<((AutomationOwner, AutomationTarget), Touch)>,
+}
+
+impl Controller {
+    // --- MIDI clip notes ---
+
+    /// The track and the MIDI clip of a clip reference, or `None`.
+    pub fn midi_clip(&self, clip: ClipRef) -> Option<(TrackId, Arc<MidiClip>)> {
+        match clip {
+            ClipRef::Timeline(id) => {
+                let (track, timeline) = self.project.clip(id)?;
+                match &timeline.content {
+                    TimelineContent::Midi(midi) => Some((track, Arc::clone(&midi.clip))),
+                    TimelineContent::Audio(_) => None,
+                }
+            }
+            ClipRef::Slot(track, scene) => {
+                let clip = self.project.slot(track, scene)?.clip.midi()?;
+                Some((track, Arc::clone(clip)))
+            }
+        }
+    }
+
+    /// Replace the notes of a MIDI clip. The edit is one undo step named `label`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not a MIDI clip.
+    pub fn set_notes(
+        &mut self,
+        clip: ClipRef,
+        notes: Vec<Note>,
+        label: &str,
+    ) -> Result<(), String> {
+        let (_, old) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+        let new = Arc::new(old.with_notes(notes));
+        self.checkpoint(label, None);
+        match clip {
+            ClipRef::Timeline(id) => {
+                self.project.change_clip(id, |timeline| {
+                    if let TimelineContent::Midi(midi) = &mut timeline.content {
+                        midi.clip = Arc::clone(&new);
+                    }
+                });
+            }
+            ClipRef::Slot(track, scene) => {
+                if let Some(slot) = self.project.slot_mut(track, scene) {
+                    slot.clip = SlotClip::Midi(Arc::clone(&new));
+                }
+            }
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Quantize all notes of a MIDI clip. `strength` is from 0 to 1.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not a MIDI clip or the grid is `none`.
+    pub fn quantize_clip(
+        &mut self,
+        clip: ClipRef,
+        grid: Quantization,
+        strength: f32,
+        ends: bool,
+    ) -> Result<(), String> {
+        let (_, midi) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+        let step = grid
+            .ticks(self.settings.time_signature)
+            .ok_or("Select a grid for the quantization.")?;
+        let notes = quantize_notes(midi.notes(), step, strength, ends, midi.length());
+        self.set_notes(clip, notes, "Quantize")
+    }
+
+    /// Play a note on the instrument of a track, or end it (velocity 0).
+    pub fn preview_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
+        self.send(Command::TrackNote(track, pitch.min(127), velocity.min(127)));
+    }
+
+    // --- Automation lanes ---
+
+    /// The name and the value scale of a target of a track, or `None` if the track does not have it.
+    pub fn target_info(&self, track: TrackId, target: AutomationTarget) -> Option<TargetInfo> {
+        let model = self.project.track(track)?;
+        let (name, scale) = match target {
+            AutomationTarget::Volume => ("Volume".to_owned(), ValueScale::Gain),
+            AutomationTarget::Pan => ("Pan".to_owned(), ValueScale::Pan),
+            AutomationTarget::Mute => ("Mute".to_owned(), ValueScale::Toggle),
+            AutomationTarget::Send(id) => {
+                let ret = self.project.return_track(id)?;
+                (format!("Send to {}", ret.name), ValueScale::Gain)
+            }
+            AutomationTarget::Device(id, index) => {
+                let device = model.devices.iter().find(|d| d.id == id)?;
+                // A latency change needs a new render graph: automation cannot change it.
+                if param_changes_latency(device.kind, index) {
+                    return None;
+                }
+                let info = device_params(device.kind).get(index)?;
+                (
+                    format!("{id} {}: {}", device.kind.name(), info.name),
+                    ValueScale::Param(info),
+                )
+            }
+            AutomationTarget::Instrument(index) => {
+                let kind = model.instrument.as_ref()?.kind;
+                let info = instrument_params(kind).get(index)?;
+                let instrument = match kind {
+                    sounder_engine::InstrumentKind::Synth => "Synth",
+                    sounder_engine::InstrumentKind::Sampler => "Sampler",
+                };
+                (
+                    format!("{instrument}: {}", info.name),
+                    ValueScale::Param(info),
+                )
+            }
+        };
+        Some(TargetInfo {
+            target,
+            name,
+            scale,
+        })
+    }
+
+    /// All targets of a track that automation can change.
+    pub fn automation_targets(&self, track: TrackId) -> Vec<TargetInfo> {
+        let Some(model) = self.project.track(track) else {
+            return Vec::new();
+        };
+        let mut targets = vec![
+            AutomationTarget::Volume,
+            AutomationTarget::Pan,
+            AutomationTarget::Mute,
+        ];
+        targets.extend(
+            self.project
+                .returns()
+                .iter()
+                .map(|r| AutomationTarget::Send(r.id)),
+        );
+        if let Some(instrument) = &model.instrument {
+            let count = instrument_params(instrument.kind).len();
+            targets.extend((0..count).map(AutomationTarget::Instrument));
+        }
+        for device in &model.devices {
+            let count = device_params(device.kind).len();
+            targets.extend((0..count).map(|index| AutomationTarget::Device(device.id, index)));
+        }
+        targets
+            .into_iter()
+            .filter_map(|target| self.target_info(track, target))
+            .collect()
+    }
+
+    /// Add an empty lane for a target. A lane that exists stays.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the owner or the target does not exist.
+    pub fn add_automation_lane(
+        &mut self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+    ) -> Result<(), String> {
+        self.check_target(owner, target)?;
+        if self
+            .project
+            .lanes(owner)
+            .is_some_and(|lanes| lane(lanes, target).is_some())
+        {
+            return Ok(());
+        }
+        self.checkpoint("Add automation lane", None);
+        let lanes = self.lanes_mut(owner)?;
+        lane_or_insert(lanes, target);
+        Ok(())
+    }
+
+    /// Remove the lane of a target with all its points.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the lane does not exist.
+    pub fn remove_automation_lane(
+        &mut self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+    ) -> Result<(), String> {
+        self.lane_index(owner, target)?;
+        self.checkpoint("Remove automation lane", None);
+        let lanes = self.lanes_mut(owner)?;
+        lanes.retain(|lane| lane.target != target);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Add a point at `tick` (ticks on the timeline, or from the clip start
+    /// for a slot). A missing lane is added. The value is clamped to the range
+    /// of the target. Give the index of the point.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the owner or the target does not exist.
+    pub fn add_automation_point(
+        &mut self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+        tick: f64,
+        value: f32,
+    ) -> Result<usize, String> {
+        let info = self.check_target(owner, target)?;
+        self.checkpoint("Add automation point", None);
+        let lanes = self.lanes_mut(owner)?;
+        let point = AutomationPoint {
+            tick: tick.max(0.0),
+            value: info.scale.clamp(value),
+        };
+        let index = lane_or_insert(lanes, target)
+            .envelope
+            .insert(point)
+            .ok_or("The point is not valid.")?;
+        self.rebuild_graph();
+        Ok(index)
+    }
+
+    /// Move a point to a new position and value. Give its new index.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the lane or the point does not exist.
+    pub fn move_automation_point(
+        &mut self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+        index: usize,
+        tick: f64,
+        value: f32,
+    ) -> Result<usize, String> {
+        let info = self.check_target(owner, target)?;
+        let lane_index = self.lane_index(owner, target)?;
+        self.checkpoint("Move automation point", None);
+        let lanes = self.lanes_mut(owner)?;
+        let point = AutomationPoint {
+            tick: tick.max(0.0),
+            value: info.scale.clamp(value),
+        };
+        let new_index = lanes[lane_index]
+            .envelope
+            .move_point(index, point)
+            .ok_or_else(|| format!("No point {}.", index + 1))?;
+        self.rebuild_graph();
+        Ok(new_index)
+    }
+
+    /// Remove a point.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the lane or the point does not exist.
+    pub fn remove_automation_point(
+        &mut self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+        index: usize,
+    ) -> Result<(), String> {
+        let lane_index = self.lane_index(owner, target)?;
+        if self
+            .project
+            .lanes(owner)
+            .is_some_and(|lanes| lanes[lane_index].envelope.points().len() <= index)
+        {
+            return Err(format!("No point {}.", index + 1));
+        }
+        self.checkpoint("Remove automation point", None);
+        let lanes = self.lanes_mut(owner)?;
+        lanes[lane_index].envelope.remove(index);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Remove all points of one lane, or of all lanes of the owner (`None`). The lanes stay.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the owner or the lane does not exist.
+    pub fn clear_automation(
+        &mut self,
+        owner: AutomationOwner,
+        target: Option<AutomationTarget>,
+    ) -> Result<(), String> {
+        if let Some(target) = target {
+            self.lane_index(owner, target)?;
+        } else {
+            self.project
+                .lanes(owner)
+                .ok_or_else(|| format!("No {owner}."))?;
+        }
+        self.checkpoint("Clear automation", None);
+        let lanes = self.lanes_mut(owner)?;
+        for lane in lanes
+            .iter_mut()
+            .filter(|lane| target.is_none_or(|t| t == lane.target))
+        {
+            lane.envelope = Default::default();
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Tell if a manual change turned off an arrangement lane.
+    pub fn has_automation_overrides(&self) -> bool {
+        self.project
+            .tracks()
+            .iter()
+            .flat_map(|t| &t.automation)
+            .any(|lane| lane.overridden)
+    }
+
+    /// Turn all lanes that a manual change turned off on again.
+    pub fn reenable_automation(&mut self) {
+        if !self.has_automation_overrides() {
+            return;
+        }
+        self.apply_everywhere(|project| {
+            let ids: Vec<TrackId> = project.tracks().iter().map(|t| t.id).collect();
+            for id in ids {
+                if let Some(track) = project.track_mut(id) {
+                    for lane in &mut track.automation {
+                        lane.overridden = false;
+                    }
+                }
+            }
+        });
+        self.automation.touches.clear();
+        self.rebuild_graph();
+    }
+
+    /// Tell if manual changes write automation while the transport plays.
+    pub fn automation_write(&self) -> bool {
+        self.automation.write
+    }
+
+    /// Turn the automation recording on or off.
+    pub fn set_automation_write(&mut self, on: bool) {
+        self.automation.write = on;
+        if !on {
+            self.end_touches(true);
+        }
+    }
+
+    /// Use a manual change of a parameter: write automation, or override the lane.
+    ///
+    /// The setters of the mixer, the devices and the instruments call this
+    /// after the change. MIDI learn uses the same setters, so a MIDI
+    /// controller also writes automation.
+    pub(super) fn touch_parameter(&mut self, track: TrackId, target: AutomationTarget, value: f32) {
+        if self.automation.write && self.settings.playing {
+            self.write_automation(track, target, value);
+            return;
+        }
+        let active = self
+            .project
+            .track(track)
+            .and_then(|t| lane(&t.automation, target))
+            .is_some_and(|lane| !lane.overridden && !lane.envelope.is_empty());
+        if !active {
+            return;
+        }
+        self.set_overridden(AutomationOwner::Track(track), target, true);
+        let name = self
+            .target_info(track, target)
+            .map_or_else(|| target.to_string(), |info| info.name);
+        self.notice(
+            NoticeKind::Info,
+            format!(
+                "The automation of {name} on track {track} is off now. \
+                 Use \"Re-enable automation\" to turn it on."
+            ),
+        );
+        self.rebuild_graph();
+    }
+
+    /// The track that a mixer channel or a device belongs to, or `None` for return tracks and the master.
+    pub(super) fn track_of_device(&self, device: sounder_engine::DeviceId) -> Option<TrackId> {
+        match self.project.device_location(device)? {
+            (ChannelTarget::Track(track), _) => Some(track),
+            _ => None,
+        }
+    }
+
+    /// End the touches that had no change for [`TOUCH_TIMEOUT`], or all touches.
+    /// Their lanes play again.
+    pub(super) fn end_touches(&mut self, all: bool) {
+        let now = Instant::now();
+        let mut ended = Vec::new();
+        self.automation.touches.retain(|(key, touch)| {
+            let done = all || now.duration_since(touch.time) >= TOUCH_TIMEOUT;
+            if done {
+                ended.push(*key);
+            }
+            !done
+        });
+        if ended.is_empty() {
+            return;
+        }
+        for (owner, target) in ended {
+            self.set_overridden(owner, target, false);
+        }
+        self.rebuild_graph();
+    }
+
+    /// Write one point of a touch at the current position.
+    fn write_automation(&mut self, track: TrackId, target: AutomationTarget, value: f32) {
+        let Some((owner, tick)) = self.write_position(track) else {
+            return;
+        };
+        let now = Instant::now();
+        let key = (owner, target);
+        let touch = self
+            .automation
+            .touches
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, touch)| *touch);
+        // No checkpoint here: the setter of the parameter made the undo step.
+        let hold = target.is_toggle();
+        let Ok(lanes) = self.lanes_mut(owner) else {
+            return;
+        };
+        let lane = lane_or_insert(lanes, target);
+        let started = touch.is_none();
+        match touch {
+            // A later point of the touch replaces the old points since the last point.
+            Some(touch) if tick > touch.tick => lane.envelope.clear_range(touch.tick, tick),
+            Some(_) => {}
+            // The first point of a touch keeps the old curve up to the touch.
+            None => {
+                if let Some(old) = lane.envelope.value_at(tick - ANCHOR_TICKS, hold)
+                    && tick >= ANCHOR_TICKS
+                {
+                    lane.envelope.insert(AutomationPoint {
+                        tick: tick - ANCHOR_TICKS,
+                        value: old,
+                    });
+                }
+            }
+        }
+        lane.envelope.insert(AutomationPoint { tick, value });
+        // The user value plays during the touch.
+        lane.overridden = true;
+        self.automation.touches.retain(|(k, _)| *k != key);
+        self.automation
+            .touches
+            .push((key, Touch { tick, time: now }));
+        if started {
+            self.rebuild_graph();
+        }
+    }
+
+    /// Give the owner and the position for an automation point of a track
+    /// now: the clip envelope of the session clip that plays on the track, or
+    /// the arrangement lane.
+    fn write_position(&self, track: TrackId) -> Option<(AutomationOwner, f64)> {
+        let position = self.settings.position;
+        let lane_status = self.lane_status(track);
+        let Some((scene, since)) = lane_status
+            .filter(|lane| !lane.arrangement)
+            .and_then(|lane| Some((lane.playing?, lane.since)))
+        else {
+            return Some((AutomationOwner::Track(track), position));
+        };
+        let slot = self.project.slot(track, scene)?;
+        let length = match &slot.clip {
+            SlotClip::Midi(clip) => clip.length(),
+            SlotClip::Audio(clip) => {
+                clip.params.content_frames() as f64
+                    / frames_per_tick(clip.sample_rate, self.settings.tempo)
+            }
+        };
+        let elapsed = (position - since).max(0.0);
+        let tick = if slot.clip.looped() && length > 0.0 {
+            elapsed % length
+        } else {
+            elapsed
+        };
+        Some((AutomationOwner::Slot(track, scene), tick))
+    }
+
+    /// Set the override flag of a lane in the project and in all undo states.
+    fn set_overridden(&mut self, owner: AutomationOwner, target: AutomationTarget, value: bool) {
+        self.apply_everywhere(|project| {
+            if let Some(lanes) = project.lanes_mut(owner) {
+                for lane in lanes.iter_mut().filter(|lane| lane.target == target) {
+                    lane.overridden = value;
+                }
+            }
+        });
+    }
+
+    fn lanes_mut(
+        &mut self,
+        owner: AutomationOwner,
+    ) -> Result<&mut Vec<sounder_model::AutomationLane>, String> {
+        self.project
+            .lanes_mut(owner)
+            .ok_or_else(|| format!("No {owner}."))
+    }
+
+    fn lane_index(
+        &self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+    ) -> Result<usize, String> {
+        let lanes = self
+            .project
+            .lanes(owner)
+            .ok_or_else(|| format!("No {owner}."))?;
+        lanes
+            .iter()
+            .position(|lane| lane.target == target)
+            .ok_or_else(|| format!("The {owner} has no {target} lane."))
+    }
+
+    fn check_target(
+        &self,
+        owner: AutomationOwner,
+        target: AutomationTarget,
+    ) -> Result<TargetInfo, String> {
+        self.project
+            .lanes(owner)
+            .ok_or_else(|| format!("No {owner}."))?;
+        self.target_info(owner.track(), target)
+            .ok_or_else(|| format!("Track {} has no {target}.", owner.track()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_scale_has_silence_at_bottom() {
+        assert_eq!(ValueScale::Gain.position_of(0.0), 0.0);
+        assert_eq!(ValueScale::Gain.value_at(0.0), 0.0);
+        let unity = ValueScale::Gain.position_of(1.0);
+        assert!((ValueScale::Gain.value_at(unity) - 1.0).abs() < 1e-4);
+        assert_eq!(ValueScale::Gain.format(0.0), "-inf dB");
+        assert_eq!(ValueScale::Gain.format(0.5), "-6.0 dB");
+    }
+
+    #[test]
+    fn pan_and_toggle_scales() {
+        assert_eq!(ValueScale::Pan.position_of(-1.0), 0.0);
+        assert_eq!(ValueScale::Pan.value_at(0.75), 0.5);
+        assert_eq!(ValueScale::Pan.format(-0.5), "L50");
+        assert_eq!(ValueScale::Pan.format(0.0), "C");
+        assert_eq!(ValueScale::Toggle.value_at(0.7), 1.0);
+        assert_eq!(ValueScale::Toggle.clamp(0.2), 0.0);
+        assert_eq!(ValueScale::Toggle.format(1.0), "on");
+    }
+
+    #[test]
+    fn param_scale_uses_parameter_range() {
+        let info = &sounder_dsp::synth::PARAMS[sounder_dsp::synth::CUTOFF];
+        let scale = ValueScale::Param(info);
+        assert_eq!(scale.clamp(1.0e9), info.max);
+        let middle = scale.value_at(0.5);
+        assert!((scale.position_of(middle) - 0.5).abs() < 1e-4);
+    }
+}

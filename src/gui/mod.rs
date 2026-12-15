@@ -14,7 +14,9 @@
 
 mod actions;
 mod arrangement;
+mod clip_editor;
 mod devices;
+mod envelope;
 mod instrument;
 mod keyboard;
 mod midi;
@@ -35,6 +37,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 use crate::controller::{Controller, Notice, NoticeKind};
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
+use clip_editor::ClipEditorUi;
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::MeterDisplay;
@@ -83,15 +86,17 @@ enum View {
     Arrangement,
     /// The channel strips.
     Mixer,
+    /// The clip editor: the notes of a MIDI clip and the clip envelopes of a slot.
+    Clip,
 }
 
 impl View {
-    /// The next view for the Tab key.
+    /// The next view for the Tab key. The clip editor is not in the cycle.
     fn next(self) -> Self {
         match self {
             Self::Session => Self::Arrangement,
             Self::Arrangement => Self::Mixer,
-            Self::Mixer => Self::Session,
+            Self::Mixer | Self::Clip => Self::Session,
         }
     }
 }
@@ -126,6 +131,7 @@ struct SounderApp {
     view: View,
     session: SessionUi,
     arrangement: ArrangementUi,
+    editor: ClipEditorUi,
     keyboard: ComputerKeyboard,
     show_midi: bool,
     midi_ports: MidiPorts,
@@ -146,6 +152,7 @@ impl SounderApp {
             view: View::Session,
             session: SessionUi::default(),
             arrangement: ArrangementUi::default(),
+            editor: ClipEditorUi::default(),
             keyboard: ComputerKeyboard::default(),
             show_midi: false,
             midi_ports: MidiPorts::default(),
@@ -395,7 +402,11 @@ impl eframe::App for SounderApp {
 
         egui::Panel::top("transport").show(ui, |ui| {
             ui.add_space(4.0);
-            transport::show(ui, controller.settings(), &mut actions);
+            let automation = transport::AutomationButtons {
+                write: controller.automation_write(),
+                overrides: controller.has_automation_overrides(),
+            };
+            transport::show(ui, controller.settings(), automation, &mut actions);
             ui.add_space(4.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -414,6 +425,10 @@ impl eframe::App for SounderApp {
                     .on_hover_text("The timeline with the clips of each track (Tab)");
                 ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
                     .on_hover_text("The channel strips (Tab)");
+                if self.editor.clip().is_some() {
+                    ui.selectable_value(&mut self.view, View::Clip, "Clip")
+                        .on_hover_text("The clip editor: notes and clip envelopes");
+                }
             });
             ui.separator();
             match self.view {
@@ -433,6 +448,7 @@ impl eframe::App for SounderApp {
                     self.limiter_gain,
                     &mut actions,
                 ),
+                View::Clip => clip_editor::show(ui, &controller, &mut self.editor, &mut actions),
             }
         });
 
@@ -496,6 +512,11 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenSampleDialog(track) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sample(track));
+                    continue;
+                }
+                Action::OpenEditor(clip) => {
+                    self.editor.open(clip);
+                    self.view = View::Clip;
                     continue;
                 }
                 Action::OpenMidiWindow => {

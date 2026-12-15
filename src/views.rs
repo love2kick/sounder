@@ -4,7 +4,7 @@ use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId, device_params};
-use sounder_model::{ChannelModel, Project, SlotState, TimelineContent};
+use sounder_model::{AutomationOwner, ChannelModel, MidiClip, Project, SlotState, TimelineContent};
 
 use crate::controller::{Controller, Meters, instrument_params, midi_inputs, midi_outputs};
 
@@ -156,6 +156,62 @@ pub fn print_clips(project: &Project, settings: &EngineSettings) {
     if empty {
         println!("No timeline clips.");
     }
+}
+
+/// Show the notes of a MIDI clip with their numbers. Positions are from the clip start.
+pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
+    let bars = clip.length() / f64::from(signature.ticks_per_bar());
+    println!(
+        "{} notes, clip length {bars:.2} bars{}",
+        clip.notes().len(),
+        if clip.looped { ", looped" } else { "" }
+    );
+    for (index, note) in clip.notes().iter().enumerate() {
+        println!(
+            "{:>4}  {}  {:>6} ticks  {:<4} ({})  velocity {}",
+            index + 1,
+            MusicalPosition::from_ticks(note.start, signature),
+            note.length.round(),
+            sounder_dsp::param::note_name(note.pitch),
+            note.pitch,
+            note.velocity
+        );
+    }
+}
+
+/// Show the automation lanes of a track or a slot with their points.
+pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Result<(), String> {
+    let lanes = controller
+        .project()
+        .lanes(owner)
+        .ok_or_else(|| format!("No {owner}."))?;
+    let signature = controller.settings().time_signature;
+    if lanes.is_empty() {
+        println!("The {owner} has no automation lanes.");
+    }
+    for lane in lanes {
+        let info = controller.target_info(owner.track(), lane.target);
+        let name = info
+            .as_ref()
+            .map_or_else(|| lane.target.to_string(), |i| i.name.clone());
+        let state = if lane.overridden {
+            " (off: manual change)"
+        } else {
+            ""
+        };
+        println!("{} [{}]{state}", name, lane.target);
+        for (index, point) in lane.envelope.points().iter().enumerate() {
+            let value = info
+                .as_ref()
+                .map_or_else(|| point.value.to_string(), |i| i.scale.format(point.value));
+            println!(
+                "  {:>3}  {}  {value}",
+                index + 1,
+                MusicalPosition::from_ticks(point.tick, signature)
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Give the volume, pan, mute and solo of a channel as text.

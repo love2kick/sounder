@@ -15,6 +15,7 @@
 //! [`Engine::new`] makes the engine and the [`EngineHandle`] with the other
 //! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
 
+mod automation;
 mod clip;
 mod devices;
 mod engine;
@@ -26,6 +27,7 @@ mod mixer;
 mod session;
 mod transport;
 
+pub use automation::instrument_params;
 pub use clip::{ClipPlayer, TransportFrame};
 pub use devices::{device_latency, device_params, param_changes_latency};
 pub use engine::{

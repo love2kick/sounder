@@ -7,6 +7,9 @@
 //!   the grid, if the snap is on.
 //! - The mouse wheel scrolls the tracks. Shift and the wheel scroll the time.
 //!   Ctrl and the wheel zoom.
+//! - A double-click on a MIDI clip opens it in the clip editor.
+//! - The automation lanes of a track are under its clips. The "A" button of
+//!   the track header adds a lane. See [`super::envelope`] for the edits.
 //!
 //! The view gives actions. The edits apply when the mouse button is released.
 
@@ -20,10 +23,13 @@ use eframe::egui::{
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TimeSignature};
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
-use sounder_model::{ClipId, Quantization, TimelineClip, TimelineContent, TrackModel};
+use sounder_model::{
+    AutomationOwner, ClipId, Quantization, TimelineClip, TimelineContent, TrackModel,
+};
 
 use super::actions::Action;
-use crate::controller::Controller;
+use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
+use crate::controller::{ClipRef, Controller};
 
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
@@ -31,8 +37,11 @@ const HEADER_WIDTH: f32 = 150.0;
 /// The height of the ruler in points.
 const RULER_HEIGHT: f32 = 26.0;
 
-/// The height of a track row in points.
+/// The height of the clip row of a track in points.
 const ROW_HEIGHT: f32 = 56.0;
+
+/// The height of an automation lane in points.
+const LANE_HEIGHT: f32 = 46.0;
 
 /// The width of the trim zone at each clip edge in points.
 const EDGE_WIDTH: f32 = 6.0;
@@ -137,8 +146,10 @@ pub struct ArrangementUi {
     loop_drag: Option<f64>,
     /// The waveform overviews, by the address of the audio data.
     peaks: HashMap<usize, Arc<Peaks>>,
-    /// The track rows of the last frame, for file drops.
+    /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
+    /// A drag of an automation point.
+    point_drag: Option<PointDrag>,
     /// The timeline area of the last frame.
     timeline: Rect,
 }
@@ -157,6 +168,7 @@ impl Default for ArrangementUi {
             loop_drag: None,
             peaks: HashMap::new(),
             rows: Vec::new(),
+            point_drag: None,
             timeline: Rect::NOTHING,
         }
     }
@@ -174,6 +186,15 @@ impl ArrangementUi {
 
     fn tick_of(&self, x: f32) -> f64 {
         self.scroll + f64::from(x - self.timeline.left()) / self.points_per_tick()
+    }
+
+    /// The time axis of the timeline, for the automation lanes.
+    fn axis(&self) -> TimeAxis {
+        TimeAxis {
+            left: self.timeline.left(),
+            scroll: self.scroll,
+            points_per_tick: self.points_per_tick(),
+        }
     }
 
     /// Give `tick` on the snap grid (the nearest step), or `tick` without snap.
@@ -246,18 +267,20 @@ pub fn show(
 
     let project = controller.project();
     let tracks = project.tracks();
-    let rows_height = tracks.len() as f32 * ROW_HEIGHT;
+    let heights: Vec<f32> = tracks.iter().map(track_height).collect();
+    let rows_height: f32 = heights.iter().sum();
     let max_scroll = (rows_height - state.timeline.height()).max(0.0);
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
+    let mut top = state.timeline.top() - state.track_scroll;
     state.rows = tracks
         .iter()
-        .enumerate()
-        .map(|(index, track)| {
-            let top = state.timeline.top() + index as f32 * ROW_HEIGHT - state.track_scroll;
+        .zip(&heights)
+        .map(|(track, height)| {
             let rect = Rect::from_min_size(
                 Pos2::new(area.left(), top),
-                Vec2::new(area.width(), ROW_HEIGHT),
+                Vec2::new(area.width(), *height),
             );
+            top += height;
             (track.id, rect)
         })
         .collect();
@@ -315,6 +338,7 @@ pub fn show(
         for clip in &track.clips {
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
+        automation_lanes(ui, controller, state, track, index, color, actions);
     }
     draw_drag_preview(ui, state, controller);
 
@@ -536,12 +560,85 @@ fn follow_play_head(state: &mut ArrangementUi, position: f64) {
 }
 
 /// Give the timeline part of the row of track `index`.
+/// The clip row of track `index` in the timeline area.
 fn row_timeline_rect(state: &ArrangementUi, index: usize) -> Rect {
-    let top = state.timeline.top() + index as f32 * ROW_HEIGHT - state.track_scroll;
+    let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
     Rect::from_min_max(
         Pos2::new(state.timeline.left(), top),
         Pos2::new(state.timeline.right(), top + ROW_HEIGHT),
     )
+}
+
+/// The height of a track: the clip row and the automation lanes.
+fn track_height(track: &TrackModel) -> f32 {
+    ROW_HEIGHT + track.automation.len() as f32 * LANE_HEIGHT
+}
+
+/// Give the rectangle of automation lane `lane` of track `index`, from `left` to `right`.
+fn lane_rect(state: &ArrangementUi, index: usize, lane: usize, left: f32, right: f32) -> Rect {
+    let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top())
+        + ROW_HEIGHT
+        + lane as f32 * LANE_HEIGHT;
+    Rect::from_min_max(
+        Pos2::new(left, top + 1.0),
+        Pos2::new(right, top + LANE_HEIGHT - 1.0),
+    )
+}
+
+/// Show the automation lanes of a track in the timeline area.
+fn automation_lanes(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    track: &TrackModel,
+    index: usize,
+    color: Color32,
+    actions: &mut Vec<Action>,
+) {
+    let signature = controller.settings().time_signature;
+    let axis = state.axis();
+    let snap_state = (state.snap, state.timeline);
+    let snap = |tick: f64| {
+        match snap_state.0.ticks(signature) {
+            Some(step) => (tick / step).round() * step,
+            None => tick.round(),
+        }
+        .max(0.0)
+    };
+    let owner = AutomationOwner::Track(track.id);
+    for (number, lane) in track.automation.iter().enumerate() {
+        let rect = lane_rect(
+            state,
+            index,
+            number,
+            snap_state.1.left(),
+            snap_state.1.right(),
+        );
+        if !rect.intersects(state.timeline) {
+            continue;
+        }
+        let Some(info) = controller.target_info(track.id, lane.target) else {
+            continue;
+        };
+        let edit = LaneEdit {
+            owner,
+            target: lane.target,
+            points: lane.envelope.points(),
+            scale: info.scale,
+            overridden: lane.overridden,
+            color: color.gamma_multiply(1.4),
+        };
+        envelope::show_lane(
+            ui,
+            rect,
+            state.timeline,
+            &axis,
+            &edit,
+            &snap,
+            &mut state.point_drag,
+            actions,
+        );
+    }
 }
 
 /// Draw the row backgrounds and the bar and beat lines.
@@ -714,11 +811,10 @@ fn track_headers(
         ui.visuals().strong_text_color(),
     );
     for (index, track) in project.tracks().iter().enumerate() {
+        lane_headers(ui, controller, state, track, index, column, actions);
+        let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
         let row = Rect::from_min_size(
-            Pos2::new(
-                column.left(),
-                state.timeline.top() + index as f32 * ROW_HEIGHT - state.track_scroll,
-            ),
+            Pos2::new(column.left(), top),
             Vec2::new(HEADER_WIDTH, ROW_HEIGHT),
         );
         if !row.intersects(column) {
@@ -731,6 +827,15 @@ fn track_headers(
             ui.visuals().panel_fill
         };
         let visible = row.intersect(column);
+        // The header takes a click before the buttons: the buttons are on top of it.
+        let header = ui.interact(
+            visible,
+            Id::unique(("arrangement header", track.id)),
+            Sense::click(),
+        );
+        if header.clicked() {
+            state.selected_track = Some(track.id);
+        }
         ui.painter().rect_filled(visible, 0.0, fill);
         ui.painter().rect_filled(
             Rect::from_min_size(row.min, Vec2::new(4.0, ROW_HEIGHT)).intersect(column),
@@ -794,13 +899,84 @@ fn track_headers(
                 ChannelParam::Solo(!track.channel.solo),
             ));
         }
-        let header = ui.interact(
-            visible,
-            Id::unique(("arrangement header", track.id)),
-            Sense::click(),
+        let existing: Vec<_> = track.automation.iter().map(|l| l.target).collect();
+        let targets = controller.automation_targets(track.id);
+        ui.put(button(106.0), |ui: &mut Ui| {
+            ui.menu_button("A", |ui| {
+                ui.label(RichText::new("Add an automation lane").strong());
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for info in targets.iter().filter(|t| !existing.contains(&t.target)) {
+                            if ui.button(&info.name).clicked() {
+                                actions.push(Action::AddAutomationLane(
+                                    AutomationOwner::Track(track.id),
+                                    info.target,
+                                ));
+                                ui.close();
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("Add an automation lane")
+        });
+    }
+}
+
+/// Show the headers of the automation lanes of a track: the name and a remove button.
+fn lane_headers(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &ArrangementUi,
+    track: &TrackModel,
+    index: usize,
+    column: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let owner = AutomationOwner::Track(track.id);
+    for (number, lane) in track.automation.iter().enumerate() {
+        let rect = lane_rect(state, index, number, column.left(), column.right());
+        if rect.top() < column.top() || rect.bottom() > column.bottom() {
+            continue;
+        }
+        ui.painter()
+            .rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+        let name = controller
+            .target_info(track.id, lane.target)
+            .map_or_else(|| lane.target.to_string(), |info| info.name);
+        let short: String = name.chars().take(20).collect();
+        let color = if lane.overridden {
+            Color32::GRAY
+        } else {
+            ui.visuals().text_color()
+        };
+        ui.painter().text(
+            rect.left_top() + Vec2::new(10.0, 4.0),
+            Align2::LEFT_TOP,
+            short,
+            FontId::proportional(11.0),
+            color,
         );
-        if header.clicked() {
-            state.selected_track = Some(track.id);
+        let remove = Rect::from_min_size(
+            Pos2::new(rect.right() - 26.0, rect.top() + 20.0),
+            Vec2::new(22.0, 20.0),
+        );
+        if ui
+            .put(remove, Button::new("✕"))
+            .on_hover_text(format!("Remove the lane \"{name}\" and its points"))
+            .clicked()
+        {
+            actions.push(Action::RemoveAutomationLane(owner, lane.target));
+        }
+        if lane.overridden {
+            ui.painter().text(
+                Pos2::new(rect.left() + 10.0, rect.top() + 24.0),
+                Align2::LEFT_TOP,
+                "off",
+                FontId::proportional(10.0),
+                Color32::GRAY,
+            );
         }
     }
 }
@@ -893,6 +1069,10 @@ fn clip_block(
         state.selected = Some(clip.id);
         state.selected_track = Some(track.id);
     }
+    let is_midi = matches!(clip.content, TimelineContent::Midi(_));
+    if response.double_clicked() && is_midi {
+        actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+    }
     // A drag starts after the pointer moved a few points: use the press position.
     let press = ui.input(|input| input.pointer.press_origin());
     if response.drag_started()
@@ -965,6 +1145,10 @@ fn clip_block(
         .interact_pointer_pos()
         .map(|p| state.snapped(state.tick_of(p.x), signature));
     response.context_menu(|ui| {
+        if is_midi && ui.button("Edit notes…").clicked() {
+            actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+            ui.close();
+        }
         if ui.button("Split here").clicked() {
             actions.push(Action::SplitClip(
                 clip.id,
@@ -1121,7 +1305,7 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
     };
     let rect = Rect::from_x_y_ranges(
         state.x_of(start)..=state.x_of(end),
-        row.top() + 2.0..=row.bottom() - 2.0,
+        row.top() + 2.0..=row.top() + ROW_HEIGHT - 2.0,
     );
     let painter = ui.painter_at(state.timeline);
     painter.rect_stroke(

@@ -15,6 +15,10 @@
 //!
 //! The FX return track has a tempo-synced delay and a reverb. The drums have
 //! a compressor and the bass has an EQ.
+//!
+//! Automation: the filter hats fade in over the first two bars, and the
+//! cutoff of the chord synth opens and closes on the timeline (bars 9 to 17).
+//! The chord clip in the "Full" scene has its own cutoff envelope.
 
 use std::path::{Path, PathBuf};
 
@@ -22,8 +26,8 @@ use sounder_core::level::db_to_gain;
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 use sounder_dsp::effects::{compressor, echo, eq, reverb};
 use sounder_dsp::synth;
-use sounder_engine::{ChannelParam, ChannelTarget, DeviceKind, InstrumentKind};
-use sounder_model::{MidiClip, Note};
+use sounder_engine::{ChannelParam, ChannelTarget, DeviceKind, InstrumentKind, TrackId};
+use sounder_model::{AutomationOwner, AutomationTarget, MidiClip, Note};
 
 use crate::controller::Controller;
 
@@ -70,6 +74,19 @@ const CHORDS_SYNTH: &[(usize, f32)] = &[
     (synth::SUSTAIN, 0.35),
     (synth::RELEASE, 0.15),
 ];
+
+/// The cutoff of the chord synth on the timeline: (bar, cutoff in Hz).
+const CHORDS_SWEEP: &[(u64, f32)] = &[(9, 400.0), (13, 2_500.0), (17, 700.0)];
+
+/// The scene of the chord clip with a clip envelope.
+const CHORDS_ENVELOPE_SCENE: usize = 2;
+
+/// The cutoff envelope of that chord clip: (beat from the clip start, cutoff in Hz).
+/// The clip is 16 beats long, so the sweep repeats with each loop of the clip.
+const CHORDS_CLIP_SWEEP: &[(u32, f32)] = &[(0, 600.0), (8, 3_200.0), (16, 600.0)];
+
+/// The track that fades in at the start, and the bar where the fade ends.
+const FADE_IN: (&str, u64) = ("Filter hats", 3);
 
 /// The chords of the four bars (they follow the bass loop: A, A, F, G).
 const CHORDS: [[u8; 3]; 4] = [[57, 60, 64], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
@@ -314,9 +331,13 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
         controller.add_scene(scene);
     }
 
+    let mut fade_in = None;
     for track in TRACKS {
         let path = dir.join("audio").join(track.file);
         let id = controller.load_placed(path, track.name, track.clips)?;
+        if track.name == FADE_IN.0 {
+            fade_in = Some((id, db_to_gain(track.volume_db)));
+        }
         let target = ChannelTarget::Track(id);
         controller.set_channel(target, ChannelParam::Volume(db_to_gain(track.volume_db)))?;
         controller.set_channel(target, ChannelParam::Pan(track.pan))?;
@@ -343,8 +364,36 @@ pub fn load(controller: &mut Controller, dir: &Path) -> Result<(), String> {
     }
     let (bar, repeats) = CHORDS_TIMELINE;
     controller.put_on_timeline(chords, CHORD_SCENES[0], bar, repeats)?;
+    // Automation after all manual settings: a manual change would turn a lane off.
+    add_automation(controller, chords, fade_in)?;
     // The demo setup is not an edit of the user: undo starts after it.
     controller.clear_history();
+    Ok(())
+}
+
+/// Add the automation of the demo: the fade-in of a track (track and its
+/// volume), the cutoff sweep of the chord track and the clip envelope.
+fn add_automation(
+    controller: &mut Controller,
+    chords: TrackId,
+    fade_in: Option<(TrackId, f32)>,
+) -> Result<(), String> {
+    let signature = controller.settings().time_signature;
+    let bar = |bar: u64| sounder_core::time::bar_to_ticks(bar, signature);
+    if let Some((track, volume)) = fade_in {
+        let owner = AutomationOwner::Track(track);
+        controller.add_automation_point(owner, AutomationTarget::Volume, 0.0, 0.0)?;
+        controller.add_automation_point(owner, AutomationTarget::Volume, bar(FADE_IN.1), volume)?;
+    }
+    let cutoff = AutomationTarget::Instrument(synth::CUTOFF);
+    for &(at, hz) in CHORDS_SWEEP {
+        controller.add_automation_point(AutomationOwner::Track(chords), cutoff, bar(at), hz)?;
+    }
+    let owner = AutomationOwner::Slot(chords, CHORDS_ENVELOPE_SCENE);
+    let beat = f64::from(TICKS_PER_QUARTER);
+    for &(at, hz) in CHORDS_CLIP_SWEEP {
+        controller.add_automation_point(owner, cutoff, f64::from(at) * beat, hz)?;
+    }
     Ok(())
 }
 
@@ -470,5 +519,19 @@ mod tests {
     #[test]
     fn chord_scenes_exist() {
         assert!(CHORD_SCENES.iter().all(|&s| s < SCENES.len()));
+    }
+
+    #[test]
+    fn automation_points_are_in_range() {
+        let info = &synth::PARAMS[synth::CUTOFF];
+        let sweep = CHORDS_SWEEP.iter().map(|(_, hz)| *hz);
+        for hz in sweep.chain(CHORDS_CLIP_SWEEP.iter().map(|(_, hz)| *hz)) {
+            assert_eq!(info.clamp(hz), hz);
+        }
+        assert!(CHORD_SCENES.contains(&CHORDS_ENVELOPE_SCENE));
+        assert!(TRACKS.iter().any(|t| t.name == FADE_IN.0));
+        // The clip envelope ends at the clip end: the chord clip is 16 beats long.
+        let beats = chord_clip().length() / f64::from(TICKS_PER_QUARTER);
+        assert_eq!(f64::from(CHORDS_CLIP_SWEEP.last().unwrap().0), beats);
     }
 }

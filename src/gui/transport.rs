@@ -15,9 +15,24 @@ const MAX_LOOP_BARS: u64 = 1_000;
 /// The highest bar that the loop start field accepts.
 const MAX_BAR: u64 = 9_999;
 
+/// The automation state for the transport bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutomationButtons {
+    /// Tells if manual changes write automation while the transport plays.
+    pub write: bool,
+    /// Tells if a manual change turned off a lane.
+    pub overrides: bool,
+}
+
 /// Show the transport bar. Add the actions of the user to `actions`.
-pub fn show(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
+pub fn show(
+    ui: &mut Ui,
+    settings: &EngineSettings,
+    automation: AutomationButtons,
+    actions: &mut Vec<Action>,
+) {
+    // A narrow window puts the last controls on a second line.
+    ui.horizontal_wrapped(|ui| {
         if ui.button("⏮").on_hover_text("Go to bar 1").clicked() {
             actions.push(Action::ToStart);
         }
@@ -68,6 +83,26 @@ pub fn show(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
 
         ui.separator();
         loop_controls(ui, settings, actions);
+
+        ui.separator();
+        let mut write = automation.write;
+        if ui
+            .toggle_value(&mut write, "● Automation")
+            .on_hover_text(
+                "Automation recording: while the transport plays, changes of volume, pan, \
+                 mute, sends and device parameters write automation points",
+            )
+            .changed()
+        {
+            actions.push(Action::AutomationWrite(write));
+        }
+        if ui
+            .add_enabled(automation.overrides, Button::new("Re-enable automation"))
+            .on_hover_text("Turn on again the lanes that a manual change turned off")
+            .clicked()
+        {
+            actions.push(Action::ReenableAutomation);
+        }
 
         ui.separator();
         if ui.button("Load files…").clicked() {

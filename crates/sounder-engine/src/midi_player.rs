@@ -64,6 +64,11 @@ impl MidiPlayer {
         self
     }
 
+    /// The clip.
+    pub(crate) fn clip(&self) -> &MidiClip {
+        &self.clip
+    }
+
     /// Tell if both players play the same clip data.
     pub(crate) fn same_clip(&self, other: &MidiPlayer) -> bool {
         Arc::ptr_eq(&self.clip, &other.clip)

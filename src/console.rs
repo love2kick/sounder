@@ -10,7 +10,9 @@ use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
-use sounder_model::ClipId;
+use sounder_model::{AutomationOwner, AutomationTarget, ClipId};
+
+use crate::controller::ClipRef;
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -46,6 +48,22 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   redo                Do the last undone edit again.
   rec on|off          Start or stop the arrangement recording: the audio input goes to the
                       armed audio tracks, and the session clips that play go to the timeline.
+Notes (CLIP is a timeline clip like c3, or a slot TRACK:SCENE like 10:2;
+POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
+  notes <CLIP>        Show the notes of a MIDI clip with their numbers.
+  addnote <CLIP> <POS> <TICKS> <PITCH> [VEL]  Add a note. 960 ticks are one quarter note.
+  delnote <CLIP> <N>  Remove note N.
+  quantize <CLIP> <Q> [STRENGTH] [ends]  Move the notes to the grid Q (1/16, 1/8, 1/4, 1, 2, 4).
+                      STRENGTH is 0 to 100 % (default 100). `ends` also moves the note ends.
+Automation (OWNER is a track like 3, or a slot TRACK:SCENE for clip envelopes;
+TARGET is volume, pan, mute, send:r1, d3:2 (device d3, parameter 2) or inst:4;
+POS is on the timeline for a track, from the clip start for a slot):
+  auto <OWNER>        Show the automation lanes and their points.
+  autopoint <OWNER> <TARGET> <POS> <VALUE>  Add a point. A gain can be in dB (`-6db`).
+  autodel <OWNER> <TARGET> <N>  Remove point N.
+  autoclear <OWNER> [TARGET]    Remove the points of one lane or of all lanes.
+  autorec on|off      Write automation from manual changes while the transport plays.
+  reenable            Turn on again the lanes that a manual change turned off.
 Session (SCENE is a scene number from 1):
   session             Show the clip slots: tracks are columns, scenes are rows.
   launch <TRACK> <SCENE>   Press a clip slot. The launch mode of the slot gives the effect.
@@ -206,6 +224,37 @@ pub enum ConsoleCommand {
     ClipLoop(ClipId, Option<u64>),
     /// Turn warp on with the original tempo in BPM, or off (`None`).
     Warp(ClipId, Option<f64>),
+    /// Show the notes of a MIDI clip.
+    Notes(ClipRef),
+    /// Add a note to a MIDI clip.
+    AddNote {
+        /// The clip.
+        clip: ClipRef,
+        /// The start from the clip start.
+        start: BarPosition,
+        /// The length in ticks.
+        length: f64,
+        /// The MIDI note number.
+        pitch: u8,
+        /// The velocity.
+        velocity: u8,
+    },
+    /// Remove a note (index from 0) of a MIDI clip.
+    DeleteNote(ClipRef, usize),
+    /// Quantize the notes of a MIDI clip: grid, strength from 0 to 1, note ends too.
+    Quantize(ClipRef, Quantization, f32, bool),
+    /// Show the automation lanes of a track or a slot.
+    Automation(AutomationOwner),
+    /// Add an automation point.
+    AutoPoint(AutomationOwner, AutomationTarget, BarPosition, f32),
+    /// Remove an automation point (index from 0).
+    AutoDelete(AutomationOwner, AutomationTarget, usize),
+    /// Remove the points of one lane or of all lanes.
+    AutoClear(AutomationOwner, Option<AutomationTarget>),
+    /// Turn the automation recording on or off.
+    AutoRecord(bool),
+    /// Turn on again the overridden lanes.
+    Reenable,
     /// Undo the last edit.
     Undo,
     /// Do the last undone edit again.
@@ -467,6 +516,56 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("cliploop", [track, bars]) => {
             ConsoleCommand::ClipLoop(parse_clip(track)?, Some(parse_loop_bars(bars)?))
         }
+        ("notes", [clip]) => ConsoleCommand::Notes(parse_clip_ref(clip)?),
+        ("addnote", [clip, start, length, pitch]) => ConsoleCommand::AddNote {
+            clip: parse_clip_ref(clip)?,
+            start: parse_bar_position(start)?,
+            length: parse_ticks(length)?,
+            pitch: parse_midi_value(pitch)?,
+            velocity: 100,
+        },
+        ("addnote", [clip, start, length, pitch, velocity]) => ConsoleCommand::AddNote {
+            clip: parse_clip_ref(clip)?,
+            start: parse_bar_position(start)?,
+            length: parse_ticks(length)?,
+            pitch: parse_midi_value(pitch)?,
+            velocity: parse_velocity(velocity)?,
+        },
+        ("delnote", [clip, number]) => {
+            ConsoleCommand::DeleteNote(parse_clip_ref(clip)?, parse_position(number)?)
+        }
+        ("quantize", [clip, grid, rest @ ..]) if rest.len() <= 2 => {
+            let ends = rest.contains(&"ends");
+            let strength = match rest.iter().find(|word| **word != "ends") {
+                Some(value) => parse_percent(value)?,
+                None => 1.0,
+            };
+            ConsoleCommand::Quantize(
+                parse_clip_ref(clip)?,
+                parse_quantization(grid)?,
+                strength,
+                ends,
+            )
+        }
+        ("auto", [owner]) => ConsoleCommand::Automation(parse_owner(owner)?),
+        ("autopoint", [owner, target, position, value]) => ConsoleCommand::AutoPoint(
+            parse_owner(owner)?,
+            parse_automation_target(target)?,
+            parse_bar_position(position)?,
+            parse_automation_value(value)?,
+        ),
+        ("autodel", [owner, target, number]) => ConsoleCommand::AutoDelete(
+            parse_owner(owner)?,
+            parse_automation_target(target)?,
+            parse_position(number)?,
+        ),
+        ("autoclear", [owner]) => ConsoleCommand::AutoClear(parse_owner(owner)?, None),
+        ("autoclear", [owner, target]) => ConsoleCommand::AutoClear(
+            parse_owner(owner)?,
+            Some(parse_automation_target(target)?),
+        ),
+        ("autorec", [state]) => ConsoleCommand::AutoRecord(parse_on_off(state)?),
+        ("reenable", []) => ConsoleCommand::Reenable,
         ("session", []) => ConsoleCommand::Session,
         ("launch", [track, scene]) => {
             ConsoleCommand::LaunchSlot(parse_track(track)?, parse_scene(scene)?)
@@ -550,7 +649,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
-            | "undo" | "redo" | "rec",
+            | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
+            | "autopoint" | "autodel" | "autoclear" | "autorec" | "reenable",
             _,
         ) => {
             return Err(format!(
@@ -718,6 +818,64 @@ fn parse_bar_position(value: &str) -> Result<BarPosition, String> {
         return Err(message());
     }
     Ok(BarPosition { bar, beat, tick })
+}
+
+/// Read a MIDI clip: a timeline clip (`c3`) or a slot (`TRACK:SCENE`, like `10:2`).
+fn parse_clip_ref(value: &str) -> Result<ClipRef, String> {
+    match value.split_once(':') {
+        Some((track, scene)) => Ok(ClipRef::Slot(parse_track(track)?, parse_scene(scene)?)),
+        None => parse_clip(value).map(ClipRef::Timeline),
+    }
+}
+
+/// Read an automation owner: a track (`3`) or a slot (`TRACK:SCENE`, like `10:2`).
+fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
+    match value.split_once(':') {
+        Some((track, scene)) => Ok(AutomationOwner::Slot(
+            parse_track(track)?,
+            parse_scene(scene)?,
+        )),
+        None => parse_track(value).map(AutomationOwner::Track),
+    }
+}
+
+fn parse_automation_target(value: &str) -> Result<AutomationTarget, String> {
+    AutomationTarget::parse(value).ok_or_else(|| {
+        format!(
+            "`{value}` is not an automation target. Type volume, pan, mute, send:r1, d3:2 or inst:4."
+        )
+    })
+}
+
+/// Read an automation value: a number, a gain in dB (`-6db`), or `on` and `off` (1 and 0).
+fn parse_automation_value(value: &str) -> Result<f32, String> {
+    match value {
+        "on" => return Ok(1.0),
+        "off" => return Ok(0.0),
+        _ => {}
+    }
+    match value.to_ascii_lowercase().strip_suffix("db") {
+        Some(db) => Ok(db_to_gain(parse_number(db)?)),
+        None => parse_number(value),
+    }
+}
+
+/// Read a length in ticks (more than 0).
+fn parse_ticks(value: &str) -> Result<f64, String> {
+    let ticks: f64 = parse_number(value)?;
+    if ticks.is_nan() || ticks <= 0.0 {
+        return Err("The length must be more than 0 ticks.".into());
+    }
+    Ok(ticks)
+}
+
+/// Read a percent from 0 to 100. Give a part from 0 to 1.
+fn parse_percent(value: &str) -> Result<f32, String> {
+    let percent: f32 = parse_number(value.trim_end_matches('%'))?;
+    if !(0.0..=100.0).contains(&percent) {
+        return Err("The strength must be 0 to 100 %.".into());
+    }
+    Ok(percent / 100.0)
 }
 
 /// Read a clip ID: `c3` or `3`.
@@ -1290,5 +1448,107 @@ mod tests {
             parse("totimeline 1 2 5 8"),
             Ok(Some(ConsoleCommand::ToTimeline(TrackId(1), 1, 5, 8)))
         );
+    }
+
+    #[test]
+    fn reads_note_commands() {
+        assert_eq!(
+            parse("notes 10:2"),
+            Ok(Some(ConsoleCommand::Notes(ClipRef::Slot(TrackId(10), 1))))
+        );
+        assert_eq!(
+            parse("addnote c4 1.2 480 60"),
+            Ok(Some(ConsoleCommand::AddNote {
+                clip: ClipRef::Timeline(ClipId(4)),
+                start: BarPosition {
+                    bar: 1,
+                    beat: 2,
+                    tick: 0
+                },
+                length: 480.0,
+                pitch: 60,
+                velocity: 100,
+            }))
+        );
+        assert_eq!(
+            parse("delnote c4 3"),
+            Ok(Some(ConsoleCommand::DeleteNote(
+                ClipRef::Timeline(ClipId(4)),
+                2
+            )))
+        );
+        assert_eq!(
+            parse("quantize c4 1/16 50 ends"),
+            Ok(Some(ConsoleCommand::Quantize(
+                ClipRef::Timeline(ClipId(4)),
+                Quantization::Sixteenth,
+                0.5,
+                true
+            )))
+        );
+        assert_eq!(
+            parse("quantize 3:1 1/8"),
+            Ok(Some(ConsoleCommand::Quantize(
+                ClipRef::Slot(TrackId(3), 0),
+                Quantization::Eighth,
+                1.0,
+                false
+            )))
+        );
+        assert!(parse("quantize c4 1/16 150").is_err());
+        assert!(parse("addnote c4 1 0 60").is_err());
+    }
+
+    #[test]
+    fn reads_automation_commands() {
+        let Ok(Some(ConsoleCommand::AutoPoint(owner, target, position, value))) =
+            parse("autopoint 2 volume 3.1 -6db")
+        else {
+            panic!("`autopoint` must give a point");
+        };
+        assert_eq!(owner, AutomationOwner::Track(TrackId(2)));
+        assert_eq!(target, AutomationTarget::Volume);
+        assert_eq!(position.bar, 3);
+        assert!((value - 0.501).abs() < 1e-3);
+        assert_eq!(
+            parse("autopoint 2:1 mute 1 on"),
+            Ok(Some(ConsoleCommand::AutoPoint(
+                AutomationOwner::Slot(TrackId(2), 0),
+                AutomationTarget::Mute,
+                BarPosition {
+                    bar: 1,
+                    beat: 1,
+                    tick: 0
+                },
+                1.0
+            )))
+        );
+        assert_eq!(
+            parse("autodel 2 d3:1 2"),
+            Ok(Some(ConsoleCommand::AutoDelete(
+                AutomationOwner::Track(TrackId(2)),
+                AutomationTarget::Device(DeviceId(3), 0),
+                1
+            )))
+        );
+        assert_eq!(
+            parse("autoclear 2"),
+            Ok(Some(ConsoleCommand::AutoClear(
+                AutomationOwner::Track(TrackId(2)),
+                None
+            )))
+        );
+        assert_eq!(
+            parse("autorec on"),
+            Ok(Some(ConsoleCommand::AutoRecord(true)))
+        );
+        assert_eq!(parse("reenable"), Ok(Some(ConsoleCommand::Reenable)));
+        assert_eq!(
+            parse("auto 4"),
+            Ok(Some(ConsoleCommand::Automation(AutomationOwner::Track(
+                TrackId(4)
+            ))))
+        );
+        assert!(parse("autopoint 2 gain 1 0.5").is_err());
     }
 }

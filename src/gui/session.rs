@@ -13,7 +13,7 @@ use sounder_engine::{InstrumentKind, LaunchMode, Quantization, TrackId};
 use sounder_model::{SlotState, TrackModel};
 
 use super::actions::Action;
-use crate::controller::Controller;
+use crate::controller::{ClipRef, Controller};
 
 /// The width of a slot cell in points.
 const CELL_WIDTH: f32 = 130.0;
@@ -313,6 +313,17 @@ fn slot_cell(
             ui.separator();
         } else if track_model.is_midi() && ui.button("Record here").clicked() {
             actions.push(Action::RecordSlot(track, scene));
+            ui.close();
+        }
+        if slot.is_some()
+            && ui
+                .button("Edit clip…")
+                .on_hover_text(
+                    "Open the clip editor: the notes of a MIDI clip and the clip envelopes",
+                )
+                .clicked()
+        {
+            actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
             ui.close();
         }
         if ui.button("Load file…").clicked() {

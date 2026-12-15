@@ -22,17 +22,19 @@ use sounder_engine::{
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
 use sounder_model::{
-    AudioTimelineClip, ClipModel, History, Project, SlotClip, SlotModel, SlotState, TimelineClip,
-    TimelineContent,
+    AudioTimelineClip, AutomationTarget, ClipModel, History, Project, SlotClip, SlotModel,
+    SlotState, TimelineClip, TimelineContent,
 };
 
 use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
+mod automation;
 mod devices;
 mod midi;
 mod timeline;
 
+pub use automation::{ClipRef, ValueScale};
 pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
 
 /// The time between two tries to open the output again after a device loss.
@@ -130,6 +132,7 @@ pub struct Controller {
     /// The undo and redo history of the project.
     history: History,
     timeline: timeline::TimelineState,
+    automation: automation::AutomationState,
 }
 
 impl Controller {
@@ -156,6 +159,7 @@ impl Controller {
             learn: midi::Learn::default(),
             history: History::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
+            automation: automation::AutomationState::default(),
         }
     }
 
@@ -238,6 +242,8 @@ impl Controller {
             self.handle_import(done);
         }
         self.handle_warp_results();
+        // A stop of the transport ends all automation touches.
+        self.end_touches(!self.settings.playing);
 
         if self.restart_at.is_some_and(|at| Instant::now() >= at) {
             self.try_restart();
@@ -524,6 +530,19 @@ impl Controller {
             ChannelParam::Solo(solo) => channel.solo = solo,
         }
         self.send(Command::SetChannel(target, param));
+        if let ChannelTarget::Track(track) = target {
+            let automation = match param {
+                ChannelParam::Volume(volume) => Some((AutomationTarget::Volume, volume)),
+                ChannelParam::Pan(pan) => Some((AutomationTarget::Pan, pan)),
+                ChannelParam::Mute(mute) => {
+                    Some((AutomationTarget::Mute, f32::from(u8::from(mute))))
+                }
+                ChannelParam::Solo(_) => None,
+            };
+            if let Some((automation, value)) = automation {
+                self.touch_parameter(track, automation, value);
+            }
+        }
         Ok(())
     }
 
@@ -582,6 +601,7 @@ impl Controller {
             level,
             pre_fader,
         });
+        self.touch_parameter(track, AutomationTarget::Send(target), level);
         Ok(())
     }
 
@@ -1071,6 +1091,7 @@ impl Controller {
                         ..clip
                     }),
                     mode: LaunchMode::default(),
+                    envelopes: Vec::new(),
                 };
                 if undo {
                     self.checkpoint("Load into slot", None);

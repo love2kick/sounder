@@ -158,6 +158,23 @@ impl DeviceChain {
         true
     }
 
+    /// Set a parameter from automation. The value from the model stays stored,
+    /// so [`DeviceChain::restore_param`] can bring it back.
+    pub(crate) fn automate_param(&mut self, id: DeviceId, index: usize, value: f32) {
+        if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) {
+            node.device.set_param(index, value);
+        }
+    }
+
+    /// Set a parameter back to its value from the model after automation.
+    pub(crate) fn restore_param(&mut self, id: DeviceId, index: usize) {
+        if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id)
+            && let Some(value) = node.params.get(index)
+        {
+            node.device.set_param(index, *value);
+        }
+    }
+
     /// Turn the bypass of a device on or off. Give `false` if the device is not in this chain.
     pub(crate) fn set_bypass(&mut self, id: DeviceId, bypass: bool) -> bool {
         let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {

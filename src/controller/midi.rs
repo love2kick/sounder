@@ -13,8 +13,8 @@ use sounder_engine::{
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
 use sounder_model::{
-    InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample, SlotClip, SlotModel,
-    TimelineContent, notes_from_recording,
+    AutomationTarget, InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample,
+    SlotClip, SlotModel, TimelineContent, notes_from_recording,
 };
 
 use super::{Controller, NoticeKind, file_name};
@@ -76,10 +76,7 @@ pub(super) struct Learn {
 
 /// Give the parameter list of an instrument kind.
 pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
-    match kind {
-        InstrumentKind::Synth => &sounder_dsp::synth::PARAMS,
-        InstrumentKind::Sampler => &sounder_dsp::sampler::PARAMS,
-    }
+    sounder_engine::instrument_params(kind)
 }
 
 /// Give the default instrument of a kind.
@@ -177,6 +174,7 @@ impl Controller {
             *stored = value;
         }
         self.send(Command::SetInstrumentParam(track, index, value));
+        self.touch_parameter(track, AutomationTarget::Instrument(index), value);
         Ok(value)
     }
 
@@ -364,6 +362,7 @@ impl Controller {
             file: None,
             clip: SlotClip::Midi(Arc::new(clip)),
             mode: LaunchMode::default(),
+            envelopes: Vec::new(),
         };
         if self.project.slot(track, finished.slot).is_none() {
             self.checkpoint("Record MIDI", None);
@@ -412,6 +411,7 @@ impl Controller {
             file: None,
             clip: SlotClip::Midi(Arc::new(clip)),
             mode: LaunchMode::default(),
+            envelopes: Vec::new(),
         };
         let _ = self.project.set_slot(track, scene, Some(slot));
         self.rebuild_graph();

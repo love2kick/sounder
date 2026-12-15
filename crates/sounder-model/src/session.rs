@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 
+use crate::automation::AutomationLane;
 use crate::clip::ClipModel;
 use crate::midi::MidiClip;
 
@@ -200,6 +201,22 @@ pub struct SlotModel {
     pub clip: SlotClip,
     /// What a press and a release do.
     pub mode: LaunchMode,
+    /// The clip envelopes. The point positions are ticks from the clip launch.
+    /// While the clip plays, they replace the arrangement automation of the track.
+    pub envelopes: Vec<AutomationLane>,
+}
+
+impl SlotModel {
+    /// Make a slot with a clip, the default launch mode and no clip envelopes.
+    pub fn new(name: impl Into<String>, file: Option<PathBuf>, clip: SlotClip) -> Self {
+        Self {
+            name: name.into(),
+            file,
+            clip,
+            mode: LaunchMode::default(),
+            envelopes: Vec::new(),
+        }
+    }
 }
 
 /// A row of the Session view.

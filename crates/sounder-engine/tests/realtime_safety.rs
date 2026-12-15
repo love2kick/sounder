@@ -182,6 +182,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
         file: None,
         clip: SlotClip::Audio(clip),
         mode,
+        envelopes: Vec::new(),
     }
 }
 
@@ -314,6 +315,7 @@ fn midi_project() -> Project {
             file: None,
             clip: SlotClip::Midi(Arc::clone(&clip)),
             mode: LaunchMode::Trigger,
+            envelopes: Vec::new(),
         };
         project
             .set_slot(track, 0, Some(slot))
@@ -576,4 +578,131 @@ fn timeline_clips_and_warp_need_no_allocation() {
     let returned = std::iter::from_fn(|| handle.pop_returned()).count();
     assert_eq!(returned, graphs_sent);
     assert!(block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+}
+
+/// Give a lane with points (tick, value).
+fn automation_lane(
+    target: sounder_model::AutomationTarget,
+    points: &[(f64, f32)],
+) -> sounder_model::AutomationLane {
+    let points = points
+        .iter()
+        .map(|&(tick, value)| sounder_model::AutomationPoint { tick, value })
+        .collect();
+    sounder_model::AutomationLane {
+        target,
+        envelope: sounder_model::Envelope::new(points),
+        overridden: false,
+    }
+}
+
+#[test]
+fn automation_and_note_edits_need_no_allocation() {
+    use sounder_model::AutomationTarget;
+
+    let settings = EngineSettings {
+        launch_quantization: Quantization::Sixteenth,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut block = vec![0.0_f32; 256 * 2];
+
+    // An audio track with mixer, send and device lanes, and a slot with clip envelopes.
+    let mut project = midi_project();
+    let ret = project.add_return("FX");
+    let audio = project.add_audio_track("audio", None, memory_clip());
+    project.set_send(audio, ret, 0.5, false);
+    let utility = project
+        .add_device(
+            ChannelTarget::Track(audio),
+            DeviceKind::Utility,
+            defaults(device_params(DeviceKind::Utility)),
+        )
+        .unwrap();
+    let filter = project
+        .add_device(
+            ChannelTarget::Track(audio),
+            DeviceKind::Filter,
+            defaults(device_params(DeviceKind::Filter)),
+        )
+        .unwrap();
+    let ramp = [(0.0, 0.0), (1_920.0, 1.0), (3_840.0, 0.2)];
+    project.track_mut(audio).unwrap().automation = vec![
+        automation_lane(AutomationTarget::Volume, &ramp),
+        automation_lane(AutomationTarget::Pan, &[(0.0, -1.0), (3_840.0, 1.0)]),
+        automation_lane(
+            AutomationTarget::Mute,
+            &[(0.0, 0.0), (2_000.0, 1.0), (2_400.0, 0.0)],
+        ),
+        automation_lane(AutomationTarget::Send(ret), &ramp),
+        automation_lane(
+            AutomationTarget::Device(utility, 0),
+            &[(0.0, -12.0), (3_840.0, 6.0)],
+        ),
+        automation_lane(
+            AutomationTarget::Device(filter, 0),
+            &[(0.0, 0.0), (960.0, 1.0)],
+        ),
+    ];
+    let mut slot = session_slot(LaunchMode::Trigger, true);
+    slot.envelopes = vec![
+        automation_lane(AutomationTarget::Volume, &ramp),
+        automation_lane(
+            AutomationTarget::Device(utility, 1),
+            &[(0.0, -1.0), (960.0, 1.0)],
+        ),
+    ];
+    project.set_slot(audio, 0, Some(slot)).unwrap();
+    // The synth (track 1) gets an instrument lane.
+    project.track_mut(TrackId(1)).unwrap().automation = vec![automation_lane(
+        AutomationTarget::Instrument(sounder_dsp::synth::CUTOFF),
+        &[(0.0, 200.0), (3_840.0, 4_000.0)],
+    )];
+    engine.set_graph(compile(&project, 48_000));
+    handle.send(Command::Play).unwrap();
+
+    for i in 0..400 {
+        match i {
+            40 => handle.send(Command::PressSlot(audio, 0)).unwrap(),
+            60 => handle
+                .send(Command::TrackNote(TrackId(1), 64, 100))
+                .unwrap(),
+            70 => handle.send(Command::TrackNote(TrackId(1), 64, 0)).unwrap(),
+            100 => {
+                // A manual change overrides the volume lane: a new graph without it.
+                project.track_mut(audio).unwrap().automation[0].overridden = true;
+                handle
+                    .send(Command::SwapGraph(compile(&project, 48_000)))
+                    .unwrap();
+            }
+            150 => handle.send(Command::BackToArrangement).unwrap(),
+            200 => {
+                // A note edit of the MIDI clip, and the removal of the pan lane.
+                let track = project.track_mut(TrackId(1)).unwrap();
+                if let TimelineContent::Midi(midi) = &mut track.clips[0].content {
+                    let notes = vec![sounder_model::Note {
+                        start: 120.0,
+                        length: 480.0,
+                        pitch: 72,
+                        velocity: 100,
+                    }];
+                    midi.clip = Arc::new(midi.clip.with_notes(notes));
+                }
+                project.track_mut(audio).unwrap().automation.remove(1);
+                handle
+                    .send(Command::SwapGraph(compile(&project, 48_000)))
+                    .unwrap();
+            }
+            250 => handle.send(Command::Locate(960.0)).unwrap(),
+            300 => handle.send(Command::Stop).unwrap(),
+            320 => handle.send(Command::Play).unwrap(),
+            _ => {}
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+        while let Some(graph) = handle.pop_returned() {
+            drop(graph);
+        }
+    }
+    assert!(block.iter().all(|s| s.is_finite()));
 }

@@ -27,6 +27,12 @@
 //!
 //! The clip players read the sum of the three latencies ahead of the
 //! transport, so the output stays in time with the transport and the metronome.
+//!
+//! Automation: each track has its arrangement lanes and the clip envelopes of
+//! its slots. The graph reads them every [`AUTOMATION_STEP`] frames at the
+//! position of the clip players (see [`crate::automation`]). The arrangement
+//! lanes run while the track plays its arrangement. The clip envelopes of a
+//! slot run while its clip plays.
 
 use std::sync::Arc;
 
@@ -37,6 +43,9 @@ use sounder_model::{
     RecordedEvent, ReturnId, TimelineContent, TrackId,
 };
 
+use crate::automation::{
+    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_lanes,
+};
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::DeviceChain;
 use crate::midi::{MidiMessage, NoteBuffer, TimedMidi};
@@ -52,6 +61,36 @@ const SEND_RAMP_SECONDS: f32 = 0.02;
 struct SendNode {
     level: SmoothedValue,
     pre_fader: bool,
+    /// The automated level, while automation controls the send.
+    auto: Option<Automated>,
+    /// The length of a level ramp in frames.
+    ramp: u32,
+}
+
+impl SendNode {
+    fn next_level(&mut self) -> f32 {
+        let level = self.level.next_value();
+        match &mut self.auto {
+            Some(auto) => auto.next_value(),
+            None => level,
+        }
+    }
+
+    fn automate(&mut self, value: Option<f32>) {
+        match value {
+            Some(level) => automate(
+                &mut self.auto,
+                self.level.current(),
+                level.max(0.0),
+                self.ramp,
+            ),
+            None => {
+                if let Some(auto) = self.auto.take() {
+                    self.level = auto.release(self.level.target());
+                }
+            }
+        }
+    }
 }
 
 /// The instrument of a MIDI track in the render graph.
@@ -88,6 +127,10 @@ struct TrackNode {
     /// The note events of the current frame.
     notes: NoteBuffer,
     session: SessionLane,
+    /// The arrangement automation lanes.
+    automation: Vec<LaneNode>,
+    /// The clip envelopes of each slot (scene index), in the order of the session slots.
+    slot_automation: Vec<Vec<LaneNode>>,
     devices: DeviceChain,
     /// The delay that brings this track to the latency of the slowest track.
     compensation: DelayLine,
@@ -119,6 +162,8 @@ pub struct RenderGraph {
     latency: u32,
     /// The samples per tick that the devices know, to tell them a tempo change.
     tempo: f64,
+    /// The frames until the next automation read.
+    automation_countdown: u32,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -199,6 +244,8 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
                             send_ramp,
                         ),
                         pre_fader: send.is_some_and(|s| s.pre_fader),
+                        auto: None,
+                        ramp: send_ramp,
                     }
                 })
                 .collect();
@@ -214,6 +261,16 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
                 midi_out: track.midi_out,
                 notes: NoteBuffer::default(),
                 session: SessionLane::new(track, sample_rate),
+                automation: compile_lanes(&track.automation, track, project.returns()),
+                slot_automation: track
+                    .slots
+                    .iter()
+                    .map(|slot| {
+                        slot.as_ref().map_or_else(Vec::new, |slot| {
+                            compile_lanes(&slot.envelopes, track, project.returns())
+                        })
+                    })
+                    .collect(),
                 compensation: DelayLine::new((track_latency - devices.latency()) as usize),
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
@@ -245,6 +302,7 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
         master: ChannelStrip::new(project.master(), rate),
         latency,
         tempo: 0.0,
+        automation_countdown: 0,
     });
     graph.update_solo();
     graph
@@ -350,8 +408,10 @@ impl RenderGraph {
                 let old_index = old.returns.iter().position(|r| r.id == ret.id);
                 if let Some(old_send) = old_index.and_then(|i| previous.sends.get(i)) {
                     send.level = continued(old_send.level, send.level.target());
+                    send.auto = old_send.auto;
                 }
             }
+            track.continue_automation();
         }
         for ret in &mut self.returns {
             if let Some(previous) = old.returns.iter_mut().find(|r| r.id == ret.id) {
@@ -364,7 +424,21 @@ impl RenderGraph {
         self.master.take_state_from(&old.master);
         // Tell the devices the tempo at the next frame.
         self.tempo = 0.0;
+        // Read the automation at the next frame.
+        self.automation_countdown = 0;
         self.update_solo();
+    }
+
+    /// Start or end a note on the instrument of a track (velocity 0 ends it).
+    /// The user hears a note of the piano roll this way.
+    pub(crate) fn track_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
+        if let Some(node) = self.track_mut(track).filter(|t| t.instrument.is_some()) {
+            if velocity > 0 {
+                node.notes.note_on(pitch, velocity);
+            } else {
+                node.notes.note_off(pitch);
+            }
+        }
     }
 
     /// Change a value of a mixer channel. Give `false` if the channel does not exist.
@@ -659,6 +733,17 @@ impl RenderGraph {
         for ret in &mut self.returns {
             ret.input = (0.0, 0.0);
         }
+        if self.automation_countdown == 0 {
+            self.automation_countdown = AUTOMATION_STEP;
+            let mut mute_changed = false;
+            for track in &mut self.tracks {
+                mute_changed |= track.read_automation(ahead.position, ahead.samples_per_tick);
+            }
+            if mute_changed {
+                self.update_solo();
+            }
+        }
+        self.automation_countdown -= 1;
 
         let mut sum = (0.0, 0.0);
         for track in &mut self.tracks {
@@ -715,7 +800,7 @@ impl RenderGraph {
             let (left, right) = track.compensation.process(left, right);
             let (pre, post) = track.strip.process(left, right);
             for (send, ret) in track.sends.iter_mut().zip(&mut self.returns) {
-                let level = send.level.next_value();
+                let level = send.next_level();
                 let source = if send.pre_fader { pre } else { post };
                 ret.input.0 += source.0 * level;
                 ret.input.1 += source.1 * level;
@@ -733,6 +818,131 @@ impl RenderGraph {
         }
         let (left, right) = self.master_devices.process(sum.0, sum.1);
         self.master.process(left, right).1
+    }
+}
+
+impl TrackNode {
+    /// Read the automation at `position` (ticks) and set the parameters.
+    ///
+    /// First the lanes that stopped give their parameters back to the values
+    /// of the model. Then the active lanes set their values. Give `true` if
+    /// the mute changed. Does not allocate.
+    fn read_automation(&mut self, position: f64, samples_per_tick: f64) -> bool {
+        let arrangement = self.session.is_arrangement();
+        let playing = self.session.playing_phase(position, samples_per_tick);
+        let playing_slot = playing.map(|(slot, _)| slot);
+        let mut mute_changed = false;
+
+        for index in 0..self.automation.len() {
+            let lane = &mut self.automation[index];
+            if lane.applied && !arrangement {
+                lane.applied = false;
+                let target = lane.target;
+                mute_changed |= self.set_target(target, None);
+            }
+        }
+        for slot in 0..self.slot_automation.len() {
+            for index in 0..self.slot_automation[slot].len() {
+                let lane = &mut self.slot_automation[slot][index];
+                if lane.applied && playing_slot != Some(slot) {
+                    lane.applied = false;
+                    let target = lane.target;
+                    mute_changed |= self.set_target(target, None);
+                }
+            }
+        }
+
+        if arrangement {
+            for index in 0..self.automation.len() {
+                let lane = &mut self.automation[index];
+                let (target, value) = (lane.target, lane.value_at(position));
+                lane.applied = true;
+                mute_changed |= self.set_target(target, Some(value));
+            }
+        }
+        if let Some((slot, phase)) = playing {
+            for index in 0..self.slot_automation.get(slot).map_or(0, Vec::len) {
+                let lane = &mut self.slot_automation[slot][index];
+                let (target, value) = (lane.target, lane.value_at(phase));
+                lane.applied = true;
+                mute_changed |= self.set_target(target, Some(value));
+            }
+        }
+        mute_changed
+    }
+
+    /// Set a parameter from automation, or give it back to the model value (`None`).
+    /// Give `true` if the mute changed.
+    fn set_target(&mut self, target: LaneTarget, value: Option<f32>) -> bool {
+        match target {
+            LaneTarget::Volume => self.strip.automate_volume(value),
+            LaneTarget::Pan => self.strip.automate_pan(value),
+            LaneTarget::Mute => return self.strip.automate_mute(value.map(|v| v >= 0.5)),
+            LaneTarget::Send(index) => {
+                if let Some(send) = self.sends.get_mut(index) {
+                    send.automate(value);
+                }
+            }
+            LaneTarget::Device(id, index) => match value {
+                Some(value) => self.devices.automate_param(id, index, value),
+                None => self.devices.restore_param(id, index),
+            },
+            LaneTarget::Instrument(index) => {
+                if let Some(node) = &mut self.instrument {
+                    let model = node.params.get(index).copied();
+                    if let Some(value) = value.or(model) {
+                        node.instrument.set_param(index, value);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Tell if a lane of the track (arrangement or clip envelope) has the target.
+    fn has_lane(&self, target: LaneTarget) -> bool {
+        self.automation
+            .iter()
+            .chain(self.slot_automation.iter().flatten())
+            .any(|lane| lane.target == target)
+    }
+
+    /// After a graph swap: mark the lanes of the mixer values that automation
+    /// controls as applied, and end the automation of mixer values without a
+    /// lane. Does not allocate.
+    ///
+    /// The device and instrument parameters need nothing here: the swap sets
+    /// them to the model values, and the next automation read sets them again.
+    fn continue_automation(&mut self) {
+        let (volume, pan, mute) = self.strip.automated();
+        let is_automated = |target: LaneTarget, sends: &[SendNode]| match target {
+            LaneTarget::Volume => volume,
+            LaneTarget::Pan => pan,
+            LaneTarget::Mute => mute,
+            LaneTarget::Send(index) => sends.get(index).is_some_and(|s| s.auto.is_some()),
+            LaneTarget::Device(..) | LaneTarget::Instrument(_) => false,
+        };
+        for lane in self
+            .automation
+            .iter_mut()
+            .chain(self.slot_automation.iter_mut().flatten())
+        {
+            lane.applied = is_automated(lane.target, &self.sends);
+        }
+        if volume && !self.has_lane(LaneTarget::Volume) {
+            self.strip.automate_volume(None);
+        }
+        if pan && !self.has_lane(LaneTarget::Pan) {
+            self.strip.automate_pan(None);
+        }
+        if mute && !self.has_lane(LaneTarget::Mute) {
+            self.strip.automate_mute(None);
+        }
+        for index in 0..self.sends.len() {
+            if self.sends[index].auto.is_some() && !self.has_lane(LaneTarget::Send(index)) {
+                self.sends[index].automate(None);
+            }
+        }
     }
 }
 
@@ -1005,5 +1215,152 @@ mod tests {
         assert!(!graph.set_channel(ChannelTarget::Track(TrackId(1)), ChannelParam::Mute(true)));
         assert!(!graph.set_send(TrackId(1), ReturnId(1), 1.0, false));
         assert!(graph.set_channel(ChannelTarget::Master, ChannelParam::Volume(0.5)));
+    }
+
+    fn envelope(points: &[(f64, f32)]) -> sounder_model::Envelope {
+        sounder_model::Envelope::new(
+            points
+                .iter()
+                .map(|&(tick, value)| sounder_model::AutomationPoint { tick, value })
+                .collect(),
+        )
+    }
+
+    fn lane(
+        target: sounder_model::AutomationTarget,
+        points: &[(f64, f32)],
+    ) -> sounder_model::AutomationLane {
+        sounder_model::AutomationLane {
+            target,
+            envelope: envelope(points),
+            overridden: false,
+        }
+    }
+
+    #[test]
+    fn volume_lane_fades_track() {
+        // At 120 BPM, one tick is 25 samples: tick 960 is sample 24000.
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        project.track_mut(track).unwrap().automation = vec![lane(
+            sounder_model::AutomationTarget::Volume,
+            &[(0.0, 1.0), (1_920.0, 0.0)],
+        )];
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 47_000);
+        assert!((out[24_000] - 0.25).abs() < 0.002, "{}", out[24_000]);
+        assert!((out[36_000] - 0.125).abs() < 0.002, "{}", out[36_000]);
+        assert!(out[46_999] < 0.02);
+    }
+
+    #[test]
+    fn overridden_lane_does_not_play_and_swap_gives_value_back() {
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        project.track_mut(track).unwrap().automation =
+            vec![lane(sounder_model::AutomationTarget::Volume, &[(0.0, 0.0)])];
+        let mut graph = compile(&project, RATE);
+        let mut transport = playing_transport();
+        assert!(last(&mut graph, &mut transport, 2_000).abs() < 1e-6);
+
+        project.track_mut(track).unwrap().automation[0].overridden = true;
+        let mut next = compile(&project, RATE);
+        next.take_state_from(&mut graph);
+        let out = run(&mut next, &mut transport, 2_000);
+        assert!(out[0] < 0.01, "the release ramps from the automated value");
+        assert!((out[1_999] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mute_lane_switches_at_its_points() {
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        project.track_mut(track).unwrap().automation = vec![lane(
+            sounder_model::AutomationTarget::Mute,
+            &[(0.0, 0.0), (400.0, 1.0)],
+        )];
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 12_000);
+        assert!((out[9_000] - 0.5).abs() < 1e-6);
+        assert_eq!(out[11_000], 0.0, "muted from sample 10000");
+    }
+
+    #[test]
+    fn device_lane_sets_parameter() {
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        let device = project
+            .add_device(
+                ChannelTarget::Track(track),
+                sounder_model::DeviceKind::Utility,
+                sounder_dsp::param::defaults(&sounder_dsp::effects::utility::PARAMS),
+            )
+            .unwrap();
+        project.track_mut(track).unwrap().automation = vec![lane(
+            sounder_model::AutomationTarget::Device(device, sounder_dsp::effects::utility::GAIN),
+            &[(0.0, -6.0206)],
+        )];
+        let mut graph = compile(&project, RATE);
+        let out = last(&mut graph, &mut playing_transport(), 10_000);
+        assert!((out - 0.25).abs() < 1e-3, "{out}");
+    }
+
+    #[test]
+    fn clip_envelope_plays_with_slot_and_replaces_arrangement_lane() {
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 0.0);
+        project.add_scene("A");
+        let buffer = AudioBuffer::new(RATE, vec![vec![0.5; 48_000], vec![0.5; 48_000]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: RATE,
+            params: ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                looped: true,
+                ..ClipParams::full(48_000, 0.0, RATE as f32)
+            },
+        };
+        let mut slot =
+            sounder_model::SlotModel::new("s", None, sounder_model::SlotClip::Audio(clip));
+        // The clip is 1920 ticks long: the envelope repeats with it.
+        slot.envelopes = vec![lane(
+            sounder_model::AutomationTarget::Volume,
+            &[(0.0, 0.0), (1_920.0, 1.0)],
+        )];
+        project.set_slot(track, 0, Some(slot)).unwrap();
+        project.track_mut(track).unwrap().automation = vec![lane(
+            sounder_model::AutomationTarget::Volume,
+            &[(0.0, 0.25)],
+        )];
+        let mut graph = compile(&project, RATE);
+        let mut transport = playing_transport();
+        let out = run(&mut graph, &mut transport, 2_000);
+        assert!(
+            (out[1_999] - 0.125).abs() < 1e-3,
+            "the arrangement lane plays"
+        );
+
+        graph.press_slot(track, 0, true);
+        let out = run(&mut graph, &mut transport, 72_000);
+        // Half of the clip after the launch: the clip envelope is at 0.5.
+        assert!((out[24_000] - 0.25).abs() < 0.01, "{}", out[24_000]);
+        // The envelope starts again with the second pass of the clip.
+        assert!(out[48_100] < 0.01, "{}", out[48_100]);
+    }
+
+    #[test]
+    fn track_note_plays_instrument() {
+        let mut project = Project::new();
+        let instrument = sounder_model::InstrumentModel {
+            kind: InstrumentKind::Synth,
+            params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
+            sample: None,
+        };
+        let track = project.add_midi_track("synth", instrument);
+        let mut graph = compile(&project, RATE);
+        graph.track_note(track, 60, 100);
+        let out = run(&mut graph, &mut playing_transport(), 4_000);
+        assert!(out.iter().any(|s| s.abs() > 0.01));
     }
 }

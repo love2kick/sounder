@@ -3,6 +3,7 @@
 //! The UI thread owns the model and changes it. The engine never reads the
 //! model directly. It gets a compiled render graph instead.
 
+pub mod automation;
 pub mod clip;
 pub mod device;
 pub mod history;
@@ -11,12 +12,15 @@ pub mod project;
 pub mod session;
 pub mod timeline;
 
+pub use automation::{
+    AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, Envelope, POINT_EPSILON,
+};
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
 pub use midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, RecordedEvent,
-    SamplerSample, notes_from_recording,
+    SamplerSample, notes_from_recording, quantize_notes,
 };
 pub use project::{
     ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,

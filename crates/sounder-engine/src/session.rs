@@ -157,6 +157,16 @@ impl SlotPlayer {
         }
     }
 
+    /// Give the content length in ticks at `samples_per_tick`, and tell if the content repeats.
+    fn length(&self, samples_per_tick: f64) -> (f64, bool) {
+        match self {
+            Self::Audio { base, .. } => {
+                (base.content_frames() as f64 / samples_per_tick, base.looped)
+            }
+            Self::Midi(player) => (player.clip().length(), player.clip().looped),
+        }
+    }
+
     /// Tell if the fade or the note ends after a release are complete.
     fn is_silent(&self) -> bool {
         match self {
@@ -302,6 +312,30 @@ impl SessionLane {
     /// The slot (scene index) that records now, or `None`.
     pub(crate) fn recording_slot(&self) -> Option<usize> {
         self.recording.map(|r| r.slot)
+    }
+
+    /// Give the slot that plays and the position in its content in ticks, or `None`.
+    ///
+    /// The position counts from the launch. A looped clip starts again at its
+    /// content length. The clip envelopes of the slot use this position.
+    pub(crate) fn playing_phase(
+        &self,
+        position: f64,
+        samples_per_tick: f64,
+    ) -> Option<(usize, f64)> {
+        let slot = self.playing?;
+        let node = self.slots.get(slot)?.as_ref()?;
+        let elapsed = position - self.since;
+        if node.state != VoiceState::Playing || elapsed < 0.0 {
+            return None;
+        }
+        let (length, looped) = node.player.length(samples_per_tick);
+        let phase = if looped && length > 0.0 {
+            elapsed % length
+        } else {
+            elapsed
+        };
+        Some((slot, phase))
     }
 
     /// Tell if the track plays its arrangement clip.
@@ -714,6 +748,7 @@ mod tests {
                 },
             }),
             mode,
+            envelopes: Vec::new(),
         }
     }
 
@@ -734,6 +769,7 @@ mod tests {
                 true,
             ))),
             mode: LaunchMode::Trigger,
+            envelopes: Vec::new(),
         }
     }
 

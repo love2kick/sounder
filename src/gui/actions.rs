@@ -11,9 +11,9 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, LoopRange,
     Quantization, ReturnId, TrackId,
 };
-use sounder_model::ClipId;
+use sounder_model::{AutomationOwner, AutomationTarget, ClipId, Note};
 
-use crate::controller::{Controller, LearnTarget};
+use crate::controller::{ClipRef, Controller, LearnTarget};
 
 /// The file name extensions for the file dialog.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -167,6 +167,28 @@ pub enum Action {
     DeviceBypass(DeviceId, bool),
     /// Set a parameter of an effect device (device, parameter index, value).
     DeviceParam(DeviceId, usize, f32),
+    /// Open a clip in the clip editor (piano roll and clip envelopes).
+    OpenEditor(ClipRef),
+    /// Replace the notes of a MIDI clip. The text names the undo step.
+    SetNotes(ClipRef, Vec<Note>, String),
+    /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
+    PreviewNote(TrackId, u8, u8),
+    /// Add an empty automation lane.
+    AddAutomationLane(AutomationOwner, AutomationTarget),
+    /// Remove an automation lane with its points.
+    RemoveAutomationLane(AutomationOwner, AutomationTarget),
+    /// Add an automation point (position in ticks, value).
+    AddAutomationPoint(AutomationOwner, AutomationTarget, f64, f32),
+    /// Move an automation point (index, new position in ticks, new value).
+    MoveAutomationPoint(AutomationOwner, AutomationTarget, usize, f64, f32),
+    /// Remove an automation point (index).
+    RemoveAutomationPoint(AutomationOwner, AutomationTarget, usize),
+    /// Remove the points of one lane, or of all lanes of the owner.
+    ClearAutomation(AutomationOwner, Option<AutomationTarget>),
+    /// Turn the automation recording on or off.
+    AutomationWrite(bool),
+    /// Turn on again the lanes that a manual change turned off.
+    ReenableAutomation,
 }
 
 /// The number of times that "put on timeline" repeats a clip.
@@ -196,7 +218,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::OpenFileDialog
         | Action::OpenMidiWindow
         | Action::OpenSlotDialog(..)
-        | Action::OpenSampleDialog(_) => {}
+        | Action::OpenSampleDialog(_)
+        | Action::OpenEditor(_) => {}
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
@@ -291,6 +314,28 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeviceParam(id, index, value) => {
             controller.set_device_param(id, index, value)?;
         }
+        Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
+        Action::PreviewNote(track, pitch, velocity) => {
+            controller.preview_note(track, pitch, velocity);
+        }
+        Action::AddAutomationLane(owner, target) => {
+            controller.add_automation_lane(owner, target)?
+        }
+        Action::RemoveAutomationLane(owner, target) => {
+            controller.remove_automation_lane(owner, target)?;
+        }
+        Action::AddAutomationPoint(owner, target, tick, value) => {
+            controller.add_automation_point(owner, target, tick, value)?;
+        }
+        Action::MoveAutomationPoint(owner, target, index, tick, value) => {
+            controller.move_automation_point(owner, target, index, tick, value)?;
+        }
+        Action::RemoveAutomationPoint(owner, target, index) => {
+            controller.remove_automation_point(owner, target, index)?;
+        }
+        Action::ClearAutomation(owner, target) => controller.clear_automation(owner, target)?,
+        Action::AutomationWrite(on) => controller.set_automation_write(on),
+        Action::ReenableAutomation => controller.reenable_automation(),
     }
     Ok(())
 }

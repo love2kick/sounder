@@ -3,6 +3,8 @@
 use sounder_dsp::{SmoothedValue, constant_power_pan};
 use sounder_model::ChannelModel;
 
+use crate::automation::{Automated, automate};
+
 /// The length of a volume or pan ramp in seconds.
 const VALUE_RAMP_SECONDS: f32 = 0.02;
 
@@ -63,7 +65,8 @@ pub enum ChannelParam {
 
 /// One mixer channel: volume, constant-power pan, mute and solo, with a meter.
 ///
-/// All value changes use a short ramp, so a change has no click.
+/// All value changes use a short ramp, so a change has no click. Automation
+/// replaces the volume, the pan and the mute of the model while it runs.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChannelStrip {
     volume: SmoothedValue,
@@ -72,6 +75,11 @@ pub(crate) struct ChannelStrip {
     activity: SmoothedValue,
     mute: bool,
     solo: bool,
+    /// The length of a value ramp in frames.
+    ramp: u32,
+    auto_volume: Option<Automated>,
+    auto_pan: Option<Automated>,
+    auto_mute: Option<bool>,
     pub(crate) meter: Meter,
 }
 
@@ -85,8 +93,68 @@ impl ChannelStrip {
             activity: SmoothedValue::new(if model.mute { 0.0 } else { 1.0 }, mute_ramp),
             mute: model.mute,
             solo: model.solo,
+            ramp: value_ramp,
+            auto_volume: None,
+            auto_pan: None,
+            auto_mute: None,
             meter: Meter::default(),
         }
+    }
+
+    /// Set the automated volume (linear gain), or end the volume automation (`None`).
+    pub(crate) fn automate_volume(&mut self, value: Option<f32>) {
+        match value {
+            Some(gain) => automate(
+                &mut self.auto_volume,
+                self.volume.current(),
+                gain.max(0.0),
+                self.ramp,
+            ),
+            None => {
+                if let Some(auto) = self.auto_volume.take() {
+                    self.volume = auto.release(self.volume.target());
+                }
+            }
+        }
+    }
+
+    /// Set the automated pan (-1 to 1), or end the pan automation (`None`).
+    pub(crate) fn automate_pan(&mut self, value: Option<f32>) {
+        match value {
+            Some(pan) => automate(
+                &mut self.auto_pan,
+                self.pan.current(),
+                pan.clamp(-1.0, 1.0),
+                self.ramp,
+            ),
+            None => {
+                if let Some(auto) = self.auto_pan.take() {
+                    self.pan = auto.release(self.pan.target());
+                }
+            }
+        }
+    }
+
+    /// Set the automated mute, or end the mute automation (`None`).
+    ///
+    /// Give `true` if the effective mute changed: then the caller must update the solo state.
+    pub(crate) fn automate_mute(&mut self, value: Option<bool>) -> bool {
+        let before = self.is_muted();
+        self.auto_mute = value;
+        before != self.is_muted()
+    }
+
+    fn is_muted(&self) -> bool {
+        self.auto_mute.unwrap_or(self.mute)
+    }
+
+    /// Tell if automation controls the volume, the pan or the mute.
+    pub(crate) fn automated(&self) -> (bool, bool, bool) {
+        (
+            self.auto_volume.is_some(),
+            self.auto_pan.is_some(),
+            self.auto_mute.is_some(),
+        )
     }
 
     pub(crate) fn is_solo(&self) -> bool {
@@ -105,7 +173,7 @@ impl ChannelStrip {
     /// Start a fade if mute or solo changed. `solo_active` tells if any channel
     /// in the same group (tracks or returns) is soloed.
     pub(crate) fn update_activity(&mut self, solo_active: bool) {
-        let target = if self.mute || (solo_active && !self.solo) {
+        let target = if self.is_muted() || (solo_active && !self.solo) {
             0.0
         } else {
             1.0
@@ -117,18 +185,32 @@ impl ChannelStrip {
 
     /// Process one frame. Give the signal before the channel (pre-fader) and after it.
     pub(crate) fn process(&mut self, left: f32, right: f32) -> ((f32, f32), (f32, f32)) {
-        let volume = self.volume.next_value() * self.activity.next_value();
-        let (pan_left, pan_right) = constant_power_pan(self.pan.next_value());
+        let mut volume = self.volume.next_value();
+        if let Some(auto) = &mut self.auto_volume {
+            volume = auto.next_value();
+        }
+        let mut pan = self.pan.next_value();
+        if let Some(auto) = &mut self.auto_pan {
+            pan = auto.next_value();
+        }
+        let volume = volume * self.activity.next_value();
+        let (pan_left, pan_right) = constant_power_pan(pan);
         let post = (left * volume * pan_left, right * volume * pan_right);
         self.meter.add(post.0, post.1);
         ((left, right), post)
     }
 
     /// Continue the ramps and the meter of `old`, with the targets of this channel.
+    ///
+    /// The automated values continue too. The new graph ends them if it has
+    /// no lane for them.
     pub(crate) fn take_state_from(&mut self, old: &ChannelStrip) {
         self.volume = continued(old.volume, self.volume.target());
         self.pan = continued(old.pan, self.pan.target());
         self.activity = continued(old.activity, self.activity.target());
+        self.auto_volume = old.auto_volume;
+        self.auto_pan = old.auto_pan;
+        self.auto_mute = old.auto_mute;
         self.meter = old.meter;
     }
 }
@@ -220,5 +302,33 @@ mod tests {
         new.take_state_from(&old);
         assert!(run(&mut new, 1).0 > 0.49, "no jump to the new volume");
         assert!(run(&mut new, 2_000).0.abs() < 1e-6);
+    }
+
+    #[test]
+    fn automation_replaces_volume_and_release_ramps_back() {
+        let mut strip = ChannelStrip::new(&ChannelModel::default(), SAMPLE_RATE);
+        strip.automate_volume(Some(0.0));
+        // The start ramp is the normal value ramp (20 ms): no click.
+        assert!(run(&mut strip, 1).0 > 0.3);
+        assert!(run(&mut strip, 2_000).0.abs() < 1e-6);
+        strip.automate_volume(None);
+        assert!(
+            run(&mut strip, 1).0 < 0.01,
+            "the release ramps from the automated value"
+        );
+        let out = run(&mut strip, 2_000).0;
+        assert!((out - 0.5).abs() < 1e-5, "{out}");
+    }
+
+    #[test]
+    fn automated_mute_reports_change_and_silences() {
+        let mut strip = ChannelStrip::new(&ChannelModel::default(), SAMPLE_RATE);
+        assert!(strip.automate_mute(Some(true)));
+        assert!(!strip.automate_mute(Some(true)));
+        strip.update_activity(false);
+        assert_eq!(run(&mut strip, 1_000), (0.0, 0.0));
+        assert!(strip.automate_mute(None));
+        strip.update_activity(false);
+        assert!(run(&mut strip, 1_000).0 > 0.3);
     }
 }

@@ -119,6 +119,9 @@ pub enum Command {
     SetDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
+    /// Start a note on the instrument of a track (track, pitch, velocity).
+    /// Velocity 0 ends the note. The piano roll plays notes this way.
+    TrackNote(TrackId, u8, u8),
 }
 
 /// A status message from the engine to the UI thread.
@@ -542,6 +545,9 @@ impl Engine {
                 }
                 Command::SetDeviceBypass(device, bypass) => {
                     self.graph.set_device_bypass(device, bypass);
+                }
+                Command::TrackNote(track, pitch, velocity) => {
+                    self.graph.track_note(track, pitch, velocity);
                 }
             }
         }
@@ -993,6 +999,7 @@ mod tests {
                         ..clip
                     }),
                     mode: LaunchMode::Trigger,
+                    envelopes: Vec::new(),
                 }),
             )
             .unwrap();

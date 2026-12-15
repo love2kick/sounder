@@ -192,6 +192,56 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
             controller.set_clip_loop(id, bars.map(|bars| bars as f64 * ticks_per_bar))
         }
         ConsoleCommand::Warp(id, bpm) => controller.set_warp(id, bpm),
+        ConsoleCommand::Notes(clip) => show_notes(controller, clip),
+        ConsoleCommand::AddNote {
+            clip,
+            start,
+            length,
+            pitch,
+            velocity,
+        } => {
+            let note = sounder_model::Note {
+                start: start.ticks(controller.settings().time_signature),
+                length,
+                pitch,
+                velocity,
+            };
+            edit_notes(controller, clip, "Add note", |notes| {
+                notes.push(note);
+                Ok(())
+            })
+        }
+        ConsoleCommand::DeleteNote(clip, index) => {
+            edit_notes(controller, clip, "Delete note", |notes| {
+                if index >= notes.len() {
+                    return Err(format!("No note {}.", index + 1));
+                }
+                notes.remove(index);
+                Ok(())
+            })
+        }
+        ConsoleCommand::Quantize(clip, grid, strength, ends) => {
+            controller.quantize_clip(clip, grid, strength, ends)
+        }
+        ConsoleCommand::Automation(owner) => views::print_automation(controller, owner),
+        ConsoleCommand::AutoPoint(owner, target, position, value) => {
+            let tick = position.ticks(controller.settings().time_signature);
+            controller
+                .add_automation_point(owner, target, tick, value)
+                .map(|_| ())
+        }
+        ConsoleCommand::AutoDelete(owner, target, index) => {
+            controller.remove_automation_point(owner, target, index)
+        }
+        ConsoleCommand::AutoClear(owner, target) => controller.clear_automation(owner, target),
+        ConsoleCommand::AutoRecord(on) => {
+            controller.set_automation_write(on);
+            Ok(())
+        }
+        ConsoleCommand::Reenable => {
+            controller.reenable_automation();
+            Ok(())
+        }
         ConsoleCommand::Undo => controller.undo().map(|label| println!("Undo: {label}.")),
         ConsoleCommand::Redo => controller.redo().map(|label| println!("Redo: {label}.")),
         ConsoleCommand::ArrangementRecord(on) => controller.set_arrangement_record(on),
@@ -450,4 +500,28 @@ fn open_port(controller: &mut Controller, port: Option<usize>, input: bool) -> R
     } else {
         controller.open_midi_output(id.as_deref())
     }
+}
+
+/// Show the notes of a MIDI clip.
+fn show_notes(controller: &Controller, clip: controller::ClipRef) -> Result<(), String> {
+    let (_, midi) = controller
+        .midi_clip(clip)
+        .ok_or("The clip is not a MIDI clip.")?;
+    views::print_notes(&midi, controller.settings().time_signature);
+    Ok(())
+}
+
+/// Change the note list of a MIDI clip with `edit` and store it as one undo step.
+fn edit_notes(
+    controller: &mut Controller,
+    clip: controller::ClipRef,
+    label: &str,
+    edit: impl FnOnce(&mut Vec<sounder_model::Note>) -> Result<(), String>,
+) -> Result<(), String> {
+    let (_, midi) = controller
+        .midi_clip(clip)
+        .ok_or("The clip is not a MIDI clip.")?;
+    let mut notes = midi.notes().to_vec();
+    edit(&mut notes)?;
+    controller.set_notes(clip, notes, label)
 }
