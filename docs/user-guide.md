@@ -50,7 +50,7 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
-4. To use the synth plugins of Sounder (for example Sketch), build them
+4. To use the synth plugins of Sounder (Sketch and Mono), build them
    first: `scripts/build-plugins.sh release`. The script puts them into
    `target/release/plugins`, and Sounder finds them there.
 
@@ -805,7 +805,50 @@ Synth plugins of Sounder:
 |--------|-------|
 | Sketch | A small subtractive synth: one oscillator (saw, square, triangle, sine), a resonant low-pass filter, one envelope for the level and the filter, an LFO with tempo sync, poly, mono and legato play, unison (up to 4 voices for each note), glide and a chorus. 16 voices. The mod wheel adds vibrato. Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range". |
 
+| Mono | A monophonic synth of the analog type. See "Mono" below. |
+
 More synth plugins come in the next versions (see the plan).
+
+### Mono
+
+Mono plays one note at a time. The signal goes from the oscillator mixer
+through the drive and the filter to the amplifier.
+
+- **Oscillator mixer.** Set the level of each source:
+  - "Saw". "Ultrasaw" adds two copies of the saw that move slowly against
+    it. The sound becomes thick and moves. "Ultrasaw rate" sets the speed.
+  - "Pulse" with "Pulse width" (0.5 is a square).
+  - "Triangle" with "Metalizer": a wave folder. More metalizer gives more
+    bright harmonics.
+  - "Sub": a square or a sine, one or two octaves down.
+  - "Noise": white noise.
+- **Filter.** "Filter mode" selects low pass, band pass, high pass or notch
+  (12 dB/octave). At a "Resonance" of about 0.96 and more, the filter
+  oscillates: it makes a sine at the cutoff without an input. With
+  "Key track" 1 this sine follows the keys. "Drive" adds distortion before the
+  filter. "Brute factor" sends the filter output back to its input: the
+  sound becomes rough.
+- **Envelopes.** The filter envelope moves the cutoff ("Env amount", in
+  octaves, also negative), the pulse width ("Env to width") and the metalizer
+  ("Env to metal"). The amp envelope sets the level.
+- **LFOs.** LFO 1 can move the pitch, the pulse width, the metalizer, the
+  cutoff and the level. LFO 2 is the vibrato: "Vibrato" is always on,
+  "Wheel to vibrato" adds depth with the mod wheel. Both LFOs can follow the
+  tempo ("LFO sync").
+- **Notes.** "Note priority" selects the key that plays when you hold more
+  than one key: the last, the lowest or the highest. With "Legato" on, a new
+  key that you press while you hold a key does not start the envelopes again.
+  "Glide" sets the time of the pitch slide to a new note.
+- **Arpeggiator.** "Arp mode" (up, down, up and down, random, order of the
+  key presses) plays the held keys one after the other. "Arp rate" is a note
+  value. When the transport plays, the steps follow the bars and beats.
+  When the transport is stopped, the arpeggiator starts at the first key
+  press at the project tempo. "Arp octaves" adds octaves, "Arp swing" moves
+  each second step later, "Arp gate" sets the note length.
+- Pressure (aftertouch) opens the filter ("Pressure to cutoff").
+
+Mono has 24 factory presets. Mono has no audio input: a MIDI track gives
+no audio to its instrument.
 
 Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
 frames of latency and a sine instrument). To try them:

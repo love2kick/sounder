@@ -155,6 +155,7 @@ cargo test --workspace
 | `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
 | `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
+| `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -576,6 +577,7 @@ for the engine without an audio device.
 | `presets/`            | Factory presets of the synth plugins          |
 | `crates/sounder-synths/` | Shared code of the synth plugins           |
 | `crates/sounder-sketch/` | The Sketch synth plugin                    |
+| `crates/sounder-mono/` | The Mono synth plugin                        |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |

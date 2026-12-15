@@ -3894,6 +3894,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sounder-mono"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "sounder-dsp",
+ "sounder-model",
+ "sounder-synths",
+]
+
+[[package]]
 name = "sounder-plugin"
 version = "0.1.0"
 dependencies = [
@@ -3907,6 +3917,7 @@ dependencies = [
  "sounder-dsp",
  "sounder-engine",
  "sounder-model",
+ "sounder-mono",
  "sounder-sketch",
  "sounder-synths",
  "sounder-test-plugins",

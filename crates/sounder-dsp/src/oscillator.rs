@@ -106,7 +106,10 @@ impl WaveOscillator {
 }
 
 /// Give the PolyBLEP correction for a step at phase 0 of a wave with this `increment`.
-fn poly_blep(t: f32, increment: f32) -> f32 {
+///
+/// `t` is the phase in cycles (`0.0..1.0`). Subtract the result from a naive
+/// saw, or add it at each rising step of a pulse.
+pub fn poly_blep(t: f32, increment: f32) -> f32 {
     if increment <= 0.0 {
         0.0
     } else if t < increment {
