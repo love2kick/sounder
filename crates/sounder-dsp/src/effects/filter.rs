@@ -14,6 +14,9 @@ pub const RESONANCE: usize = 2;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 3;
 
+/// The length of the crossfade after a change of the filter type, in seconds.
+const TYPE_FADE_SECONDS: f32 = 0.01;
+
 /// The parameters of the filter effect.
 pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::stepped("Type", &["Low-pass", "High-pass", "Band-pass", "Notch"], 0),
@@ -28,15 +31,28 @@ pub struct FilterEffect {
     rate: f32,
     ramps: Ramps<4>,
     filters: [Svf; 2],
+    /// The filter type now and before the last change.
+    kind: usize,
+    previous: usize,
+    /// The part of the new type in the output: 0 after a type change, 1 after the crossfade.
+    fade: f32,
+    /// The change of `fade` for each frame.
+    fade_step: f32,
 }
 
 impl FilterEffect {
     /// Make a filter for a sample rate in Hz with the parameter values `params`.
     pub fn new(rate: f32, params: &[f32]) -> Self {
+        let ramps = Ramps::new(&PARAMS, params, rate);
+        let kind = ramps.get(TYPE) as usize;
         Self {
             rate,
-            ramps: Ramps::new(&PARAMS, params, rate),
+            ramps,
             filters: [Svf::new(); 2],
+            kind,
+            previous: kind,
+            fade: 1.0,
+            fade_step: 1.0 / (TYPE_FADE_SECONDS * rate).max(1.0),
         }
     }
 }
@@ -44,21 +60,34 @@ impl FilterEffect {
 impl Device for FilterEffect {
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
+        let kind = self.ramps.get(TYPE) as usize;
+        if index == TYPE && kind != self.kind {
+            // The SVF gives all outputs from one state: crossfade from the old output to the new one.
+            self.previous = self.kind;
+            self.kind = kind;
+            self.fade = 0.0;
+        }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         self.ramps.advance();
         let cutoff = self.ramps.get(CUTOFF);
         let resonance = self.ramps.get(RESONANCE);
-        let kind = self.ramps.get(TYPE) as usize;
+        let (kind, previous, fade) = (self.kind, self.previous, self.fade);
+        self.fade = (self.fade + self.fade_step).min(1.0);
         let rate = self.rate;
         let mut filter = |side: usize, input: f32| {
             let out = self.filters[side].process_all(input, cutoff, resonance, rate);
-            match kind {
+            let select = |kind: usize| match kind {
                 1 => out.high,
                 2 => out.band,
                 3 => out.low + out.high,
                 _ => out.low,
+            };
+            if fade < 1.0 {
+                select(previous) * (1.0 - fade) + select(kind) * fade
+            } else {
+                select(kind)
             }
         };
         let wet = (filter(0, left), filter(1, right));
@@ -102,5 +131,27 @@ mod tests {
         assert!(gain(1.0, 100.0) < 0.05 && gain(1.0, 10_000.0) > 0.9);
         assert!(gain(2.0, 1_000.0) > gain(2.0, 100.0) * 5.0);
         assert!(gain(3.0, 1_000.0) < 0.05 && gain(3.0, 100.0) > 0.9);
+    }
+
+    #[test]
+    fn type_change_has_no_step() {
+        let mut values = defaults(&PARAMS);
+        values[CUTOFF] = 1_000.0;
+        let mut filter = FilterEffect::new(RATE, &values);
+        let input = |n: usize| (2.0 * PI * 200.0 * n as f32 / RATE).sin();
+        let mut last = 0.0;
+        for n in 0..4_800 {
+            last = filter.process(input(n), input(n)).0;
+        }
+        // Low-pass to high-pass: at 200 Hz the output goes from nearly full to nearly 0.
+        filter.set_param(TYPE, 1.0);
+        let mut max_step = 0.0_f32;
+        for n in 4_800..6_000 {
+            let out = filter.process(input(n), input(n)).0;
+            max_step = max_step.max((out - last).abs());
+            last = out;
+        }
+        // A 200 Hz sine of amplitude 1 moves at most 2 * pi * 200 / 48000 = 0.026 for each frame.
+        assert!(max_step < 0.05, "step: {max_step}");
     }
 }

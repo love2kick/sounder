@@ -28,6 +28,15 @@
 //! The clip players read the sum of the three latencies ahead of the
 //! transport, so the output stays in time with the transport and the metronome.
 //!
+//! Blocks: the engine gives the graph blocks of at most [`MAX_BLOCK`] frames.
+//! First each track processes the whole block into its own buffers: the
+//! direct output and the send outputs. The tracks do not depend on each
+//! other in this step, so a [`WorkerPool`] can process them at the same
+//! time. Then the graph mixes the block frame by frame in the track order:
+//! sends into return tracks, return tracks, master. Thus the result does not
+//! depend on the number of threads. A track with a plugin always runs on the
+//! audio thread, because the host does not tell plugins about worker threads.
+//!
 //! Automation: each track has its arrangement lanes and the clip envelopes of
 //! its slots. The graph reads them every [`AUTOMATION_STEP`] frames at the
 //! position of the clip players (see [`crate::automation`]). The arrangement
@@ -35,6 +44,7 @@
 //! slot run while its clip plays.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use rtrb::Producer;
 use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
@@ -48,11 +58,21 @@ use crate::automation::{
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::DeviceChain;
-use crate::midi::{MidiMessage, NoteBuffer, TimedMidi};
+use crate::midi::{MidiMessage, NoteBuffer, ScheduledMidi, TimedMidi};
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::session::{FinishedRecording, LaneStatus, SessionLane};
+use crate::workers::WorkerPool;
+
+/// The largest number of frames in one graph block.
+pub(crate) const MAX_BLOCK: usize = 256;
+
+/// The number of MIDI output events of one track that one block can hold.
+const TRACK_MIDI_OUT_CAPACITY: usize = 256;
+
+/// The number of recorded note events of one track that one block can hold.
+const TRACK_RECORD_CAPACITY: usize = 256;
 
 /// The length of a send level ramp in seconds.
 const SEND_RAMP_SECONDS: f32 = 0.02;
@@ -104,13 +124,73 @@ struct InstrumentNode {
     instrument: Box<dyn Instrument>,
 }
 
-/// The connections of the graph to the engine for one frame.
-pub(crate) struct FrameIo<'a> {
-    /// The queue to the MIDI output thread.
-    pub midi_out: &'a mut Producer<TimedMidi>,
-    /// The output time of the current frame in nanoseconds of the MIDI clock.
-    pub time: u64,
+/// The input of one graph block. All slices have one element for each frame.
+pub(crate) struct BlockInput<'a> {
+    /// The transport state at each frame.
+    pub transports: &'a [TransportFrame],
+    /// The output time of each frame in nanoseconds of the MIDI clock.
+    pub times: &'a [u64],
+    /// The launch grid step in ticks, or `None` for launches at once.
+    pub grid: Option<f64>,
+    /// The MIDI input messages of the engine block, in time order. Their
+    /// frames count from the start of the engine block.
+    pub midi_in: &'a [ScheduledMidi],
+    /// The index of the first frame of this graph block in the engine block.
+    pub frame_offset: usize,
 }
+
+/// The data of a block that all tracks read.
+struct TrackContext<'a> {
+    input: &'a BlockInput<'a>,
+    /// The read-ahead of the clip players in ticks: the graph latency.
+    read_ahead: f64,
+    /// The first frame of the block with an automation read.
+    automation_start: usize,
+    /// Tells if any track is soloed.
+    track_solo: bool,
+    /// The number of return tracks: the stride of the send outputs.
+    returns: usize,
+}
+
+impl TrackContext<'_> {
+    /// Tell if frame `frame` of the block reads the automation.
+    fn reads_automation(&self, frame: usize) -> bool {
+        frame >= self.automation_start
+            && (frame - self.automation_start).is_multiple_of(AUTOMATION_STEP as usize)
+    }
+}
+
+/// A job of the worker pool: process the tracks at `indices`.
+struct TrackJob {
+    tracks: *mut TrackNode,
+    indices: *const usize,
+    context: *const TrackContext<'static>,
+}
+
+/// Process one track of a [`TrackJob`].
+///
+/// # Safety
+///
+/// `data` must point to a live `TrackJob`. Its pointers must be valid, the
+/// index list must have no duplicates, and no other code may use the tracks
+/// at these indices during the job.
+unsafe fn run_track_job(data: *mut (), task: usize) {
+    // SAFETY: the caller guarantees that `data` is a live `TrackJob`.
+    let job = unsafe { &*data.cast::<TrackJob>() };
+    // SAFETY: `task` is below the length of the index list (the pool runs
+    // tasks `0..count`), and each index is in the track list.
+    let track = unsafe { &mut *job.tracks.add(*job.indices.add(task)) };
+    // SAFETY: the context lives until the job ends, and nothing changes it.
+    track.process_block(unsafe { &*job.context });
+}
+
+// The worker threads process tracks and read the context: check that this is sound.
+const _: () = {
+    const fn send<T: Send>() {}
+    const fn sync<T: Sync>() {}
+    send::<TrackNode>();
+    sync::<TrackContext<'static>>();
+};
 
 /// A track in the render graph.
 struct TrackNode {
@@ -139,6 +219,20 @@ struct TrackNode {
     sends: Vec<SendNode>,
     /// The delay of the direct path to the master: the latency of the slowest return chain.
     direct: DelayLine,
+    /// The direct output (to the master) of each frame of the block.
+    direct_out: Box<[(f32, f32)]>,
+    /// The send outputs of the block: frame-major, one value for each return track.
+    send_out: Box<[(f32, f32)]>,
+    /// The MIDI output of the block: the frame and the message.
+    midi_events: Vec<(usize, MidiMessage)>,
+    /// The next MIDI output event to send.
+    midi_cursor: usize,
+    /// The note events that the track recorded in the block.
+    recorded: Vec<RecordedEvent>,
+    /// The processing time since the last load report, in nanoseconds.
+    busy_nanos: u64,
+    /// Tells if the track must run on the audio thread: it has a plugin.
+    audio_thread_only: bool,
 }
 
 /// A return track in the render graph.
@@ -165,6 +259,10 @@ pub struct RenderGraph {
     tempo: f64,
     /// The frames until the next automation read.
     automation_countdown: u32,
+    /// The indices of the tracks that a worker thread can process.
+    parallel: Box<[usize]>,
+    /// The indices of the tracks that run on the audio thread.
+    serial: Box<[usize]>,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -262,7 +360,11 @@ pub fn compile_with(
                     }
                 }
             }
-            let sends = project
+            let audio_thread_only = devices.has_plugin()
+                || instrument
+                    .as_ref()
+                    .is_some_and(|node| node.instrument.instance_key() != 0);
+            let sends: Vec<SendNode> = project
                 .returns()
                 .iter()
                 .map(|ret| {
@@ -300,11 +402,20 @@ pub fn compile_with(
                 compensation: DelayLine::new((track_latency - latency) as usize),
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
-                sends,
                 direct: DelayLine::new(return_latency as usize),
+                direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+                send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
+                sends,
+                midi_events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+                midi_cursor: 0,
+                recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
+                busy_nanos: 0,
+                audio_thread_only,
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let (serial, parallel): (Vec<usize>, Vec<usize>) =
+        (0..tracks.len()).partition(|&index| tracks[index].audio_thread_only);
 
     let returns = project
         .returns()
@@ -329,6 +440,8 @@ pub fn compile_with(
         latency,
         tempo: 0.0,
         automation_countdown: 0,
+        parallel: parallel.into_boxed_slice(),
+        serial: serial.into_boxed_slice(),
     });
     graph.update_solo();
     graph
@@ -600,43 +713,20 @@ impl RenderGraph {
         }
     }
 
-    /// Give a MIDI input message to the armed tracks. `position` is the
-    /// transport position in ticks. A track that records gives the note to
-    /// `record`.
-    pub(crate) fn midi_input(
-        &mut self,
-        message: MidiMessage,
-        position: f64,
-        mut record: impl FnMut(TrackId, RecordedEvent),
-    ) {
-        let (pitch, velocity) = match message {
-            MidiMessage::NoteOn {
-                pitch, velocity, ..
-            } => (pitch, velocity),
-            MidiMessage::NoteOff { pitch, .. } => (pitch, 0),
-            MidiMessage::ControlChange { .. } => return,
-        };
-        for track in self
-            .tracks
-            .iter_mut()
-            .filter(|t| t.armed && t.instrument.is_some())
-        {
-            if velocity > 0 {
-                track.notes.note_on(pitch, velocity);
-            } else {
-                track.notes.note_off(pitch);
+    /// Give the note events that the tracks recorded in the last block to `report`.
+    pub(crate) fn take_recorded(&mut self, mut report: impl FnMut(TrackId, RecordedEvent)) {
+        for track in &mut self.tracks {
+            for event in track.recorded.drain(..) {
+                report(track.id, event);
             }
-            if track.session.recording_slot().is_some() {
-                let tick = position;
-                record(
-                    track.id,
-                    RecordedEvent {
-                        tick,
-                        pitch,
-                        velocity,
-                    },
-                );
-            }
+        }
+    }
+
+    /// Give the processing time of each track since the last call (in
+    /// nanoseconds) to `report`, and start a new interval.
+    pub(crate) fn take_loads(&mut self, mut report: impl FnMut(TrackId, u64)) {
+        for track in &mut self.tracks {
+            report(track.id, std::mem::take(&mut track.busy_nanos));
         }
     }
 
@@ -742,70 +832,185 @@ impl RenderGraph {
         report(ChannelTarget::Master, self.master.meter.take());
     }
 
-    /// Process one frame. Give the output of the master channel.
+    /// Process one block. Write the output of the master channel into `mix`.
     ///
-    /// `grid` is the launch grid step in ticks, or `None` for launches at once.
-    /// Note events of tracks with MIDI output go to `io`.
-    pub(crate) fn process_frame(
+    /// `mix` must have one element for each frame of `input`. Note events of
+    /// tracks with MIDI output go to `midi_out`. With `pool`, worker threads
+    /// process the tracks; the result is the same as without it.
+    pub(crate) fn process_block(
         &mut self,
-        transport: &TransportFrame,
-        grid: Option<f64>,
-        io: &mut FrameIo<'_>,
-    ) -> (f32, f32) {
-        // The players read ahead by the graph latency. The delays bring them back in time.
-        let read_ahead = f64::from(self.latency) / transport.samples_per_tick;
-        let ahead = TransportFrame {
-            position: transport.position + read_ahead,
-            read_ahead,
-            ..*transport
+        input: &BlockInput<'_>,
+        mix: &mut [(f32, f32)],
+        midi_out: &mut Producer<TimedMidi>,
+        pool: Option<&WorkerPool>,
+    ) {
+        let frames = input.transports.len().min(MAX_BLOCK);
+        let Some(first) = input.transports.first() else {
+            return;
         };
-        if transport.samples_per_tick != self.tempo {
-            self.tempo = transport.samples_per_tick;
+        if first.samples_per_tick != self.tempo {
+            self.tempo = first.samples_per_tick;
             let rate = f64::from(self.sample_rate);
             for chain in self.chains_mut() {
-                chain.set_tempo(transport.samples_per_tick, rate);
+                chain.set_tempo(first.samples_per_tick, rate);
             }
         }
-        for ret in &mut self.returns {
-            ret.input = (0.0, 0.0);
-        }
-        if self.automation_countdown == 0 {
-            self.automation_countdown = AUTOMATION_STEP;
-            let mut mute_changed = false;
-            for track in &mut self.tracks {
-                mute_changed |= track.read_automation(ahead.position, ahead.samples_per_tick);
+        let context = TrackContext {
+            input,
+            // The players read ahead by the graph latency. The delays bring them back in time.
+            read_ahead: f64::from(self.latency) / first.samples_per_tick,
+            automation_start: self.automation_countdown as usize,
+            track_solo: self.tracks.iter().any(|t| t.strip.is_solo()),
+            returns: self.returns.len(),
+        };
+        for _ in 0..frames {
+            if self.automation_countdown == 0 {
+                self.automation_countdown = AUTOMATION_STEP;
             }
-            if mute_changed {
-                self.update_solo();
-            }
+            self.automation_countdown -= 1;
         }
-        self.automation_countdown -= 1;
 
-        let mut sum = (0.0, 0.0);
+        match pool {
+            Some(pool) if self.parallel.len() > 1 => {
+                for &index in &self.serial {
+                    self.tracks[index].process_block(&context);
+                }
+                let job = TrackJob {
+                    tracks: self.tracks.as_mut_ptr(),
+                    indices: self.parallel.as_ptr(),
+                    context: (&raw const context).cast::<TrackContext<'static>>(),
+                };
+                // SAFETY: `parallel` has unique indices of tracks in `tracks`,
+                // the job and the context live until `run` returns, and this
+                // thread does not use the tracks during the job.
+                unsafe {
+                    pool.run(
+                        self.parallel.len(),
+                        (&raw const job).cast_mut().cast(),
+                        run_track_job,
+                    );
+                }
+            }
+            _ => {
+                for track in &mut self.tracks {
+                    track.process_block(&context);
+                }
+            }
+        }
+
+        let returns = self.returns.len();
+        for (frame, out) in mix.iter_mut().enumerate().take(frames) {
+            for ret in &mut self.returns {
+                ret.input = (0.0, 0.0);
+            }
+            let mut sum = (0.0, 0.0);
+            for track in &self.tracks {
+                let sends = &track.send_out[frame * returns..(frame + 1) * returns];
+                for (ret, send) in self.returns.iter_mut().zip(sends) {
+                    ret.input.0 += send.0;
+                    ret.input.1 += send.1;
+                }
+                let direct = track.direct_out[frame];
+                sum.0 += direct.0;
+                sum.1 += direct.1;
+            }
+            for ret in &mut self.returns {
+                let (left, right) = ret.devices.process(ret.input.0, ret.input.1);
+                let (left, right) = ret.compensation.process(left, right);
+                let (_, post) = ret.strip.process(left, right);
+                sum.0 += post.0;
+                sum.1 += post.1;
+            }
+            let (left, right) = self.master_devices.process(sum.0, sum.1);
+            *out = self.master.process(left, right).1;
+        }
+        self.send_midi_output(input, frames, midi_out);
+    }
+
+    /// Send the MIDI output events of all tracks in frame order, then clear them.
+    fn send_midi_output(
+        &mut self,
+        input: &BlockInput<'_>,
+        frames: usize,
+        midi_out: &mut Producer<TimedMidi>,
+    ) {
+        if self.tracks.iter().all(|t| t.midi_events.is_empty()) {
+            return;
+        }
+        for frame in 0..frames {
+            for track in &mut self.tracks {
+                while let Some(&(event_frame, message)) = track.midi_events.get(track.midi_cursor)
+                    && event_frame == frame
+                {
+                    // A full queue drops the message: the output thread is slow.
+                    let _ = midi_out.push(TimedMidi {
+                        time: input.times[frame],
+                        message,
+                    });
+                    track.midi_cursor += 1;
+                }
+            }
+        }
         for track in &mut self.tracks {
-            let level = track.session.next_arrangement_level();
+            track.midi_events.clear();
+            track.midi_cursor = 0;
+        }
+    }
+}
+
+impl TrackNode {
+    /// Process one block into the direct output and the send outputs of the track.
+    ///
+    /// The track reads only its own data and the context, so tracks can run on
+    /// different threads at the same time. Does not allocate.
+    fn process_block(&mut self, context: &TrackContext<'_>) {
+        let started = Instant::now();
+        let input = context.input;
+        let frames = input.transports.len().min(MAX_BLOCK);
+        let mut next_input = input
+            .midi_in
+            .partition_point(|m| m.frame < input.frame_offset);
+        for frame in 0..frames {
+            let transport = input.transports[frame];
+            let index = input.frame_offset + frame;
+            while let Some(message) = input.midi_in.get(next_input).filter(|m| m.frame <= index) {
+                self.midi_input(message.message, transport.position);
+                next_input += 1;
+            }
+            let ahead = TransportFrame {
+                position: transport.position + context.read_ahead,
+                read_ahead: context.read_ahead,
+                ..transport
+            };
+            if context.reads_automation(frame)
+                && self.read_automation(ahead.position, ahead.samples_per_tick)
+            {
+                self.strip.update_activity(context.track_solo);
+            }
+
+            let level = self.session.next_arrangement_level();
             let (mut arr_left, mut arr_right) = (0.0, 0.0);
-            for (_, player) in &mut track.players {
+            for (_, player) in &mut self.players {
                 let (left, right) = player.next_frame(&ahead);
                 arr_left += left;
                 arr_right += right;
             }
-            let arrangement = track.session.is_arrangement();
-            for (_, player) in &mut track.midi_players {
+            let arrangement = self.session.is_arrangement();
+            for (_, player) in &mut self.midi_players {
                 player.set_enabled(arrangement);
-                player.next_frame(&ahead, &mut track.notes);
+                player.next_frame(&ahead, &mut self.notes);
             }
             let (session_left, session_right) =
-                track.session.process(&ahead, grid, &mut track.notes);
-            let (inst_left, inst_right) = match &mut track.instrument {
+                self.session.process(&ahead, input.grid, &mut self.notes);
+            let (inst_left, inst_right) = match &mut self.instrument {
                 Some(node) => {
-                    for event in track.notes.events() {
+                    for event in self.notes.events() {
                         if event.velocity > 0 {
                             node.instrument.note_on(event.pitch, event.velocity);
                         } else {
                             node.instrument.note_off(event.pitch);
                         }
-                        if track.midi_out {
+                        if self.midi_out && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY {
                             let message = if event.velocity > 0 {
                                 MidiMessage::NoteOn {
                                     channel: 0,
@@ -818,46 +1023,57 @@ impl RenderGraph {
                                     pitch: event.pitch,
                                 }
                             };
-                            // A full queue drops the message: the output thread is slow.
-                            let _ = io.midi_out.push(TimedMidi {
-                                time: io.time,
-                                message,
-                            });
+                            self.midi_events.push((frame, message));
                         }
                     }
                     node.instrument.next_frame()
                 }
                 None => (0.0, 0.0),
             };
-            track.notes.clear();
+            self.notes.clear();
             let left = arr_left * level + session_left + inst_left;
             let right = arr_right * level + session_right + inst_right;
-            let (left, right) = track.devices.process(left, right);
-            let (left, right) = track.compensation.process(left, right);
-            let (pre, post) = track.strip.process(left, right);
-            for (send, ret) in track.sends.iter_mut().zip(&mut self.returns) {
+            let (left, right) = self.devices.process(left, right);
+            let (left, right) = self.compensation.process(left, right);
+            let (pre, post) = self.strip.process(left, right);
+            let sends = &mut self.send_out[frame * context.returns..(frame + 1) * context.returns];
+            for (send, out) in self.sends.iter_mut().zip(sends) {
                 let level = send.next_level();
                 let source = if send.pre_fader { pre } else { post };
-                ret.input.0 += source.0 * level;
-                ret.input.1 += source.1 * level;
+                *out = (source.0 * level, source.1 * level);
             }
-            let direct = track.direct.process(post.0, post.1);
-            sum.0 += direct.0;
-            sum.1 += direct.1;
+            self.direct_out[frame] = self.direct.process(post.0, post.1);
         }
-        for ret in &mut self.returns {
-            let (left, right) = ret.devices.process(ret.input.0, ret.input.1);
-            let (left, right) = ret.compensation.process(left, right);
-            let (_, post) = ret.strip.process(left, right);
-            sum.0 += post.0;
-            sum.1 += post.1;
-        }
-        let (left, right) = self.master_devices.process(sum.0, sum.1);
-        self.master.process(left, right).1
+        self.busy_nanos += started.elapsed().as_nanos() as u64;
     }
-}
 
-impl TrackNode {
+    /// Give a MIDI input message to the track if it is armed. A track that
+    /// records keeps the note event. `position` is the transport position in ticks.
+    fn midi_input(&mut self, message: MidiMessage, position: f64) {
+        if !self.armed || self.instrument.is_none() {
+            return;
+        }
+        let (pitch, velocity) = match message {
+            MidiMessage::NoteOn {
+                pitch, velocity, ..
+            } => (pitch, velocity),
+            MidiMessage::NoteOff { pitch, .. } => (pitch, 0),
+            MidiMessage::ControlChange { .. } => return,
+        };
+        if velocity > 0 {
+            self.notes.note_on(pitch, velocity);
+        } else {
+            self.notes.note_off(pitch);
+        }
+        if self.session.recording_slot().is_some() && self.recorded.len() < TRACK_RECORD_CAPACITY {
+            self.recorded.push(RecordedEvent {
+                tick: position,
+                pitch,
+                velocity,
+            });
+        }
+    }
+
     /// Read the automation at `position` (ticks) and set the parameters.
     ///
     /// First the lanes that stopped give their parameters back to the values
@@ -1024,25 +1240,47 @@ mod tests {
 
     /// Run the graph with a transport for `frames` frames. Give the left output.
     fn run(graph: &mut RenderGraph, transport: &mut Transport, frames: usize) -> Vec<f32> {
+        run_with(graph, transport, frames, None)
+    }
+
+    /// Run the graph in blocks of [`MAX_BLOCK`] frames, with or without a worker pool.
+    fn run_with(
+        graph: &mut RenderGraph,
+        transport: &mut Transport,
+        frames: usize,
+        pool: Option<&WorkerPool>,
+    ) -> Vec<f32> {
         let (mut midi_out, _midi_rx) = rtrb::RingBuffer::new(16);
-        (0..frames)
-            .map(|_| {
-                let frame = TransportFrame {
-                    playing: transport.is_playing(),
-                    position: transport.position(),
-                    generation: transport.generation(),
-                    samples_per_tick: transport.samples_per_tick(),
-                    loop_start: transport.active_loop_start(),
-                    read_ahead: 0.0,
-                };
-                transport.step();
-                let mut io = FrameIo {
-                    midi_out: &mut midi_out,
-                    time: 0,
-                };
-                graph.process_frame(&frame, None, &mut io).0
-            })
-            .collect()
+        let mut out = Vec::with_capacity(frames);
+        while out.len() < frames {
+            let count = (frames - out.len()).min(MAX_BLOCK);
+            let transports: Vec<TransportFrame> = (0..count)
+                .map(|_| {
+                    let frame = TransportFrame {
+                        playing: transport.is_playing(),
+                        position: transport.position(),
+                        generation: transport.generation(),
+                        samples_per_tick: transport.samples_per_tick(),
+                        loop_start: transport.active_loop_start(),
+                        read_ahead: 0.0,
+                    };
+                    transport.step();
+                    frame
+                })
+                .collect();
+            let times = vec![0; count];
+            let input = BlockInput {
+                transports: &transports,
+                times: &times,
+                grid: None,
+                midi_in: &[],
+                frame_offset: 0,
+            };
+            let mut mix = vec![(0.0, 0.0); count];
+            graph.process_block(&input, &mut mix, &mut midi_out, pool);
+            out.extend(mix.iter().map(|frame| frame.0));
+        }
+        out
     }
 
     fn last(graph: &mut RenderGraph, transport: &mut Transport, frames: usize) -> f32 {
@@ -1400,5 +1638,25 @@ mod tests {
         graph.track_note(track, 60, 100);
         let out = run(&mut graph, &mut playing_transport(), 4_000);
         assert!(out.iter().any(|s| s.abs() > 0.01));
+    }
+
+    #[test]
+    fn worker_pool_gives_same_output_as_one_thread() {
+        let mut project = Project::new();
+        let fx = project.add_return("FX");
+        for index in 0..12 {
+            let track = add_constant_track(&mut project, 0.01 * (index + 1) as f32, 0.0);
+            project.set_send(track, fx, 0.3, index % 2 == 0);
+            add_lookahead(&mut project, ChannelTarget::Track(track), 16 * (index % 3));
+        }
+        let pool = WorkerPool::new(3).unwrap();
+        let mut single = compile(&project, RATE);
+        let mut multi = compile(&project, RATE);
+        let mut transport_a = playing_transport();
+        let mut transport_b = playing_transport();
+        let a = run_with(&mut single, &mut transport_a, 5_000, None);
+        let b = run_with(&mut multi, &mut transport_b, 5_000, Some(&pool));
+        assert_eq!(a, b);
+        assert!(a.iter().any(|&sample| sample != 0.0));
     }
 }

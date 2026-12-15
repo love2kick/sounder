@@ -15,9 +15,18 @@ pub struct Cli {
     #[arg(long, value_name = "ID")]
     pub device: Option<String>,
 
-    /// Block size in frames. Without this flag, the driver selects the size.
+    /// Block size in frames. Without this flag, the settings or the driver select the size.
     #[arg(long, value_name = "FRAMES", value_parser = clap::value_parser!(u32).range(16..=8192))]
     pub block_size: Option<u32>,
+
+    /// Sample rate of the output in Hz. Without this flag, the settings or the device select it.
+    #[arg(long, value_name = "HZ", value_parser = clap::value_parser!(u32).range(8_000..=384_000))]
+    pub sample_rate: Option<u32>,
+
+    /// Worker threads for the tracks (0 = only the audio thread). Without this
+    /// flag, the settings select the number.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(0..=16))]
+    pub threads: Option<u16>,
 
     /// Read the plugin descriptions of one CLAP file and stop. The plugin scan
     /// starts Sounder with this flag in a child process.
@@ -77,9 +86,10 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub cache_dir: Option<PathBuf>,
 
-    /// Audio files longer than this stream from disk.
-    #[arg(long, value_name = "SECONDS", default_value_t = 60.0, value_parser = parse_seconds)]
-    pub stream_threshold: f64,
+    /// Audio files longer than this stream from disk. Without this flag, the
+    /// settings give the value (default 60).
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    pub stream_threshold: Option<f64>,
 }
 
 fn parse_format(value: &str) -> Result<WavFormat, String> {

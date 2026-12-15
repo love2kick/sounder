@@ -1,0 +1,242 @@
+//! The user settings: audio and MIDI devices, theme, processing threads and files.
+//!
+//! The settings file is RON text in the user configuration folder:
+//!
+//! - Linux: `$XDG_CONFIG_HOME/sounder/settings.ron` (default `~/.config/sounder`).
+//! - macOS: `~/Library/Application Support/Sounder/settings.ron`.
+//! - Windows: `%APPDATA%\Sounder\settings.ron`.
+//!
+//! A missing file gives the default settings. A file with an error gives the
+//! default settings and a warning. Command line flags change the settings for
+//! one run, but not the file.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// The name of the settings file.
+const FILE_NAME: &str = "settings.ron";
+
+/// The default length in seconds above which audio files stream from disk.
+pub const DEFAULT_STREAM_THRESHOLD: f64 = 60.0;
+
+/// The largest number of worker threads in the settings.
+pub const MAX_THREADS: usize = 16;
+
+/// The color theme of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Theme {
+    /// Light text on a dark background.
+    #[default]
+    Dark,
+    /// Dark text on a light background.
+    Light,
+}
+
+/// The user settings. Each value has a default, so an old file with fewer
+/// values still loads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The output device ID, or `None` for the default device.
+    pub output_device: Option<String>,
+    /// The block size in frames, or `None` for the driver default.
+    pub block_size: Option<u32>,
+    /// The sample rate in Hz, or `None` for the device default.
+    pub sample_rate: Option<u32>,
+    /// The input device ID for audio recordings, or `None` for the default device.
+    pub input_device: Option<String>,
+    /// The MIDI input port ID, or `None` for no input.
+    pub midi_input: Option<String>,
+    /// The MIDI output port ID, or `None` for no output.
+    pub midi_output: Option<String>,
+    /// The color theme.
+    pub theme: Theme,
+    /// The number of worker threads for the tracks. 0 processes all tracks on the audio thread.
+    pub threads: usize,
+    /// Audio files longer than this (in seconds) stream from disk.
+    pub stream_threshold: f64,
+    /// The folder for cache files, or `None` for a folder in the system temporary folder.
+    pub cache_dir: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            output_device: None,
+            block_size: None,
+            sample_rate: None,
+            input_device: None,
+            midi_input: None,
+            midi_output: None,
+            theme: Theme::Dark,
+            threads: 0,
+            stream_threshold: DEFAULT_STREAM_THRESHOLD,
+            cache_dir: None,
+        }
+    }
+}
+
+impl Settings {
+    /// Read the settings from `path`. A missing file gives the defaults.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the file exists but cannot be read or has an error.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        };
+        let mut settings: Self = ron::from_str(&text)
+            .map_err(|error| format!("error in {}: {error}", path.display()))?;
+        settings.threads = settings.threads.min(MAX_THREADS);
+        if !settings.stream_threshold.is_finite() || settings.stream_threshold < 0.0 {
+            settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
+        }
+        Ok(settings)
+    }
+
+    /// Write the settings to `path`. The write is atomic: a temporary file, then a rename.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the folder or the file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|error| format!("cannot write the settings: {error}"))?;
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)
+                .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+        }
+        let temp = path.with_extension("ron.tmp");
+        fs::write(&temp, text)
+            .and_then(|()| fs::rename(&temp, path))
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))
+    }
+}
+
+/// Give the path of the settings file, or `None` if the system gives no configuration folder.
+pub fn settings_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join(FILE_NAME))
+}
+
+/// Give an environment variable as a path, or `None` if it is not set or empty.
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Give the home folder of the user: `HOME`, or `USERPROFILE` on Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    env_path("HOME").or_else(|| env_path("USERPROFILE"))
+}
+
+/// Give the configuration folder of Sounder for this platform.
+fn config_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        env_path("APPDATA").map(|dir| dir.join("Sounder"))
+    } else if cfg!(target_os = "macos") {
+        home_dir().map(|home| home.join("Library/Application Support/Sounder"))
+    } else {
+        env_path("XDG_CONFIG_HOME")
+            .or_else(|| home_dir().map(|home| home.join(".config")))
+            .map(|dir| dir.join("sounder"))
+    }
+}
+
+/// Give the data folder of Sounder for this platform (autosaves), or `None`
+/// if the system gives no folder.
+///
+/// - Linux: `$XDG_DATA_HOME/sounder` (default `~/.local/share/sounder`).
+/// - macOS: `~/Library/Application Support/Sounder`.
+/// - Windows: `%LOCALAPPDATA%\Sounder`.
+pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        env_path("LOCALAPPDATA").map(|dir| dir.join("Sounder"))
+    } else if cfg!(target_os = "macos") {
+        home_dir().map(|home| home.join("Library/Application Support/Sounder"))
+    } else {
+        env_path("XDG_DATA_HOME")
+            .or_else(|| home_dir().map(|home| home.join(".local/share")))
+            .map(|dir| dir.join("sounder"))
+    }
+}
+
+/// Give the default number of worker threads that the settings window offers:
+/// half of the processor threads, less the audio thread.
+pub fn suggested_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| (n.get() / 2).saturating_sub(1))
+        .clamp(1, MAX_THREADS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let path = temp_file("missing.ron");
+        let _ = fs::remove_file(&path);
+        assert_eq!(Settings::load(&path), Ok(Settings::default()));
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let path = temp_file("round-trip.ron");
+        let settings = Settings {
+            output_device: Some("alsa:default".into()),
+            block_size: Some(256),
+            sample_rate: Some(44_100),
+            input_device: Some("alsa:hw:1".into()),
+            midi_input: Some("in-1".into()),
+            midi_output: None,
+            theme: Theme::Light,
+            threads: 3,
+            stream_threshold: 30.0,
+            cache_dir: Some("/tmp/cache".into()),
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), Ok(settings));
+        assert!(!path.with_extension("ron.tmp").exists());
+    }
+
+    #[test]
+    fn missing_values_get_defaults_and_bad_values_are_fixed() {
+        let path = temp_file("partial.ron");
+        fs::write(
+            &path,
+            "(theme: Light, threads: 999, stream_threshold: -5.0)",
+        )
+        .unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.theme, Theme::Light);
+        assert_eq!(settings.threads, MAX_THREADS);
+        assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
+        assert_eq!(settings.output_device, None);
+    }
+
+    #[test]
+    fn broken_file_gives_error() {
+        let path = temp_file("broken.ron");
+        fs::write(&path, "(theme: ").unwrap();
+        assert!(Settings::load(&path).is_err());
+    }
+
+    #[test]
+    fn suggested_threads_is_in_range() {
+        assert!((1..=MAX_THREADS).contains(&suggested_threads()));
+    }
+}

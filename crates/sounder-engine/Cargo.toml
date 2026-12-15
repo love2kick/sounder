@@ -16,6 +16,11 @@ rtrb.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "tracks"
+harness = false
 
 [lints]
 workspace = true

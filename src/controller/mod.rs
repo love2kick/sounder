@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
     EngineSettings, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization, Queued,
-    RecordedEvent, ReturnId, Status, TrackId, compile_with,
+    RecordedEvent, ReturnId, Status, TrackId, WorkerPool, compile_with,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
@@ -32,12 +33,14 @@ use crate::midi_io::MidiIo;
 
 mod automation;
 mod devices;
+mod load;
 mod midi;
 mod plugins;
 mod project;
 mod timeline;
 
 pub use automation::{ClipRef, ValueScale};
+pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
@@ -143,6 +146,9 @@ pub struct Controller {
     /// The plugin instances of the project.
     plugins: PluginHost,
     plugin_scan: plugins::PluginScan,
+    /// The worker threads for the tracks, or `None` for the audio thread only.
+    pool: Option<Arc<WorkerPool>>,
+    load: CpuLoad,
 }
 
 impl Controller {
@@ -175,6 +181,8 @@ impl Controller {
             file: project::ProjectState::default(),
             plugins: PluginHost::new(Catalog::default()),
             plugin_scan: plugins::PluginScan::new(plugin_cache),
+            pool: None,
+            load: CpuLoad::default(),
         }
     }
 
@@ -193,6 +201,7 @@ impl Controller {
         self.plugins.retire_all();
         self.plugins.collect(&[]);
         engine.set_graph(compile_with(&self.project, rate, &mut self.plugins));
+        engine.set_worker_pool(self.pool.clone());
 
         // Clips with a different sample rate need a new import. They play when it is ready.
         let wrong_rate = |clip: &ClipModel| clip.sample_rate != rate;
@@ -297,6 +306,64 @@ impl Controller {
     /// Clear the peak hold of all meters.
     pub fn clear_meter_hold(&mut self) {
         self.meters.hold.clear();
+    }
+
+    /// The CPU load of the engine and of each track.
+    pub fn cpu_load(&self) -> &CpuLoad {
+        &self.load
+    }
+
+    /// The number of worker threads for the tracks. 0 means the audio thread only.
+    pub fn threads(&self) -> usize {
+        self.pool.as_ref().map_or(0, |pool| pool.workers())
+    }
+
+    /// Set the number of worker threads for the tracks (0 for the audio thread
+    /// only). A change starts the audio output again with the new threads.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the system cannot start the threads. Then the
+    /// tracks run on the audio thread.
+    pub fn set_threads(&mut self, threads: usize) -> Result<(), String> {
+        if threads == self.threads() {
+            return Ok(());
+        }
+        let result = if threads == 0 {
+            self.pool = None;
+            Ok(())
+        } else {
+            match WorkerPool::new(threads) {
+                Ok(pool) => {
+                    self.pool = Some(Arc::new(pool));
+                    Ok(())
+                }
+                Err(error) => {
+                    self.pool = None;
+                    Err(format!("Cannot start the worker threads: {error}"))
+                }
+            }
+        };
+        if self.audio.is_some() {
+            self.restart_audio();
+        }
+        result
+    }
+
+    /// Use another output device, block size or sample rate. A change starts
+    /// the audio output again.
+    pub fn set_output_request(&mut self, request: OutputRequest) {
+        if request != self.request {
+            self.request = request;
+            if self.audio.is_some() {
+                self.restart_audio();
+            }
+        }
+    }
+
+    /// Set the length in seconds above which new imports stream from disk.
+    pub fn set_stream_threshold(&mut self, seconds: f64) {
+        self.importer.set_stream_threshold(seconds);
     }
 
     /// The number of buffer underruns since the start.
@@ -830,6 +897,7 @@ impl Controller {
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::Block(block) => {
+                    self.load.add_block(block.load, Instant::now());
                     self.peak = self.peak.max(block.peak);
                     self.limiter_gain = self.limiter_gain.min(block.limiter_gain);
                     self.recent_limiter_gain = self.recent_limiter_gain.min(block.limiter_gain);
@@ -850,6 +918,9 @@ impl Controller {
                     let hold = self.meters.hold.entry(target).or_default();
                     hold[0] = hold[0].max(levels.peak[0]);
                     hold[1] = hold[1].max(levels.peak[1]);
+                }
+                Status::TrackLoad(track, load) => {
+                    self.load.tracks.insert(track, load);
                 }
                 Status::Recorded(track, event) => recorded.push((track, event)),
                 Status::RecordingFinished(track, recording) => finished.push((track, recording)),
@@ -1168,9 +1239,9 @@ fn file_name(path: &std::path::Path) -> String {
 /// Give the default folder for audio recordings: `Sounder/Recordings` in the
 /// home folder, or in the system temporary folder without a home folder.
 fn default_record_dir() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(
+    crate::settings::home_dir().map_or_else(
         || std::env::temp_dir().join("sounder-recordings"),
-        |home| PathBuf::from(home).join("Sounder").join("Recordings"),
+        |home| home.join("Sounder").join("Recordings"),
     )
 }
 

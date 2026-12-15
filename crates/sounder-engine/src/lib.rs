@@ -28,6 +28,7 @@ mod offline;
 mod plugins;
 mod session;
 mod transport;
+mod workers;
 
 pub use automation::instrument_params;
 pub use clip::{ClipPlayer, TransportFrame};
@@ -49,3 +50,4 @@ pub use sounder_model::{
     InstrumentKind, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
 };
 pub use transport::{Beat, LoopRange, Transport};
+pub use workers::WorkerPool;

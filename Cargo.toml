@@ -76,8 +76,18 @@ assert_no_alloc.workspace = true
 clap.workspace = true
 eframe.workspace = true
 rfd.workspace = true
+ron.workspace = true
+serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+# The profile of the release packages: `cargo build --profile dist`.
+# Thin LTO and one codegen unit make a faster and smaller program; the build takes longer.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

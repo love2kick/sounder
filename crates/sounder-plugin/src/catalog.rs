@@ -120,7 +120,9 @@ pub fn standard_folders() -> Vec<PathBuf> {
     if let Some(paths) = std::env::var_os("CLAP_PATH") {
         folders.extend(std::env::split_paths(&paths));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     if cfg!(target_os = "macos") {
         if let Some(home) = &home {
             folders.push(home.join("Library/Audio/Plug-Ins/CLAP"));

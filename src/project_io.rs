@@ -45,16 +45,10 @@ pub const EXPORT_RATE: u32 = 48_000;
 /// The number of output channels of an export.
 const EXPORT_CHANNELS: u16 = 2;
 
-/// Give the data folder of Sounder: `$XDG_DATA_HOME/sounder`, else
-/// `~/.local/share/sounder`, else a folder in the system temporary folder.
+/// Give the data folder of Sounder (see [`crate::settings::data_dir`]), or a
+/// folder in the system temporary folder if the system gives no data folder.
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir).join("sounder");
-    }
-    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        return PathBuf::from(home).join(".local/share/sounder");
-    }
-    std::env::temp_dir().join("sounder")
+    crate::settings::data_dir().unwrap_or_else(|| std::env::temp_dir().join("sounder"))
 }
 
 /// Give the autosave file of a project: `<project file>.autosave` next to the

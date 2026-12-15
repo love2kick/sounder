@@ -1,0 +1,279 @@
+//! A real-time safe worker pool for the tracks of the render graph.
+//!
+//! The UI thread makes the pool: it starts a fixed number of threads. The
+//! audio thread gives the pool one job for each sub-block: a list of tasks
+//! (track indices). The audio thread works on the tasks too, so no task waits
+//! for a sleeping worker. The steps of a job:
+//!
+//! 1. The audio thread writes the job data and then the claim word
+//!    (generation and next task index) with release order.
+//! 2. Workers and the audio thread take tasks with a compare-and-swap on the
+//!    claim word. A claim of an old generation fails, so a late worker never
+//!    takes a task of the next job.
+//! 3. After each task, the done counter goes up. The audio thread waits until
+//!    all tasks are done.
+//!
+//! A worker spins for [`SPIN_TIME`] after its last task, then parks. The audio
+//! thread wakes a parked worker with `unpark`: a system call that does not
+//! block. The pool never allocates and never locks after the start.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle, Thread};
+use std::time::{Duration, Instant};
+
+/// The time that an idle worker spins before it parks.
+const SPIN_TIME: Duration = Duration::from_micros(500);
+
+/// The number of bits for the task index in the claim word.
+const INDEX_BITS: u32 = 32;
+
+/// The mask of the task index in the claim word.
+const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
+
+/// The function that runs one task: `(data, task)`.
+pub(crate) type TaskFn = unsafe fn(*mut (), usize);
+
+/// The data of the pool that all threads share.
+struct Shared {
+    /// The generation (high bits) and the next task index (low bits).
+    claim: AtomicU64,
+    /// The number of tasks of the current job.
+    count: AtomicUsize,
+    /// The number of finished tasks of the current job.
+    done: AtomicUsize,
+    /// The job data. Valid while a task of the current generation is not done.
+    data: AtomicPtr<()>,
+    /// The task function as an address. Set before the claim word.
+    run: AtomicUsize,
+    /// Tells the workers to end.
+    stop: AtomicBool,
+    /// One flag for each worker: `true` while the worker parks.
+    parked: Box<[AtomicBool]>,
+}
+
+/// The worker pool. Share it with `Arc<WorkerPool>`: the last owner stops the threads.
+pub struct WorkerPool {
+    shared: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+    /// The thread handles, for `unpark`.
+    handles: Box<[Thread]>,
+    /// The generation of the last job. Only the audio thread changes it.
+    generation: AtomicU64,
+}
+
+impl std::fmt::Debug for WorkerPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerPool")
+            .field("workers", &self.threads.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorkerPool {
+    /// Start a pool with `workers` threads. Call this in the UI thread.
+    ///
+    /// With the audio thread, `workers + 1` threads process the tracks.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the system cannot start a thread.
+    pub fn new(workers: usize) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            claim: AtomicU64::new(0),
+            count: AtomicUsize::new(0),
+            done: AtomicUsize::new(0),
+            data: AtomicPtr::new(std::ptr::null_mut()),
+            run: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
+            parked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+        });
+        let mut threads = Vec::with_capacity(workers);
+        for index in 0..workers {
+            let shared = Arc::clone(&shared);
+            let thread = thread::Builder::new()
+                .name(format!("sounder-worker-{index}"))
+                .spawn(move || worker_loop(&shared, index))?;
+            threads.push(thread);
+        }
+        let handles = threads.iter().map(|t| t.thread().clone()).collect();
+        Ok(Self {
+            shared,
+            threads,
+            handles,
+            generation: AtomicU64::new(0),
+        })
+    }
+
+    /// The number of worker threads (without the audio thread).
+    pub fn workers(&self) -> usize {
+        self.threads.len()
+    }
+
+    /// Run tasks `0..count` on the workers and on the calling thread. Return
+    /// when all tasks are done. Real-time safe: no allocation, no lock.
+    ///
+    /// # Safety
+    ///
+    /// `run(data, task)` must be safe to call for each task in `0..count`, on
+    /// any thread, and at the same time for different tasks. `data` must stay
+    /// valid until this function returns.
+    pub(crate) unsafe fn run(&self, count: usize, data: *mut (), run: TaskFn) {
+        if count == 0 {
+            return;
+        }
+        let shared = &*self.shared;
+        // Generation 0 is the start value of the workers: skip it after a wrap.
+        let generation = (self.generation.load(Ordering::Relaxed) + 1) & INDEX_MASK;
+        let generation = generation.max(1);
+        self.generation.store(generation, Ordering::Relaxed);
+        shared.done.store(0, Ordering::Relaxed);
+        shared.count.store(count, Ordering::Relaxed);
+        shared.data.store(data, Ordering::Relaxed);
+        shared.run.store(run as usize, Ordering::Relaxed);
+        // Publish the job: the release order makes the stores above visible to a claim.
+        shared
+            .claim
+            .store(generation << INDEX_BITS, Ordering::Release);
+        for (parked, handle) in shared.parked.iter().zip(&self.handles) {
+            if parked.load(Ordering::SeqCst) {
+                handle.unpark();
+            }
+        }
+
+        // SAFETY: the caller guarantees the job contract.
+        unsafe { work(shared, generation) };
+        let mut spins = 0_u32;
+        while shared.done.load(Ordering::Acquire) < count {
+            // A worker runs a task that it claimed. Wait for it.
+            spins += 1;
+            if spins.is_multiple_of(1024) {
+                thread::yield_now();
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        for handle in self.handles.iter() {
+            handle.unpark();
+        }
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Claim and run tasks of `generation` until no task is left.
+///
+/// # Safety
+///
+/// The job of `generation` must follow the contract of [`WorkerPool::run`].
+unsafe fn work(shared: &Shared, generation: u64) {
+    loop {
+        let claim = shared.claim.load(Ordering::Acquire);
+        if claim >> INDEX_BITS != generation {
+            return;
+        }
+        let task = (claim & INDEX_MASK) as usize;
+        if task >= shared.count.load(Ordering::Relaxed) {
+            return;
+        }
+        if shared
+            .claim
+            .compare_exchange_weak(claim, claim + 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            continue;
+        }
+        // The claim of an unfinished task keeps the job data valid: the audio
+        // thread waits for this task before it starts a new job.
+        let data = shared.data.load(Ordering::Relaxed);
+        let address = shared.run.load(Ordering::Relaxed);
+        // SAFETY: `address` is the `TaskFn` that `WorkerPool::run` stored for
+        // this generation, and the claim above makes it visible.
+        let run: TaskFn = unsafe { std::mem::transmute::<usize, TaskFn>(address) };
+        // SAFETY: the task index is claimed only once, so no other thread runs
+        // this task; the caller of `WorkerPool::run` guarantees the rest.
+        unsafe { run(data, task) };
+        shared.done.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// The loop of one worker thread.
+fn worker_loop(shared: &Shared, index: usize) {
+    let mut seen = 0_u64;
+    let mut idle_since = Instant::now();
+    while !shared.stop.load(Ordering::Relaxed) {
+        let generation = shared.claim.load(Ordering::Acquire) >> INDEX_BITS;
+        if generation != seen {
+            seen = generation;
+            // SAFETY: the job of this generation follows the contract of `WorkerPool::run`.
+            unsafe { work(shared, generation) };
+            idle_since = Instant::now();
+            continue;
+        }
+        if idle_since.elapsed() < SPIN_TIME {
+            std::hint::spin_loop();
+            continue;
+        }
+        shared.parked[index].store(true, Ordering::SeqCst);
+        // Check again after the flag: a job that came before the flag gets no unpark.
+        if shared.claim.load(Ordering::SeqCst) >> INDEX_BITS == seen
+            && !shared.stop.load(Ordering::SeqCst)
+        {
+            thread::park();
+        }
+        shared.parked[index].store(false, Ordering::SeqCst);
+        idle_since = Instant::now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Add 1 to the counter of each task. `data` points to the first counter.
+    unsafe fn increment(data: *mut (), task: usize) {
+        // SAFETY: the test passes a live slice with one counter for each task,
+        // and each task writes only its own element.
+        unsafe { *data.cast::<u32>().add(task) += 1 };
+    }
+
+    #[test]
+    fn each_task_runs_once_in_many_jobs() {
+        let pool = WorkerPool::new(3).unwrap();
+        let mut counters = vec![0_u32; 50];
+        for _ in 0..200 {
+            let data = counters.as_mut_ptr().cast::<()>();
+            // SAFETY: `increment` writes one element for each task index.
+            unsafe { pool.run(counters.len(), data, increment) };
+        }
+        assert!(counters.iter().all(|&c| c == 200));
+    }
+
+    #[test]
+    fn jobs_work_after_workers_park() {
+        let pool = WorkerPool::new(2).unwrap();
+        let mut counters = vec![0_u32; 8];
+        for _ in 0..3 {
+            thread::sleep(SPIN_TIME * 4);
+            let data = counters.as_mut_ptr().cast::<()>();
+            // SAFETY: as above.
+            unsafe { pool.run(counters.len(), data, increment) };
+        }
+        assert!(counters.iter().all(|&c| c == 3));
+        assert_eq!(pool.workers(), 2);
+    }
+
+    #[test]
+    fn empty_job_returns_at_once() {
+        let pool = WorkerPool::new(1).unwrap();
+        // SAFETY: no task runs.
+        unsafe { pool.run(0, std::ptr::null_mut(), increment) };
+    }
+}

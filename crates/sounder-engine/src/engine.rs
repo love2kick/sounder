@@ -1,5 +1,8 @@
 //! The engine: makes the output samples for each block.
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
@@ -8,12 +11,16 @@ use sounder_model::{
 };
 
 use crate::clip::TransportFrame;
-use crate::graph::{FrameIo, RenderGraph};
+use crate::graph::{BlockInput, MAX_BLOCK, RenderGraph};
 use crate::metronome::Metronome;
 use crate::midi::{INPUT_CAPACITY, MidiClock, ScheduledMidi, TimedMidi, input_frame, output_time};
 use crate::mixer::{ChannelParam, MeterLevels};
 use crate::session::{FinishedRecording, LaneStatus};
 use crate::transport::{LoopRange, Transport};
+use crate::workers::WorkerPool;
+
+/// The number of nanoseconds in one second.
+const NANOS_PER_SECOND: f64 = 1.0e9;
 
 /// The lowest tone frequency in Hz.
 pub const MIN_FREQUENCY: f32 = 20.0;
@@ -138,6 +145,9 @@ pub enum Status {
     Recorded(TrackId, RecordedEvent),
     /// A recording of a track ended.
     RecordingFinished(TrackId, FinishedRecording),
+    /// The processing time of a track over the last meter interval, as a
+    /// part of the audio time of the interval (1.0 = all of it).
+    TrackLoad(TrackId, f32),
 }
 
 /// The status of the engine after one block.
@@ -158,6 +168,9 @@ pub struct BlockStatus {
     pub time: u64,
     /// The number of samples in one tick during the block.
     pub samples_per_tick: f64,
+    /// The processing time of the block as a part of its audio time. At 1.0
+    /// or more, the engine is too slow and the output has gaps.
+    pub load: f32,
 }
 
 /// The parameters of the test tone.
@@ -290,6 +303,16 @@ pub struct Engine {
     midi_output: Producer<TimedMidi>,
     /// The input messages of the current block, in time order.
     scheduled: [ScheduledMidi; INPUT_CAPACITY],
+    /// The transport state of each frame of a graph block.
+    block_transports: Box<[TransportFrame]>,
+    /// The MIDI clock output time of each frame of a graph block.
+    block_times: Box<[u64]>,
+    /// The metronome and test tone of each frame of a graph block.
+    block_mono: Box<[f32]>,
+    /// The graph output of each frame of a graph block.
+    block_mix: Box<[(f32, f32)]>,
+    /// The worker threads for the tracks, or `None` for one thread.
+    pool: Option<Arc<WorkerPool>>,
     commands: Consumer<Command>,
     status: Producer<Status>,
     returned: Producer<Box<RenderGraph>>,
@@ -345,6 +368,22 @@ impl Engine {
                     pitch: 0,
                 },
             }; INPUT_CAPACITY],
+            block_transports: vec![
+                TransportFrame {
+                    playing: false,
+                    position: 0.0,
+                    generation: 0,
+                    samples_per_tick: 1.0,
+                    loop_start: None,
+                    read_ahead: 0.0,
+                };
+                MAX_BLOCK
+            ]
+            .into_boxed_slice(),
+            block_times: vec![0; MAX_BLOCK].into_boxed_slice(),
+            block_mono: vec![0.0; MAX_BLOCK].into_boxed_slice(),
+            block_mix: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+            pool: None,
             commands: command_rx,
             status: status_tx,
             returned: returned_tx,
@@ -367,6 +406,13 @@ impl Engine {
     /// [`Command::SwapGraph`] there.
     pub fn set_graph(&mut self, graph: Box<RenderGraph>) {
         self.graph = graph;
+    }
+
+    /// Process the tracks on the threads of `pool` and on the audio thread,
+    /// or only on the audio thread (`None`). Call this before the engine goes
+    /// to the audio thread. The output is the same in both cases.
+    pub fn set_worker_pool(&mut self, pool: Option<Arc<WorkerPool>>) {
+        self.pool = pool;
     }
 
     /// Turn the output limiter on or off. It is on by default.
@@ -404,58 +450,79 @@ impl Engine {
     /// Fill one block like [`Engine::process`], with the time `now` of the MIDI
     /// clock in nanoseconds. Tests use this to place MIDI input exactly.
     pub fn process_at(&mut self, output: &mut [f32], channels: usize, now: u64) {
+        let started = Instant::now();
         self.apply_commands();
 
         let channels = channels.max(1);
         let block_frames = output.len() / channels;
         let scheduled = self.schedule_midi_input(now, block_frames);
-        let mut next_input = 0;
 
         let grid = self.launch_quantization.ticks(self.transport.signature());
         let start_position = self.transport.position();
         let samples_per_tick = self.transport.samples_per_tick();
         let mut peak = 0.0_f32;
-        let mut frames = 0;
-        for (index, frame) in output.chunks_exact_mut(channels).enumerate() {
-            let transport = TransportFrame {
-                playing: self.transport.is_playing(),
-                position: self.transport.position(),
-                generation: self.transport.generation(),
-                samples_per_tick: self.transport.samples_per_tick(),
-                loop_start: self.transport.active_loop_start(),
-                read_ahead: 0.0,
+        let mut done = 0;
+        while done < block_frames {
+            let count = (block_frames - done).min(MAX_BLOCK);
+            for frame in 0..count {
+                self.block_transports[frame] = TransportFrame {
+                    playing: self.transport.is_playing(),
+                    position: self.transport.position(),
+                    generation: self.transport.generation(),
+                    samples_per_tick: self.transport.samples_per_tick(),
+                    loop_start: self.transport.active_loop_start(),
+                    read_ahead: 0.0,
+                };
+                self.block_times[frame] =
+                    output_time(now, done + frame, block_frames, self.sample_rate);
+                if let Some(beat) = self.transport.step() {
+                    self.metronome.on_beat(beat);
+                }
+                let tone = self.oscillator.next_sample(self.frequency.next_value())
+                    * self.volume.next_value();
+                self.block_mono[frame] = tone + self.metronome.next_sample();
+            }
+            let input = BlockInput {
+                transports: &self.block_transports[..count],
+                times: &self.block_times[..count],
+                grid,
+                midi_in: &self.scheduled[..scheduled],
+                frame_offset: done,
             };
-            while let Some(input) = self.scheduled[..scheduled]
-                .get(next_input)
-                .filter(|input| input.frame <= index)
+            self.graph.process_block(
+                &input,
+                &mut self.block_mix[..count],
+                &mut self.midi_output,
+                self.pool.as_deref(),
+            );
+            let status = &mut self.status;
+            self.graph.take_recorded(|track, event| {
+                let _ = status.push(Status::Recorded(track, event));
+            });
+
+            let frames =
+                output[done * channels..(done + count) * channels].chunks_exact_mut(channels);
+            for ((frame, &(mix_left, mix_right)), &mono) in frames
+                .zip(&self.block_mix[..count])
+                .zip(&self.block_mono[..count])
             {
-                let status = &mut self.status;
-                self.graph
-                    .midi_input(input.message, transport.position, |track, event| {
-                        let _ = status.push(Status::Recorded(track, event));
-                    });
-                next_input += 1;
+                let (left, right) = if self.limiter_enabled {
+                    self.limiter.process(mix_left + mono, mix_right + mono)
+                } else {
+                    (mix_left + mono, mix_right + mono)
+                };
+                write_frame(frame, left, right);
+                peak = peak.max(left.abs()).max(right.abs());
             }
-            if let Some(beat) = self.transport.step() {
-                self.metronome.on_beat(beat);
-            }
-            let tone =
-                self.oscillator.next_sample(self.frequency.next_value()) * self.volume.next_value();
-            let mono = tone + self.metronome.next_sample();
-            let mut io = FrameIo {
-                midi_out: &mut self.midi_output,
-                time: output_time(now, index, block_frames, self.sample_rate),
-            };
-            let (mix_left, mix_right) = self.graph.process_frame(&transport, grid, &mut io);
-            let (left, right) = if self.limiter_enabled {
-                self.limiter.process(mix_left + mono, mix_right + mono)
-            } else {
-                (mix_left + mono, mix_right + mono)
-            };
-            write_frame(frame, left, right);
-            peak = peak.max(left.abs()).max(right.abs());
-            frames += 1;
+            done += count;
         }
+        let frames = block_frames;
+        let block_nanos = block_frames as f64 * NANOS_PER_SECOND / self.sample_rate;
+        let load = if block_nanos > 0.0 {
+            (started.elapsed().as_nanos() as f64 / block_nanos) as f32
+        } else {
+            0.0
+        };
 
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
         let _ = self.status.push(Status::Block(BlockStatus {
@@ -466,6 +533,7 @@ impl Engine {
             start_position,
             time: now,
             samples_per_tick,
+            load,
         }));
 
         let status = &mut self.status;
@@ -479,10 +547,16 @@ impl Engine {
 
         self.frames_since_meters += frames;
         if self.frames_since_meters >= self.meter_interval {
+            let interval_nanos =
+                self.frames_since_meters as f64 * NANOS_PER_SECOND / self.sample_rate;
             self.frames_since_meters = 0;
             let status = &mut self.status;
             self.graph.take_meters(|target, levels| {
                 let _ = status.push(Status::Meter(target, levels));
+            });
+            self.graph.take_loads(|track, nanos| {
+                let load = (nanos as f64 / interval_nanos) as f32;
+                let _ = status.push(Status::TrackLoad(track, load));
             });
         }
     }

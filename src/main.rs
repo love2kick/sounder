@@ -9,6 +9,7 @@ mod gui;
 mod importer;
 mod midi_io;
 mod project_io;
+mod settings;
 mod views;
 
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use tracing_subscriber::EnvFilter;
 use crate::controller::Controller;
 use crate::importer::Importer;
 use crate::project_io::ExportRequest;
+use crate::settings::Settings;
 
 /// The log filter when `RUST_LOG` is not set.
 const DEFAULT_LOG_FILTER: &str = "info";
@@ -60,7 +62,11 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("give at most one project file");
     }
     let project = projects.into_iter().next();
-    let cache_dir = cli
+    let settings_path = settings::settings_path();
+    let saved = load_settings(settings_path.as_deref());
+    // The command line flags change the settings for this run only.
+    let settings = with_flags(&saved, &cli);
+    let cache_dir = settings
         .cache_dir
         .clone()
         .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
@@ -70,20 +76,25 @@ fn main() -> anyhow::Result<()> {
     }
 
     let request = OutputRequest {
-        device_id: cli.device,
-        block_size: cli.block_size,
+        device_id: settings.output_device.clone(),
+        block_size: settings.block_size,
+        sample_rate: settings.sample_rate,
     };
-    let importer = Importer::new(cache_dir.clone(), cli.stream_threshold)
+    let importer = Importer::new(cache_dir.clone(), settings.stream_threshold)
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
     controller.scan_plugins_now(false);
     if let Some(dir) = cli.record_dir {
         controller.set_record_dir(dir);
     }
-    controller.set_input_device(cli.input_device);
+    controller.set_input_device(settings.input_device.clone());
+    if let Err(message) = controller.set_threads(settings.threads) {
+        tracing::warn!(message, "Tracks run on the audio thread only");
+    }
     controller
         .start_audio()
         .context("cannot start the audio output")?;
+    open_midi_ports(&mut controller, &settings);
     let recovery = project_io::recovery_candidate(project.as_deref());
     match &project {
         Some(path) => {
@@ -106,7 +117,55 @@ fn main() -> anyhow::Result<()> {
         console_app::run(controller);
         Ok(())
     } else {
-        gui::run(controller)
+        gui::run(controller, saved, settings_path)
+    }
+}
+
+/// Read the settings file. A missing file or a file with an error gives the defaults.
+fn load_settings(path: Option<&Path>) -> Settings {
+    let Some(path) = path else {
+        return Settings::default();
+    };
+    Settings::load(path).unwrap_or_else(|message| {
+        tracing::warn!(message, "Using the default settings");
+        Settings::default()
+    })
+}
+
+/// Give the settings with the values of the command line flags.
+fn with_flags(saved: &Settings, cli: &cli::Cli) -> Settings {
+    let mut settings = saved.clone();
+    if cli.device.is_some() {
+        settings.output_device.clone_from(&cli.device);
+    }
+    settings.block_size = cli.block_size.or(settings.block_size);
+    settings.sample_rate = cli.sample_rate.or(settings.sample_rate);
+    if cli.input_device.is_some() {
+        settings.input_device.clone_from(&cli.input_device);
+    }
+    if let Some(threads) = cli.threads {
+        settings.threads = usize::from(threads);
+    }
+    if let Some(seconds) = cli.stream_threshold {
+        settings.stream_threshold = seconds;
+    }
+    if cli.cache_dir.is_some() {
+        settings.cache_dir.clone_from(&cli.cache_dir);
+    }
+    settings
+}
+
+/// Open the MIDI ports of the settings. A missing port is a warning, not an error.
+fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
+    if let Some(port) = &settings.midi_input
+        && let Err(message) = controller.open_midi_input(Some(port))
+    {
+        tracing::warn!(message, "Cannot open the MIDI input of the settings");
+    }
+    if let Some(port) = &settings.midi_output
+        && let Err(message) = controller.open_midi_output(Some(port))
+    {
+        tracing::warn!(message, "Cannot open the MIDI output of the settings");
     }
 }
 

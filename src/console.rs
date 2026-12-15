@@ -141,6 +141,7 @@ Project (a project file has the extension .sounder):
 Other:
   peak                Show the peak level since the last `peak` command.
   info                Show the output device and the stream format.
+  cpu                 Show the CPU load of the engine and of each track.
   devices             Show the output devices.
   help                Show this text.
   quit                Stop Sounder.";
@@ -359,6 +360,8 @@ pub enum ConsoleCommand {
     Peak,
     /// Show the output device and the stream format.
     Info,
+    /// Show the CPU load of the engine and of each track.
+    Cpu,
     /// Show the output devices.
     Devices,
     /// Show the project file and the unsaved state.
@@ -799,6 +802,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("vol", [volume]) => ConsoleCommand::Volume(parse_gain(volume, 0.0)?),
         ("peak", []) => ConsoleCommand::Peak,
         ("info", []) => ConsoleCommand::Info,
+        ("cpu", []) => ConsoleCommand::Cpu,
         ("devices", []) => ConsoleCommand::Devices,
         ("project", []) => ConsoleCommand::ProjectInfo,
         ("new", []) => ConsoleCommand::New,
@@ -813,7 +817,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
             | "rescan" | "addplugin" | "plugintrack" | "window"
-            | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
+            | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
@@ -1536,6 +1540,7 @@ mod tests {
     fn reads_other_commands() {
         assert_eq!(parse("peak"), Ok(Some(ConsoleCommand::Peak)));
         assert_eq!(parse("info"), Ok(Some(ConsoleCommand::Info)));
+        assert_eq!(parse("cpu"), Ok(Some(ConsoleCommand::Cpu)));
         assert_eq!(parse("devices"), Ok(Some(ConsoleCommand::Devices)));
         assert_eq!(parse("help"), Ok(Some(ConsoleCommand::Help)));
         assert_eq!(parse("quit"), Ok(Some(ConsoleCommand::Quit)));

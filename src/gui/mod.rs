@@ -23,6 +23,8 @@ mod keyboard;
 mod midi;
 mod mixer;
 mod session;
+mod settings;
+mod shortcuts;
 mod transport;
 
 use std::collections::VecDeque;
@@ -33,10 +35,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Ui};
 use sounder_core::level::{db_to_gain, gain_to_db};
-use sounder_engine::{ChannelTarget, TrackId};
+use sounder_engine::{ChannelTarget, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
-use crate::controller::{Controller, Notice, NoticeKind};
+use crate::controller::{Controller, Notice, NoticeKind, percent};
 use crate::project_io::ExportRequest;
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
@@ -46,6 +48,8 @@ use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::MeterDisplay;
 use session::SessionUi;
+use settings::SettingsUi;
+use shortcuts::Shortcut;
 
 /// The frame time when something moves: 60 frames per second.
 const ACTIVE_FRAME: Duration = Duration::from_millis(16);
@@ -59,12 +63,23 @@ const MAX_LOG: usize = 200;
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 
+/// The engine load (peak of one block) from which the status bar shows a warning.
+const HIGH_LOAD: f32 = 0.8;
+
 /// Open the window and run it until the user closes it.
+///
+/// `saved` are the settings of the settings file at `settings_path`. The
+/// Settings window changes them.
 ///
 /// # Errors
 ///
 /// Gives an error if the window cannot open, for example without a display.
-pub fn run(controller: Controller) -> anyhow::Result<()> {
+pub fn run(
+    controller: Controller,
+    saved: crate::settings::Settings,
+    settings_path: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let settings = SettingsUi::new(saved, settings_path);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Sounder")
@@ -76,7 +91,10 @@ pub fn run(controller: Controller) -> anyhow::Result<()> {
     eframe::run_native(
         "Sounder",
         options,
-        Box::new(|_| Ok(Box::new(SounderApp::new(controller)))),
+        Box::new(|context| {
+            settings::apply_theme(&context.egui_ctx, settings.theme());
+            Ok(Box::new(SounderApp::new(controller, settings)))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
 }
@@ -156,10 +174,12 @@ struct SounderApp {
     /// The channel of the device panel. `None` selects the armed track.
     device_channel: Option<ChannelTarget>,
     file: FileUi,
+    settings: SettingsUi,
+    show_help: bool,
 }
 
 impl SounderApp {
-    fn new(controller: Controller) -> Self {
+    fn new(controller: Controller, settings: SettingsUi) -> Self {
         Self {
             controller: Some(controller),
             meters: MeterDisplay::new(),
@@ -177,6 +197,8 @@ impl SounderApp {
             midi_ports: MidiPorts::default(),
             device_channel: None,
             file: FileUi::default(),
+            settings,
+            show_help: false,
         }
     }
 
@@ -521,6 +543,93 @@ impl SounderApp {
                 .any(|side| side.peak.is_active() || side.rms.is_active())
     }
 
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_help;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut open)
+            .default_size([520.0, 460.0])
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+                        for binding in shortcuts::GLOBAL {
+                            ui.monospace(binding.keys);
+                            ui.label(binding.text);
+                            ui.end_row();
+                        }
+                    });
+                    ui.separator();
+                    egui::Grid::new("local-shortcuts")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (place, keys, text) in shortcuts::LOCAL {
+                                ui.weak(*place);
+                                ui.monospace(*keys);
+                                ui.label(*text);
+                                ui.end_row();
+                            }
+                        });
+                    ui.separator();
+                    ui.label("The user guide is in docs/user-guide.md.");
+                });
+            });
+        self.show_help = open;
+    }
+
+    /// Do the action of a global shortcut.
+    fn shortcut(
+        &mut self,
+        shortcut: Shortcut,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+        file_request: &mut Option<FileRequest>,
+    ) {
+        let settings = controller.settings();
+        match shortcut {
+            Shortcut::PlayStop => actions.push(if settings.playing {
+                Action::Stop
+            } else {
+                Action::Play
+            }),
+            Shortcut::ToStart => actions.push(Action::ToStart),
+            Shortcut::Record => {
+                actions.push(Action::ArrangementRecord(
+                    !controller.is_arrangement_recording(),
+                ));
+            }
+            Shortcut::AutomationWrite => {
+                actions.push(Action::AutomationWrite(!controller.automation_write()));
+            }
+            Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
+            Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
+            Shortcut::NextView => self.view = self.view.next(),
+            Shortcut::Session => self.view = View::Session,
+            Shortcut::Arrangement => self.view = View::Arrangement,
+            Shortcut::Mixer => self.view = View::Mixer,
+            Shortcut::ClipEditor => {
+                if self.editor.clip().is_some() {
+                    self.view = View::Clip;
+                }
+            }
+            Shortcut::Undo => actions.push(Action::Undo),
+            Shortcut::Redo => actions.push(Action::Redo),
+            Shortcut::New => *file_request = Some(FileRequest::New),
+            Shortcut::Open => *file_request = Some(FileRequest::Open),
+            Shortcut::Save => *file_request = Some(FileRequest::Save),
+            Shortcut::SaveAs => *file_request = Some(FileRequest::SaveAs),
+            Shortcut::Export => *file_request = Some(FileRequest::ExportWindow),
+            Shortcut::LoadFiles => actions.push(Action::OpenFileDialog),
+            Shortcut::AddSynthTrack => actions.push(Action::AddMidiTrack(InstrumentKind::Synth)),
+            Shortcut::AddReturn => actions.push(Action::AddReturn),
+            Shortcut::AddScene => actions.push(Action::AddScene),
+            Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
+            Shortcut::BackToArrangement => actions.push(Action::BackToArrangement),
+            Shortcut::ZoomIn => self.arrangement.zoom_in(),
+            Shortcut::ZoomOut => self.arrangement.zoom_out(),
+            Shortcut::Settings => self.settings.toggle(controller),
+            Shortcut::Help => self.show_help = !self.show_help,
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut Ui, controller: &Controller) {
         ui.horizontal(|ui| {
             match controller.device_info() {
@@ -539,6 +648,22 @@ impl SounderApp {
                 }
             }
             ui.separator();
+            let load = controller.cpu_load();
+            let text = format!(
+                "CPU {} (peak {})",
+                percent(load.average),
+                percent(load.peak)
+            );
+            let label = if load.peak >= HIGH_LOAD {
+                ui.colored_label(Color32::LIGHT_RED, text)
+            } else {
+                ui.label(text)
+            };
+            label.on_hover_text(
+                "The engine processing time as a part of the audio time. \
+                 At 100 % the output has gaps.",
+            );
+            ui.separator();
             ui.label(format!("Underruns: {}", controller.xruns()));
             let pending = controller.pending_imports();
             if pending > 0 {
@@ -554,6 +679,12 @@ impl SounderApp {
             ui.separator();
             if ui.button("Messages").clicked() {
                 self.show_log = !self.show_log;
+            }
+            if ui.button("Settings").on_hover_text("Ctrl+,").clicked() {
+                self.settings.toggle(controller);
+            }
+            if ui.button("Help").on_hover_text("F1").clicked() {
+                self.show_help = !self.show_help;
             }
             if let Some(last) = self.log.back() {
                 ui.label(notice_text(last));
@@ -615,54 +746,14 @@ impl eframe::App for SounderApp {
             (files, input.pointer.latest_pos())
         });
         if !ctx.egui_wants_keyboard_input() {
-            if ctx.input(|input| input.key_pressed(Key::Space)) {
-                if controller.settings().playing {
-                    actions.push(Action::Stop);
-                } else {
-                    actions.push(Action::Play);
-                }
-            }
-            if ctx.input(|input| input.key_pressed(Key::Tab)) {
-                self.view = self.view.next();
-            }
-            let (undo, redo) = ctx.input(|input| {
-                let command = input.modifiers.command;
-                let z = input.key_pressed(Key::Z);
-                (
-                    command && z && !input.modifiers.shift,
-                    command && ((z && input.modifiers.shift) || input.key_pressed(Key::Y)),
-                )
-            });
-            if undo {
-                actions.push(Action::Undo);
-            }
-            if redo {
-                actions.push(Action::Redo);
+            for shortcut in ctx.input_mut(shortcuts::pressed) {
+                self.shortcut(shortcut, &controller, &mut actions, &mut file_request);
             }
             if ctx.input(|input| input.key_pressed(Key::Escape))
                 && controller.learn_waiting().is_some()
             {
                 actions.push(Action::CancelLearn);
             }
-            file_request = ctx.input(|input| {
-                let (command, shift) = (input.modifiers.command, input.modifiers.shift);
-                if !command {
-                    return None;
-                }
-                if input.key_pressed(Key::S) {
-                    Some(if shift {
-                        FileRequest::SaveAs
-                    } else {
-                        FileRequest::Save
-                    })
-                } else if input.key_pressed(Key::O) {
-                    Some(FileRequest::Open)
-                } else if input.key_pressed(Key::N) {
-                    Some(FileRequest::New)
-                } else {
-                    None
-                }
-            });
         }
         // The computer keyboard: notes for the armed track. A text field gets
         // the keys first. Without the focus, the held notes end.
@@ -728,6 +819,7 @@ impl eframe::App for SounderApp {
                     controller.settings().time_signature,
                     &self.meters,
                     self.limiter_gain,
+                    controller.cpu_load(),
                     &mut actions,
                 ),
                 View::Clip => clip_editor::show(ui, &controller, &mut self.editor, &mut actions),
@@ -770,6 +862,8 @@ impl eframe::App for SounderApp {
             }
         }
         self.log_window(&ctx);
+        self.help_window(&ctx);
+        self.settings.show(&ctx, &mut controller);
         if let Some(request) = file_request {
             self.file_request(&ctx, &mut controller, request);
         }

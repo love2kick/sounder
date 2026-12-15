@@ -207,6 +207,16 @@ impl ArrangementUi {
     }
 
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
+    /// Zoom in on the timeline by one step.
+    pub fn zoom_in(&mut self) {
+        self.zoom = (self.zoom * 1.5).min(MAX_ZOOM);
+    }
+
+    /// Zoom out on the timeline by one step.
+    pub fn zoom_out(&mut self) {
+        self.zoom = (self.zoom / 1.5).max(MIN_ZOOM);
+    }
+
     pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
         if !self.timeline.contains(position) {
             return None;
@@ -413,14 +423,14 @@ fn toolbar(
             .on_hover_text("Zoom out (Ctrl + wheel)")
             .clicked()
         {
-            state.zoom = (state.zoom / 1.5).max(MIN_ZOOM);
+            state.zoom_out();
         }
         if ui
             .button("+")
             .on_hover_text("Zoom in (Ctrl + wheel)")
             .clicked()
         {
-            state.zoom = (state.zoom * 1.5).min(MAX_ZOOM);
+            state.zoom_in();
         }
         ui.toggle_value(&mut state.follow, "Follow")
             .on_hover_text("Scroll with the play head");

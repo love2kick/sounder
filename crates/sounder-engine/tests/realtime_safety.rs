@@ -13,7 +13,8 @@ use sounder_dsp::effects::{compressor, echo, reverb};
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine,
-    EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, compile, device_params,
+    EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, WorkerPool, compile,
+    device_params,
 };
 use sounder_model::{ClipModel, Project, SlotClip, SlotModel, TimelineContent};
 
@@ -707,4 +708,62 @@ fn automation_and_note_edits_need_no_allocation() {
         }
     }
     assert!(block.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn worker_pool_and_load_need_no_allocation() {
+    let settings = EngineSettings {
+        loop_range: LoopRange::new(0.0, 7_680.0).unwrap(),
+        loop_enabled: true,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut project = timeline_project();
+    for target in project
+        .tracks()
+        .iter()
+        .map(|t| ChannelTarget::Track(t.id))
+        .collect::<Vec<_>>()
+    {
+        project.add_device(
+            target,
+            DeviceKind::Reverb,
+            defaults(device_params(DeviceKind::Reverb)),
+        );
+    }
+    engine.set_graph(compile(&project, 48_000));
+    // Start the threads here: the pool allocates only when it starts.
+    engine.set_worker_pool(Some(Arc::new(WorkerPool::new(2).unwrap())));
+    // A large block: the engine splits it into graph blocks.
+    let mut block = vec![0.0_f32; 1_024 * 2];
+    let mut loads = 0;
+    let mut track_loads = 0;
+
+    handle.send(Command::Play).unwrap();
+    for i in 0..300 {
+        if i == 100 {
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+        }
+        if i == 200 {
+            handle.send(Command::Locate(3_000.0)).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while let Some(status) = handle.pop_status() {
+            match status {
+                Status::Block(block) => {
+                    assert!(block.load.is_finite() && block.load >= 0.0);
+                    loads += 1;
+                }
+                Status::TrackLoad(..) => track_loads += 1,
+                _ => {}
+            }
+        }
+    }
+
+    assert_eq!(std::iter::from_fn(|| handle.pop_returned()).count(), 1);
+    assert_eq!(loads, 300);
+    assert!(track_loads > 0);
+    assert!(block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
 }

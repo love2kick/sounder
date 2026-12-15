@@ -1,0 +1,384 @@
+//! The keyboard shortcuts of the window and the list for the Help window.
+//!
+//! The global shortcuts use a modifier key, a function key or a key that the
+//! computer keyboard piano does not use. Thus they do not conflict with the
+//! piano. A text field with the focus gets all keys first.
+
+use eframe::egui::{InputState, Key, KeyboardShortcut, Modifiers};
+
+/// An action of a global shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Play, or stop if the transport plays.
+    PlayStop,
+    /// Go to the start of the timeline.
+    ToStart,
+    /// Start or stop the arrangement recording.
+    Record,
+    /// Turn the automation recording on or off.
+    AutomationWrite,
+    /// Turn the metronome on or off.
+    Metronome,
+    /// Turn the loop on or off.
+    Loop,
+    /// Show the next view.
+    NextView,
+    /// Show the Session view.
+    Session,
+    /// Show the Arrangement view.
+    Arrangement,
+    /// Show the Mixer view.
+    Mixer,
+    /// Show the clip editor.
+    ClipEditor,
+    /// Undo the last edit.
+    Undo,
+    /// Redo the last undone edit.
+    Redo,
+    /// Make a new project.
+    New,
+    /// Open a project.
+    Open,
+    /// Save the project.
+    Save,
+    /// Save the project with a new name.
+    SaveAs,
+    /// Load audio files into new tracks.
+    LoadFiles,
+    /// Open the Export window.
+    Export,
+    /// Add a MIDI track with the synth.
+    AddSynthTrack,
+    /// Add a return track.
+    AddReturn,
+    /// Add a scene.
+    AddScene,
+    /// Stop all session clips.
+    StopAllClips,
+    /// Give all tracks back to the arrangement.
+    BackToArrangement,
+    /// Zoom in on the timeline.
+    ZoomIn,
+    /// Zoom out on the timeline.
+    ZoomOut,
+    /// Open or close the Settings window.
+    Settings,
+    /// Open or close the Help window with this list.
+    Help,
+}
+
+/// One global shortcut: the key, the modifiers, the action and the text for the list.
+pub struct Binding {
+    /// The modifiers. `COMMAND` is Ctrl, or Cmd on macOS.
+    pub modifiers: Modifiers,
+    /// The key.
+    pub key: Key,
+    /// The action.
+    pub action: Shortcut,
+    /// The keys for people, for example `Ctrl+S`.
+    pub keys: &'static str,
+    /// What the shortcut does.
+    pub text: &'static str,
+}
+
+const fn bind(
+    modifiers: Modifiers,
+    key: Key,
+    action: Shortcut,
+    keys: &'static str,
+    text: &'static str,
+) -> Binding {
+    Binding {
+        modifiers,
+        key,
+        action,
+        keys,
+        text,
+    }
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const CMD: Modifiers = Modifiers::COMMAND;
+const CMD_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const CMD_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
+
+/// The global shortcuts. The order is the order of the Help list. A
+/// shortcut with more modifiers comes first, so it wins over a shorter one.
+pub const GLOBAL: &[Binding] = &[
+    bind(
+        NONE,
+        Key::Space,
+        Shortcut::PlayStop,
+        "Space",
+        "Play or stop",
+    ),
+    bind(
+        NONE,
+        Key::Home,
+        Shortcut::ToStart,
+        "Home",
+        "Go to the start",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::R,
+        Shortcut::Export,
+        "Ctrl+Shift+R",
+        "Export the mix or the stems",
+    ),
+    bind(
+        CMD,
+        Key::R,
+        Shortcut::Record,
+        "Ctrl+R",
+        "Start or stop the arrangement recording",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::A,
+        Shortcut::AutomationWrite,
+        "Ctrl+Shift+A",
+        "Automation recording on or off",
+    ),
+    bind(
+        CMD,
+        Key::M,
+        Shortcut::Metronome,
+        "Ctrl+M",
+        "Metronome on or off",
+    ),
+    bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
+    bind(NONE, Key::Tab, Shortcut::NextView, "Tab", "Next view"),
+    bind(CMD, Key::Num1, Shortcut::Session, "Ctrl+1", "Session view"),
+    bind(
+        CMD,
+        Key::Num2,
+        Shortcut::Arrangement,
+        "Ctrl+2",
+        "Arrangement view",
+    ),
+    bind(CMD, Key::Num3, Shortcut::Mixer, "Ctrl+3", "Mixer view"),
+    bind(
+        CMD,
+        Key::Num4,
+        Shortcut::ClipEditor,
+        "Ctrl+4",
+        "Clip editor (of the last opened clip)",
+    ),
+    bind(CMD_SHIFT, Key::Z, Shortcut::Redo, "Ctrl+Shift+Z", "Redo"),
+    bind(CMD, Key::Z, Shortcut::Undo, "Ctrl+Z", "Undo"),
+    bind(CMD, Key::Y, Shortcut::Redo, "Ctrl+Y", "Redo"),
+    bind(CMD, Key::N, Shortcut::New, "Ctrl+N", "New project"),
+    bind(CMD, Key::O, Shortcut::Open, "Ctrl+O", "Open a project"),
+    bind(
+        CMD_SHIFT,
+        Key::S,
+        Shortcut::SaveAs,
+        "Ctrl+Shift+S",
+        "Save as",
+    ),
+    bind(CMD, Key::S, Shortcut::Save, "Ctrl+S", "Save"),
+    bind(
+        CMD_SHIFT,
+        Key::I,
+        Shortcut::AddScene,
+        "Ctrl+Shift+I",
+        "Add a scene",
+    ),
+    bind(
+        CMD,
+        Key::I,
+        Shortcut::LoadFiles,
+        "Ctrl+I",
+        "Load audio files into new tracks",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::T,
+        Shortcut::AddSynthTrack,
+        "Ctrl+Shift+T",
+        "Add a MIDI track with the synth",
+    ),
+    bind(
+        CMD_ALT,
+        Key::T,
+        Shortcut::AddReturn,
+        "Ctrl+Alt+T",
+        "Add a return track",
+    ),
+    bind(
+        CMD,
+        Key::Period,
+        Shortcut::StopAllClips,
+        "Ctrl+.",
+        "Stop all session clips",
+    ),
+    bind(
+        CMD,
+        Key::B,
+        Shortcut::BackToArrangement,
+        "Ctrl+B",
+        "Back to arrangement",
+    ),
+    bind(
+        CMD,
+        Key::Equals,
+        Shortcut::ZoomIn,
+        "Ctrl+=",
+        "Zoom in on the timeline",
+    ),
+    bind(
+        CMD,
+        Key::Plus,
+        Shortcut::ZoomIn,
+        "Ctrl++",
+        "Zoom in on the timeline",
+    ),
+    bind(
+        CMD,
+        Key::Minus,
+        Shortcut::ZoomOut,
+        "Ctrl+-",
+        "Zoom out on the timeline",
+    ),
+    bind(CMD, Key::Comma, Shortcut::Settings, "Ctrl+,", "Settings"),
+    bind(
+        NONE,
+        Key::F1,
+        Shortcut::Help,
+        "F1",
+        "Keyboard shortcuts (this list)",
+    ),
+];
+
+/// The shortcuts of the views, for the Help list only: (place, keys, function).
+pub const LOCAL: &[(&str, &str, &str)] = &[
+    ("Arrangement", "Delete", "Delete the selected clip"),
+    ("Arrangement", "Ctrl+D", "Duplicate the selected clip"),
+    (
+        "Arrangement",
+        "Ctrl+C, Ctrl+V",
+        "Copy the clip, paste it at the play head",
+    ),
+    (
+        "Arrangement",
+        "Ctrl+E or S",
+        "Split the clip at the play head (S without the piano)",
+    ),
+    ("Arrangement", "Ctrl+wheel", "Zoom"),
+    ("Clip editor", "Delete", "Delete the selected notes"),
+    ("Clip editor", "Ctrl+A", "Select all notes"),
+    (
+        "Clip editor",
+        "Ctrl+C, Ctrl+V, Ctrl+D",
+        "Copy, paste, duplicate notes",
+    ),
+    (
+        "Clip editor",
+        "Up, Down (Shift: octave)",
+        "Move the selected notes",
+    ),
+    (
+        "Piano",
+        "A to L, W E T Y U O P",
+        "Play the armed track (MIDI window: keyboard on)",
+    ),
+    ("Piano", "Z, X", "Octave down, up"),
+    ("Piano", "C, V", "Velocity down, up"),
+    ("MIDI learn", "Esc", "Cancel the learn"),
+];
+
+/// Give the actions of the shortcuts that the user pressed in this frame.
+///
+/// The keys of each pressed shortcut are consumed, so a view does not use them again.
+pub fn pressed(input: &mut InputState) -> Vec<Shortcut> {
+    GLOBAL
+        .iter()
+        .filter(|binding| {
+            input.consume_shortcut(&KeyboardShortcut::new(binding.modifiers, binding.key))
+        })
+        .map(|binding| binding.action)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_bindings_have_the_same_keys() {
+        for (index, a) in GLOBAL.iter().enumerate() {
+            for b in &GLOBAL[index + 1..] {
+                assert!(
+                    a.key != b.key || a.modifiers != b.modifiers,
+                    "{} and {} have the same keys",
+                    a.keys,
+                    b.keys
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plain_keys_do_not_conflict_with_the_piano() {
+        // The piano uses letters without modifiers.
+        for binding in GLOBAL.iter().filter(|b| b.modifiers == NONE) {
+            let name = binding.key.name();
+            assert!(
+                !(name.len() == 1 && name.chars().all(|c| c.is_ascii_alphabetic())),
+                "{} is a piano key",
+                binding.keys
+            );
+        }
+    }
+
+    #[test]
+    fn longer_shortcuts_come_before_shorter_ones() {
+        // `consume_shortcut` matches Ctrl+Z also for Ctrl+Shift+Z: the longer one must come first.
+        for (index, a) in GLOBAL.iter().enumerate() {
+            for b in &GLOBAL[index + 1..] {
+                let shorter_first = a.key == b.key
+                    && b.modifiers.contains(a.modifiers)
+                    && b.modifiers != a.modifiers;
+                assert!(!shorter_first, "{} must come after {}", a.keys, b.keys);
+            }
+        }
+    }
+
+    #[test]
+    fn every_action_has_a_shortcut() {
+        let all = [
+            Shortcut::PlayStop,
+            Shortcut::ToStart,
+            Shortcut::Record,
+            Shortcut::AutomationWrite,
+            Shortcut::Metronome,
+            Shortcut::Loop,
+            Shortcut::NextView,
+            Shortcut::Session,
+            Shortcut::Arrangement,
+            Shortcut::Mixer,
+            Shortcut::ClipEditor,
+            Shortcut::Undo,
+            Shortcut::Redo,
+            Shortcut::New,
+            Shortcut::Open,
+            Shortcut::Save,
+            Shortcut::SaveAs,
+            Shortcut::LoadFiles,
+            Shortcut::Export,
+            Shortcut::AddSynthTrack,
+            Shortcut::AddReturn,
+            Shortcut::AddScene,
+            Shortcut::StopAllClips,
+            Shortcut::BackToArrangement,
+            Shortcut::ZoomIn,
+            Shortcut::ZoomOut,
+            Shortcut::Settings,
+            Shortcut::Help,
+        ];
+        for action in all {
+            assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");
+        }
+    }
+}

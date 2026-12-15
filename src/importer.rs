@@ -92,6 +92,11 @@ pub struct Importer {
 }
 
 impl Importer {
+    /// Set the length in seconds above which new imports stream from disk.
+    pub fn set_stream_threshold(&mut self, seconds: f64) {
+        self.stream_threshold_seconds = seconds.max(0.0);
+    }
+
     /// Start the disk thread. Imported files longer than `stream_threshold_seconds` stream from disk.
     pub fn new(cache_dir: PathBuf, stream_threshold_seconds: f64) -> io::Result<Self> {
         let (done_tx, done_rx) = mpsc::channel();

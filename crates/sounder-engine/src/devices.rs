@@ -120,6 +120,13 @@ impl DeviceChain {
         self.latency
     }
 
+    /// Tell if the chain has a plugin instance. A plugin runs only on the audio thread.
+    pub(crate) fn has_plugin(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.device.instance_key() != 0)
+    }
+
     /// Process one frame through all devices.
     pub(crate) fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         let mut frame = (left, right);

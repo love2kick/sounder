@@ -12,7 +12,7 @@ use sounder_ui::widgets::{
 };
 
 use super::actions::Action;
-use crate::controller::LearnTarget;
+use crate::controller::{CpuLoad, LearnTarget, percent};
 
 /// The width of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
@@ -33,6 +33,7 @@ pub fn show(
     signature: TimeSignature,
     meters: &MeterDisplay,
     limiter_gain: f32,
+    load: &CpuLoad,
     actions: &mut Vec<Action>,
 ) {
     ScrollArea::horizontal()
@@ -41,7 +42,15 @@ pub fn show(
             ui.horizontal_top(|ui| {
                 for track in project.tracks() {
                     ui.push_id(("track", track.id.0), |ui| {
-                        track_strip(ui, track, project.returns(), signature, meters, actions);
+                        track_strip(
+                            ui,
+                            track,
+                            project.returns(),
+                            signature,
+                            meters,
+                            load,
+                            actions,
+                        );
                     });
                 }
                 if project.tracks().is_empty() {
@@ -97,6 +106,7 @@ fn track_strip(
     returns: &[ReturnModel],
     signature: TimeSignature,
     meters: &MeterDisplay,
+    load: &CpuLoad,
     actions: &mut Vec<Action>,
 ) {
     let target = ChannelTarget::Track(track.id);
@@ -112,6 +122,8 @@ fn track_strip(
             None => audio_controls(ui, track, actions),
         }
         ui.weak(clips_text(track, signature));
+        ui.weak(format!("CPU {}", percent(load.track(track.id))))
+            .on_hover_text("The processing time of the track as a part of the audio time");
         ui.separator();
         for ret in returns {
             let send = track.sends.iter().find(|s| s.target == ret.id);

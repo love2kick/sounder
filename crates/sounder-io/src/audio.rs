@@ -73,13 +73,16 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-/// The output device and block size that the user requests.
+/// The output device, block size and sample rate that the user requests.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutputRequest {
     /// The device ID from [`DeviceInfo::id`]. `None` means the default device.
     pub device_id: Option<String>,
     /// The block size in frames. `None` means the default of the driver.
     pub block_size: Option<u32>,
+    /// The sample rate in Hz. `None` means the default rate of the device.
+    /// A rate that the device does not support gives the default rate.
+    pub sample_rate: Option<u32>,
 }
 
 /// An event of a running output stream.
@@ -130,6 +133,28 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>, AudioError> {
     Ok(devices)
 }
 
+/// Give all input devices of the default host, for audio recordings.
+///
+/// # Errors
+///
+/// Gives an error if the driver cannot list the devices.
+pub fn input_devices() -> Result<Vec<DeviceInfo>, AudioError> {
+    let host = cpal::default_host();
+    let default_id = host.default_input_device().and_then(|d| d.id().ok());
+    let devices = host
+        .input_devices()?
+        .filter_map(|device| {
+            let id = device.id().ok()?;
+            Some(DeviceInfo {
+                name: device_name(&device),
+                is_default: default_id.as_ref() == Some(&id),
+                id: id.to_string(),
+            })
+        })
+        .collect();
+    Ok(devices)
+}
+
 /// Give the ID of the default output device, or `None` if there is no default device.
 pub fn default_output_device_id() -> Option<String> {
     let device = cpal::default_host().default_output_device()?;
@@ -168,7 +193,7 @@ impl OutputDevice {
                 .ok_or(AudioError::NoDefaultDevice)?,
         };
 
-        let supported = select_format(&device)?;
+        let supported = select_format(&device, request.sample_rate)?;
         let buffer_size = match request.block_size {
             None => BufferSize::Default,
             Some(frames) => {
@@ -334,8 +359,26 @@ fn check_block_size(frames: u32, supported: SupportedBufferSize) -> Result<(), A
 }
 
 /// Select the stream format: the default format, with 32-bit float if possible.
-fn select_format(device: &cpal::Device) -> Result<SupportedStreamConfig, AudioError> {
+fn select_format(
+    device: &cpal::Device,
+    sample_rate: Option<u32>,
+) -> Result<SupportedStreamConfig, AudioError> {
     let default = device.default_output_config()?;
+    if let Some(rate) = sample_rate.filter(|&rate| rate != default.sample_rate()) {
+        // Prefer 32-bit float at the requested rate, then any format at that rate.
+        let ranges: Vec<_> = device
+            .supported_output_configs()?
+            .filter(|range| range.channels() == default.channels() && range.contains_rate(rate))
+            .collect();
+        let range = ranges
+            .iter()
+            .find(|range| range.sample_format() == SampleFormat::F32)
+            .or_else(|| ranges.first());
+        match range {
+            Some(range) => return Ok(range.with_sample_rate(rate)),
+            None => tracing::warn!(rate, "The device does not support this sample rate"),
+        }
+    }
     if default.sample_format() == SampleFormat::F32 {
         return Ok(default);
     }

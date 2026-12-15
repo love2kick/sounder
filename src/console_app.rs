@@ -10,7 +10,7 @@ use sounder_engine::ChannelParam;
 use sounder_model::InstrumentKind;
 
 use crate::console::{self, ConsoleCommand};
-use crate::controller::{self, Controller, NoticeKind};
+use crate::controller::{self, Controller, NoticeKind, percent};
 use crate::views;
 
 /// The time between two runs of the control loop.
@@ -440,6 +440,10 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             print_info(controller);
             Ok(())
         }
+        ConsoleCommand::Cpu => {
+            print_cpu(controller);
+            Ok(())
+        }
         ConsoleCommand::Devices => {
             if let Err(error) = print_devices() {
                 println!("Cannot read the devices: {error}");
@@ -531,10 +535,30 @@ fn print_info(controller: &Controller) {
     println!("Block size:  {block}");
     println!("Underruns:   {}", controller.xruns());
     println!(
+        "Threads:     {} worker(s) + audio thread",
+        controller.threads()
+    );
+    println!(
         "Tone:        {} Hz, {:.1} dB",
         tone.frequency,
         gain_to_db(tone.volume)
     );
+}
+
+/// Show the CPU load of the engine (mean and peak over the last half second) and of each track.
+fn print_cpu(controller: &Controller) {
+    let load = controller.cpu_load();
+    println!(
+        "Engine: {} (peak {}), {} worker thread(s)",
+        percent(load.average),
+        percent(load.peak),
+        controller.threads()
+    );
+    for track in controller.project().tracks() {
+        let id = track.id.to_string();
+        let load = percent(load.track(track.id));
+        println!("{id:>4}  {load:>7}  {}", track.name);
+    }
 }
 
 /// Show the output devices. `*` marks the default device.

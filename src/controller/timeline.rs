@@ -806,6 +806,7 @@ mod tests {
             start_position: start,
             time: time_ms * 1_000_000,
             samples_per_tick: 25.0,
+            load: 0.0,
         }
     }
 
