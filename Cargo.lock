@@ -3934,6 +3934,7 @@ dependencies = [
  "sounder-supernova",
  "sounder-synths",
  "sounder-test-plugins",
+ "sounder-workstation",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -3982,6 +3983,18 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "sounder-core",
+]
+
+[[package]]
+name = "sounder-workstation"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "hound",
+ "sounder-dsp",
+ "sounder-io",
+ "sounder-model",
+ "sounder-synths",
 ]
 
 [[package]]

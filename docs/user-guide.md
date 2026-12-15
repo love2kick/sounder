@@ -36,7 +36,9 @@ tells developers how Sounder works inside.
 
 The folder has the program, the `demo`, `plugins` and `presets` folders and
 this guide. Keep these folders next to the program: Sounder finds the demo
-project, its synth plugins and their factory presets there.
+project, its synth plugins and their factory presets there. The samples of
+the Workstation synth are in `plugins/Workstation.samples`: keep this folder
+next to `Workstation.clap`.
 
 The program needs these system libraries. Most desktops have them:
 
@@ -50,7 +52,7 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
-4. To use the synth plugins of Sounder (Sketch, Mono, Supernova and FM6), build them
+4. To use the synth plugins of Sounder (Sketch, Mono, Supernova, FM6 and Workstation), build them
    first: `scripts/build-plugins.sh release`. The script puts them into
    `target/release/plugins`, and Sounder finds them there.
 
@@ -808,6 +810,7 @@ Synth plugins of Sounder:
 | Mono | A monophonic synth of the analog type. See "Mono" below. |
 | Supernova | A polyphonic virtual analog synth with a supersaw. See "Supernova" below. |
 | FM6 | A six-operator FM synth that reads SysEx voices. See "FM6" below. |
+| Workstation | A sample-based synth with programs and combis. See "Workstation" below. |
 
 More synth plugins come in the next versions (see the plan).
 
@@ -989,6 +992,85 @@ In the console: `importsyx <TRACK> <FILE>` and `exportsyx <TRACK> <FILE>`.
 FM6 has 32 factory presets and "Init" (one sine). The file
 `presets/org.sounder.fm6/FM6 Factory.syx` has the 32 factory presets as a bank.
 Use it to try the import. Sounder does not include voices of other people.
+
+### Workstation
+
+Workstation is a sample-based synth. Its sounds come from multisamples:
+recordings of an instrument at different keys (and for the piano, at two
+velocities), and synthesized sounds. A program plays one or two multisamples
+through a filter and envelopes. A combi plays up to 8 programs together.
+
+**Multisamples.** "Osc 1 sample" and "Osc 2 sample" have 20 steps: Piano,
+Strings, Cello, Trumpet, Horn, Flute, Harp, Marimba, Glockenspiel, Organ,
+Bright Organ, Choir, Bell, Pick Bass, Saw, Square, Pulse, Sine, Noise and Drum
+Kit. Each multisample has zones: a key range and a velocity range for each
+file. A file plays at other keys with a changed pitch. Sustained sounds
+(strings, brass, flute, organ, choir, waves) have a loop, so a held note does
+not stop. "Drum Kit" has one drum on each key from C2 (36): kick, rim, snare,
+clap, closed hat (42), open hat (46), crash (49) and ride (51).
+
+**Program parameters.**
+
+- **Oscillators.** "Oscillators": single (oscillator 1) or double (both).
+  For each oscillator: the sample, the level, the octave (-2 to +2), and the
+  transpose (oscillator 1) or the interval and the detune (oscillator 2).
+- **Pitch envelope.** At the note start the pitch is "Pitch env start"
+  semitones away from the key. It goes to the key in "Pitch env attack"
+  seconds. After the key release it goes to "Pitch env release level" in
+  "Pitch env release" seconds.
+- **Filter.** A low-pass filter for each oscillator: "Cutoff", "Resonance",
+  the filter envelope ("Filter attack", "decay", "sustain", "release") with
+  "Filter env amount" in octaves, "Key tracking" (1: the cutoff follows the
+  key), "Velocity to cutoff" (soft notes are darker), "Osc 2 cutoff" (the
+  cutoff of oscillator 2 relative to oscillator 1) and "Pressure to cutoff"
+  (aftertouch).
+- **Amp.** The amp envelope ("Amp attack" to "Amp release"), "Velocity to
+  level" (0: all velocities have the same level), "Key level scaling" (dB for
+  each octave above C4), "Level" and "Pan".
+- **LFO.** "LFO wave", "LFO rate", "LFO delay" (the LFO fades in during this
+  time after the note start), "LFO to pitch" (vibrato in cents), "LFO to
+  cutoff" and "Mod wheel to pitch" (more vibrato with the mod wheel).
+  "Bend range" sets the pitch bend.
+- **Effects.** "FX 1" and "FX 2", each with a type, a mix and two controls A
+  and B, and "FX routing" (serial: effect 1 then effect 2, or parallel):
+
+  | Type | A | B |
+  |---|---|---|
+  | Hall, Room | size | damping |
+  | Delay | time (20 ms to 1.5 s) | feedback |
+  | Chorus, Flanger, Ensemble | rate | depth |
+  | Phaser | rate | feedback |
+  | Exciter | frequency | drive |
+  | Distortion | drive | tone |
+
+- **Voices.** "Voices": 16, 24, 32, 48 or 64. A new note above the limit
+  fades out the oldest released note (else the oldest note) in 3 ms.
+
+**Combis.** Set "Mode" to "Combi". Then the 8 timbres play, and the program
+parameters above are the "Edit" program. For each timbre ("T1" to "T8"):
+
+- "program": Off, Edit, or one of the 32 factory programs.
+- "key low" and "key high": the key zone (a split).
+- "velocity low" and "velocity high": the velocity zone (for example a soft
+  and a loud sound).
+- "channel": Any, or a MIDI channel 1 to 16. Sounder sends all notes of a
+  track on channel 1. Other hosts and MIDI files can use more channels.
+- "transpose" (-24 to 24 semitones), "level" and "pan".
+
+A note plays on all timbres whose zones and channel match it. In combi mode
+the effects of the plugin are the effects of the combi: the effects of the
+programs do not play.
+
+**Presets.** Workstation has "Init", 32 programs and 10 combis (the names
+start with "Combi"). Load them in the preset bar of the device panel.
+
+**Samples.** The samples are in `plugins/Workstation.samples` next to the
+plugin file (in the package and after `scripts/build-plugins.sh`). If
+Workstation does not find this folder, it uses the `samples` folder of its
+source code. Without samples, Workstation plays silence. The samples are CC0
+recordings of the VSCO 2 Community Edition and synthesized sounds, not the
+samples of the reference synth (`crates/sounder-workstation/samples/SOURCES.md`).
+All Workstation instances share one copy of the samples: about 34 MB of memory.
 
 Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
 frames of latency and a sine instrument). To try them:

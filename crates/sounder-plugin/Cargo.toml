@@ -37,6 +37,7 @@ clack-host = { workspace = true, features = ["clack-plugin"] }
 sounder-mono.workspace = true
 sounder-supernova.workspace = true
 sounder-fm6.workspace = true
+sounder-workstation.workspace = true
 sounder-sketch.workspace = true
 sounder-synths.workspace = true
 sounder-test-plugins.workspace = true

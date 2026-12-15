@@ -13,7 +13,7 @@ profile="${1:-release}"
 cd "$root"
 
 # Each entry: the crate and the plugin file name.
-plugins=("sounder-sketch:Sketch" "sounder-mono:Mono" "sounder-supernova:Supernova" "sounder-fm6:FM6")
+plugins=("sounder-sketch:Sketch" "sounder-mono:Mono" "sounder-supernova:Supernova" "sounder-fm6:FM6" "sounder-workstation:Workstation")
 
 case "$profile" in
     dev) folder=debug ;;
@@ -39,3 +39,7 @@ for plugin in "${plugins[@]}"; do
     cp "target/$folder/$prefix${crate//-/_}.$suffix" "$out/$name.clap"
     echo "$out/$name.clap"
 done
+
+# Workstation reads its samples from the folder next to its plugin file.
+rm -rf "$out/Workstation.samples"
+cp -R crates/sounder-workstation/samples "$out/Workstation.samples"

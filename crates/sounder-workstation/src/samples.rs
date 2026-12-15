@@ -1,0 +1,458 @@
+//! The multisamples: the sample map, the WAV files and the sample player.
+//!
+//! The sample folder has the WAV files and `map.txt` (see
+//! `examples/make_samples.rs`). Workstation looks for the folder in this order:
+//!
+//! 1. `Workstation.samples` next to the plugin file (the package and
+//!    `scripts/build-plugins.sh` put it there).
+//! 2. `samples` in the source folder of this crate (tests and builds from the
+//!    source tree).
+//!
+//! All plugin instances in one process share one [`SampleBank`]: the first
+//! activation reads the files, the others use the same memory.
+
+use std::f64::consts::{PI, TAU};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+/// The names of the multisamples, in the order of the oscillator parameter steps.
+///
+/// A name that is not in the sample map plays silence.
+pub const MULTISAMPLES: [&str; 20] = [
+    "Piano",
+    "Strings",
+    "Cello",
+    "Trumpet",
+    "Horn",
+    "Flute",
+    "Harp",
+    "Marimba",
+    "Glockenspiel",
+    "Organ",
+    "Bright Organ",
+    "Choir",
+    "Bell",
+    "Pick Bass",
+    "Saw",
+    "Square",
+    "Pulse",
+    "Sine",
+    "Noise",
+    "Drum Kit",
+];
+
+/// The name of the sample folder next to the plugin file.
+pub const FOLDER_NAME: &str = "Workstation.samples";
+
+/// The name of the sample map in the sample folder.
+pub const MAP_FILE: &str = "map.txt";
+
+/// The number of input frames on each side of the interpolation point.
+const HALF_TAPS: usize = 4;
+/// The number of filter taps of the interpolation.
+const TAPS: usize = 2 * HALF_TAPS;
+/// The number of fractional positions in the interpolation table.
+const PHASES: usize = 512;
+
+/// The path of the plugin file, if the host gave it.
+static BUNDLE_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// The shared sample bank. A `Weak` reference: the memory goes when the last instance goes.
+static SHARED: Mutex<Weak<SampleBank>> = Mutex::new(Weak::new());
+
+/// Keep the path of the plugin file for [`sample_folder`].
+pub fn set_bundle_path(path: &Path) {
+    // Only the first path counts: one process loads one plugin file.
+    let _ = BUNDLE_PATH.set(path.to_path_buf());
+}
+
+/// Give the sample folder (see the module documentation), or `None` if no folder has a map.
+pub fn sample_folder() -> Option<PathBuf> {
+    let next_to_plugin = BUNDLE_PATH
+        .get()
+        .and_then(|path| path.parent())
+        .map(|dir| dir.join(FOLDER_NAME));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+    next_to_plugin
+        .into_iter()
+        .chain([source])
+        .find(|dir| dir.join(MAP_FILE).is_file())
+}
+
+/// Give the shared sample bank. Read it from the sample folder if no instance has it.
+///
+/// A missing folder or a bad file gives a bank with the files that loaded
+/// (maybe none): the plugin then plays silence for the missing sounds.
+pub fn shared_bank() -> Arc<SampleBank> {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(bank) = shared.upgrade() {
+        return bank;
+    }
+    let bank = Arc::new(
+        sample_folder()
+            .map(|dir| SampleBank::load(&dir))
+            .unwrap_or_default(),
+    );
+    *shared = Arc::downgrade(&bank);
+    bank
+}
+
+/// One sound of a multisample and the keys and velocities that play it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Zone {
+    /// The key at which the sound plays at its own pitch.
+    pub root: u8,
+    /// The lowest and the highest key.
+    pub keys: (u8, u8),
+    /// The lowest and the highest velocity (1 to 127).
+    pub velocities: (u8, u8),
+    /// The pitch of the file above the root key, in cents.
+    pub tune_cents: f32,
+    /// The index of the sample in [`SampleBank::samples`].
+    pub sample: usize,
+}
+
+/// The audio data of one file: one channel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    /// The frames.
+    pub data: Vec<f32>,
+    /// The sample rate of the file in Hz.
+    pub rate: f32,
+    /// The loop start and end frame. `None` for a one-shot sound.
+    pub looped: Option<(usize, usize)>,
+}
+
+/// All multisamples: the samples and the zones of each name of [`MULTISAMPLES`].
+#[derive(Debug, Default)]
+pub struct SampleBank {
+    /// The sample data.
+    pub samples: Vec<Sample>,
+    /// The zones of each multisample, in the order of [`MULTISAMPLES`].
+    pub zones: [Vec<Zone>; MULTISAMPLES.len()],
+    /// The problems of the load, for people (a missing file, a bad line).
+    pub problems: Vec<String>,
+}
+
+impl SampleBank {
+    /// Read the sample map and the files of a sample folder.
+    pub fn load(dir: &Path) -> Self {
+        let mut bank = Self::default();
+        let map = match std::fs::read_to_string(dir.join(MAP_FILE)) {
+            Ok(map) => map,
+            Err(e) => {
+                bank.problems
+                    .push(format!("{}: {e}", dir.join(MAP_FILE).display()));
+                return bank;
+            }
+        };
+        for (number, line) in map.lines().enumerate() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            if let Err(problem) = bank.add_zone(dir, line) {
+                bank.problems
+                    .push(format!("{MAP_FILE} line {}: {problem}", number + 1));
+            }
+        }
+        bank
+    }
+
+    /// Read one `zone` line of the map and its file.
+    fn add_zone(&mut self, dir: &Path, line: &str) -> Result<(), String> {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [
+            "zone",
+            name,
+            file,
+            root,
+            low,
+            high,
+            low_velocity,
+            high_velocity,
+            tune,
+            loop_start,
+            loop_end,
+        ] = fields.as_slice()
+        else {
+            return Err("not a zone line with 11 fields".into());
+        };
+        let Some(index) = MULTISAMPLES.iter().position(|m| m == name) else {
+            return Err(format!("unknown multisample {name}"));
+        };
+        let number = |text: &str| text.parse::<i64>().map_err(|e| format!("{text}: {e}"));
+        let key = |text: &str| number(text).map(|v| v.clamp(0, 127) as u8);
+        let (loop_start, loop_end) = (number(loop_start)?, number(loop_end)?);
+        let mut sample = read_wav(&dir.join(file))?;
+        if loop_start >= 0 && loop_end > loop_start + 1 && loop_end as usize <= sample.data.len() {
+            sample.looped = Some((loop_start as usize, loop_end as usize));
+        }
+        self.zones[index].push(Zone {
+            root: key(root)?,
+            keys: (key(low)?, key(high)?),
+            velocities: (key(low_velocity)?, key(high_velocity)?),
+            tune_cents: tune.parse().map_err(|e| format!("{tune}: {e}"))?,
+            sample: self.samples.len(),
+        });
+        self.samples.push(sample);
+        Ok(())
+    }
+
+    /// Find the zone of multisample `multisample` for a key and a velocity (1 to 127).
+    ///
+    /// If no zone has the key and the velocity, the zone with the nearest
+    /// root in the velocity range plays, then any zone with the nearest root.
+    pub fn zone(&self, multisample: usize, key: u8, velocity: u8) -> Option<&Zone> {
+        let zones = self.zones.get(multisample)?;
+        let in_velocity = |z: &&Zone| (z.velocities.0..=z.velocities.1).contains(&velocity);
+        zones
+            .iter()
+            .filter(in_velocity)
+            .find(|z| (z.keys.0..=z.keys.1).contains(&key))
+            .or_else(|| {
+                zones
+                    .iter()
+                    .filter(in_velocity)
+                    .min_by_key(|z| z.root.abs_diff(key))
+            })
+            .or_else(|| zones.iter().min_by_key(|z| z.root.abs_diff(key)))
+    }
+
+    /// Give the memory size of the sample data in bytes.
+    pub fn memory_bytes(&self) -> usize {
+        self.samples
+            .iter()
+            .map(|s| s.data.len() * size_of::<f32>())
+            .sum()
+    }
+}
+
+/// Read a WAV file (integer or float, any number of channels) as one channel.
+fn read_wav(path: &Path) -> Result<Sample, String> {
+    let context = |e: hound::Error| format!("{}: {e}", path.display());
+    let mut reader = hound::WavReader::open(path).map_err(context)?;
+    let spec = reader.spec();
+    let channels = usize::from(spec.channels.max(1));
+    let interleaved: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>(),
+        hound::SampleFormat::Int => {
+            let scale = 1.0 / (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|s| s.map(|v| v as f32 * scale))
+                .collect::<Result<_, _>>()
+        }
+    }
+    .map_err(context)?;
+    let data = interleaved
+        .chunks(channels)
+        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+        .collect();
+    Ok(Sample {
+        data,
+        rate: spec.sample_rate as f32,
+        looped: None,
+    })
+}
+
+/// The windowed sinc table of the interpolation: [`PHASES`] + 1 rows of [`TAPS`] taps.
+fn sinc_table() -> &'static [[f32; TAPS]] {
+    static TABLE: OnceLock<Vec<[f32; TAPS]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        // The cutoff is a little below half the sample rate: the transition band of 8 taps.
+        const CUTOFF: f64 = 0.9;
+        (0..=PHASES)
+            .map(|phase| {
+                let fraction = phase as f64 / PHASES as f64;
+                let mut row = [0.0; TAPS];
+                for (tap, weight) in row.iter_mut().enumerate() {
+                    // The distance from the read point to input frame `tap`.
+                    let x = tap as f64 - (HALF_TAPS as f64 - 1.0) - fraction;
+                    let sinc = if x.abs() < 1e-9 {
+                        CUTOFF
+                    } else {
+                        (PI * CUTOFF * x).sin() / (PI * x)
+                    };
+                    // A Blackman window over the taps.
+                    let w = (x + HALF_TAPS as f64) / TAPS as f64;
+                    let window = 0.42 - 0.5 * (TAU * w).cos() + 0.08 * (2.0 * TAU * w).cos();
+                    *weight = (sinc * window) as f32;
+                }
+                // A gain of 1 for a constant signal at each phase.
+                let sum: f32 = row.iter().sum();
+                row.iter_mut().for_each(|w| *w /= sum);
+                row
+            })
+            .collect()
+    })
+}
+
+/// Make the interpolation table before the first note, outside the audio thread.
+pub fn prepare_interpolation() {
+    sinc_table();
+}
+
+/// A player of one sample with a variable speed (the pitch).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SamplePlayer {
+    /// The read position in frames of the file.
+    position: f64,
+    /// Tells if the player plays.
+    active: bool,
+}
+
+impl SamplePlayer {
+    /// Start at the first frame.
+    pub fn start(&mut self) {
+        self.position = 0.0;
+        self.active = true;
+    }
+
+    /// Tell if the player plays: a one-shot sample stops at its end.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Stop at once.
+    pub fn stop(&mut self) {
+        self.active = false;
+    }
+
+    /// Give the next output frame and move the position by `step` frames of the file.
+    ///
+    /// The read uses an 8-tap windowed sinc. In a loop, the taps after the loop
+    /// end read from the loop start, so the loop has no step in the signal.
+    pub fn next(&mut self, sample: &Sample, step: f64) -> f32 {
+        if !self.active {
+            return 0.0;
+        }
+        let whole = self.position.floor();
+        let fraction = self.position - whole;
+        let row = &sinc_table()[(fraction * PHASES as f64) as usize];
+        let base = whole as i64 - (HALF_TAPS as i64 - 1);
+        let mut out = 0.0;
+        for (tap, weight) in row.iter().enumerate() {
+            out += weight * frame(sample, base + tap as i64);
+        }
+        self.position += step;
+        match sample.looped {
+            Some((start, end)) if self.position >= end as f64 => {
+                let length = (end - start) as f64;
+                self.position = start as f64 + (self.position - start as f64) % length;
+            }
+            None if self.position >= sample.data.len() as f64 => self.active = false,
+            _ => {}
+        }
+        out
+    }
+}
+
+/// Give frame `index` of a sample: 0 outside the data, and the loop data after the loop end.
+fn frame(sample: &Sample, index: i64) -> f32 {
+    let index = match sample.looped {
+        Some((start, end)) if index >= end as i64 => {
+            start as i64 + (index - start as i64) % (end - start) as i64
+        }
+        _ => index,
+    };
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| sample.data.get(i))
+        .copied()
+        .unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use super::*;
+
+    fn sine(frames: usize, cycle: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|i| (TAU * (i % cycle) as f32 / cycle as f32).sin())
+            .collect()
+    }
+
+    #[test]
+    fn interpolation_keeps_a_sine() {
+        let sample = Sample {
+            data: sine(4_800, 48),
+            rate: 48_000.0,
+            looped: None,
+        };
+        let mut player = SamplePlayer::default();
+        player.start();
+        // Half speed: the read points are between the frames.
+        let out: Vec<f32> = (0..4_000).map(|_| player.next(&sample, 0.5)).collect();
+        let error = out[100..3_000]
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (x - (TAU * (i + 100) as f32 * 0.5 / 48.0).sin()).abs())
+            .fold(0.0, f32::max);
+        assert!(error < 0.01, "{error}");
+    }
+
+    #[test]
+    fn one_shot_stops_at_its_end_and_loop_continues() {
+        let mut sample = Sample {
+            data: sine(480, 48),
+            rate: 48_000.0,
+            looped: None,
+        };
+        let mut player = SamplePlayer::default();
+        player.start();
+        for _ in 0..240 {
+            player.next(&sample, 2.0);
+        }
+        assert!(!player.is_active());
+        sample.looped = Some((96, 480));
+        player.start();
+        let out: Vec<f32> = (0..2_000).map(|_| player.next(&sample, 1.0)).collect();
+        assert!(player.is_active());
+        // The loop is whole cycles: no step at the loop end.
+        let largest_step = out[10..]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(largest_step < 0.14, "{largest_step}");
+    }
+
+    #[test]
+    fn zone_search_uses_keys_velocities_and_the_nearest_root() {
+        let mut bank = SampleBank::default();
+        let zone = |root, keys, velocities| Zone {
+            root,
+            keys,
+            velocities,
+            tune_cents: 0.0,
+            sample: 0,
+        };
+        bank.zones[0] = vec![
+            zone(40, (0, 50), (1, 100)),
+            zone(60, (51, 127), (1, 100)),
+            zone(62, (51, 127), (101, 127)),
+        ];
+        assert_eq!(bank.zone(0, 45, 80).map(|z| z.root), Some(40));
+        assert_eq!(bank.zone(0, 70, 80).map(|z| z.root), Some(60));
+        assert_eq!(bank.zone(0, 70, 120).map(|z| z.root), Some(62));
+        // No loud zone for low keys: the nearest loud root.
+        assert_eq!(bank.zone(0, 30, 120).map(|z| z.root), Some(62));
+        assert_eq!(bank.zone(1, 30, 120), None);
+    }
+
+    #[test]
+    fn source_sample_folder_loads_all_multisamples() {
+        let dir = sample_folder().expect("the source tree has the samples");
+        let bank = SampleBank::load(&dir);
+        assert!(bank.problems.is_empty(), "{:?}", bank.problems);
+        for (name, zones) in MULTISAMPLES.iter().zip(&bank.zones) {
+            assert!(!zones.is_empty(), "{name} has no zones");
+            for zone in zones {
+                let sample = &bank.samples[zone.sample];
+                assert!(!sample.data.is_empty(), "{name}");
+                assert!((zone.keys.0..=zone.keys.1).contains(&zone.root), "{name}");
+            }
+        }
+    }
+}

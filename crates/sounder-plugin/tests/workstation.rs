@@ -1,0 +1,93 @@
+//! Tests of the synth plugin Workstation through the CLAP host.
+
+use std::path::{Path, PathBuf};
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use clack_host::prelude::PluginEntry;
+use sounder_core::midi::ControlKind;
+use sounder_dsp::{Instrument, TransportInfo};
+use sounder_engine::PluginProvider;
+use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
+use sounder_plugin::{Catalog, Owner, PluginHost, catalog};
+use sounder_synths::SynthEntry;
+use sounder_workstation::programs::COMBIS;
+use sounder_workstation::{ID, PARAMS, Workstation, index, preset_state};
+
+const RATE: u32 = 48_000;
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+fn host() -> PluginHost {
+    let path = PathBuf::from("/sounder-tests/workstation.clap");
+    let entry =
+        PluginEntry::load_from_clack::<SynthEntry<Workstation>>(c"/sounder-tests/workstation.clap")
+            .expect("the Workstation entry loads");
+    let plugins = catalog::describe_entry(&entry, &path).expect("the entry has a plugin");
+    let mut host = PluginHost::new(Catalog::from_plugins(plugins));
+    host.insert_entry(Path::new(&path), entry);
+    host
+}
+
+fn instrument(host: &mut PluginHost) -> InstrumentModel {
+    let (plugin, params) = host.describe(ID).expect("Workstation describes itself");
+    InstrumentModel {
+        kind: InstrumentKind::Plugin,
+        params,
+        samples: Vec::new(),
+        plugin: Some(plugin),
+    }
+}
+
+/// Play `frames` frames. Give the peak of the left side.
+fn play(synth: &mut Box<dyn Instrument>, frames: usize) -> f32 {
+    synth.set_transport(&TransportInfo::default());
+    (0..frames).fold(0.0, |peak: f32, _| peak.max(synth.next_frame().0.abs()))
+}
+
+#[test]
+fn workstation_is_an_instrument_with_all_parameters() {
+    let mut host = host();
+    let info = host
+        .catalog()
+        .find(ID)
+        .expect("Workstation is in the catalog")
+        .clone();
+    assert!(info.is_instrument());
+    assert_eq!(info.name, "Workstation");
+    let model = instrument(&mut host);
+    let plugin = model.plugin.as_ref().expect("a plugin reference");
+    assert_eq!(plugin.params.len(), PARAMS.len());
+    assert_eq!(plugin.params[index::OSC1_SAMPLE].steps[0], "Piano");
+}
+
+#[test]
+fn workstation_plays_programs_and_combis_without_allocation() {
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    // A layered combi with 3 timbres: many voices, the samples of the source tree.
+    let (_, mallets) = COMBIS
+        .iter()
+        .find(|(name, _)| *name == "Combi Mallets")
+        .expect("a factory combi");
+    host.load_preset_state(owner, preset_state(mallets).as_bytes())
+        .expect("the combi loads");
+    let mut peak = 0.0;
+    assert_no_alloc(|| {
+        for key in [48, 55, 60, 64, 67, 72] {
+            synth.note_on(key, 100);
+        }
+        for block in 0..16 {
+            synth.set_param(index::FX2_TYPE, (block % 10) as f32);
+            synth.control(ControlKind::PitchBend, (block * 1_000 % 16_384) as u16);
+            peak = play(&mut synth, 3_000).max(peak);
+        }
+        synth.set_param(index::MODE, 0.0);
+        synth.note_on(60, 100);
+        peak = play(&mut synth, 3_000).max(peak);
+        synth.release_all();
+    });
+    assert!(peak > 0.02 && peak < 1.0, "{peak}");
+}

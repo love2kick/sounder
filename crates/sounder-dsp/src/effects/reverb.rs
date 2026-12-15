@@ -4,7 +4,7 @@
 //! allpass filters in series. The right side has slightly longer filters,
 //! which gives the stereo width.
 
-use super::{FractionalDelay, Ramps, mix};
+use super::{FractionalDelay, Ramps, flush_tiny, mix};
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
 
@@ -69,8 +69,9 @@ impl Comb {
 
     fn process(&mut self, input: f32, feedback: f32, damping: f32) -> f32 {
         let output = self.buffer[self.index];
-        self.filter = output * (1.0 - damping) + self.filter * damping;
-        self.buffer[self.index] = input + self.filter * feedback;
+        // A long tail decays into subnormal numbers, which are slow: flush them to 0.
+        self.filter = flush_tiny(output * (1.0 - damping) + self.filter * damping);
+        self.buffer[self.index] = flush_tiny(input + self.filter * feedback);
         self.index = (self.index + 1) % self.buffer.len();
         output
     }
@@ -99,7 +100,7 @@ impl Allpass {
     fn process(&mut self, input: f32) -> f32 {
         let delayed = self.buffer[self.index];
         let output = delayed - input;
-        self.buffer[self.index] = input + delayed * ALLPASS_FEEDBACK;
+        self.buffer[self.index] = flush_tiny(input + delayed * ALLPASS_FEEDBACK);
         self.index = (self.index + 1) % self.buffer.len();
         output
     }
@@ -254,5 +255,17 @@ mod tests {
         values[MIX] = 0.0;
         let mut reverb = Reverb::new(RATE, &values);
         assert_eq!(reverb.process(0.5, -0.5), (0.5, -0.5));
+    }
+
+    #[test]
+    fn long_tail_has_no_subnormal_numbers() {
+        let mut reverb = wet_reverb();
+        reverb.set_param(SIZE, 0.3);
+        reverb.process(1.0, 1.0);
+        let tail: Vec<f32> = (0..20 * 48_000)
+            .map(|_| reverb.process(0.0, 0.0).0)
+            .collect();
+        assert!(!crate::analysis::has_subnormal(&tail));
+        assert_eq!(tail.last(), Some(&0.0));
     }
 }

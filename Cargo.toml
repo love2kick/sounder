@@ -23,6 +23,7 @@ sounder-sketch = { path = "crates/sounder-sketch" }
 sounder-mono = { path = "crates/sounder-mono" }
 sounder-supernova = { path = "crates/sounder-supernova" }
 sounder-fm6 = { path = "crates/sounder-fm6" }
+sounder-workstation = { path = "crates/sounder-workstation" }
 
 anyhow = "1.0.105"
 base64 = "0.23.1"

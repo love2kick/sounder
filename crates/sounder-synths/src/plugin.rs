@@ -221,8 +221,8 @@ pub struct SynthProcessor<'a, D: SynthDef> {
     /// The parameter values that the engine has.
     applied: Vec<f64>,
     expression: Expression,
-    /// The keys whose note end waits for the sustain pedal.
-    sustained: [bool; KEYS],
+    /// The channel of each key whose note end waits for the sustain pedal.
+    sustained: [Option<u8>; KEYS],
     left: Vec<f32>,
     right: Vec<f32>,
     sample_rate: f32,
@@ -264,16 +264,16 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
         }
     }
 
-    fn note_on(&mut self, key: u8, velocity: f32) {
-        self.sustained[usize::from(key)] = false;
-        self.engine.note_on(key, velocity);
+    fn note_on(&mut self, channel: u8, key: u8, velocity: f32) {
+        self.sustained[usize::from(key)] = None;
+        self.engine.note_on_channel(channel, key, velocity);
     }
 
-    fn note_off(&mut self, key: u8) {
+    fn note_off(&mut self, channel: u8, key: u8) {
         if self.expression.sustain {
-            self.sustained[usize::from(key)] = true;
+            self.sustained[usize::from(key)] = Some(channel);
         } else {
-            self.engine.note_off(key);
+            self.engine.note_off_channel(channel, key);
         }
     }
 
@@ -283,8 +283,8 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
             return;
         }
         for key in 0..KEYS {
-            if std::mem::take(&mut self.sustained[key]) {
-                self.engine.note_off(key as u8);
+            if let Some(channel) = self.sustained[key].take() {
+                self.engine.note_off_channel(channel, key as u8);
             }
         }
     }
@@ -293,12 +293,14 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
         match event.as_core_event() {
             Some(CoreEventSpace::NoteOn(note)) => {
                 if let Some(key) = note.key().into_specific() {
-                    self.note_on(key.min(127) as u8, note.velocity() as f32);
+                    let channel = note_channel(note.channel().into_specific());
+                    self.note_on(channel, key.min(127) as u8, note.velocity() as f32);
                 }
             }
             Some(CoreEventSpace::NoteOff(note)) => {
                 if let Some(key) = note.key().into_specific() {
-                    self.note_off(key.min(127) as u8);
+                    let channel = note_channel(note.channel().into_specific());
+                    self.note_off(channel, key.min(127) as u8);
                 }
             }
             Some(CoreEventSpace::ParamValue(change)) => {
@@ -312,24 +314,36 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
                     self.engine.set_param(index, value as f32);
                 }
             }
-            Some(CoreEventSpace::Midi(midi)) => match self.expression.apply_midi(midi.data()) {
-                MidiAction::NoteOn(key, velocity) => self.note_on(key, velocity),
-                MidiAction::NoteOff(key) => self.note_off(key),
-                MidiAction::Expression => {
-                    self.engine.set_expression(&self.expression);
-                    self.release_sustained();
-                }
-                MidiAction::AllNotesOff => {
-                    self.sustained = [false; KEYS];
-                    for key in 0..KEYS as u8 {
-                        self.engine.note_off(key);
-                    }
-                }
-                MidiAction::None => {}
-            },
+            Some(CoreEventSpace::Midi(midi)) => {
+                let channel = midi.data()[0] & 0x0f;
+                self.handle_midi(channel, midi.data());
+            }
             _ => {}
         }
     }
+
+    fn handle_midi(&mut self, channel: u8, data: [u8; 3]) {
+        match self.expression.apply_midi(data) {
+            MidiAction::NoteOn(key, velocity) => self.note_on(channel, key, velocity),
+            MidiAction::NoteOff(key) => self.note_off(channel, key),
+            MidiAction::Expression => {
+                self.engine.set_expression(&self.expression);
+                self.release_sustained();
+            }
+            MidiAction::AllNotesOff => {
+                self.sustained = [None; KEYS];
+                for key in 0..KEYS as u8 {
+                    self.engine.note_off_channel(channel, key);
+                }
+            }
+            MidiAction::None => {}
+        }
+    }
+}
+
+/// Give the MIDI channel (0 to 15) of a note event. A note for all channels uses channel 0.
+fn note_channel(channel: Option<u16>) -> u8 {
+    channel.map_or(0, |c| c.min(15) as u8)
 }
 
 /// Give the transport of a CLAP transport event.
@@ -376,7 +390,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             // NaN differs from each value: the first block gives all values to the engine.
             applied: vec![f64::NAN; shared.params.specs().len()],
             expression: Expression::default(),
-            sustained: [false; KEYS],
+            sustained: [None; KEYS],
             left: vec![0.0; frames],
             right: vec![0.0; frames],
             sample_rate,
@@ -441,7 +455,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
 
     fn reset(&mut self) {
         self.engine.reset();
-        self.sustained = [false; KEYS];
+        self.sustained = [None; KEYS];
     }
 }
 
@@ -490,7 +504,10 @@ pub struct SynthEntry<D> {
 }
 
 impl<D: SynthDef> Entry for SynthEntry<D> {
-    fn new(_bundle_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+    fn new(bundle_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+        if let Some(path) = bundle_path.and_then(|p| p.to_str().ok()) {
+            D::set_bundle_path(std::path::Path::new(path));
+        }
         let descriptor = PluginDescriptor::new(D::ID, D::NAME)
             .with_vendor("Sounder")
             .with_version(D::VERSION)

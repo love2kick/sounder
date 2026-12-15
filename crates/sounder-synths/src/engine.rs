@@ -27,6 +27,12 @@ pub trait SynthDef: 'static {
     /// The sound engine.
     type Engine: SynthEngine;
 
+    /// Tell the synth the path of its plugin file, when the host loads the file.
+    ///
+    /// A synth with data files next to the plugin file (for example samples)
+    /// finds them from this path. The default does nothing.
+    fn set_bundle_path(_path: &std::path::Path) {}
+
     /// Make the engine for a sample rate in Hz with the default parameter values.
     ///
     /// The plugin calls it when the host activates the plugin, not in the
@@ -44,6 +50,16 @@ pub trait SynthEngine: Send + 'static {
 
     /// End a note. The shared code holds note ends while the sustain pedal is down.
     fn note_off(&mut self, key: u8);
+
+    /// Start a note on MIDI channel `channel` (0 to 15). The default ignores the channel.
+    fn note_on_channel(&mut self, _channel: u8, key: u8, velocity: f32) {
+        self.note_on(key, velocity);
+    }
+
+    /// End a note on MIDI channel `channel` (0 to 15). The default ignores the channel.
+    fn note_off_channel(&mut self, _channel: u8, key: u8) {
+        self.note_off(key);
+    }
 
     /// Use the new controller values (pitch bend, mod wheel, pressure).
     fn set_expression(&mut self, expression: &Expression);

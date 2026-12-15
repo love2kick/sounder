@@ -74,7 +74,10 @@ a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
    parameter), events at the exact frame, the sustain pedal, the transport.
    A synth can also save an extra state (`SynthDef::EXTRA_STATE`, lines
    `x <index> <value>`), for example the motion recordings of Supernova or
-   the voice name of FM6.
+   the voice name of FM6. A synth that has data files next to its plugin
+   file (the samples of Workstation) gets the plugin path from
+   `SynthDef::set_bundle_path`. The MIDI channel of a note goes to
+   `SynthEngine::note_on_channel` and `note_off_channel`.
 4. Test the engine with `sounder_synths::testing` (offline render, pitch,
    aliasing, bad samples) and through the CLAP host (`sounder-plugin`
    tests). Add a `criterion` benchmark.
@@ -161,6 +164,7 @@ cargo test --workspace
 | `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
 | `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, dual and split modes, motion control and effects. |
 | `sounder-fm6`    | FM6: a six-operator FM synth plugin with 32 algorithms and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
+| `sounder-workstation` | Workstation: a sample-based synth plugin with multisamples, programs of one or two oscillators, two effects and combis of 8 timbres. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -585,6 +589,8 @@ for the engine without an audio device.
 | `crates/sounder-mono/` | The Mono synth plugin                        |
 | `crates/sounder-supernova/` | The Supernova synth plugin              |
 | `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`)       |
+| `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`) |
+| `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
