@@ -10,7 +10,7 @@ use sounder_core::time::TimeSignature;
 use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
-use sounder_model::{AutomationOwner, AutomationTarget, ClipId, Note};
+use sounder_model::{AutomationOwner, AutomationTarget, ClipId, ClipLaunch, FollowAction, Note};
 use sounder_plugin::Owner;
 
 use crate::controller::{
@@ -131,6 +131,42 @@ pub enum Action {
     AddScene,
     /// Remove a scene (scene index).
     RemoveScene(usize),
+    /// Insert an empty scene at a position (scene index).
+    InsertScene(usize),
+    /// Put a copy of a scene with its clips below it.
+    DuplicateScene(usize),
+    /// Move a scene to a position (from, to).
+    MoveScene(usize, usize),
+    /// Make a scene below the selected scene from the clips that play.
+    CaptureScene,
+    /// Select a scene (scene index).
+    SelectScene(usize),
+    /// Move the scene selection by a number of rows (negative: up).
+    MoveSceneSelection(isize),
+    /// Launch the selected scene.
+    LaunchSelectedScene,
+    /// Open the window that renames a scene.
+    OpenSceneRename(usize),
+    /// Give a scene a new name.
+    RenameScene(usize, String),
+    /// Set the color of a scene (palette index), or no color.
+    SceneColor(usize, Option<u8>),
+    /// Set the tempo of a scene in BPM, or none.
+    SceneTempo(usize, Option<f64>),
+    /// Set the time signature of a scene, or none.
+    SceneSignature(usize, Option<TimeSignature>),
+    /// Set the follow action of a scene, or none.
+    SceneFollow(usize, Option<FollowAction>),
+    /// Set the launch settings of a slot clip (track, scene index).
+    SlotLaunch(TrackId, usize, ClipLaunch),
+    /// Copy a slot clip (track, scene index).
+    CopySlot(TrackId, usize),
+    /// Put the copied clip into a slot (track, scene index).
+    PasteSlot(TrackId, usize),
+    /// Put a copy of a slot clip into the slot below (track, scene index).
+    DuplicateSlot(TrackId, usize),
+    /// Move a clip to another slot (from, to). With `true`, copy it.
+    MoveSlot((TrackId, usize), (TrackId, usize), bool),
     /// Open the file dialog for a clip slot (track, scene index).
     OpenSlotDialog(TrackId, usize),
     /// Load an audio file into a clip slot. The clip is looped.
@@ -241,6 +277,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSampleDialog(_)
         | Action::OpenEditor(_)
         | Action::OpenRename(_)
+        | Action::OpenSceneRename(_)
         | Action::SelectTrack(_) => {}
         Action::Load(paths) => {
             for path in paths {
@@ -305,6 +342,35 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_scene("");
         }
         Action::RemoveScene(scene) => controller.remove_scene(scene)?,
+        Action::InsertScene(scene) => {
+            controller.insert_scene(scene)?;
+        }
+        Action::DuplicateScene(scene) => {
+            controller.duplicate_scene(scene)?;
+        }
+        Action::MoveScene(from, to) => controller.move_scene(from, to)?,
+        Action::CaptureScene => {
+            controller.capture_scene()?;
+        }
+        Action::SelectScene(scene) => controller.select_scene(scene),
+        Action::MoveSceneSelection(step) => controller.move_scene_selection(step),
+        Action::LaunchSelectedScene => controller.launch_selected_scene()?,
+        Action::RenameScene(scene, name) => controller.rename_scene(scene, &name)?,
+        Action::SceneColor(scene, color) => controller.set_scene_color(scene, color)?,
+        Action::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo)?,
+        Action::SceneSignature(scene, signature) => {
+            controller.set_scene_signature(scene, signature)?;
+        }
+        Action::SceneFollow(scene, follow) => controller.set_scene_follow(scene, follow)?,
+        Action::SlotLaunch(track, scene, launch) => {
+            controller.set_slot_launch(track, scene, launch)?;
+        }
+        Action::CopySlot(track, scene) => controller.copy_slot(track, scene)?,
+        Action::PasteSlot(track, scene) => controller.paste_slot(track, scene)?,
+        Action::DuplicateSlot(track, scene) => {
+            controller.duplicate_slot(track, scene)?;
+        }
+        Action::MoveSlot(from, to, copy) => controller.move_slot(from, to, copy)?,
         Action::LoadSlot(path, track, scene) => {
             controller.load_into_slot(path, track, scene, true)?;
         }

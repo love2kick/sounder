@@ -9,7 +9,7 @@ use sounder_core::level::gain_to_db;
 use sounder_engine::ChannelParam;
 use sounder_model::InstrumentKind;
 
-use crate::console::{self, ConsoleCommand};
+use crate::console::{self, ConsoleCommand, SceneChoice};
 use crate::controller::{
     self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, percent,
 };
@@ -136,7 +136,76 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.release_slot(track, scene);
             Ok(())
         }
-        ConsoleCommand::LaunchScene(scene) => controller.launch_scene(scene),
+        ConsoleCommand::LaunchScene(Some(scene)) => controller.launch_scene(scene),
+        ConsoleCommand::LaunchScene(None) => controller.launch_selected_scene(),
+        ConsoleCommand::SelectScene(choice) => {
+            match choice {
+                SceneChoice::Index(scene) => controller.select_scene(scene),
+                SceneChoice::Selected => {}
+                SceneChoice::Up => controller.move_scene_selection(-1),
+                SceneChoice::Down => controller.move_scene_selection(1),
+            }
+            println!("Scene {} is selected.", controller.selected_scene() + 1);
+            Ok(())
+        }
+        ConsoleCommand::InsertScene(scene) => controller
+            .insert_scene(scene)
+            .map(|index| println!("Scene {} inserted.", index + 1)),
+        ConsoleCommand::DuplicateScene(scene) => controller
+            .duplicate_scene(scene)
+            .map(|copy| println!("Scene {}: a copy of scene {}.", copy + 1, scene + 1)),
+        ConsoleCommand::MoveScene(from, to) => controller.move_scene(from, to),
+        ConsoleCommand::RemoveScene(scene) => controller.remove_scene(scene),
+        ConsoleCommand::RenameScene(scene, name) => controller.rename_scene(scene, &name),
+        ConsoleCommand::CaptureScene => controller
+            .capture_scene()
+            .map(|scene| println!("Scene {} has the clips that play.", scene + 1)),
+        ConsoleCommand::Scenes => {
+            views::print_scenes(controller);
+            Ok(())
+        }
+        ConsoleCommand::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo),
+        ConsoleCommand::SceneSignature(scene, signature) => {
+            controller.set_scene_signature(scene, signature)
+        }
+        ConsoleCommand::SceneFollow(scene, spec) => {
+            let signature = controller.settings().time_signature;
+            controller.set_scene_follow(scene, spec.map(|spec| spec.action(signature)))
+        }
+        ConsoleCommand::SlotFollow(track, scene, spec) => {
+            let signature = controller.settings().time_signature;
+            change_launch(controller, track, scene, |launch| {
+                launch.follow = spec.map(|spec| spec.action(signature));
+            })
+        }
+        ConsoleCommand::SlotGrid(track, scene, grid) => {
+            change_launch(controller, track, scene, |launch| {
+                launch.quantization = grid
+            })
+        }
+        ConsoleCommand::SlotLegato(track, scene, legato) => {
+            change_launch(controller, track, scene, |launch| launch.legato = legato)
+        }
+        ConsoleCommand::SlotVelocity(track, scene, amount) => {
+            change_launch(controller, track, scene, |launch| launch.velocity = amount)
+        }
+        ConsoleCommand::CopySlot(track, scene) => controller.copy_slot(track, scene),
+        ConsoleCommand::PasteSlot(track, scene) => controller.paste_slot(track, scene),
+        ConsoleCommand::DuplicateSlot(track, scene) => controller
+            .duplicate_slot(track, scene)
+            .map(|copy| println!("The copy is in scene {}.", copy + 1)),
+        ConsoleCommand::MoveSlot(from, to, copy) => controller.move_slot(from, to, copy),
+        ConsoleCommand::LearnScene(choice) => {
+            let target = match choice {
+                SceneChoice::Index(scene) => controller::LearnTarget::LaunchScene(scene),
+                SceneChoice::Selected => controller::LearnTarget::LaunchSelectedScene,
+                SceneChoice::Up => controller::LearnTarget::SceneUp,
+                SceneChoice::Down => controller::LearnTarget::SceneDown,
+            };
+            controller.start_learn(target);
+            println!("Press a MIDI button for the {target}.");
+            Ok(())
+        }
         ConsoleCommand::StopClip(track) => {
             controller.stop_clips(track);
             Ok(())
@@ -673,4 +742,20 @@ fn plugin_id(controller: &Controller, text: &str) -> Result<String, String> {
         .find(text)
         .map(|p| p.id.clone())
         .ok_or_else(|| format!("No plugin `{text}`. Type `plugins` to see the list."))
+}
+
+/// Change the launch settings of a slot clip.
+fn change_launch(
+    controller: &mut Controller,
+    track: sounder_engine::TrackId,
+    scene: usize,
+    change: impl FnOnce(&mut sounder_model::ClipLaunch),
+) -> Result<(), String> {
+    let mut launch = controller
+        .project()
+        .slot(track, scene)
+        .map(|slot| slot.launch)
+        .ok_or_else(|| format!("The slot of track {track} in scene {} is empty.", scene + 1))?;
+    change(&mut launch);
+    controller.set_slot_launch(track, scene, launch)
 }

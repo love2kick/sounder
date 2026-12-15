@@ -47,6 +47,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rtrb::Producer;
+use sounder_core::time::TimeSignature;
 use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
 use sounder_model::{
     ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, Project,
@@ -62,6 +63,7 @@ use crate::midi::{MidiMessage, NoteBuffer, ScheduledMidi, TimedMidi};
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::plugins::{NoPlugins, PluginProvider};
+use crate::scenes::SceneNode;
 use crate::session::{FinishedRecording, LaneStatus, SessionLane};
 use crate::workers::WorkerPool;
 
@@ -132,6 +134,8 @@ pub(crate) struct BlockInput<'a> {
     pub times: &'a [u64],
     /// The launch grid step in ticks, or `None` for launches at once.
     pub grid: Option<f64>,
+    /// The time signature: it gives the grid of clips with their own launch grid.
+    pub signature: TimeSignature,
     /// The MIDI input messages of the engine block, in time order. Their
     /// frames count from the start of the engine block.
     pub midi_in: &'a [ScheduledMidi],
@@ -265,6 +269,11 @@ pub struct RenderGraph {
     parallel: Box<[usize]>,
     /// The indices of the tracks that run on the audio thread.
     serial: Box<[usize]>,
+    /// The scene settings, in the order of the scenes.
+    scenes: Box<[SceneNode]>,
+    /// The new scene index of each scene of the graph before, or `None` if
+    /// the change of the scenes is not known (then the slots match by data).
+    scene_map: Option<Box<[Option<usize>]>>,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -445,6 +454,8 @@ pub fn compile_with(
         automation_countdown: 0,
         parallel: parallel.into_boxed_slice(),
         serial: serial.into_boxed_slice(),
+        scenes: project.scenes().iter().map(SceneNode::new).collect(),
+        scene_map: None,
     });
     graph.update_solo();
     graph
@@ -542,7 +553,9 @@ impl RenderGraph {
                     None => old_player.is_quiet(),
                 };
             }
-            kept_notes &= track.session.take_state_from(&previous.session);
+            kept_notes &= track
+                .session
+                .take_state_from(&previous.session, self.scene_map.as_deref());
             if moved
                 && !kept_notes
                 && let Some(node) = &mut track.instrument
@@ -776,11 +789,45 @@ impl RenderGraph {
         }
     }
 
-    /// Launch all slots of a scene. Tracks with an empty slot stop.
-    pub(crate) fn launch_scene(&mut self, scene: usize, now: bool) {
+    /// The scene settings, in the order of the scenes.
+    pub(crate) fn scenes(&self) -> &[SceneNode] {
+        &self.scenes
+    }
+
+    /// Tell the graph how the scenes moved since the graph before it: entry
+    /// `i` is the new index of old scene `i`, or `None` for a removed scene.
+    /// A swap then keeps the clips that play in their scene rows. Without a
+    /// map, the slots match by their clip data.
+    pub fn set_scene_map(&mut self, map: Vec<Option<usize>>) {
+        self.scene_map = Some(map.into_boxed_slice());
+    }
+
+    /// The scene map of [`RenderGraph::set_scene_map`], or `None`.
+    pub(crate) fn scene_map(&self) -> Option<&[Option<usize>]> {
+        self.scene_map.as_deref()
+    }
+
+    /// Launch all slots of a scene at `tick` of the transport generation
+    /// `generation`. Tracks with an empty slot stop.
+    pub(crate) fn launch_scene(&mut self, scene: usize, tick: f64, generation: u64, velocity: u8) {
         for track in &mut self.tracks {
-            track.session.launch(scene, now);
+            track.session.launch_at(scene, tick, generation, velocity);
         }
+    }
+
+    /// Stop the session clips of all tracks at `tick` of the transport generation `generation`.
+    pub(crate) fn stop_clips_at(&mut self, tick: f64, generation: u64) {
+        for track in &mut self.tracks {
+            track.session.stop_at(tick, generation);
+        }
+    }
+
+    /// Give the length in ticks of the longest clip of a scene at `samples_per_tick`.
+    pub(crate) fn scene_length(&self, scene: usize, samples_per_tick: f64) -> f64 {
+        self.tracks
+            .iter()
+            .filter_map(|track| track.session.slot_length(scene, samples_per_tick))
+            .fold(0.0, f64::max)
     }
 
     /// Stop the session clip of a track, or of all tracks for `None`.
@@ -1004,7 +1051,8 @@ impl TrackNode {
                 player.next_frame(&ahead, &mut self.notes);
             }
             let (session_left, session_right) =
-                self.session.process(&ahead, input.grid, &mut self.notes);
+                self.session
+                    .process(&ahead, input.grid, input.signature, &mut self.notes);
             for event in self.notes.events() {
                 if let Some(node) = &mut self.instrument {
                     if event.velocity > 0 {
@@ -1276,6 +1324,7 @@ mod tests {
                 transports: &transports,
                 times: &times,
                 grid: None,
+                signature: transport.signature(),
                 midi_in: &[],
                 frame_offset: 0,
             };

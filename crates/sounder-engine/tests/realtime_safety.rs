@@ -184,6 +184,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
         clip: SlotClip::Audio(clip),
         mode,
         envelopes: Vec::new(),
+        launch: sounder_model::ClipLaunch::default(),
     }
 }
 
@@ -225,10 +226,10 @@ fn session_launches_need_no_allocation() {
             30 => Some(Command::ReleaseSlot(second, 0)),
             40 => Some(Command::PressSlot(first, 1)),
             70 => Some(Command::ReleaseSlot(first, 1)),
-            80 => Some(Command::LaunchScene(2)),
+            80 => Some(Command::LaunchScene(2, 127)),
             90 => Some(Command::SetLaunchQuantization(Quantization::Bar)),
             100 => Some(Command::SetSlotMode(first, 0, LaunchMode::Toggle)),
-            110 => Some(Command::LaunchScene(0)),
+            110 => Some(Command::LaunchScene(0, 127)),
             120 => {
                 // A new scene at the top moves all slots one row down.
                 project.remove_scene(1);
@@ -319,6 +320,7 @@ fn midi_project() -> Project {
             clip: SlotClip::Midi(Arc::clone(&clip)),
             mode: LaunchMode::Trigger,
             envelopes: Vec::new(),
+            launch: sounder_model::ClipLaunch::default(),
         };
         project
             .set_slot(track, 0, Some(slot))

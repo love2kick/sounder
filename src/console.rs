@@ -10,7 +10,7 @@ use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
-use sounder_model::{AutomationOwner, AutomationTarget, ClipId};
+use sounder_model::{AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind};
 
 use crate::controller::ClipRef;
 use crate::project_io::{ExportRange, ExportRequest};
@@ -73,11 +73,36 @@ Session (SCENE is a scene number from 1):
   session             Show the clip slots: tracks are columns, scenes are rows.
   launch <TRACK> <SCENE>   Press a clip slot. The launch mode of the slot gives the effect.
   release <TRACK> <SCENE>  Release a clip slot (stops gate and repeat slots).
-  scene <SCENE>       Launch all clips of a scene.
+  scene [SCENE]       Launch all clips of a scene, or of the selected scene.
+  selscene <SCENE>|up|down  Select a scene: the target of `scene` without a number.
   stopclip <TRACK>|all     Stop the session clip of a track or of all tracks.
   arrangement         Stop all session clips and play the arrangement again.
   quant <Q>           Set the launch grid: none, 1/16, 1/8, 1/4, 1, 2 or 4 bars.
   addscene [NAME]     Add a scene at the bottom.
+  insertscene <SCENE> Insert an empty scene at a position.
+  dupscene <SCENE>    Put a copy of a scene and its clips below it.
+  movescene <SCENE> <TO>   Move a scene and its clips to a position.
+  removescene <SCENE> Remove a scene and its clips.
+  renamescene <SCENE> <NAME>  Give a scene a new name.
+  capture             Make a new scene below the selected scene from the clips that play.
+  scenes              Show the scene settings and the clip launch settings.
+  scenetempo <SCENE> <BPM>|off   The tempo that a launch of the scene sets.
+  scenesig <SCENE> <N/D>|off     The time signature that a launch of the scene sets.
+  scenefollow <SCENE> <A> [B] [CHANCE%] [TIME]|off  Set the follow action of a scene.
+                      A and B: none, stop, again, previous, next, first, last, any, other.
+                      CHANCE%: the chance of A, for example 75% (default 100%). TIME: bars
+                      (default 1, for example 0.25 or 2) or `linked` (the longest clip).
+  slotfollow <TRACK> <SCENE> <A> [B] [CHANCE%] [TIME]|off  The same for a clip.
+                      `linked` is the length of the clip.
+  slotgrid <TRACK> <SCENE> <Q>|global  The launch grid of a clip (Q as for `quant`).
+  slotlegato <TRACK> <SCENE> on|off    Start at the play position of the clip before it.
+  slotvelocity <TRACK> <SCENE> <PERCENT>  How much the launch velocity sets the clip volume.
+  copyslot <TRACK> <SCENE>   Copy a slot clip.
+  pasteslot <TRACK> <SCENE>  Put the copied clip into a slot.
+  dupslot <TRACK> <SCENE>    Put a copy of a slot clip into the slot below.
+  moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]  Move (or copy) a clip to another slot.
+  learnscene <SCENE>|selected|up|down  Connect the next MIDI button to a scene launch or
+                      to the scene selection.
   loadslot <TRACK> <SCENE> <PATH>  Load an audio file into a clip slot (looped).
   slotmode <TRACK> <SCENE> <MODE>  Set the launch mode: trigger, gate, toggle or repeat.
   slotloop <TRACK> <SCENE> on|off  Repeat the slot clip until a stop, or play it one time.
@@ -312,8 +337,48 @@ pub enum ConsoleCommand {
     LaunchSlot(TrackId, usize),
     /// Release a clip slot (track, scene index).
     ReleaseSlot(TrackId, usize),
-    /// Launch a scene (scene index).
-    LaunchScene(usize),
+    /// Launch a scene (scene index), or the selected scene (`None`).
+    LaunchScene(Option<usize>),
+    /// Select a scene (index), or move the selection (up -1, down 1).
+    SelectScene(SceneChoice),
+    /// Insert an empty scene at a position (scene index).
+    InsertScene(usize),
+    /// Copy a scene with its clips (scene index).
+    DuplicateScene(usize),
+    /// Move a scene (from, to).
+    MoveScene(usize, usize),
+    /// Remove a scene (scene index).
+    RemoveScene(usize),
+    /// Give a scene a new name.
+    RenameScene(usize, String),
+    /// Make a scene from the clips that play.
+    CaptureScene,
+    /// Show the scene settings and the clip launch settings.
+    Scenes,
+    /// Set the tempo of a scene, or none.
+    SceneTempo(usize, Option<f64>),
+    /// Set the time signature of a scene, or none.
+    SceneSignature(usize, Option<TimeSignature>),
+    /// Set the follow action of a scene, or none.
+    SceneFollow(usize, Option<FollowSpec>),
+    /// Set the follow action of a slot clip, or none.
+    SlotFollow(TrackId, usize, Option<FollowSpec>),
+    /// Set the launch grid of a slot clip, or the global grid (`None`).
+    SlotGrid(TrackId, usize, Option<Quantization>),
+    /// Turn legato of a slot clip on or off.
+    SlotLegato(TrackId, usize, bool),
+    /// Set the velocity amount of a slot clip (0 to 1).
+    SlotVelocity(TrackId, usize, f32),
+    /// Copy a slot clip.
+    CopySlot(TrackId, usize),
+    /// Put the copied clip into a slot.
+    PasteSlot(TrackId, usize),
+    /// Put a copy of a slot clip into the slot below.
+    DuplicateSlot(TrackId, usize),
+    /// Move a clip to another slot (from, to, copy).
+    MoveSlot((TrackId, usize), (TrackId, usize), bool),
+    /// Connect the next MIDI button to a scene target.
+    LearnScene(SceneChoice),
     /// Stop the session clip of a track, or of all tracks for `None`.
     StopClip(Option<TrackId>),
     /// Stop all session clips and play the arrangement again.
@@ -402,6 +467,46 @@ pub enum ConsoleCommand {
     Help,
     /// Stop Sounder.
     Quit,
+}
+
+/// A scene for a console command: a scene number, the selected scene, or a selection move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneChoice {
+    /// A scene index.
+    Index(usize),
+    /// The selected scene.
+    Selected,
+    /// The scene above the selected scene.
+    Up,
+    /// The scene below the selected scene.
+    Down,
+}
+
+/// A follow action from the console. The time is in bars, so the console
+/// needs the time signature to make the ticks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FollowSpec {
+    /// The first action.
+    pub a: FollowKind,
+    /// The second action.
+    pub b: FollowKind,
+    /// The chance of A from 0 to 1.
+    pub chance_a: f32,
+    /// The time in bars, or `None` for the clip length (linked).
+    pub bars: Option<f64>,
+}
+
+impl FollowSpec {
+    /// Give the follow action with the time in ticks for `signature`.
+    pub fn action(self, signature: TimeSignature) -> FollowAction {
+        FollowAction {
+            a: self.a,
+            b: self.b,
+            chance_a: self.chance_a,
+            time: self.bars.unwrap_or(0.0) * f64::from(signature.ticks_per_bar()),
+            linked: self.bars.is_none(),
+        }
+    }
 }
 
 /// The default tail of an export in seconds.
@@ -756,7 +861,71 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("release", [track, scene]) => {
             ConsoleCommand::ReleaseSlot(parse_track(track)?, parse_scene(scene)?)
         }
-        ("scene", [scene]) => ConsoleCommand::LaunchScene(parse_scene(scene)?),
+        ("scene", []) => ConsoleCommand::LaunchScene(None),
+        ("scene", [scene]) => ConsoleCommand::LaunchScene(Some(parse_scene(scene)?)),
+        ("selscene", [scene]) => ConsoleCommand::SelectScene(parse_scene_choice(scene)?),
+        ("insertscene", [scene]) => ConsoleCommand::InsertScene(parse_scene(scene)?),
+        ("dupscene", [scene]) => ConsoleCommand::DuplicateScene(parse_scene(scene)?),
+        ("movescene", [from, to]) => {
+            ConsoleCommand::MoveScene(parse_scene(from)?, parse_scene(to)?)
+        }
+        ("removescene", [scene]) => ConsoleCommand::RemoveScene(parse_scene(scene)?),
+        ("renamescene", [scene, name @ ..]) if !name.is_empty() => {
+            ConsoleCommand::RenameScene(parse_scene(scene)?, name.join(" "))
+        }
+        ("capture", []) => ConsoleCommand::CaptureScene,
+        ("scenes", []) => ConsoleCommand::Scenes,
+        ("scenetempo", [scene, "off"]) => ConsoleCommand::SceneTempo(parse_scene(scene)?, None),
+        ("scenetempo", [scene, bpm]) => {
+            ConsoleCommand::SceneTempo(parse_scene(scene)?, Some(parse_tempo(bpm)?))
+        }
+        ("scenesig", [scene, "off"]) => ConsoleCommand::SceneSignature(parse_scene(scene)?, None),
+        ("scenesig", [scene, signature]) => {
+            ConsoleCommand::SceneSignature(parse_scene(scene)?, Some(parse_signature(signature)?))
+        }
+        ("scenefollow", [scene, rest @ ..]) if !rest.is_empty() => {
+            ConsoleCommand::SceneFollow(parse_scene(scene)?, parse_follow(rest)?)
+        }
+        ("slotfollow", [track, scene, rest @ ..]) if !rest.is_empty() => {
+            ConsoleCommand::SlotFollow(parse_track(track)?, parse_scene(scene)?, parse_follow(rest)?)
+        }
+        ("slotgrid", [track, scene, "global"]) => {
+            ConsoleCommand::SlotGrid(parse_track(track)?, parse_scene(scene)?, None)
+        }
+        ("slotgrid", [track, scene, grid]) => ConsoleCommand::SlotGrid(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            Some(parse_quantization(grid)?),
+        ),
+        ("slotlegato", [track, scene, state]) => ConsoleCommand::SlotLegato(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            parse_on_off(state)?,
+        ),
+        ("slotvelocity", [track, scene, amount]) => ConsoleCommand::SlotVelocity(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            parse_percent(amount)?,
+        ),
+        ("copyslot", [track, scene]) => {
+            ConsoleCommand::CopySlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("pasteslot", [track, scene]) => {
+            ConsoleCommand::PasteSlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("dupslot", [track, scene]) => {
+            ConsoleCommand::DuplicateSlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("moveslot", [track, scene, to_track, to_scene, mode @ ..])
+            if matches!(mode, [] | ["copy"]) =>
+        {
+            ConsoleCommand::MoveSlot(
+                (parse_track(track)?, parse_scene(scene)?),
+                (parse_track(to_track)?, parse_scene(to_scene)?),
+                !mode.is_empty(),
+            )
+        }
+        ("learnscene", [scene]) => ConsoleCommand::LearnScene(parse_scene_choice(scene)?),
         ("stopclip", ["all"]) => ConsoleCommand::StopClip(None),
         ("stopclip", [track]) => ConsoleCommand::StopClip(Some(parse_track(track)?)),
         ("arrangement", []) => ConsoleCommand::BackToArrangement,
@@ -838,6 +1007,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
+            | "selscene" | "insertscene" | "dupscene" | "movescene" | "removescene"
+            | "renamescene" | "capture" | "scenes" | "scenetempo" | "scenesig" | "scenefollow"
+            | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
+            | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
@@ -1118,6 +1291,64 @@ fn parse_scene(value: &str) -> Result<usize, String> {
         return Err("Scene numbers start at 1. Type `session` to see them.".into());
     }
     Ok(scene - 1)
+}
+
+/// Read a scene number, `selected`, `up` or `down`.
+fn parse_scene_choice(value: &str) -> Result<SceneChoice, String> {
+    Ok(match value {
+        "selected" => SceneChoice::Selected,
+        "up" => SceneChoice::Up,
+        "down" => SceneChoice::Down,
+        scene => SceneChoice::Index(parse_scene(scene)?),
+    })
+}
+
+/// Read a follow action: `off`, or `A [B] [CHANCE] [TIME]`.
+fn parse_follow(words: &[&str]) -> Result<Option<FollowSpec>, String> {
+    let kind = |word: &str| {
+        FollowKind::parse(word).ok_or_else(|| {
+            format!(
+                "`{word}` is not a follow action. Type none, stop, again, previous, next, first, last, any or other."
+            )
+        })
+    };
+    let (a, rest) = match words {
+        ["off"] => return Ok(None),
+        [a, rest @ ..] => (kind(a)?, rest),
+        [] => return Err("Type the follow action A.".into()),
+    };
+    let mut spec = FollowSpec {
+        a,
+        b: FollowKind::None,
+        chance_a: 1.0,
+        bars: Some(1.0),
+    };
+    let mut rest = rest;
+    if let [b, more @ ..] = rest
+        && let Some(b) = FollowKind::parse(b)
+    {
+        spec.b = b;
+        rest = more;
+    }
+    if let [chance, more @ ..] = rest
+        && chance.ends_with('%')
+    {
+        spec.chance_a = parse_percent(chance)?;
+        rest = more;
+    }
+    match rest {
+        [] => {}
+        ["linked"] => spec.bars = None,
+        [bars] => {
+            let bars: f64 = parse_number(bars)?;
+            if bars.is_nan() || bars <= 0.0 {
+                return Err("The follow time must be more than 0 bars.".into());
+            }
+            spec.bars = Some(bars);
+        }
+        _ => return Err("Too many values. Type `help` to see `scenefollow`.".into()),
+    }
+    Ok(Some(spec))
 }
 
 fn parse_quantization(value: &str) -> Result<Quantization, String> {
@@ -1496,7 +1727,7 @@ mod tests {
             parse("release 2 1"),
             Ok(Some(C::ReleaseSlot(TrackId(2), 0)))
         );
-        assert_eq!(parse("scene 1"), Ok(Some(C::LaunchScene(0))));
+        assert_eq!(parse("scene 1"), Ok(Some(C::LaunchScene(Some(0)))));
         assert_eq!(parse("stopclip all"), Ok(Some(C::StopClip(None))));
         assert_eq!(parse("stopclip 4"), Ok(Some(C::StopClip(Some(TrackId(4))))));
         assert_eq!(parse("arrangement"), Ok(Some(C::BackToArrangement)));
@@ -1677,6 +1908,93 @@ mod tests {
                 Quantization::Sixteenth
             )))
         );
+    }
+
+    #[test]
+    fn reads_scene_commands() {
+        use ConsoleCommand as C;
+        assert_eq!(parse("scene"), Ok(Some(C::LaunchScene(None))));
+        assert_eq!(
+            parse("selscene up"),
+            Ok(Some(C::SelectScene(SceneChoice::Up)))
+        );
+        assert_eq!(
+            parse("selscene 3"),
+            Ok(Some(C::SelectScene(SceneChoice::Index(2))))
+        );
+        assert_eq!(parse("movescene 1 3"), Ok(Some(C::MoveScene(0, 2))));
+        assert_eq!(
+            parse("renamescene 2 Big drop"),
+            Ok(Some(C::RenameScene(1, "Big drop".into())))
+        );
+        assert_eq!(parse("scenetempo 1 off"), Ok(Some(C::SceneTempo(0, None))));
+        assert_eq!(
+            parse("scenetempo 1 90"),
+            Ok(Some(C::SceneTempo(0, Some(90.0))))
+        );
+        assert_eq!(
+            parse("scenesig 1 7/8"),
+            Ok(Some(C::SceneSignature(0, TimeSignature::new(7, 8))))
+        );
+        assert_eq!(
+            parse("moveslot 2 1 3 4 copy"),
+            Ok(Some(C::MoveSlot((TrackId(2), 0), (TrackId(3), 3), true)))
+        );
+        assert_eq!(
+            parse("slotgrid 2 1 global"),
+            Ok(Some(C::SlotGrid(TrackId(2), 0, None)))
+        );
+        assert_eq!(
+            parse("slotvelocity 2 1 50"),
+            Ok(Some(C::SlotVelocity(TrackId(2), 0, 0.5)))
+        );
+        assert!(parse("moveslot 2 1 3 4 move").is_err());
+        assert!(parse("renamescene 2").is_err());
+    }
+
+    #[test]
+    fn reads_follow_actions() {
+        use ConsoleCommand as C;
+        let spec = |a, b, chance_a, bars| FollowSpec {
+            a,
+            b,
+            chance_a,
+            bars,
+        };
+        assert_eq!(
+            parse("scenefollow 1 off"),
+            Ok(Some(C::SceneFollow(0, None)))
+        );
+        assert_eq!(
+            parse("scenefollow 1 next"),
+            Ok(Some(C::SceneFollow(
+                0,
+                Some(spec(FollowKind::Next, FollowKind::None, 1.0, Some(1.0)))
+            )))
+        );
+        assert_eq!(
+            parse("slotfollow 2 1 other stop 75% 0.5"),
+            Ok(Some(C::SlotFollow(
+                TrackId(2),
+                0,
+                Some(spec(FollowKind::Other, FollowKind::Stop, 0.75, Some(0.5)))
+            )))
+        );
+        assert_eq!(
+            parse("slotfollow 2 1 again linked"),
+            Ok(Some(C::SlotFollow(
+                TrackId(2),
+                0,
+                Some(spec(FollowKind::Again, FollowKind::None, 1.0, None))
+            )))
+        );
+        assert!(parse("scenefollow 1 jump").is_err());
+        assert!(parse("scenefollow 1 next 0").is_err());
+        assert!(parse("scenefollow 1 next 2 3").is_err());
+        let action = spec(FollowKind::Next, FollowKind::None, 1.0, Some(0.5))
+            .action(TimeSignature::new(3, 4).unwrap());
+        assert_eq!(action.time, 1_440.0);
+        assert!(!action.linked);
     }
 
     #[test]

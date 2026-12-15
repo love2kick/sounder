@@ -67,7 +67,15 @@ pub fn track_menu(
         actions.push(Action::OpenRename(track.id));
         ui.close();
     }
-    ui.menu_button("Color", |ui| color_items(ui, track, actions));
+    ui.menu_button("Color", |ui| {
+        color_items(
+            ui,
+            track.color,
+            "Color of the position",
+            |color| Action::TrackColor(track.id, color),
+            actions,
+        );
+    });
     if track.is_midi() {
         ui.menu_button("Instrument", |ui| {
             instrument_items(
@@ -181,27 +189,34 @@ pub fn effect_items(
 }
 
 /// Show the color swatches of a track and the item for the color of the position.
-fn color_items(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+/// Show the color swatches and the item without a color. `current` is the
+/// selected palette index, `make` gives the action for a choice.
+pub fn color_items(
+    ui: &mut Ui,
+    current: Option<u8>,
+    none_label: &str,
+    make: impl Fn(Option<u8>) -> Action,
+    actions: &mut Vec<Action>,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(6.0 * 26.0);
         for (index, color) in TRACK_COLORS.iter().enumerate() {
             let index = index as u8;
-            let selected = track.color == Some(index);
             let swatch = Button::new("")
                 .fill(*color)
-                .selected(selected)
+                .selected(current == Some(index))
                 .min_size(vec2(20.0, 20.0));
             if ui.add(swatch).clicked() {
-                actions.push(Action::TrackColor(track.id, Some(index)));
+                actions.push(make(Some(index)));
                 ui.close();
             }
         }
     });
     if ui
-        .add_enabled(track.color.is_some(), Button::new("Color of the position"))
+        .add_enabled(current.is_some(), Button::new(none_label))
         .clicked()
     {
-        actions.push(Action::TrackColor(track.id, None));
+        actions.push(make(None));
         ui.close();
     }
 }

@@ -152,6 +152,13 @@ enum DialogTarget {
 /// The result of a file dialog: the files and the target.
 type DialogResult = (Option<Vec<PathBuf>>, DialogTarget);
 
+/// The object of the rename window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenameTarget {
+    Track(TrackId),
+    Scene(usize),
+}
+
 /// The state of the window.
 struct SounderApp {
     /// The controller. `None` after the window closed.
@@ -176,8 +183,8 @@ struct SounderApp {
     device_channel: Option<ChannelTarget>,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
-    /// The track that the rename window changes, and the new name.
-    rename: Option<(TrackId, String)>,
+    /// The track or scene that the rename window changes, and the new name.
+    rename: Option<(RenameTarget, String)>,
     file: FileUi,
     settings: SettingsUi,
     show_help: bool,
@@ -557,7 +564,8 @@ impl SounderApp {
     /// removes the clip). A text field with the focus gets the key first.
     fn delete_key_removes_track(&self, ctx: &egui::Context) -> bool {
         let view_allows = match self.view {
-            View::Session | View::Mixer => true,
+            View::Session => !self.session.has_selected_slot(),
+            View::Mixer => true,
             View::Arrangement => !self.arrangement.has_selected_clip(),
             View::Clip => false,
         };
@@ -567,15 +575,18 @@ impl SounderApp {
             && ctx.input(|input| input.key_pressed(Key::Delete))
     }
 
-    /// Show the window that renames a track. Enter or OK applies the name.
+    /// Show the window that renames a track or a scene. Enter or OK applies the name.
     fn rename_window(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let Some((track, name)) = &mut self.rename else {
+        let Some((target, name)) = &mut self.rename else {
             return;
         };
         let mut done = false;
         let mut apply = false;
-        egui::Modal::new(egui::Id::unique("rename track")).show(ctx, |ui| {
-            ui.heading(format!("Rename track {track}"));
+        egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
+            ui.heading(match target {
+                RenameTarget::Track(track) => format!("Rename track {track}"),
+                RenameTarget::Scene(scene) => format!("Rename scene {}", *scene + 1),
+            });
             let field = ui.text_edit_singleline(name);
             field.request_focus();
             let enter = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -586,7 +597,10 @@ impl SounderApp {
             });
         });
         if apply {
-            actions.push(Action::RenameTrack(*track, name.clone()));
+            actions.push(match *target {
+                RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
+                RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
+            });
         }
         if apply || done {
             self.rename = None;
@@ -977,7 +991,13 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenRename(track) => {
                     if let Some(model) = controller.project().track(track) {
-                        self.rename = Some((track, model.name.clone()));
+                        self.rename = Some((RenameTarget::Track(track), model.name.clone()));
+                    }
+                    continue;
+                }
+                Action::OpenSceneRename(scene) => {
+                    if let Some(model) = controller.project().scenes().get(scene) {
+                        self.rename = Some((RenameTarget::Scene(scene), model.name.clone()));
                     }
                     continue;
                 }

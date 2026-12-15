@@ -171,6 +171,22 @@ cargo test --workspace
   and after each graph swap. The controller keeps the last state of each track.
 - A graph swap keeps the session clips that play. The lane finds each slot
   by its audio data, so a new or removed scene does not stop a clip.
+- Clip launch settings (`ClipLaunch` in the model): a launch grid of the
+  clip (`Pending.quantization`), legato (the new clip keeps the launch tick
+  `since` of the clip that plays), a velocity amount (the gain of an audio
+  clip, the note velocities of a MIDI clip) and a follow action.
+- A clip follow action has a tick (`follow_at`): launch tick + time, or + the
+  clip length if linked. It fires on its sample without the grid. The target
+  is in the group of the clip: the full slots next to it. Random choices use
+  a xorshift generator in the lane (no allocation, no lock).
+- Scenes (`sounder-engine/src/scenes.rs`): the engine owns the scene launch.
+  `Command::LaunchScene(scene, velocity)` finds the launch tick (next grid
+  step) and queues it in the tracks for the display. At the tick, the engine
+  sets the scene tempo and time signature, launches the slots of all tracks
+  at the same tick and starts the scene follow time. The engine ends the
+  graph block before the frame of a scene event, so the tracks process the
+  rest with the new tempo and grid. `Status::Scene` reports the playing and
+  the queued scene, `Status::Transport` a tempo or signature change.
 
 ### MIDI in the engine
 
@@ -451,7 +467,10 @@ notes): a plugin host process with shared-memory audio.
 - `migrate` in `project_file.rs` changes a file of an older format version
   after the parse. Version 2 (phase 14) adds the `midi` flag of a track: a
   MIDI track can have no instrument. A version 1 file gets `midi` from its
-  instrument. Version 2 also adds the optional track `color`.
+  instrument. Version 2 also adds the optional track `color`. Version 3
+  (phase 15) adds the scene settings (color, tempo, time signature, follow
+  action) and the slot `launch` settings. They have defaults, so the
+  migration of version 2 changes nothing.
 
 ### Offline render and export
 
@@ -484,7 +503,7 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`) |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, velocity lane, clip envelopes), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
@@ -537,6 +556,9 @@ The documentation uses these terms. Each term has one meaning.
 | Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
 | Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |
 | Launch mode | What a press and a release of a clip slot do: trigger, gate, toggle or repeat. |
+| Follow action | An action that launches another clip or scene by itself after a time. |
+| Legato     | A launch that continues at the play position of the clip that stops.  |
+| Group      | The full clip slots of a track next to each other, without an empty slot between them. |
 | Arrangement clip | A clip of a track on the timeline (timeline clip).               |
 | Timeline   | The Arrangement view: the clips of each track in time.                  |
 | Snap       | The grid that the positions of timeline edits go to.                    |

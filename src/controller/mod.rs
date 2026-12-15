@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
-    EngineSettings, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization, Queued,
-    RecordedEvent, ReturnId, Status, TrackId, WorkerPool, compile_with,
+    EngineSettings, FULL_VELOCITY, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization,
+    Queued, RecordedEvent, ReturnId, Status, TrackId, WorkerPool, compile_with,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
@@ -37,6 +37,7 @@ mod load;
 mod midi;
 mod plugins;
 mod project;
+mod scenes;
 mod timeline;
 mod tracks;
 
@@ -152,6 +153,7 @@ pub struct Controller {
     /// The worker threads for the tracks, or `None` for the audio thread only.
     pool: Option<Arc<WorkerPool>>,
     load: CpuLoad,
+    scenes: scenes::SceneState,
 }
 
 impl Controller {
@@ -186,6 +188,7 @@ impl Controller {
             plugin_scan: plugins::PluginScan::new(plugin_cache),
             pool: None,
             load: CpuLoad::default(),
+            scenes: scenes::SceneState::default(),
         }
     }
 
@@ -708,11 +711,15 @@ impl Controller {
         if scene >= self.project.scenes().len() {
             return Err(format!("No scene {}.", scene + 1));
         }
+        let map = scenes::scene_map(self.project.scenes().len(), |order| {
+            order.remove(scene);
+        });
         self.checkpoint("Remove scene", None);
         self.project
             .remove_scene(scene)
             .ok_or_else(|| format!("No scene {}.", scene + 1))?;
-        self.rebuild_graph();
+        self.limit_scene_selection();
+        self.rebuild_after_scene_change(map);
         Ok(())
     }
 
@@ -809,11 +816,7 @@ impl Controller {
     ///
     /// Gives a message if the scene does not exist.
     pub fn launch_scene(&mut self, scene: usize) -> Result<(), String> {
-        if scene >= self.project.scenes().len() {
-            return Err(format!("No scene {}.", scene + 1));
-        }
-        self.send(Command::LaunchScene(scene));
-        Ok(())
+        self.launch_scene_with_velocity(scene, FULL_VELOCITY)
     }
 
     /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
@@ -903,6 +906,7 @@ impl Controller {
         let mut sessions = Vec::new();
         let mut timings = Vec::new();
         let mut stops = false;
+        let mut tempo_changed = false;
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::Block(block) => {
@@ -930,6 +934,12 @@ impl Controller {
                 }
                 Status::TrackLoad(track, load) => {
                     self.load.tracks.insert(track, load);
+                }
+                Status::Scene(scene) => self.scenes.status = scene,
+                Status::Transport(tempo, signature) => {
+                    self.settings.tempo = tempo;
+                    self.settings.time_signature = signature;
+                    tempo_changed = true;
                 }
                 Status::Recorded(track, event) => recorded.push((track, event)),
                 Status::RecordingFinished(track, recording) => finished.push((track, recording)),
@@ -960,6 +970,10 @@ impl Controller {
         if stops {
             // A transport stop ends the arrangement recording.
             self.end_arrangement_recording();
+        }
+        if tempo_changed {
+            // A scene launch changed the tempo: the warped clips follow it.
+            self.refresh_warp();
         }
     }
 
@@ -1104,19 +1118,17 @@ impl Controller {
                 let slot_name = path
                     .file_stem()
                     .map_or(name, |stem| stem.to_string_lossy().into_owned());
-                let slot = SlotModel {
-                    name: slot_name,
-                    file: Some(path.clone()),
-                    clip: SlotClip::Audio(ClipModel {
+                let slot = SlotModel::new(
+                    slot_name,
+                    Some(path.clone()),
+                    SlotClip::Audio(ClipModel {
                         params: ClipParams {
                             looped,
                             ..ClipParams::full(audio.frames, 0.0, audio.sample_rate as f32)
                         },
                         ..clip
                     }),
-                    mode: LaunchMode::default(),
-                    envelopes: Vec::new(),
-                };
+                );
                 self.checkpoint("Load into slot", None);
                 let _ = self.project.set_slot(track, scene, Some(slot));
                 ImportKind::ReloadSlot(track, scene)

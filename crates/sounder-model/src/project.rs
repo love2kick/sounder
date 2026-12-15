@@ -254,9 +254,53 @@ impl Project {
         &self.scenes
     }
 
+    /// The scene at `index`, for a change.
+    pub fn scene_mut(&mut self, index: usize) -> Option<&mut SceneModel> {
+        self.scenes.get_mut(index)
+    }
+
+    /// Insert a scene at `index` (at most the scene count). Each track gets an
+    /// empty slot there. Gives `false` if the index is too large.
+    pub fn insert_scene(&mut self, index: usize, scene: SceneModel) -> bool {
+        if index > self.scenes.len() {
+            return false;
+        }
+        self.scenes.insert(index, scene);
+        for track in &mut self.tracks {
+            track.slots.insert(index, None);
+        }
+        true
+    }
+
+    /// Put a copy of a scene and its clips directly below it. Give the index of the copy.
+    pub fn duplicate_scene(&mut self, index: usize) -> Option<usize> {
+        let scene = self.scenes.get(index)?.clone();
+        self.scenes.insert(index + 1, scene);
+        for track in &mut self.tracks {
+            let slot = track.slots[index].clone();
+            track.slots.insert(index + 1, slot);
+        }
+        Some(index + 1)
+    }
+
+    /// Move a scene and its slots to the position `to`. Gives `false` if an index does not exist.
+    pub fn move_scene(&mut self, from: usize, to: usize) -> bool {
+        let count = self.scenes.len();
+        if from >= count || to >= count {
+            return false;
+        }
+        let scene = self.scenes.remove(from);
+        self.scenes.insert(to, scene);
+        for track in &mut self.tracks {
+            let slot = track.slots.remove(from);
+            track.slots.insert(to, slot);
+        }
+        true
+    }
+
     /// Add a scene at the bottom. Each track gets an empty slot. Give the scene index.
     pub fn add_scene(&mut self, name: impl Into<String>) -> usize {
-        self.scenes.push(SceneModel { name: name.into() });
+        self.scenes.push(SceneModel::new(name));
         for track in &mut self.tracks {
             track.slots.push(None);
         }
@@ -878,6 +922,7 @@ mod tests {
             }),
             mode: crate::LaunchMode::Trigger,
             envelopes: Vec::new(),
+            launch: crate::ClipLaunch::default(),
         }
     }
 
@@ -966,6 +1011,33 @@ mod tests {
         assert_eq!(project.scenes().len(), 1);
         assert_eq!(project.slot(track, 0).unwrap().name, "loop");
         assert!(project.remove_scene(3).is_none());
+    }
+
+    #[test]
+    fn insert_duplicate_and_move_scenes_keep_slots_in_rows() {
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        project.add_scene("one");
+        project.add_scene("two");
+        project.set_slot(track, 0, Some(slot("x"))).unwrap();
+
+        assert!(project.insert_scene(0, SceneModel::new("top")));
+        assert!(!project.insert_scene(9, SceneModel::new("bad")));
+        assert_eq!(project.slot(track, 1).unwrap().name, "x");
+        assert!(project.slot(track, 0).is_none());
+
+        assert_eq!(project.duplicate_scene(1), Some(2));
+        assert_eq!(project.scenes()[2].name, "one");
+        assert_eq!(project.slot(track, 2).unwrap().name, "x");
+        assert_eq!(project.scenes().len(), 4);
+
+        assert!(project.move_scene(0, 3));
+        let names: Vec<_> = project.scenes().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["one", "one", "two", "top"]);
+        assert_eq!(project.slot(track, 0).unwrap().name, "x");
+        assert!(project.slot(track, 3).is_none());
+        assert!(!project.move_scene(0, 4));
+        assert_eq!(project.track(track).unwrap().slots.len(), 4);
     }
 
     #[test]

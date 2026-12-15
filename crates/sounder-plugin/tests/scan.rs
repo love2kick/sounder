@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use sounder_plugin::catalog::{self, Scanner};
@@ -12,6 +13,19 @@ fn test_dir(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the test folder can be made");
     dir
+}
+
+/// The lock of the tests that write and start scripts.
+///
+/// On Linux, a file that is open for write cannot start ("Text file busy").
+/// A fork in another test thread copies the open file of a script that this
+/// thread writes, until the child starts its own program. Then the start of
+/// the script fails. One test at a time with scripts prevents this.
+static SCRIPTS: Mutex<()> = Mutex::new(());
+
+/// Take the lock of the script tests. A failed test does not block the others.
+fn script_lock() -> MutexGuard<'static, ()> {
+    SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Write an executable shell script. Give its path.
@@ -46,6 +60,7 @@ fn broken_file_gives_scan_error_not_crash() {
 
 #[test]
 fn crash_in_child_process_gives_scan_error() {
+    let _lock = script_lock();
     let dir = test_dir("crash");
     fs::write(dir.join("crash.clap"), "x").unwrap();
     // The child crashes like a plugin with a segmentation fault.
@@ -65,6 +80,7 @@ fn crash_in_child_process_gives_scan_error() {
 
 #[test]
 fn hanging_child_process_is_stopped() {
+    let _lock = script_lock();
     let dir = test_dir("hang");
     fs::write(dir.join("hang.clap"), "x").unwrap();
     let program = script(&dir, "hang.sh", "sleep 10");
@@ -82,6 +98,7 @@ fn hanging_child_process_is_stopped() {
 
 #[test]
 fn child_result_is_read_and_cached() {
+    let _lock = script_lock();
     let dir = test_dir("cache");
     let plugins = dir.join("plugins");
     fs::create_dir_all(&plugins).unwrap();

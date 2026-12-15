@@ -1,5 +1,6 @@
 //! MIDI tracks, instruments, recording, MIDI devices and MIDI learn.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,8 +14,8 @@ use sounder_engine::{
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
 use sounder_model::{
-    AutomationTarget, InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample,
-    SlotClip, SlotModel, TimelineContent, TrackModel, notes_from_recording,
+    AutomationTarget, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample, SlotClip,
+    SlotModel, TimelineContent, TrackModel, notes_from_recording,
 };
 
 use super::{Controller, NoticeKind, file_name};
@@ -22,6 +23,9 @@ use crate::importer::ImportKind;
 
 /// The lowest level of a learned volume control in dB. Value 0 is silence.
 const LEARN_VOLUME_MIN_DB: f32 = -60.0;
+
+/// The controller value from which a learned button is pressed.
+const BUTTON_THRESHOLD: u8 = 64;
 
 /// The highest level of a learned volume control in dB.
 const LEARN_VOLUME_MAX_DB: f32 = 6.0;
@@ -41,6 +45,14 @@ pub enum LearnTarget {
     Instrument(TrackId, usize),
     /// A parameter of an effect device (device, parameter index).
     Device(DeviceId, usize),
+    /// A button that launches a scene (scene index). The controller value is the launch velocity.
+    LaunchScene(usize),
+    /// A button that launches the selected scene.
+    LaunchSelectedScene,
+    /// A button that selects the scene above.
+    SceneUp,
+    /// A button that selects the scene below.
+    SceneDown,
 }
 
 impl LearnTarget {
@@ -52,7 +64,18 @@ impl LearnTarget {
             }
             Self::Instrument(id, _) => id == track.id,
             Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
+            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown => {
+                false
+            }
         }
+    }
+
+    /// Tell if the target is a button: it acts when the value goes from below 64 to 64 or more.
+    pub fn is_button(self) -> bool {
+        matches!(
+            self,
+            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown
+        )
     }
 
     /// The effect device of the target, or `None`.
@@ -73,6 +96,10 @@ impl fmt::Display for LearnTarget {
             Self::Solo(target) => write!(f, "solo of {target}"),
             Self::Instrument(track, index) => write!(f, "parameter {} of track {track}", index + 1),
             Self::Device(device, index) => write!(f, "parameter {} of device {device}", index + 1),
+            Self::LaunchScene(scene) => write!(f, "launch of scene {}", scene + 1),
+            Self::LaunchSelectedScene => write!(f, "launch of the selected scene"),
+            Self::SceneUp => write!(f, "scene selection up"),
+            Self::SceneDown => write!(f, "scene selection down"),
         }
     }
 }
@@ -83,6 +110,8 @@ pub(super) struct Learn {
     pub waiting: Option<LearnTarget>,
     /// The connections: (channel, controller number) and the target.
     pub map: Vec<((u8, u8), LearnTarget)>,
+    /// The last value of each controller (channel, controller number), for the buttons.
+    pub values: HashMap<(u8, u8), u8>,
 }
 
 /// Give the parameter list of an instrument kind.
@@ -349,13 +378,11 @@ impl Controller {
             clip = clip.quantized(step);
         }
         let count = clip.notes().len();
-        let slot = SlotModel {
-            name: format!("Rec {}", finished.slot + 1),
-            file: None,
-            clip: SlotClip::Midi(Arc::new(clip)),
-            mode: LaunchMode::default(),
-            envelopes: Vec::new(),
-        };
+        let slot = SlotModel::new(
+            format!("Rec {}", finished.slot + 1),
+            None,
+            SlotClip::Midi(Arc::new(clip)),
+        );
         if self.project.slot(track, finished.slot).is_none() {
             self.checkpoint("Record MIDI", None);
         }
@@ -502,7 +529,14 @@ impl Controller {
     /// Use the controller messages from the MIDI input: connect a waiting
     /// target, or change the connected values.
     pub(super) fn handle_controls(&mut self) {
-        for (channel, controller, value) in self.midi.take_controls() {
+        let controls = self.midi.take_controls();
+        self.apply_controls(controls);
+    }
+
+    /// Use controller messages (channel, controller number, value): connect a
+    /// waiting target, or change the connected values.
+    fn apply_controls(&mut self, controls: Vec<crate::midi_io::ControlChange>) {
+        for (channel, controller, value) in controls {
             let key = (channel, controller);
             if let Some(target) = self.learn.waiting.take() {
                 self.learn.map.retain(|(k, t)| *k != key && *t != target);
@@ -515,11 +549,13 @@ impl Controller {
                     ),
                 );
             }
+            let previous = self.learn.values.insert(key, value).unwrap_or(0);
+            let pressed = value >= BUTTON_THRESHOLD && previous < BUTTON_THRESHOLD;
             let targets: Vec<LearnTarget> = self
                 .learn
                 .map
                 .iter()
-                .filter(|(k, _)| *k == key)
+                .filter(|(k, t)| *k == key && (pressed || !t.is_button()))
                 .map(|(_, t)| *t)
                 .collect();
             for target in targets {
@@ -568,6 +604,18 @@ impl Controller {
                         .map(|_| ()),
                     None => Err(format!("The {target} does not exist.")),
                 }
+            }
+            LearnTarget::LaunchScene(scene) => self.launch_scene_with_velocity(scene, value),
+            LearnTarget::LaunchSelectedScene => {
+                self.launch_scene_with_velocity(self.selected_scene(), value)
+            }
+            LearnTarget::SceneUp => {
+                self.move_scene_selection(-1);
+                Ok(())
+            }
+            LearnTarget::SceneDown => {
+                self.move_scene_selection(1);
+                Ok(())
             }
         };
         if let Err(text) = result {
@@ -623,5 +671,29 @@ mod tests {
             LearnTarget::Device(DeviceId(5), 0).device(),
             Some(DeviceId(5))
         );
+    }
+
+    #[test]
+    fn learned_scene_buttons_act_on_press_only() {
+        let mut controller = super::super::offline_controller();
+        for _ in 0..3 {
+            controller.add_scene("");
+        }
+        controller.start_learn(LearnTarget::SceneDown);
+        // The learn message is a press: it moves the selection one time.
+        controller.apply_controls(vec![(0, 20, 127)]);
+        assert_eq!(controller.selected_scene(), 1);
+        // Held and released: no new press.
+        controller.apply_controls(vec![(0, 20, 100), (0, 20, 0)]);
+        assert_eq!(controller.selected_scene(), 1);
+        controller.apply_controls(vec![(0, 20, 127), (0, 20, 0), (0, 20, 127)]);
+        assert_eq!(controller.selected_scene(), 2);
+
+        controller.start_learn(LearnTarget::SceneUp);
+        controller.apply_controls(vec![(0, 21, 127)]);
+        assert_eq!(controller.selected_scene(), 1);
+        assert!(LearnTarget::SceneUp.is_button());
+        assert!(!LearnTarget::Volume(ChannelTarget::Master).is_button());
+        assert_eq!(LearnTarget::LaunchScene(1).to_string(), "launch of scene 2");
     }
 }

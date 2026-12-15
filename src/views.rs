@@ -6,7 +6,9 @@ use sounder_dsp::ParamInfo;
 use sounder_engine::{
     ChannelTarget, ClipSource, EngineSettings, TrackId, instrument_model_params, model_params,
 };
-use sounder_model::{AutomationOwner, ChannelModel, MidiClip, Project, SlotState, TimelineContent};
+use sounder_model::{
+    AutomationOwner, ChannelModel, FollowAction, MidiClip, Project, SlotState, TimelineContent,
+};
 
 use crate::controller::{Controller, Meters, midi_inputs, midi_outputs};
 
@@ -59,7 +61,12 @@ pub fn print_session(controller: &Controller) {
     }
     println!("{header}");
     for (index, scene) in project.scenes().iter().enumerate() {
-        let mut row = cell(&format!("{} {}", index + 1, scene.name));
+        let mark = if index == controller.selected_scene() {
+            ">"
+        } else {
+            " "
+        };
+        let mut row = cell(&format!("{mark}{} {}", index + 1, scene.name));
         for track in project.tracks() {
             let state = controller.slot_state(track.id, index);
             let text = match project.slot(track.id, index) {
@@ -70,6 +77,100 @@ pub fn print_session(controller: &Controller) {
             row.push_str(&cell(&text));
         }
         println!("{row}");
+    }
+}
+
+/// Show the scenes with their settings, and the clip launch settings that
+/// are not the defaults.
+pub fn print_scenes(controller: &Controller) {
+    let project = controller.project();
+    let signature = controller.settings().time_signature;
+    let status = controller.scene_status();
+    let scene_name =
+        |scene: Option<usize>| scene.map_or("none".to_owned(), |s| (s + 1).to_string());
+    println!(
+        "Selected scene: {}. Playing: {}. Queued: {}.",
+        controller.selected_scene() + 1,
+        scene_name(status.playing),
+        scene_name(status.queued)
+    );
+    for (index, scene) in project.scenes().iter().enumerate() {
+        let tempo = scene.tempo.map_or("-".to_owned(), |t| format!("{t} BPM"));
+        let sig = scene.time_signature().map_or("-".to_owned(), |s| {
+            format!("{}/{}", s.numerator(), s.denominator())
+        });
+        let follow = scene
+            .follow
+            .map_or("-".to_owned(), |f| follow_text(&f, signature));
+        println!(
+            "{:<4}{:<18}tempo {tempo:<10}sig {sig:<6}follow {follow}",
+            index + 1,
+            scene.name
+        );
+    }
+    for track in project.tracks() {
+        for (index, slot) in track.slots.iter().enumerate() {
+            let Some(slot) = slot else {
+                continue;
+            };
+            let launch = &slot.launch;
+            let mut parts = Vec::new();
+            if let Some(grid) = launch.quantization {
+                parts.push(format!("grid {grid}"));
+            }
+            if launch.legato {
+                parts.push("legato".to_owned());
+            }
+            if launch.velocity > 0.0 {
+                parts.push(format!("velocity {:.0} %", launch.velocity * 100.0));
+            }
+            if let Some(follow) = &launch.follow {
+                parts.push(format!("follow {}", follow_text(follow, signature)));
+            }
+            if !parts.is_empty() {
+                println!(
+                    "Slot {}:{} {}: {}",
+                    track.id,
+                    index + 1,
+                    slot.name,
+                    parts.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// Give a follow action for people, for example `next 75 % / stop after 2 bars`.
+///
+/// The time is in the bars and beats of `signature`.
+pub fn follow_text(follow: &FollowAction, signature: TimeSignature) -> String {
+    let actions = if follow.chance_a >= 1.0 {
+        follow.a.label().to_owned()
+    } else {
+        format!(
+            "{} {:.0} % / {}",
+            follow.a.label(),
+            follow.chance_a * 100.0,
+            follow.b.label()
+        )
+    };
+    if follow.linked {
+        format!("{actions} at the clip end")
+    } else {
+        format!("{actions} after {}", time_text(follow.time, signature))
+    }
+}
+
+/// Give a time in ticks as whole bars, else as whole beats, else as ticks.
+fn time_text(ticks: f64, signature: TimeSignature) -> String {
+    let beats = ticks / f64::from(signature.ticks_per_beat());
+    let bars = beats / f64::from(signature.numerator());
+    if bars.fract() == 0.0 {
+        format!("{bars} bars")
+    } else if beats.fract() == 0.0 {
+        format!("{beats} beats")
+    } else {
+        format!("{ticks:.0} ticks")
     }
 }
 
@@ -452,5 +553,32 @@ mod tests {
         ];
         let marks: std::collections::HashSet<_> = states.into_iter().map(slot_mark).collect();
         assert_eq!(marks.len(), states.len());
+    }
+
+    #[test]
+    fn follow_text_uses_bars_beats_or_ticks() {
+        use sounder_model::{FollowAction, FollowKind};
+
+        let four = TimeSignature::default();
+        let three = TimeSignature::new(3, 4).unwrap();
+        let follow = |time, chance_a| FollowAction {
+            a: FollowKind::Next,
+            b: FollowKind::Stop,
+            chance_a,
+            time,
+            linked: false,
+        };
+        assert_eq!(
+            follow_text(&follow(7_680.0, 1.0), four),
+            "next after 2 bars"
+        );
+        assert_eq!(
+            follow_text(&follow(3_840.0, 1.0), three),
+            "next after 4 beats"
+        );
+        assert_eq!(
+            follow_text(&follow(100.0, 0.75), four),
+            "next 75 % / stop after 100 ticks"
+        );
     }
 }

@@ -187,6 +187,16 @@ impl NoteBuffer {
         &self.events[..self.len]
     }
 
+    /// Multiply the velocities of the note starts from event `first` by `gain`.
+    /// A note start keeps at least velocity 1.
+    pub(crate) fn scale_velocities(&mut self, first: usize, gain: f32) {
+        for event in self.events[first.min(self.len)..self.len].iter_mut() {
+            if event.velocity > 0 {
+                event.velocity = ((f32::from(event.velocity) * gain).round() as u8).max(1);
+            }
+        }
+    }
+
     /// Remove all events.
     pub(crate) fn clear(&mut self) {
         self.len = 0;

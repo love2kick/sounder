@@ -3,6 +3,9 @@
 //! The Session view is a grid: the tracks are the columns, the scenes are the
 //! rows. Each cell is a clip slot. A slot can hold a clip that the user
 //! launches and stops in real time.
+//!
+//! A clip and a scene can have a follow action: after a time, the next clip or
+//! scene starts by itself (see [`FollowAction`]).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -131,6 +134,155 @@ impl LaunchMode {
     }
 }
 
+/// What a follow action does after its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum FollowKind {
+    /// Nothing: the clip or the scene plays on.
+    #[default]
+    None,
+    /// Stop the clip, or all clips for a scene.
+    Stop,
+    /// Launch the same clip or scene again from its start.
+    Again,
+    /// Launch the clip or scene above. The top one goes to the bottom one.
+    Previous,
+    /// Launch the clip or scene below. The bottom one goes to the top one.
+    Next,
+    /// Launch the top clip or scene.
+    First,
+    /// Launch the bottom clip or scene.
+    Last,
+    /// Launch a random clip or scene. It can be the same one.
+    Any,
+    /// Launch a random clip or scene that is not the same one.
+    Other,
+}
+
+impl FollowKind {
+    /// All values, in the order of the menu.
+    pub const ALL: [Self; 9] = [
+        Self::None,
+        Self::Stop,
+        Self::Again,
+        Self::Previous,
+        Self::Next,
+        Self::First,
+        Self::Last,
+        Self::Any,
+        Self::Other,
+    ];
+
+    /// The lower-case name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Stop => "stop",
+            Self::Again => "again",
+            Self::Previous => "previous",
+            Self::Next => "next",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Any => "any",
+            Self::Other => "other",
+        }
+    }
+
+    /// Read a lower-case name (see [`FollowKind::label`]).
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.label() == text)
+    }
+
+    /// Give the index of the target in a group of `count` neighbors, or `None`
+    /// for no launch. `current` is the index of the clip or scene that plays,
+    /// `random` is a value in `0.0..1.0`.
+    ///
+    /// [`FollowKind::Stop`] and [`FollowKind::None`] give `None`.
+    pub fn target(self, current: usize, count: usize, random: f32) -> Option<usize> {
+        if count == 0 || current >= count {
+            return None;
+        }
+        let pick = |n: usize| ((random * n as f32) as usize).min(n - 1);
+        match self {
+            Self::None | Self::Stop => None,
+            Self::Again => Some(current),
+            Self::Previous => Some(if current == 0 { count - 1 } else { current - 1 }),
+            Self::Next => Some((current + 1) % count),
+            Self::First => Some(0),
+            Self::Last => Some(count - 1),
+            Self::Any => Some(pick(count)),
+            Self::Other if count == 1 => Some(current),
+            Self::Other => {
+                let other = pick(count - 1);
+                Some(if other >= current { other + 1 } else { other })
+            }
+        }
+    }
+}
+
+/// A follow action: after a time, action A or action B acts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FollowAction {
+    /// The first action.
+    pub a: FollowKind,
+    /// The second action.
+    pub b: FollowKind,
+    /// The chance of action A, from 0 to 1. Action B has the rest.
+    pub chance_a: f32,
+    /// The time from the launch in ticks. Not used if `linked` is on.
+    pub time: f64,
+    /// Tells if the time is the length of the clip. For a scene, the time is
+    /// the length of the longest clip of the scene.
+    pub linked: bool,
+}
+
+impl Default for FollowAction {
+    fn default() -> Self {
+        Self {
+            a: FollowKind::Next,
+            b: FollowKind::None,
+            chance_a: 1.0,
+            time: f64::from(TimeSignature::default().ticks_per_bar()),
+            linked: false,
+        }
+    }
+}
+
+impl FollowAction {
+    /// Give the action for a random value in `0.0..1.0`: A below the chance of A, else B.
+    pub fn choose(&self, random: f32) -> FollowKind {
+        if random < self.chance_a {
+            self.a
+        } else {
+            self.b
+        }
+    }
+}
+
+/// The launch settings of a clip slot, in addition to the launch mode.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipLaunch {
+    /// The launch grid of this clip, or `None` for the global launch grid.
+    /// A scene launch always uses the global launch grid.
+    pub quantization: Option<Quantization>,
+    /// Tells if the clip starts at the play position of the clip that it
+    /// replaces on the track, not at its own start.
+    pub legato: bool,
+    /// How much the launch velocity changes the clip volume, from 0 (not at
+    /// all) to 1 (velocity 0 is silence).
+    pub velocity: f32,
+    /// The follow action, or `None`.
+    pub follow: Option<FollowAction>,
+}
+
+impl ClipLaunch {
+    /// Give the clip gain for a launch velocity from 1 to 127.
+    pub fn velocity_gain(&self, velocity: u8) -> f32 {
+        let amount = self.velocity.clamp(0.0, 1.0);
+        1.0 - amount * (1.0 - f32::from(velocity.min(127)) / 127.0)
+    }
+}
+
 /// The state of a clip slot for the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SlotState {
@@ -205,6 +357,8 @@ pub struct SlotModel {
     /// The clip envelopes. The point positions are ticks from the clip launch.
     /// While the clip plays, they replace the arrangement automation of the track.
     pub envelopes: Vec<AutomationLane>,
+    /// The launch grid, legato, velocity and follow action.
+    pub launch: ClipLaunch,
 }
 
 impl SlotModel {
@@ -216,15 +370,46 @@ impl SlotModel {
             clip,
             mode: LaunchMode::default(),
             envelopes: Vec::new(),
+            launch: ClipLaunch::default(),
         }
     }
 }
 
 /// A row of the Session view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneModel {
     /// The name for people.
     pub name: String,
+    /// The color index, or `None` for no color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+    /// The tempo in BPM that a launch of the scene sets, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<f64>,
+    /// The time signature (numerator, denominator) that a launch of the scene sets, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<(u8, u8)>,
+    /// The follow action, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowAction>,
+}
+
+impl SceneModel {
+    /// Make a scene with a name and no settings.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            color: None,
+            tempo: None,
+            signature: None,
+            follow: None,
+        }
+    }
+
+    /// The time signature that a launch sets, or `None`. An incorrect value gives `None`.
+    pub fn time_signature(&self) -> Option<TimeSignature> {
+        self.signature.and_then(|(n, d)| TimeSignature::new(n, d))
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +448,80 @@ mod tests {
         assert_eq!(Quantization::parse("2 bars"), Some(Quantization::TwoBars));
         assert_eq!(Quantization::parse("1 bar"), Some(Quantization::Bar));
         assert_eq!(Quantization::parse("3"), None);
+    }
+
+    #[test]
+    fn follow_targets_wrap_in_group() {
+        assert_eq!(FollowKind::Next.target(2, 3, 0.0), Some(0));
+        assert_eq!(FollowKind::Next.target(0, 3, 0.0), Some(1));
+        assert_eq!(FollowKind::Previous.target(0, 3, 0.0), Some(2));
+        assert_eq!(FollowKind::First.target(2, 3, 0.0), Some(0));
+        assert_eq!(FollowKind::Last.target(0, 3, 0.0), Some(2));
+        assert_eq!(FollowKind::Again.target(1, 3, 0.9), Some(1));
+        assert_eq!(FollowKind::Stop.target(1, 3, 0.0), None);
+        assert_eq!(FollowKind::None.target(1, 3, 0.0), None);
+        assert_eq!(FollowKind::Next.target(0, 0, 0.0), None);
+    }
+
+    #[test]
+    fn random_follow_targets_cover_the_group() {
+        let any: Vec<_> = [0.0, 0.34, 0.67, 0.999]
+            .iter()
+            .map(|&r| FollowKind::Any.target(1, 3, r))
+            .collect();
+        assert_eq!(any, [Some(0), Some(1), Some(2), Some(2)]);
+        // "Other" never gives the current index, if another exists.
+        for r in [0.0, 0.49, 0.5, 0.999] {
+            assert_ne!(FollowKind::Other.target(1, 3, r), Some(1));
+        }
+        assert_eq!(FollowKind::Other.target(0, 3, 0.0), Some(1));
+        assert_eq!(FollowKind::Other.target(0, 1, 0.5), Some(0));
+    }
+
+    #[test]
+    fn follow_chance_selects_a_or_b() {
+        let follow = FollowAction {
+            a: FollowKind::Next,
+            b: FollowKind::Stop,
+            chance_a: 0.25,
+            ..FollowAction::default()
+        };
+        assert_eq!(follow.choose(0.1), FollowKind::Next);
+        assert_eq!(follow.choose(0.3), FollowKind::Stop);
+    }
+
+    #[test]
+    fn velocity_gain_follows_amount() {
+        let none = ClipLaunch::default();
+        assert_eq!(none.velocity_gain(1), 1.0);
+        let full = ClipLaunch {
+            velocity: 1.0,
+            ..ClipLaunch::default()
+        };
+        assert_eq!(full.velocity_gain(127), 1.0);
+        assert!((full.velocity_gain(64) - 64.0 / 127.0).abs() < 1e-6);
+        let half = ClipLaunch {
+            velocity: 0.5,
+            ..ClipLaunch::default()
+        };
+        assert!((half.velocity_gain(0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scene_signature_must_be_correct() {
+        let mut scene = SceneModel::new("a");
+        assert_eq!(scene.time_signature(), None);
+        scene.signature = Some((3, 4));
+        assert_eq!(scene.time_signature(), TimeSignature::new(3, 4));
+        scene.signature = Some((3, 5));
+        assert_eq!(scene.time_signature(), None);
+    }
+
+    #[test]
+    fn follow_kind_labels_round_trip() {
+        for kind in FollowKind::ALL {
+            assert_eq!(FollowKind::parse(kind.label()), Some(kind));
+        }
     }
 
     #[test]

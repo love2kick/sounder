@@ -1,23 +1,38 @@
 //! The Session view: a grid of clip slots. Tracks are columns, scenes are rows.
 //! The first column has the scene buttons, so they are visible without a scroll.
 //!
-//! A press on a slot sends a press to the engine, the release sends a release.
-//! Thus the gate and repeat launch modes work with the mouse. A right click
-//! on a slot opens its menu: launch mode, loop, load and clear.
+//! A full slot has two parts:
 //!
-//! A MIDI track has an arm button (●). A click on an empty slot of the armed
-//! MIDI track records into the slot. A second click ends the recording.
+//! - The launch button (the state mark on the left). A press sends a press to
+//!   the engine, the release sends a release. Thus the gate and repeat launch
+//!   modes work with the mouse.
+//! - The clip name. A click selects the slot, a double-click opens the clip
+//!   editor, a drag moves the clip to another slot (with Ctrl: copies it), a
+//!   right-click opens the slot menu.
+//!
+//! A press on an empty slot stops the track. A MIDI track has an arm button
+//! (●). A click on an empty slot of the armed MIDI track records into the
+//! slot. A second click ends the recording.
+//!
+//! A scene has the same two parts: the launch button launches the scene, the
+//! name selects it (click), renames it (double-click), moves it (drag) and
+//! opens the scene menu (right-click). The arrow keys select the scene above
+//! or below, Enter launches the selected scene.
 //!
 //! A click on a track header selects the track. A right-click on it opens the
 //! track menu. A right-click on the empty area adds a track.
 
-use eframe::egui::{Button, Color32, ComboBox, Label, Rect, RichText, ScrollArea, Sense, Ui, vec2};
+use eframe::egui::{
+    self, Button, Color32, ComboBox, DragValue, Key, Label, Rect, Response, RichText, ScrollArea,
+    Sense, Slider, Stroke, Ui, vec2,
+};
+use sounder_core::time::TimeSignature;
 use sounder_engine::{LaunchMode, Quantization, TrackId};
-use sounder_model::{SlotState, TrackModel};
+use sounder_model::{FollowAction, FollowKind, SceneModel, SlotState, TrackModel};
 
 use super::actions::Action;
 use super::menus;
-use crate::controller::{ClipRef, Controller};
+use crate::controller::{ClipRef, Controller, LearnTarget};
 
 /// The width of a slot cell in points.
 const CELL_WIDTH: f32 = 130.0;
@@ -25,29 +40,52 @@ const CELL_WIDTH: f32 = 130.0;
 /// The height of a slot cell in points.
 const CELL_HEIGHT: f32 = 26.0;
 
+/// The width of the launch button of a full slot in points.
+const LAUNCH_WIDTH: f32 = 24.0;
+
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
+
+/// The denominators of the time signature menu.
+const DENOMINATORS: [u8; 4] = [2, 4, 8, 16];
+
+/// A slot (track, scene index).
+type Cell = (TrackId, usize);
+
+/// The drag payload of a scene (scene index).
+struct SceneDrag(usize);
 
 /// The state of the Session view between frames.
 #[derive(Default)]
 pub struct SessionUi {
     /// The slot that the user holds down with the primary mouse button.
-    held: Option<(TrackId, usize)>,
+    held: Option<Cell>,
     /// The slot cells of the last frame, for a file drop on a slot.
     slot_rects: Vec<(Rect, TrackId, usize)>,
+    /// The selected slot: the target of the slot keys.
+    selected_slot: Option<Cell>,
+    /// The scene of the open scene settings window.
+    scene_window: Option<usize>,
+    /// The slot of the open clip launch window.
+    launch_window: Option<Cell>,
 }
 
 impl SessionUi {
     /// Give the slot (track, scene index) under a window position, or `None`.
-    pub fn slot_at(&self, position: eframe::egui::Pos2) -> Option<(TrackId, usize)> {
+    pub fn slot_at(&self, position: egui::Pos2) -> Option<Cell> {
         self.slot_rects
             .iter()
             .find(|(rect, ..)| rect.contains(position))
             .map(|&(_, track, scene)| (track, scene))
     }
+
+    /// Tell if a slot is selected: then the Delete key clears it, not the track.
+    pub fn has_selected_slot(&self) -> bool {
+        self.selected_slot.is_some()
+    }
 }
 
-/// Show the toolbar and the grid. Add the actions of the user to `actions`.
+/// Show the toolbar, the grid and the settings windows. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
@@ -55,6 +93,10 @@ pub fn show(
     selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
+    // A slot that is now empty or gone is not selected.
+    state.selected_slot = state
+        .selected_slot
+        .filter(|&(track, scene)| controller.project().slot(track, scene).is_some());
     toolbar(ui, controller, actions);
     ui.separator();
 
@@ -85,6 +127,10 @@ pub fn show(
         actions.push(Action::ReleaseSlot(track, scene));
     }
     state.held = down_now;
+
+    keys(ui, state, actions);
+    scene_window(ui.ctx(), controller, state, actions);
+    launch_window(ui.ctx(), controller, state, actions);
 }
 
 /// Show the grid: the track headers, the scene buttons, the slots and the stop
@@ -94,13 +140,13 @@ fn grid(
     controller: &Controller,
     state: &mut SessionUi,
     selected: Option<TrackId>,
-    down_now: &mut Option<(TrackId, usize)>,
+    down_now: &mut Option<Cell>,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
     let time = ui.input(|input| input.time);
     let primary_down = ui.input(|input| input.pointer.primary_down());
-    eframe::egui::Grid::new("session_grid")
+    egui::Grid::new("session_grid")
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
             ui.label(RichText::new("Scenes").strong());
@@ -111,17 +157,18 @@ fn grid(
             ui.end_row();
 
             for (scene, scene_model) in project.scenes().iter().enumerate() {
-                scene_button(ui, scene, &scene_model.name, actions);
+                scene_cell(ui, controller, scene, scene_model, time, state, actions);
                 for track in project.tracks() {
                     let cell = (track.id, scene);
-                    let response = slot_cell(ui, controller, track, scene, time, actions);
-                    if response.is_pointer_button_down_on() && primary_down {
+                    let (press, rect) =
+                        slot_cell(ui, controller, track, scene, time, state, actions);
+                    if press.is_pointer_button_down_on() && primary_down {
                         *down_now = Some(cell);
                         if state.held != Some(cell) {
                             actions.push(press_action(controller, track, scene));
                         }
                     }
-                    state.slot_rects.push((response.rect, track.id, scene));
+                    state.slot_rects.push((rect, track.id, scene));
                 }
                 ui.end_row();
             }
@@ -131,7 +178,7 @@ fn grid(
                 for track in project.tracks() {
                     if ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
-                        .on_hover_text("Stop the session clip of this track")
+                        .on_hover_text("Stop the session clip of this track at the next grid step")
                         .clicked()
                     {
                         actions.push(Action::StopClips(Some(track.id)));
@@ -178,11 +225,112 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         if ui.button("+ Scene").clicked() {
             actions.push(Action::AddScene);
         }
+        if ui
+            .button("Capture")
+            .on_hover_text(
+                "Capture and insert scene: a new scene below the selected scene gets the clips that play now",
+            )
+            .clicked()
+        {
+            actions.push(Action::CaptureScene);
+        }
+        ui.menu_button("Scene keys", |ui| scene_keys_menu(ui, controller, actions))
+            .response
+            .on_hover_text("The keys and the MIDI buttons for the scene launch and the scene selection");
         ui.separator();
         ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
             .response
             .on_hover_text("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
     });
+}
+
+/// Show the scene keys and the MIDI learn items for the scene buttons.
+fn scene_keys_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    ui.label("Up and Down: select the scene above or below.");
+    ui.label("Enter: launch the selected scene.");
+    ui.separator();
+    let targets = [
+        (
+            LearnTarget::LaunchSelectedScene,
+            "MIDI learn: launch the selected scene",
+        ),
+        (LearnTarget::SceneUp, "MIDI learn: scene up"),
+        (LearnTarget::SceneDown, "MIDI learn: scene down"),
+    ];
+    for (target, text) in targets {
+        learn_items(ui, controller, target, text, actions);
+    }
+}
+
+/// Show a MIDI learn item for a target, and an item that removes its connection.
+fn learn_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: LearnTarget,
+    text: &str,
+    actions: &mut Vec<Action>,
+) {
+    let waiting = controller.learn_waiting() == Some(target);
+    let text = if waiting {
+        format!("{text} (press a MIDI button…)")
+    } else {
+        text.to_owned()
+    };
+    if ui.button(text).clicked() {
+        actions.push(Action::Learn(target));
+        ui.close();
+    }
+    if controller.learned().iter().any(|(_, t)| *t == target)
+        && ui.button("Remove the MIDI connection").clicked()
+    {
+        actions.push(Action::ForgetLearn(target));
+        ui.close();
+    }
+}
+
+/// The keys of the Session view: scene selection, scene launch and the
+/// selected slot (copy, paste, duplicate, clear).
+fn keys(ui: &Ui, state: &SessionUi, actions: &mut Vec<Action>) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let (up, down, enter, copy, paste, duplicate, delete) = ui.input(|input| {
+        let command = input.modifiers.command;
+        let plain = !input.modifiers.any();
+        (
+            plain && input.key_pressed(Key::ArrowUp),
+            plain && input.key_pressed(Key::ArrowDown),
+            plain && input.key_pressed(Key::Enter),
+            command && input.key_pressed(Key::C),
+            command && input.key_pressed(Key::V),
+            command && input.key_pressed(Key::D),
+            input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
+        )
+    });
+    if up {
+        actions.push(Action::MoveSceneSelection(-1));
+    }
+    if down {
+        actions.push(Action::MoveSceneSelection(1));
+    }
+    if enter {
+        actions.push(Action::LaunchSelectedScene);
+    }
+    let Some((track, scene)) = state.selected_slot else {
+        return;
+    };
+    if copy {
+        actions.push(Action::CopySlot(track, scene));
+    }
+    if paste {
+        actions.push(Action::PasteSlot(track, scene));
+    }
+    if duplicate {
+        actions.push(Action::DuplicateSlot(track, scene));
+    }
+    if delete {
+        actions.push(Action::ClearSlot(track, scene));
+    }
 }
 
 /// Give the action of a press on a slot: a record on an empty slot of the
@@ -196,20 +344,174 @@ fn press_action(controller: &Controller, track: &TrackModel, scene: usize) -> Ac
     }
 }
 
-fn scene_button(ui: &mut Ui, scene: usize, name: &str, actions: &mut Vec<Action>) {
-    let label = format!("▶ {} {name}", scene + 1);
-    let response = ui
-        .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new(label).truncate())
-        .on_hover_text("Launch all clips of this scene. Right-click to remove the scene.");
-    if response.clicked() {
+/// Show the button of a scene with its color, state and menu.
+fn scene_cell(
+    ui: &mut Ui,
+    controller: &Controller,
+    scene: usize,
+    model: &SceneModel,
+    time: f64,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let status = controller.scene_status();
+    let selected = controller.selected_scene() == scene;
+    let (mark, fill) = if status.queued == Some(scene) {
+        ("◌", slot_fill(SlotState::Queued, time))
+    } else if status.playing == Some(scene) {
+        ("▶", slot_fill(SlotState::Playing, time))
+    } else {
+        ("▷", None)
+    };
+    let mut label = format!("{} {}", scene + 1, model.name);
+    if model.tempo.is_some() || model.signature.is_some() || model.follow.is_some() {
+        label.push_str(" ⚙");
+    }
+    let mut launch = Button::new(mark);
+    let mut name = Button::new(label)
+        .truncate()
+        .selected(selected)
+        .sense(Sense::click_and_drag());
+    if let Some(fill) = fill {
+        launch = launch.fill(fill);
+        name = name.fill(fill);
+    }
+    let (launch, name) = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let (bar, _) = ui.allocate_exact_size(vec2(4.0, CELL_HEIGHT), Sense::hover());
+            if let Some(color) = model.color {
+                let color = menus::TRACK_COLORS[usize::from(color) % menus::TRACK_COLORS.len()];
+                ui.painter().rect_filled(bar, 0.0, color);
+            }
+            let launch = ui
+                .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
+                .on_hover_text("Launch all clips of the scene. A track with an empty slot stops.");
+            let name = ui
+                .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 8.0, CELL_HEIGHT], name)
+                .on_hover_text(scene_hover(controller, model));
+            (launch, name)
+        })
+        .inner;
+    if launch.clicked() {
         actions.push(Action::LaunchScene(scene));
     }
-    response.context_menu(|ui| {
-        if ui.button("Remove scene").clicked() {
-            actions.push(Action::RemoveScene(scene));
+    if name.double_clicked() {
+        actions.push(Action::OpenSceneRename(scene));
+    } else if name.clicked() {
+        actions.push(Action::SelectScene(scene));
+    }
+    name.dnd_set_drag_payload(SceneDrag(scene));
+    let whole = launch.union(name);
+    if let Some(from) = whole.dnd_release_payload::<SceneDrag>() {
+        actions.push(Action::MoveScene(from.0, scene));
+    }
+    if whole.dnd_hover_payload::<SceneDrag>().is_some() {
+        ui.painter().rect_stroke(
+            whole.rect,
+            2.0,
+            Stroke::new(2.0, Color32::LIGHT_BLUE),
+            egui::StrokeKind::Inside,
+        );
+    }
+    whole.context_menu(|ui| scene_menu(ui, controller, scene, model, state, actions));
+}
+
+/// Give the hover text of a scene button: the settings of the scene.
+fn scene_hover(controller: &Controller, model: &SceneModel) -> String {
+    let mut text = format!(
+        "{}. A click selects the scene, a double-click renames it, a drag moves it. Right-click for the scene menu.",
+        model.name
+    );
+    if let Some(tempo) = model.tempo {
+        text.push_str(&format!("\nTempo: {tempo} BPM."));
+    }
+    if let Some(signature) = model.time_signature() {
+        text.push_str(&format!(
+            "\nTime signature: {}/{}.",
+            signature.numerator(),
+            signature.denominator()
+        ));
+    }
+    if let Some(follow) = &model.follow {
+        let signature = controller.settings().time_signature;
+        text.push_str(&format!(
+            "\nFollow action: {}.",
+            crate::views::follow_text(follow, signature)
+        ));
+    }
+    text
+}
+
+/// Show the menu of a scene.
+fn scene_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    scene: usize,
+    model: &SceneModel,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    ui.label(RichText::new(format!("Scene {} {}", scene + 1, model.name)).strong());
+    let count = controller.project().scenes().len();
+    let mut item = |ui: &mut Ui, enabled: bool, text: &str, action: Action| {
+        if ui.add_enabled(enabled, Button::new(text)).clicked() {
+            actions.push(action);
             ui.close();
         }
+    };
+    item(ui, true, "Launch", Action::LaunchScene(scene));
+    item(ui, true, "Select", Action::SelectScene(scene));
+    ui.separator();
+    item(ui, true, "Insert scene above", Action::InsertScene(scene));
+    item(
+        ui,
+        true,
+        "Insert scene below",
+        Action::InsertScene(scene + 1),
+    );
+    item(ui, true, "Duplicate scene", Action::DuplicateScene(scene));
+    item(
+        ui,
+        scene > 0,
+        "Move up",
+        Action::MoveScene(scene, scene.saturating_sub(1)),
+    );
+    item(
+        ui,
+        scene + 1 < count,
+        "Move down",
+        Action::MoveScene(scene, scene + 1),
+    );
+    item(ui, true, "Rename…", Action::OpenSceneRename(scene));
+    ui.menu_button("Color", |ui| {
+        menus::color_items(
+            ui,
+            model.color,
+            "No color",
+            |color| Action::SceneColor(scene, color),
+            actions,
+        );
     });
+    if ui
+        .button("Tempo, time signature and follow action…")
+        .clicked()
+    {
+        state.scene_window = Some(scene);
+        ui.close();
+    }
+    learn_items(
+        ui,
+        controller,
+        LearnTarget::LaunchScene(scene),
+        "MIDI learn: launch this scene",
+        actions,
+    );
+    ui.separator();
+    if ui.button("Remove scene").clicked() {
+        actions.push(Action::RemoveScene(scene));
+        ui.close();
+    }
 }
 
 /// Show the header of a track: the color, the arm button and the name, with the track menu.
@@ -278,110 +580,482 @@ fn header_contents(
         .on_hover_text(hover);
 }
 
-/// Show one slot cell with its menu. Give the response of the cell.
+/// Show one slot cell with its menu. Give the response that presses the slot
+/// (the launch button of a full slot, the full cell of an empty slot) and the
+/// rectangle of the cell.
 fn slot_cell(
     ui: &mut Ui,
     controller: &Controller,
     track_model: &TrackModel,
     scene: usize,
     time: f64,
+    state: &mut SessionUi,
     actions: &mut Vec<Action>,
-) -> eframe::egui::Response {
+) -> (Response, Rect) {
     let track = track_model.id;
+    let cell = (track, scene);
     let slot = controller.project().slot(track, scene);
-    let state = controller.slot_state(track, scene);
-    let record_hint = track_model.armed && track_model.is_midi();
-    let text = match slot {
-        Some(slot) => {
-            let mode = match slot.mode {
-                LaunchMode::Trigger => "",
-                LaunchMode::Gate => " [G]",
-                LaunchMode::Toggle => " [T]",
-                LaunchMode::Repeat => " [R]",
-            };
-            format!("{} {}{mode}", state_mark(state), slot.name)
-        }
-        None if state != SlotState::Empty => format!("{} Recording", state_mark(state)),
-        None if record_hint => "○ rec".to_owned(),
-        None => String::new(),
-    };
-    let mut button = Button::new(RichText::new(text).color(Color32::WHITE)).truncate();
-    if let Some(fill) = slot_fill(state, time) {
-        button = button.fill(fill);
-    }
-    let hover = match slot {
-        Some(slot) => format!(
-            "{}: {}. Mode: {}. {}",
-            slot.name,
-            state_text(state),
-            slot.mode.label(),
-            if slot.clip.looped() {
-                "Looped."
-            } else {
-                "One time."
-            }
-        ),
-        None if record_hint => {
-            "Empty slot. A click records MIDI from the next grid step. A second click ends the recording."
-                .to_owned()
-        }
-        None => "Empty slot. A click stops the track. Right-click to load a file.".to_owned(),
-    };
-    let response = ui
-        .add_sized([CELL_WIDTH, CELL_HEIGHT], button)
-        .on_hover_text(hover);
-
-    response.context_menu(|ui| {
-        if let Some(slot) = slot {
-            ui.label(RichText::new(&slot.name).strong());
-            for mode in LaunchMode::ALL {
-                if ui.radio(slot.mode == mode, mode.label()).clicked() {
-                    actions.push(Action::SlotMode(track, scene, mode));
-                    ui.close();
+    let slot_state = controller.slot_state(track, scene);
+    let fill = slot_fill(slot_state, time);
+    let (press, area) = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            match slot {
+                Some(slot) => {
+                    let mut launch = Button::new(RichText::new(state_mark(slot_state)).color(Color32::WHITE));
+                    let mut name = Button::new(RichText::new(slot_name(slot)).color(Color32::WHITE))
+                        .truncate()
+                        .sense(Sense::click_and_drag());
+                    if let Some(fill) = fill {
+                        launch = launch.fill(fill);
+                        name = name.fill(fill);
+                    }
+                    if state.selected_slot == Some(cell) {
+                        name = name.stroke(Stroke::new(2.0, Color32::WHITE));
+                    }
+                    let press = ui
+                        .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
+                        .on_hover_text(launch_hover(slot_state));
+                    let name = ui
+                        .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name)
+                        .on_hover_text(slot_hover(slot, slot_state));
+                    (press, Some(name))
+                }
+                None => {
+                    let record_hint = track_model.armed && track_model.is_midi();
+                    let text = if slot_state != SlotState::Empty {
+                        format!("{} Recording", state_mark(slot_state))
+                    } else if record_hint {
+                        "○ rec".to_owned()
+                    } else {
+                        String::new()
+                    };
+                    let mut button = Button::new(RichText::new(text).color(Color32::WHITE));
+                    if let Some(fill) = fill {
+                        button = button.fill(fill);
+                    }
+                    let hover = if record_hint {
+                        "Empty slot. A click records MIDI from the next grid step. A second click ends the recording."
+                    } else {
+                        "Empty slot. A click stops the track. Drag a clip here, or right-click to load a file."
+                    };
+                    let press = ui
+                        .add_sized([CELL_WIDTH, CELL_HEIGHT], button)
+                        .on_hover_text(hover);
+                    (press, None)
                 }
             }
-            let mut looped = slot.clip.looped();
-            if ui.checkbox(&mut looped, "Loop").changed() {
-                actions.push(Action::SlotLoop(track, scene, looped));
-            }
-            if slot.clip.midi().is_some()
-                && ui
-                    .button("Put on timeline (bar 1, 4 times)")
-                    .on_hover_text("Copy the clip to the arrangement of the track")
-                    .clicked()
-            {
-                actions.push(Action::PutOnTimeline(track, scene));
-                ui.close();
-            }
-            ui.separator();
-        } else if track_model.is_midi() && ui.button("Record here").clicked() {
-            actions.push(Action::RecordSlot(track, scene));
-            ui.close();
-        }
-        if slot.is_some()
-            && ui
-                .button("Edit clip…")
-                .on_hover_text(
-                    "Open the clip editor: the notes of a MIDI clip and the clip envelopes",
-                )
-                .clicked()
-        {
+        })
+        .inner;
+
+    let whole = area
+        .as_ref()
+        .map_or_else(|| press.clone(), |name| press.union(name.clone()));
+    if let Some(name) = &area {
+        if name.double_clicked() {
             actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
-            ui.close();
+        } else if name.clicked() {
+            state.selected_slot = Some(cell);
         }
-        if ui.button("Load file…").clicked() {
-            actions.push(Action::OpenSlotDialog(track, scene));
-            ui.close();
-        }
-        if slot.is_some() && ui.button("Clear slot").clicked() {
-            actions.push(Action::ClearSlot(track, scene));
-            ui.close();
-        }
-    });
-    response
+        name.dnd_set_drag_payload(cell);
+    }
+    if let Some(from) = whole.dnd_release_payload::<Cell>() {
+        let copy = ui.input(|input| input.modifiers.command);
+        actions.push(Action::MoveSlot(*from, cell, copy));
+        state.selected_slot = Some(cell);
+    }
+    if whole.dnd_hover_payload::<Cell>().is_some() {
+        ui.painter().rect_stroke(
+            whole.rect,
+            2.0,
+            Stroke::new(2.0, Color32::LIGHT_BLUE),
+            egui::StrokeKind::Inside,
+        );
+    }
+    whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
+    (press, whole.rect)
 }
 
-/// Give the state mark before a clip name.
+/// Give the name of a slot with its launch mode mark.
+fn slot_name(slot: &sounder_model::SlotModel) -> String {
+    let mode = match slot.mode {
+        LaunchMode::Trigger => "",
+        LaunchMode::Gate => " [G]",
+        LaunchMode::Toggle => " [T]",
+        LaunchMode::Repeat => " [R]",
+    };
+    let follow = if slot.launch.follow.is_some() {
+        " ↻"
+    } else {
+        ""
+    };
+    format!("{}{mode}{follow}", slot.name)
+}
+
+/// Give the hover text of the launch button of a full slot.
+fn launch_hover(state: SlotState) -> String {
+    format!("Launch the clip. The clip is {}.", state_text(state))
+}
+
+/// Give the hover text of the clip name of a full slot.
+fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState) -> String {
+    format!(
+        "{}: {}. Mode: {}. {} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",
+        slot.name,
+        state_text(state),
+        slot.mode.label(),
+        if slot.clip.looped() {
+            "Looped."
+        } else {
+            "One time."
+        }
+    )
+}
+
+/// Show the menu of a slot: launch mode, loop, launch settings, copy and paste, load and clear.
+fn slot_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track_model: &TrackModel,
+    scene: usize,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let track = track_model.id;
+    let slot = controller.project().slot(track, scene);
+    if let Some(slot) = slot {
+        ui.label(RichText::new(&slot.name).strong());
+        for mode in LaunchMode::ALL {
+            if ui.radio(slot.mode == mode, mode.label()).clicked() {
+                actions.push(Action::SlotMode(track, scene, mode));
+                ui.close();
+            }
+        }
+        let mut looped = slot.clip.looped();
+        if ui.checkbox(&mut looped, "Loop").changed() {
+            actions.push(Action::SlotLoop(track, scene, looped));
+        }
+        if ui
+            .button("Launch settings…")
+            .on_hover_text("Launch grid, legato, velocity and follow action of the clip")
+            .clicked()
+        {
+            state.launch_window = Some((track, scene));
+            ui.close();
+        }
+        if slot.clip.midi().is_some()
+            && ui
+                .button("Put on timeline (bar 1, 4 times)")
+                .on_hover_text("Copy the clip to the arrangement of the track")
+                .clicked()
+        {
+            actions.push(Action::PutOnTimeline(track, scene));
+            ui.close();
+        }
+        ui.separator();
+        let mut item = |ui: &mut Ui, text: &str, keys: &str, action: Action| {
+            if ui.add(Button::new(text).shortcut_text(keys)).clicked() {
+                actions.push(action);
+                ui.close();
+            }
+        };
+        item(ui, "Copy", "Ctrl+C", Action::CopySlot(track, scene));
+        item(
+            ui,
+            "Duplicate",
+            "Ctrl+D",
+            Action::DuplicateSlot(track, scene),
+        );
+    } else if track_model.is_midi() && ui.button("Record here").clicked() {
+        actions.push(Action::RecordSlot(track, scene));
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            controller.has_slot_clipboard(),
+            Button::new("Paste").shortcut_text("Ctrl+V"),
+        )
+        .clicked()
+    {
+        actions.push(Action::PasteSlot(track, scene));
+        ui.close();
+    }
+    if slot.is_some()
+        && ui
+            .button("Edit clip…")
+            .on_hover_text("Open the clip editor: the notes of a MIDI clip and the clip envelopes")
+            .clicked()
+    {
+        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+        ui.close();
+    }
+    if ui.button("Load file…").clicked() {
+        actions.push(Action::OpenSlotDialog(track, scene));
+        ui.close();
+    }
+    if slot.is_some() && ui.button("Clear slot").clicked() {
+        actions.push(Action::ClearSlot(track, scene));
+        ui.close();
+    }
+}
+
+/// Show the window with the tempo, the time signature and the follow action of a scene.
+fn scene_window(
+    ctx: &egui::Context,
+    controller: &Controller,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let Some(scene) = state.scene_window else {
+        return;
+    };
+    let Some(model) = controller.project().scenes().get(scene) else {
+        state.scene_window = None;
+        return;
+    };
+    let signature = controller.settings().time_signature;
+    let mut open = true;
+    egui::Window::new(format!("Scene {} {}", scene + 1, model.name))
+        .id(egui::Id::unique("scene settings"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label("A launch of the scene sets these values at the launch grid step.");
+            ui.horizontal(|ui| {
+                let mut on = model.tempo.is_some();
+                let mut bpm = model.tempo.unwrap_or(controller.settings().tempo);
+                let changed = ui.checkbox(&mut on, "Tempo").changed()
+                    | ui.add_enabled(
+                        on,
+                        DragValue::new(&mut bpm).range(20.0..=999.0).suffix(" BPM"),
+                    )
+                    .changed();
+                if changed {
+                    actions.push(Action::SceneTempo(scene, on.then_some(bpm)));
+                }
+            });
+            ui.horizontal(|ui| {
+                let current = model.time_signature().unwrap_or(signature);
+                let mut on = model.signature.is_some();
+                let (mut numerator, mut denominator) = (current.numerator(), current.denominator());
+                let mut changed = ui.checkbox(&mut on, "Time signature").changed();
+                ui.add_enabled_ui(on, |ui| {
+                    changed |= ui
+                        .add(DragValue::new(&mut numerator).range(1..=TimeSignature::MAX_NUMERATOR))
+                        .changed();
+                    ui.label("/");
+                    ComboBox::from_id_salt("scene denominator")
+                        .width(40.0)
+                        .selected_text(denominator.to_string())
+                        .show_ui(ui, |ui| {
+                            for value in DENOMINATORS {
+                                changed |= ui
+                                    .selectable_value(&mut denominator, value, value.to_string())
+                                    .changed();
+                            }
+                        });
+                });
+                if changed {
+                    let value = TimeSignature::new(numerator, denominator).filter(|_| on);
+                    actions.push(Action::SceneSignature(scene, value));
+                }
+            });
+            ui.separator();
+            if let Some(follow) =
+                follow_editor(ui, model.follow, signature, "the longest clip of the scene")
+            {
+                actions.push(Action::SceneFollow(scene, follow));
+            }
+        });
+    if !open {
+        state.scene_window = None;
+    }
+}
+
+/// Show the window with the launch settings of a slot clip.
+fn launch_window(
+    ctx: &egui::Context,
+    controller: &Controller,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let Some((track, scene)) = state.launch_window else {
+        return;
+    };
+    let Some(slot) = controller.project().slot(track, scene) else {
+        state.launch_window = None;
+        return;
+    };
+    let signature = controller.settings().time_signature;
+    let mut launch = slot.launch;
+    let mut changed = false;
+    let mut open = true;
+    egui::Window::new(format!("Launch settings: {}", slot.name))
+        .id(egui::Id::unique("clip launch settings"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Launch grid");
+                let text = launch
+                    .quantization
+                    .map_or("Global".to_owned(), |q| q.to_string());
+                ComboBox::from_id_salt("clip launch grid")
+                    .width(80.0)
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        changed |= ui
+                            .selectable_value(&mut launch.quantization, None, "Global")
+                            .changed();
+                        for value in Quantization::ALL {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut launch.quantization,
+                                    Some(value),
+                                    value.to_string(),
+                                )
+                                .changed();
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("A scene launch always uses the global launch grid");
+            changed |= ui
+                .checkbox(&mut launch.legato, "Legato")
+                .on_hover_text("The clip starts at the play position of the clip that it replaces")
+                .changed();
+            ui.horizontal(|ui| {
+                ui.label("Velocity");
+                let mut percent = launch.velocity * 100.0;
+                if ui
+                    .add(Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
+                    .on_hover_text(
+                        "How much the launch velocity (from a MIDI button) sets the clip volume",
+                    )
+                    .changed()
+                {
+                    launch.velocity = percent / 100.0;
+                    changed = true;
+                }
+            });
+            ui.separator();
+            if let Some(follow) = follow_editor(ui, launch.follow, signature, "the clip length") {
+                launch.follow = follow;
+                changed = true;
+            }
+        });
+    if changed {
+        actions.push(Action::SlotLaunch(track, scene, launch));
+    }
+    if !open {
+        state.launch_window = None;
+    }
+}
+
+/// Show the controls of a follow action. Give the new value if the user changed it.
+///
+/// `linked_text` tells what the linked time is (the clip length or the longest clip).
+fn follow_editor(
+    ui: &mut Ui,
+    follow: Option<FollowAction>,
+    signature: TimeSignature,
+    linked_text: &str,
+) -> Option<Option<FollowAction>> {
+    let mut on = follow.is_some();
+    let mut value = follow.unwrap_or_default();
+    let mut changed = ui
+        .checkbox(&mut on, "Follow action")
+        .on_hover_text(
+            "After the time, action A or action B launches another clip or scene by itself",
+        )
+        .changed();
+    ui.add_enabled_ui(on, |ui| {
+        egui::Grid::new("follow").num_columns(2).show(ui, |ui| {
+            ui.label("Action A");
+            changed |= follow_kind_combo(ui, "follow a", &mut value.a);
+            ui.end_row();
+            ui.label("Action B");
+            changed |= follow_kind_combo(ui, "follow b", &mut value.b);
+            ui.end_row();
+            ui.label("Chance of A");
+            let mut percent = value.chance_a * 100.0;
+            if ui
+                .add(Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
+                .changed()
+            {
+                value.chance_a = percent / 100.0;
+                changed = true;
+            }
+            ui.end_row();
+            ui.label("Time");
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .checkbox(&mut value.linked, "Linked")
+                    .on_hover_text(format!("The time is {linked_text}"))
+                    .changed();
+                ui.add_enabled_ui(!value.linked, |ui| {
+                    changed |= follow_time(ui, &mut value.time, signature);
+                });
+            });
+            ui.end_row();
+        });
+    });
+    changed.then_some(on.then_some(value))
+}
+
+/// Show a follow action kind as a menu. Give `true` if the user changed it.
+fn follow_kind_combo(ui: &mut Ui, id: &str, kind: &mut FollowKind) -> bool {
+    let mut changed = false;
+    ComboBox::from_id_salt(id)
+        .width(90.0)
+        .selected_text(kind.label())
+        .show_ui(ui, |ui| {
+            for value in FollowKind::ALL {
+                changed |= ui.selectable_value(kind, value, value.label()).changed();
+            }
+        });
+    changed
+}
+
+/// Show a follow time in ticks as bars and beats. Give `true` if the user changed it.
+fn follow_time(ui: &mut Ui, ticks: &mut f64, signature: TimeSignature) -> bool {
+    let (mut bars, mut beats) = bars_and_beats(*ticks, signature);
+    let changed = ui
+        .add(DragValue::new(&mut bars).range(0..=999).suffix(" bars"))
+        .changed()
+        | ui.add(
+            DragValue::new(&mut beats)
+                .range(0..=u32::from(signature.numerator()) - 1)
+                .suffix(" beats"),
+        )
+        .changed();
+    if changed {
+        let time = follow_ticks(bars, beats, signature);
+        // A time of 0 does not act: keep one beat at least.
+        *ticks = if time > 0.0 {
+            time
+        } else {
+            f64::from(signature.ticks_per_beat())
+        };
+    }
+    changed
+}
+
+/// Give whole bars and beats for a time in ticks. The rest of a beat is cut.
+fn bars_and_beats(ticks: f64, signature: TimeSignature) -> (u32, u32) {
+    let beat = f64::from(signature.ticks_per_beat());
+    let beats = (ticks / beat).round().max(0.0) as u32;
+    let per_bar = u32::from(signature.numerator());
+    (beats / per_bar, beats % per_bar)
+}
+
+/// Give the time in ticks of bars and beats.
+fn follow_ticks(bars: u32, beats: u32, signature: TimeSignature) -> f64 {
+    f64::from(bars) * f64::from(signature.ticks_per_bar())
+        + f64::from(beats) * f64::from(signature.ticks_per_beat())
+}
+
+/// Give the state mark of a clip slot.
 fn state_mark(state: SlotState) -> &'static str {
     match state {
         SlotState::Empty => "",
@@ -457,12 +1131,18 @@ mod tests {
     #[test]
     fn slot_at_finds_the_cell() {
         let mut ui = SessionUi::default();
-        let rect = Rect::from_min_size(eframe::egui::pos2(10.0, 10.0), vec2(100.0, 20.0));
+        let rect = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(100.0, 20.0));
         ui.slot_rects.push((rect, TrackId(3), 1));
-        assert_eq!(
-            ui.slot_at(eframe::egui::pos2(50.0, 20.0)),
-            Some((TrackId(3), 1))
-        );
-        assert_eq!(ui.slot_at(eframe::egui::pos2(5.0, 5.0)), None);
+        assert_eq!(ui.slot_at(egui::pos2(50.0, 20.0)), Some((TrackId(3), 1)));
+        assert_eq!(ui.slot_at(egui::pos2(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn follow_time_round_trips_bars_and_beats() {
+        let three_four = TimeSignature::new(3, 4).unwrap();
+        let ticks = follow_ticks(2, 1, three_four);
+        assert_eq!(ticks, 2.0 * 2_880.0 + 960.0);
+        assert_eq!(bars_and_beats(ticks, three_four), (2, 1));
+        assert_eq!(bars_and_beats(3_840.0, TimeSignature::default()), (1, 0));
     }
 }

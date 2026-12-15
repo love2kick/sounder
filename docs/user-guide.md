@@ -194,18 +194,38 @@ The Session view is a grid. The tracks are the columns, the scenes are the
 rows. Each cell is a clip slot. The first column has the scene buttons. The
 last row has a stop button (■) for each track.
 
+### Toolbar and grid
+
 | Control              | Function                                                     |
 |----------------------|--------------------------------------------------------------|
-| Launch grid          | The grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
-| ■ Stop all clips     | Stop the session clips of all tracks at the next grid step.  |
+| Launch grid          | The global grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
+| ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. |
 | Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
 | + Scene              | Add a scene at the bottom.                                   |
+| Capture              | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
+| Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
 | Track header         | Click: select the track. Right-click: the track menu (see [Right-click menus](#right-click-menus)). |
-| Clip slot            | Press to launch the clip (see the launch modes). A press on an empty slot stops the track. On the armed MIDI track, a press on an empty slot records into it. |
-| Right-click on a slot | The slot menu: launch mode, loop, "Load file…" and "Clear slot". |
-| ▶ N Name (scene)     | Launch the clips of all tracks in this row. A track with an empty slot stops. Right-click: remove the scene. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
+
+### Clip slots
+
+A full slot has two parts:
+
+| Part                  | Mouse                                                       |
+|-----------------------|-------------------------------------------------------------|
+| Launch button (left, ▷ ◌ ▶ ■ ●) | Press: launch the clip (see the launch modes). Release: stop a gate or repeat clip. |
+| Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
+
+An empty slot is one button. A press on it stops the track. On the armed
+MIDI track, a press on an empty slot records into it. A clip that you drag
+onto a full slot replaces its clip. An audio clip can go only to an audio
+track, a MIDI clip only to a MIDI track.
+
+The slot menu: launch mode, loop, "Launch settings…", "Put on timeline"
+(MIDI clips), "Copy", "Duplicate", "Paste", "Edit clip…", "Load file…" and
+"Clear slot". "Duplicate" puts the copy into the slot below. If that slot
+is full or does not exist, a new scene below gets the copy.
 
 Colors and marks of a slot:
 
@@ -217,7 +237,9 @@ Colors and marks of a slot:
 | Orange, ■               | Playing. The clip stops at the next grid step. |
 | Red, ●                  | Recording.                                     |
 
-Launch modes (the mark after the name: none, [G], [T] or [R]):
+After the clip name: [G], [T] or [R] is the launch mode, ↻ is a follow action.
+
+Launch modes:
 
 | Mode    | Press                         | Release                      |
 |---------|-------------------------------|------------------------------|
@@ -226,7 +248,94 @@ Launch modes (the mark after the name: none, [G], [T] or [R]):
 | Toggle  | Launch, or stop if the clip plays. | Nothing.                |
 | Repeat  | Launch, and launch again at each grid step while you hold the slot. | Stop. |
 
-Rules:
+### Clip launch settings
+
+Open them with "Launch settings…" in the slot menu.
+
+| Setting        | Function                                                      |
+|----------------|---------------------------------------------------------------|
+| Launch grid    | "Global" uses the launch grid of the toolbar. Another value is the grid of this clip only. A scene launch always uses the global grid. |
+| Legato         | The clip starts at the play position of the clip that it replaces on the track, not at its own start. |
+| Velocity       | How much the launch velocity sets the clip volume. 0 %: no change. 100 %: velocity 64 gives half the volume. The mouse launches with full velocity. A learned MIDI button gives its value as the velocity. On a MIDI clip, the note velocities change. |
+| Follow action  | See [Follow actions](#follow-actions).                        |
+
+### Scenes
+
+A scene button has two parts, the same as a full slot:
+
+| Part                    | Mouse                                              |
+|-------------------------|----------------------------------------------------|
+| Launch button (left, ▷ ◌ ▶) | Click: launch the scene and select it. A track with an empty slot in the scene stops. |
+| Scene name (right)      | Click: select the scene. Double-click: rename it. Drag onto another scene: move the scene with its clips. Right-click: the scene menu. |
+
+The scene menu: "Launch", "Select", "Insert scene above", "Insert scene
+below", "Duplicate scene" (with its clips), "Move up", "Move down",
+"Rename…", "Color", "Tempo, time signature and follow action…", "MIDI learn:
+launch this scene" and "Remove scene". All scene edits are undo steps.
+
+The name of the selected scene is highlighted. The launch button tells the
+state: ▷ stopped, ◌ queued (blinks), ▶ the last launched scene. A ⚙ after
+the name tells that the scene has a tempo, a time signature or a follow
+action.
+
+Scene settings ("Tempo, time signature and follow action…"):
+
+- **Tempo** and **Time signature**: when the scene launches, the transport
+  gets these values on the launch grid step, exactly on the first sample of
+  the scene. The clips of the scene start with the new tempo.
+- **Follow action**: see the next section.
+
+### Follow actions
+
+A follow action launches another clip or another scene by itself after a
+time. Clips and scenes have the same settings:
+
+| Setting      | Function                                                       |
+|--------------|----------------------------------------------------------------|
+| Action A, B  | What happens after the time (see the list below).              |
+| Chance of A  | The chance of action A. Action B has the rest. 100 % always gives A. |
+| Time         | The time from the launch in bars and beats.                    |
+| Linked       | The time is the clip length. For a scene, it is the length of the longest clip of the scene. |
+
+| Action   | Clip                                          | Scene                         |
+|----------|-----------------------------------------------|-------------------------------|
+| none     | The clip plays on.                            | The scene plays on.           |
+| stop     | Stop the clip.                                | Stop all session clips.       |
+| again    | Launch the clip again from its start.         | Launch the scene again.       |
+| previous | Launch the clip above. The top clip goes to the bottom clip. | The same for the scenes. |
+| next     | Launch the clip below. The bottom clip goes to the top clip. | The same for the scenes. |
+| first    | Launch the top clip.                          | Launch the top scene.         |
+| last     | Launch the bottom clip.                       | Launch the bottom scene.      |
+| any      | Launch a random clip (it can be the same).    | Launch a random scene.        |
+| other    | Launch a random clip that is not the same.    | Launch a random scene that is not the same. |
+
+A clip follow action uses the group of the clip: the full slots next to it
+on the track, without an empty slot between them. Thus an empty slot
+separates two groups. A follow action acts exactly on its sample, without
+the launch grid. A legato setting of the next clip applies (not for
+"again").
+
+A new scene launch, "Stop all clips", "Back to arrangement" and a stop of the
+transport cancel the scene follow action.
+
+### Keys
+
+| Keys                   | Function                                             |
+|------------------------|------------------------------------------------------|
+| Up, Down               | Select the scene above or below.                     |
+| Enter                  | Launch the selected scene.                           |
+| Ctrl+C                 | Copy the clip of the selected slot.                  |
+| Ctrl+V                 | Paste the copied clip into the selected slot.        |
+| Ctrl+D                 | Duplicate the clip of the selected slot into the slot below. |
+| Delete                 | Clear the selected slot. Without a selected slot, Delete removes the selected track. |
+
+MIDI learn for scenes: "Scene keys" in the toolbar, and "MIDI learn: launch
+this scene" in the scene menu. Click the item, then press a button on your
+MIDI controller. A button acts when its value goes from below 64 to 64 or
+more. The scene connections use the scene number: a moved scene keeps its
+connection on the old number.
+
+### Rules
 
 - One session clip plays on each track at a time. A launch stops the clip
   that plays on the same track.
@@ -243,6 +352,9 @@ Rules:
   plays one time.
 - Drop an audio file on a clip slot to load it into the slot (looped).
   Files dropped elsewhere make new tracks.
+- The arrangement recording (Ctrl+R) records the session play: each clip
+  that plays becomes a timeline clip, also the launches of follow actions. A
+  legato clip keeps its play position on the timeline.
 
 ## 5. Arrangement view
 
@@ -740,9 +852,9 @@ the focus.
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the list of shortcuts.                      |
 | Esc            | Stop the wait of MIDI learn.                     |
-| Delete         | Remove the selected track. In the Arrangement view, only when no clip is selected. |
+| Delete         | Remove the selected track. In the Arrangement view, only when no clip is selected. In the Session view, only when no slot is selected. |
 
-The views have more keys: see [Arrangement view](#5-arrangement-view),
+The views have more keys: see [Session view](#4-session-view), [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in
 [MIDI, instruments and recording](#8-midi-instruments-and-recording). The
 computer keyboard uses letters without Ctrl, so it does not conflict with the
@@ -837,14 +949,33 @@ Session. `<SCENE>` is a scene number from 1:
 
 | Command                          | Function                                                    |
 |----------------------------------|-------------------------------------------------------------|
-| `session`                        | Show the clip slots: `>` plays, `*` is queued, `x` stops at the next grid step, `.` is stopped, `-` is empty. |
+| `session`                        | Show the clip slots: `>` plays, `*` is queued, `x` stops at the next grid step, `.` is stopped, `-` is empty. A `>` before a scene number marks the selected scene. |
 | `launch <TRACK> <SCENE>`         | Press a clip slot. The launch mode of the slot gives the effect. |
 | `release <TRACK> <SCENE>`        | Release a clip slot (stops gate and repeat slots).          |
-| `scene <SCENE>`                  | Launch all clips of a scene.                                |
+| `scene [SCENE]`                  | Launch all clips of a scene, or of the selected scene.      |
+| `selscene <SCENE>\|up\|down`     | Select a scene, or the scene above or below.                |
 | `stopclip <TRACK>`, `stopclip all` | Stop the session clip of a track or of all tracks.        |
 | `arrangement`                    | Stop all session clips and play the arrangement again.      |
 | `quant <Q>`                      | Set the launch grid: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4` (bars). |
 | `addscene [NAME]`                | Add a scene at the bottom.                                  |
+| `insertscene <SCENE>`            | Insert an empty scene at a position.                        |
+| `dupscene <SCENE>`               | Put a copy of a scene and its clips below it.               |
+| `movescene <SCENE> <TO>`         | Move a scene and its clips to a position.                   |
+| `removescene <SCENE>`            | Remove a scene and its clips.                               |
+| `renamescene <SCENE> <NAME>`     | Give a scene a new name.                                    |
+| `capture`                        | Make a new scene below the selected scene from the clips that play. |
+| `scenes`                         | Show the scene settings and the clip launch settings.       |
+| `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
+| `scenesig <SCENE> <N/D>\|off`    | The time signature that a launch of the scene sets.         |
+| `scenefollow <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a scene. `A` and `B`: `none`, `stop`, `again`, `previous`, `next`, `first`, `last`, `any`, `other`. `CHANCE%`: the chance of A, for example `75%` (default 100 %). `TIME`: bars (default 1, for example `0.25` or `2`) or `linked`. |
+| `slotfollow <TRACK> <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a slot clip. `linked` is the clip length. |
+| `slotgrid <TRACK> <SCENE> <Q>\|global` | The launch grid of a slot clip.                       |
+| `slotlegato <TRACK> <SCENE> on\|off` | Legato for a slot clip.                                 |
+| `slotvelocity <TRACK> <SCENE> <PERCENT>` | How much the launch velocity sets the clip volume.   |
+| `copyslot <TRACK> <SCENE>`, `pasteslot <TRACK> <SCENE>` | Copy a slot clip, put it into a slot.    |
+| `dupslot <TRACK> <SCENE>`        | Put a copy of a slot clip into the slot below.              |
+| `moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]` | Move (or copy) a clip to another slot.          |
+| `learnscene <SCENE>\|selected\|up\|down` | Connect the next MIDI button to a scene launch or the scene selection. |
 | `loadslot <TRACK> <SCENE> <PATH>` | Load an audio file into a clip slot (looped). The path can have spaces. |
 | `slotmode <TRACK> <SCENE> <MODE>` | Set the launch mode: `trigger`, `gate`, `toggle` or `repeat`. |
 | `slotloop <TRACK> <SCENE> on\|off` | Repeat the slot clip until a stop, or play it one time.  |

@@ -40,8 +40,8 @@ pub(super) struct TimelineState {
     /// The input device ID for recordings, or `None` for the default input device.
     pub(super) input_device: Option<String>,
     /// The session clip that plays on each track during the arrangement
-    /// recording: the scene index and the launch position.
-    pub(super) capture: HashMap<TrackId, (usize, f64)>,
+    /// recording.
+    pub(super) capture: HashMap<TrackId, Capture>,
     /// The timing of the last blocks, for the placement of recordings.
     pub(super) timings: VecDeque<BlockStatus>,
     warp_tx: Sender<WarpDone>,
@@ -69,6 +69,18 @@ impl TimelineState {
             takes: 0,
         }
     }
+}
+
+/// A session clip that plays during the arrangement recording.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Capture {
+    /// The slot (scene index).
+    slot: usize,
+    /// The launch position of the clip content in ticks. A legato launch
+    /// keeps the launch position of the clip before it.
+    since: f64,
+    /// The position where the clip started to play, or where the recording started.
+    start: f64,
 }
 
 /// A finished warp render.
@@ -144,6 +156,7 @@ impl Controller {
                 track.midi_out = midi_out;
             }
         }
+        self.limit_scene_selection();
         self.rebuild_graph();
         self.refresh_warp();
     }
@@ -583,14 +596,23 @@ impl Controller {
         self.timeline.recording = true;
         self.timeline.capture.clear();
         let position = self.settings.position;
-        let playing: Vec<(TrackId, usize)> = self
+        let playing: Vec<(TrackId, Capture)> = self
             .session
             .iter()
-            .filter_map(|(track, lane)| lane.playing.map(|slot| (*track, slot)))
+            .filter_map(|(track, lane)| {
+                let slot = lane.playing?;
+                let start = position.max(lane.since);
+                Some((
+                    *track,
+                    Capture {
+                        slot,
+                        since: lane.since,
+                        start,
+                    },
+                ))
+            })
             .collect();
-        for (track, slot) in playing {
-            self.timeline.capture.insert(track, (slot, position));
-        }
+        self.timeline.capture.extend(playing);
         if !self.settings.playing {
             self.play();
         }
@@ -613,18 +635,37 @@ impl Controller {
             return;
         }
         let open = self.timeline.capture.get(&track).copied();
-        let same =
-            open.is_some_and(|(slot, since)| lane.playing == Some(slot) && lane.since == since);
+        let same = open.is_some_and(|c| lane.playing == Some(c.slot) && lane.since == c.since);
         if same {
             return;
         }
-        if let Some((slot, since)) = open {
+        if let Some(capture) = open {
             self.timeline.capture.remove(&track);
-            self.capture_clip(track, slot, since, lane.changed_at);
+            self.capture_clip(track, capture, lane.changed_at);
         }
         if let Some(slot) = lane.playing {
-            self.timeline.capture.insert(track, (slot, lane.since));
+            let capture = Capture {
+                slot,
+                since: lane.since,
+                start: lane.changed_at,
+            };
+            self.timeline.capture.insert(track, capture);
         }
+    }
+
+    /// Move the slot indices of the open session captures after a change of
+    /// the scene rows (see [`super::scenes::scene_map`]). The capture of a
+    /// removed scene goes away: its clip is not in the project any more.
+    pub(super) fn remap_capture(&mut self, map: &[Option<usize>]) {
+        self.timeline.capture.retain(
+            |_, capture| match map.get(capture.slot).copied().flatten() {
+                Some(slot) => {
+                    capture.slot = slot;
+                    true
+                }
+                None => false,
+            },
+        );
     }
 
     /// End the arrangement recording: the open session clips become timeline
@@ -635,9 +676,9 @@ impl Controller {
         }
         self.timeline.recording = false;
         let end = self.settings.position;
-        let open: Vec<(TrackId, (usize, f64))> = self.timeline.capture.drain().collect();
-        for (track, (slot, since)) in open {
-            self.capture_clip(track, slot, since, end);
+        let open: Vec<(TrackId, Capture)> = self.timeline.capture.drain().collect();
+        for (track, capture) in open {
+            self.capture_clip(track, capture, end);
         }
         let Some(recorder) = self.timeline.recorder.take() else {
             return;
@@ -651,9 +692,14 @@ impl Controller {
         }
     }
 
-    /// Put the clip of a slot on the timeline from `start` to `end` ticks.
-    fn capture_clip(&mut self, track: TrackId, slot: usize, start: f64, end: f64) {
+    /// Put the clip of a slot on the timeline from the start of `capture` to `end` ticks.
+    ///
+    /// The content keeps its launch position: a clip that started in the middle
+    /// of its content (legato, or a recording that started during the clip)
+    /// starts there on the timeline too.
+    fn capture_clip(&mut self, track: TrackId, capture: Capture, end: f64) {
         let tempo = self.settings.tempo;
+        let Capture { slot, since, start } = capture;
         if end - start < MIN_CLIP_TICKS {
             return;
         }
@@ -663,17 +709,17 @@ impl Controller {
         let content = match &model.clip {
             SlotClip::Audio(clip) => {
                 let mut clip: ClipModel = clip.clone();
-                clip.params.start = start;
+                clip.params.start = since;
                 let mut audio = AudioTimelineClip::new(clip);
                 if audio.clip.params.looped {
-                    audio.clip.params.loop_length = end - start;
+                    audio.clip.params.loop_length = end - since;
                 }
                 TimelineContent::Audio(audio)
             }
             SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
                 clip: Arc::clone(clip),
-                start,
-                length: end - start,
+                start: since,
+                length: end - since,
                 offset: 0.0,
             }),
         };
@@ -687,6 +733,9 @@ impl Controller {
             self.project.change_clip(id, |clip| {
                 if clip.end(tempo) > end {
                     clip.trim_end(end, tempo);
+                }
+                if start > since {
+                    clip.trim_start(start, tempo);
                 }
             });
         }
@@ -808,6 +857,58 @@ mod tests {
             samples_per_tick: 25.0,
             load: 0.0,
         }
+    }
+
+    #[test]
+    fn legato_session_clip_keeps_its_content_position_in_arrangement() {
+        use sounder_model::{MidiClip, SlotModel};
+
+        let mut controller = super::super::offline_controller();
+        let track = controller
+            .add_track(super::super::NewTrack::Midi(None), None)
+            .unwrap();
+        controller.add_scene("");
+        controller.add_scene("");
+        for (scene, name) in [(0, "a"), (1, "b")] {
+            let clip = Arc::new(MidiClip::new(Vec::new(), 3_840.0 * 4.0, true));
+            let slot = SlotModel::new(name, None, SlotClip::Midi(clip));
+            controller
+                .project
+                .set_slot(track, scene, Some(slot))
+                .unwrap();
+        }
+        controller.timeline.recording = true;
+        let lane = |playing, since, changed_at| LaneStatus {
+            playing: Some(playing),
+            queued: None,
+            arrangement: false,
+            recording: None,
+            since,
+            changed_at,
+        };
+        controller.capture_session(track, &lane(0, 0.0, 0.0));
+        // A legato launch of "b" at bar 2 keeps the launch position 0.
+        controller.capture_session(track, &lane(1, 0.0, 3_840.0));
+        controller.settings.position = 7_680.0;
+        controller.end_arrangement_recording();
+
+        let clips = &controller.project().track(track).unwrap().clips;
+        let parts: Vec<_> = clips
+            .iter()
+            .map(|clip| match &clip.content {
+                TimelineContent::Midi(midi) => {
+                    (clip.name.clone(), midi.start, midi.length, midi.offset)
+                }
+                TimelineContent::Audio(_) => unreachable!("a MIDI track"),
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("a".to_owned(), 0.0, 3_840.0, 0.0),
+                ("b".to_owned(), 3_840.0, 3_840.0, 3_840.0)
+            ]
+        );
     }
 
     #[test]

@@ -267,6 +267,18 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Delete",
         "Delete the selected track (click a track header to select it)",
     ),
+    ("Session", "Up, Down", "Select the scene above or below"),
+    ("Session", "Enter", "Launch the selected scene"),
+    (
+        "Session",
+        "Ctrl+C, Ctrl+V, Ctrl+D",
+        "Copy the selected clip, paste into the selected slot, duplicate the clip into the slot below",
+    ),
+    (
+        "Session",
+        "Delete",
+        "Clear the selected slot (click a clip name to select it)",
+    ),
     (
         "Arrangement",
         "Delete",

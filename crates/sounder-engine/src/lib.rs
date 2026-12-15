@@ -26,6 +26,7 @@ mod midi_player;
 mod mixer;
 mod offline;
 mod plugins;
+mod scenes;
 mod session;
 mod transport;
 mod workers;
@@ -44,7 +45,8 @@ pub use offline::{RenderSettings, render, render_with};
 pub use plugins::{
     MissingPlugin, NoPlugins, PluginProvider, instrument_model_params, model_params, plugin_params,
 };
-pub use session::{FinishedRecording, LaneStatus, Queued};
+pub use scenes::SceneStatus;
+pub use session::{FULL_VELOCITY, FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{
     ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,
     InstrumentKind, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,

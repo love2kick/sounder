@@ -15,7 +15,8 @@ use crate::graph::{BlockInput, MAX_BLOCK, RenderGraph};
 use crate::metronome::Metronome;
 use crate::midi::{INPUT_CAPACITY, MidiClock, ScheduledMidi, TimedMidi, input_frame, output_time};
 use crate::mixer::{ChannelParam, MeterLevels};
-use crate::session::{FinishedRecording, LaneStatus};
+use crate::scenes::{SceneEvent, ScenePlayer, SceneStatus};
+use crate::session::{FinishedRecording, LaneStatus, next_step};
 use crate::transport::{LoopRange, Transport};
 use crate::workers::WorkerPool;
 
@@ -102,8 +103,10 @@ pub enum Command {
     ReleaseSlot(TrackId, usize),
     /// Change the launch mode of a clip slot (track, scene index).
     SetSlotMode(TrackId, usize, LaunchMode),
-    /// Launch all slots of a scene. Tracks with an empty slot stop.
-    LaunchScene(usize),
+    /// Launch all slots of a scene with a velocity from 1 to 127. Tracks with
+    /// an empty slot stop. At the launch tick, the tempo and the time signature
+    /// of the scene apply, and its follow action starts.
+    LaunchScene(usize, u8),
     /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
     StopClips(Option<TrackId>),
     /// Stop all session clips now and play the arrangement clips again.
@@ -148,6 +151,10 @@ pub enum Status {
     /// The processing time of a track over the last meter interval, as a
     /// part of the audio time of the interval (1.0 = all of it).
     TrackLoad(TrackId, f32),
+    /// The new scene state. The engine sends it after each change.
+    Scene(SceneStatus),
+    /// A scene launch changed the tempo (BPM) or the time signature.
+    Transport(f64, TimeSignature),
 }
 
 /// The status of the engine after one block.
@@ -313,6 +320,7 @@ pub struct Engine {
     block_mix: Box<[(f32, f32)]>,
     /// The worker threads for the tracks, or `None` for one thread.
     pool: Option<Arc<WorkerPool>>,
+    scenes: ScenePlayer,
     commands: Consumer<Command>,
     status: Producer<Status>,
     returned: Producer<Box<RenderGraph>>,
@@ -384,6 +392,7 @@ impl Engine {
             block_mono: vec![0.0; MAX_BLOCK].into_boxed_slice(),
             block_mix: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
             pool: None,
+            scenes: ScenePlayer::default(),
             commands: command_rx,
             status: status_tx,
             returned: returned_tx,
@@ -457,14 +466,26 @@ impl Engine {
         let block_frames = output.len() / channels;
         let scheduled = self.schedule_midi_input(now, block_frames);
 
-        let grid = self.launch_quantization.ticks(self.transport.signature());
         let start_position = self.transport.position();
         let samples_per_tick = self.transport.samples_per_tick();
         let mut peak = 0.0_f32;
         let mut done = 0;
         while done < block_frames {
-            let count = (block_frames - done).min(MAX_BLOCK);
-            for frame in 0..count {
+            // A scene event ends the graph block before its frame: the next
+            // block starts with the event, so the tracks get the new tempo,
+            // grid and launches at the right frame.
+            if self.scene_due() {
+                self.fire_scene();
+            }
+            let grid = self.grid();
+            let limit = (block_frames - done).min(MAX_BLOCK);
+            let mut count = 0;
+            while count < limit {
+                if count > 0 && self.scene_due() {
+                    break;
+                }
+                let frame = count;
+                count += 1;
                 self.block_transports[frame] = TransportFrame {
                     playing: self.transport.is_playing(),
                     position: self.transport.position(),
@@ -486,6 +507,7 @@ impl Engine {
                 transports: &self.block_transports[..count],
                 times: &self.block_times[..count],
                 grid,
+                signature: self.transport.signature(),
                 midi_in: &self.scheduled[..scheduled],
                 frame_offset: done,
             };
@@ -539,6 +561,8 @@ impl Engine {
         let status = &mut self.status;
         self.graph
             .report_session(|track, lane| status.push(Status::Session(track, lane)).is_ok());
+        self.scenes
+            .report_change(|scene| status.push(Status::Scene(scene)).is_ok());
         self.graph.take_recordings(|track, finished| {
             status
                 .push(Status::RecordingFinished(track, finished))
@@ -571,7 +595,10 @@ impl Engine {
                 }
                 Command::SetVolume(gain) => self.volume.set_target(gain.clamp(0.0, 1.0)),
                 Command::Play => self.transport.play(),
-                Command::Stop => self.transport.stop(),
+                Command::Stop => {
+                    self.transport.stop();
+                    self.scenes.clear();
+                }
                 Command::Locate(ticks) => self.transport.locate(ticks),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
                 Command::SetTimeSignature(signature) => self.transport.set_signature(signature),
@@ -582,6 +609,10 @@ impl Engine {
                     graph.take_state_from(&mut self.graph);
                     let old = std::mem::replace(&mut self.graph, graph);
                     self.return_graph(old);
+                    match self.graph.scene_map() {
+                        Some(map) => self.scenes.remap(map),
+                        None => self.scenes.limit(self.graph.scenes().len()),
+                    }
                 }
                 Command::SetChannel(target, param) => {
                     self.graph.set_channel(target, param);
@@ -605,15 +636,18 @@ impl Engine {
                 Command::SetSlotMode(track, slot, mode) => {
                     self.graph.set_slot_mode(track, slot, mode);
                 }
-                Command::LaunchScene(scene) => {
-                    let now = self.start_transport();
-                    self.graph.launch_scene(scene, now);
-                }
+                Command::LaunchScene(scene, velocity) => self.request_scene(scene, velocity),
                 Command::StopClips(track) => {
                     let now = !self.transport.is_playing();
                     self.graph.stop_clips(track, now);
+                    if track.is_none() {
+                        self.scenes.clear();
+                    }
                 }
-                Command::BackToArrangement => self.graph.back_to_arrangement(),
+                Command::BackToArrangement => {
+                    self.graph.back_to_arrangement();
+                    self.scenes.clear();
+                }
                 Command::SetLaunchQuantization(quantization) => {
                     self.launch_quantization = quantization;
                 }
@@ -669,6 +703,90 @@ impl Engine {
             count += 1;
         }
         count
+    }
+
+    /// The global launch grid step in ticks, or `None`.
+    fn grid(&self) -> Option<f64> {
+        self.launch_quantization.ticks(self.transport.signature())
+    }
+
+    /// Queue a scene launch at the next grid step, or at once if the transport
+    /// was stopped. The tracks show the queued slots until the launch.
+    fn request_scene(&mut self, scene: usize, velocity: u8) {
+        if scene >= self.graph.scenes().len() {
+            return;
+        }
+        let now = self.start_transport();
+        let position = self.transport.position();
+        let tick = if now {
+            position
+        } else {
+            next_step(position, self.grid())
+        };
+        let generation = self.transport.generation();
+        self.graph.launch_scene(scene, tick, generation, velocity);
+        self.scenes.request(scene, tick, generation, velocity);
+    }
+
+    /// Tell if a scene event is due at the current transport position.
+    fn scene_due(&mut self) -> bool {
+        self.transport.is_playing()
+            && !self.scenes.is_idle()
+            && self.scenes.is_due(
+                self.transport.position(),
+                self.transport.generation(),
+                self.grid(),
+            )
+    }
+
+    /// Act on the scene event that is due: set the tempo and the time
+    /// signature of the scene, launch its slots and start its follow time.
+    fn fire_scene(&mut self) {
+        let Some(event) = self.scenes.take_event(self.graph.scenes()) else {
+            return;
+        };
+        match event {
+            SceneEvent::Launch {
+                scene,
+                tick,
+                velocity,
+            } => {
+                let Some(node) = self.graph.scenes().get(scene).copied() else {
+                    return;
+                };
+                let before = (self.transport.tempo(), self.transport.signature());
+                if let Some(tempo) = node.tempo
+                    && tempo != self.transport.tempo()
+                {
+                    self.transport.set_tempo(tempo);
+                }
+                if let Some(signature) = node.signature
+                    && signature != self.transport.signature()
+                {
+                    self.transport.set_signature(signature);
+                }
+                let after = (self.transport.tempo(), self.transport.signature());
+                if after != before {
+                    // A full queue drops the message: the UI thread is slow.
+                    let _ = self.status.push(Status::Transport(after.0, after.1));
+                }
+                let generation = self.transport.generation();
+                self.graph.launch_scene(scene, tick, generation, velocity);
+                let follow_time = node.follow.map(|follow| {
+                    if follow.linked {
+                        self.graph
+                            .scene_length(scene, self.transport.samples_per_tick())
+                    } else {
+                        follow.time
+                    }
+                });
+                self.scenes.started(scene, tick, follow_time);
+            }
+            SceneEvent::Stop { tick } => {
+                self.graph.stop_clips_at(tick, self.transport.generation());
+                self.scenes.clear();
+            }
+        }
     }
 
     /// Start the transport if it is stopped. Give `true` if it was stopped:
@@ -1089,6 +1207,7 @@ mod tests {
                     }),
                     mode: LaunchMode::Trigger,
                     envelopes: Vec::new(),
+                    launch: sounder_model::ClipLaunch::default(),
                 }),
             )
             .unwrap();
@@ -1317,5 +1436,140 @@ mod tests {
         let mut block = vec![0.0; 2];
         engine.process_at(&mut block, 2, 101 * MS);
         assert!(handle.pop_returned().is_some());
+    }
+    /// A project with one audio track and a looped slot clip of 0.5 in each scene.
+    fn scene_project(scenes: Vec<sounder_model::SceneModel>) -> sounder_model::Project {
+        let mut project = constant_project(&[0.5]);
+        let clip = match &project.tracks()[0].clips[0].content {
+            sounder_model::TimelineContent::Audio(audio) => audio.clip.clone(),
+            sounder_model::TimelineContent::Midi(_) => unreachable!("an audio track"),
+        };
+        let id = project.tracks()[0].clips[0].id;
+        project.change_clip(id, |clip| clip.set_start(1.0e9));
+        for (index, scene) in scenes.into_iter().enumerate() {
+            project.add_scene(scene.name.clone());
+            *project.scene_mut(index).unwrap() = scene;
+            let mut model = clip.clone();
+            model.params.looped = true;
+            let slot =
+                sounder_model::SlotModel::new("loop", None, sounder_model::SlotClip::Audio(model));
+            project.set_slot(TrackId(1), index, Some(slot)).unwrap();
+        }
+        project
+    }
+
+    /// Run `blocks` blocks. Give the status messages.
+    fn run_statuses(engine: &mut Engine, handle: &mut EngineHandle, blocks: usize) -> Vec<Status> {
+        let mut block = vec![0.0; BLOCK_FRAMES * 2];
+        let mut statuses = Vec::new();
+        for _ in 0..blocks {
+            engine.process(&mut block, 2);
+            statuses.extend(std::iter::from_fn(|| handle.pop_status()));
+        }
+        statuses
+    }
+
+    #[test]
+    fn scene_launch_sets_tempo_and_signature_at_launch_tick() {
+        let mut fast = sounder_model::SceneModel::new("fast");
+        fast.tempo = Some(60.0);
+        fast.signature = Some((3, 4));
+        let project = scene_project(vec![sounder_model::SceneModel::new("one"), fast]);
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::Play).unwrap();
+        run_statuses(&mut engine, &mut handle, 1);
+        handle.send(Command::LaunchScene(1, 127)).unwrap();
+        // One bar at 120 BPM is 96000 samples: 375 blocks of 256 frames.
+        let before = run_statuses(&mut engine, &mut handle, 374);
+        assert!(!before.iter().any(|s| matches!(s, Status::Transport(..))));
+        let at = run_statuses(&mut engine, &mut handle, 1);
+        let signature = TimeSignature::new(3, 4).unwrap();
+        assert!(at.contains(&Status::Transport(60.0, signature)));
+        assert_eq!(engine.transport.tempo(), 60.0);
+        assert_eq!(engine.transport.signature(), signature);
+        assert!(at.iter().any(|s| matches!(
+            s,
+            Status::Scene(SceneStatus {
+                playing: Some(1),
+                queued: None
+            })
+        )));
+        // The tempo changed at the bar line (tick 3840) exactly: the block
+        // after it moves 256 frames at 60 BPM, 0.02 ticks for each frame.
+        let block = at
+            .iter()
+            .find_map(|s| match s {
+                Status::Block(block) => Some(*block),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(block.start_position, 3_840.0);
+        assert!(
+            (block.position - 3_845.12).abs() < 1e-6,
+            "{}",
+            block.position
+        );
+    }
+
+    #[test]
+    fn scene_follow_action_launches_next_scene() {
+        use sounder_model::{FollowAction, FollowKind};
+
+        let mut first = sounder_model::SceneModel::new("one");
+        first.follow = Some(FollowAction {
+            a: FollowKind::Next,
+            time: 960.0,
+            ..FollowAction::default()
+        });
+        let project = scene_project(vec![first, sounder_model::SceneModel::new("two")]);
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::LaunchScene(0, 127)).unwrap();
+        // A quarter note at 120 BPM is 24000 samples: 93.75 blocks of 256 frames.
+        let statuses = run_statuses(&mut engine, &mut handle, 100);
+        let scenes: Vec<_> = statuses
+            .iter()
+            .filter_map(|s| match s {
+                Status::Scene(scene) => scene.playing,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scenes, [0, 1]);
+        let lanes: Vec<_> = statuses
+            .iter()
+            .filter_map(|s| match s {
+                Status::Session(_, lane) => lane.playing.map(|p| (p, lane.since)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lanes.last(), Some(&(1, 960.0)));
+    }
+
+    #[test]
+    fn transport_stop_clears_scene_follow_action() {
+        use sounder_model::{FollowAction, FollowKind};
+
+        let mut first = sounder_model::SceneModel::new("one");
+        first.follow = Some(FollowAction {
+            a: FollowKind::Next,
+            time: 960.0,
+            ..FollowAction::default()
+        });
+        let project = scene_project(vec![first, sounder_model::SceneModel::new("two")]);
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::LaunchScene(0, 127)).unwrap();
+        run_statuses(&mut engine, &mut handle, 2);
+        handle.send(Command::Stop).unwrap();
+        handle.send(Command::Play).unwrap();
+        let statuses = run_statuses(&mut engine, &mut handle, 120);
+        assert!(!statuses.iter().any(|s| matches!(
+            s,
+            Status::Scene(SceneStatus {
+                playing: Some(1),
+                ..
+            })
+        )));
     }
 }

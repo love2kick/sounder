@@ -31,7 +31,10 @@ pub use project::{
 pub use project_file::{
     FORMAT_VERSION, LoadedProject, PROJECT_EXTENSION, ProjectFile, ProjectFileError, TransportFile,
 };
-pub use session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel, SlotState};
+pub use session::{
+    ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
+    SlotModel, SlotState,
+};
 pub use timeline::{
     AudioTimelineClip, ClipId, MIN_CLIP_TICKS, Stretched, TimelineClip, TimelineContent,
     frames_per_tick,

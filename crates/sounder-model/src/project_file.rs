@@ -19,6 +19,9 @@
 //! 1. The first version. A track with an instrument is a MIDI track.
 //! 2. Each track has a `midi` flag: a MIDI track can have no instrument.
 //!    Tracks have an optional `color`.
+//! 3. Scenes have an optional color, tempo, time signature and follow action.
+//!    Clip slots have launch settings (`launch`): launch grid, legato,
+//!    velocity and follow action. All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -34,7 +37,7 @@ use crate::device::DeviceModel;
 use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
 use crate::plugin::PluginRef;
 use crate::project::{ChannelModel, Project, ReturnModel, SendModel, TrackId, TrackModel};
-use crate::session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
+use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
 /// The file name extension of a project file.
@@ -44,7 +47,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -150,6 +153,9 @@ pub struct SlotFile {
     /// The clip envelopes.
     #[serde(default)]
     pub envelopes: Vec<AutomationLane>,
+    /// The launch settings (version 3 and later).
+    #[serde(default, skip_serializing_if = "is_default_launch")]
+    pub launch: ClipLaunch,
     /// The content.
     pub content: SlotContentFile,
 }
@@ -323,6 +329,7 @@ impl ProjectFile {
                             name: slot.name.clone(),
                             mode: slot.mode,
                             envelopes: slot.envelopes.clone(),
+                            launch: slot.launch,
                             content,
                         })
                     })
@@ -473,6 +480,7 @@ impl ProjectFile {
                                 clip,
                                 mode: slot.mode,
                                 envelopes: slot.envelopes,
+                                launch: slot.launch,
                             }
                         })
                     })
@@ -550,6 +558,11 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     Ok(())
 }
 
+/// Tell if launch settings have the default values: the file does not write them.
+fn is_default_launch(launch: &ClipLaunch) -> bool {
+    *launch == ClipLaunch::default()
+}
+
 /// Give the path of `file` for a project file in the folder `base`.
 ///
 /// A file in `base` (or in a folder below it) gets a relative path. Other
@@ -606,6 +619,7 @@ mod tests {
     use crate::device::{DeviceId, DeviceKind};
     use crate::midi::Note;
     use crate::project::{ChannelTarget, ReturnId};
+    use crate::session::{FollowAction, FollowKind};
 
     fn transport() -> TransportFile {
         TransportFile {
@@ -660,6 +674,16 @@ mod tests {
         project.channel_mut(ChannelTarget::Master).unwrap().volume = 0.7;
         project.add_scene("Intro");
         project.add_scene("Full");
+        {
+            let full = project.scene_mut(1).unwrap();
+            full.color = Some(4);
+            full.tempo = Some(128.0);
+            full.signature = Some((7, 8));
+            full.follow = Some(FollowAction {
+                linked: true,
+                ..FollowAction::default()
+            });
+        }
 
         let drums = project.add_audio_track(
             "Drums",
@@ -696,6 +720,18 @@ mod tests {
             clip: SlotClip::Audio(audio_clip(500, 0.0)),
             mode: LaunchMode::Gate,
             envelopes: vec![AutomationLane::new(AutomationTarget::Volume)],
+            launch: ClipLaunch {
+                quantization: Some(Quantization::Quarter),
+                legato: true,
+                velocity: 0.5,
+                follow: Some(FollowAction {
+                    a: FollowKind::Other,
+                    b: FollowKind::Stop,
+                    chance_a: 0.75,
+                    time: 1_920.0,
+                    linked: false,
+                }),
+            },
         };
         project.set_slot(drums, 1, Some(slot));
 
@@ -773,8 +809,15 @@ mod tests {
         assert!(drums.devices[0].bypass);
         assert_eq!(drums.sends[0].target, ReturnId(1));
         assert!(drums.armed);
-        assert_eq!(project.slot(TrackId(1), 1).unwrap().mode, LaunchMode::Gate);
+        let slot = project.slot(TrackId(1), 1).unwrap();
+        assert_eq!(slot.mode, LaunchMode::Gate);
+        assert!(slot.launch.legato);
+        assert_eq!(slot.launch.follow.unwrap().a, FollowKind::Other);
         assert_eq!(project.scenes().len(), 2);
+        assert_eq!(project.scenes()[1].tempo, Some(128.0));
+        assert_eq!(project.scenes()[1].signature, Some((7, 8)));
+        assert!(project.scenes()[1].follow.unwrap().linked);
+        assert_eq!(project.scenes()[0], SceneModel::new("Intro"));
         assert_eq!(project.master().volume, 0.7);
         // New IDs continue after the loaded IDs.
         let mut project = project;
@@ -887,7 +930,7 @@ mod tests {
     fn newer_version_and_other_format_give_errors() {
         let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
         let text = file.to_text().unwrap();
-        let newer = text.replace("version: 2", "version: 99");
+        let newer = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 99");
         assert!(matches!(
             ProjectFile::from_text(&newer),
             Err(ProjectFileError::Version { found: 99, .. })

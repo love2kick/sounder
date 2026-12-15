@@ -18,13 +18,22 @@
 //! - A transport jump (locate, loop wrap, tempo change) moves a pending action
 //!   to the next grid step after the new position.
 //!
+//! Each slot can have its own launch grid, legato (the new clip continues at
+//! the play position of the old clip), a velocity amount (the launch velocity
+//! sets the clip volume) and a follow action. A follow action fires at its
+//! tick from the launch, exact to the sample, and launches a clip of the same
+//! group: the filled slots next to each other without an empty slot between them.
+//!
 //! A slot holds an audio clip or a MIDI clip. A MIDI clip gives note events to
 //! the instrument of the track. Recording into an empty slot of a MIDI track
 //! starts and ends at grid steps too. The engine sends the recorded notes to
 //! the UI thread, which makes the clip (see [`FinishedRecording`]).
 
+use sounder_core::time::TimeSignature;
 use sounder_dsp::SmoothedValue;
-use sounder_model::{ClipParams, LaunchMode, SlotClip, TrackModel};
+use sounder_model::{
+    ClipLaunch, ClipParams, FollowKind, LaunchMode, Quantization, SlotClip, TrackModel,
+};
 
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::midi::NoteBuffer;
@@ -35,7 +44,10 @@ use crate::mixer::continued;
 const ARRANGEMENT_FADE_SECONDS: f32 = 0.004;
 
 /// The tolerance in ticks for float errors in grid positions.
-const GRID_EPSILON: f64 = 1e-6;
+pub(crate) const GRID_EPSILON: f64 = 1e-6;
+
+/// The launch velocity of a mouse click and of a follow action.
+pub const FULL_VELOCITY: u8 = 127;
 
 /// An action that waits for the launch grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +112,10 @@ enum FireAt {
 struct Pending {
     action: Queued,
     at: FireAt,
+    /// The launch grid of the clip, or `None` for the global launch grid.
+    quantization: Option<Quantization>,
+    /// The launch velocity from 1 to 127.
+    velocity: u8,
 }
 
 /// The play state of one slot.
@@ -138,12 +154,15 @@ impl SlotPlayer {
         }
     }
 
-    /// Start the clip at `tick`. A looped clip repeats until a stop.
-    fn launch(&mut self, tick: f64) {
+    /// Start the clip at `tick` with a gain. A looped clip repeats until a stop.
+    ///
+    /// A MIDI clip ignores the gain: the lane scales the note velocities.
+    fn launch(&mut self, tick: f64, gain: f32) {
         match self {
             Self::Audio { player, base } => player.set_params(ClipParams {
                 start: tick,
                 loop_length: if base.looped { f64::INFINITY } else { 0.0 },
+                gain: base.gain * gain,
                 ..*base
             }),
             Self::Midi(player) => player.launch(tick, f64::INFINITY),
@@ -213,7 +232,10 @@ impl SlotPlayer {
 struct SlotNode {
     player: SlotPlayer,
     mode: LaunchMode,
+    launch: ClipLaunch,
     state: VoiceState,
+    /// The gain of the last launch from the launch velocity.
+    gain: f32,
 }
 
 /// The session clips of one track.
@@ -236,6 +258,12 @@ pub(crate) struct SessionLane {
     changed_at: f64,
     /// The transport position of the last frame, in ticks.
     position: f64,
+    /// The number of samples in one tick at the last frame.
+    samples_per_tick: f64,
+    /// The tick of the follow action of the clip that plays, or `None`.
+    follow_at: Option<f64>,
+    /// The state of the random numbers for follow actions.
+    random: u32,
     /// Tells if the status changed since the last report.
     dirty: bool,
 }
@@ -265,7 +293,9 @@ impl SessionLane {
                 Some(SlotNode {
                     player,
                     mode: slot.mode,
+                    launch: slot.launch,
                     state: VoiceState::Idle,
+                    gain: 1.0,
                 })
             })
             .collect();
@@ -283,6 +313,10 @@ impl SessionLane {
             since: 0.0,
             changed_at: 0.0,
             position: 0.0,
+            samples_per_tick: 1.0,
+            follow_at: None,
+            // Any odd value works. Each track gets its own sequence from its ID.
+            random: track.id.0.wrapping_mul(0x9E37_79B9) | 1,
             dirty: true,
         }
     }
@@ -338,6 +372,12 @@ impl SessionLane {
         Some((slot, phase))
     }
 
+    /// Give the content length of a slot clip in ticks at `samples_per_tick`, or `None` for an empty slot.
+    pub(crate) fn slot_length(&self, slot: usize, samples_per_tick: f64) -> Option<f64> {
+        let node = self.slots.get(slot)?.as_ref()?;
+        Some(node.player.length(samples_per_tick).0)
+    }
+
     /// Tell if the track plays its arrangement clip.
     pub(crate) fn is_arrangement(&self) -> bool {
         self.arrangement
@@ -353,11 +393,16 @@ impl SessionLane {
 
     /// Continue the play state of `old` after a graph swap. Does not allocate.
     ///
-    /// The slots match by their clip data, so a new or removed scene does not
-    /// stop a clip that plays. Give `false` if `old` played MIDI notes that
-    /// this lane cannot continue: then the caller must end the notes in the
-    /// instrument.
-    pub(crate) fn take_state_from(&mut self, old: &SessionLane) -> bool {
+    /// `scene_map` gives the new index of each old slot (see
+    /// [`crate::RenderGraph::set_scene_map`]). Without it, the slots match by
+    /// their clip data, so a new or removed scene does not stop a clip that
+    /// plays. Give `false` if `old` played MIDI notes that this lane cannot
+    /// continue: then the caller must end the notes in the instrument.
+    pub(crate) fn take_state_from(
+        &mut self,
+        old: &SessionLane,
+        scene_map: Option<&[Option<usize>]>,
+    ) -> bool {
         self.arrangement = old.arrangement;
         self.arrangement_level = continued(
             old.arrangement_level,
@@ -367,13 +412,23 @@ impl SessionLane {
         self.since = old.since;
         self.changed_at = old.changed_at;
         self.position = old.position;
+        self.samples_per_tick = old.samples_per_tick;
+        self.follow_at = old.follow_at;
+        self.random = old.random;
         self.dirty = true;
 
-        let map = |index: Option<usize>| index.and_then(|i| self.matching_slot(old, i));
+        let map = |index: Option<usize>| index.and_then(|i| self.matching_slot(old, i, scene_map));
         let playing = map(old.playing);
         let repeat = map(old.repeat);
         let pending = old.pending.and_then(|p| match p.action {
-            Queued::Stop | Queued::EndRecord | Queued::Record(_) => Some(p),
+            Queued::Stop | Queued::EndRecord => Some(p),
+            Queued::Record(i) => match scene_map {
+                Some(map) => map.get(i).copied().flatten().map(|j| Pending {
+                    action: Queued::Record(j),
+                    ..p
+                }),
+                None => Some(p),
+            },
             Queued::Launch(i) => map(Some(i)).map(|j| Pending {
                 action: Queued::Launch(j),
                 ..p
@@ -386,12 +441,13 @@ impl SessionLane {
                 continue;
             };
             match self
-                .matching_slot(old, index)
+                .matching_slot(old, index, scene_map)
                 .and_then(|j| self.slots[j].as_mut())
             {
                 Some(node) => {
                     kept_notes &= node.player.take_play_state_from(&old_node.player);
                     node.state = old_node.state;
+                    node.gain = old_node.gain;
                 }
                 None => {
                     if let SlotPlayer::Midi(player) = &old_node.player {
@@ -403,14 +459,37 @@ impl SessionLane {
         self.playing = playing;
         self.repeat = repeat;
         self.pending = pending;
-        self.recording = old.recording;
-        self.finished = old.finished;
+        self.recording = match scene_map {
+            Some(map) => old.recording.and_then(|r| {
+                let slot = map.get(r.slot).copied().flatten()?;
+                Some(Recording { slot, ..r })
+            }),
+            None => old.recording,
+        };
+        self.finished = match scene_map {
+            Some(map) => old.finished.and_then(|f| {
+                let slot = map.get(f.slot).copied().flatten()?;
+                Some(FinishedRecording { slot, ..f })
+            }),
+            None => old.finished,
+        };
         kept_notes
     }
 
-    /// Give the index of the slot in this lane with the same audio data as slot `index` of `old`.
-    fn matching_slot(&self, old: &SessionLane, index: usize) -> Option<usize> {
+    /// Give the index of the slot in this lane with the same clip data as slot
+    /// `index` of `old`. With a scene map, only the mapped slot can match.
+    fn matching_slot(
+        &self,
+        old: &SessionLane,
+        index: usize,
+        scene_map: Option<&[Option<usize>]>,
+    ) -> Option<usize> {
         let player = &old.slots.get(index)?.as_ref()?.player;
+        if let Some(map) = scene_map {
+            let new = map.get(index).copied().flatten()?;
+            let node = self.slots.get(new)?.as_ref()?;
+            return node.player.same_data(player).then_some(new);
+        }
         // The same index first: two slots can use the same data.
         let same = |j: usize| {
             self.slots
@@ -449,17 +528,18 @@ impl SessionLane {
             self.dirty = true;
             return;
         }
-        let Some(mode) = self
+        let Some((mode, quantization)) = self
             .slots
             .get(slot)
             .and_then(Option::as_ref)
-            .map(|n| n.mode)
+            .map(|n| (n.mode, n.launch.quantization))
         else {
             self.request(Queued::Stop, now);
             return;
         };
+        let launch = |lane: &mut Self| lane.request_with(Queued::Launch(slot), now, quantization);
         match mode {
-            LaunchMode::Trigger | LaunchMode::Gate => self.request(Queued::Launch(slot), now),
+            LaunchMode::Trigger | LaunchMode::Gate => launch(self),
             LaunchMode::Toggle => {
                 if self.pending.map(|p| p.action) == Some(Queued::Launch(slot)) {
                     self.pending = None;
@@ -467,12 +547,12 @@ impl SessionLane {
                 } else if self.playing == Some(slot) {
                     self.request(Queued::Stop, now);
                 } else {
-                    self.request(Queued::Launch(slot), now);
+                    launch(self);
                 }
             }
             LaunchMode::Repeat => {
                 self.repeat = Some(slot);
-                self.request(Queued::Launch(slot), now);
+                launch(self);
             }
         }
     }
@@ -499,21 +579,41 @@ impl SessionLane {
         }
     }
 
-    /// Launch a slot with trigger behavior (a scene launch). An empty slot stops the track.
-    pub(crate) fn launch(&mut self, slot: usize, now: bool) {
+    /// Launch a slot with trigger behavior at `tick` (a scene launch). An empty
+    /// slot stops the track. The tick is valid for the transport generation
+    /// `generation`. A jump moves the launch to the next grid step.
+    pub(crate) fn launch_at(&mut self, slot: usize, tick: f64, generation: u64, velocity: u8) {
         self.repeat = None;
         let action = if self.slots.get(slot).is_some_and(Option::is_some) {
             Queued::Launch(slot)
         } else {
             Queued::Stop
         };
-        self.request(action, now);
+        self.pending = Some(Pending {
+            action,
+            at: FireAt::Tick(tick, generation),
+            quantization: None,
+            velocity,
+        });
+        self.dirty = true;
     }
 
     /// Stop the session clip (or the recording) at the next grid step.
     pub(crate) fn stop(&mut self, now: bool) {
         self.repeat = None;
         self.request(Queued::Stop, now);
+    }
+
+    /// Stop the session clip (or the recording) at `tick` of the transport generation `generation`.
+    pub(crate) fn stop_at(&mut self, tick: f64, generation: u64) {
+        self.repeat = None;
+        self.pending = Some(Pending {
+            action: Queued::Stop,
+            at: FireAt::Tick(tick, generation),
+            quantization: None,
+            velocity: FULL_VELOCITY,
+        });
+        self.dirty = true;
     }
 
     /// Start to record into a slot at the next grid step. The UI thread checks
@@ -527,7 +627,15 @@ impl SessionLane {
     /// this after a recording: the new clip continues at the recording end.
     pub(crate) fn play_from(&mut self, slot: usize, tick: f64) {
         self.pending = None;
-        self.fire_launch(slot, tick, 0, None);
+        let launch = Launch {
+            slot,
+            tick,
+            generation: 0,
+            grid: None,
+            legato: false,
+            velocity: FULL_VELOCITY,
+        };
+        self.fire_launch(launch);
     }
 
     /// Stop the session clip now and play the arrangement clip again.
@@ -543,23 +651,29 @@ impl SessionLane {
         self.arrangement_level.next_value()
     }
 
-    /// Process one frame: fire a pending action that is due and mix the slot clips.
+    /// Process one frame: fire a follow action or a pending action that is due
+    /// and mix the slot clips.
     ///
-    /// MIDI clips add their note events to `notes`.
+    /// `grid` is the global launch grid step in ticks, `signature` gives the
+    /// grid of a clip with its own launch grid. MIDI clips add their note
+    /// events to `notes`.
     pub(crate) fn process(
         &mut self,
         transport: &TransportFrame,
         grid: Option<f64>,
+        signature: TimeSignature,
         notes: &mut NoteBuffer,
     ) -> (f32, f32) {
         self.position = transport.position;
+        self.samples_per_tick = transport.samples_per_tick;
         if self.transport_playing && !transport.playing {
             self.end_recording(transport.position);
             self.stop_now();
         }
         self.transport_playing = transport.playing;
         if transport.playing {
-            self.update_pending(transport, grid);
+            self.update_follow(transport, grid);
+            self.update_pending(transport, grid, signature);
         }
 
         let mut out = (0.0, 0.0);
@@ -567,7 +681,11 @@ impl SessionLane {
             let Some(node) = slot.as_mut().filter(|n| n.state != VoiceState::Idle) else {
                 continue;
             };
+            let first_note = notes.events().len();
             let (left, right) = node.player.next_frame(transport, notes);
+            if node.gain < 1.0 {
+                notes.scale_velocities(first_note, node.gain);
+            }
             out.0 += left;
             out.1 += right;
             let ended = match node.state {
@@ -587,16 +705,96 @@ impl SessionLane {
     }
 
     fn request(&mut self, action: Queued, now: bool) {
+        self.request_with(action, now, None);
+    }
+
+    /// Make a pending action. `quantization` is the launch grid of the clip,
+    /// or `None` for the global launch grid.
+    fn request_with(&mut self, action: Queued, now: bool, quantization: Option<Quantization>) {
         let at = if now { FireAt::Now } else { FireAt::NextStep };
-        self.pending = Some(Pending { action, at });
+        self.pending = Some(Pending {
+            action,
+            at,
+            quantization,
+            velocity: FULL_VELOCITY,
+        });
         self.dirty = true;
     }
 
+    /// Give the next random value in `0.0..1.0` (xorshift).
+    fn next_random(&mut self) -> f32 {
+        let mut x = self.random;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.random = x;
+        (x >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// Give the first slot and the slot count of the group of `slot`: the
+    /// filled slots next to it without an empty slot between them.
+    fn group(&self, slot: usize) -> (usize, usize) {
+        let filled = |i: usize| self.slots.get(i).is_some_and(Option::is_some);
+        let mut first = slot;
+        while first > 0 && filled(first - 1) {
+            first -= 1;
+        }
+        let mut end = slot + 1;
+        while filled(end) {
+            end += 1;
+        }
+        (first, end - first)
+    }
+
+    /// Fire the follow action of the clip that plays when its tick is due.
+    fn update_follow(&mut self, transport: &TransportFrame, grid: Option<f64>) {
+        let Some(at) = self.follow_at else {
+            return;
+        };
+        if transport.position + GRID_EPSILON < at {
+            return;
+        }
+        self.follow_at = None;
+        let Some(slot) = self.playing else {
+            return;
+        };
+        let Some(follow) = self.slots[slot].as_ref().and_then(|n| n.launch.follow) else {
+            return;
+        };
+        let random = self.next_random();
+        let kind = follow.choose(random);
+        if kind == FollowKind::Stop {
+            self.stop_clip(at);
+            self.dirty = true;
+            return;
+        }
+        let (first, count) = self.group(slot);
+        let random = self.next_random();
+        if let Some(index) = kind.target(slot - first, count, random) {
+            self.fire_launch(Launch {
+                slot: first + index,
+                tick: at,
+                generation: transport.generation,
+                grid,
+                legato: kind != FollowKind::Again,
+                velocity: FULL_VELOCITY,
+            });
+        }
+    }
+
     /// Calculate the fire tick of the pending action and fire it when it is due.
-    fn update_pending(&mut self, transport: &TransportFrame, grid: Option<f64>) {
+    fn update_pending(
+        &mut self,
+        transport: &TransportFrame,
+        grid: Option<f64>,
+        signature: TimeSignature,
+    ) {
         let Some(pending) = self.pending.as_mut() else {
             return;
         };
+        let grid = pending
+            .quantization
+            .map_or(grid, |quantization| quantization.ticks(signature));
         let position = transport.position;
         let tick = match pending.at {
             FireAt::Now => position,
@@ -609,26 +807,27 @@ impl SessionLane {
             }
         };
         if position + GRID_EPSILON >= tick {
-            let action = pending.action;
-            self.fire(action, tick, transport.generation, grid);
+            let (action, velocity) = (pending.action, pending.velocity);
+            self.fire(action, tick, transport.generation, grid, velocity);
         }
     }
 
-    fn fire(&mut self, action: Queued, tick: f64, generation: u64, grid: Option<f64>) {
+    fn fire(
+        &mut self,
+        action: Queued,
+        tick: f64,
+        generation: u64,
+        grid: Option<f64>,
+        velocity: u8,
+    ) {
         self.pending = None;
         self.dirty = true;
         match action {
-            Queued::Stop => {
-                self.repeat = None;
-                self.end_recording(tick);
-                if let Some(playing) = self.playing.take() {
-                    self.changed_at = tick;
-                    self.release_slot(playing);
-                }
-            }
+            Queued::Stop => self.stop_clip(tick),
             Queued::EndRecord => self.end_recording(tick),
             Queued::Record(slot) => {
                 self.end_recording(tick);
+                self.follow_at = None;
                 if let Some(playing) = self.playing.take() {
                     self.changed_at = tick;
                     self.release_slot(playing);
@@ -639,8 +838,26 @@ impl SessionLane {
             }
             Queued::Launch(slot) => {
                 self.end_recording(tick);
-                self.fire_launch(slot, tick, generation, grid);
+                self.fire_launch(Launch {
+                    slot,
+                    tick,
+                    generation,
+                    grid,
+                    legato: true,
+                    velocity,
+                });
             }
+        }
+    }
+
+    /// Stop the session clip and the recording at `tick`.
+    fn stop_clip(&mut self, tick: f64) {
+        self.repeat = None;
+        self.follow_at = None;
+        self.end_recording(tick);
+        if let Some(playing) = self.playing.take() {
+            self.changed_at = tick;
+            self.release_slot(playing);
         }
     }
 
@@ -656,15 +873,46 @@ impl SessionLane {
         }
     }
 
-    /// Start the clip of a slot at `tick`. A repeat slot also gets its next launch.
-    fn fire_launch(&mut self, slot: usize, tick: f64, generation: u64, grid: Option<f64>) {
+    /// Start the clip of a slot. A repeat slot also gets its next launch.
+    ///
+    /// With legato (allowed by `launch.legato` and on in the clip), the clip
+    /// keeps the launch position of the clip that plays: it continues at the
+    /// same play position.
+    fn fire_launch(&mut self, launch: Launch) {
+        let Launch {
+            slot,
+            tick,
+            generation,
+            grid,
+            ..
+        } = launch;
         self.dirty = true;
+        let others_play = self
+            .playing
+            .and_then(|i| self.slots.get(i)?.as_ref())
+            .is_some_and(|n| n.state == VoiceState::Playing);
+        let since = self.since;
+        let samples_per_tick = self.samples_per_tick;
         let Some(node) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
             return;
         };
-        node.player.launch(tick);
+        let start = if launch.legato && node.launch.legato && others_play {
+            since
+        } else {
+            tick
+        };
+        node.gain = node.launch.velocity_gain(launch.velocity);
+        node.player.launch(start, node.gain);
         node.state = VoiceState::Playing;
-        self.since = tick;
+        self.follow_at = node.launch.follow.and_then(|follow| {
+            let time = if follow.linked {
+                node.player.length(samples_per_tick).0
+            } else {
+                follow.time
+            };
+            (time > 0.0).then_some(tick + time)
+        });
+        self.since = start;
         self.changed_at = tick;
         if let Some(previous) = self.playing.replace(slot)
             && previous != slot
@@ -679,6 +927,8 @@ impl SessionLane {
             self.pending = Some(Pending {
                 action: Queued::Launch(slot),
                 at: FireAt::Tick(tick + step, generation),
+                quantization: None,
+                velocity: launch.velocity,
             });
         }
     }
@@ -691,6 +941,7 @@ impl SessionLane {
         }
         self.pending = None;
         self.repeat = None;
+        self.follow_at = None;
         self.dirty = true;
     }
 
@@ -702,8 +953,25 @@ impl SessionLane {
     }
 }
 
+/// A launch that fires now.
+#[derive(Debug, Clone, Copy)]
+struct Launch {
+    /// The slot (scene index).
+    slot: usize,
+    /// The launch tick.
+    tick: f64,
+    /// The transport generation of the tick.
+    generation: u64,
+    /// The grid step of a repeat slot, or `None`.
+    grid: Option<f64>,
+    /// Tells if the legato setting of the clip can act.
+    legato: bool,
+    /// The launch velocity from 1 to 127.
+    velocity: u8,
+}
+
 /// Give the first grid step at or after `position`. No grid gives `position`.
-fn next_step(position: f64, grid: Option<f64>) -> f64 {
+pub(crate) fn next_step(position: f64, grid: Option<f64>) -> f64 {
     match grid {
         Some(step) => ((position - GRID_EPSILON) / step).ceil().max(0.0) * step,
         None => position,
@@ -716,7 +984,7 @@ mod tests {
 
     use sounder_core::buffer::AudioBuffer;
     use sounder_core::time::{TempoMap, TimeSignature};
-    use sounder_model::{ClipModel, ClipSource, Project, SlotModel};
+    use sounder_model::{ClipModel, ClipSource, FollowAction, Project, SlotModel};
 
     use super::*;
     use crate::transport::{LoopRange, Transport};
@@ -749,6 +1017,7 @@ mod tests {
             }),
             mode,
             envelopes: Vec::new(),
+            launch: ClipLaunch::default(),
         }
     }
 
@@ -770,6 +1039,7 @@ mod tests {
             ))),
             mode: LaunchMode::Trigger,
             envelopes: Vec::new(),
+            launch: ClipLaunch::default(),
         }
     }
 
@@ -783,7 +1053,7 @@ mod tests {
         let mut events = Vec::new();
         for n in 0..samples {
             let mut notes = NoteBuffer::default();
-            lane.process(&frame_of(t), grid, &mut notes);
+            lane.process(&frame_of(t), grid, TimeSignature::default(), &mut notes);
             events.extend(notes.events().iter().map(|e| (n, e.pitch, e.velocity)));
             t.step();
         }
@@ -831,7 +1101,12 @@ mod tests {
     ) -> Vec<f32> {
         (0..samples)
             .map(|_| {
-                let out = lane.process(&frame_of(t), grid, &mut NoteBuffer::default());
+                let out = lane.process(
+                    &frame_of(t),
+                    grid,
+                    TimeSignature::default(),
+                    &mut NoteBuffer::default(),
+                );
                 t.step();
                 out.0
             })
@@ -1098,11 +1373,34 @@ mod tests {
 
         // A new scene at the top moves the clip to slot 1.
         let mut new = lane(vec![None, Some(clip)]);
-        new.take_state_from(&old);
+        new.take_state_from(&old, None);
         assert_eq!(new.status().playing, Some(1));
         assert!(!new.status().arrangement);
         let out = run(&mut new, &mut t, 10, None);
         assert!(out.iter().all(|&s| s == 0.5));
+    }
+
+    #[test]
+    fn scene_map_keeps_playing_clip_in_its_row() {
+        // The same clip data in two scenes: without a map, the data match
+        // would keep slot 0. The map says that old scene 0 is now scene 1.
+        let clip = slot(0.5, 100, true, LaunchMode::Trigger);
+        let mut old = lane(vec![Some(clip.clone()), Some(clip.clone())]);
+        let mut t = transport();
+        t.play();
+        old.press(0, true);
+        run(&mut old, &mut t, 1_000, None);
+
+        let mut new = lane(vec![Some(clip.clone()), Some(clip.clone()), Some(clip)]);
+        new.take_state_from(&old, Some(&[Some(1), Some(2)]));
+        assert_eq!(new.status().playing, Some(1));
+        let out = run(&mut new, &mut t, 10, None);
+        assert!(out.iter().all(|&s| s == 0.5));
+
+        // A removed scene stops its clip.
+        let mut removed = lane(vec![Some(slot(0.5, 100, true, LaunchMode::Trigger))]);
+        removed.take_state_from(&old, Some(&[None, Some(0)]));
+        assert_eq!(removed.status().playing, None);
     }
 
     #[test]
@@ -1215,5 +1513,189 @@ mod tests {
             .map(|(n, ..)| *n + 1_000)
             .collect();
         assert_eq!(starts, [BAR]);
+    }
+    /// Give `slot` the launch settings `launch`.
+    fn with_launch(mut slot: SlotModel, launch: ClipLaunch) -> SlotModel {
+        slot.launch = launch;
+        slot
+    }
+
+    fn follow(a: FollowKind, time: f64) -> ClipLaunch {
+        ClipLaunch {
+            follow: Some(FollowAction {
+                a,
+                time,
+                ..FollowAction::default()
+            }),
+            ..ClipLaunch::default()
+        }
+    }
+
+    #[test]
+    fn follow_action_launches_next_clip_at_exact_sample() {
+        let mut lane = lane(vec![
+            Some(with_launch(
+                slot(0.5, 100, true, LaunchMode::Trigger),
+                follow(FollowKind::Next, BAR_TICKS),
+            )),
+            Some(slot(0.25, 100, true, LaunchMode::Trigger)),
+        ]);
+        let mut t = transport();
+        t.play();
+        lane.press(0, true);
+        run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        assert_eq!(lane.status().playing, Some(0));
+        run(&mut lane, &mut t, 1, Some(BAR_TICKS));
+        assert_eq!(lane.status().playing, Some(1));
+        assert_eq!(lane.status().since, BAR_TICKS);
+        // Slot 2 has no follow action: it plays on.
+        run(&mut lane, &mut t, BAR * 2, Some(BAR_TICKS));
+        assert_eq!(lane.status().playing, Some(1));
+    }
+
+    #[test]
+    fn follow_action_stays_in_group_and_can_stop() {
+        // Slots 1 and 2 are a group. Slot 4 is in another group.
+        let next = |value| {
+            Some(with_launch(
+                slot(value, 100, true, LaunchMode::Trigger),
+                follow(FollowKind::Next, 960.0),
+            ))
+        };
+        let mut lane = lane(vec![next(0.1), next(0.2), None, next(0.4)]);
+        let mut t = transport();
+        t.play();
+        lane.press(1, true);
+        run(&mut lane, &mut t, 24_001, None);
+        assert_eq!(lane.status().playing, Some(0));
+
+        let mut stop = lane_with_stop();
+        stop.press(0, true);
+        run(&mut stop, &mut t, 24_001, None);
+        assert_eq!(stop.status().playing, None);
+    }
+
+    fn lane_with_stop() -> SessionLane {
+        lane(vec![Some(with_launch(
+            slot(0.5, 100, true, LaunchMode::Trigger),
+            follow(FollowKind::Stop, 960.0),
+        ))])
+    }
+
+    #[test]
+    fn linked_follow_time_is_clip_length() {
+        // 24000 frames are one quarter note.
+        let mut launch = follow(FollowKind::Next, 0.0);
+        launch.follow.as_mut().unwrap().linked = true;
+        let mut lane = lane(vec![
+            Some(with_launch(
+                slot(0.5, 24_000, true, LaunchMode::Trigger),
+                launch,
+            )),
+            Some(slot(0.25, 100, true, LaunchMode::Trigger)),
+        ]);
+        let mut t = transport();
+        t.play();
+        lane.press(0, true);
+        run(&mut lane, &mut t, 24_000, None);
+        assert_eq!(lane.status().playing, Some(0));
+        run(&mut lane, &mut t, 1, None);
+        assert_eq!(lane.status().playing, Some(1));
+    }
+
+    #[test]
+    fn legato_launch_continues_at_play_position() {
+        let ramp: Vec<f32> = (0..50_000).map(|n| n as f32 / 50_000.0).collect();
+        let legato = ClipLaunch {
+            legato: true,
+            ..ClipLaunch::default()
+        };
+        let mut lane = lane(vec![
+            Some(slot(0.5, 100, true, LaunchMode::Trigger)),
+            Some(with_launch(
+                slot_with(ramp.clone(), true, LaunchMode::Trigger),
+                legato,
+            )),
+        ]);
+        let mut t = transport();
+        t.play();
+        lane.press(0, true);
+        run(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        lane.press(1, false);
+        let out = run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        // The launch is at sample 96000, the clip keeps the start at sample 0:
+        // the last sample (number 96999) plays clip frame 96999 % 50000.
+        let last = out[out.len() - 1];
+        assert!((last - ramp[(BAR + 999) % 50_000]).abs() < 1e-6, "{last}");
+        assert_eq!(lane.status().since, 0.0);
+        assert_eq!(lane.status().changed_at, BAR_TICKS);
+    }
+
+    #[test]
+    fn clip_launch_grid_overrides_global_grid() {
+        let quarter = ClipLaunch {
+            quantization: Some(Quantization::Quarter),
+            ..ClipLaunch::default()
+        };
+        let mut lane = lane(vec![Some(with_launch(
+            slot(0.5, 100, true, LaunchMode::Trigger),
+            quarter,
+        ))]);
+        let mut t = transport();
+        t.play();
+        run(&mut lane, &mut t, 1_000, Some(BAR_TICKS));
+        lane.press(0, false);
+        let out = run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
+        // The next quarter note is at sample 24000, not at the bar.
+        assert_eq!(first_sound(&out), Some(24_000 - 1_000));
+    }
+
+    #[test]
+    fn launch_velocity_sets_clip_volume() {
+        let velocity = ClipLaunch {
+            velocity: 1.0,
+            ..ClipLaunch::default()
+        };
+        let mut lane = lane(vec![Some(with_launch(
+            slot(0.5, 100, true, LaunchMode::Trigger),
+            velocity,
+        ))]);
+        let mut t = transport();
+        t.play();
+        lane.launch_at(0, 0.0, t.generation(), 64);
+        let out = run(&mut lane, &mut t, 1_000, None);
+        assert!((out[999] - 0.5 * 64.0 / 127.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn launch_velocity_scales_midi_note_velocity() {
+        let mut midi = midi_slot();
+        midi.launch.velocity = 1.0;
+        let mut lane = lane(vec![Some(midi)]);
+        let mut t = transport();
+        t.play();
+        lane.launch_at(0, 0.0, t.generation(), 64);
+        let events = run_notes(&mut lane, &mut t, 100, None);
+        // 90 * 64 / 127 = 45.4.
+        assert_eq!(events, [(0, 60, 45)]);
+    }
+
+    #[test]
+    fn scene_launch_at_tick_and_stop_at_tick() {
+        let mut lane = lane(vec![Some(slot(0.5, 100, true, LaunchMode::Trigger)), None]);
+        let mut t = transport();
+        t.play();
+        lane.launch_at(0, BAR_TICKS, t.generation(), FULL_VELOCITY);
+        let out = run(&mut lane, &mut t, BAR + 10, None);
+        assert_eq!(first_sound(&out), Some(BAR));
+        // The empty slot of a scene stops the track.
+        lane.launch_at(1, BAR_TICKS * 2.0, t.generation(), FULL_VELOCITY);
+        assert_eq!(lane.status().queued, Some(Queued::Stop));
+        run(&mut lane, &mut t, BAR, None);
+        assert_eq!(lane.status().playing, None);
+        lane.press(0, true);
+        lane.stop_at(BAR_TICKS * 4.0, t.generation());
+        run(&mut lane, &mut t, BAR, None);
+        assert_eq!(lane.status().playing, None);
     }
 }

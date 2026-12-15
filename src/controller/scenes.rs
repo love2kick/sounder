@@ -1,0 +1,687 @@
+//! Scene edits, scene selection, scene settings and clip slot edits.
+//!
+//! The selected scene is the target of the scene keys (up, down, launch) and
+//! of the MIDI learn connections for scenes. Each scene and slot edit is an
+//! undo step.
+
+use sounder_core::time::TimeSignature;
+use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId, compile_with};
+use sounder_model::{
+    AutomationLane, AutomationTarget, ClipLaunch, FollowAction, SceneModel, SlotModel, TrackModel,
+};
+
+use super::Controller;
+
+/// The scene state of the controller.
+#[derive(Debug, Default)]
+pub(super) struct SceneState {
+    /// The selected scene index.
+    pub selected: usize,
+    /// The last scene state from the engine.
+    pub status: SceneStatus,
+    /// The copied clip slot.
+    pub clipboard: Option<SlotModel>,
+}
+
+impl Controller {
+    /// The scene state from the engine: the playing scene and the queued scene.
+    pub fn scene_status(&self) -> SceneStatus {
+        self.scenes.status
+    }
+
+    /// The selected scene index. It is 0 if the project has no scenes.
+    pub fn selected_scene(&self) -> usize {
+        self.scenes.selected
+    }
+
+    /// Select a scene. A too large index selects the last scene.
+    pub fn select_scene(&mut self, scene: usize) {
+        self.scenes.selected = scene.min(self.project.scenes().len().saturating_sub(1));
+    }
+
+    /// Select the scene `step` rows below the selected scene (above for a
+    /// negative step). The selection stops at the first and the last scene.
+    pub fn move_scene_selection(&mut self, step: isize) {
+        let scene = self.scenes.selected.saturating_add_signed(step);
+        self.select_scene(scene);
+    }
+
+    /// Launch the selected scene.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the project has no scenes.
+    pub fn launch_selected_scene(&mut self) -> Result<(), String> {
+        self.launch_scene_with_velocity(self.scenes.selected, FULL_VELOCITY)
+    }
+
+    /// Launch all clips of a scene with a launch velocity from 1 to 127.
+    /// Tracks with an empty slot stop. The scene becomes the selected scene.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn launch_scene_with_velocity(&mut self, scene: usize, velocity: u8) -> Result<(), String> {
+        self.check_scene(scene)?;
+        self.scenes.selected = scene;
+        self.send(Command::LaunchScene(scene, velocity.clamp(1, 127)));
+        Ok(())
+    }
+
+    /// Insert a scene with a default name at `index` (at most the scene count). Give its index.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the index is too large.
+    pub fn insert_scene(&mut self, index: usize) -> Result<usize, String> {
+        if index > self.project.scenes().len() {
+            return Err(format!("No scene position {}.", index + 1));
+        }
+        let name = format!("Scene {}", self.project.scenes().len() + 1);
+        let map = scene_map(self.project.scenes().len(), |order| {
+            order.insert(index, None)
+        });
+        self.checkpoint("Insert scene", None);
+        self.project.insert_scene(index, SceneModel::new(name));
+        self.scenes.selected = index;
+        self.rebuild_after_scene_change(map);
+        Ok(index)
+    }
+
+    /// Put a copy of a scene with its clips directly below it. Give the index of the copy.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn duplicate_scene(&mut self, scene: usize) -> Result<usize, String> {
+        self.check_scene(scene)?;
+        let map = scene_map(self.project.scenes().len(), |order| {
+            order.insert(scene + 1, None);
+        });
+        self.checkpoint("Duplicate scene", None);
+        let copy = self
+            .project
+            .duplicate_scene(scene)
+            .ok_or_else(|| format!("No scene {}.", scene + 1))?;
+        self.scenes.selected = copy;
+        self.rebuild_after_scene_change(map);
+        Ok(copy)
+    }
+
+    /// Move a scene with its clips to the position `to`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a scene does not exist.
+    pub fn move_scene(&mut self, from: usize, to: usize) -> Result<(), String> {
+        self.check_scene(from)?;
+        self.check_scene(to)?;
+        if from == to {
+            return Ok(());
+        }
+        let map = scene_map(self.project.scenes().len(), |order| {
+            let moved = order.remove(from);
+            order.insert(to, moved);
+        });
+        self.checkpoint("Move scene", None);
+        self.project.move_scene(from, to);
+        self.scenes.selected = to;
+        self.rebuild_after_scene_change(map);
+        Ok(())
+    }
+
+    /// Make a new scene below the selected scene from the clips that play now.
+    /// Give its index. The new scene becomes the selected scene.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no session clip plays.
+    pub fn capture_scene(&mut self) -> Result<usize, String> {
+        let playing: Vec<(TrackId, SlotModel)> = self
+            .project
+            .tracks()
+            .iter()
+            .filter_map(|track| {
+                let slot = self.session.get(&track.id)?.playing?;
+                Some((track.id, self.project.slot(track.id, slot)?.clone()))
+            })
+            .collect();
+        if playing.is_empty() {
+            return Err("No session clip plays. Launch clips first.".into());
+        }
+        let index = if self.project.scenes().is_empty() {
+            0
+        } else {
+            self.scenes.selected + 1
+        };
+        let name = format!("Scene {}", self.project.scenes().len() + 1);
+        let map = scene_map(self.project.scenes().len(), |order| {
+            order.insert(index, None)
+        });
+        self.checkpoint("Capture and insert scene", None);
+        self.project.insert_scene(index, SceneModel::new(name));
+        for (track, slot) in playing {
+            let _ = self.project.set_slot(track, index, Some(slot));
+        }
+        self.scenes.selected = index;
+        self.rebuild_after_scene_change(map);
+        Ok(index)
+    }
+
+    /// Give a scene a new name.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist or the name is empty.
+    pub fn rename_scene(&mut self, scene: usize, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A scene name cannot be empty.".into());
+        }
+        self.change_scene(scene, "Rename scene", |s| s.name = name.to_owned())
+    }
+
+    /// Set the color of a scene (palette index), or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn set_scene_color(&mut self, scene: usize, color: Option<u8>) -> Result<(), String> {
+        self.change_scene(scene, "Scene color", |s| s.color = color)
+    }
+
+    /// Set the tempo in BPM that a launch of the scene sets, or none (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist or the tempo is out of range.
+    pub fn set_scene_tempo(&mut self, scene: usize, tempo: Option<f64>) -> Result<(), String> {
+        let range = sounder_core::time::MIN_TEMPO..=sounder_core::time::MAX_TEMPO;
+        if let Some(bpm) = tempo
+            && !range.contains(&bpm)
+        {
+            return Err(format!(
+                "The tempo must be {} to {} BPM.",
+                range.start(),
+                range.end()
+            ));
+        }
+        self.change_scene(scene, "Scene tempo", |s| s.tempo = tempo)
+    }
+
+    /// Set the time signature that a launch of the scene sets, or none (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn set_scene_signature(
+        &mut self,
+        scene: usize,
+        signature: Option<TimeSignature>,
+    ) -> Result<(), String> {
+        let value = signature.map(|s| (s.numerator(), s.denominator()));
+        self.change_scene(scene, "Scene time signature", |s| s.signature = value)
+    }
+
+    /// Set the follow action of a scene, or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist or the action is not correct.
+    pub fn set_scene_follow(
+        &mut self,
+        scene: usize,
+        follow: Option<FollowAction>,
+    ) -> Result<(), String> {
+        let follow = follow.map(checked_follow).transpose()?;
+        self.change_scene(scene, "Scene follow action", |s| s.follow = follow)
+    }
+
+    /// Set the launch settings of a clip slot: launch grid, legato, velocity
+    /// and follow action.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot is empty or does not exist, or a value is not correct.
+    pub fn set_slot_launch(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        launch: ClipLaunch,
+    ) -> Result<(), String> {
+        let follow = launch.follow.map(checked_follow).transpose()?;
+        let launch = ClipLaunch {
+            velocity: launch.velocity.clamp(0.0, 1.0),
+            follow,
+            ..launch
+        };
+        self.slot_mut(track, scene)?;
+        self.checkpoint(
+            "Clip launch settings",
+            Some(&format!("clip launch {track} {scene}")),
+        );
+        self.slot_mut(track, scene)?.launch = launch;
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Copy the clip of a slot.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot is empty or does not exist.
+    pub fn copy_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        let slot = self.slot_mut(track, scene)?.clone();
+        self.scenes.clipboard = Some(slot);
+        Ok(())
+    }
+
+    /// Tell if a slot clip is copied.
+    pub fn has_slot_clipboard(&self) -> bool {
+        self.scenes.clipboard.is_some()
+    }
+
+    /// Put the copied clip into a slot. The slot can be full: the copy replaces its clip.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if nothing is copied, the slot does not exist or the
+    /// clip type does not fit the track.
+    pub fn paste_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        let slot = self
+            .scenes
+            .clipboard
+            .clone()
+            .ok_or("No clip is copied. Copy a clip first.")?;
+        self.check_slot(track, scene)?;
+        let slot = self.fitted_slot(slot, track)?;
+        self.checkpoint("Paste clip", None);
+        let _ = self.project.set_slot(track, scene, Some(slot));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Put a copy of a slot clip into the slot below it. If that slot is full
+    /// or does not exist, a new scene below gets the copy. Give the scene index of the copy.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot is empty or does not exist.
+    pub fn duplicate_slot(&mut self, track: TrackId, scene: usize) -> Result<usize, String> {
+        let slot = self.slot_mut(track, scene)?.clone();
+        let below = scene + 1;
+        let free = below < self.project.scenes().len() && self.project.slot(track, below).is_none();
+        let map = scene_map(self.project.scenes().len(), |order| {
+            if !free {
+                order.insert(below, None);
+            }
+        });
+        self.checkpoint("Duplicate clip", None);
+        if !free {
+            let name = format!("Scene {}", self.project.scenes().len() + 1);
+            self.project.insert_scene(below, SceneModel::new(name));
+        }
+        let _ = self.project.set_slot(track, below, Some(slot));
+        self.rebuild_after_scene_change(map);
+        Ok(below)
+    }
+
+    /// Move the clip of a slot to another slot, also on another track. With
+    /// `copy`, the source slot keeps its clip. The clip of the target slot goes away.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the source slot is empty, a slot does not exist, or
+    /// the clip type does not fit the target track.
+    pub fn move_slot(
+        &mut self,
+        from: (TrackId, usize),
+        to: (TrackId, usize),
+        copy: bool,
+    ) -> Result<(), String> {
+        let slot = self.slot_mut(from.0, from.1)?.clone();
+        self.check_slot(to.0, to.1)?;
+        if from == to {
+            return Ok(());
+        }
+        let slot = self.fitted_slot(slot, to.0)?;
+        self.checkpoint(if copy { "Copy clip" } else { "Move clip" }, None);
+        if !copy {
+            let _ = self.project.set_slot(from.0, from.1, None);
+        }
+        let _ = self.project.set_slot(to.0, to.1, Some(slot));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Check that a scene exists.
+    fn check_scene(&self, scene: usize) -> Result<(), String> {
+        if scene < self.project.scenes().len() {
+            Ok(())
+        } else {
+            Err(format!("No scene {}.", scene + 1))
+        }
+    }
+
+    /// Change a scene as one undo step and compile the graph again.
+    fn change_scene(
+        &mut self,
+        scene: usize,
+        label: &str,
+        change: impl FnOnce(&mut SceneModel),
+    ) -> Result<(), String> {
+        self.check_scene(scene)?;
+        // Fast changes of one setting of one scene (a drag) give one undo step.
+        self.checkpoint(label, Some(&format!("{label} {scene}")));
+        if let Some(model) = self.project.scene_mut(scene) {
+            change(model);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Give the slot for a track: an audio clip needs an audio track, a MIDI
+    /// clip a MIDI track. Clip envelopes for devices or an instrument that the
+    /// track does not have go away.
+    fn fitted_slot(&self, mut slot: SlotModel, track: TrackId) -> Result<SlotModel, String> {
+        let model = self
+            .project
+            .track(track)
+            .ok_or_else(|| format!("No track {track}."))?;
+        if slot.clip.midi().is_some() != model.is_midi() {
+            return Err(if model.is_midi() {
+                format!("Track {track} is a MIDI track. Put audio clips on audio tracks.")
+            } else {
+                format!("Track {track} is an audio track. Put MIDI clips on MIDI tracks.")
+            });
+        }
+        slot.envelopes.retain(|lane| envelope_fits(lane, model));
+        Ok(slot)
+    }
+
+    /// Compile the graph after a change of the scene rows. The engine keeps
+    /// the clips that play in their rows with `map` (see [`scene_map`]).
+    pub(super) fn rebuild_after_scene_change(&mut self, map: Vec<Option<usize>>) {
+        self.remap_capture(&map);
+        // The engine reports the new rows later: show them now.
+        let new = |scene: usize| map.get(scene).copied().flatten();
+        for lane in self.session.values_mut() {
+            lane.playing = lane.playing.and_then(new);
+            lane.recording = lane.recording.and_then(new);
+            lane.queued = match lane.queued {
+                Some(Queued::Launch(scene)) => new(scene).map(Queued::Launch),
+                Some(Queued::Record(scene)) => new(scene).map(Queued::Record),
+                other => other,
+            };
+        }
+        let status = &mut self.scenes.status;
+        status.playing = status.playing.and_then(new);
+        status.queued = status.queued.and_then(new);
+        if let Some(rate) = self.sample_rate() {
+            let mut graph = compile_with(&self.project, rate, &mut self.plugins);
+            graph.set_scene_map(map);
+            self.send(Command::SwapGraph(graph));
+        }
+    }
+
+    /// Keep the selected scene in the scene list after a change of the scenes.
+    pub(super) fn limit_scene_selection(&mut self) {
+        self.select_scene(self.scenes.selected);
+    }
+}
+
+/// Give the new index of each of `count` scenes after `change` on the scene order.
+///
+/// `change` gets the old indices in their order and changes the order the
+/// same way as the edit: `None` is a new scene. The result has the new index
+/// of each old scene, or `None` for a removed scene.
+pub(super) fn scene_map(
+    count: usize,
+    change: impl FnOnce(&mut Vec<Option<usize>>),
+) -> Vec<Option<usize>> {
+    let mut order: Vec<Option<usize>> = (0..count).map(Some).collect();
+    change(&mut order);
+    let mut map = vec![None; count];
+    for (new, old) in order.into_iter().enumerate() {
+        if let Some(old) = old {
+            map[old] = Some(new);
+        }
+    }
+    map
+}
+
+/// Tell if a clip envelope can control a part of `track`.
+fn envelope_fits(lane: &AutomationLane, track: &TrackModel) -> bool {
+    match lane.target {
+        AutomationTarget::Device(device, _) => track.devices.iter().any(|d| d.id == device),
+        AutomationTarget::Instrument(_) => track.instrument.is_some(),
+        AutomationTarget::Volume
+        | AutomationTarget::Pan
+        | AutomationTarget::Mute
+        | AutomationTarget::Send(_) => true,
+    }
+}
+
+/// Check a follow action: the chance is 0 to 1, the time is not negative.
+fn checked_follow(follow: FollowAction) -> Result<FollowAction, String> {
+    if !(0.0..=1.0).contains(&follow.chance_a) {
+        return Err("The chance of action A must be 0 to 100 %.".into());
+    }
+    if !follow.linked && (follow.time.is_nan() || follow.time <= 0.0) {
+        return Err("The follow time must be more than 0.".into());
+    }
+    Ok(follow)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use sounder_engine::InstrumentKind;
+    use sounder_model::{FollowKind, MidiClip, Quantization, SlotClip};
+
+    use super::*;
+    use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+    fn midi_slot(name: &str) -> SlotModel {
+        SlotModel::new(
+            name,
+            None,
+            SlotClip::Midi(Arc::new(MidiClip::new(Vec::new(), 3_840.0, true))),
+        )
+    }
+
+    /// A controller with an audio track (1), a MIDI track (2) and two scenes.
+    /// The MIDI track has a clip "a" in scene 1.
+    fn setup() -> Controller {
+        let mut controller = offline_controller();
+        controller.add_track(NewTrack::Audio, None).unwrap();
+        controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+                None,
+            )
+            .unwrap();
+        controller.add_scene("");
+        controller.add_scene("");
+        controller
+            .project
+            .set_slot(TrackId(2), 0, Some(midi_slot("a")))
+            .unwrap();
+        controller
+    }
+
+    fn names(controller: &Controller) -> Vec<String> {
+        controller
+            .project()
+            .scenes()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn scene_edits_are_undo_steps() {
+        let mut controller = setup();
+        controller.rename_scene(0, " Verse ").unwrap();
+        assert!(controller.rename_scene(0, "  ").is_err());
+        controller.set_scene_color(0, Some(3)).unwrap();
+        assert_eq!(controller.duplicate_scene(0), Ok(1));
+        assert_eq!(names(&controller), ["Verse", "Verse", "Scene 2"]);
+        assert_eq!(controller.project().slot(TrackId(2), 1).unwrap().name, "a");
+        controller.move_scene(0, 2).unwrap();
+        assert_eq!(controller.selected_scene(), 2);
+        assert_eq!(controller.project().slot(TrackId(2), 2).unwrap().name, "a");
+        assert_eq!(controller.insert_scene(0), Ok(0));
+        assert_eq!(controller.project().scenes().len(), 4);
+        for _ in 0..4 {
+            controller.undo().unwrap();
+        }
+        assert_eq!(names(&controller), ["Verse", "Scene 2"]);
+        controller.undo().unwrap();
+        assert_eq!(controller.project().scenes()[0].color, None);
+        assert!(controller.move_scene(0, 5).is_err());
+    }
+
+    #[test]
+    fn scene_map_follows_inserts_moves_and_removes() {
+        assert_eq!(
+            scene_map(3, |order| order.insert(1, None)),
+            [Some(0), Some(2), Some(3)]
+        );
+        assert_eq!(
+            scene_map(3, |order| {
+                let moved = order.remove(2);
+                order.insert(0, moved);
+            }),
+            [Some(1), Some(2), Some(0)]
+        );
+        assert_eq!(
+            scene_map(3, |order| {
+                order.remove(1);
+            }),
+            [Some(0), None, Some(1)]
+        );
+    }
+
+    #[test]
+    fn scene_settings_are_checked() {
+        let mut controller = setup();
+        controller.set_scene_tempo(1, Some(90.0)).unwrap();
+        assert!(controller.set_scene_tempo(1, Some(5.0)).is_err());
+        controller
+            .set_scene_signature(1, TimeSignature::new(6, 8))
+            .unwrap();
+        let bad = FollowAction {
+            chance_a: 2.0,
+            ..FollowAction::default()
+        };
+        assert!(controller.set_scene_follow(1, Some(bad)).is_err());
+        let zero = FollowAction {
+            time: 0.0,
+            ..FollowAction::default()
+        };
+        assert!(controller.set_scene_follow(1, Some(zero)).is_err());
+        controller
+            .set_scene_follow(1, Some(FollowAction::default()))
+            .unwrap();
+        let scene = &controller.project().scenes()[1];
+        assert_eq!(scene.tempo, Some(90.0));
+        assert_eq!(scene.signature, Some((6, 8)));
+        assert_eq!(scene.follow.unwrap().a, FollowKind::Next);
+        assert!(controller.set_scene_tempo(7, None).is_err());
+    }
+
+    #[test]
+    fn scene_selection_stays_in_range() {
+        let mut controller = setup();
+        controller.move_scene_selection(1);
+        assert_eq!(controller.selected_scene(), 1);
+        controller.move_scene_selection(5);
+        assert_eq!(controller.selected_scene(), 1);
+        controller.move_scene_selection(-3);
+        assert_eq!(controller.selected_scene(), 0);
+        controller.select_scene(1);
+        controller.remove_scene(1).unwrap();
+        assert_eq!(controller.selected_scene(), 0);
+        assert!(controller.launch_scene_with_velocity(4, 100).is_err());
+    }
+
+    #[test]
+    fn slot_launch_settings_are_saved_in_slot() {
+        let mut controller = setup();
+        let launch = ClipLaunch {
+            quantization: Some(Quantization::Eighth),
+            legato: true,
+            velocity: 3.0,
+            follow: Some(FollowAction::default()),
+        };
+        controller.set_slot_launch(TrackId(2), 0, launch).unwrap();
+        let saved = controller.project().slot(TrackId(2), 0).unwrap().launch;
+        assert_eq!(saved.velocity, 1.0);
+        assert!(saved.legato);
+        assert!(controller.set_slot_launch(TrackId(2), 1, launch).is_err());
+    }
+
+    #[test]
+    fn copy_paste_duplicate_and_move_slots() {
+        let mut controller = setup();
+        assert!(controller.paste_slot(TrackId(2), 1).is_err());
+        controller.copy_slot(TrackId(2), 0).unwrap();
+        assert!(controller.has_slot_clipboard());
+        controller.paste_slot(TrackId(2), 1).unwrap();
+        assert_eq!(controller.project().slot(TrackId(2), 1).unwrap().name, "a");
+        // A MIDI clip does not go to an audio track.
+        assert!(controller.paste_slot(TrackId(1), 0).is_err());
+        assert!(
+            controller
+                .move_slot((TrackId(2), 0), (TrackId(1), 0), false)
+                .is_err()
+        );
+
+        // Slot 2 is full: the duplicate makes a new scene 3.
+        assert_eq!(controller.duplicate_slot(TrackId(2), 1), Ok(2));
+        assert_eq!(controller.project().scenes().len(), 3);
+        controller
+            .move_slot((TrackId(2), 2), (TrackId(2), 0), false)
+            .unwrap();
+        assert!(controller.project().slot(TrackId(2), 2).is_none());
+        controller
+            .move_slot((TrackId(2), 0), (TrackId(2), 2), true)
+            .unwrap();
+        assert!(controller.project().slot(TrackId(2), 0).is_some());
+        assert!(controller.project().slot(TrackId(2), 2).is_some());
+    }
+
+    #[test]
+    fn capture_needs_playing_clips() {
+        let mut controller = setup();
+        assert!(controller.capture_scene().is_err());
+        let lane = sounder_engine::LaneStatus {
+            playing: Some(0),
+            queued: None,
+            arrangement: false,
+            recording: None,
+            since: 0.0,
+            changed_at: 0.0,
+        };
+        controller.session.insert(TrackId(2), lane);
+        assert_eq!(controller.capture_scene(), Ok(1));
+        assert_eq!(controller.project().scenes().len(), 3);
+        assert_eq!(controller.project().slot(TrackId(2), 1).unwrap().name, "a");
+        assert!(controller.project().slot(TrackId(1), 1).is_none());
+        assert_eq!(controller.selected_scene(), 1);
+    }
+
+    #[test]
+    fn moved_clip_loses_envelopes_of_missing_devices() {
+        let controller = setup();
+        let mut slot = midi_slot("b");
+        slot.envelopes = vec![
+            AutomationLane::new(AutomationTarget::Volume),
+            AutomationLane::new(AutomationTarget::Device(sounder_engine::DeviceId(99), 0)),
+        ];
+        let fitted = controller.fitted_slot(slot, TrackId(2)).unwrap();
+        assert_eq!(fitted.envelopes.len(), 1);
+    }
+}
