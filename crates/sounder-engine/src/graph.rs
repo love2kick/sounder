@@ -55,7 +55,8 @@ use sounder_dsp::{
 };
 use sounder_model::{
     ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, MidiInputRoute,
-    MidiOutputRoute, Monitor, Project, RecordedEvent, ReturnId, TimelineContent, TrackId,
+    MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent, ReturnId, TimelineContent,
+    TrackId,
 };
 
 use crate::automation::{
@@ -68,6 +69,7 @@ use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::plugins::{NoPlugins, PluginProvider};
+use crate::rack::Rack;
 use crate::scenes::SceneNode;
 use crate::session::{FinishedRecording, LaneStatus, SessionLane};
 use crate::workers::WorkerPool;
@@ -568,10 +570,17 @@ fn instrument_node(
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
         InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample(0))),
-        InstrumentKind::Drums => Box::new(DrumMachine::new(
-            rate,
+        InstrumentKind::Drums => Box::new(Rack::drums(
+            DrumMachine::new(rate, &model.params, std::array::from_fn(sample)),
+            &model.pad_chains,
+            sample_rate,
+            plugins,
+        )),
+        InstrumentKind::Rack => Box::new(Rack::instruments(
+            model.rack.as_deref().unwrap_or(&RackModel::default()),
             &model.params,
-            std::array::from_fn(sample),
+            sample_rate,
+            plugins,
         )),
         InstrumentKind::Plugin => plugins.instrument(track, model, sample_rate),
     };
@@ -584,6 +593,11 @@ fn instrument_node(
         params: model.params.clone(),
         instrument,
     }
+}
+
+/// The rack of an instrument node: an instrument rack or a drum machine.
+fn rack_of(node: &mut InstrumentNode) -> Option<&mut Rack> {
+    node.instrument.as_any_mut()?.downcast_mut::<Rack>()
 }
 
 impl RenderGraph {
@@ -632,6 +646,15 @@ impl RenderGraph {
             let mut moved = false;
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
                 && node.kind == old_node.kind
+                && node.samples == old_node.samples
+                && let (Some(rack), Some(old_rack)) = (rack_of(node), rack_of(old_node))
+            {
+                rack.take_state_from(old_rack);
+                moved = true;
+            } else if let (Some(node), Some(old_node)) =
+                (&mut track.instrument, &mut previous.instrument)
+                && node.kind == old_node.kind
+                && !matches!(node.kind, InstrumentKind::Drums | InstrumentKind::Rack)
                 && node.samples == old_node.samples
                 && node.instrument.instance_key() == old_node.instrument.instance_key()
                 && node.instrument.latency() == old_node.instrument.latency()
@@ -780,6 +803,16 @@ impl RenderGraph {
             || self
                 .chains_mut()
                 .any(|chain| chain.set_param(device, index, value))
+            || self
+                .instrument_racks_mut()
+                .any(|rack| rack.set_device_param(device, index, value))
+    }
+
+    /// The racks of the track instruments: instrument racks and drum machines.
+    fn instrument_racks_mut(&mut self) -> impl Iterator<Item = &mut Rack> {
+        self.tracks
+            .iter_mut()
+            .filter_map(|t| t.instrument.as_mut().and_then(rack_of))
     }
 
     /// Turn the bypass of a device on or off. Give `false` if the device is not in the graph.
@@ -790,6 +823,9 @@ impl RenderGraph {
             || self
                 .chains_mut()
                 .any(|chain| chain.set_bypass(device, bypass))
+            || self
+                .instrument_racks_mut()
+                .any(|rack| rack.set_device_bypass(device, bypass))
     }
 
     /// Tell if the graph has the device.
@@ -908,6 +944,9 @@ impl RenderGraph {
     pub(crate) fn take_device_meters(&mut self, mut report: impl FnMut(DeviceId, DeviceMeter)) {
         for chain in self.chains_mut() {
             chain.take_meters(&mut report);
+        }
+        for rack in self.instrument_racks_mut() {
+            rack.take_meters(&mut report);
         }
     }
 
@@ -1302,7 +1341,9 @@ impl TrackNode {
                 self.source_frame(end, &mut next_input, context);
                 end += 1;
             }
-            if self.instrument.is_some() {
+            if let Some(node) = &mut self.instrument {
+                // A rack processes its chains over the part.
+                node.instrument.render_block(&mut self.chain[start..end]);
                 // The time of the clips and the instrument: the instrument uses most of it.
                 self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
             }
@@ -1553,10 +1594,16 @@ impl TrackNode {
                     send.automate(value);
                 }
             }
-            LaneTarget::Device(id, index) => match value {
-                Some(value) => self.devices.automate_param(id, index, value),
-                None => self.devices.restore_param(id, index),
-            },
+            LaneTarget::Device(id, index) => {
+                if self.devices.has_device(id) {
+                    match value {
+                        Some(value) => self.devices.automate_param(id, index, value),
+                        None => self.devices.restore_param(id, index),
+                    }
+                } else if let Some(rack) = self.instrument.as_mut().and_then(rack_of) {
+                    rack.automate_device_param(id, index, value);
+                }
+            }
             LaneTarget::Instrument(index) => {
                 if let Some(node) = &mut self.instrument {
                     let model = node.params.get(index).copied();
@@ -2053,6 +2100,8 @@ mod tests {
             params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
             samples: Vec::new(),
             plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -2062,34 +2111,48 @@ mod tests {
     }
 
     #[test]
-    fn drum_pad_output_skips_track_channel() {
+    fn drum_pad_chain_plays_through_track() {
         use sounder_dsp::drums::{self, OUTPUT, pad_param};
+        use sounder_dsp::effects::utility;
 
         let mut project = Project::new();
         let mut params = sounder_dsp::param::defaults(drums::params());
         params[pad_param(0, OUTPUT)] = 1.0;
+        let mut gain = sounder_dsp::param::defaults(&utility::PARAMS);
+        gain[utility::GAIN] = -36.0;
         let instrument = sounder_model::InstrumentModel {
             kind: InstrumentKind::Drums,
             params,
             samples: Vec::new(),
             plugin: None,
+            rack: None,
+            pad_chains: vec![vec![sounder_model::DeviceModel {
+                id: DeviceId(1),
+                kind: sounder_model::DeviceKind::Utility,
+                params: gain,
+                bypass: false,
+                plugin: None,
+                rack: None,
+            }]],
         };
         let track = project.add_midi_track("drums", Some(instrument));
-        project.add_return("pads");
+        let peak = |project: &Project, note: u8| {
+            let mut graph = compile(project, RATE);
+            graph.track_note(track, note, 127);
+            let out = run(&mut graph, &mut playing_transport(), 4_000);
+            out.iter().fold(0.0_f32, |p, s| p.max(s.abs()))
+        };
+        // Pad 1 (the kick) goes through its chain at -36 dB. Pad 3 (the snare) does not.
+        let kick = peak(&project, drums::FIRST_NOTE);
+        let snare = peak(&project, drums::FIRST_NOTE + 2);
+        assert!(kick > 0.0 && kick < 0.02, "{kick}");
+        assert!(snare > 0.05, "{snare}");
+        // The pad chain output goes through the track channel: the mute stops it.
         project
             .channel_mut(ChannelTarget::Track(track))
             .expect("the track exists")
             .mute = true;
-        let mut graph = compile(&project, RATE);
-        // Pad 1 (the kick) plays to the return track, so the track mute does not stop it.
-        graph.track_note(track, drums::FIRST_NOTE, 127);
-        let out = run(&mut graph, &mut playing_transport(), 4_000);
-        assert!(out.iter().any(|s| s.abs() > 0.05));
-        // Pad 3 (the snare) plays to the main output: the mute stops it.
-        let mut graph = compile(&project, RATE);
-        graph.track_note(track, drums::FIRST_NOTE + 2, 127);
-        let out = run(&mut graph, &mut playing_transport(), 4_000);
-        assert!(out.iter().all(|s| s.abs() < 1e-6));
+        assert!(peak(&project, drums::FIRST_NOTE) < 1e-6);
     }
 
     #[test]

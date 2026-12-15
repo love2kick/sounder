@@ -44,10 +44,29 @@ pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
 
 /// Give the default instrument of a kind.
 pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
+    let rack = (kind == InstrumentKind::Rack).then(|| {
+        let mut chain = sounder_model::RackChain::new("Chain 1");
+        chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth));
+        Box::new(sounder_model::RackModel {
+            chains: vec![chain],
+            ..sounder_model::RackModel::default()
+        })
+    });
     InstrumentModel {
         kind,
         params: sounder_dsp::param::defaults(instrument_params(kind)),
         samples: Vec::new(),
+        plugin: None,
+        rack,
+        pad_chains: Vec::new(),
+    }
+}
+
+/// Give the default instrument of a chain of an instrument rack.
+pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainInstrument {
+    sounder_model::ChainInstrument {
+        kind,
+        params: sounder_dsp::param::defaults(instrument_params(kind)),
         plugin: None,
     }
 }
@@ -116,6 +135,9 @@ impl Controller {
         let value = info.clamp(value);
         if let Some(stored) = instrument.params.get_mut(index) {
             *stored = value;
+        }
+        if instrument.kind == InstrumentKind::Rack {
+            self.apply_macro(sounder_model::RackOwner::Instrument(track), index, value);
         }
         self.send(Command::SetInstrumentParam(track, index, value));
         self.touch_parameter(track, AutomationTarget::Instrument(index), value);

@@ -740,11 +740,18 @@ Pad parameters:
 | Drive              | Saturation before the filter.                                |
 | Level, Pan         | The level in dB and the pan of the pad.                      |
 | Send, Send to      | A send from the pad to a return track (Return 1 to 8).        |
-| Output             | "Main" (the drum track) or a return track. A pad on a return track skips the effects, the volume and the mute of the drum track: the return track is the mixer channel of the pad. |
+| Output             | "Main" (the instrument output) or "Pad chain" (the effects of the pad, then the instrument output). |
 | Reverse            | Play the sample backward.                                    |
 | Velocity to level, Velocity to filter | How much the velocity changes the level and the cutoff. |
 | Choke              | A group from 1 to 8. A pad stops the other pads of its group. The default kit has the hats in group 1: a closed hat stops the open hat. |
 | Mode               | One-shot (the note end has no effect) or Gate (the note end starts the release). |
+
+Pad chains: each pad can have its own effects. Below the pad parameters,
+"Pad N chain" shows the effects of the selected pad. Click "+ Effect" to
+add one: the Output of the pad changes to "Pad chain". The pad chain output
+goes to the drum track, through its effects, volume and mute. Projects of
+earlier versions with a pad output to a return track open with a pad chain
+that has a copy of the effects of that return track.
 
 The drum machine has 32 voices for all pads. A new note of a pad stops the
 old note of that pad in 3 ms. The Volume parameter is the output level of
@@ -879,6 +886,67 @@ Move and copy devices with the mouse:
 - The compressor lookahead delays the signal. The engine compensates the
   delay on all tracks, return tracks and the master. A change of the
   lookahead makes a new render graph.
+
+### Racks
+
+A rack holds chains in parallel. All chains get the same input, and the
+rack adds their outputs. Three kinds:
+
+| Rack               | Where                           | Chains                                    |
+|--------------------|---------------------------------|-------------------------------------------|
+| Audio effect rack  | Audio effects                   | Audio effects. The Mix knob fades from the input (0 %) to the chains (100 %). A rack without chains lets the input pass. |
+| MIDI effect rack   | MIDI effects (MIDI tracks only) | MIDI effects.                             |
+| Instrument rack    | Instruments                     | A synth and audio effects. The Mix knob is the output level. |
+
+Make a rack:
+
+- Add "Audio effect rack", "MIDI effect rack" or "Instrument rack" from the
+  browser or from the menus.
+- Or select a device and press Ctrl+G (or right-click it → "Group into a
+  rack"): the device goes into a new rack, in its first chain.
+
+The rack box has the knobs on the left and the chains on the right:
+
+- **Macros**: 8 knobs. To connect a knob in a chain to a macro, right-click
+  the knob → "Map to macro" → the macro. One macro can control many
+  parameters. "Macro mappings" shows each mapping with its range (the value
+  at macro 0 % and at 100 %). Click ✕ to remove a mapping. Macros can be
+  automated and learned like other knobs.
+- **Chain select**: a value from 0 to 127. A chain plays only while the
+  value is in its "Select" zone. Map it to a macro or automate it to change
+  sounds.
+- **Chain list**: click a chain name to show its devices below the list.
+  Right-click the name to rename the chain. M mutes the chain, S solos it
+  (then only the soloed chains play). Volume (dB) and Pan change the level and
+  the place of the chain.
+- **Keys** and **Velocity** (instrument and MIDI racks): a note goes only to
+  the chains with the note in their key zone and the velocity in their
+  velocity zone. Use two chains with keys C-1 to B3 and C4 to G9 for a split.
+- "+ Chain" adds a chain. ✕ removes a chain with its devices.
+- Under the list: the devices of the selected chain. In an instrument rack,
+  the chain synth is first ("Instrument" changes it). "+ Effect" adds a device
+  at the end of the chain. Right-click a device for "Insert before",
+  "Insert after" and "Remove".
+
+The presets of a rack keep the chains, the devices and the macro mappings.
+The factory presets are "Parallel compression", "Wide echoes" (audio),
+"Chords on top" (MIDI), "Layered pad" and "Bass and lead split" (instrument).
+
+Limits: a chain of an instrument rack can have only the built-in synth (no
+sampler, no drum machine and no plugin instrument). The meters of the
+devices in an instrument rack do not show in the console `cpu` list.
+
+### Play an instrument
+
+The instrument box of a MIDI track has two rows under its title:
+
+- The arm button (●), the monitor buttons (In, Auto, Off), the MIDI input
+  (port and channel) and the MIDI output (port and channel). These are the
+  same controls as in the mixer strip.
+- A piano strip of two octaves from the octave of the computer keyboard (`Z`
+  and `X` change it). Click a key to play the instrument of this track. The
+  keys that play now are colored: the mouse key, and the computer keys while
+  the track is armed.
 
 ### CLAP plugins
 
@@ -1437,6 +1505,7 @@ the focus.
 | Esc            | Stop the wait of MIDI learn.                     |
 | Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip is selected, in the Session view only when no slot is selected. |
 | Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
+| Ctrl+G     | With a selected device: put the device into a new rack. |
 
 The views have more keys: see [Session view](#4-session-view), [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in
@@ -1585,6 +1654,15 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 |----------------------------------|----------------------------------------------------|
 | `fx <CHANNEL>`                   | Show the device chain of a channel with all parameters and their numbers. |
 | `addfx <CHANNEL> <KIND>`         | Add a device at the end of the chain.              |
+| `rack <RACK>`                    | Show the chains, zones, devices and macro mappings of a rack. RACK is a rack device (`d5`) or a track with an instrument rack (`12`). |
+| `addchain <RACK>`                | Add a chain. A chain of an instrument rack gets a synth. |
+| `removechain <RACK> <CHAIN>`     | Remove a chain (from 1) with its devices.          |
+| `chainfx <RACK> <CHAIN> <KIND>`  | Add a device at the end of a chain.                |
+| `chainzone <RACK> <CHAIN> keys\|vel\|sel <LOW> <HIGH>` | Set the key, velocity or selector zone of a chain (0 to 127). |
+| `chainvol <RACK> <CHAIN> <DB>`   | Set the volume of a chain.                         |
+| `macro <RACK> <M> <DEVICE> <N>`  | Connect macro M (1 to 8) to parameter N of a device in the rack. |
+| `group <DEVICE>`                 | Put a device into a new rack at its place.         |
+| `padfx <TRACK> <PAD> <KIND>`     | Add a device to the chain of a drum pad (from 1).  |
 | `removefx <DEVICE>`              | Remove a device.                                   |
 | `movefx <DEVICE> <POSITION>`     | Move a device to a position in its chain (from 1). |
 | `movefxto <DEVICE> <CHANNEL>`    | Move a device to the end of the chain of another channel. |

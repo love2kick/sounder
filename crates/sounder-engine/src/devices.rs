@@ -23,6 +23,7 @@ use rtrb::Producer;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel};
 
 use crate::plugins::PluginProvider;
+use crate::rack::Rack;
 
 /// The length of a bypass crossfade in seconds.
 const BYPASS_FADE_SECONDS: f32 = 0.01;
@@ -41,6 +42,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Utility => &utility::PARAMS,
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
+        DeviceKind::AudioRack | DeviceKind::MidiRack => crate::rack::rack_params(),
         _ => crate::midi_fx::midi_effect_params(kind).unwrap_or_default(),
     }
 }
@@ -58,7 +60,53 @@ pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     kind == DeviceKind::Compressor && index == compressor::LOOKAHEAD
 }
 
+/// The processing instance of a device: a device or an audio effect rack.
+enum Processor {
+    Device(Box<dyn Device>),
+    Rack(Box<Rack>),
+}
+
+impl Processor {
+    fn device(&self) -> &dyn Device {
+        match self {
+            Self::Device(device) => device.as_ref(),
+            Self::Rack(rack) => rack.as_ref(),
+        }
+    }
+
+    fn device_mut(&mut self) -> &mut dyn Device {
+        match self {
+            Self::Device(device) => device.as_mut(),
+            Self::Rack(rack) => rack.as_mut(),
+        }
+    }
+
+    fn rack_mut(&mut self) -> Option<&mut Rack> {
+        match self {
+            Self::Rack(rack) => Some(rack),
+            Self::Device(_) => None,
+        }
+    }
+}
+
 /// Make the processing instance of a device. Call this in the UI thread: it allocates.
+fn create_processor(
+    model: &DeviceModel,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> Processor {
+    match (&model.rack, model.kind) {
+        (Some(rack), DeviceKind::AudioRack) => Processor::Rack(Box::new(Rack::effects(
+            rack,
+            &model.params,
+            sample_rate,
+            plugins,
+        ))),
+        _ => Processor::Device(create_device(model, sample_rate, plugins)),
+    }
+}
+
+/// Make the processing instance of a device that is not a rack. Call this in the UI thread.
 fn create_device(
     model: &DeviceModel,
     sample_rate: u32,
@@ -68,6 +116,11 @@ fn create_device(
     let params = &model.params;
     match model.kind {
         DeviceKind::Plugin => plugins.effect(model, sample_rate),
+        // A rack without chains: the input passes.
+        DeviceKind::AudioRack => Box::new(Utility::new(
+            rate,
+            &sounder_dsp::param::defaults(&utility::PARAMS),
+        )),
         DeviceKind::Eq => Box::new(Eq::new(rate, params)),
         DeviceKind::Compressor => Box::new(Compressor::new(rate, params)),
         DeviceKind::Delay => Box::new(Echo::new(rate, params)),
@@ -95,7 +148,7 @@ struct DeviceNode {
     id: DeviceId,
     kind: DeviceKind,
     params: Vec<f32>,
-    device: Box<dyn Device>,
+    device: Processor,
     /// The part of the device output in the result: 1 is on, 0 is bypassed.
     active: SmoothedValue,
     /// The dry path, with the latency of the device.
@@ -126,12 +179,12 @@ impl DeviceChain {
             .iter()
             .filter(|model| !model.kind.is_midi())
             .map(|model| {
-                let device = create_device(model, sample_rate, plugins);
+                let device = create_processor(model, sample_rate, plugins);
                 DeviceNode {
                     id: model.id,
                     kind: model.kind,
                     params: model.params.clone(),
-                    dry: DelayLine::new(device.latency() as usize),
+                    dry: DelayLine::new(device.device().latency() as usize),
                     device,
                     active: SmoothedValue::new(if model.bypass { 0.0 } else { 1.0 }, fade),
                     meter: DeviceMeter::default(),
@@ -139,7 +192,7 @@ impl DeviceChain {
                 }
             })
             .collect();
-        let latency = nodes.iter().map(|n| n.device.latency()).sum();
+        let latency = nodes.iter().map(|n| n.device.device().latency()).sum();
         Self { nodes, latency }
     }
 
@@ -152,7 +205,7 @@ impl DeviceChain {
     pub(crate) fn has_plugin(&self) -> bool {
         self.nodes
             .iter()
-            .any(|node| node.device.instance_key() != 0)
+            .any(|node| node.device.device().instance_key() != 0)
     }
 
     /// Process a block of frames in place through all devices.
@@ -168,18 +221,43 @@ impl DeviceChain {
         let mut last = Instant::now();
         for node in &mut self.nodes {
             let mut peak = node.meter.peak;
-            for frame in frames.iter_mut() {
-                let wet = node.device.process(frame.0, frame.1);
-                let dry = node.dry.process(frame.0, frame.1);
-                let active = node.active.next_value();
-                *frame = (
-                    dry.0 + (wet.0 - dry.0) * active,
-                    dry.1 + (wet.1 - dry.1) * active,
-                );
-                peak = peak.max(frame.0.abs()).max(frame.1.abs());
+            match &mut node.device {
+                Processor::Device(device) => {
+                    for frame in frames.iter_mut() {
+                        let wet = device.process(frame.0, frame.1);
+                        let dry = node.dry.process(frame.0, frame.1);
+                        let active = node.active.next_value();
+                        *frame = (
+                            dry.0 + (wet.0 - dry.0) * active,
+                            dry.1 + (wet.1 - dry.1) * active,
+                        );
+                        peak = peak.max(frame.0.abs()).max(frame.1.abs());
+                    }
+                }
+                Processor::Rack(rack) => {
+                    // The rack processes the block. The dry path of the bypass
+                    // takes the input frame by frame after it.
+                    for part in frames.chunks_mut(crate::graph::MAX_BLOCK) {
+                        let mut input = [(0.0, 0.0); crate::graph::MAX_BLOCK];
+                        input[..part.len()].copy_from_slice(part);
+                        rack.process_block(part);
+                        for (frame, input) in part.iter_mut().zip(input) {
+                            let dry = node.dry.process(input.0, input.1);
+                            let active = node.active.next_value();
+                            *frame = (
+                                dry.0 + (frame.0 - dry.0) * active,
+                                dry.1 + (frame.1 - dry.1) * active,
+                            );
+                            peak = peak.max(frame.0.abs()).max(frame.1.abs());
+                        }
+                    }
+                }
             }
             node.meter.peak = peak;
-            node.meter.reduction = node.meter.reduction.min(node.device.gain_reduction());
+            node.meter.reduction = node
+                .meter
+                .reduction
+                .min(node.device.device().gain_reduction());
             if let Some(scope) = &mut node.scope {
                 for frame in frames.iter() {
                     // A full queue drops the samples: the display is slow.
@@ -192,10 +270,18 @@ impl DeviceChain {
         }
     }
 
-    /// Give the meter values of each device to `report` and start a new meter interval.
+    /// Give the meter values of each device (also of the devices in racks) to
+    /// `report` and start a new meter interval.
     pub(crate) fn take_meters(&mut self, mut report: impl FnMut(DeviceId, DeviceMeter)) {
+        self.take_meters_dyn(&mut report);
+    }
+
+    fn take_meters_dyn(&mut self, report: &mut dyn FnMut(DeviceId, DeviceMeter)) {
         for node in &mut self.nodes {
             report(node.id, std::mem::take(&mut node.meter));
+            if let Some(rack) = node.device.rack_mut() {
+                rack.take_meters(report);
+            }
         }
     }
 
@@ -238,16 +324,28 @@ impl DeviceChain {
             else {
                 continue;
             };
+            if let (Processor::Rack(rack), Processor::Rack(old_rack)) =
+                (&mut node.device, &mut previous.device)
+            {
+                // A rack keeps its structure from the new model: the chains continue their state.
+                rack.take_state_from(old_rack);
+                if node.dry.frames() == previous.dry.frames() {
+                    node.dry.copy_state_from(&previous.dry);
+                }
+                node.active = crate::mixer::continued(previous.active, node.active.target());
+                node.meter = previous.meter;
+                continue;
+            }
             // A device with a new latency (a new lookahead) starts new.
             // A new plugin instance must not get the old instance.
-            if previous.device.latency() != node.device.latency()
-                || previous.device.instance_key() != node.device.instance_key()
+            if previous.device.device().latency() != node.device.device().latency()
+                || previous.device.device().instance_key() != node.device.device().instance_key()
             {
                 continue;
             }
             std::mem::swap(&mut node.device, &mut previous.device);
             for (index, value) in node.params.iter().enumerate() {
-                node.device.set_param(index, *value);
+                node.device.device_mut().set_param(index, *value);
             }
             node.dry.copy_state_from(&previous.dry);
             node.active = crate::mixer::continued(previous.active, node.active.target());
@@ -256,38 +354,71 @@ impl DeviceChain {
     }
 
     /// Change a parameter. Give `false` if the device is not in this chain.
+    ///
+    /// Also finds the devices in the racks of the chain.
     pub(crate) fn set_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
         let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
-            return false;
+            return self
+                .racks_mut()
+                .any(|rack| rack.set_device_param(id, index, value));
         };
         if let Some(stored) = node.params.get_mut(index) {
             *stored = value;
         }
-        node.device.set_param(index, value);
+        node.device.device_mut().set_param(index, value);
         true
+    }
+
+    /// The racks in the chain.
+    fn racks_mut(&mut self) -> impl Iterator<Item = &mut Rack> {
+        self.nodes.iter_mut().filter_map(|n| n.device.rack_mut())
     }
 
     /// Set a parameter from automation. The value from the model stays stored,
     /// so [`DeviceChain::restore_param`] can bring it back.
     pub(crate) fn automate_param(&mut self, id: DeviceId, index: usize, value: f32) {
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) {
-            node.device.set_param(index, value);
+        match self.nodes.iter_mut().find(|n| n.id == id) {
+            Some(node) => match &mut node.device {
+                Processor::Rack(rack) => rack.automate_param(index, value),
+                Processor::Device(device) => device.set_param(index, value),
+            },
+            None => {
+                for rack in self.racks_mut() {
+                    if rack.automate_device_param(id, index, Some(value)) {
+                        return;
+                    }
+                }
+            }
         }
     }
 
     /// Set a parameter back to its value from the model after automation.
     pub(crate) fn restore_param(&mut self, id: DeviceId, index: usize) {
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id)
-            && let Some(value) = node.params.get(index)
-        {
-            node.device.set_param(index, *value);
+        match self.nodes.iter_mut().find(|n| n.id == id) {
+            Some(node) => match &mut node.device {
+                Processor::Rack(rack) => rack.restore_param(index),
+                Processor::Device(device) => {
+                    if let Some(value) = node.params.get(index) {
+                        device.set_param(index, *value);
+                    }
+                }
+            },
+            None => {
+                for rack in self.racks_mut() {
+                    if rack.automate_device_param(id, index, None) {
+                        return;
+                    }
+                }
+            }
         }
     }
 
     /// Turn the bypass of a device on or off. Give `false` if the device is not in this chain.
     pub(crate) fn set_bypass(&mut self, id: DeviceId, bypass: bool) -> bool {
         let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
-            return false;
+            return self
+                .racks_mut()
+                .any(|rack| rack.set_device_bypass(id, bypass));
         };
         node.active.set_target(if bypass { 0.0 } else { 1.0 });
         true
@@ -295,22 +426,28 @@ impl DeviceChain {
 
     /// Tell all devices the tempo from the samples per tick of the transport.
     pub(crate) fn set_tempo(&mut self, samples_per_tick: f64, sample_rate: f64) {
-        let bpm = sample_rate * 60.0 / (samples_per_tick * TICKS_PER_QUARTER);
+        self.set_bpm(sample_rate * 60.0 / (samples_per_tick * TICKS_PER_QUARTER));
+    }
+
+    /// Tell all devices the tempo in beats per minute.
+    pub(crate) fn set_bpm(&mut self, bpm: f64) {
         for node in &mut self.nodes {
-            node.device.set_tempo(bpm);
+            node.device.device_mut().set_tempo(bpm);
         }
     }
 
     /// Tell all devices the transport.
     pub(crate) fn set_transport(&mut self, transport: &TransportInfo) {
         for node in &mut self.nodes {
-            node.device.set_transport(transport);
+            node.device.device_mut().set_transport(transport);
         }
     }
 
-    /// Tell if the chain has the device.
+    /// Tell if the chain has the device, also in a rack.
     pub(crate) fn has_device(&self, id: DeviceId) -> bool {
-        self.nodes.iter().any(|n| n.id == id)
+        self.nodes.iter().any(|n| {
+            n.id == id || matches!(&n.device, Processor::Rack(rack) if rack.has_device(id))
+        })
     }
 }
 
@@ -341,6 +478,7 @@ mod tests {
             params,
             bypass: false,
             plugin: None,
+            rack: None,
         }
     }
 
@@ -354,6 +492,7 @@ mod tests {
                 params: params.clone(),
                 bypass: false,
                 plugin: None,
+                rack: None,
             };
             let mut device = create_device(&model, RATE, &mut NoPlugins);
             let (l, r) = device.process(0.1, 0.1);

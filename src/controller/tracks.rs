@@ -194,6 +194,8 @@ impl Controller {
                     params: values,
                     samples: Vec::new(),
                     plugin: Some(plugin),
+                    rack: None,
+                    pad_chains: Vec::new(),
                 })
             }
         }

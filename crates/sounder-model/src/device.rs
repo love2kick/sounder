@@ -13,6 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::plugin::PluginRef;
+use crate::rack::RackModel;
 
 /// The ID of a device. Device IDs start at 1 and are not used again in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -54,6 +55,10 @@ pub enum DeviceKind {
     Velocity,
     /// A MIDI effect: changes the note pitches by chance.
     Random,
+    /// A rack of parallel audio effect chains. [`DeviceModel::rack`] has the chains.
+    AudioRack,
+    /// A rack of parallel MIDI effect chains. [`DeviceModel::rack`] has the chains.
+    MidiRack,
 }
 
 impl DeviceKind {
@@ -77,9 +82,14 @@ impl DeviceKind {
         Self::Random,
     ];
 
-    /// Tell if the kind is a MIDI effect.
+    /// Tell if the kind is a MIDI effect or a MIDI rack.
     pub fn is_midi(self) -> bool {
-        Self::MIDI_EFFECTS.contains(&self)
+        self == Self::MidiRack || Self::MIDI_EFFECTS.contains(&self)
+    }
+
+    /// Tell if the kind is a rack.
+    pub fn is_rack(self) -> bool {
+        matches!(self, Self::AudioRack | Self::MidiRack)
     }
 
     /// The lower-case name for commands.
@@ -98,6 +108,8 @@ impl DeviceKind {
             Self::NoteLength => "length",
             Self::Velocity => "velocity",
             Self::Random => "random",
+            Self::AudioRack => "audiorack",
+            Self::MidiRack => "midirack",
         }
     }
 
@@ -117,6 +129,8 @@ impl DeviceKind {
             Self::NoteLength => "Note length",
             Self::Velocity => "Velocity",
             Self::Random => "Random",
+            Self::AudioRack => "Audio effect rack",
+            Self::MidiRack => "MIDI effect rack",
         }
     }
 
@@ -125,6 +139,7 @@ impl DeviceKind {
         Self::ALL
             .into_iter()
             .chain(Self::MIDI_EFFECTS)
+            .chain([Self::AudioRack, Self::MidiRack])
             .find(|k| k.label() == text)
     }
 }
@@ -143,6 +158,9 @@ pub struct DeviceModel {
     /// The external plugin of a [`DeviceKind::Plugin`] device, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
+    /// The chains of a rack, or `None` for other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<Box<RackModel>>,
 }
 
 impl DeviceModel {

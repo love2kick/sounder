@@ -1336,6 +1336,8 @@ mod tests {
                 params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
                 samples: Vec::new(),
                 plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -1481,6 +1483,8 @@ mod tests {
                 params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
                 samples: Vec::new(),
                 plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
             }),
         );
         project.track_mut(track).unwrap().armed = true;

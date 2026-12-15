@@ -54,6 +54,7 @@ pub fn show(
         ui.menu_button("+ Instrument", |ui| {
             menus::instrument_menu(ui, controller, track, actions);
         });
+        input_controls(ui, controller, track, actions);
         return;
     };
     let owner = Owner::Instrument(track.id);
@@ -100,6 +101,8 @@ pub fn show(
     if collapsed {
         return;
     }
+    input_controls(ui, controller, track, actions);
+    piano(ui, track.id, track.armed, actions);
     if instrument.kind == InstrumentKind::Drums {
         super::drums::show(ui, controller, track.id, instrument, actions);
         return;
@@ -119,20 +122,192 @@ pub fn show(
         .as_ref()
         .map(sounder_model::PluginRef::favorite_indices)
         .unwrap_or_default();
-    params::show_device(
-        ui,
-        controller,
-        ("instrument", id.0),
-        instrument_model_params(instrument),
-        &instrument.params,
-        layouts::instrument_layout(instrument.kind),
-        &ParamTarget {
-            learn: |index| LearnTarget::Instrument(id, index),
-            action: |index, value| Action::InstrumentParam(id, index, value),
-            favorites_of: instrument.plugin.as_ref().map(|_| owner),
-            favorites,
-        },
-        actions,
+    let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
+        params::show_device(
+            ui,
+            controller,
+            ("instrument", id.0),
+            instrument_model_params(instrument),
+            &instrument.params,
+            layouts::instrument_layout(instrument.kind),
+            &ParamTarget {
+                learn: |index| Some(LearnTarget::Instrument(id, index)),
+                action: |index, value| Action::InstrumentParam(id, index, value),
+                favorites_of: instrument.plugin.as_ref().map(|_| owner),
+                favorites,
+                mapping: None,
+            },
+            actions,
+        );
+    };
+    match &instrument.rack {
+        // The chains of a rack go to the right of its knobs: the box stays low.
+        Some(rack) => {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| knobs(ui, actions));
+                ui.vertical(|ui| {
+                    super::racks::show(
+                        ui,
+                        controller,
+                        sounder_model::RackOwner::Instrument(id),
+                        rack,
+                        false,
+                        actions,
+                    );
+                });
+            });
+        }
+        None => knobs(ui, actions),
+    }
+}
+
+/// Show the arm, the monitor buttons and the MIDI routes of the track in one row.
+fn input_controls(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        super::routing::show(
+            ui,
+            track,
+            &super::routing::PortNames::of(controller),
+            110.0,
+            actions,
+        );
+    });
+}
+
+/// The state of the computer keyboard for the piano strip.
+#[derive(Debug, Clone, Default)]
+pub struct KeysState {
+    /// The octave of the A key: its note is `(octave + 1) * 12`.
+    pub octave: i32,
+    /// The velocity of the keys.
+    pub velocity: u8,
+    /// The pitches of the held keys.
+    pub held: Vec<u8>,
+}
+
+/// The ID of the [`KeysState`] in the egui data.
+pub fn keys_state_id() -> egui::Id {
+    egui::Id::unique("computer keyboard state")
+}
+
+/// The number of octaves of the piano strip.
+const PIANO_OCTAVES: i32 = 2;
+
+/// The width of a white key of the piano strip in points.
+const WHITE_KEY_WIDTH: f32 = 14.0;
+
+/// The height of the piano strip in points.
+const PIANO_HEIGHT: f32 = 38.0;
+
+/// Show a piano strip of two octaves from the octave of the computer
+/// keyboard. A click plays a note on the instrument of the track. The held
+/// notes (mouse and computer keyboard) show in color.
+fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
+    const WHITE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+    const BLACK: [(i32, f32); 5] = [(1, 1.0), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)];
+    let keys = ui
+        .data(|d| d.get_temp::<KeysState>(keys_state_id()))
+        .unwrap_or(KeysState {
+            octave: 3,
+            velocity: 100,
+            held: Vec::new(),
+        });
+    let base = (keys.octave + 1) * 12;
+    let whites = 7 * PIANO_OCTAVES as usize;
+    let size = egui::vec2(WHITE_KEY_WIDTH * whites as f32, PIANO_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let black_height = PIANO_HEIGHT * 0.6;
+    let pitch_at = |pos: egui::Pos2| -> Option<i32> {
+        let x = pos.x - rect.left();
+        if !rect.contains(pos) {
+            return None;
+        }
+        let octave = (x / (7.0 * WHITE_KEY_WIDTH)).floor() as i32;
+        if pos.y - rect.top() < black_height {
+            for (semitone, at) in BLACK {
+                let center = (octave as f32 * 7.0 + at) * WHITE_KEY_WIDTH;
+                if (x - center).abs() < WHITE_KEY_WIDTH * 0.3 {
+                    return Some(base + octave * 12 + semitone);
+                }
+            }
+        }
+        let white = ((x / WHITE_KEY_WIDTH) as usize).min(whites - 1);
+        Some(base + (white / 7) as i32 * 12 + WHITE[white % 7])
+    };
+    let pressed_id = egui::Id::unique(("piano pressed", track.0));
+    let pressed: Option<u8> = ui.data(|d| d.get_temp(pressed_id)).flatten();
+    let pointer = response.interact_pointer_pos();
+    let now = if response.is_pointer_button_down_on() {
+        pointer
+            .and_then(pitch_at)
+            .and_then(|p| u8::try_from(p).ok())
+            .filter(|p| *p < 128)
+    } else {
+        None
+    };
+    if now != pressed {
+        if let Some(old) = pressed {
+            actions.push(Action::PreviewNote(track, old, 0));
+        }
+        if let Some(new) = now {
+            actions.push(Action::PreviewNote(track, new, keys.velocity));
+        }
+        ui.data_mut(|d| d.insert_temp(pressed_id, now));
+    }
+    let lit = |pitch: i32| {
+        now.is_some_and(|p| i32::from(p) == pitch)
+            || (armed && keys.held.iter().any(|p| i32::from(*p) == pitch))
+    };
+    let painter = ui.painter_at(rect);
+    let accent = ui.visuals().selection.bg_fill;
+    let stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(90));
+    for white in 0..whites {
+        let pitch = base + (white / 7) as i32 * 12 + WHITE[white % 7];
+        let left = rect.left() + white as f32 * WHITE_KEY_WIDTH;
+        let key = egui::Rect::from_min_size(
+            egui::pos2(left, rect.top()),
+            egui::vec2(WHITE_KEY_WIDTH, PIANO_HEIGHT),
+        );
+        let fill = if lit(pitch) {
+            accent
+        } else {
+            egui::Color32::from_gray(225)
+        };
+        painter.rect_filled(key.shrink(0.5), 1.0, fill);
+        painter.rect_stroke(key, 1.0, stroke, egui::StrokeKind::Inside);
+        if white % 7 == 0 {
+            painter.text(
+                egui::pos2(key.center().x, key.bottom() - 2.0),
+                egui::Align2::CENTER_BOTTOM,
+                sounder_dsp::param::note_name(pitch.clamp(0, 127) as u8),
+                egui::FontId::proportional(8.0),
+                egui::Color32::from_gray(60),
+            );
+        }
+    }
+    for octave in 0..PIANO_OCTAVES {
+        for (semitone, at) in BLACK {
+            let pitch = base + octave * 12 + semitone;
+            let center = rect.left() + (octave as f32 * 7.0 + at) * WHITE_KEY_WIDTH;
+            let key = egui::Rect::from_center_size(
+                egui::pos2(center, rect.top() + black_height / 2.0),
+                egui::vec2(WHITE_KEY_WIDTH * 0.6, black_height),
+            );
+            let fill = if lit(pitch) {
+                accent
+            } else {
+                egui::Color32::from_gray(35)
+            };
+            painter.rect_filled(key, 1.0, fill);
+        }
+    }
+    response.on_hover_text(
+        "Click to play the instrument of this track. The colored keys play now.          Z and X change the octave of the computer keyboard.",
     );
 }
 

@@ -1,0 +1,871 @@
+//! Racks in the render graph: parallel chains with macros.
+//!
+//! One type, [`Rack`], has three uses:
+//!
+//! - An audio effect rack in a device chain: all chains get the input of the
+//!   rack, and the rack mixes the sum of the chains with its input.
+//! - An instrument rack: each chain has an instrument and effects. A note goes
+//!   to the chains with the pitch in the key zone, the velocity in the
+//!   velocity zone and the chain selector in the selector zone.
+//! - A drum machine with pad chains: a pad that plays to its chain goes
+//!   through the devices of the pad chain. The other pads go to the main output.
+//!
+//! An instrument (or a drum machine) gives its frames one at a time:
+//! [`Instrument::next_frame`] keeps them, and [`Instrument::render_block`]
+//! processes the chains over the kept frames. So the devices in the chains
+//! process blocks, as in the other chains of the graph.
+//!
+//! The mix of an audio rack fades between the input and the chains. In an
+//! instrument rack, the mix is the output level of the chains.
+//!
+//! Latency: each chain gets a delay to the latency of the slowest chain. The
+//! rack has that latency. The main output of a drum machine gets the same delay.
+
+use sounder_core::level::db_to_gain;
+use sounder_core::midi::ControlKind;
+use sounder_dsp::rack::{MACROS, MIX, PARAMS, SELECTOR};
+use sounder_dsp::{
+    DelayLine, Device, DrumMachine, Instrument, SmoothedValue, Synth, TransportInfo,
+    constant_power_pan,
+};
+use sounder_model::{
+    ChainInstrument, DeviceId, InstrumentKind, MacroMap, MacroTarget, RackChain, RackModel, Zone,
+};
+
+use crate::devices::{DeviceChain, DeviceMeter};
+use crate::graph::MAX_BLOCK;
+use crate::plugins::PluginProvider;
+
+/// The length of a chain gain ramp (volume, pan, mute, solo, selector) in seconds.
+const GAIN_RAMP_SECONDS: f32 = 0.01;
+
+/// The number of drum machine pads.
+const PADS: usize = sounder_dsp::drums::PADS;
+
+/// The parameter list of a rack.
+pub fn rack_params() -> &'static [sounder_dsp::ParamInfo] {
+    &PARAMS
+}
+
+/// The sound source of a rack.
+enum Source {
+    /// An audio effect rack: the input of the rack.
+    Effects,
+    /// An instrument rack: the instruments of the chains.
+    Instruments,
+    /// A drum machine. Chain `pad_chain[p]` gets pad `p`.
+    Drums(Box<DrumMachine>),
+}
+
+/// One chain of a rack.
+struct ChainNode {
+    instrument: Option<Box<dyn Instrument>>,
+    /// The parameter values of the instrument from the model.
+    instrument_params: Vec<f32>,
+    devices: DeviceChain,
+    keys: Zone,
+    velocities: Zone,
+    selector: Zone,
+    volume: f32,
+    pan: f32,
+    mute: bool,
+    solo: bool,
+    left: SmoothedValue,
+    right: SmoothedValue,
+    /// The delay to the latency of the slowest chain.
+    compensation: DelayLine,
+    /// The frames of the current block.
+    buffer: Box<[(f32, f32)]>,
+    /// The pitches that the chain plays now, one bit for each pitch.
+    held: u128,
+}
+
+impl ChainNode {
+    fn latency(&self) -> u32 {
+        self.devices.latency() + self.instrument.as_ref().map_or(0, |i| i.latency())
+    }
+
+    /// Set the gain targets from the chain settings and the selector.
+    fn update_gain(&mut self, selector: u8, any_solo: bool) {
+        let on = !self.mute && (!any_solo || self.solo) && self.selector.contains(selector);
+        let (left, right) = if on {
+            let gain = db_to_gain(self.volume);
+            let (l, r) = constant_power_pan(self.pan);
+            (gain * l, gain * r)
+        } else {
+            (0.0, 0.0)
+        };
+        self.left.set_target(left);
+        self.right.set_target(right);
+    }
+
+    fn accepts(&self, pitch: u8, velocity: u8, selector: u8) -> bool {
+        self.keys.contains(pitch)
+            && self.velocities.contains(velocity)
+            && self.selector.contains(selector)
+    }
+}
+
+/// A rack in the render graph. See the module documentation.
+pub(crate) struct Rack {
+    source: Source,
+    chains: Vec<ChainNode>,
+    /// The chain index of each drum pad, or `None` for the main output.
+    pad_chain: [Option<usize>; PADS],
+    /// The rack parameters from the model: macros, selector, mix.
+    params: [f32; MACROS + 2],
+    maps: Vec<MacroMap>,
+    mix: SmoothedValue,
+    /// The input (audio rack) or the main output (drum machine), with the latency of the rack.
+    dry: DelayLine,
+    /// The input of the current block (audio rack) or the main drum output.
+    input: Box<[(f32, f32)]>,
+    /// The number of frames that the instruments gave since the last block.
+    frames: usize,
+    latency: u32,
+}
+
+impl Rack {
+    /// Make an audio effect rack. Call this in the UI thread: it allocates.
+    pub(crate) fn effects(
+        model: &RackModel,
+        params: &[f32],
+        sample_rate: u32,
+        plugins: &mut dyn PluginProvider,
+    ) -> Self {
+        let chains = model
+            .chains
+            .iter()
+            .map(|c| chain_node(c, None, sample_rate, plugins))
+            .collect();
+        Self::new(Source::Effects, chains, model, params, sample_rate)
+    }
+
+    /// Make an instrument rack. Call this in the UI thread: it allocates.
+    pub(crate) fn instruments(
+        model: &RackModel,
+        params: &[f32],
+        sample_rate: u32,
+        plugins: &mut dyn PluginProvider,
+    ) -> Self {
+        let chains = model
+            .chains
+            .iter()
+            .map(|c| {
+                let instrument = c
+                    .instrument
+                    .as_ref()
+                    .and_then(|i| chain_instrument(i, sample_rate));
+                chain_node(c, instrument, sample_rate, plugins)
+            })
+            .collect();
+        Self::new(Source::Instruments, chains, model, params, sample_rate)
+    }
+
+    /// Make a drum machine with pad chains. `chains` has the device list of
+    /// each pad: an empty list plays to the main output. Call this in the UI thread.
+    pub(crate) fn drums(
+        machine: DrumMachine,
+        chains: &[Vec<sounder_model::DeviceModel>],
+        sample_rate: u32,
+        plugins: &mut dyn PluginProvider,
+    ) -> Self {
+        let mut pad_chain = [None; PADS];
+        let mut nodes = Vec::new();
+        for (pad, devices) in chains.iter().enumerate().take(PADS) {
+            if devices.is_empty() {
+                continue;
+            }
+            let mut chain = RackChain::new(String::new());
+            chain.devices.clone_from(devices);
+            pad_chain[pad] = Some(nodes.len());
+            nodes.push(chain_node(&chain, None, sample_rate, plugins));
+        }
+        let mut rack = Self::new(
+            Source::Drums(Box::new(machine)),
+            nodes,
+            &RackModel::default(),
+            &[],
+            sample_rate,
+        );
+        rack.pad_chain = pad_chain;
+        rack.params[MIX] = 1.0;
+        rack.mix = SmoothedValue::new(1.0, 0);
+        rack
+    }
+
+    fn new(
+        source: Source,
+        mut chains: Vec<ChainNode>,
+        model: &RackModel,
+        params: &[f32],
+        sample_rate: u32,
+    ) -> Self {
+        let mut values = [0.0; MACROS + 2];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = params.get(index).copied().unwrap_or(PARAMS[index].default);
+        }
+        let latency = chains.iter().map(ChainNode::latency).max().unwrap_or(0);
+        for chain in &mut chains {
+            chain.compensation = DelayLine::new((latency - chain.latency()) as usize);
+        }
+        let ramp = SmoothedValue::ramp_samples_for(GAIN_RAMP_SECONDS, sample_rate as f32);
+        let mut rack = Self {
+            source,
+            chains,
+            pad_chain: [None; PADS],
+            params: values,
+            maps: model.maps.clone(),
+            mix: SmoothedValue::new(values[MIX], ramp),
+            dry: DelayLine::new(latency as usize),
+            input: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+            frames: 0,
+            latency,
+        };
+        rack.update_gains();
+        for chain in &mut rack.chains {
+            // The chains start at their gains: no fade in at the start.
+            chain.left = SmoothedValue::new(chain.left.target(), ramp);
+            chain.right = SmoothedValue::new(chain.right.target(), ramp);
+        }
+        rack
+    }
+
+    fn selector(&self) -> u8 {
+        self.params[SELECTOR].round().clamp(0.0, 127.0) as u8
+    }
+
+    fn update_gains(&mut self) {
+        let selector = self.selector();
+        let any_solo = self.chains.iter().any(|c| c.solo);
+        for chain in &mut self.chains {
+            chain.update_gain(selector, any_solo);
+        }
+    }
+
+    /// Process a block of an audio effect rack in place. Does not allocate.
+    pub(crate) fn process_block(&mut self, frames: &mut [(f32, f32)]) {
+        for part in frames.chunks_mut(MAX_BLOCK) {
+            let count = part.len();
+            self.input[..count].copy_from_slice(part);
+            for chain in &mut self.chains {
+                chain.buffer[..count].copy_from_slice(part);
+                chain.devices.process_block(&mut chain.buffer[..count]);
+            }
+            for (index, frame) in part.iter_mut().enumerate() {
+                let input = self.input[index];
+                let dry = self.dry.process(input.0, input.1);
+                // A rack without chains lets the input pass.
+                let wet = if self.chains.is_empty() {
+                    dry
+                } else {
+                    self.mix_frame(index)
+                };
+                let mix = self.mix.next_value();
+                *frame = (dry.0 + (wet.0 - dry.0) * mix, dry.1 + (wet.1 - dry.1) * mix);
+            }
+        }
+    }
+
+    /// Give the sum of the chains at frame `index` of their buffers, after the
+    /// latency compensation and the chain gains.
+    fn mix_frame(&mut self, index: usize) -> (f32, f32) {
+        let mut sum = (0.0, 0.0);
+        for chain in &mut self.chains {
+            let (left, right) = chain.buffer[index];
+            let (left, right) = chain.compensation.process(left, right);
+            sum.0 += left * chain.left.next_value();
+            sum.1 += right * chain.right.next_value();
+        }
+        sum
+    }
+
+    /// Set a rack parameter or, through the macro mappings, the mapped
+    /// parameters. `store` keeps the value as the model value: automation
+    /// does not store it, so [`Rack::restore_param`] can bring it back.
+    fn apply_param(&mut self, index: usize, value: f32, store: bool) {
+        if store && let Some(stored) = self.params.get_mut(index) {
+            *stored = value;
+        }
+        match index {
+            SELECTOR => {
+                let previous = self.params[SELECTOR];
+                self.params[SELECTOR] = value;
+                self.update_gains();
+                if !store {
+                    self.params[SELECTOR] = previous;
+                    // Automation: the gains follow the automated value. The
+                    // model value comes back with `restore_param`.
+                }
+            }
+            MIX => self.mix.set_target(value.clamp(0.0, 1.0)),
+            index if index < MACROS => {
+                for map_index in 0..self.maps.len() {
+                    let map = self.maps[map_index];
+                    if map.index == index {
+                        self.set_target(map.target, map.value(value));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_target(&mut self, target: MacroTarget, value: f32) {
+        match target {
+            MacroTarget::Device(id, param) => {
+                for chain in &mut self.chains {
+                    if chain.devices.set_param(id, param, value) {
+                        return;
+                    }
+                }
+            }
+            MacroTarget::ChainInstrument(chain, param) => {
+                if let Some(chain) = self.chains.get_mut(chain) {
+                    if let Some(stored) = chain.instrument_params.get_mut(param) {
+                        *stored = value;
+                    }
+                    if let Some(instrument) = &mut chain.instrument {
+                        instrument.set_param(param, value);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Set a rack parameter from automation.
+    pub(crate) fn automate_param(&mut self, index: usize, value: f32) {
+        self.apply_param(index, value, false);
+    }
+
+    /// Set a rack parameter back to its model value after automation.
+    pub(crate) fn restore_param(&mut self, index: usize) {
+        if let Some(value) = self.params.get(index).copied() {
+            self.apply_param(index, value, true);
+        }
+    }
+
+    /// Change a parameter of a device in a chain. Give `false` if no chain has the device.
+    pub(crate) fn set_device_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        self.chains
+            .iter_mut()
+            .any(|c| c.devices.set_param(id, index, value))
+    }
+
+    /// Set a parameter of a device in a chain from automation, or back to the model value.
+    pub(crate) fn automate_device_param(
+        &mut self,
+        id: DeviceId,
+        index: usize,
+        value: Option<f32>,
+    ) -> bool {
+        for chain in &mut self.chains {
+            if chain.devices.has_device(id) {
+                match value {
+                    Some(value) => chain.devices.automate_param(id, index, value),
+                    None => chain.devices.restore_param(id, index),
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Turn the bypass of a device in a chain on or off. Give `false` if no chain has it.
+    pub(crate) fn set_device_bypass(&mut self, id: DeviceId, bypass: bool) -> bool {
+        self.chains
+            .iter_mut()
+            .any(|c| c.devices.set_bypass(id, bypass))
+    }
+
+    /// Tell if a chain has the device.
+    pub(crate) fn has_device(&self, id: DeviceId) -> bool {
+        self.chains.iter().any(|c| c.devices.has_device(id))
+    }
+
+    /// Tell if a chain has a plugin instance.
+    pub(crate) fn has_plugin(&self) -> bool {
+        self.chains.iter().any(|c| c.devices.has_plugin())
+    }
+
+    /// Give the meter values of the devices in the chains to `report`.
+    pub(crate) fn take_meters(&mut self, report: &mut dyn FnMut(DeviceId, DeviceMeter)) {
+        for chain in &mut self.chains {
+            chain.devices.take_meters(&mut *report);
+        }
+    }
+
+    /// Tell all chains the tempo in beats per minute.
+    pub(crate) fn set_bpm(&mut self, bpm: f64) {
+        for chain in &mut self.chains {
+            chain.devices.set_bpm(bpm);
+            if let Some(instrument) = &mut chain.instrument {
+                instrument.set_tempo(bpm);
+            }
+        }
+        if let Source::Drums(machine) = &mut self.source {
+            machine.set_tempo(bpm);
+        }
+    }
+
+    /// Tell all chains the transport.
+    pub(crate) fn tell_transport(&mut self, transport: &TransportInfo) {
+        for chain in &mut self.chains {
+            chain.devices.set_transport(transport);
+            if let Some(instrument) = &mut chain.instrument {
+                instrument.set_transport(transport);
+            }
+        }
+        if let Source::Drums(machine) = &mut self.source {
+            machine.set_transport(transport);
+        }
+    }
+
+    /// Continue the state of `old`: the voices, the chain devices and the delays.
+    ///
+    /// Chains match by their index. A chain instrument of the same kind moves
+    /// with its voices. A drum machine moves with its voices. Does not
+    /// allocate: the instances swap, and the UI thread frees `old`.
+    pub(crate) fn take_state_from(&mut self, old: &mut Rack) {
+        if let (Source::Drums(new), Source::Drums(previous)) = (&mut self.source, &mut old.source) {
+            std::mem::swap(new, previous);
+            sounder_dsp::load_params(new.as_mut(), previous.params());
+        }
+        for (index, chain) in self.chains.iter_mut().enumerate() {
+            let Some(previous) = old.chains.get_mut(index) else {
+                continue;
+            };
+            chain.devices.take_state_from(&mut previous.devices);
+            if chain.compensation.frames() == previous.compensation.frames() {
+                chain.compensation.copy_state_from(&previous.compensation);
+            }
+            chain.left = crate::mixer::continued(previous.left, chain.left.target());
+            chain.right = crate::mixer::continued(previous.right, chain.right.target());
+            if let (Some(new), Some(instrument)) = (&mut chain.instrument, &mut previous.instrument)
+                && chain.instrument_params.len() == previous.instrument_params.len()
+            {
+                std::mem::swap(new, instrument);
+                for (param, value) in chain.instrument_params.iter().enumerate() {
+                    new.set_param(param, *value);
+                }
+                chain.held = previous.held;
+            }
+        }
+        if self.dry.frames() == old.dry.frames() {
+            self.dry.copy_state_from(&old.dry);
+        }
+        self.mix = crate::mixer::continued(old.mix, self.mix.target());
+    }
+}
+
+/// Make a chain node. Call this in the UI thread.
+fn chain_node(
+    chain: &RackChain,
+    instrument: Option<Box<dyn Instrument>>,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> ChainNode {
+    let ramp = SmoothedValue::ramp_samples_for(GAIN_RAMP_SECONDS, sample_rate as f32);
+    ChainNode {
+        instrument,
+        instrument_params: chain
+            .instrument
+            .as_ref()
+            .map_or_else(Vec::new, |i| i.params.clone()),
+        devices: DeviceChain::new(&chain.devices, sample_rate, plugins),
+        keys: chain.keys,
+        velocities: chain.velocities,
+        selector: chain.selector,
+        volume: chain.volume_db,
+        pan: chain.pan,
+        mute: chain.mute,
+        solo: chain.solo,
+        left: SmoothedValue::new(0.0, ramp),
+        right: SmoothedValue::new(0.0, ramp),
+        compensation: DelayLine::new(0),
+        buffer: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+        held: 0,
+    }
+}
+
+/// Make the instrument of a chain, or `None` for a kind that a chain cannot have.
+fn chain_instrument(model: &ChainInstrument, sample_rate: u32) -> Option<Box<dyn Instrument>> {
+    match model.kind {
+        InstrumentKind::Synth => Some(Box::new(Synth::new(sample_rate as f32, &model.params))),
+        _ => None,
+    }
+}
+
+impl Device for Rack {
+    fn set_param(&mut self, index: usize, value: f32) {
+        self.apply_param(index, value, true);
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let mut frame = [(left, right)];
+        self.process_block(&mut frame);
+        frame[0]
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn set_tempo(&mut self, bpm: f64) {
+        self.set_bpm(bpm);
+    }
+
+    fn set_transport(&mut self, transport: &TransportInfo) {
+        self.tell_transport(transport);
+    }
+
+    fn instance_key(&self) -> u64 {
+        // A rack is never the same instance as a plugin. A rack with a plugin
+        // must run on the audio thread: see `has_plugin`.
+        u64::from(self.has_plugin())
+    }
+}
+
+impl Instrument for Rack {
+    fn note_on(&mut self, pitch: u8, velocity: u8) {
+        if let Source::Drums(machine) = &mut self.source {
+            machine.note_on(pitch, velocity);
+            return;
+        }
+        let selector = self.selector();
+        let bit = 1u128 << (pitch & 0x7f);
+        for chain in &mut self.chains {
+            if !chain.accepts(pitch, velocity, selector) {
+                continue;
+            }
+            if let Some(instrument) = &mut chain.instrument {
+                instrument.note_on(pitch, velocity);
+                chain.held |= bit;
+            }
+        }
+    }
+
+    fn note_off(&mut self, pitch: u8) {
+        if let Source::Drums(machine) = &mut self.source {
+            machine.note_off(pitch);
+            return;
+        }
+        let bit = 1u128 << (pitch & 0x7f);
+        for chain in &mut self.chains {
+            if chain.held & bit != 0 {
+                chain.held &= !bit;
+                if let Some(instrument) = &mut chain.instrument {
+                    instrument.note_off(pitch);
+                }
+            }
+        }
+    }
+
+    fn release_all(&mut self) {
+        if let Source::Drums(machine) = &mut self.source {
+            machine.release_all();
+        }
+        for chain in &mut self.chains {
+            chain.held = 0;
+            if let Some(instrument) = &mut chain.instrument {
+                instrument.release_all();
+            }
+        }
+    }
+
+    fn next_frame(&mut self) -> (f32, f32) {
+        self.next_frame_aux(&mut [])
+    }
+
+    fn next_frame_aux(&mut self, aux: &mut [(f32, f32)]) -> (f32, f32) {
+        let index = self.frames;
+        if index >= MAX_BLOCK {
+            // The graph calls `render_block` at least every `MAX_BLOCK` frames.
+            return (0.0, 0.0);
+        }
+        self.frames += 1;
+        match &mut self.source {
+            Source::Effects => {}
+            Source::Instruments => {
+                for chain in &mut self.chains {
+                    chain.buffer[index] = match &mut chain.instrument {
+                        Some(instrument) => instrument.next_frame(),
+                        None => (0.0, 0.0),
+                    };
+                }
+            }
+            Source::Drums(machine) => {
+                let mut pads = [(0.0, 0.0); PADS];
+                let mut main = machine.next_frame_pads(aux, &mut pads);
+                for (pad, output) in pads.iter().enumerate() {
+                    match self.pad_chain[pad] {
+                        Some(chain) => self.chains[chain].buffer[index] = *output,
+                        None => {
+                            main.0 += output.0;
+                            main.1 += output.1;
+                        }
+                    }
+                }
+                self.input[index] = main;
+            }
+        }
+        (0.0, 0.0)
+    }
+
+    fn render_block(&mut self, out: &mut [(f32, f32)]) {
+        let count = self.frames.min(out.len());
+        self.frames = 0;
+        let drums = matches!(self.source, Source::Drums(_));
+        for chain in &mut self.chains {
+            chain.devices.process_block(&mut chain.buffer[..count]);
+        }
+        for (index, frame) in out.iter_mut().enumerate().take(count) {
+            let (left, right) = self.mix_frame(index);
+            // In an instrument rack, the mix is the output level of the chains.
+            let level = if drums { 1.0 } else { self.mix.next_value() };
+            frame.0 += left * level;
+            frame.1 += right * level;
+            if drums {
+                let main = self.input[index];
+                let (left, right) = self.dry.process(main.0, main.1);
+                frame.0 += left;
+                frame.1 += right;
+            }
+        }
+    }
+
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        if let Source::Drums(machine) = &mut self.source {
+            machine.control(kind, value);
+        }
+        for instrument in self.chains.iter_mut().filter_map(|c| c.instrument.as_mut()) {
+            instrument.control(kind, value);
+        }
+    }
+
+    fn active_voices(&self) -> usize {
+        let chains: usize = self
+            .chains
+            .iter()
+            .filter_map(|c| c.instrument.as_ref())
+            .map(|i| i.active_voices())
+            .sum();
+        match &self.source {
+            Source::Drums(machine) => chains + machine.active_voices(),
+            _ => chains,
+        }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_dsp::effects::utility;
+    use sounder_dsp::param::defaults;
+    use sounder_model::{DeviceKind, DeviceModel};
+
+    use super::*;
+    use crate::devices::device_params;
+    use crate::plugins::NoPlugins;
+
+    const RATE: u32 = 48_000;
+
+    fn utility(id: u32, gain_db: f32) -> DeviceModel {
+        let mut params = defaults(device_params(DeviceKind::Utility));
+        params[utility::GAIN] = gain_db;
+        DeviceModel {
+            id: DeviceId(id),
+            kind: DeviceKind::Utility,
+            params,
+            bypass: false,
+            plugin: None,
+            rack: None,
+        }
+    }
+
+    fn chain(devices: Vec<DeviceModel>) -> RackChain {
+        let mut chain = RackChain::new("c");
+        chain.devices = devices;
+        chain
+    }
+
+    fn settle(rack: &mut Rack, input: f32) -> f32 {
+        let mut out = 0.0;
+        for _ in 0..20 {
+            let mut block = [(input, input); 128];
+            rack.process_block(&mut block);
+            out = block[127].0;
+        }
+        out
+    }
+
+    #[test]
+    fn audio_rack_adds_chains_and_mixes_with_input() {
+        // Two chains at -6 dB each: 0.5 + 0.5 = 1.
+        let model = RackModel {
+            chains: vec![
+                chain(vec![utility(1, -6.0206)]),
+                chain(vec![utility(2, -6.0206)]),
+            ],
+            ..RackModel::default()
+        };
+        let mut params = defaults(&PARAMS);
+        let mut rack = Rack::effects(&model, &params, RATE, &mut NoPlugins);
+        assert!((settle(&mut rack, 0.5) - 0.5).abs() < 1e-3);
+        // Mix 0 gives the input.
+        params[MIX] = 0.0;
+        rack.set_param(MIX, 0.0);
+        assert!((settle(&mut rack, 0.25) - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn rack_without_chains_passes_the_input() {
+        let mut rack = Rack::effects(
+            &RackModel::default(),
+            &defaults(&PARAMS),
+            RATE,
+            &mut NoPlugins,
+        );
+        assert_eq!(settle(&mut rack, 0.3), 0.3);
+    }
+
+    #[test]
+    fn selector_and_solo_choose_chains() {
+        let mut low = chain(vec![utility(1, 0.0)]);
+        low.selector = Zone { low: 0, high: 63 };
+        let mut high = chain(vec![utility(2, -6.0206)]);
+        high.selector = Zone { low: 64, high: 127 };
+        let model = RackModel {
+            chains: vec![low, high],
+            ..RackModel::default()
+        };
+        let mut rack = Rack::effects(&model, &defaults(&PARAMS), RATE, &mut NoPlugins);
+        assert!((settle(&mut rack, 1.0) - 1.0).abs() < 1e-3);
+        rack.set_param(SELECTOR, 100.0);
+        assert!((settle(&mut rack, 1.0) - 0.5).abs() < 1e-3);
+        // Automation moves the selector, and the restore gives the model value back.
+        rack.automate_param(SELECTOR, 10.0);
+        assert!((settle(&mut rack, 1.0) - 1.0).abs() < 1e-3);
+        rack.restore_param(SELECTOR);
+        assert!((settle(&mut rack, 1.0) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn macro_sets_mapped_parameter() {
+        let model = RackModel {
+            chains: vec![chain(vec![utility(7, 0.0)])],
+            maps: vec![MacroMap {
+                index: 2,
+                target: MacroTarget::Device(DeviceId(7), utility::GAIN),
+                min: 0.0,
+                max: -12.041,
+            }],
+            ..RackModel::default()
+        };
+        let mut rack = Rack::effects(&model, &defaults(&PARAMS), RATE, &mut NoPlugins);
+        rack.set_param(2, 0.5);
+        assert!((settle(&mut rack, 1.0) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn latency_compensation_aligns_chains() {
+        use sounder_dsp::effects::compressor;
+        let mut params = defaults(device_params(DeviceKind::Compressor));
+        params[compressor::LOOKAHEAD] = 0.001; // 48 frames
+        params[compressor::THRESHOLD] = 0.0;
+        let slow = DeviceModel {
+            id: DeviceId(3),
+            kind: DeviceKind::Compressor,
+            params,
+            bypass: false,
+            plugin: None,
+            rack: None,
+        };
+        let model = RackModel {
+            chains: vec![chain(vec![slow]), chain(Vec::new())],
+            ..RackModel::default()
+        };
+        let mut rack = Rack::effects(&model, &defaults(&PARAMS), RATE, &mut NoPlugins);
+        assert_eq!(rack.latency(), 48);
+        let mut block = [(0.0, 0.0); 64];
+        block[0] = (0.25, 0.25);
+        rack.process_block(&mut block);
+        // Both chains give the impulse at frame 48: the sum, not two echoes.
+        assert_eq!(block[47].0, 0.0);
+        assert!(block[48].0 > 0.4, "{}", block[48].0);
+    }
+
+    #[test]
+    fn instrument_rack_routes_notes_by_zones() {
+        let synth = ChainInstrument {
+            kind: InstrumentKind::Synth,
+            params: defaults(&sounder_dsp::synth::PARAMS),
+            plugin: None,
+        };
+        let mut low = RackChain::new("low");
+        low.instrument = Some(synth.clone());
+        low.keys = Zone { low: 0, high: 59 };
+        let mut high = RackChain::new("high");
+        high.instrument = Some(synth);
+        high.keys = Zone { low: 60, high: 127 };
+        let model = RackModel {
+            chains: vec![low, high],
+            ..RackModel::default()
+        };
+        let mut rack = Rack::instruments(&model, &defaults(&PARAMS), RATE, &mut NoPlugins);
+        rack.note_on(48, 100);
+        assert_eq!(rack.chains[0].held, 1 << 48);
+        assert_eq!(rack.chains[1].held, 0);
+        let mut peak = 0.0_f32;
+        for _ in 0..10 {
+            for _ in 0..MAX_BLOCK {
+                assert_eq!(rack.next_frame(), (0.0, 0.0));
+            }
+            let mut out = [(0.0, 0.0); MAX_BLOCK];
+            rack.render_block(&mut out);
+            peak = out.iter().fold(peak, |p, f| p.max(f.0.abs()));
+        }
+        assert!(peak > 0.01);
+        assert_eq!(rack.active_voices(), 1);
+        rack.note_off(48);
+        assert_eq!(rack.chains[0].held, 0);
+    }
+
+    #[test]
+    fn drum_pad_chain_changes_only_its_pad() {
+        use sounder_dsp::drums::{OUTPUT, pad_param, params};
+        let peak_of = |chains: &[Vec<DeviceModel>], note: u8| {
+            let mut values = defaults(params());
+            values[pad_param(0, OUTPUT)] = 1.0;
+            let machine = DrumMachine::new(RATE as f32, &values, std::array::from_fn(|_| None));
+            let mut rack = Rack::drums(machine, chains, RATE, &mut NoPlugins);
+            rack.note_on(note, 127);
+            let mut peak = 0.0_f32;
+            for _ in 0..8 {
+                for _ in 0..MAX_BLOCK {
+                    rack.next_frame();
+                }
+                let mut out = [(0.0, 0.0); MAX_BLOCK];
+                rack.render_block(&mut out);
+                peak = out.iter().fold(peak, |p, f| p.max(f.0.abs()));
+            }
+            peak
+        };
+        // Pad 1 has a chain at -36 dB.
+        let quiet = vec![vec![utility(1, -36.0)]];
+        let kick = peak_of(&[], 36);
+        assert!(kick > 0.05);
+        assert!(
+            peak_of(&quiet, 36) < kick * 0.05,
+            "the kick goes through its chain"
+        );
+        let snare = peak_of(&[], 38);
+        assert!(
+            (peak_of(&quiet, 38) - snare).abs() < 1e-6,
+            "the snare plays to the main output"
+        );
+    }
+}

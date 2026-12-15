@@ -29,6 +29,7 @@ mod menus;
 mod midi;
 mod mixer;
 mod params;
+mod racks;
 mod routing;
 mod screenshot;
 mod session;
@@ -980,6 +981,13 @@ impl eframe::App for SounderApp {
             KeyNote::On(pitch, velocity) => Action::NoteOn(pitch, velocity),
             KeyNote::Off(pitch) => Action::NoteOff(pitch),
         }));
+        // The piano strip of the instrument box shows the octave and the held keys.
+        let keys_state = instrument::KeysState {
+            octave: self.keyboard.octave(),
+            velocity: self.keyboard.velocity(),
+            held: self.keyboard.held_notes(),
+        };
+        ctx.data_mut(|d| d.insert_temp(instrument::keys_state_id(), keys_state));
 
         egui::Panel::top("transport").show(ui, |ui| {
             if let Some(request) = file::menu(ui, &mut self.file) {

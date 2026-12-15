@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{instrument_model_params, model_params};
-use sounder_model::{InstrumentKind, PluginPreset};
+use sounder_model::{InstrumentKind, PluginPreset, RackOwner};
 use sounder_plugin::Owner;
 
 use super::{Controller, NoticeKind};
@@ -42,6 +42,15 @@ impl Controller {
             }
         };
         Some(presets::builtin_id(label))
+    }
+
+    /// Give the rack of `owner`, or `None` if the device or the instrument is not a rack.
+    fn rack_owner(&self, owner: Owner) -> Option<RackOwner> {
+        let rack = match owner {
+            Owner::Device(id) => RackOwner::Device(id),
+            Owner::Instrument(track) => RackOwner::Instrument(track),
+        };
+        self.project.rack(rack).map(|_| rack)
     }
 
     /// Give the parameter list of the built-in device of `owner`.
@@ -122,6 +131,9 @@ impl Controller {
                 plugin_ref.state = Some(state);
             }
         }
+        if let (Some(rack), Some(owner)) = (preset.rack, self.rack_owner(owner)) {
+            self.project.replace_rack(owner, rack);
+        }
         self.preset_names.insert(owner, preset.name);
         // The new graph has the new values. A plugin instance or a built-in
         // device with its running state moves to it.
@@ -177,10 +189,15 @@ impl Controller {
             presets::encode_values(params, values)
         };
         let root = presets::user_root().ok_or("The data folder is unknown.")?;
+        let rack = self
+            .rack_owner(owner)
+            .and_then(|rack| self.project.rack(rack))
+            .cloned();
         let preset = PluginPreset {
             plugin_id,
             name: name.trim().to_owned(),
             state: Some(state),
+            rack,
         };
         let path = presets::save(&root, &preset)?;
         self.preset_names.insert(owner, preset.name);
@@ -232,6 +249,7 @@ impl Controller {
                 plugin_id: sounder_fm6::ID.to_owned(),
                 name: file_safe(&name),
                 state: Some(sounder_fm6::voice_state(voice).into_bytes()),
+                rack: None,
             };
             let saved = presets::save(&root, &preset)?;
             first.get_or_insert(saved);

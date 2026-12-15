@@ -347,6 +347,7 @@ mod tests {
             plugin_id: presets::builtin_id("reverb"),
             name: "Big".into(),
             state: Some(b"Size = 0.95\nMix = 0.5\n".to_vec()),
+            rack: None,
         };
         let path = presets::save(&root, &preset).unwrap();
         let item = BrowserItem::Preset {

@@ -28,6 +28,10 @@
 //!    file has the MIDI learn connections (`midi_map`).
 //! 5. The instrument kind `Drums`. Instruments have a list of sample files
 //!    (`samples`, one for each drum pad) instead of one `sample`.
+//! 6. Racks: devices of the kinds `AudioRack` and `MidiRack` and the
+//!    instrument kind `Rack` have chains (`rack`). Drum machine pads have
+//!    effect chains (`pad_chains`). The pad output "Return N" of version 5
+//!    becomes a pad chain with a copy of the devices of return track N.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -47,6 +51,7 @@ use crate::project::{
     ChannelModel, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnModel, SendModel,
     TrackId, TrackModel,
 };
+use crate::rack::{RackModel, all_device_ids, visit_devices_mut};
 use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -57,7 +62,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -188,6 +193,12 @@ pub struct InstrumentFile {
     /// The external plugin of a plugin instrument.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
+    /// The chains of an instrument rack (version 6 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<Box<RackModel>>,
+    /// The effect chain of each drum pad (version 6 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pad_chains: Vec<Vec<DeviceModel>>,
 }
 
 /// A track in a project file.
@@ -393,6 +404,8 @@ impl ProjectFile {
                             })
                             .collect(),
                         plugin: instrument.plugin.clone(),
+                        rack: instrument.rack.clone(),
+                        pad_chains: instrument.pad_chains.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -558,6 +571,8 @@ impl ProjectFile {
                         params: instrument.params,
                         samples: samples_of_track,
                         plugin: instrument.plugin,
+                        rack: instrument.rack,
+                        pad_chains: instrument.pad_chains,
                     }
                 });
                 TrackModel {
@@ -630,8 +645,61 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             }
         }
     }
+    if file.version < 6 {
+        pad_outputs_to_chains(file);
+    }
     file.version = FORMAT_VERSION;
     Ok(())
+}
+
+/// The drum machine pad parameter of the output in versions 1 to 5 (see `sounder_dsp::drums`).
+const PAD_OUTPUT: usize = 17;
+
+/// The number of parameters of one drum machine pad.
+const PAD_PARAMS: usize = 23;
+
+/// Change the pad outputs to return tracks (version 5) to pad chains.
+///
+/// A pad that played to return track N gets a copy of the devices of that
+/// return track as its pad chain, with new device IDs. Its output becomes
+/// the pad chain (value 1).
+fn pad_outputs_to_chains(file: &mut ProjectFile) {
+    let mut ids = Vec::new();
+    for list in file
+        .tracks
+        .iter()
+        .flat_map(|t| &t.devices)
+        .chain(file.returns.iter().flat_map(|r| &r.devices))
+        .chain(&file.master_devices)
+    {
+        all_device_ids(std::slice::from_ref(list), &mut ids);
+    }
+    let mut next = ids.iter().map(|id| id.0).max().unwrap_or(0) + 1;
+    let returns: Vec<Vec<DeviceModel>> = file.returns.iter().map(|r| r.devices.clone()).collect();
+    for instrument in file.tracks.iter_mut().filter_map(|t| t.instrument.as_mut()) {
+        if instrument.kind != InstrumentKind::Drums {
+            continue;
+        }
+        for pad in 0..crate::midi::DRUM_PADS {
+            let Some(value) = instrument.params.get_mut(pad * PAD_PARAMS + PAD_OUTPUT) else {
+                continue;
+            };
+            let output = value.round() as usize;
+            if output == 0 {
+                continue;
+            }
+            *value = 1.0;
+            let mut chain = returns.get(output - 1).cloned().unwrap_or_default();
+            visit_devices_mut(&mut chain, &mut |device| {
+                device.id = crate::device::DeviceId(next);
+                next += 1;
+            });
+            if instrument.pad_chains.len() <= pad {
+                instrument.pad_chains.resize_with(pad + 1, Vec::new);
+            }
+            instrument.pad_chains[pad] = chain;
+        }
+    }
 }
 
 /// Tell if launch settings have the default values: the file does not write them.
@@ -822,6 +890,8 @@ mod tests {
                     file: Some(base.join("samples/hit.wav")),
                 })],
                 plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
             }),
         );
         let id = project.new_clip_id();
@@ -936,6 +1006,8 @@ mod tests {
                 params: vec![0.25],
                 samples: Vec::new(),
                 plugin: Some(plugin.clone()),
+                rack: None,
+                pad_chains: Vec::new(),
             }),
         );
         let device = project
@@ -1167,6 +1239,158 @@ mod tests {
         assert!(track.is_midi());
         assert!(track.instrument.is_none());
         assert_eq!(track.color, Some(3));
+    }
+
+    #[test]
+    fn version_5_pad_output_to_return_becomes_pad_chain() {
+        // Pad 2 (index 1) played to return track 1, which has an EQ (device 4).
+        let mut params = vec![0.0; 16 * PAD_PARAMS + 1];
+        params[PAD_PARAMS + PAD_OUTPUT] = 1.0;
+        let params: Vec<String> = params.iter().map(|v| format!("{v:?}")).collect();
+        let text = format!(
+            r#"(format: "{FORMAT_NAME}", version: 5,
+                transport: (tempo: 120.0, numerator: 4, denominator: 4, loop_start: 0.0,
+                    loop_end: 3840.0, loop_enabled: false, metronome: false, launch_quantization: Bar),
+                master: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                returns: [(id: 1, name: "FX", channel: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                    devices: [(id: 4, kind: Eq, params: [], bypass: false)])],
+                tracks: [
+                    (id: 2, name: "drums", midi: true,
+                        instrument: Some((kind: Drums, params: [{}])),
+                        channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                ])"#,
+            params.join(", ")
+        );
+        let project = ProjectFile::from_text(&text)
+            .unwrap()
+            .into_project(None)
+            .project;
+        let instrument = project
+            .track(TrackId(2))
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap();
+        assert_eq!(instrument.params[PAD_PARAMS + PAD_OUTPUT], 1.0);
+        let chain = instrument.pad_chain(1);
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].kind, DeviceKind::Eq);
+        // The copy has a new ID, and the return track keeps its EQ.
+        assert_eq!(chain[0].id, DeviceId(5));
+        assert_eq!(project.device(DeviceId(4)).unwrap().kind, DeviceKind::Eq);
+        assert!(instrument.pad_chain(0).is_empty());
+    }
+
+    #[test]
+    fn racks_and_pad_chains_survive_save_and_load() {
+        use crate::rack::{ChainInstrument, MacroMap, MacroTarget, RackChain, RackModel, Zone};
+        let mut project = Project::new();
+        let track = project.add_audio_track(
+            "audio",
+            None,
+            ClipModel {
+                source: ClipSource::placeholder(48_000),
+                sample_rate: 48_000,
+                params: ClipParams::full(48_000, 0.0, 48_000.0),
+            },
+        );
+        let rack = project
+            .add_device(
+                ChannelTarget::Track(track),
+                DeviceKind::AudioRack,
+                vec![0.5],
+            )
+            .unwrap();
+        let eq = project
+            .insert_device_model(
+                crate::ChainRef::Channel(ChannelTarget::Track(track)),
+                None,
+                DeviceModel {
+                    id: DeviceId(0),
+                    kind: DeviceKind::Eq,
+                    params: vec![1.0],
+                    bypass: true,
+                    plugin: None,
+                    rack: None,
+                },
+            )
+            .unwrap();
+        // Move the EQ into a chain of the rack.
+        let eq_model = project.remove_device(eq).unwrap();
+        project
+            .device_mut(rack)
+            .unwrap()
+            .rack
+            .as_mut()
+            .unwrap()
+            .chains = vec![RackChain::new("a")];
+        let inner = project
+            .insert_device_model(crate::ChainRef::Rack(rack, 0), None, eq_model)
+            .unwrap();
+        project
+            .rack_mut(crate::RackOwner::Device(rack))
+            .unwrap()
+            .maps
+            .push(MacroMap {
+                index: 1,
+                target: MacroTarget::Device(inner, 0),
+                min: 2.0,
+                max: 3.0,
+            });
+        let mut chain = RackChain::new("synth");
+        chain.instrument = Some(ChainInstrument {
+            kind: InstrumentKind::Synth,
+            params: vec![0.1, 0.2],
+            plugin: None,
+        });
+        chain.keys = Zone { low: 10, high: 20 };
+        let synth = project.add_midi_track(
+            "rack",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Rack,
+                params: vec![0.0; 10],
+                samples: Vec::new(),
+                plugin: None,
+                rack: Some(Box::new(RackModel {
+                    chains: vec![chain],
+                    ..RackModel::default()
+                })),
+                pad_chains: Vec::new(),
+            }),
+        );
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text)
+            .unwrap()
+            .into_project(None)
+            .project;
+        assert_eq!(
+            loaded.device(rack).unwrap().rack,
+            project.device(rack).unwrap().rack
+        );
+        assert!(loaded.device(inner).unwrap().bypass);
+        assert_eq!(
+            loaded
+                .track(synth)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .rack,
+            project
+                .track(synth)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .rack
+        );
+        // A new device gets an ID after the IDs in the racks.
+        let mut loaded = loaded;
+        let next = loaded
+            .add_device(ChannelTarget::Master, DeviceKind::Eq, vec![])
+            .unwrap();
+        assert!(next.0 > inner.0);
     }
 
     #[test]

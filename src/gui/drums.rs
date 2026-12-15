@@ -295,13 +295,29 @@ fn pad_params(
         &values,
         Some(layouts::PAD),
         &ParamTarget {
-            learn: |local| LearnTarget::Instrument(track, index_of(local)),
+            learn: |local| Some(LearnTarget::Instrument(track, index_of(local))),
             action: |local, value| Action::InstrumentParam(track, index_of(local), value),
             favorites_of: None,
             favorites: Vec::new(),
+            mapping: None,
         },
         actions,
     );
+    ui.separator();
+    ui.label(RichText::new(format!("Pad {} chain", pad + 1)).strong())
+        .on_hover_text(
+            "The effects of this pad. A device here sets the output of the pad to \"Pad chain\".",
+        );
+    ui.horizontal_top(|ui| {
+        super::racks::chain_devices(
+            ui,
+            controller,
+            sounder_model::ChainRef::Pad(track, pad),
+            instrument.pad_chain(pad),
+            false,
+            actions,
+        );
+    });
 }
 
 /// The settings of the step view: the clip settings or the defaults (1/16 notes).

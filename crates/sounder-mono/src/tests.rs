@@ -262,6 +262,7 @@ fn factory_preset_files_match_the_code() {
             plugin_id: ID.to_owned(),
             name: name.to_owned(),
             state: Some(preset_state(changes).into_bytes()),
+            rack: None,
         };
         let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
         if write {

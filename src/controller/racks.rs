@@ -1,0 +1,616 @@
+//! Racks: chains, chain settings, chain devices, macro mappings and the drum pad chains.
+//!
+//! Each change is one undo step and makes a new render graph. The chains
+//! continue their state on the graph swap (see `sounder_engine`).
+
+use sounder_dsp::rack::MACROS;
+use sounder_engine::{DeviceId, DeviceKind, instrument_params, model_params};
+use sounder_model::{
+    ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project, RackChain, RackOwner,
+    TrackId, Zone,
+};
+
+use super::Controller;
+use super::devices::DeviceChoice;
+use super::midi::default_chain_instrument;
+
+/// A change of the settings of a rack chain.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChainChange {
+    /// The chain name.
+    Name(String),
+    /// The volume in dB.
+    Volume(f32),
+    /// The pan from -1 to 1.
+    Pan(f32),
+    /// Mute on or off.
+    Mute(bool),
+    /// Solo on or off.
+    Solo(bool),
+    /// The key zone.
+    Keys(Zone),
+    /// The velocity zone.
+    Velocities(Zone),
+    /// The chain selector zone.
+    Selector(Zone),
+}
+
+impl Controller {
+    /// Insert a device with default values at `position` in a chain: the chain
+    /// of a channel, of a rack or of a drum pad. `None` adds it at the end.
+    /// Give its ID. A device in a pad chain sets the output of the pad to its chain.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the chain does not exist, does not take the device
+    /// (a MIDI effect outside a MIDI track or a MIDI rack), or a plugin does not load.
+    pub fn insert_chain_device(
+        &mut self,
+        chain: ChainRef,
+        position: Option<usize>,
+        choice: &DeviceChoice,
+    ) -> Result<DeviceId, String> {
+        let (kind, params, plugin) = self.device_model(choice)?;
+        if !self.project.chain_takes(chain, kind) {
+            return Err(format!("The chain cannot take a {}.", kind.name()));
+        }
+        self.checkpoint("Add device", None);
+        let model = DeviceModel {
+            id: DeviceId(0),
+            kind,
+            params,
+            bypass: false,
+            plugin,
+            rack: kind.is_rack().then(Box::default),
+        };
+        let id = self
+            .project
+            .insert_device_model(chain, position, model)
+            .ok_or("The chain does not exist.")?;
+        if let ChainRef::Pad(track, pad) = chain {
+            self.pad_to_chain(track, pad);
+        }
+        self.rebuild_graph();
+        Ok(id)
+    }
+
+    /// Set the output of a drum pad to its chain.
+    fn pad_to_chain(&mut self, track: TrackId, pad: usize) {
+        use sounder_dsp::drums::{OUTPUT, pad_param};
+        if let Some(value) = self
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+            .and_then(|i| i.params.get_mut(pad_param(pad, OUTPUT)))
+        {
+            *value = 1.0;
+        }
+    }
+
+    /// Put a device into a new rack at its place: an audio effect goes into an
+    /// audio rack, a MIDI effect into a MIDI rack. The device keeps its ID,
+    /// its automation and its MIDI learn connections. Give the ID of the rack.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device does not exist.
+    pub fn group_into_rack(&mut self, id: DeviceId) -> Result<DeviceId, String> {
+        let device = self
+            .project
+            .device(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        let kind = if device.kind.is_midi() {
+            DeviceKind::MidiRack
+        } else {
+            DeviceKind::AudioRack
+        };
+        self.checkpoint("Group into a rack", None);
+        let params = sounder_dsp::param::defaults(sounder_engine::device_params(kind));
+        let rack = self
+            .project
+            .group_device(id, kind, params)
+            .ok_or_else(|| format!("No device {id}."))?;
+        self.rebuild_graph();
+        Ok(rack)
+    }
+
+    /// Add a chain to a rack. A chain of an instrument rack gets a synth. Give its index.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack does not exist or has the most chains.
+    pub fn add_rack_chain(&mut self, owner: RackOwner) -> Result<usize, String> {
+        let count = self.project.rack(owner).ok_or("No rack.")?.chains.len();
+        if count >= sounder_model::rack::MAX_CHAINS {
+            return Err(format!(
+                "A rack has at most {} chains.",
+                sounder_model::rack::MAX_CHAINS
+            ));
+        }
+        self.checkpoint("Add chain", None);
+        let mut chain = RackChain::new(format!("Chain {}", count + 1));
+        if matches!(owner, RackOwner::Instrument(_)) {
+            chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth));
+        }
+        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        rack.chains.push(chain);
+        self.rebuild_graph();
+        Ok(count)
+    }
+
+    /// Remove a chain of a rack, with its devices and their macro mappings.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack or the chain does not exist.
+    pub fn remove_rack_chain(&mut self, owner: RackOwner, index: usize) -> Result<(), String> {
+        let chain = self
+            .project
+            .rack(owner)
+            .and_then(|r| r.chains.get(index))
+            .ok_or("No such chain.")?;
+        let ids: Vec<DeviceId> = chain.devices.iter().map(|d| d.id).collect();
+        self.store_plugin_states();
+        self.checkpoint("Remove chain", None);
+        for id in ids {
+            self.project.remove_device(id);
+            self.forget_device_learn(id);
+        }
+        if let Some(rack) = self.project.rack_mut(owner) {
+            rack.remove_chain(index);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Change a setting of a rack chain.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack or the chain does not exist.
+    pub fn change_rack_chain(
+        &mut self,
+        owner: RackOwner,
+        index: usize,
+        change: ChainChange,
+    ) -> Result<(), String> {
+        self.project
+            .rack(owner)
+            .and_then(|r| r.chains.get(index))
+            .ok_or("No such chain.")?;
+        let key = format!("chain {owner:?} {index} {}", change_key(&change));
+        self.checkpoint("Chain setting", Some(&key));
+        let chain = self
+            .project
+            .rack_mut(owner)
+            .and_then(|r| r.chains.get_mut(index))
+            .ok_or("No such chain.")?;
+        let order = |zone: Zone| Zone {
+            low: zone.low.min(zone.high).min(127),
+            high: zone.low.max(zone.high).min(127),
+        };
+        match change {
+            ChainChange::Name(name) => chain.name = name.trim().to_owned(),
+            ChainChange::Volume(db) => chain.volume_db = db.clamp(-70.0, 6.0),
+            ChainChange::Pan(pan) => chain.pan = pan.clamp(-1.0, 1.0),
+            ChainChange::Mute(mute) => chain.mute = mute,
+            ChainChange::Solo(solo) => chain.solo = solo,
+            ChainChange::Keys(zone) => chain.keys = order(zone),
+            ChainChange::Velocities(zone) => chain.velocities = order(zone),
+            ChainChange::Selector(zone) => chain.selector = order(zone),
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Put an instrument into a chain of the instrument rack of a track, or
+    /// remove it (`None`). Only the kinds in [`InstrumentKind::CHAIN`] can go into a chain.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the chain does not exist or the kind cannot go into a chain.
+    pub fn set_chain_instrument(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        kind: Option<InstrumentKind>,
+    ) -> Result<(), String> {
+        if kind.is_some_and(|k| !InstrumentKind::CHAIN.contains(&k)) {
+            return Err("A rack chain can have only a synth.".into());
+        }
+        let owner = RackOwner::Instrument(track);
+        self.project
+            .rack(owner)
+            .and_then(|r| r.chains.get(index))
+            .ok_or("No such chain.")?;
+        self.checkpoint("Chain instrument", None);
+        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        rack.chains[index].instrument = kind.map(default_chain_instrument);
+        rack.maps
+            .retain(|map| !matches!(map.target, MacroTarget::ChainInstrument(c, _) if c == index));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Change a parameter of the instrument of a rack chain. Give the clamped value.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the chain, its instrument or the parameter does not exist.
+    pub fn set_chain_instrument_param(
+        &mut self,
+        track: TrackId,
+        chain: usize,
+        index: usize,
+        value: f32,
+    ) -> Result<f32, String> {
+        let owner = RackOwner::Instrument(track);
+        let kind = self
+            .project
+            .rack(owner)
+            .and_then(|r| r.chains.get(chain))
+            .and_then(|c| c.instrument.as_ref())
+            .map(|i| i.kind)
+            .ok_or("The chain has no instrument.")?;
+        let info = instrument_params(kind)
+            .get(index)
+            .ok_or_else(|| format!("No parameter {}.", index + 1))?;
+        let value = info.clamp(value);
+        self.checkpoint(
+            "Chain instrument parameter",
+            Some(&format!("chain instrument {track} {chain} {index}")),
+        );
+        set_chain_param(&mut self.project, owner, chain, index, value);
+        // The chain instrument has no command: a new graph moves the voices.
+        self.rebuild_graph();
+        Ok(value)
+    }
+
+    /// Connect macro `index` of a rack to a parameter, over the full range of the parameter.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack, the macro or the parameter does not exist.
+    pub fn map_macro(
+        &mut self,
+        owner: RackOwner,
+        index: usize,
+        target: MacroTarget,
+    ) -> Result<(), String> {
+        if index >= MACROS {
+            return Err(format!("A rack has {MACROS} macros."));
+        }
+        let (min, max) = self.target_range(owner, target)?;
+        self.checkpoint("Map macro", None);
+        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        rack.maps.retain(|map| map.target != target);
+        rack.maps.push(MacroMap {
+            index,
+            target,
+            min,
+            max,
+        });
+        Ok(())
+    }
+
+    /// Give the range of a macro target.
+    fn target_range(&self, owner: RackOwner, target: MacroTarget) -> Result<(f32, f32), String> {
+        let info = match target {
+            MacroTarget::Device(id, param) => {
+                let device = self
+                    .project
+                    .device(id)
+                    .ok_or_else(|| format!("No device {id}."))?;
+                model_params(device).get(param).copied()
+            }
+            MacroTarget::ChainInstrument(chain, param) => self
+                .project
+                .rack(owner)
+                .and_then(|r| r.chains.get(chain))
+                .and_then(|c| c.instrument.as_ref())
+                .and_then(|i| instrument_params(i.kind).get(param).copied()),
+        }
+        .ok_or("No such parameter.")?;
+        Ok((info.min, info.max))
+    }
+
+    /// Remove macro mapping `map` (the index in the mapping list) of a rack.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack or the mapping does not exist.
+    pub fn unmap_macro(&mut self, owner: RackOwner, map: usize) -> Result<(), String> {
+        self.project
+            .rack(owner)
+            .filter(|r| map < r.maps.len())
+            .ok_or("No such mapping.")?;
+        self.checkpoint("Remove macro mapping", None);
+        if let Some(rack) = self.project.rack_mut(owner) {
+            rack.maps.remove(map);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Change the range of macro mapping `map` of a rack.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack or the mapping does not exist.
+    pub fn set_macro_range(
+        &mut self,
+        owner: RackOwner,
+        map: usize,
+        min: f32,
+        max: f32,
+    ) -> Result<(), String> {
+        let target = self
+            .project
+            .rack(owner)
+            .and_then(|r| r.maps.get(map))
+            .map(|m| m.target)
+            .ok_or("No such mapping.")?;
+        let (low, high) = self.target_range(owner, target)?;
+        self.checkpoint("Macro range", Some(&format!("macro range {owner:?} {map}")));
+        if let Some(entry) = self
+            .project
+            .rack_mut(owner)
+            .and_then(|r| r.maps.get_mut(map))
+        {
+            entry.min = min.clamp(low, high);
+            entry.max = max.clamp(low, high);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Set the parameters that macro `index` of a rack controls in the model,
+    /// after a change of the macro to `value`. The engine sets them itself.
+    pub(super) fn apply_macro(&mut self, owner: RackOwner, index: usize, value: f32) {
+        if index >= MACROS {
+            return;
+        }
+        let Some(changes) = self
+            .project
+            .rack(owner)
+            .map(|r| r.macro_changes(index, value))
+        else {
+            return;
+        };
+        for (target, value) in changes {
+            match target {
+                MacroTarget::Device(id, param) => {
+                    if let Some(stored) = self
+                        .project
+                        .device_mut(id)
+                        .and_then(|d| d.params.get_mut(param))
+                    {
+                        *stored = value;
+                    }
+                }
+                MacroTarget::ChainInstrument(chain, param) => {
+                    set_chain_param(&mut self.project, owner, chain, param, value);
+                }
+            }
+        }
+    }
+
+    /// Give the rack of a device in a rack chain: the rack owner. `None` for a
+    /// device outside racks and for a pad chain device.
+    pub fn rack_of_device(&self, id: DeviceId) -> Option<RackOwner> {
+        match self.project.device_place(id)?.0 {
+            ChainRef::Rack(rack, _) => Some(RackOwner::Device(rack)),
+            ChainRef::InstrumentRack(track, _) => Some(RackOwner::Instrument(track)),
+            ChainRef::Channel(_) | ChainRef::Pad(..) => None,
+        }
+    }
+}
+
+/// Set a parameter of a chain instrument in the model.
+fn set_chain_param(
+    project: &mut Project,
+    owner: RackOwner,
+    chain: usize,
+    index: usize,
+    value: f32,
+) {
+    if let Some(stored) = project
+        .rack_mut(owner)
+        .and_then(|r| r.chains.get_mut(chain))
+        .and_then(|c| c.instrument.as_mut())
+        .and_then(|i| i.params.get_mut(index))
+    {
+        *stored = value;
+    }
+}
+
+/// Give the undo key of a chain change: changes of the same setting join one undo step.
+fn change_key(change: &ChainChange) -> &'static str {
+    match change {
+        ChainChange::Name(_) => "name",
+        ChainChange::Volume(_) => "volume",
+        ChainChange::Pan(_) => "pan",
+        ChainChange::Mute(_) => "mute",
+        ChainChange::Solo(_) => "solo",
+        ChainChange::Keys(_) => "keys",
+        ChainChange::Velocities(_) => "velocities",
+        ChainChange::Selector(_) => "selector",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::ChannelTarget;
+
+    use super::*;
+    use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+    /// Give a controller with `count` audio tracks.
+    fn controller_with_tracks(count: usize) -> (Controller, Vec<TrackId>) {
+        let mut controller = offline_controller();
+        let tracks = (0..count)
+            .map(|_| controller.add_track(NewTrack::Audio, None).unwrap())
+            .collect();
+        (controller, tracks)
+    }
+
+    #[test]
+    fn audio_rack_chains_devices_and_undo() {
+        let (mut controller, tracks) = controller_with_tracks(1);
+        let target = ChannelTarget::Track(tracks[0]);
+        let rack = controller
+            .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::AudioRack))
+            .unwrap();
+        let owner = RackOwner::Device(rack);
+        assert_eq!(controller.add_rack_chain(owner).unwrap(), 0);
+        assert_eq!(controller.add_rack_chain(owner).unwrap(), 1);
+        let eq = controller
+            .insert_chain_device(
+                ChainRef::Rack(rack, 1),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Eq),
+            )
+            .unwrap();
+        assert_eq!(
+            controller.project().device_place(eq),
+            Some((ChainRef::Rack(rack, 1), 0))
+        );
+        assert_eq!(controller.project().device_channel(eq), Some(target));
+        assert_eq!(controller.rack_of_device(eq), Some(owner));
+        // A MIDI effect does not go into an audio rack.
+        assert!(
+            controller
+                .insert_chain_device(
+                    ChainRef::Rack(rack, 0),
+                    None,
+                    &DeviceChoice::Builtin(DeviceKind::Chord),
+                )
+                .is_err()
+        );
+        // The macro sets the mapped parameter in the model.
+        controller
+            .map_macro(owner, 0, MacroTarget::Device(eq, 0))
+            .unwrap();
+        controller.set_device_param(rack, 0, 1.0).unwrap();
+        let info = model_params(controller.project().device(eq).unwrap())[0];
+        assert_eq!(controller.project().device(eq).unwrap().params[0], info.max);
+        controller
+            .change_rack_chain(owner, 1, ChainChange::Mute(true))
+            .unwrap();
+        assert!(controller.project().rack(owner).unwrap().chains[1].mute);
+        // Removing the chain removes the device and the mapping.
+        controller.remove_rack_chain(owner, 1).unwrap();
+        assert!(controller.project().device(eq).is_none());
+        assert!(controller.project().rack(owner).unwrap().maps.is_empty());
+        controller.undo().unwrap();
+        assert!(controller.project().device(eq).is_some());
+        assert_eq!(controller.project().rack(owner).unwrap().maps.len(), 1);
+    }
+
+    #[test]
+    fn duplicate_rack_copies_chains_with_new_ids() {
+        let (mut controller, tracks) = controller_with_tracks(1);
+        let target = ChannelTarget::Track(tracks[0]);
+        let eq = controller
+            .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Eq))
+            .unwrap();
+        let rack = controller.group_into_rack(eq).unwrap();
+        controller
+            .map_macro(RackOwner::Device(rack), 0, MacroTarget::Device(eq, 1))
+            .unwrap();
+        let copy = controller.duplicate_device(rack).unwrap();
+        let copied = controller.project().rack(RackOwner::Device(copy)).unwrap();
+        let inner = copied.chains[0].devices[0].id;
+        assert_ne!(inner, eq);
+        assert_eq!(copied.maps[0].target, MacroTarget::Device(inner, 1));
+        // A device in a chain can be duplicated in its chain.
+        let second = controller.duplicate_device(inner).unwrap();
+        assert_eq!(
+            controller.project().device_place(second),
+            Some((ChainRef::Rack(copy, 0), 1))
+        );
+    }
+
+    #[test]
+    fn group_into_rack_keeps_the_device() {
+        let (mut controller, tracks) = controller_with_tracks(1);
+        let target = ChannelTarget::Track(tracks[0]);
+        let eq = controller
+            .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Eq))
+            .unwrap();
+        controller.set_device_param(eq, 0, 100.0).unwrap();
+        let rack = controller.group_into_rack(eq).unwrap();
+        let devices = controller.project().devices(target).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].kind, DeviceKind::AudioRack);
+        let chain = &devices[0].rack.as_ref().unwrap().chains[0];
+        assert_eq!(chain.devices[0].params[0], 100.0);
+        assert_eq!(devices[0].id, rack);
+    }
+
+    #[test]
+    fn instrument_rack_chains_and_drum_pad_chains() {
+        let (mut controller, _) = controller_with_tracks(0);
+        let track = controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Rack))),
+                None,
+            )
+            .unwrap();
+        let owner = RackOwner::Instrument(track);
+        assert_eq!(controller.project().rack(owner).unwrap().chains.len(), 1);
+        controller.add_rack_chain(owner).unwrap();
+        controller
+            .set_chain_instrument_param(track, 1, 0, 2.0)
+            .unwrap();
+        let chain = &controller.project().rack(owner).unwrap().chains[1];
+        assert_eq!(chain.instrument.as_ref().unwrap().params[0], 2.0);
+        controller
+            .change_rack_chain(owner, 1, ChainChange::Keys(Zone { low: 70, high: 60 }))
+            .unwrap();
+        let chain = &controller.project().rack(owner).unwrap().chains[1];
+        assert_eq!(chain.keys, Zone { low: 60, high: 70 });
+        assert!(
+            controller
+                .set_chain_instrument(track, 0, Some(InstrumentKind::Drums))
+                .is_err()
+        );
+
+        let drums = controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Drums))),
+                None,
+            )
+            .unwrap();
+        let id = controller
+            .insert_chain_device(
+                ChainRef::Pad(drums, 2),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Reverb),
+            )
+            .unwrap();
+        let instrument = controller
+            .project()
+            .track(drums)
+            .unwrap()
+            .instrument
+            .clone()
+            .unwrap();
+        assert_eq!(instrument.pad_chain(2)[0].id, id);
+        use sounder_dsp::drums::{OUTPUT, pad_param};
+        assert_eq!(instrument.params[pad_param(2, OUTPUT)], 1.0);
+        controller.set_device_param(id, 0, 0.5).unwrap();
+        controller.remove_device(id).unwrap();
+        assert!(
+            controller
+                .project()
+                .track(drums)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .pad_chain(2)
+                .is_empty()
+        );
+    }
+}

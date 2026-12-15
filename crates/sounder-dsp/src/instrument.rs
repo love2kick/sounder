@@ -47,6 +47,20 @@ pub trait Instrument: Device {
         self.next_frame()
     }
 
+    /// Add the output of the frames since the last call to `out`, one entry
+    /// for each frame. Only an instrument that processes in blocks (a rack)
+    /// uses it: its [`Instrument::next_frame`] gives silence and keeps the
+    /// frames. The default adds nothing.
+    fn render_block(&mut self, out: &mut [(f32, f32)]) {
+        let _ = out;
+    }
+
+    /// Give the instrument as [`std::any::Any`], so the engine can find its
+    /// own instrument types on a graph swap. The default is `None`.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     /// Change a controller value: pitch bend, a control change or a pressure.
     /// See [`ControlKind`] for the value ranges. The default ignores it.
     fn control(&mut self, kind: ControlKind, value: u16) {

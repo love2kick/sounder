@@ -18,6 +18,7 @@ pub mod oscillator;
 pub mod oversample;
 pub mod pan;
 pub mod param;
+pub mod rack;
 pub mod sampler;
 pub mod smoothed;
 pub mod stretch;

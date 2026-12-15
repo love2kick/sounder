@@ -291,6 +291,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Duplicate, copy the selected device, paste the copy after it",
     ),
     (
+        "Device panel",
+        "Ctrl+G",
+        "Put the selected device into a new rack",
+    ),
+    (
         "Session, Mixer",
         "Delete",
         "Delete the selected track (click a track header to select it)",

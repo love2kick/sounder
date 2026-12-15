@@ -60,6 +60,9 @@ Quick start:
 - `cargo run --release -- --console` gives the text commands. Type `help`.
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.
+- Use racks for parallel chains with macros: "Audio effect rack", "MIDI
+  effect rack" and "Instrument rack" in the browser, or Ctrl+G on a selected
+  device. A drum pad can have its own effect chain.
 - Click a device box to select it: Delete, Ctrl+D, Ctrl+C and Ctrl+V remove,
   duplicate, copy and paste it. Drag the name of a device to move it (Ctrl:
   copy), also to a track header.
@@ -439,14 +442,52 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   devices). A graph swap moves a device to the new graph only if the keys
   are the same.
 - The drum machine (`sounder_dsp::drums`) has 16 pads with 23 parameters
-  each, in one flat list (`pad_param(pad, param)`). `Instrument::next_frame_aux`
-  gives the signals of pads with a return track as output, and the pad sends.
-  The render graph adds them to the send outputs of the track, after a delay
-  of the track latency.
+  each, in one flat list (`pad_param(pad, param)`). `next_frame_pads` gives
+  the main output, the output of each pad that plays to its pad chain, and
+  the pad sends. The pad sends go to the send outputs of the track, after a
+  delay of the track latency.
 - The step view does not keep its own data. `StepSettings` in a MIDI clip
   (step length, swing, row lengths) tells how to read the notes as steps.
   The note `chance` (1 to 100 %) is the only new note field: the MIDI clip
   player skips a note by chance at each pass.
+
+### Racks
+
+- A rack holds parallel chains. Three uses, one engine type
+  (`sounder-engine/src/rack.rs`, `Rack`):
+  - an audio effect rack (`DeviceKind::AudioRack`) in a device chain;
+  - an instrument rack (`InstrumentKind::Rack`): each chain has a synth and effects;
+  - the drum machine: each pad can play through its own pad chain.
+- A MIDI effect rack (`DeviceKind::MidiRack`) is in `midi_fx.rs` (`MidiRack`):
+  its chains are MIDI effect chains.
+- The model (`sounder-model/src/rack.rs`): `RackModel` (chains, macro
+  mappings, macro names), `RackChain` (devices, a chain instrument, key,
+  velocity and selector zones, volume, pan, mute, solo), `MacroMap`. A rack
+  device keeps it in `DeviceModel::rack`, an instrument rack in
+  `InstrumentModel::rack`. Drum pad chains are `InstrumentModel::pad_chains`.
+- Rack parameters (`sounder_dsp::rack::PARAMS`): 8 macros (0 to 1), the chain
+  selector (0 to 127) and the mix. So automation, MIDI learn and presets of
+  the macros use the normal device and instrument parameter paths.
+- A macro sets each mapped parameter to `min + (max - min) * macro`. The
+  engine does it at once. The controller also writes the values into the
+  model, so the next graph has them.
+- Devices in racks have project-wide device IDs. `Project::device`,
+  `device_mut`, `remove_device`, `move_device` and `device_place` find them in
+  all rack chains and pad chains. `ChainRef` names a device list: a channel,
+  a rack chain, an instrument rack chain or a pad chain.
+- Blocks: an audio rack copies its input to each chain buffer, each chain
+  processes the block, and the rack adds the chains with their gains. An
+  instrument rack keeps the frames of its chain instruments in
+  `next_frame` and processes the chain devices in `Instrument::render_block`,
+  which the track calls after the sources of each part of a block.
+- Latency: each chain gets a delay to the latency of the slowest chain. The
+  rack reports that latency, so the track compensation includes it.
+- Graph swap: chains match by their index. Devices in a chain keep their
+  state by ID, a chain instrument of the same kind keeps its voices, the drum
+  machine keeps its voices. `Instrument::as_any_mut` lets the graph find the
+  `Rack` of an instrument.
+- Chain instruments: only the built-in synth (`InstrumentKind::CHAIN`). A
+  chain instrument has no samples, so the project file keeps it as plain data.
 
 ### Browser and preview
 
@@ -639,7 +680,10 @@ notes): a plugin host process with shared-memory audio.
   Version 5 (phase 17) adds the instrument kind `Drums`, the sample list of an
   instrument (`samples`, one entry for each pad) instead of one `sample`, the
   note `chance` and the step view settings of MIDI clips. The migration moves
-  the `sample` of a sampler into `samples`.
+  the `sample` of a sampler into `samples`. Version 6 (phase 27) adds racks
+  (`rack` of devices and instruments) and the drum pad chains
+  (`pad_chains`). A pad that played to return track N in version 5 gets a
+  pad chain with a copy of the devices of that return track.
 
 ### Offline render and export
 
@@ -689,6 +733,8 @@ for the engine without an audio device.
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
+| `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
+| `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
@@ -702,7 +748,9 @@ for the engine without an audio device.
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
-| `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool |
+| `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
+| `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
+| `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
 | `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
 | `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |

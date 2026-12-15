@@ -381,6 +381,44 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             .insert_device(target, None, &DeviceChoice::Builtin(kind))
             .map(|id| println!("Device {id}: {} on {target}.", kind.name())),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
+        ConsoleCommand::Rack(owner) => views::print_rack(controller.project(), owner),
+        ConsoleCommand::AddChain(owner) => controller
+            .add_rack_chain(owner)
+            .map(|index| println!("Chain {} added.", index + 1)),
+        ConsoleCommand::RemoveChain(owner, index) => controller.remove_rack_chain(owner, index),
+        ConsoleCommand::ChainFx(owner, chain, kind) => controller
+            .insert_chain_device(
+                sounder_model::Project::rack_chain(owner, chain),
+                None,
+                &DeviceChoice::Builtin(kind),
+            )
+            .map(|id| println!("Device {id}: {} in chain {}.", kind.name(), chain + 1)),
+        ConsoleCommand::ChainSet(owner, chain, change) => {
+            controller.change_rack_chain(owner, chain, change)
+        }
+        ConsoleCommand::Macro(owner, index, device, param) => controller
+            .map_macro(
+                owner,
+                index,
+                sounder_model::MacroTarget::Device(device, param),
+            )
+            .map(|()| {
+                println!(
+                    "Macro {} controls parameter {} of {device}.",
+                    index + 1,
+                    param + 1
+                )
+            }),
+        ConsoleCommand::Group(id) => controller
+            .group_into_rack(id)
+            .map(|rack| println!("Rack {rack} holds {id}.")),
+        ConsoleCommand::PadFx(track, pad, kind) => controller
+            .insert_chain_device(
+                sounder_model::ChainRef::Pad(track, pad),
+                None,
+                &DeviceChoice::Builtin(kind),
+            )
+            .map(|id| println!("Device {id}: {} on pad {}.", kind.name(), pad + 1)),
         ConsoleCommand::Browse(query) => {
             let catalog = browse_catalog(controller);
             let mut found = 0;

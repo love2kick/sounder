@@ -11,7 +11,7 @@ use sounder_engine::{
     param_changes_latency,
 };
 
-use sounder_model::{AutomationTarget, DeviceModel, PluginRef};
+use sounder_model::{AutomationTarget, ChainRef, DeviceModel, PluginRef};
 use sounder_plugin::Owner;
 
 use super::Controller;
@@ -128,14 +128,14 @@ impl Controller {
         Ok(())
     }
 
-    fn forget_device_learn(&mut self, id: DeviceId) {
+    pub(super) fn forget_device_learn(&mut self, id: DeviceId) {
         self.learn
             .map
             .retain(|(_, target)| target.device() != Some(id));
     }
 
     /// Give the kind, the default values and the plugin reference of a new device.
-    fn device_model(
+    pub(super) fn device_model(
         &mut self,
         choice: &DeviceChoice,
     ) -> Result<(DeviceKind, Vec<f32>, Option<PluginRef>), String> {
@@ -170,13 +170,16 @@ impl Controller {
     ///
     /// Gives a message if the device does not exist.
     pub fn duplicate_device(&mut self, id: DeviceId) -> Result<DeviceId, String> {
-        let (target, position) = self
+        let (chain, position) = self
             .project
-            .device_location(id)
+            .device_place(id)
             .ok_or_else(|| format!("No device {id}."))?;
         let copy = self.device_copy(id)?;
         self.checkpoint("Duplicate device", None);
-        let new = self.insert_copy(target, Some(position + 1), copy)?;
+        let new = self
+            .project
+            .insert_device_model(chain, Some(position + 1), copy)
+            .ok_or_else(|| format!("No device {id}."))?;
         self.rebuild_graph();
         Ok(new)
     }
@@ -285,21 +288,17 @@ impl Controller {
             .ok_or_else(|| format!("No device {id}."))
     }
 
-    /// Insert a copy of a device model with a new ID. Give the new ID.
+    /// Insert a copy of a device model with a new ID (also new IDs for the
+    /// devices in its racks). Give the new ID.
     fn insert_copy(
         &mut self,
         target: ChannelTarget,
         position: Option<usize>,
         model: DeviceModel,
     ) -> Result<DeviceId, String> {
-        let id = self
-            .project
-            .insert_device(target, position, model.kind, model.params, model.plugin)
-            .ok_or_else(|| format!("No channel {target}."))?;
-        if let Some(device) = self.project.device_mut(id) {
-            device.bypass = model.bypass;
-        }
-        Ok(id)
+        self.project
+            .insert_device_model(ChainRef::Channel(target), position, model)
+            .ok_or_else(|| format!("No channel {target}."))
     }
 
     /// Add parameter `index` of a plugin to its favorites, or remove it.
@@ -440,6 +439,9 @@ impl Controller {
         let value = info.clamp(value);
         if let Some(stored) = device.params.get_mut(index) {
             *stored = value;
+        }
+        if kind.is_rack() {
+            self.apply_macro(sounder_model::RackOwner::Device(id), index, value);
         }
         if param_changes_latency(kind, index) {
             // A new latency needs a new delay compensation: a new render graph.

@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::device::DeviceModel;
 use crate::plugin::PluginRef;
+use crate::rack::RackModel;
 use crate::steps::StepSettings;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
@@ -406,6 +408,9 @@ pub fn controls_from_recording(
         .collect()
 }
 
+/// The number of pads of the drum machine.
+pub const DRUM_PADS: usize = 16;
+
 /// The kind of instrument on a MIDI track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InstrumentKind {
@@ -417,11 +422,16 @@ pub enum InstrumentKind {
     Drums,
     /// An external plugin. [`InstrumentModel::plugin`] names it.
     Plugin,
+    /// A rack of parallel instrument chains. [`InstrumentModel::rack`] has the chains.
+    Rack,
 }
 
 impl InstrumentKind {
     /// All built-in kinds, in the order of the menu.
-    pub const ALL: [Self; 3] = [Self::Synth, Self::Sampler, Self::Drums];
+    pub const ALL: [Self; 4] = [Self::Synth, Self::Sampler, Self::Drums, Self::Rack];
+
+    /// The built-in kinds that a chain of an instrument rack can have: no samples, no rack.
+    pub const CHAIN: [Self; 1] = [Self::Synth];
 
     /// The lower-case name.
     pub fn label(self) -> &'static str {
@@ -430,6 +440,7 @@ impl InstrumentKind {
             Self::Sampler => "sampler",
             Self::Drums => "drums",
             Self::Plugin => "plugin",
+            Self::Rack => "instrumentrack",
         }
     }
 
@@ -461,6 +472,11 @@ pub struct InstrumentModel {
     pub samples: Vec<Option<SamplerSample>>,
     /// The external plugin of an [`InstrumentKind::Plugin`] instrument, or `None`.
     pub plugin: Option<PluginRef>,
+    /// The chains of an [`InstrumentKind::Rack`] instrument, or `None`.
+    pub rack: Option<Box<RackModel>>,
+    /// The effect chain of each drum machine pad. The list can be shorter
+    /// than the number of pads: the missing pads have no chain.
+    pub pad_chains: Vec<Vec<DeviceModel>>,
 }
 
 impl InstrumentModel {
@@ -477,6 +493,37 @@ impl InstrumentModel {
         self.samples[index] = sample;
     }
 
+    /// The effect chain of drum pad `pad`, or an empty list.
+    pub fn pad_chain(&self, pad: usize) -> &[DeviceModel] {
+        self.pad_chains.get(pad).map_or(&[], Vec::as_slice)
+    }
+
+    /// The effect chain of drum pad `pad`, for a change. The list grows if necessary.
+    pub fn pad_chain_mut(&mut self, pad: usize) -> &mut Vec<DeviceModel> {
+        if self.pad_chains.len() <= pad {
+            self.pad_chains.resize_with(pad + 1, Vec::new);
+        }
+        &mut self.pad_chains[pad]
+    }
+
+    /// The device lists of the instrument: the chains of a rack and the pad chains.
+    pub fn device_lists(&self) -> impl Iterator<Item = &Vec<DeviceModel>> {
+        let rack = self
+            .rack
+            .iter()
+            .flat_map(|r| r.chains.iter().map(|c| &c.devices));
+        rack.chain(&self.pad_chains)
+    }
+
+    /// The device lists of the instrument, for a change.
+    pub fn device_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<DeviceModel>> {
+        let rack = self
+            .rack
+            .iter_mut()
+            .flat_map(|r| r.chains.iter_mut().map(|c| &mut c.devices));
+        rack.chain(&mut self.pad_chains)
+    }
+
     /// The name for people: the plugin name or the kind name.
     pub fn name(&self) -> &str {
         match (&self.plugin, self.kind) {
@@ -485,6 +532,7 @@ impl InstrumentModel {
             (None, InstrumentKind::Sampler) => "Sampler",
             (None, InstrumentKind::Drums) => "Drum machine",
             (None, InstrumentKind::Plugin) => "Plugin",
+            (None, InstrumentKind::Rack) => "Instrument rack",
         }
     }
 }

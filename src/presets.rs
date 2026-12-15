@@ -198,6 +198,7 @@ mod tests {
             plugin_id: "org.example/synth".into(),
             name: name.into(),
             state: Some(name.as_bytes().to_vec()),
+            rack: None,
         }
     }
 

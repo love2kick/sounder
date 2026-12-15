@@ -12,14 +12,14 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ClipId, ClipLaunch, FollowAction, MidiInputRoute,
-    MidiOutputRoute, Monitor, Note, StepSettings,
+    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, FollowAction, InstrumentKind,
+    MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note, RackOwner, StepSettings,
 };
 use sounder_plugin::Owner;
 
 use crate::browser::BrowserItem;
 use crate::controller::{
-    ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
+    ChainChange, ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
 };
 
 /// The file name extensions for the file dialog.
@@ -331,6 +331,26 @@ pub enum Action {
     HotSwap(Place, String),
     /// Add a browser item to the favorites, or remove it (item key).
     FavoriteItem(String),
+    /// Insert a device into a chain of a rack or a drum pad (chain, position or `None` for the end).
+    InsertChainDevice(ChainRef, Option<usize>, DeviceChoice),
+    /// Put a device into a new rack at its place.
+    GroupIntoRack(DeviceId),
+    /// Add a chain to a rack.
+    AddChain(RackOwner),
+    /// Remove a chain of a rack (chain index).
+    RemoveChain(RackOwner, usize),
+    /// Change a setting of a rack chain (chain index).
+    ChangeChain(RackOwner, usize, ChainChange),
+    /// Put an instrument into a chain of an instrument rack, or remove it (track, chain index).
+    ChainInstrument(TrackId, usize, Option<InstrumentKind>),
+    /// Change a parameter of the instrument of a rack chain (track, chain, parameter, value).
+    ChainInstrumentParam(TrackId, usize, usize, f32),
+    /// Connect a macro of a rack to a parameter (macro index, target).
+    MapMacro(RackOwner, usize, MacroTarget),
+    /// Remove a macro mapping (index in the mapping list).
+    UnmapMacro(RackOwner, usize),
+    /// Change the range of a macro mapping (index in the mapping list, min, max).
+    MacroRange(RackOwner, usize, f32, f32),
 }
 
 /// The number of times that "put on timeline" repeats a clip.
@@ -558,6 +578,30 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::PreviewNote(track, pitch, velocity) => {
             controller.preview_note(track, pitch, velocity);
+        }
+        Action::InsertChainDevice(chain, position, choice) => {
+            controller.insert_chain_device(chain, position, &choice)?;
+        }
+        Action::GroupIntoRack(id) => {
+            controller.group_into_rack(id)?;
+        }
+        Action::AddChain(owner) => {
+            controller.add_rack_chain(owner)?;
+        }
+        Action::RemoveChain(owner, index) => controller.remove_rack_chain(owner, index)?,
+        Action::ChangeChain(owner, index, change) => {
+            controller.change_rack_chain(owner, index, change)?;
+        }
+        Action::ChainInstrument(track, index, kind) => {
+            controller.set_chain_instrument(track, index, kind)?;
+        }
+        Action::ChainInstrumentParam(track, chain, index, value) => {
+            controller.set_chain_instrument_param(track, chain, index, value)?;
+        }
+        Action::MapMacro(owner, index, target) => controller.map_macro(owner, index, target)?,
+        Action::UnmapMacro(owner, map) => controller.unmap_macro(owner, map)?,
+        Action::MacroRange(owner, map, min, max) => {
+            controller.set_macro_range(owner, map, min, max)?;
         }
         Action::AddAutomationLane(owner, target) => {
             controller.add_automation_lane(owner, target)?

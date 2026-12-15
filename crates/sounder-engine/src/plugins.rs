@@ -242,6 +242,7 @@ mod tests {
             params: vec![0.0, 1.0],
             bypass: false,
             plugin: Some(plugin(2.0)),
+            rack: None,
         };
         assert_eq!(model_params(&device).len(), 2);
         device.plugin = None;

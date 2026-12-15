@@ -35,6 +35,8 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         params,
         samples: Vec::new(),
         plugin: Some(plugin),
+        rack: None,
+        pad_chains: Vec::new(),
     }
 }
 

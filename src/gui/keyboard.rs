@@ -85,6 +85,11 @@ impl ComputerKeyboard {
         self.octave
     }
 
+    /// The pitches of the held keys, in no order.
+    pub fn held_notes(&self) -> Vec<u8> {
+        self.held.values().copied().collect()
+    }
+
     /// The current velocity.
     pub fn velocity(&self) -> u8 {
         VELOCITIES[self.velocity_step]

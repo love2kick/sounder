@@ -8,8 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
-use crate::midi::InstrumentModel;
+use crate::midi::{DRUM_PADS as PADS, InstrumentKind, InstrumentModel};
 use crate::plugin::PluginRef;
+use crate::rack::{
+    MacroTarget, RackModel, all_device_ids, find_device, find_device_mut, find_list_mut,
+    visit_devices_mut,
+};
 use crate::session::{SceneModel, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -242,6 +246,69 @@ fn midi_effect_count(chain: &[DeviceModel]) -> usize {
     chain.iter().take_while(|d| d.kind.is_midi()).count()
 }
 
+/// A device list: the chain of a channel, a chain of a rack or the chain of a drum pad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChainRef {
+    /// The device chain of a mixer channel.
+    Channel(ChannelTarget),
+    /// Chain `index` of the audio or MIDI rack device.
+    Rack(DeviceId, usize),
+    /// Chain `index` of the instrument rack of a track.
+    InstrumentRack(TrackId, usize),
+    /// The chain of a pad of the drum machine of a track.
+    Pad(TrackId, usize),
+}
+
+/// The owner of a rack: a rack device, or the instrument rack of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RackOwner {
+    /// An audio or MIDI rack device.
+    Device(DeviceId),
+    /// The instrument rack of a track.
+    Instrument(TrackId),
+}
+
+/// Find the chain and the position of a device in the racks of a list.
+fn find_place(list: &[DeviceModel], id: DeviceId, found: &mut Option<(ChainRef, usize)>) {
+    for device in list {
+        let Some(rack) = &device.rack else { continue };
+        for (index, chain) in rack.chains.iter().enumerate() {
+            if let Some(position) = chain.devices.iter().position(|d| d.id == id) {
+                *found = Some((ChainRef::Rack(device.id, index), position));
+                return;
+            }
+            find_place(&chain.devices, id, found);
+            if found.is_some() {
+                return;
+            }
+        }
+    }
+}
+
+/// Add the plugin devices of a list and of the racks in it to `out`.
+fn plugin_devices<'a>(list: &'a mut [DeviceModel], out: &mut Vec<&'a mut DeviceModel>) {
+    for device in list {
+        if device.plugin.is_some() {
+            out.push(device);
+        } else if let Some(rack) = &mut device.rack {
+            for chain in &mut rack.chains {
+                plugin_devices(&mut chain.devices, out);
+            }
+        }
+    }
+}
+
+/// Change the device IDs in the macro mappings of a rack from old to new.
+fn follow_maps(rack: &mut RackModel, new_ids: &[(DeviceId, DeviceId)]) {
+    for map in &mut rack.maps {
+        if let MacroTarget::Device(old, param) = map.target
+            && let Some(&(_, new)) = new_ids.iter().find(|(from, _)| *from == old)
+        {
+            map.target = MacroTarget::Device(new, param);
+        }
+    }
+}
+
 impl Default for Project {
     fn default() -> Self {
         Self::new()
@@ -279,12 +346,19 @@ impl Project {
             track.slots.resize(scenes.len(), None);
             track.sort_clips();
         }
-        let device_ids = tracks
+        let mut ids = Vec::new();
+        for list in tracks
             .iter()
-            .flat_map(|t| &t.devices)
-            .chain(returns.iter().flat_map(|r| &r.devices))
-            .chain(&master_devices)
-            .map(|d| d.id.0);
+            .flat_map(|t| {
+                std::iter::once(&t.devices)
+                    .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
+            })
+            .chain(returns.iter().map(|r| &r.devices))
+            .chain(std::iter::once(&master_devices))
+        {
+            all_device_ids(list, &mut ids);
+        }
+        let device_ids = ids.into_iter().map(|d| d.0);
         let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
         Self {
             next_track: next(&mut tracks.iter().map(|t| t.id.0)),
@@ -507,11 +581,14 @@ impl Project {
             clip.id = self.new_clip_id();
         }
         let mut new_ids = Vec::new();
-        for device in &mut copy.devices {
-            let new = DeviceId(self.next_device);
-            self.next_device += 1;
-            new_ids.push((device.id, new));
-            device.id = new;
+        self.renumber_list(&mut copy.devices, &mut new_ids);
+        if let Some(instrument) = &mut copy.instrument {
+            for list in instrument.device_lists_mut() {
+                self.renumber_list(list, &mut new_ids);
+            }
+            if let Some(rack) = &mut instrument.rack {
+                follow_maps(rack, &new_ids);
+            }
         }
         let follow = |lane: &mut AutomationLane| {
             if let AutomationTarget::Device(old, param) = lane.target
@@ -751,12 +828,20 @@ impl Project {
         }
     }
 
-    /// All device chains with their channels.
+    /// All device lists with their channels: the chains of the channels, and
+    /// the rack chains and the pad chains of the track instruments. The lists
+    /// in rack devices are not in it: see [`crate::rack::find_list_mut`].
     fn chains_mut(&mut self) -> impl Iterator<Item = (ChannelTarget, &mut Vec<DeviceModel>)> {
-        let tracks = self
-            .tracks
-            .iter_mut()
-            .map(|t| (ChannelTarget::Track(t.id), &mut t.devices));
+        let tracks = self.tracks.iter_mut().flat_map(|t| {
+            let target = ChannelTarget::Track(t.id);
+            std::iter::once(&mut t.devices)
+                .chain(
+                    t.instrument
+                        .iter_mut()
+                        .flat_map(InstrumentModel::device_lists_mut),
+                )
+                .map(move |list| (target, list))
+        });
         let returns = self
             .returns
             .iter_mut()
@@ -788,19 +873,23 @@ impl Project {
         let mut devices = Vec::new();
         let mut instruments = Vec::new();
         for track in &mut self.tracks {
-            devices.extend(track.devices.iter_mut().filter(|d| d.plugin.is_some()));
-            if let Some(instrument) = track.instrument.as_mut().filter(|i| i.plugin.is_some()) {
-                instruments.push((track.id, instrument));
+            plugin_devices(&mut track.devices, &mut devices);
+            match track.instrument.as_mut() {
+                Some(instrument) if instrument.plugin.is_some() => {
+                    instruments.push((track.id, instrument));
+                }
+                Some(instrument) => {
+                    for list in instrument.device_lists_mut() {
+                        plugin_devices(list, &mut devices);
+                    }
+                }
+                None => {}
             }
         }
         for ret in &mut self.returns {
-            devices.extend(ret.devices.iter_mut().filter(|d| d.plugin.is_some()));
+            plugin_devices(&mut ret.devices, &mut devices);
         }
-        devices.extend(
-            self.master_devices
-                .iter_mut()
-                .filter(|d| d.plugin.is_some()),
-        );
+        plugin_devices(&mut self.master_devices, &mut devices);
         (devices, instruments)
     }
 
@@ -836,6 +925,7 @@ impl Project {
             params,
             bypass: false,
             plugin,
+            rack: kind.is_rack().then(Box::default),
         };
         let position = if kind.is_midi() {
             midi_effect_count(chain)
@@ -889,25 +979,325 @@ impl Project {
             })
     }
 
-    /// The device with the ID `id`.
+    /// The device with the ID `id`, also a device in a rack chain or a pad chain.
     pub fn device(&self, id: DeviceId) -> Option<&DeviceModel> {
-        let (target, index) = self.device_location(id)?;
-        self.devices(target)?.get(index)
+        let tracks = self.tracks.iter().flat_map(|t| {
+            std::iter::once(&t.devices)
+                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
+        });
+        tracks
+            .chain(self.returns.iter().map(|r| &r.devices))
+            .chain(std::iter::once(&self.master_devices))
+            .find_map(|list| find_device(list, id))
     }
 
     /// The device with the ID `id`, for a change.
     pub fn device_mut(&mut self, id: DeviceId) -> Option<&mut DeviceModel> {
         self.chains_mut()
-            .find_map(|(_, chain)| chain.iter_mut().find(|d| d.id == id))
+            .find_map(|(_, chain)| find_device_mut(chain, id))
+    }
+
+    /// Give the channel of a device, also of a device in a rack chain or a pad chain.
+    pub fn device_channel(&self, id: DeviceId) -> Option<ChannelTarget> {
+        let tracks = self.tracks.iter().flat_map(|t| {
+            std::iter::once(&t.devices)
+                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
+                .map(|list| (ChannelTarget::Track(t.id), list))
+        });
+        tracks
+            .chain(
+                self.returns
+                    .iter()
+                    .map(|r| (ChannelTarget::Return(r.id), &r.devices)),
+            )
+            .chain(std::iter::once((
+                ChannelTarget::Master,
+                &self.master_devices,
+            )))
+            .find_map(|(target, list)| find_device(list, id).map(|_| target))
+    }
+
+    /// Give the chain and the position of a device: also of a device in a rack
+    /// chain or a pad chain.
+    pub fn device_place(&self, id: DeviceId) -> Option<(ChainRef, usize)> {
+        if let Some((target, index)) = self.device_location(id) {
+            return Some((ChainRef::Channel(target), index));
+        }
+        for track in &self.tracks {
+            let mut found = None;
+            find_place(&track.devices, id, &mut found);
+            if let Some(instrument) = &track.instrument {
+                if let Some(rack) = &instrument.rack {
+                    for (chain, c) in rack.chains.iter().enumerate() {
+                        if let Some(index) = c.devices.iter().position(|d| d.id == id) {
+                            return Some((ChainRef::InstrumentRack(track.id, chain), index));
+                        }
+                        find_place(&c.devices, id, &mut found);
+                    }
+                }
+                for (pad, list) in instrument.pad_chains.iter().enumerate() {
+                    if let Some(index) = list.iter().position(|d| d.id == id) {
+                        return Some((ChainRef::Pad(track.id, pad), index));
+                    }
+                    find_place(list, id, &mut found);
+                }
+            }
+            if found.is_some() {
+                return found;
+            }
+        }
+        let mut found = None;
+        for list in self
+            .returns
+            .iter()
+            .map(|r| &r.devices)
+            .chain(std::iter::once(&self.master_devices))
+        {
+            find_place(list, id, &mut found);
+        }
+        found
+    }
+
+    /// The device list of a chain.
+    pub fn chain(&self, chain: ChainRef) -> Option<&[DeviceModel]> {
+        match chain {
+            ChainRef::Channel(target) => self.devices(target),
+            ChainRef::Rack(rack, index) => self
+                .device(rack)
+                .and_then(|d| d.rack.as_ref())
+                .and_then(|r| r.chains.get(index))
+                .map(|c| &c.devices[..]),
+            ChainRef::InstrumentRack(track, index) => self
+                .track(track)
+                .and_then(|t| t.instrument.as_ref())
+                .and_then(|i| i.rack.as_ref())
+                .and_then(|r| r.chains.get(index))
+                .map(|c| &c.devices[..]),
+            ChainRef::Pad(track, pad) => self
+                .track(track)
+                .and_then(|t| t.instrument.as_ref())
+                .filter(|i| i.kind == InstrumentKind::Drums && pad < PADS)
+                .map(|i| i.pad_chain(pad)),
+        }
+    }
+
+    /// The device list of a chain, for a change.
+    pub fn chain_mut(&mut self, chain: ChainRef) -> Option<&mut Vec<DeviceModel>> {
+        match chain {
+            ChainRef::Channel(target) => self.devices_mut(target),
+            ChainRef::Rack(rack, index) => self
+                .device_mut(rack)
+                .and_then(|d| d.rack.as_mut())
+                .and_then(|r| r.chains.get_mut(index))
+                .map(|c| &mut c.devices),
+            ChainRef::InstrumentRack(track, index) => self
+                .track_mut(track)
+                .and_then(|t| t.instrument.as_mut())
+                .and_then(|i| i.rack.as_mut())
+                .and_then(|r| r.chains.get_mut(index))
+                .map(|c| &mut c.devices),
+            ChainRef::Pad(track, pad) => self
+                .track_mut(track)
+                .and_then(|t| t.instrument.as_mut())
+                .filter(|i| i.kind == InstrumentKind::Drums && pad < PADS)
+                .map(|i| i.pad_chain_mut(pad)),
+        }
+    }
+
+    /// Insert a copy of a device model at `position` in a chain. `None` or a
+    /// position after the end adds it at the end. The device and the devices
+    /// in its racks get new IDs. Give the new ID, or `None` if the chain does
+    /// not exist or does not take the device: a MIDI effect goes only to a
+    /// MIDI track or a MIDI rack, an audio effect not to a MIDI rack.
+    pub fn insert_device_model(
+        &mut self,
+        chain: ChainRef,
+        position: Option<usize>,
+        mut model: DeviceModel,
+    ) -> Option<DeviceId> {
+        if !self.chain_takes(chain, model.kind) {
+            return None;
+        }
+        let mut new_ids = Vec::new();
+        self.renumber_list(std::slice::from_mut(&mut model), &mut new_ids);
+        let id = model.id;
+        let list = self.chain_mut(chain)?;
+        let midi = midi_effect_count(list);
+        let end = if model.kind.is_midi() {
+            midi
+        } else {
+            list.len()
+        };
+        let position = position.map_or(end, |p| {
+            if model.kind.is_midi() {
+                p.min(midi)
+            } else {
+                p.clamp(midi, list.len())
+            }
+        });
+        list.insert(position, model);
+        Some(id)
+    }
+
+    /// Put a device into a new rack of the kind `kind` at its place. The
+    /// device keeps its ID (so its automation stays), the rack gets a new ID
+    /// and the values `params`. Give the ID of the rack, or `None` if the
+    /// device does not exist.
+    pub fn group_device(
+        &mut self,
+        id: DeviceId,
+        kind: DeviceKind,
+        params: Vec<f32>,
+    ) -> Option<DeviceId> {
+        let rack_id = DeviceId(self.next_device);
+        let list = self
+            .chains_mut()
+            .find_map(|(_, chain)| find_list_mut(chain, id))?;
+        let index = list.iter().position(|d| d.id == id)?;
+        let device = list.remove(index);
+        let mut chain = crate::rack::RackChain::new(device.name());
+        chain.devices.push(device);
+        list.insert(
+            index,
+            DeviceModel {
+                id: rack_id,
+                kind,
+                params,
+                bypass: false,
+                plugin: None,
+                rack: Some(Box::new(RackModel {
+                    chains: vec![chain],
+                    ..RackModel::default()
+                })),
+            },
+        );
+        self.next_device += 1;
+        Some(rack_id)
+    }
+
+    /// Tell if a chain exists and takes a device of the kind `kind`.
+    pub fn chain_takes(&self, chain: ChainRef, kind: DeviceKind) -> bool {
+        if self.chain(chain).is_none() {
+            return false;
+        }
+        match chain {
+            ChainRef::Channel(ChannelTarget::Track(track)) => {
+                !kind.is_midi() || self.track(track).is_some_and(TrackModel::is_midi)
+            }
+            ChainRef::Channel(_) | ChainRef::InstrumentRack(..) | ChainRef::Pad(..) => {
+                !kind.is_midi()
+            }
+            ChainRef::Rack(rack, _) => {
+                let midi_rack = self
+                    .device(rack)
+                    .is_some_and(|d| d.kind == DeviceKind::MidiRack);
+                kind.is_midi() == midi_rack
+            }
+        }
+    }
+
+    /// The rack of a rack device or of an instrument rack.
+    pub fn rack(&self, owner: RackOwner) -> Option<&RackModel> {
+        match owner {
+            RackOwner::Device(id) => self.device(id)?.rack.as_deref(),
+            RackOwner::Instrument(track) => self.track(track)?.instrument.as_ref()?.rack.as_deref(),
+        }
+    }
+
+    /// The rack of a rack device or of an instrument rack, for a change.
+    pub fn rack_mut(&mut self, owner: RackOwner) -> Option<&mut RackModel> {
+        match owner {
+            RackOwner::Device(id) => self.device_mut(id)?.rack.as_deref_mut(),
+            RackOwner::Instrument(track) => self
+                .track_mut(track)?
+                .instrument
+                .as_mut()?
+                .rack
+                .as_deref_mut(),
+        }
+    }
+
+    /// Give the chain of a rack as a [`ChainRef`].
+    pub fn rack_chain(owner: RackOwner, index: usize) -> ChainRef {
+        match owner {
+            RackOwner::Device(id) => ChainRef::Rack(id, index),
+            RackOwner::Instrument(track) => ChainRef::InstrumentRack(track, index),
+        }
+    }
+
+    /// Put `rack` in the place of the rack of `owner`: for example from a
+    /// preset. The devices of `rack` get new IDs. The automation lanes of the
+    /// devices of the old rack are removed. Give `false` if the rack does not exist.
+    pub fn replace_rack(&mut self, owner: RackOwner, mut rack: RackModel) -> bool {
+        let Some(old) = self.rack(owner) else {
+            return false;
+        };
+        let mut gone = Vec::new();
+        for chain in &old.chains {
+            all_device_ids(&chain.devices, &mut gone);
+        }
+        let mut new_ids = Vec::new();
+        for chain in &mut rack.chains {
+            self.renumber_list(&mut chain.devices, &mut new_ids);
+        }
+        follow_maps(&mut rack, &new_ids);
+        if let Some(place) = self.rack_mut(owner) {
+            *place = rack;
+        }
+        self.retain_lanes(
+            |target| !matches!(target, AutomationTarget::Device(d, _) if gone.contains(&d)),
+        );
+        true
+    }
+
+    /// Give new IDs to the devices in `list` and in their racks. The macro
+    /// mappings of the racks follow the new IDs. `new_ids` gets the pairs (old, new).
+    fn renumber_list(&mut self, list: &mut [DeviceModel], new_ids: &mut Vec<(DeviceId, DeviceId)>) {
+        let start = new_ids.len();
+        visit_devices_mut(list, &mut |device| {
+            let new = DeviceId(self.next_device);
+            self.next_device += 1;
+            new_ids.push((device.id, new));
+            device.id = new;
+        });
+        let changed = &new_ids[start..];
+        visit_devices_mut(list, &mut |device| {
+            if let Some(rack) = &mut device.rack {
+                follow_maps(rack, changed);
+            }
+        });
     }
 
     /// Remove a device and its automation lanes. Give the removed device.
+    ///
+    /// The macro mappings to the device (and to the devices in its racks) are removed.
     pub fn remove_device(&mut self, id: DeviceId) -> Option<DeviceModel> {
         let removed = self.chains_mut().find_map(|(_, chain)| {
-            let index = chain.iter().position(|d| d.id == id)?;
-            Some(chain.remove(index))
+            let list = find_list_mut(chain, id)?;
+            let index = list.iter().position(|d| d.id == id)?;
+            Some(list.remove(index))
         })?;
-        self.retain_lanes(|target| !matches!(target, AutomationTarget::Device(d, _) if d == id));
+        let mut gone = Vec::new();
+        all_device_ids(std::slice::from_ref(&removed), &mut gone);
+        for (_, chain) in self.chains_mut() {
+            visit_devices_mut(chain, &mut |device| {
+                if let Some(rack) = &mut device.rack {
+                    for id in &gone {
+                        rack.forget_device(*id);
+                    }
+                }
+            });
+        }
+        for track in &mut self.tracks {
+            if let Some(rack) = track.instrument.as_mut().and_then(|i| i.rack.as_mut()) {
+                for id in &gone {
+                    rack.forget_device(*id);
+                }
+            }
+        }
+        self.retain_lanes(
+            |target| !matches!(target, AutomationTarget::Device(d, _) if gone.contains(&d)),
+        );
         Some(removed)
     }
 
@@ -946,6 +1336,9 @@ impl Project {
     /// Gives `false` if the device does not exist.
     pub fn move_device(&mut self, id: DeviceId, position: usize) -> bool {
         self.chains_mut().any(|(_, chain)| {
+            let Some(chain) = find_list_mut(chain, id) else {
+                return false;
+            };
             let Some(index) = chain.iter().position(|d| d.id == id) else {
                 return false;
             };
@@ -1192,6 +1585,8 @@ mod tests {
             params: vec![0.0; 3],
             samples: Vec::new(),
             plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
         }
     }
 

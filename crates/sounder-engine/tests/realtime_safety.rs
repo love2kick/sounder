@@ -293,6 +293,8 @@ fn midi_project() -> Project {
             params: defaults(&sounder_dsp::synth::PARAMS),
             samples: Vec::new(),
             plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
         }),
     );
     let sampler = project.add_midi_track(
@@ -305,6 +307,8 @@ fn midi_project() -> Project {
                 file: None,
             })],
             plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -324,6 +328,8 @@ fn midi_project() -> Project {
             params: drum_params,
             samples: drum_samples,
             plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
         }),
     );
     project.add_return("pads");
@@ -845,4 +851,146 @@ fn worker_pool_and_load_need_no_allocation() {
     assert_eq!(loads, 300);
     assert!(track_loads > 0);
     assert!(block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+}
+
+/// Give a rack model with `chains` chains: each has an EQ, a compressor and a reverb.
+/// The device IDs start at `first`.
+fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::RackModel {
+    let mut id = first;
+    let mut next = || {
+        id += 1;
+        sounder_engine::DeviceId(id)
+    };
+    sounder_model::RackModel {
+        chains: (0..chains)
+            .map(|index| {
+                let mut chain = sounder_model::RackChain::new(format!("c{index}"));
+                chain.volume_db = -6.0;
+                if instrument {
+                    chain.instrument = Some(sounder_model::ChainInstrument {
+                        kind: sounder_engine::InstrumentKind::Synth,
+                        params: defaults(&sounder_dsp::synth::PARAMS),
+                        plugin: None,
+                    });
+                    chain.keys = sounder_model::Zone {
+                        low: (index * 12) as u8,
+                        high: 127,
+                    };
+                }
+                for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
+                    chain.devices.push(sounder_model::DeviceModel {
+                        id: next(),
+                        kind,
+                        params: defaults(device_params(kind)),
+                        bypass: false,
+                        plugin: None,
+                        rack: None,
+                    });
+                }
+                chain
+            })
+            .collect(),
+        maps: vec![sounder_model::MacroMap {
+            index: 0,
+            target: sounder_model::MacroTarget::Device(sounder_engine::DeviceId(first + 1), 0),
+            min: 100.0,
+            max: 4_000.0,
+        }],
+        macro_names: Vec::new(),
+    }
+}
+
+#[test]
+fn racks_need_no_allocation() {
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    let mut block = vec![0.0_f32; 256 * 2];
+    let mut project = Project::new();
+    let track = project.add_audio_track("memory", None, memory_clip());
+    let rack = project
+        .add_device(
+            ChannelTarget::Track(track),
+            DeviceKind::AudioRack,
+            defaults(device_params(DeviceKind::AudioRack)),
+        )
+        .unwrap();
+    project.device_mut(rack).unwrap().rack = Some(Box::new(rack_chains(3, 100, false)));
+    let instrument = sounder_model::InstrumentModel {
+        kind: sounder_engine::InstrumentKind::Rack,
+        params: defaults(device_params(DeviceKind::AudioRack)),
+        samples: Vec::new(),
+        plugin: None,
+        rack: Some(Box::new(rack_chains(2, 200, true))),
+        pad_chains: Vec::new(),
+    };
+    let synth = project.add_midi_track("rack", Some(instrument));
+    let mut drum_params = defaults(sounder_dsp::drums::params());
+    drum_params[sounder_dsp::drums::pad_param(0, sounder_dsp::drums::OUTPUT)] = 1.0;
+    let drums = sounder_model::InstrumentModel {
+        kind: sounder_engine::InstrumentKind::Drums,
+        params: drum_params,
+        samples: Vec::new(),
+        plugin: None,
+        rack: None,
+        pad_chains: rack_chains(1, 300, false)
+            .chains
+            .remove(0)
+            .devices
+            .into_iter()
+            .map(|d| vec![d])
+            .collect(),
+    };
+    let drum_track = project.add_midi_track("drums", Some(drums));
+    engine.set_graph(compile(&project, 48_000));
+    handle.send(Command::Play).unwrap();
+    let mut graphs_sent = 0;
+    for i in 0..80 {
+        if i == 5 {
+            handle.send(Command::TrackNote(synth, 60, 100)).unwrap();
+            handle.send(Command::TrackNote(synth, 30, 100)).unwrap();
+            handle
+                .send(Command::TrackNote(drum_track, 36, 120))
+                .unwrap();
+            // Macro, selector and mix of the audio rack, and a device in a chain.
+            handle.send(Command::SetDeviceParam(rack, 0, 0.7)).unwrap();
+            handle.send(Command::SetDeviceParam(rack, 8, 90.0)).unwrap();
+            handle.send(Command::SetDeviceParam(rack, 9, 0.5)).unwrap();
+            handle
+                .send(Command::SetDeviceParam(
+                    sounder_engine::DeviceId(102),
+                    0,
+                    2.0,
+                ))
+                .unwrap();
+            handle
+                .send(Command::SetDeviceBypass(
+                    sounder_engine::DeviceId(103),
+                    true,
+                ))
+                .unwrap();
+            handle
+                .send(Command::SetInstrumentParam(synth, 0, 0.5))
+                .unwrap();
+        }
+        if i == 30 {
+            // A new chain in each rack: the graph swap keeps the voices and the tails.
+            project.device_mut(rack).unwrap().rack = Some(Box::new(rack_chains(4, 100, false)));
+            if let Some(instrument) = &mut project.track_mut(synth).unwrap().instrument {
+                instrument.rack = Some(Box::new(rack_chains(3, 200, true)));
+            }
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+            graphs_sent += 1;
+        }
+        if i == 50 {
+            handle.send(Command::TrackNote(synth, 60, 0)).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+    }
+    assert_eq!(
+        std::iter::from_fn(|| handle.pop_returned()).count(),
+        graphs_sent
+    );
+    assert!(block.iter().all(|s| s.is_finite()));
 }

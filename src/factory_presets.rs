@@ -7,7 +7,10 @@ use std::path::PathBuf;
 
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{device_params, instrument_params};
-use sounder_model::{DeviceKind, InstrumentKind, PRESET_EXTENSION, PluginPreset};
+use sounder_model::{
+    ChainInstrument, DeviceId, DeviceKind, DeviceModel, InstrumentKind, MacroMap, MacroTarget,
+    PRESET_EXTENSION, PluginPreset, RackChain, RackModel, Zone,
+};
 
 use crate::presets;
 
@@ -385,6 +388,7 @@ fn all() -> Vec<PluginPreset> {
                 plugin_id: id.clone(),
                 name: (*name).to_owned(),
                 state: Some(state(params, &changes)),
+                rack: None,
             });
         }
     }
@@ -394,9 +398,210 @@ fn all() -> Vec<PluginPreset> {
             plugin_id: presets::builtin_id(InstrumentKind::Drums.label()),
             name: name.to_owned(),
             state: Some(state(drums, &changes)),
+            rack: None,
         });
     }
+    list.extend(rack_presets());
     list
+}
+
+/// Give a device model with the default values and the changes (parameter name, value).
+fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
+    DeviceModel {
+        id: DeviceId(id),
+        kind,
+        params: values(device_params(kind), changes),
+        bypass: false,
+        plugin: None,
+        rack: None,
+    }
+}
+
+/// Give the default values of a parameter list with the changes (parameter name, value).
+fn values(params: &[ParamInfo], changes: &[(&str, f32)]) -> Vec<f32> {
+    let mut values = sounder_dsp::param::defaults(params);
+    for (name, value) in changes {
+        let index = params.iter().position(|i| i.name == *name).unwrap();
+        values[index] = *value;
+    }
+    values
+}
+
+/// Give a chain with a name, devices and a key zone.
+fn chain(name: &str, devices: Vec<DeviceModel>, keys: Zone) -> RackChain {
+    let mut chain = RackChain::new(name);
+    chain.devices = devices;
+    chain.keys = keys;
+    chain
+}
+
+/// Give a chain of an instrument rack with a synth.
+fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
+    let mut chain = chain(name, Vec::new(), keys);
+    chain.instrument = Some(ChainInstrument {
+        kind: InstrumentKind::Synth,
+        params: values(instrument_params(InstrumentKind::Synth), changes),
+        plugin: None,
+    });
+    chain
+}
+
+/// The factory presets of the racks: their chains and macro mappings.
+fn rack_presets() -> Vec<PluginPreset> {
+    let low = Zone { low: 0, high: 59 };
+    let high = Zone { low: 60, high: 127 };
+    let rack = |kind: &str, name: &str, chains: Vec<RackChain>, maps: Vec<MacroMap>| {
+        let rack_params = sounder_engine::device_params(DeviceKind::AudioRack);
+        PluginPreset {
+            plugin_id: presets::builtin_id(kind),
+            name: name.to_owned(),
+            state: Some(state(rack_params, &[])),
+            rack: Some(RackModel {
+                chains,
+                maps,
+                macro_names: Vec::new(),
+            }),
+        }
+    };
+    let map = |index, target, min, max| MacroMap {
+        index,
+        target,
+        min,
+        max,
+    };
+    let audio = DeviceKind::AudioRack.label();
+    let midi = DeviceKind::MidiRack.label();
+    let instrument = InstrumentKind::Rack.label();
+    let synth = |name| {
+        sounder_engine::instrument_params(InstrumentKind::Synth)
+            .iter()
+            .position(|i: &ParamInfo| i.name == name)
+            .unwrap()
+    };
+    vec![
+        rack(audio, "Init", Vec::new(), Vec::new()),
+        rack(
+            audio,
+            "Parallel compression",
+            vec![
+                chain("Dry", Vec::new(), Zone::FULL),
+                chain(
+                    "Squash",
+                    vec![device(
+                        1,
+                        DeviceKind::Compressor,
+                        &[("Threshold", -36.0), ("Ratio", 10.0), ("Makeup", 12.0)],
+                    )],
+                    Zone::FULL,
+                ),
+            ],
+            vec![map(0, MacroTarget::Device(DeviceId(1), 0), -12.0, -48.0)],
+        ),
+        rack(
+            audio,
+            "Wide echoes",
+            vec![
+                chain(
+                    "Left 1/8",
+                    vec![
+                        device(1, DeviceKind::Delay, &[("Sync", 2.0), ("Mix", 1.0)]),
+                        device(2, DeviceKind::Utility, &[("Pan", -0.8)]),
+                    ],
+                    Zone::FULL,
+                ),
+                chain(
+                    "Right 1/4",
+                    vec![
+                        device(3, DeviceKind::Delay, &[("Sync", 3.0), ("Mix", 1.0)]),
+                        device(4, DeviceKind::Utility, &[("Pan", 0.8)]),
+                    ],
+                    Zone::FULL,
+                ),
+            ],
+            vec![
+                map(0, MacroTarget::Device(DeviceId(1), 2), 0.0, 0.8),
+                map(0, MacroTarget::Device(DeviceId(3), 2), 0.0, 0.8),
+            ],
+        ),
+        rack(midi, "Init", Vec::new(), Vec::new()),
+        rack(
+            midi,
+            "Chords on top",
+            vec![
+                chain("Low keys", Vec::new(), low),
+                chain("High keys", vec![device(1, DeviceKind::Chord, &[])], high),
+            ],
+            Vec::new(),
+        ),
+        rack(
+            instrument,
+            "Init",
+            vec![synth_chain("Synth", &[], Zone::FULL)],
+            Vec::new(),
+        ),
+        rack(
+            instrument,
+            "Layered pad",
+            vec![
+                synth_chain(
+                    "Saw pad",
+                    &[
+                        ("Detune", 14.0),
+                        ("Cutoff", 900.0),
+                        ("Attack", 0.6),
+                        ("Release", 1.5),
+                    ],
+                    Zone::FULL,
+                ),
+                synth_chain(
+                    "Sine body",
+                    &[
+                        ("Wave", 3.0),
+                        ("Attack", 0.3),
+                        ("Release", 1.2),
+                        ("Volume", -12.0),
+                    ],
+                    Zone::FULL,
+                ),
+            ],
+            vec![map(
+                0,
+                MacroTarget::ChainInstrument(0, synth("Cutoff")),
+                300.0,
+                6_000.0,
+            )],
+        ),
+        rack(
+            instrument,
+            "Bass and lead split",
+            vec![
+                synth_chain(
+                    "Bass",
+                    &[("Wave", 2.0), ("Cutoff", 600.0), ("Decay", 0.3)],
+                    low,
+                ),
+                synth_chain(
+                    "Lead",
+                    &[("Wave", 1.0), ("Cutoff", 3_000.0), ("Resonance", 0.3)],
+                    high,
+                ),
+            ],
+            vec![
+                map(
+                    0,
+                    MacroTarget::ChainInstrument(0, synth("Cutoff")),
+                    200.0,
+                    2_000.0,
+                ),
+                map(
+                    0,
+                    MacroTarget::ChainInstrument(1, synth("Cutoff")),
+                    800.0,
+                    8_000.0,
+                ),
+            ],
+        ),
+    ]
 }
 
 #[test]
@@ -421,7 +626,11 @@ fn each_built_in_device_has_presets_that_load() {
     for kind in InstrumentKind::ALL {
         assert!(ids.contains(&presets::builtin_id(kind.label())), "{kind:?}");
     }
-    for kind in DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS) {
+    for kind in DeviceKind::ALL
+        .into_iter()
+        .chain(DeviceKind::MIDI_EFFECTS)
+        .chain([DeviceKind::AudioRack, DeviceKind::MidiRack])
+    {
         assert!(ids.contains(&presets::builtin_id(kind.label())), "{kind:?}");
     }
     for (id, params, presets) in tables() {

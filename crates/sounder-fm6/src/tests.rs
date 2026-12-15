@@ -510,6 +510,7 @@ fn factory_files_match_the_code() {
             plugin_id: ID.to_owned(),
             name: patch.name.to_owned(),
             state: Some(patch_state(patch).into_bytes()),
+            rack: None,
         };
         let path = folder.join(format!("{}.{PRESET_EXTENSION}", patch.name));
         if write {

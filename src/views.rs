@@ -489,6 +489,55 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
     Ok(())
 }
 
+/// Show the chains of a rack: the zones, the devices and the macro mappings.
+pub fn print_rack(project: &Project, owner: sounder_model::RackOwner) -> Result<(), String> {
+    let rack = project
+        .rack(owner)
+        .ok_or("No rack. Type a rack device (d3) or a track with an instrument rack.")?;
+    if rack.chains.is_empty() {
+        println!("The rack has no chains. Type `addchain` to add one.");
+    }
+    for (index, chain) in rack.chains.iter().enumerate() {
+        let mut flags = String::new();
+        if chain.mute {
+            flags.push_str(", mute");
+        }
+        if chain.solo {
+            flags.push_str(", solo");
+        }
+        println!(
+            "Chain {} {}: {:.1} dB, pan {:.2}, keys {}-{}, velocity {}-{}, select {}-{}{flags}",
+            index + 1,
+            chain.name,
+            chain.volume_db,
+            chain.pan,
+            chain.keys.low,
+            chain.keys.high,
+            chain.velocities.low,
+            chain.velocities.high,
+            chain.selector.low,
+            chain.selector.high,
+        );
+        if let Some(instrument) = &chain.instrument {
+            println!("   instrument: {}", instrument.name());
+        }
+        for device in &chain.devices {
+            let off = if device.bypass { ", bypass" } else { "" };
+            println!("   {} {}{off}", device.id, device.name());
+        }
+    }
+    for map in &rack.maps {
+        println!(
+            "{} -> {:?} from {} to {}",
+            rack.macro_name(map.index),
+            map.target,
+            map.min,
+            map.max
+        );
+    }
+    Ok(())
+}
+
 /// Show the instrument parameters of a MIDI track with their numbers.
 pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
     let instrument = project

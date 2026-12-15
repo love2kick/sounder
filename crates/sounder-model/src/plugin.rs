@@ -83,7 +83,7 @@ pub const PRESET_EXTENSION: &str = "sounderpreset";
 ///
 /// A preset file is in a folder that has the name of the plugin ID, so the
 /// preset list of a plugin is one folder read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginPreset {
     /// The plugin ID.
     pub plugin_id: String,
@@ -92,6 +92,9 @@ pub struct PluginPreset {
     /// The plugin state from the CLAP state extension, as Base64 text in the file.
     #[serde(with = "base64_state")]
     pub state: Option<Vec<u8>>,
+    /// The chains and the macro mappings of a rack preset, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<crate::rack::RackModel>,
 }
 
 impl PluginPreset {
@@ -203,6 +206,7 @@ mod tests {
             plugin_id: "org.example.gain".into(),
             name: "Loud".into(),
             state: Some(b"state".to_vec()),
+            rack: None,
         };
         let text = preset.to_ron().unwrap();
         assert!(text.contains("c3RhdGU="), "{text}");

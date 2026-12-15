@@ -10,8 +10,11 @@
 
 use sounder_core::midi::{MidiEvent, NOTE_NAMES, Scale};
 use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_dsp::rack::{MACROS, SELECTOR};
 use sounder_dsp::{ParamInfo, Unit};
-use sounder_model::{DeviceId, DeviceKind, DeviceModel, Random};
+use sounder_model::{
+    DeviceId, DeviceKind, DeviceModel, MacroMap, MacroTarget, RackModel, Random, Zone,
+};
 
 use crate::clip::TransportFrame;
 use crate::midi::NoteBuffer;
@@ -564,7 +567,163 @@ struct MidiNode {
     bypass: bool,
     /// Tells if the effect must end its notes before the next frame (after a bypass change).
     flush: bool,
-    effect: MidiEffect,
+    processor: MidiProcessor,
+}
+
+/// The processing state of a MIDI device: an effect or a MIDI rack.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the effect state stays inline, as in `MidiEffect`: a graph swap copies it without allocation"
+)]
+enum MidiProcessor {
+    Effect(MidiEffect),
+    Rack(Box<MidiRack>),
+}
+
+impl MidiProcessor {
+    fn is_timed(&self) -> bool {
+        match self {
+            Self::Effect(effect) => effect.is_timed(),
+            // A chain of the rack can have an arpeggiator.
+            Self::Rack(_) => true,
+        }
+    }
+
+    fn process(
+        &mut self,
+        input: &NoteBuffer,
+        out: &mut NoteBuffer,
+        params: &[f32],
+        frame: &TransportFrame,
+    ) {
+        match self {
+            Self::Effect(effect) => effect.process(input, out, params, frame),
+            Self::Rack(rack) => rack.process(input, out, frame),
+        }
+    }
+
+    fn flush(&mut self, out: &mut NoteBuffer) {
+        match self {
+            Self::Effect(effect) => effect.flush(out),
+            Self::Rack(rack) => rack.flush(out),
+        }
+    }
+}
+
+/// One chain of a MIDI rack.
+struct MidiRackChain {
+    chain: MidiChain,
+    keys: Zone,
+    velocities: Zone,
+    selector: Zone,
+    mute: bool,
+    solo: bool,
+    /// The pitches that went into the chain and did not end yet, one bit for each pitch.
+    held: u128,
+}
+
+/// A MIDI rack: parallel chains of MIDI effects.
+///
+/// A note goes to the chains with the pitch in the key zone, the velocity in
+/// the velocity zone and the chain selector in the selector zone. A note end
+/// goes to the chains that got the note. The outputs of the chains add up.
+pub(crate) struct MidiRack {
+    chains: Vec<MidiRackChain>,
+    params: [f32; MACROS + 2],
+    maps: Vec<MacroMap>,
+}
+
+impl MidiRack {
+    /// Make the rack of a model. Call this in the UI thread: it allocates.
+    fn new(model: &RackModel, params: &[f32]) -> Self {
+        let mut values = [0.0; MACROS + 2];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = params.get(index).copied().unwrap_or_default();
+        }
+        Self {
+            chains: model
+                .chains
+                .iter()
+                .map(|c| MidiRackChain {
+                    chain: MidiChain::new(&c.devices),
+                    keys: c.keys,
+                    velocities: c.velocities,
+                    selector: c.selector,
+                    mute: c.mute,
+                    solo: c.solo,
+                    held: 0,
+                })
+                .collect(),
+            params: values,
+            maps: model.maps.clone(),
+        }
+    }
+
+    fn process(&mut self, input: &NoteBuffer, out: &mut NoteBuffer, frame: &TransportFrame) {
+        let selector = self.params[SELECTOR].round().clamp(0.0, 127.0) as u8;
+        let any_solo = self.chains.iter().any(|c| c.solo);
+        for chain in &mut self.chains {
+            let on = !chain.mute && (!any_solo || chain.solo) && chain.selector.contains(selector);
+            let mut events = NoteBuffer::default();
+            for event in input.events() {
+                match *event {
+                    MidiEvent::NoteOn { pitch, velocity } => {
+                        if on && chain.keys.contains(pitch) && chain.velocities.contains(velocity) {
+                            chain.held |= 1 << (pitch & 0x7f);
+                            events.push(*event);
+                        }
+                    }
+                    MidiEvent::NoteOff { pitch } => {
+                        let bit = 1u128 << (pitch & 0x7f);
+                        if chain.held & bit != 0 {
+                            chain.held &= !bit;
+                            events.push(*event);
+                        }
+                    }
+                    MidiEvent::Control { .. } => events.push(*event),
+                }
+            }
+            chain.chain.process(&mut events, frame);
+            for event in events.events() {
+                out.push(*event);
+            }
+        }
+    }
+
+    fn flush(&mut self, out: &mut NoteBuffer) {
+        for chain in &mut self.chains {
+            for node in &mut chain.chain.nodes {
+                node.processor.flush(out);
+            }
+            for pitch in 0..128u8 {
+                if chain.held & (1 << pitch) != 0 {
+                    out.note_off(pitch);
+                }
+            }
+            chain.held = 0;
+        }
+    }
+
+    /// Set a rack parameter: a macro sets its mapped parameters.
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(stored) = self.params.get_mut(index) {
+            *stored = value;
+        }
+        if index < MACROS {
+            for map in &self.maps {
+                if map.index == index
+                    && let MacroTarget::Device(id, param) = map.target
+                {
+                    let value = map.value(value);
+                    for chain in &mut self.chains {
+                        if chain.chain.set_param(id, param, value) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The MIDI effects of a track, in signal order.
@@ -580,13 +739,19 @@ impl MidiChain {
         let nodes = models
             .iter()
             .filter_map(|model| {
+                let processor = match (&model.rack, model.kind) {
+                    (Some(rack), DeviceKind::MidiRack) => {
+                        MidiProcessor::Rack(Box::new(MidiRack::new(rack, &model.params)))
+                    }
+                    _ => MidiProcessor::Effect(MidiEffect::new(model.kind, model.id)?),
+                };
                 Some(MidiNode {
                     id: model.id,
                     kind: model.kind,
                     params: model.params.clone(),
                     bypass: model.bypass,
                     flush: false,
-                    effect: MidiEffect::new(model.kind, model.id)?,
+                    processor,
                 })
             })
             .collect();
@@ -604,14 +769,15 @@ impl MidiChain {
             let mut out = NoteBuffer::default();
             if node.flush {
                 node.flush = false;
-                node.effect.flush(&mut out);
+                node.processor.flush(&mut out);
             }
             if node.bypass {
                 for event in events.events() {
                     out.push(*event);
                 }
-            } else if !events.is_empty() || node.effect.is_timed() {
-                node.effect.process(events, &mut out, &node.params, frame);
+            } else if !events.is_empty() || node.processor.is_timed() {
+                node.processor
+                    .process(events, &mut out, &node.params, frame);
             } else if out.is_empty() {
                 continue;
             }
@@ -620,31 +786,60 @@ impl MidiChain {
     }
 
     /// Change a parameter. Give `false` if the chain does not have the device.
+    ///
+    /// Also finds the devices in the MIDI racks of the chain.
     pub(crate) fn set_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
-        let Some(node) = self.nodes.iter_mut().find(|n| n.id == device) else {
-            return false;
-        };
-        if let Some(stored) = node.params.get_mut(index) {
-            *stored = value;
+        for node in &mut self.nodes {
+            if node.id == device {
+                if let Some(stored) = node.params.get_mut(index) {
+                    *stored = value;
+                }
+                if let MidiProcessor::Rack(rack) = &mut node.processor {
+                    rack.set_param(index, value);
+                }
+                return true;
+            }
+            if let MidiProcessor::Rack(rack) = &mut node.processor
+                && rack
+                    .chains
+                    .iter_mut()
+                    .any(|c| c.chain.set_param(device, index, value))
+            {
+                return true;
+            }
         }
-        true
+        false
     }
 
     /// Turn the bypass of a device on or off. Give `false` if the chain does not have the device.
     pub(crate) fn set_bypass(&mut self, device: DeviceId, bypass: bool) -> bool {
-        let Some(node) = self.nodes.iter_mut().find(|n| n.id == device) else {
-            return false;
-        };
-        if node.bypass != bypass {
-            node.bypass = bypass;
-            node.flush = true;
+        for node in &mut self.nodes {
+            if node.id == device {
+                if node.bypass != bypass {
+                    node.bypass = bypass;
+                    node.flush = true;
+                }
+                return true;
+            }
+            if let MidiProcessor::Rack(rack) = &mut node.processor
+                && rack
+                    .chains
+                    .iter_mut()
+                    .any(|c| c.chain.set_bypass(device, bypass))
+            {
+                return true;
+            }
         }
-        true
+        false
     }
 
-    /// Tell if the chain has the device.
+    /// Tell if the chain has the device, also in a MIDI rack.
     pub(crate) fn has_device(&self, device: DeviceId) -> bool {
-        self.nodes.iter().any(|n| n.id == device)
+        self.nodes.iter().any(|n| {
+            n.id == device
+                || matches!(&n.processor, MidiProcessor::Rack(rack)
+                    if rack.chains.iter().any(|c| c.chain.has_device(device)))
+        })
     }
 
     /// Continue the state of the effects of `old` with the same ID and kind.
@@ -659,7 +854,19 @@ impl MidiChain {
                 .find(|n| n.id == previous.id && n.kind == previous.kind)
             {
                 Some(node) => {
-                    node.effect = previous.effect;
+                    match (&mut node.processor, &previous.processor) {
+                        (MidiProcessor::Effect(effect), MidiProcessor::Effect(old)) => {
+                            *effect = *old;
+                        }
+                        (MidiProcessor::Rack(rack), MidiProcessor::Rack(old)) => {
+                            for (chain, old_chain) in rack.chains.iter_mut().zip(&old.chains) {
+                                kept &= chain.chain.take_state_from(&old_chain.chain);
+                                chain.held = old_chain.held;
+                            }
+                            kept &= rack.chains.len() >= old.chains.len();
+                        }
+                        _ => kept = false,
+                    }
                     node.flush = previous.flush || node.bypass != previous.bypass;
                 }
                 None => kept = false,
@@ -694,6 +901,7 @@ mod tests {
             params: params.to_vec(),
             bypass: false,
             plugin: None,
+            rack: None,
         }
     }
 

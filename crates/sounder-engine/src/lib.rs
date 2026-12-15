@@ -29,6 +29,7 @@ mod mixer;
 mod offline;
 mod plugins;
 mod preview;
+mod rack;
 mod scenes;
 mod session;
 mod transport;

@@ -22,6 +22,8 @@ use eframe::egui::{
     UiBuilder,
 };
 use sounder_dsp::ParamInfo;
+use sounder_engine::DeviceId;
+use sounder_model::{MacroTarget, RackOwner};
 use sounder_plugin::Owner;
 use sounder_ui::knob::{self, KNOB_CELL, KnobText};
 
@@ -63,9 +65,29 @@ pub struct Section {
     pub params: Vec<usize>,
 }
 
+/// The device of a parameter that a macro of a rack can control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroSource {
+    /// A device in a rack chain.
+    Device(DeviceId),
+    /// The instrument of chain `index` of an instrument rack.
+    ChainInstrument(usize),
+}
+
+impl MacroSource {
+    /// Give the macro target of parameter `index`.
+    fn target(self, index: usize) -> MacroTarget {
+        match self {
+            Self::Device(id) => MacroTarget::Device(id, index),
+            Self::ChainInstrument(chain) => MacroTarget::ChainInstrument(chain, index),
+        }
+    }
+}
+
 /// The targets of the controls of one device for [`show_device`].
 pub struct ParamTarget<L, A> {
-    /// Gives the MIDI learn target of parameter `index`.
+    /// Gives the MIDI learn target of parameter `index`, or `None` if the
+    /// parameter cannot be learned.
     pub learn: L,
     /// Gives the action that sets parameter `index` to a value.
     pub action: A,
@@ -74,6 +96,9 @@ pub struct ParamTarget<L, A> {
     pub favorites_of: Option<Owner>,
     /// The indices of the favorite parameters.
     pub favorites: Vec<usize>,
+    /// The rack whose macros can control the parameters, and the device in
+    /// it. `None` for a device outside racks.
+    pub mapping: Option<(RackOwner, MacroSource)>,
 }
 
 /// Show the knobs of a device in sections.
@@ -95,7 +120,7 @@ pub fn show_device<L, A>(
     target: &ParamTarget<L, A>,
     actions: &mut Vec<Action>,
 ) where
-    L: Fn(usize) -> LearnTarget,
+    L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
     let all: Vec<f32> = (0..infos.len())
@@ -276,7 +301,7 @@ struct Knobs<'a, L, A> {
 
 impl<L, A> Knobs<'_, L, A>
 where
-    L: Fn(usize) -> LearnTarget,
+    L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
     /// Show one section: the header (if `header`) and a grid of knobs in `columns` columns.
@@ -326,7 +351,7 @@ where
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
         let name = short_name(info.name, section);
-        let mark = learn_mark(self.controller, learn);
+        let mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
         let response = ui
             .add_enabled_ui(enabled, |ui| {
                 if info.steps.is_empty() {
@@ -340,8 +365,12 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
+        let mapping = self.target.mapping;
         response.context_menu(|ui| {
             control_menu(ui, self.controller, id, info, learn, &action, actions);
+            if let Some((owner, source)) = mapping {
+                macro_menu(ui, self.controller, owner, source.target(index), actions);
+            }
             if let Some((owner, on)) = favorite {
                 let text = if on {
                     "Remove from favorites"
@@ -503,7 +532,7 @@ fn control_menu(
     controller: &Controller,
     id: Id,
     info: &ParamInfo,
-    learn: LearnTarget,
+    learn: Option<LearnTarget>,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) {
@@ -519,6 +548,9 @@ fn control_menu(
         actions.push(action(info.default));
         ui.close();
     }
+    let Some(learn) = learn else {
+        return;
+    };
     ui.separator();
     if controller.learn_waiting() == Some(learn) {
         if ui.button("Cancel MIDI learn").clicked() {
@@ -539,6 +571,41 @@ fn control_menu(
             .clicked()
     {
         actions.push(Action::ForgetLearn(learn));
+        ui.close();
+    }
+}
+
+/// Show the "Map to macro" submenu of a parameter in a rack.
+fn macro_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: RackOwner,
+    target: MacroTarget,
+    actions: &mut Vec<Action>,
+) {
+    let Some(rack) = controller.project().rack(owner) else {
+        return;
+    };
+    ui.separator();
+    ui.menu_button("Map to macro", |ui| {
+        for index in 0..sounder_model::rack::MACROS {
+            let mapped = rack
+                .maps
+                .iter()
+                .any(|map| map.index == index && map.target == target);
+            if ui
+                .selectable_label(mapped, rack.macro_name(index))
+                .clicked()
+            {
+                actions.push(Action::MapMacro(owner, index, target));
+                ui.close();
+            }
+        }
+    });
+    if let Some(map) = rack.maps.iter().position(|map| map.target == target)
+        && ui.button("Remove macro mapping").clicked()
+    {
+        actions.push(Action::UnmapMacro(owner, map));
         ui.close();
     }
 }

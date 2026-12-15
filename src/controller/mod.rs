@@ -43,6 +43,7 @@ mod midi_record;
 mod plugins;
 mod presets;
 mod project;
+mod racks;
 mod routing;
 mod scenes;
 mod timeline;
@@ -55,6 +56,7 @@ pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
+pub use racks::ChainChange;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use tracks::{InstrumentChoice, NewTrack};
 

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.audiorack",
+    name: "Init",
+    state: Some(""),
+    rack: Some((
+        chains: [],
+        maps: [],
+        macro_names: [],
+    )),
+)

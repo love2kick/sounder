@@ -11,9 +11,11 @@ use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
-use sounder_model::{AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind, Monitor};
+use sounder_model::{
+    AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind, Monitor, RackOwner,
+};
 
-use crate::controller::ClipRef;
+use crate::controller::{ChainChange, ClipRef};
 use crate::project_io::{ExportRange, ExportRequest};
 use sounder_io::export::WavFormat;
 pub use sounder_plugin::Owner as PluginOwner;
@@ -141,6 +143,16 @@ Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, 
   bypass <DEVICE> on|off   Turn the bypass of a device on or off.
   fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
   learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
+Racks (RACK is a rack device, for example `d3`, or a track with an instrument rack, for example `4`):
+  rack <RACK>         Show the chains, the zones, the devices and the macro mappings of a rack.
+  addchain <RACK>     Add a chain to a rack. A chain of an instrument rack gets a synth.
+  removechain <RACK> <CHAIN>  Remove a chain (from 1) with its devices.
+  chainfx <RACK> <CHAIN> <KIND>  Add a device at the end of a chain.
+  chainzone <RACK> <CHAIN> keys|vel|sel <LOW> <HIGH>  Set a zone of a chain (0 to 127).
+  chainvol <RACK> <CHAIN> <DB>  Set the volume of a chain.
+  macro <RACK> <M> <DEVICE> <N>  Connect macro M (1 to 8) to parameter N of a device in the rack.
+  group <DEVICE>      Put a device into a new rack at its place.
+  padfx <TRACK> <PAD> <KIND>  Add a device to the chain of a drum pad (from 1).
 Browser (N is a number from `browse`):
   browse [WORDS]      Show the instruments, effects, plugins, presets, kits and samples that contain the words.
   additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
@@ -298,6 +310,22 @@ pub enum ConsoleCommand {
     Favorite(DeviceId, usize),
     /// Turn the bypass of a device on or off.
     Bypass(DeviceId, bool),
+    /// Show the chains of a rack.
+    Rack(RackOwner),
+    /// Add a chain to a rack.
+    AddChain(RackOwner),
+    /// Remove a chain (index from 0) of a rack.
+    RemoveChain(RackOwner, usize),
+    /// Add a device at the end of a chain (index from 0) of a rack.
+    ChainFx(RackOwner, usize, DeviceKind),
+    /// Change a zone or the volume of a chain (index from 0) of a rack.
+    ChainSet(RackOwner, usize, ChainChange),
+    /// Connect a macro (from 0) of a rack to a device parameter.
+    Macro(RackOwner, usize, DeviceId, usize),
+    /// Put a device into a new rack.
+    Group(DeviceId),
+    /// Add a device to the chain of a drum pad (index from 0).
+    PadFx(TrackId, usize, DeviceKind),
     /// Set a device parameter (device, parameter index, value).
     FxParam(DeviceId, usize, f32),
     /// Connect the next MIDI controller to a device parameter.
@@ -854,6 +882,51 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("favorite", [device, index]) => {
             ConsoleCommand::Favorite(parse_device(device)?, parse_param_index(index)?)
         }
+        ("rack", [rack]) => ConsoleCommand::Rack(parse_rack(rack)?),
+        ("addchain", [rack]) => ConsoleCommand::AddChain(parse_rack(rack)?),
+        ("removechain", [rack, chain]) => {
+            ConsoleCommand::RemoveChain(parse_rack(rack)?, parse_chain(chain)?)
+        }
+        ("chainfx", [rack, chain, kind]) => {
+            ConsoleCommand::ChainFx(parse_rack(rack)?, parse_chain(chain)?, parse_kind(kind)?)
+        }
+        ("chainzone", [rack, chain, which, low, high]) => {
+            let zone = sounder_model::Zone {
+                low: parse_number(low)?,
+                high: parse_number(high)?,
+            };
+            if zone.low > 127 || zone.high > 127 {
+                return Err("Zone values are 0 to 127.".into());
+            }
+            let change = match *which {
+                "keys" => ChainChange::Keys(zone),
+                "vel" => ChainChange::Velocities(zone),
+                "sel" => ChainChange::Selector(zone),
+                _ => return Err(format!("Type keys, vel or sel, not `{which}`.")),
+            };
+            ConsoleCommand::ChainSet(parse_rack(rack)?, parse_chain(chain)?, change)
+        }
+        ("chainvol", [rack, chain, db]) => ConsoleCommand::ChainSet(
+            parse_rack(rack)?,
+            parse_chain(chain)?,
+            ChainChange::Volume(parse_number(db)?),
+        ),
+        ("macro", [rack, index, device, param]) => {
+            let index: usize = parse_number(index)?;
+            if !(1..=8).contains(&index) {
+                return Err("Macro numbers are 1 to 8.".into());
+            }
+            ConsoleCommand::Macro(
+                parse_rack(rack)?,
+                index - 1,
+                parse_device(device)?,
+                parse_param_index(param)?,
+            )
+        }
+        ("group", [device]) => ConsoleCommand::Group(parse_device(device)?),
+        ("padfx", [track, pad, kind]) => {
+            ConsoleCommand::PadFx(parse_track(track)?, parse_chain(pad)?, parse_kind(kind)?)
+        }
         ("bypass", [device, state]) => {
             ConsoleCommand::Bypass(parse_device(device)?, parse_on_off(state)?)
         }
@@ -1208,7 +1281,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
-            | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins"
+            | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
+            | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
             | "importsyx" | "exportsyx" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
@@ -1540,6 +1614,30 @@ fn parse_device(value: &str) -> Result<DeviceId, String> {
             "`{value}` is not a device. Type for example `d3`. `fx <CHANNEL>` shows the devices."
         )),
     }
+}
+
+/// Read a rack: a device (`d3`) or a track with an instrument rack (`4`).
+fn parse_rack(value: &str) -> Result<RackOwner, String> {
+    if value.starts_with('d') {
+        parse_device(value).map(RackOwner::Device)
+    } else {
+        parse_track(value).map(RackOwner::Instrument)
+    }
+}
+
+/// Read a chain or a pad number (from 1). Give the index (from 0).
+fn parse_chain(value: &str) -> Result<usize, String> {
+    let number: usize = parse_number(value)?;
+    number
+        .checked_sub(1)
+        .ok_or_else(|| "Chain and pad numbers start at 1.".into())
+}
+
+/// Read a device kind.
+fn parse_kind(value: &str) -> Result<DeviceKind, String> {
+    DeviceKind::parse(value).ok_or_else(|| {
+        format!("`{value}` is not a device. Type for example eq, reverb, chord or audiorack.")
+    })
 }
 
 /// Read a chain position (from 1). Give the index (from 0).

@@ -1,0 +1,62 @@
+(
+    plugin_id: "builtin.midirack",
+    name: "Chords on top",
+    state: Some(""),
+    rack: Some((
+        chains: [
+            (
+                name: "Low keys",
+                devices: [],
+                keys: (
+                    low: 0,
+                    high: 59,
+                ),
+                velocities: (
+                    low: 0,
+                    high: 127,
+                ),
+                selector: (
+                    low: 0,
+                    high: 127,
+                ),
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+            ),
+            (
+                name: "High keys",
+                devices: [
+                    (
+                        id: 1,
+                        kind: Chord,
+                        params: [
+                            4.0,
+                            7.0,
+                            0.0,
+                        ],
+                        bypass: false,
+                    ),
+                ],
+                keys: (
+                    low: 60,
+                    high: 127,
+                ),
+                velocities: (
+                    low: 0,
+                    high: 127,
+                ),
+                selector: (
+                    low: 0,
+                    high: 127,
+                ),
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+            ),
+        ],
+        maps: [],
+        macro_names: [],
+    )),
+)

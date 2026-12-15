@@ -12,6 +12,7 @@ pub mod midi;
 pub mod plugin;
 pub mod project;
 pub mod project_file;
+pub mod rack;
 pub mod session;
 pub mod steps;
 pub mod timeline;
@@ -24,17 +25,21 @@ pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
 pub use mapping::{LearnTarget, MidiMapping};
 pub use midi::{
-    FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, Random,
-    RecordedEvent, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
+    DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note,
+    Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
     notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginParam, PluginPreset, PluginRef};
 pub use project::{
-    ChannelModel, ChannelTarget, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnId,
-    ReturnModel, SendModel, TrackId, TrackModel,
+    ChainRef, ChannelModel, ChannelTarget, MidiInputRoute, MidiOutputRoute, Monitor, Project,
+    RackOwner, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
 };
 pub use project_file::{
     FORMAT_VERSION, LoadedProject, PROJECT_EXTENSION, ProjectFile, ProjectFileError, TransportFile,
+};
+pub use rack::{
+    ChainInstrument, MacroMap, MacroTarget, RackChain, RackModel, Zone, find_device,
+    find_device_mut,
 };
 pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,

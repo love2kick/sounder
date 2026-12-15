@@ -143,6 +143,7 @@ fn instrument_items(
             InstrumentKind::Synth => "Synth",
             InstrumentKind::Sampler => "Sampler",
             InstrumentKind::Drums => "Drum machine",
+            InstrumentKind::Rack => "Instrument rack",
             InstrumentKind::Plugin => continue,
         };
         if matches(&filter, name) && ui.button(name).clicked() {
@@ -202,7 +203,15 @@ pub fn effect_items(
     } else {
         &[]
     };
-    for kind in midi_kinds.iter().chain(DeviceKind::ALL.iter()) {
+    for kind in midi_kinds
+        .iter()
+        .chain(DeviceKind::ALL.iter())
+        .chain(if midi {
+            &[DeviceKind::AudioRack, DeviceKind::MidiRack][..]
+        } else {
+            &[DeviceKind::AudioRack][..]
+        })
+    {
         if matches(&filter, kind.name()) && ui.button(kind.name()).clicked() {
             actions.push(action(DeviceChoice::Builtin(*kind)));
             ui.close();
@@ -370,6 +379,14 @@ pub fn device_menu(
         .clicked()
     {
         actions.push(Action::MoveDevice(id, position + 1));
+        ui.close();
+    }
+    if ui
+        .button("Group into a rack")
+        .on_hover_text("Put the device into a new rack (Ctrl+G)")
+        .clicked()
+    {
+        actions.push(Action::GroupIntoRack(id));
         ui.close();
     }
     plugin_window_item(ui, controller, Owner::Device(id), actions);

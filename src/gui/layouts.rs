@@ -93,6 +93,16 @@ pub const PAD: Layout = &[
     ("Kit", &["Volume"]),
 ];
 
+const RACK: Layout = &[
+    (
+        "Macros",
+        &[
+            "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8",
+        ],
+    ),
+    ("Chains", &["Chain select", "Mix"]),
+];
+
 /// Give the layout of a built-in effect, or `None` for a plugin.
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
@@ -108,6 +118,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::NoteLength => NOTE_LENGTH,
         DeviceKind::Velocity => VELOCITY,
         DeviceKind::Random => RANDOM,
+        DeviceKind::AudioRack | DeviceKind::MidiRack => RACK,
         DeviceKind::Plugin => return None,
     })
 }
@@ -118,6 +129,7 @@ pub fn instrument_layout(kind: InstrumentKind) -> Option<Layout> {
     match kind {
         InstrumentKind::Synth => Some(SYNTH),
         InstrumentKind::Sampler => Some(SAMPLER),
+        InstrumentKind::Rack => Some(RACK),
         InstrumentKind::Drums | InstrumentKind::Plugin => None,
     }
 }

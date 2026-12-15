@@ -3,6 +3,9 @@
 //! Each track plays a looped clip through an EQ, a compressor and a reverb.
 //! One iteration is one engine block of 512 stereo frames at 48 kHz (10.7 ms
 //! of audio). Run with `cargo bench -p sounder-engine --bench tracks`.
+//!
+//! The group `rack_block_512` measures one track with an audio rack of 1 and
+//! 8 chains, each chain with an EQ, a compressor and a reverb.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -91,5 +94,64 @@ fn bench_tracks(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_tracks);
+/// Make a project with one track with an audio rack of `chains` chains: each
+/// chain has an EQ, a compressor and a reverb.
+fn rack_project(chains: usize) -> Project {
+    let mut project = project(1);
+    let track = project.tracks()[0].id;
+    let rack = project
+        .add_device(
+            ChannelTarget::Track(track),
+            DeviceKind::AudioRack,
+            defaults(device_params(DeviceKind::AudioRack)),
+        )
+        .expect("the track exists");
+    let mut id = 1_000;
+    let model = sounder_model::RackModel {
+        chains: (0..chains)
+            .map(|index| {
+                let mut chain = sounder_model::RackChain::new(format!("c{index}"));
+                for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
+                    id += 1;
+                    chain.devices.push(sounder_model::DeviceModel {
+                        id: sounder_engine::DeviceId(id),
+                        kind,
+                        params: defaults(device_params(kind)),
+                        bypass: false,
+                        plugin: None,
+                        rack: None,
+                    });
+                }
+                chain
+            })
+            .collect(),
+        ..sounder_model::RackModel::default()
+    };
+    project.device_mut(rack).expect("the rack exists").rack = Some(Box::new(model));
+    project
+}
+
+/// One track with an audio rack of 1 and 8 chains.
+fn bench_racks(c: &mut Criterion) {
+    let mut group = c.benchmark_group("rack_block_512");
+    for chains in [1, 8] {
+        let settings = EngineSettings {
+            metronome: false,
+            ..EngineSettings::default()
+        };
+        let (mut engine, mut handle) = Engine::new(RATE as f32, &settings);
+        engine.set_graph(compile(&rack_project(chains), RATE));
+        handle.send(Command::Play).expect("the queue is empty");
+        let mut block = vec![0.0_f32; BLOCK * 2];
+        group.bench_function(BenchmarkId::new("chains", chains), |b| {
+            b.iter(|| {
+                engine.process(black_box(&mut block), 2);
+                while handle.pop_status().is_some() {}
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_tracks, bench_racks);
 criterion_main!(benches);

@@ -24,13 +24,13 @@ use eframe::egui::{
     Sense, Stroke, Ui, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
-use sounder_model::{DeviceModel, Project};
+use sounder_model::{DeviceModel, Project, RackOwner};
 use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
 use super::browser::{self, BrowserDrag};
 use super::params::{self, ParamTarget};
-use super::{curves, instrument, layouts, menus};
+use super::{curves, instrument, layouts, menus, racks};
 use crate::browser::BrowserItem;
 use crate::controller::{Controller, LearnTarget, Place, percent};
 
@@ -232,13 +232,14 @@ fn selection_keys(
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
-    let (delete, duplicate, copy, paste) = ui.input_mut(|input| {
+    let (delete, duplicate, copy, paste, group) = ui.input_mut(|input| {
         (
             input.consume_key(Modifiers::NONE, Key::Delete)
                 || input.consume_key(Modifiers::NONE, Key::Backspace),
             input.consume_key(Modifiers::COMMAND, Key::D),
             input.consume_key(Modifiers::COMMAND, Key::C),
             input.consume_key(Modifiers::COMMAND, Key::V),
+            input.consume_key(Modifiers::COMMAND, Key::G),
         )
     });
     match selected {
@@ -248,6 +249,9 @@ fn selection_keys(
             }
             if duplicate {
                 actions.push(Action::DuplicateDevice(id));
+            }
+            if group {
+                actions.push(Action::GroupIntoRack(id));
             }
             if copy {
                 actions.push(Action::CopyDevice(id));
@@ -551,8 +555,9 @@ fn device_frame(
     })
 }
 
-/// Show one effect device: the title bar and, if the box is open, the knobs.
-fn device_box(
+/// Show one effect device: the title bar and, if the box is open, the knobs
+/// (and the chains of a rack).
+pub(crate) fn device_box(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -644,21 +649,39 @@ fn device_box(
         .as_ref()
         .map(sounder_model::PluginRef::favorite_indices)
         .unwrap_or_default();
-    params::show_device(
-        ui,
-        controller,
-        ("device", id.0),
-        model_params(device),
-        &device.params,
-        layouts::device_layout(device.kind),
-        &ParamTarget {
-            learn: |index| LearnTarget::Device(id, index),
-            action: |index, value| Action::DeviceParam(id, index, value),
-            favorites_of,
-            favorites,
-        },
-        actions,
-    );
+    let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
+        params::show_device(
+            ui,
+            controller,
+            ("device", id.0),
+            model_params(device),
+            &device.params,
+            layouts::device_layout(device.kind),
+            &ParamTarget {
+                learn: |index| Some(LearnTarget::Device(id, index)),
+                action: |index, value| Action::DeviceParam(id, index, value),
+                favorites_of,
+                favorites,
+                mapping: controller
+                    .rack_of_device(id)
+                    .map(|owner| (owner, params::MacroSource::Device(id))),
+            },
+            actions,
+        );
+    };
+    match &device.rack {
+        // The chains of a rack go to the right of its knobs: the box stays low.
+        Some(rack) => {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| knobs(ui, actions));
+                let midi = device.kind == sounder_engine::DeviceKind::MidiRack;
+                ui.vertical(|ui| {
+                    racks::show(ui, controller, RackOwner::Device(id), rack, midi, actions);
+                });
+            });
+        }
+        None => knobs(ui, actions),
+    }
 }
 
 /// Show the output peak (a linear gain) and the CPU load (a part of the audio

@@ -1,0 +1,395 @@
+//! The chains of a rack in the device panel, and the chain of a drum pad.
+//!
+//! A rack box shows its macros and its chain selector (the knobs), then the
+//! chain list, the macro mappings and the devices of the selected chain.
+
+use eframe::egui::{self, Button, CollapsingHeader, DragValue, Grid, Id, RichText, Ui};
+use sounder_engine::{DeviceKind, instrument_params};
+use sounder_model::{
+    ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project, RackModel, RackOwner,
+    Zone,
+};
+
+use super::actions::Action;
+use super::params::{self, MacroSource, ParamTarget};
+use super::{layouts, menus};
+use crate::controller::{ChainChange, Controller};
+
+/// Show the chains of a rack under the rack knobs. `midi` tells if the rack is a MIDI rack.
+pub fn show(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: RackOwner,
+    rack: &RackModel,
+    midi: bool,
+    actions: &mut Vec<Action>,
+) {
+    let selected_id = Id::unique(("rack chain", owner));
+    let mut selected = ui
+        .data(|d| d.get_temp::<usize>(selected_id))
+        .unwrap_or(0)
+        .min(rack.chains.len().saturating_sub(1));
+    let notes = midi || matches!(owner, RackOwner::Instrument(_));
+    chain_list(ui, owner, rack, notes, &mut selected, actions);
+    ui.data_mut(|d| d.insert_temp(selected_id, selected));
+    if !rack.maps.is_empty() {
+        mappings(ui, controller.project(), owner, rack, actions);
+    }
+    let Some(chain) = rack.chains.get(selected) else {
+        ui.weak("The rack has no chains. Click \"+ Chain\".");
+        return;
+    };
+    ui.separator();
+    ui.label(RichText::new(format!("Chain: {}", chain.name)).strong());
+    let chain_ref = Project::rack_chain(owner, selected);
+    ui.horizontal_top(|ui| {
+        if let RackOwner::Instrument(track) = owner {
+            chain_instrument(
+                ui,
+                controller,
+                track,
+                selected,
+                chain.instrument.as_ref(),
+                actions,
+            );
+        }
+        chain_devices(ui, controller, chain_ref, &chain.devices, midi, actions);
+    });
+}
+
+/// Show the list of chains with their settings, and the "+ Chain" button.
+fn chain_list(
+    ui: &mut Ui,
+    owner: RackOwner,
+    rack: &RackModel,
+    notes: bool,
+    selected: &mut usize,
+    actions: &mut Vec<Action>,
+) {
+    Grid::new(("rack chains", owner))
+        .striped(true)
+        .spacing([6.0, 2.0])
+        .show(ui, |ui| {
+            ui.weak("Chain");
+            ui.weak("");
+            ui.weak("Volume");
+            ui.weak("Pan");
+            if notes {
+                ui.weak("Keys");
+                ui.weak("Velocity");
+            }
+            ui.weak("Select");
+            ui.weak("");
+            ui.end_row();
+            for (index, chain) in rack.chains.iter().enumerate() {
+                let change = |change| Action::ChangeChain(owner, index, change);
+                let name = ui
+                    .selectable_label(*selected == index, &chain.name)
+                    .on_hover_text(
+                        "Click to show the devices of the chain. Right-click to rename it.",
+                    );
+                if name.clicked() {
+                    *selected = index;
+                }
+                name.context_menu(|ui| {
+                    let id = Id::unique(("chain name", owner, index));
+                    let mut text = ui
+                        .data(|d| d.get_temp::<String>(id))
+                        .unwrap_or_else(|| chain.name.clone());
+                    let field = ui.text_edit_singleline(&mut text);
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Rename").clicked() || enter {
+                        actions.push(change(ChainChange::Name(text.clone())));
+                        ui.data_mut(|d| d.remove::<String>(id));
+                        ui.close();
+                    } else {
+                        ui.data_mut(|d| d.insert_temp(id, text));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(Button::new("M").small().selected(chain.mute))
+                        .on_hover_text("Mute the chain")
+                        .clicked()
+                    {
+                        actions.push(change(ChainChange::Mute(!chain.mute)));
+                    }
+                    if ui
+                        .add(Button::new("S").small().selected(chain.solo))
+                        .on_hover_text("Solo: only the soloed chains play")
+                        .clicked()
+                    {
+                        actions.push(change(ChainChange::Solo(!chain.solo)));
+                    }
+                });
+                let mut volume = chain.volume_db;
+                if ui
+                    .add(
+                        DragValue::new(&mut volume)
+                            .range(-70.0..=6.0)
+                            .speed(0.2)
+                            .suffix(" dB"),
+                    )
+                    .changed()
+                {
+                    actions.push(change(ChainChange::Volume(volume)));
+                }
+                let mut pan = chain.pan;
+                if ui
+                    .add(DragValue::new(&mut pan).range(-1.0..=1.0).speed(0.01))
+                    .on_hover_text("Pan: -1 is left, 1 is right")
+                    .changed()
+                {
+                    actions.push(change(ChainChange::Pan(pan)));
+                }
+                if notes {
+                    if let Some(zone) = zone_edit(ui, chain.keys, true) {
+                        actions.push(change(ChainChange::Keys(zone)));
+                    }
+                    if let Some(zone) = zone_edit(ui, chain.velocities, false) {
+                        actions.push(change(ChainChange::Velocities(zone)));
+                    }
+                }
+                if let Some(zone) = zone_edit(ui, chain.selector, false) {
+                    actions.push(change(ChainChange::Selector(zone)));
+                }
+                if ui
+                    .add(Button::new("✕").frame(false))
+                    .on_hover_text("Remove the chain and its devices")
+                    .clicked()
+                {
+                    actions.push(Action::RemoveChain(owner, index));
+                }
+                ui.end_row();
+            }
+        });
+    if rack.chains.len() < sounder_model::rack::MAX_CHAINS
+        && ui
+            .button("+ Chain")
+            .on_hover_text("Add a chain: all chains get the same input")
+            .clicked()
+    {
+        actions.push(Action::AddChain(owner));
+        *selected = rack.chains.len();
+    }
+}
+
+/// Show the two ends of a zone. `notes` shows note names. Give the new zone after a change.
+fn zone_edit(ui: &mut Ui, zone: Zone, notes: bool) -> Option<Zone> {
+    let mut low = zone.low;
+    let mut high = zone.high;
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let format = move |value: f64, _| {
+            if notes {
+                sounder_dsp::param::note_name(value as u8)
+            } else {
+                format!("{value:.0}")
+            }
+        };
+        changed |= ui
+            .add(
+                DragValue::new(&mut low)
+                    .range(0..=127)
+                    .custom_formatter(format),
+            )
+            .changed();
+        ui.label("–");
+        changed |= ui
+            .add(
+                DragValue::new(&mut high)
+                    .range(0..=127)
+                    .custom_formatter(format),
+            )
+            .changed();
+    });
+    changed.then_some(Zone { low, high })
+}
+
+/// Show the macro mappings with their ranges.
+fn mappings(
+    ui: &mut Ui,
+    project: &Project,
+    owner: RackOwner,
+    rack: &RackModel,
+    actions: &mut Vec<Action>,
+) {
+    CollapsingHeader::new(format!("Macro mappings ({})", rack.maps.len()))
+        .id_salt(("macro mappings", owner))
+        .show(ui, |ui| {
+            Grid::new(("macro map grid", owner))
+                .spacing([6.0, 2.0])
+                .show(ui, |ui| {
+                    for (index, map) in rack.maps.iter().enumerate() {
+                        ui.label(rack.macro_name(map.index));
+                        ui.label(format!("→ {}", target_name(project, rack, map)));
+                        let mut min = map.min;
+                        let mut max = map.max;
+                        let changed = ui
+                            .add(DragValue::new(&mut min).speed(0.01).prefix("min "))
+                            .changed()
+                            | ui.add(DragValue::new(&mut max).speed(0.01).prefix("max "))
+                                .changed();
+                        if changed {
+                            actions.push(Action::MacroRange(owner, index, min, max));
+                        }
+                        if ui
+                            .add(Button::new("✕").frame(false))
+                            .on_hover_text("Remove the mapping")
+                            .clicked()
+                        {
+                            actions.push(Action::UnmapMacro(owner, index));
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.weak("Right-click a knob in a chain to map it to a macro.");
+        });
+}
+
+/// Give the name for people of the parameter of a macro mapping.
+fn target_name(project: &Project, rack: &RackModel, map: &MacroMap) -> String {
+    match map.target {
+        MacroTarget::Device(id, param) => project.device(id).map_or_else(
+            || format!("{id} {}", param + 1),
+            |device| {
+                let name = sounder_engine::model_params(device)
+                    .get(param)
+                    .map_or("?", |info| info.name);
+                format!("{} {name}", device.name())
+            },
+        ),
+        MacroTarget::ChainInstrument(chain, param) => {
+            let instrument = rack.chains.get(chain).and_then(|c| c.instrument.as_ref());
+            let name = instrument
+                .and_then(|i| instrument_params(i.kind).get(param))
+                .map_or("?", |info| info.name);
+            let chain = rack.chains.get(chain).map_or("?", |c| c.name.as_str());
+            format!("{chain} {name}")
+        }
+    }
+}
+
+/// Show the instrument of a chain of an instrument rack, with its knobs.
+fn chain_instrument(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: sounder_engine::TrackId,
+    chain: usize,
+    instrument: Option<&sounder_model::ChainInstrument>,
+    actions: &mut Vec<Action>,
+) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                let name = instrument.map_or_else(|| "No instrument".to_owned(), |i| i.name());
+                ui.label(RichText::new(name).strong());
+                ui.menu_button("Instrument", |ui| {
+                    for kind in InstrumentKind::CHAIN {
+                        if ui.button(crate::browser::instrument_name(kind)).clicked() {
+                            actions.push(Action::ChainInstrument(track, chain, Some(kind)));
+                            ui.close();
+                        }
+                    }
+                    if instrument.is_some() && ui.button("No instrument").clicked() {
+                        actions.push(Action::ChainInstrument(track, chain, None));
+                        ui.close();
+                    }
+                });
+            });
+            let Some(instrument) = instrument else {
+                ui.weak("The chain plays no notes.");
+                return;
+            };
+            params::show_device(
+                ui,
+                controller,
+                ("chain instrument", track.0, chain),
+                instrument_params(instrument.kind),
+                &instrument.params,
+                layouts::instrument_layout(instrument.kind),
+                &ParamTarget {
+                    learn: |_| None,
+                    action: |index, value| Action::ChainInstrumentParam(track, chain, index, value),
+                    favorites_of: None,
+                    favorites: Vec::new(),
+                    mapping: Some((
+                        RackOwner::Instrument(track),
+                        MacroSource::ChainInstrument(chain),
+                    )),
+                },
+                actions,
+            );
+        });
+    });
+}
+
+/// Show the devices of a chain (a rack chain or a pad chain) and a button that adds a device.
+pub fn chain_devices(
+    ui: &mut Ui,
+    controller: &Controller,
+    chain: ChainRef,
+    devices: &[DeviceModel],
+    midi: bool,
+    actions: &mut Vec<Action>,
+) {
+    for (position, device) in devices.iter().enumerate() {
+        egui::Frame::group(ui.style())
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    super::devices::device_box(ui, controller, device, actions);
+                });
+            })
+            .response
+            .context_menu(|ui| {
+                ui.label(RichText::new(device.name()).strong());
+                ui.menu_button("Insert before", |ui| {
+                    effects(ui, controller, chain, Some(position), midi, actions);
+                });
+                ui.menu_button("Insert after", |ui| {
+                    effects(ui, controller, chain, Some(position + 1), midi, actions);
+                });
+                if ui.button("Remove").clicked() {
+                    actions.push(Action::RemoveDevice(device.id));
+                    ui.close();
+                }
+            });
+    }
+    let text = if midi { "+ MIDI effect" } else { "+ Effect" };
+    ui.menu_button(text, |ui| {
+        effects(ui, controller, chain, None, midi, actions);
+    })
+    .response
+    .on_hover_text("Add a device to the end of the chain");
+}
+
+/// Show the effects that a chain takes: MIDI effects in a MIDI rack, else audio effects.
+fn effects(
+    ui: &mut Ui,
+    controller: &Controller,
+    chain: ChainRef,
+    position: Option<usize>,
+    midi: bool,
+    actions: &mut Vec<Action>,
+) {
+    if midi {
+        for kind in DeviceKind::MIDI_EFFECTS {
+            if ui.button(kind.name()).clicked() {
+                actions.push(Action::InsertChainDevice(
+                    chain,
+                    position,
+                    crate::controller::DeviceChoice::Builtin(kind),
+                ));
+                ui.close();
+            }
+        }
+        return;
+    }
+    menus::effect_items(
+        ui,
+        controller,
+        false,
+        |choice| Action::InsertChainDevice(chain, position, choice),
+        actions,
+    );
+}

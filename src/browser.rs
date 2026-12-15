@@ -217,7 +217,10 @@ pub fn scan(input: &ScanInput) -> Catalog {
             BrowserItem::Instrument(InstrumentChoice::Builtin(kind)),
         ));
     }
-    for kind in DeviceKind::MIDI_EFFECTS {
+    for kind in DeviceKind::MIDI_EFFECTS
+        .into_iter()
+        .chain([DeviceKind::MidiRack])
+    {
         entries.push(builtin(
             Category::MidiEffects,
             kind.name(),
@@ -225,7 +228,7 @@ pub fn scan(input: &ScanInput) -> Catalog {
             BrowserItem::Effect(DeviceChoice::Builtin(kind)),
         ));
     }
-    for kind in DeviceKind::ALL {
+    for kind in DeviceKind::ALL.into_iter().chain([DeviceKind::AudioRack]) {
         entries.push(builtin(
             Category::AudioEffects,
             kind.name(),
@@ -314,6 +317,7 @@ pub fn instrument_name(kind: InstrumentKind) -> &'static str {
         InstrumentKind::Sampler => "Sampler",
         InstrumentKind::Drums => "Drum machine",
         InstrumentKind::Plugin => "Plugin",
+        InstrumentKind::Rack => "Instrument rack",
     }
 }
 
@@ -324,6 +328,7 @@ fn instrument_detail(kind: InstrumentKind) -> &'static str {
         InstrumentKind::Sampler => "Plays one sample at the pitch of each note",
         InstrumentKind::Drums => "16 pads with samples or drum voices, and a step view",
         InstrumentKind::Plugin => "A CLAP instrument",
+        InstrumentKind::Rack => "Parallel chains of synths and effects, with key zones and macros",
     }
 }
 
@@ -343,6 +348,8 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::NoteLength => "Gives each note a fixed length",
         DeviceKind::Velocity => "Changes the note velocities",
         DeviceKind::Random => "Changes the note pitches by chance",
+        DeviceKind::AudioRack => "Parallel chains of effects, with a mix and macros",
+        DeviceKind::MidiRack => "Parallel chains of MIDI effects, with key zones and macros",
     }
 }
 
@@ -527,9 +534,10 @@ mod tests {
             folders: Vec::new(),
         };
         let catalog = scan(&input);
-        assert_eq!(catalog.category(Category::Instruments).count(), 3);
-        assert_eq!(catalog.category(Category::MidiEffects).count(), 6);
-        assert_eq!(catalog.category(Category::AudioEffects).count(), 6);
+        // The racks are in the lists too.
+        assert_eq!(catalog.category(Category::Instruments).count(), 4);
+        assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
+        assert_eq!(catalog.category(Category::AudioEffects).count(), 7);
         let plugins: Vec<_> = catalog.category(Category::Plugins).collect();
         assert_eq!(plugins.len(), 2);
         assert_eq!(

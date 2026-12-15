@@ -1,0 +1,74 @@
+(
+    plugin_id: "builtin.audiorack",
+    name: "Parallel compression",
+    state: Some(""),
+    rack: Some((
+        chains: [
+            (
+                name: "Dry",
+                devices: [],
+                keys: (
+                    low: 0,
+                    high: 127,
+                ),
+                velocities: (
+                    low: 0,
+                    high: 127,
+                ),
+                selector: (
+                    low: 0,
+                    high: 127,
+                ),
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+            ),
+            (
+                name: "Squash",
+                devices: [
+                    (
+                        id: 1,
+                        kind: Compressor,
+                        params: [
+                            -36.0,
+                            10.0,
+                            0.01,
+                            0.15,
+                            6.0,
+                            12.0,
+                            0.0,
+                            1.0,
+                        ],
+                        bypass: false,
+                    ),
+                ],
+                keys: (
+                    low: 0,
+                    high: 127,
+                ),
+                velocities: (
+                    low: 0,
+                    high: 127,
+                ),
+                selector: (
+                    low: 0,
+                    high: 127,
+                ),
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+            ),
+        ],
+        maps: [
+            (
+                index: 0,
+                target: Device(1, 0),
+                min: -12.0,
+                max: -48.0,
+            ),
+        ],
+        macro_names: [],
+    )),
+)

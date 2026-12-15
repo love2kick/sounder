@@ -2,8 +2,8 @@
 //!
 //! Each pad has a MIDI note, a voice, an ADSR envelope, a filter, drive, level,
 //! pan, a send and an output. A pad in a choke group stops the other pads of
-//! the group. A pad can play to the main output of the instrument or to a
-//! return track (see [`Instrument::next_frame_aux`]).
+//! the group. A pad can play to the main output of the instrument or to its
+//! own effect chain (see [`DrumMachine::next_frame_pads`]).
 //!
 //! The parameters of pad `p` start at index `p * PAD_PARAMS`. The last
 //! parameter is the output volume of the instrument.
@@ -114,11 +114,8 @@ pub const RETURN_NAMES: [&str; MAX_RETURNS] = [
     "Return 1", "Return 2", "Return 3", "Return 4", "Return 5", "Return 6", "Return 7", "Return 8",
 ];
 
-/// The names of the pad outputs: the instrument output or a return track.
-pub const OUTPUT_NAMES: [&str; MAX_RETURNS + 1] = [
-    "Main", "Return 1", "Return 2", "Return 3", "Return 4", "Return 5", "Return 6", "Return 7",
-    "Return 8",
-];
+/// The names of the pad outputs: the instrument output or the effect chain of the pad.
+pub const OUTPUT_NAMES: [&str; 2] = ["Main", "Pad chain"];
 
 /// The names of the choke groups.
 pub const CHOKE_NAMES: [&str; 9] = ["None", "1", "2", "3", "4", "5", "6", "7", "8"];
@@ -319,8 +316,8 @@ struct Pad {
     gains: (f32, f32),
     send: f32,
     send_to: usize,
-    /// 0 for the main output, else the return track number from 1.
-    output: usize,
+    /// Tells if the pad plays to its effect chain.
+    chain: bool,
     reverse: bool,
     velocity_level: f32,
     velocity_filter: f32,
@@ -345,7 +342,7 @@ impl Pad {
             gains: (left * level, right * level),
             send: values[SEND],
             send_to: step(SEND_TO),
-            output: step(OUTPUT),
+            chain: step(OUTPUT) == 1,
             reverse: values[REVERSE] >= 0.5,
             velocity_level: values[VELOCITY_LEVEL],
             velocity_filter: values[VELOCITY_FILTER],
@@ -630,10 +627,28 @@ impl DrumMachine {
         }
     }
 
-    /// Give the next frame of all voices. Signals to return tracks go to `aux`.
+    /// Give the next frame of the main output, and add the output of each pad
+    /// that plays to its chain to its entry in `pads` (one entry for each pad).
+    /// The sends to return tracks add to `aux` (one entry for each return track).
     ///
-    /// Without `aux`, all signals go to the main output and the sends are not used.
-    fn render(&mut self, mut aux: Option<&mut [(f32, f32)]>) -> (f32, f32) {
+    /// The volume of the instrument applies to the main output and to the pad outputs.
+    pub fn next_frame_pads(
+        &mut self,
+        aux: &mut [(f32, f32)],
+        pads: &mut [(f32, f32)],
+    ) -> (f32, f32) {
+        self.render(Some(aux), Some(pads))
+    }
+
+    /// Give the next frame of all voices. Sends to return tracks go to `aux`,
+    /// and the pads that play to their chains go to `pads`.
+    ///
+    /// Without `aux`, the sends are not used. Without `pads`, all pads go to the main output.
+    fn render(
+        &mut self,
+        mut aux: Option<&mut [(f32, f32)]>,
+        mut pads: Option<&mut [(f32, f32)]>,
+    ) -> (f32, f32) {
         let volume = self.volume.next_value();
         let rate = self.sample_rate;
         let mut main = (0.0, 0.0);
@@ -695,26 +710,24 @@ impl DrumMachine {
                 right = pick(filter_right.process_all(right, cutoff, pad.resonance, rate));
             }
             let gain = voice.amp.next_level() * voice.velocity;
-            let out = (left * gain * pad.gains.0, right * gain * pad.gains.1);
-            let Some(aux) = aux.as_deref_mut() else {
-                main.0 += out.0;
-                main.1 += out.1;
-                continue;
-            };
-            let target = match pad.output.checked_sub(1).and_then(|i| aux.get_mut(i)) {
-                Some(slot) => slot,
-                None => &mut main,
+            let out = (
+                left * gain * pad.gains.0 * volume,
+                right * gain * pad.gains.1 * volume,
+            );
+            let target = match pads.as_deref_mut().and_then(|p| p.get_mut(voice.pad)) {
+                Some(slot) if pad.chain => slot,
+                _ => &mut main,
             };
             target.0 += out.0;
             target.1 += out.1;
             if pad.send > 0.0
-                && let Some(slot) = aux.get_mut(pad.send_to)
+                && let Some(slot) = aux.as_deref_mut().and_then(|a| a.get_mut(pad.send_to))
             {
                 slot.0 += out.0 * pad.send;
                 slot.1 += out.1 * pad.send;
             }
         }
-        (main.0 * volume, main.1 * volume)
+        main
     }
 }
 
@@ -752,11 +765,11 @@ impl Instrument for DrumMachine {
     }
 
     fn next_frame(&mut self) -> (f32, f32) {
-        self.render(None)
+        self.render(None, None)
     }
 
     fn next_frame_aux(&mut self, aux: &mut [(f32, f32)]) -> (f32, f32) {
-        self.render(Some(aux))
+        self.render(Some(aux), None)
     }
 }
 
@@ -964,26 +977,26 @@ mod tests {
     }
 
     #[test]
-    fn output_and_send_go_to_return_tracks() {
+    fn pad_chain_output_and_send_are_separate() {
         let mut machine = machine();
-        machine.set_param(pad_param(0, OUTPUT), 2.0);
+        machine.set_param(pad_param(0, OUTPUT), 1.0);
         machine.set_param(pad_param(2, SEND), 0.5);
         machine.set_param(pad_param(2, SEND_TO), 0.0);
         machine.note_on(note(0), 127);
         machine.note_on(note(2), 127);
-        let mut aux = [(0.0, 0.0); 2];
         let mut peaks = [0.0_f32; 3];
         for _ in 0..4_800 {
-            aux = [(0.0, 0.0); 2];
-            let main = machine.next_frame_aux(&mut aux);
+            let mut aux = [(0.0, 0.0); 2];
+            let mut pads = [(0.0, 0.0); PADS];
+            let main = machine.next_frame_pads(&mut aux, &mut pads);
             peaks[0] = peaks[0].max(main.0.abs());
             peaks[1] = peaks[1].max(aux[0].0.abs());
-            peaks[2] = peaks[2].max(aux[1].0.abs());
+            peaks[2] = peaks[2].max(pads[0].0.abs());
+            assert_eq!(pads[2], (0.0, 0.0), "the snare plays to the main output");
         }
         assert!(peaks[0] > 0.05, "the snare plays to the main output");
         assert!(peaks[1] > 0.02, "the snare send");
-        assert!(peaks[2] > 0.05, "the kick plays to return 2");
-        let _ = aux;
+        assert!(peaks[2] > 0.05, "the kick plays to its pad chain");
     }
 
     #[test]

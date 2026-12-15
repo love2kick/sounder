@@ -607,8 +607,8 @@ impl Controller {
 
     /// The track that a mixer channel or a device belongs to, or `None` for return tracks and the master.
     pub(super) fn track_of_device(&self, device: sounder_engine::DeviceId) -> Option<TrackId> {
-        match self.project.device_location(device)? {
-            (ChannelTarget::Track(track), _) => Some(track),
+        match self.project.device_channel(device)? {
+            ChannelTarget::Track(track) => Some(track),
             _ => None,
         }
     }
