@@ -506,6 +506,59 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 - A session clip becomes a timeline clip from its launch to its stop. The
   timeline content under it goes away.
 
+### Audio clip edits
+
+Select an audio clip in the Arrangement view. The bar above the timeline shows
+its controls:
+
+- **Warp** and the original tempo. **Tempo?** finds the tempo of the audio and
+  turns warp on.
+- **Warp mode**: Beats (drums), Tones (a melody or a voice), Texture (pads,
+  noise), Re-Pitch (like a tape: the pitch changes with the tempo), Complex
+  (full mixes).
+- **dB**: the clip gain. **st**: the transpose in semitones.
+- **Rev**: play the clip backwards. This needs a clip in memory.
+- **in** and **out**: the fades at the clip start and end in milliseconds.
+- **seam** (looped clips): the crossfade at the loop seam into the audio
+  before the loop start.
+
+The right-click menu of a clip has more edits:
+
+- **Consolidate** (Ctrl+J): join the clips in the range of the clip into one
+  clip. Audio becomes a new file in the `Renders` folder.
+- **Edit warp markers…**: open the clip editor (also with a double-click).
+- **Crossfade into next clip**: a crossfade of one beat into the next audio clip.
+- **Slice to drum track**: cut the clip at its transients or at a grid. Each
+  slice goes to one pad of a new drum machine track, and a MIDI clip plays the
+  slices.
+- **Drums to MIDI**: put the kick, snare and hi-hat hits of the clip as notes
+  on a new drum machine track.
+
+### Warp markers
+
+The clip editor of an audio clip shows the waveform on a beat grid, the
+transients (thin lines) and the warp markers (yellow).
+
+1. Double-click near a transient to add a warp marker there.
+2. Drag the handle of a marker to another beat. The audio between the markers
+   plays faster or slower.
+3. Right-click the handle of a marker to remove it.
+
+### Recording takes
+
+- **Count-in** (transport bar): 1, 2 or 4 bars of clicks before a recording
+  that starts from stop.
+- **Punch in** and **Punch out**: a recording keeps only the audio in the loop
+  range.
+- With the loop on, each pass through the loop becomes a take lane under the
+  track. The last pass plays.
+- Drag over a take lane to use that range on the timeline (comping). Click a
+  take clip to use all of it. The menu of a take lane uses the full take or
+  removes it.
+- **Input channels** (right-click a track header → Routing): the channels of
+  the audio input device that the track records. Each armed track gets its own
+  file.
+
 ## 6. Mixer
 
 The Mixer view shows one channel strip for each track, then the return
@@ -1606,6 +1659,12 @@ Example:
 ```
 
 ### Console commands
+
+Audio edits, takes and recording settings: `warpmode`, `markers`, `marker`,
+`detecttempo`, `transients`, `clipgain`, `transpose`, `reverse`, `fades`,
+`seamfade`, `clipxfade`, `consolidate`, `slice`, `drums2midi`, `takes`,
+`comp`, `deltake`, `countin`, `punch`, `extin`. Type `help` for the arguments.
+
 
 Start Sounder with `--console` to use text commands instead of the window.
 

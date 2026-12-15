@@ -12,7 +12,8 @@ use sounder_engine::{
     Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind, Monitor, RackOwner,
+    AutomationOwner, AutomationTarget, ClipId, ExternalInput, FollowAction, FollowKind, Monitor,
+    RackOwner, WarpMode,
 };
 
 use crate::controller::{ChainChange, ClipRef};
@@ -67,6 +68,28 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   cliploop <CLIP> off      Play the clip content one time.
   warp <CLIP> <BPM>   Make an audio clip follow the tempo. BPM is the original tempo of the file.
   warp <CLIP> off     Play an audio clip at its original speed.
+  warpmode <CLIP> <MODE>   Set the warp mode: beats, tones, texture, repitch or complex.
+  markers <CLIP>      Show the warp markers of a clip.
+  marker <CLIP> add <SECONDS>      Add a warp marker at a time in the audio file.
+  marker <CLIP> move <N> <BEATS>   Put warp marker N at a beat from the file start.
+  marker <CLIP> del <N>            Remove warp marker N.
+  detecttempo <CLIP>  Find the tempo of an audio clip and turn warp on with it.
+  transients <CLIP>   Show the transients of an audio clip.
+  clipgain <CLIP> <DB>     Set the gain of an audio clip.
+  transpose <CLIP> <ST>    Transpose an audio clip by semitones (-48 to 48).
+  reverse <CLIP> on|off    Play an audio clip backwards.
+  fades <CLIP> <IN_MS> <OUT_MS>   Set the fades at the clip start and end.
+  seamfade <CLIP> <MS>     Set the crossfade at the loop seam of a looped clip.
+  clipxfade <CLIP> <BEATS> Crossfade a clip into the next clip on its track.
+  consolidate <TRACK> <FROM> <TO>  Join the clips in a range into one clip.
+  slice <CLIP> transients|1/16|1/8|1/4|bar   Cut a clip into slices on a new drum track.
+  drums2midi <CLIP>   Put the drum hits of a clip as notes on a new drum track.
+  takes <TRACK>       Show the take lanes of a track.
+  comp <TRACK> <LANE> <FROM> <TO>  Copy a range of a take lane to the timeline.
+  deltake <TRACK> <LANE>           Remove a take lane.
+  countin <BARS>      Set the count-in before a recording from stop: 0, 1, 2 or 4 bars.
+  punch in|out on|off Keep only the audio after the loop start (in) or before the loop end (out).
+  extin <TRACK> <CH> [mono|stereo]  Set the input channel of an audio track for recordings.
   undo                Undo the last edit.
   redo                Do the last undone edit again.
   rec on|off          Start or stop the arrangement recording: the audio input goes to the
@@ -426,6 +449,8 @@ pub enum ConsoleCommand {
     ClipLoop(ClipId, Option<u64>),
     /// Turn warp on with the original tempo in BPM, or off (`None`).
     Warp(ClipId, Option<f64>),
+    /// An audio edit, a take or a recording setting.
+    Edit(EditCommand),
     /// Show the notes of a MIDI clip.
     Notes(ClipRef),
     /// Add a note to a MIDI clip.
@@ -1095,6 +1120,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::Paste(parse_track(track)?, parse_bar_position(position)?)
         }
         ("delete" | "del", [clip]) => ConsoleCommand::Delete(parse_clip(clip)?),
+        ("warpmode" | "markers" | "marker" | "detecttempo" | "transients" | "clipgain"
+        | "transpose" | "reverse" | "fades" | "seamfade" | "clipxfade" | "consolidate"
+        | "slice" | "drums2midi" | "takes" | "comp" | "deltake" | "countin" | "punch"
+        | "extin", _) => ConsoleCommand::Edit(parse_edit(name, args)?),
         ("warp", [clip, "off"]) => ConsoleCommand::Warp(parse_clip(clip)?, None),
         ("warp", [clip, bpm]) => ConsoleCommand::Warp(parse_clip(clip)?, Some(parse_tempo(bpm)?)),
         ("undo", []) => ConsoleCommand::Undo,
@@ -1415,6 +1444,139 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
     };
     Ok(Some(command))
+}
+
+/// An audio edit, a take or a recording setting of the console.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditCommand {
+    WarpMode(ClipId, WarpMode),
+    Markers(ClipId),
+    AddMarker(ClipId, f64),
+    MoveMarker(ClipId, usize, f64),
+    RemoveMarker(ClipId, usize),
+    DetectTempo(ClipId),
+    Transients(ClipId),
+    Gain(ClipId, f32),
+    Transpose(ClipId, f32),
+    Reverse(ClipId, bool),
+    Fades(ClipId, f32, f32),
+    SeamFade(ClipId, f32),
+    Crossfade(ClipId, f64),
+    Consolidate(TrackId, BarPosition, BarPosition),
+    Slice(ClipId, SliceSpec),
+    DrumsToMidi(ClipId),
+    Takes(TrackId),
+    Comp(TrackId, usize, BarPosition, BarPosition),
+    RemoveTake(TrackId, usize),
+    CountIn(u32),
+    PunchIn(bool),
+    PunchOut(bool),
+    ExternalInput(TrackId, ExternalInput),
+}
+
+/// The slice grid of the console: transients or a note value in quarter notes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SliceSpec {
+    Transients,
+    Quarters(f64),
+    Bar,
+}
+
+/// Read an audio edit command. See [`EditCommand`].
+fn parse_edit(name: &str, args: &[&str]) -> Result<EditCommand, String> {
+    let wrong = || format!("Incorrect arguments for `{name}`. Type `help` to see the commands.");
+    let index = |value: &str| -> Result<usize, String> {
+        match parse_number::<usize>(value)? {
+            0 => Err("Numbers start at 1.".into()),
+            n => Ok(n - 1),
+        }
+    };
+    Ok(match (name, args) {
+        ("warpmode", [clip, mode]) => {
+            let mode = WarpMode::ALL
+                .into_iter()
+                .find(|m| m.name().replace('-', "").eq_ignore_ascii_case(mode))
+                .ok_or("Type beats, tones, texture, repitch or complex.")?;
+            EditCommand::WarpMode(parse_clip(clip)?, mode)
+        }
+        ("markers", [clip]) => EditCommand::Markers(parse_clip(clip)?),
+        ("marker", [clip, "add", seconds]) => {
+            EditCommand::AddMarker(parse_clip(clip)?, parse_number(seconds)?)
+        }
+        ("marker", [clip, "move", n, beats]) => {
+            EditCommand::MoveMarker(parse_clip(clip)?, index(n)?, parse_number(beats)?)
+        }
+        ("marker", [clip, "del", n]) => EditCommand::RemoveMarker(parse_clip(clip)?, index(n)?),
+        ("detecttempo", [clip]) => EditCommand::DetectTempo(parse_clip(clip)?),
+        ("transients", [clip]) => EditCommand::Transients(parse_clip(clip)?),
+        ("clipgain", [clip, db]) => {
+            EditCommand::Gain(parse_clip(clip)?, parse_number(db.trim_end_matches("db"))?)
+        }
+        ("transpose", [clip, st]) => EditCommand::Transpose(parse_clip(clip)?, parse_number(st)?),
+        ("reverse", [clip, state]) => EditCommand::Reverse(parse_clip(clip)?, parse_on_off(state)?),
+        ("fades", [clip, fade_in, fade_out]) => EditCommand::Fades(
+            parse_clip(clip)?,
+            parse_number(fade_in)?,
+            parse_number(fade_out)?,
+        ),
+        ("seamfade", [clip, ms]) => EditCommand::SeamFade(parse_clip(clip)?, parse_number(ms)?),
+        ("clipxfade", [clip, beats]) => {
+            EditCommand::Crossfade(parse_clip(clip)?, parse_number(beats)?)
+        }
+        ("consolidate", [track, from, to]) => EditCommand::Consolidate(
+            parse_track(track)?,
+            parse_bar_position(from)?,
+            parse_bar_position(to)?,
+        ),
+        ("slice", [clip, grid]) => {
+            let spec = match *grid {
+                "transients" => SliceSpec::Transients,
+                "bar" => SliceSpec::Bar,
+                "1/16" => SliceSpec::Quarters(0.25),
+                "1/8" => SliceSpec::Quarters(0.5),
+                "1/4" => SliceSpec::Quarters(1.0),
+                _ => return Err("Type transients, 1/16, 1/8, 1/4 or bar.".into()),
+            };
+            EditCommand::Slice(parse_clip(clip)?, spec)
+        }
+        ("drums2midi", [clip]) => EditCommand::DrumsToMidi(parse_clip(clip)?),
+        ("takes", [track]) => EditCommand::Takes(parse_track(track)?),
+        ("comp", [track, lane, from, to]) => EditCommand::Comp(
+            parse_track(track)?,
+            index(lane)?,
+            parse_bar_position(from)?,
+            parse_bar_position(to)?,
+        ),
+        ("deltake", [track, lane]) => EditCommand::RemoveTake(parse_track(track)?, index(lane)?),
+        ("countin", [bars]) => match parse_number::<u32>(bars)? {
+            bars @ (0 | 1 | 2 | 4) => EditCommand::CountIn(bars),
+            _ => return Err("The count-in is 0, 1, 2 or 4 bars.".into()),
+        },
+        ("punch", [which, state]) => {
+            let on = parse_on_off(state)?;
+            match *which {
+                "in" => EditCommand::PunchIn(on),
+                "out" => EditCommand::PunchOut(on),
+                _ => return Err("Type `punch in on` or `punch out off`.".into()),
+            }
+        }
+        ("extin", [track, channel, rest @ ..]) => {
+            let first = index(channel)?;
+            let stereo = match rest {
+                [] | ["stereo"] => true,
+                ["mono"] => false,
+                _ => return Err(wrong()),
+            };
+            EditCommand::ExternalInput(
+                parse_track(track)?,
+                ExternalInput {
+                    first: u16::try_from(first).map_err(|_| "The channel is too high.")?,
+                    stereo,
+                },
+            )
+        }
+        _ => return Err(wrong()),
+    })
 }
 
 fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T, String> {

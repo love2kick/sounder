@@ -26,6 +26,9 @@ pub enum ImportKind {
         placements: Vec<ClipPlacement>,
         /// Tells if the clips replace the timeline content in their range (a recording).
         replace: bool,
+        /// Tells if each clip also goes into a new take lane (a recording).
+        /// Then only the last clip goes onto the timeline.
+        takes: bool,
     },
     /// Replace the audio of all timeline clips from this file. The engine sample rate changed.
     ReloadClips,
@@ -59,16 +62,23 @@ pub struct ClipPlacement {
     pub loop_length: Option<f64>,
     /// The time in seconds at the start of the audio that the clip does not play.
     pub skip_seconds: f64,
+    /// The longest time in seconds that the clip plays, or `None` for all audio.
+    pub max_seconds: Option<f64>,
 }
 
 impl ClipPlacement {
     /// Give the clip settings for audio of `frames` frames at `sample_rate` Hz.
     pub fn params(&self, frames: u64, sample_rate: u32) -> ClipParams {
-        let skip = (self.skip_seconds.max(0.0) * f64::from(sample_rate)).round() as u64;
+        let seconds = |s: f64| (s.max(0.0) * f64::from(sample_rate)).round() as u64;
+        let skip = seconds(self.skip_seconds).min(frames);
+        let end = self
+            .max_seconds
+            .map_or(frames, |max| (skip + seconds(max)).min(frames));
         ClipParams {
             looped: self.loop_length.is_some(),
             loop_length: self.loop_length.unwrap_or(0.0),
-            source_start: skip.min(frames),
+            source_start: skip,
+            source_end: end.max(skip),
             ..ClipParams::full(frames, self.start, sample_rate as f32)
         }
     }
@@ -202,6 +212,7 @@ mod tests {
             start: 3_840.0,
             loop_length: Some(7_680.0),
             skip_seconds: 0.0,
+            max_seconds: None,
         };
         let params = placement.params(88_200, 44_100);
         assert_eq!(params.start, 3_840.0);

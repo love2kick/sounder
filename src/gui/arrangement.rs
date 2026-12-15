@@ -24,12 +24,14 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TimeSignature};
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AutomationOwner, ClipId, Quantization, TimelineClip, TimelineContent, TrackModel,
+    AudioTimelineClip, AutomationOwner, ClipId, Quantization, TimelineClip, TimelineContent,
+    TrackModel, WarpMode,
 };
 
-use super::actions::Action;
+use super::actions::{Action, EditAction};
 use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
 use super::menus;
+use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, Place};
 
 /// The width of the track header column in points.
@@ -347,6 +349,7 @@ pub fn show(
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
         automation_lanes(ui, controller, state, track, index, color, actions);
+        take_lanes(ui, controller, state, track, index, color, actions);
     }
     draw_drag_preview(ui, state, controller);
 
@@ -521,10 +524,113 @@ fn selected_clip_controls(
         if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
         }
-        let ready = audio.stretched.as_ref().is_some_and(|s| s.tempo == tempo);
-        if audio.warp.is_some() && !ready {
+        if audio.needs_render() && !audio.is_rendered(tempo) {
             ui.spinner()
-                .on_hover_text("The stretch for the tempo is in progress");
+                .on_hover_text("The render for the tempo and the settings is in progress");
+        }
+        audio_controls(ui, clip.id, audio, actions);
+    }
+}
+
+/// The controls of an audio clip: warp mode, gain, transpose, reverse and fades.
+fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &mut Vec<Action>) {
+    let mut mode = audio.warp_mode;
+    egui::ComboBox::from_id_salt("warp mode")
+        .selected_text(mode.name())
+        .width(80.0)
+        .show_ui(ui, |ui| {
+            for choice in WarpMode::ALL {
+                ui.selectable_value(&mut mode, choice, choice.name());
+            }
+        })
+        .response
+        .on_hover_text("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
+    if mode != audio.warp_mode {
+        actions.push(Action::Edit(EditAction::WarpMode(id, mode)));
+    }
+    if ui
+        .button("Tempo?")
+        .on_hover_text("Find the tempo of the audio and turn warp on with it")
+        .clicked()
+    {
+        actions.push(Action::Edit(EditAction::DetectTempo(id)));
+    }
+    let params = audio.clip.params;
+    let rate = audio.clip.sample_rate as f32;
+    let mut db = sounder_core::level::gain_to_db(params.gain);
+    let gain = ui
+        .add(
+            DragValue::new(&mut db)
+                .range(-70.0..=24.0)
+                .speed(0.1)
+                .fixed_decimals(1)
+                .suffix(" dB"),
+        )
+        .on_hover_text("Clip gain");
+    if gain.drag_stopped() || gain.lost_focus() {
+        actions.push(Action::Edit(EditAction::Gain(id, db)));
+    }
+    let mut semitones = audio.transpose;
+    let transpose = ui
+        .add(
+            DragValue::new(&mut semitones)
+                .range(-48.0..=48.0)
+                .speed(0.1)
+                .fixed_decimals(0)
+                .suffix(" st"),
+        )
+        .on_hover_text("Transpose in semitones. The audio renders again in the background.");
+    if (transpose.drag_stopped() || transpose.lost_focus()) && semitones.round() != audio.transpose
+    {
+        actions.push(Action::Edit(EditAction::Transpose(id, semitones.round())));
+    }
+    let mut reverse = params.reverse;
+    if ui
+        .checkbox(&mut reverse, "Rev")
+        .on_hover_text("Play the clip backwards")
+        .changed()
+    {
+        actions.push(Action::Edit(EditAction::Reverse(id, reverse)));
+    }
+    let ms = |frames: u32| frames as f32 / rate * 1_000.0;
+    let (mut fade_in, mut fade_out) = (ms(params.fade_in), ms(params.fade_out));
+    let a = ui
+        .add(
+            DragValue::new(&mut fade_in)
+                .range(0.0..=10_000.0)
+                .speed(1.0)
+                .fixed_decimals(0)
+                .prefix("in ")
+                .suffix(" ms"),
+        )
+        .on_hover_text("Fade at the clip start");
+    let b = ui
+        .add(
+            DragValue::new(&mut fade_out)
+                .range(0.0..=10_000.0)
+                .speed(1.0)
+                .fixed_decimals(0)
+                .prefix("out ")
+                .suffix(" ms"),
+        )
+        .on_hover_text("Fade at the clip end");
+    if a.drag_stopped() || a.lost_focus() || b.drag_stopped() || b.lost_focus() {
+        actions.push(Action::Edit(EditAction::Fades(id, fade_in, fade_out)));
+    }
+    if params.looped {
+        let mut seam = ms(params.seam_fade);
+        let response = ui
+            .add(
+                DragValue::new(&mut seam)
+                    .range(0.0..=1_000.0)
+                    .speed(0.5)
+                    .fixed_decimals(0)
+                    .prefix("seam ")
+                    .suffix(" ms"),
+            )
+            .on_hover_text("Crossfade at the loop seam into the audio before the loop start");
+        if response.drag_stopped() || response.lost_focus() {
+            actions.push(Action::Edit(EditAction::SeamFade(id, seam)));
         }
     }
 }
@@ -579,9 +685,116 @@ fn row_timeline_rect(state: &ArrangementUi, index: usize) -> Rect {
     )
 }
 
-/// The height of a track: the clip row and the automation lanes.
+/// The height of a track: the clip row, the automation lanes and the take lanes.
 fn track_height(track: &TrackModel) -> f32 {
-    ROW_HEIGHT + track.automation.len() as f32 * LANE_HEIGHT
+    ROW_HEIGHT
+        + track.automation.len() as f32 * LANE_HEIGHT
+        + track.takes.len() as f32 * TAKE_HEIGHT
+}
+
+/// The height of a take lane.
+const TAKE_HEIGHT: f32 = 22.0;
+
+/// Show the take lanes of a track under its automation lanes.
+///
+/// A click on a take clip copies it to the timeline. A drag over a lane
+/// copies that range (comping). The menu of a lane copies the full lane or
+/// removes it.
+fn take_lanes(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &ArrangementUi,
+    track: &TrackModel,
+    index: usize,
+    color: Color32,
+    actions: &mut Vec<Action>,
+) {
+    let settings = controller.settings();
+    let (tempo, signature) = (settings.tempo, settings.time_signature);
+    let row_top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
+    let first = row_top + ROW_HEIGHT + track.automation.len() as f32 * LANE_HEIGHT;
+    for (number, lane) in track.takes.iter().enumerate() {
+        let top = first + number as f32 * TAKE_HEIGHT;
+        let rect = Rect::from_min_max(
+            Pos2::new(state.timeline.left(), top + 1.0),
+            Pos2::new(state.timeline.right(), top + TAKE_HEIGHT - 1.0),
+        );
+        if !rect.intersects(state.timeline) {
+            continue;
+        }
+        let painter = ui.painter_at(rect.intersect(state.timeline));
+        painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+        for clip in &lane.clips {
+            let block = Rect::from_min_max(
+                Pos2::new(state.x_of(clip.start()), rect.top() + 2.0),
+                Pos2::new(state.x_of(clip.end(tempo)), rect.bottom() - 2.0),
+            );
+            painter.rect_filled(block, 2.0, color.gamma_multiply(0.45));
+        }
+        painter.text(
+            rect.left_center() + Vec2::new(4.0, 0.0),
+            Align2::LEFT_CENTER,
+            &lane.name,
+            FontId::proportional(11.0),
+            ui.visuals().strong_text_color(),
+        );
+        let response = ui
+            .interact(
+                rect.intersect(state.timeline),
+                Id::unique(("take lane", track.id, number)),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(
+                "Drag over a range to use it on the timeline. Click a take clip to use all of it.",
+            );
+        let snap = |x: f32| state.snapped(state.tick_of(x), signature);
+        let pointer = ui.input(|i| (i.pointer.press_origin(), i.pointer.hover_pos()));
+        if let (Some(from), Some(to)) = pointer
+            && (response.dragged() || response.drag_stopped())
+        {
+            let (a, b) = (snap(from.x.min(to.x)), snap(from.x.max(to.x)));
+            let marked = Rect::from_min_max(
+                Pos2::new(state.x_of(a), rect.top()),
+                Pos2::new(state.x_of(b), rect.bottom()),
+            );
+            painter.rect_filled(marked, 0.0, Color32::from_white_alpha(40));
+            if response.drag_stopped() && b > a {
+                actions.push(Action::Edit(EditAction::Comp(track.id, number, a, b)));
+            }
+        } else if response.clicked()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let tick = state.tick_of(at.x);
+            if let Some(clip) = lane
+                .clips
+                .iter()
+                .find(|c| c.start() <= tick && c.end(tempo) > tick)
+            {
+                actions.push(Action::Edit(EditAction::Comp(
+                    track.id,
+                    number,
+                    clip.start(),
+                    clip.end(tempo),
+                )));
+            }
+        }
+        response.context_menu(|ui| {
+            if ui.button("Use the full take").clicked() {
+                let start = lane.clips.first().map_or(0.0, TimelineClip::start);
+                let end = lane
+                    .clips
+                    .iter()
+                    .map(|c| c.end(tempo))
+                    .fold(start, f64::max);
+                actions.push(Action::Edit(EditAction::Comp(track.id, number, start, end)));
+                ui.close();
+            }
+            if ui.button("Remove take").clicked() {
+                actions.push(Action::Edit(EditAction::RemoveTake(track.id, number)));
+                ui.close();
+            }
+        });
+    }
 }
 
 /// Give the rectangle of automation lane `lane` of track `index`, from `left` to `right`.
@@ -1093,7 +1306,7 @@ fn clip_block(
         state.selected_track = Some(track.id);
     }
     let is_midi = matches!(clip.content, TimelineContent::Midi(_));
-    if response.double_clicked() && is_midi {
+    if response.double_clicked() {
         actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
     }
     // A drag starts after the pointer moved a few points: use the press position.
@@ -1191,6 +1404,60 @@ fn clip_block(
             actions.push(Action::DeleteClip(clip.id));
             ui.close();
         }
+        ui.separator();
+        let edit = |actions: &mut Vec<Action>, ui: &mut Ui, edit: EditAction| {
+            actions.push(Action::Edit(edit));
+            ui.close();
+        };
+        let tempo = settings.tempo;
+        if ui
+            .button("Consolidate")
+            .on_hover_text("Join the clips in the range of this clip into one clip (Ctrl+J)")
+            .clicked()
+        {
+            let action = EditAction::Consolidate(track.id, clip.start(), clip.end(tempo));
+            edit(actions, ui, action);
+        }
+        if !is_midi {
+            if ui.button("Edit warp markers…").clicked() {
+                actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+                ui.close();
+            }
+            if ui
+                .button("Crossfade into next clip")
+                .on_hover_text("A crossfade of one beat into the next audio clip on this track")
+                .clicked()
+            {
+                let beat = f64::from(signature.ticks_per_beat());
+                edit(actions, ui, EditAction::CrossfadeNext(clip.id, beat));
+            }
+            ui.menu_button("Slice to drum track", |ui| {
+                let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+                for (label, mode) in [
+                    ("Transients", SliceMode::Transients),
+                    ("1/16", SliceMode::Grid(quarter / 4.0)),
+                    ("1/8", SliceMode::Grid(quarter / 2.0)),
+                    ("1/4", SliceMode::Grid(quarter)),
+                    (
+                        "1 bar",
+                        SliceMode::Grid(f64::from(signature.ticks_per_bar())),
+                    ),
+                ] {
+                    if ui.button(label).clicked() {
+                        edit(actions, ui, EditAction::Slice(clip.id, mode));
+                    }
+                }
+            });
+            if ui
+                .button("Drums to MIDI")
+                .on_hover_text(
+                    "Put the kick, snare and hi-hat hits of this clip as notes on a new drum track",
+                )
+                .clicked()
+            {
+                edit(actions, ui, EditAction::DrumsToMidi(clip.id));
+            }
+        }
     });
 }
 
@@ -1213,7 +1480,10 @@ fn draw_content(
     let ink = Color32::from_black_alpha(150);
     match &clip.content {
         TimelineContent::Audio(audio) => {
-            let ClipSource::Memory(buffer) = &audio.clip.source else {
+            // The audio that plays: the render if it is ready. It plays at the
+            // project tempo, so its frames per tick do not depend on warp.
+            let played = audio.playback();
+            let ClipSource::Memory(buffer) = &played.source else {
                 painter.text(
                     visible.left_center() + Vec2::new(4.0, 0.0),
                     Align2::LEFT_CENTER,
@@ -1224,8 +1494,8 @@ fn draw_content(
                 return;
             };
             let peaks = state.peaks_of(buffer);
-            let params = audio.clip.params;
-            let fpt = audio.frames_per_tick(tempo);
+            let params = played.params;
+            let fpt = sounder_model::frames_per_tick(played.sample_rate, tempo);
             let content = params.content_frames().max(1);
             let points_per_tick = state.points_per_tick();
             let center = body.center().y;
@@ -1242,7 +1512,12 @@ fn draw_content(
                     offset
                 };
                 if position < content {
-                    let level = peaks.max(params.source_start + position, span) * params.gain;
+                    let first = if params.reverse {
+                        (params.source_end - 1 - position).saturating_sub(span)
+                    } else {
+                        params.source_start + position
+                    };
+                    let level = peaks.max(first, span) * params.gain;
                     let height = (level.min(1.0) * half).max(0.5);
                     painter.vline(x, center - height..=center + height, Stroke::new(1.0, ink));
                 }
@@ -1359,6 +1634,7 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
 /// Delete removes the selected clip. Ctrl+D duplicates it, Ctrl+C copies it,
 /// Ctrl+V pastes on the selected track at the play position. S (when the
 /// computer keyboard does not play notes) and Ctrl+E split at the play position.
+/// Ctrl+J consolidates the clips in the range of the selected clip.
 fn keyboard(
     ui: &Ui,
     controller: &Controller,
@@ -1370,7 +1646,7 @@ fn keyboard(
         return;
     }
     let settings = controller.settings();
-    let (delete, duplicate, copy, paste, split) = ui.input(|input| {
+    let (delete, duplicate, copy, paste, split, consolidate) = ui.input(|input| {
         let command = input.modifiers.command;
         let plain = !input.modifiers.any();
         (
@@ -1380,6 +1656,7 @@ fn keyboard(
             command && input.key_pressed(Key::V),
             (command && input.key_pressed(Key::E))
                 || (plain && !keyboard_piano && input.key_pressed(Key::S)),
+            command && input.key_pressed(Key::J),
         )
     });
     if let Some(clip) = state.selected {
@@ -1394,6 +1671,12 @@ fn keyboard(
         }
         if split {
             actions.push(Action::SplitClip(clip, settings.position));
+        }
+        if consolidate && let Some((track, model)) = controller.project().clip(clip) {
+            let range = (model.start(), model.end(settings.tempo));
+            actions.push(Action::Edit(EditAction::Consolidate(
+                track, range.0, range.1,
+            )));
         }
     }
     if paste && let Some(track) = state.selected_track {

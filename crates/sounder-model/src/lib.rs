@@ -16,6 +16,7 @@ pub mod rack;
 pub mod routing;
 pub mod session;
 pub mod steps;
+pub mod takes;
 pub mod timeline;
 
 pub use automation::{
@@ -42,13 +43,17 @@ pub use rack::{
     ChainInstrument, MacroMap, MacroTarget, RackChain, RackModel, Zone, find_device,
     find_device_mut,
 };
-pub use routing::{AudioInput, Crossfade, MAX_TRACK_DELAY_MS, Sidechain, Tap, TrackRouting};
+pub use routing::{
+    AudioInput, Crossfade, ExternalInput, MAX_TRACK_DELAY_MS, Sidechain, Tap, TrackRouting,
+};
 pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
     SlotModel, SlotState,
 };
+pub use sounder_core::warp::{WarpMarker, WarpMode};
 pub use steps::{MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings};
+pub use takes::TakeLane;
 pub use timeline::{
-    AudioTimelineClip, ClipId, MIN_CLIP_TICKS, Stretched, TimelineClip, TimelineContent,
-    frames_per_tick,
+    AudioTimelineClip, ClipId, MIN_CLIP_TICKS, RenderPlan, Stretched, TimelineClip,
+    TimelineContent, frames_per_tick,
 };

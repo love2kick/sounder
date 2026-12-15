@@ -35,6 +35,7 @@ mod automation;
 mod browser;
 mod devices;
 mod drums;
+mod edits;
 mod feedback;
 mod load;
 mod midi;
@@ -176,6 +177,7 @@ pub struct Controller {
     preview: browser::PreviewState,
     /// The renders and the frozen tracks.
     mix: mixing::MixState,
+    edits: edits::EditState,
 }
 
 impl Controller {
@@ -216,6 +218,7 @@ impl Controller {
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
             mix: mixing::MixState::default(),
+            edits: edits::EditState::default(),
         }
     }
 
@@ -1128,26 +1131,35 @@ impl Controller {
                 track,
                 placements,
                 replace,
+                takes,
             } => {
                 if self.project.track(track).is_none() {
                     // The user removed the track during the import.
                     return;
                 }
                 self.checkpoint(&format!("Add {name}"), None);
-                for placement in &placements {
+                let tempo = self.settings.tempo;
+                let count = placements.len();
+                for (index, placement) in placements.iter().enumerate() {
                     let content = TimelineContent::Audio(AudioTimelineClip::new(ClipModel {
                         params: placement.params(audio.frames, audio.sample_rate),
                         ..clip.clone()
                     }));
-                    let id = self.project.new_clip_id();
                     let timeline_clip = TimelineClip {
-                        id,
+                        id: self.project.new_clip_id(),
                         name: name.clone(),
                         file: Some(path.clone()),
                         content,
                     };
+                    if takes {
+                        self.project
+                            .add_take(track, std::slice::from_ref(&timeline_clip));
+                        // Only the last pass of a loop recording plays.
+                        if index + 1 < count {
+                            continue;
+                        }
+                    }
                     if replace {
-                        let tempo = self.settings.tempo;
                         let (start, end) = (timeline_clip.start(), timeline_clip.end(tempo));
                         self.project.clear_range(track, start, end, tempo);
                     }

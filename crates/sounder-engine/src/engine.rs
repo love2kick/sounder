@@ -14,7 +14,7 @@ use sounder_model::{
 use crate::clip::TransportFrame;
 use crate::devices::DeviceMeter;
 use crate::graph::{BlockInput, InstrumentMeter, MAX_BLOCK, RenderGraph};
-use crate::metronome::Metronome;
+use crate::metronome::{CountIn, Metronome};
 use crate::midi::{
     INPUT_CAPACITY, MidiClock, MidiMessage, ScheduledMidi, TimedMidi, input_frame, output_time,
 };
@@ -89,6 +89,9 @@ pub enum Command {
     SetLoopRange(LoopRange),
     /// Turn the loop on or off.
     SetLoopEnabled(bool),
+    /// Click for a number of bars with the transport stopped, then start to
+    /// play on the sample after the last bar. 0 bars starts at once.
+    CountIn(u32),
     /// Turn the metronome on or off.
     SetMetronome(bool),
     /// Use a new render graph. The old graph comes back through
@@ -373,6 +376,8 @@ pub struct Engine {
     volume: SmoothedValue,
     transport: Transport,
     metronome: Metronome,
+    /// The count-in that runs, or `None`.
+    count_in: Option<CountIn>,
     preview: Preview,
     graph: Box<RenderGraph>,
     limiter: Limiter,
@@ -443,6 +448,7 @@ impl Engine {
             volume: SmoothedValue::new(0.0, ramp),
             transport,
             metronome: Metronome::new(sample_rate, settings.metronome),
+            count_in: None,
             preview: Preview::new(f64::from(sample_rate)),
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
@@ -594,6 +600,16 @@ impl Engine {
                             clock_count += 1;
                         }
                     });
+                if let Some(count_in) = &mut self.count_in {
+                    let (beat, done) = count_in.step();
+                    if let Some(beat) = beat {
+                        self.metronome.click(beat);
+                    }
+                    if done {
+                        self.count_in = None;
+                        self.transport.play();
+                    }
+                }
                 if let Some(beat) = self.transport.step() {
                     self.metronome.on_beat(beat);
                 }
@@ -729,8 +745,20 @@ impl Engine {
                 Command::SetVolume(gain) => self.volume.set_target(gain.clamp(0.0, 1.0)),
                 Command::Play => self.transport.play(),
                 Command::Stop => {
+                    self.count_in = None;
                     self.transport.stop();
                     self.scenes.clear();
+                }
+                Command::CountIn(bars) => {
+                    if bars == 0 {
+                        self.transport.play();
+                    } else if !self.transport.is_playing() {
+                        let signature = self.transport.signature();
+                        let beat_samples = self.transport.samples_per_tick()
+                            * f64::from(signature.ticks_per_beat());
+                        let beats_per_bar = signature.ticks_per_bar() / signature.ticks_per_beat();
+                        self.count_in = Some(CountIn::new(bars, beats_per_bar, beat_samples));
+                    }
                 }
                 Command::Locate(ticks) => self.transport.locate(ticks),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
@@ -1153,6 +1181,30 @@ mod tests {
         // A click starts with sin(0) = 0, so the first non-zero sample is one after the beat.
         let samples = render(&mut engine, 1, 400);
         assert_eq!(burst_starts(&samples), [1, 24_001, 48_001, 72_001, 96_001]);
+    }
+
+    #[test]
+    fn count_in_clicks_then_starts_play_on_the_bar() {
+        let mut settings = metronome_only();
+        settings.metronome = false;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+        handle.send(Command::CountIn(1)).unwrap();
+        // One bar of 4/4 at 120 BPM is 96000 samples: 4 clicks, then play.
+        let samples = render(&mut engine, 1, 400);
+        assert_eq!(burst_starts(&samples), [1, 24_001, 48_001, 72_001]);
+        let mut playing_at = None;
+        while let Some(status) = handle.pop_status() {
+            if let Status::Block(block) = status
+                && block.playing
+                && playing_at.is_none()
+            {
+                playing_at = Some(block.position);
+            }
+        }
+        assert!(
+            playing_at.is_some(),
+            "the transport plays after the count-in"
+        );
     }
 
     #[test]

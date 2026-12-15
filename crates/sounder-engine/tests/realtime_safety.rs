@@ -593,14 +593,13 @@ fn timeline_project() -> Project {
         project.add_clip(audio, "loop", None, content);
     }
     let stretched = AudioBuffer::new(48_000, vec![vec![0.2; 40_000], vec![0.1; 40_000]]);
-    let warped = AudioTimelineClip {
-        clip: memory_clip(),
-        warp: Some(240.0),
-        stretched: Some(Stretched {
-            tempo: 120.0,
-            source: ClipSource::Memory(Arc::new(stretched)),
-        }),
-    };
+    let mut warped = AudioTimelineClip::new(memory_clip());
+    warped.warp = Some(240.0);
+    warped.stretched = Some(Stretched {
+        tempo: 120.0,
+        key: warped.render_key(),
+        source: ClipSource::Memory(Arc::new(stretched)),
+    });
     project.add_clip(audio, "warped", None, TimelineContent::Audio(warped));
     let notes = project.tracks()[0].clips[0].clone();
     if let TimelineContent::Midi(midi) = &notes.content {

@@ -129,6 +129,49 @@ pub struct TrackRouting {
     /// The crossfader assignment.
     #[serde(default, skip_serializing_if = "is_no_crossfade")]
     pub crossfade: Crossfade,
+    /// The channels of the audio input device that an audio track records
+    /// and monitors.
+    #[serde(default, skip_serializing_if = "ExternalInput::is_default")]
+    pub external: ExternalInput,
+}
+
+/// The channels of the audio input device for one track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalInput {
+    /// The first channel, from 0.
+    pub first: u16,
+    /// Tells if the track takes two channels (`first` and `first + 1`), or one.
+    pub stereo: bool,
+}
+
+impl Default for ExternalInput {
+    fn default() -> Self {
+        Self {
+            first: 0,
+            stereo: true,
+        }
+    }
+}
+
+impl ExternalInput {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The name for people: "1/2" for a pair, "3" for one channel.
+    pub fn name(self) -> String {
+        if self.stereo {
+            format!("{}/{}", self.first + 1, self.first + 2)
+        } else {
+            format!("{}", self.first + 1)
+        }
+    }
+
+    /// The channel indices of the input.
+    pub fn channels(self) -> std::ops::Range<usize> {
+        let first = usize::from(self.first);
+        first..first + if self.stereo { 2 } else { 1 }
+    }
 }
 
 impl TrackRouting {

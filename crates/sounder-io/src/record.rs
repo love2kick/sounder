@@ -1,8 +1,10 @@
-//! Audio recording from an input device into a WAV file.
+//! Audio recording from an input device into WAV files.
 //!
 //! The input callback copies the samples into a lock-free ring buffer. A
-//! writer thread takes them from the ring buffer and writes a 32-bit float
-//! WAV file. Thus the callback never waits for the disk.
+//! writer thread takes them from the ring buffer and writes 32-bit float WAV
+//! files: one for each [`RecordOutput`], with its channels of the input.
+//! Thus the callback never waits for the disk, and each track of a
+//! multitrack recording gets its own file.
 //!
 //! The recorder also gives the capture time of the first recorded frame on
 //! the clock of the caller (nanoseconds from a start [`Instant`]). With the
@@ -11,7 +13,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,14 +35,24 @@ const WRITER_SLEEP: Duration = Duration::from_millis(5);
 /// The value of the start time before the first callback.
 const NO_TIME: u64 = u64::MAX;
 
+/// A WAV file of a recording with some channels of the input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordOutput {
+    /// The file.
+    pub path: PathBuf,
+    /// The input channels, from 0. Channels that the device does not have are
+    /// left out. If no channel is left, the file gets channel 0.
+    pub channels: std::ops::Range<usize>,
+}
+
 /// The result of a recording.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordingResult {
-    /// The WAV file.
-    pub path: PathBuf,
+    /// The WAV files, in the order of the outputs.
+    pub paths: Vec<PathBuf>,
     /// The number of recorded frames.
     pub frames: u64,
-    /// The number of channels.
+    /// The number of channels of the input device.
     pub channels: u16,
     /// The sample rate of the input device in Hz.
     pub sample_rate: u32,
@@ -58,14 +70,14 @@ pub struct AudioRecorder {
     writer: Option<JoinHandle<io::Result<u64>>>,
     start_time: Arc<AtomicU64>,
     dropped: Arc<AtomicU64>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     channels: u16,
     sample_rate: u32,
     device_name: String,
 }
 
 impl AudioRecorder {
-    /// Open an input device and start to record into a new WAV file at `path`.
+    /// Open an input device and start to record into new WAV files: one for each output.
     ///
     /// `device_id` `None` uses the default input device. The capture times
     /// are in nanoseconds from `origin`.
@@ -73,10 +85,10 @@ impl AudioRecorder {
     /// # Errors
     ///
     /// Gives an error if there is no input device, if the device cannot start
-    /// a stream, or if the file cannot be made.
+    /// a stream, or if a file cannot be made.
     pub fn start(
         device_id: Option<&str>,
-        path: &Path,
+        outputs: &[RecordOutput],
         origin: Instant,
     ) -> Result<Self, AudioError> {
         let host = cpal::default_host();
@@ -93,17 +105,22 @@ impl AudioRecorder {
         let channels = config.channels.max(1);
         let sample_rate = config.sample_rate;
 
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(|e| AudioError::Io(e.to_string()))?;
+        let mut files = Vec::with_capacity(outputs.len());
+        for output in outputs {
+            if let Some(folder) = output.path.parent() {
+                fs::create_dir_all(folder).map_err(|e| AudioError::Io(e.to_string()))?;
+            }
+            let picked = picked_channels(&output.channels, usize::from(channels));
+            let spec = hound::WavSpec {
+                channels: picked.len() as u16,
+                sample_rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let file = hound::WavWriter::create(&output.path, spec)
+                .map_err(|e| AudioError::Io(e.to_string()))?;
+            files.push((file, picked));
         }
-        let spec = hound::WavSpec {
-            channels,
-            sample_rate,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let file =
-            hound::WavWriter::create(path, spec).map_err(|e| AudioError::Io(e.to_string()))?;
 
         let capacity = sample_rate as usize * usize::from(channels) * RING_SECONDS;
         let (producer, consumer) = RingBuffer::new(capacity);
@@ -132,7 +149,7 @@ impl AudioRecorder {
         let writer_stop = Arc::clone(&stop);
         let writer = thread::Builder::new()
             .name("sounder-recorder".into())
-            .spawn(move || write_file(file, consumer, &writer_stop, channels))
+            .spawn(move || write_files(files, consumer, &writer_stop, channels))
             .map_err(|e| AudioError::Io(e.to_string()))?;
 
         Ok(Self {
@@ -141,7 +158,7 @@ impl AudioRecorder {
             writer: Some(writer),
             start_time,
             dropped,
-            path: path.to_owned(),
+            paths: outputs.iter().map(|o| o.path.clone()).collect(),
             channels,
             sample_rate,
             device_name: device.to_string(),
@@ -177,7 +194,7 @@ impl AudioRecorder {
         };
         let start_time = self.start_time.load(Ordering::Acquire);
         Ok(RecordingResult {
-            path: self.path.clone(),
+            paths: self.paths.clone(),
             frames: samples / u64::from(self.channels),
             channels: self.channels,
             sample_rate: self.sample_rate,
@@ -252,14 +269,27 @@ where
     )
 }
 
-/// Write the samples of the ring buffer into the file until `stop`. Give the number of samples.
-fn write_file(
-    mut file: hound::WavWriter<io::BufWriter<fs::File>>,
+/// Give the channels of `wanted` that a device with `available` channels has, or channel 0.
+fn picked_channels(wanted: &std::ops::Range<usize>, available: usize) -> Vec<usize> {
+    let picked: Vec<usize> = wanted.clone().filter(|&c| c < available).collect();
+    if picked.is_empty() { vec![0] } else { picked }
+}
+
+/// A WAV file of the writer thread and the input channels that go into it.
+type OutputFile = (hound::WavWriter<io::BufWriter<fs::File>>, Vec<usize>);
+
+/// Write the frames of the ring buffer into the files until `stop`. Give the
+/// number of samples that came from the ring buffer.
+fn write_files(
+    mut files: Vec<OutputFile>,
     mut consumer: Consumer<f32>,
     stop: &AtomicBool,
     channels: u16,
 ) -> io::Result<u64> {
+    let channels = usize::from(channels);
     let mut written = 0_u64;
+    // A frame can end between two reads: keep its first samples.
+    let mut frame: Vec<f32> = Vec::with_capacity(channels);
     loop {
         // Read the stop flag first: then the slots below include all audio before the stop.
         let stopping = stop.load(Ordering::Acquire);
@@ -270,7 +300,11 @@ fn write_file(
                 .map_err(|e| io::Error::other(e.to_string()))?;
             let (first, second) = chunk.as_slices();
             for &sample in first.iter().chain(second) {
-                file.write_sample(sample).map_err(io::Error::other)?;
+                frame.push(sample);
+                if frame.len() == channels {
+                    write_frame(&mut files, &frame)?;
+                    frame.clear();
+                }
             }
             written += available as u64;
             chunk.commit_all();
@@ -280,44 +314,89 @@ fn write_file(
             thread::sleep(WRITER_SLEEP);
         }
     }
-    // A partial frame cannot come from the callback, but keep the file valid in any case.
-    let partial = written % u64::from(channels);
-    for _ in 0..(u64::from(channels) - partial) % u64::from(channels) {
-        file.write_sample(0.0_f32).map_err(io::Error::other)?;
-        written += 1;
+    // A partial frame cannot come from the callback, but keep the files valid in any case.
+    if !frame.is_empty() {
+        written += (channels - frame.len()) as u64;
+        frame.resize(channels, 0.0);
+        write_frame(&mut files, &frame)?;
     }
-    file.finalize().map_err(io::Error::other)?;
+    for (file, _) in files {
+        file.finalize().map_err(io::Error::other)?;
+    }
     Ok(written)
+}
+
+/// Write the channels of one input frame into each file.
+fn write_frame(files: &mut [OutputFile], frame: &[f32]) -> io::Result<()> {
+    for (file, picked) in files.iter_mut() {
+        for &channel in picked.iter() {
+            file.write_sample(frame[channel])
+                .map_err(io::Error::other)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
-    fn writer_writes_ring_content_and_stops() {
+    fn writer_writes_channels_of_each_output_and_stops() {
         let dir = std::env::temp_dir().join(format!("sounder-test-record-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("take.wav");
-        let spec = hound::WavSpec {
-            channels: 2,
+        let spec = |channels| hound::WavSpec {
+            channels,
             sample_rate: 48_000,
             bits_per_sample: 32,
             sample_format: hound::SampleFormat::Float,
         };
-        let file = hound::WavWriter::create(&path, spec).unwrap();
+        let stereo = dir.join("stereo.wav");
+        let mono = dir.join("mono.wav");
+        let files = vec![
+            (
+                hound::WavWriter::create(&stereo, spec(2)).unwrap(),
+                picked_channels(&(0..2), 3),
+            ),
+            (
+                hound::WavWriter::create(&mono, spec(1)).unwrap(),
+                picked_channels(&(2..3), 3),
+            ),
+        ];
+        // 100 frames of 3 channels: the channel number plus the frame number / 1000.
         let (mut producer, consumer) = RingBuffer::new(1_000);
-        for n in 0..200 {
-            producer.push(n as f32 / 200.0).unwrap();
+        for n in 0..100 {
+            for c in 0..3 {
+                producer.push(c as f32 + n as f32 / 1_000.0).unwrap();
+            }
         }
         let stop = Arc::new(AtomicBool::new(true));
-        let written = write_file(file, consumer, &stop, 2).unwrap();
-        assert_eq!(written, 200);
+        let written = write_files(files, consumer, &stop, 3).unwrap();
+        assert_eq!(written, 300);
 
-        let reader = hound::WavReader::open(&path).unwrap();
-        assert_eq!(reader.spec().channels, 2);
-        assert_eq!(reader.duration(), 100);
-        let samples: Vec<f32> = reader.into_samples().map(Result::unwrap).collect();
-        assert_eq!(samples[199], 199.0 / 200.0);
+        let samples = |path: &Path| -> Vec<f32> {
+            hound::WavReader::open(path)
+                .unwrap()
+                .into_samples()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let left_right = samples(&stereo);
+        assert_eq!(left_right.len(), 200);
+        assert_eq!(left_right[198], 0.099);
+        assert_eq!(left_right[199], 1.099);
+        let third = samples(&mono);
+        assert_eq!(third.len(), 100);
+        assert_eq!(third[99], 2.099);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_channels_fall_back_to_the_first() {
+        assert_eq!(picked_channels(&(0..2), 1), vec![0]);
+        assert_eq!(picked_channels(&(4..6), 2), vec![0]);
+        assert_eq!(picked_channels(&(1..3), 4), vec![1, 2]);
     }
 }

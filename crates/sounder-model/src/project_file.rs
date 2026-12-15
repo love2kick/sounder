@@ -36,6 +36,12 @@
 //!    output, audio input, track delay, crossfader assignment). Devices have
 //!    an optional side-chain input (`sidechain`). The file has the crossfader
 //!    position (`crossfader`). All new fields have defaults.
+//! 8. Audio editing: audio clips have a warp mode (`warp_mode`), warp markers
+//!    (`markers`), a transpose (`transpose`), and the settings `reverse` and
+//!    `seam_fade` (the crossfade at the loop seam). Tracks have take lanes
+//!    (`takes`) and the channels of the audio input (`routing.external`).
+//!    A file of an older version gets the default seam fade of 4 ms and the
+//!    warp mode Tones (the only mode before).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -58,7 +64,9 @@ use crate::project::{
 use crate::rack::{RackModel, all_device_ids, visit_devices_mut};
 use crate::routing::TrackRouting;
 use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
+use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
+use sounder_core::warp::{WarpMarker, WarpMode};
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -67,7 +75,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -138,6 +146,15 @@ pub enum ClipContentFile {
         audio: AudioRef,
         /// The original tempo in BPM if warp is on.
         warp: Option<f64>,
+        /// The warp mode (version 8 and later).
+        #[serde(default)]
+        warp_mode: WarpMode,
+        /// The warp markers (version 8 and later).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        markers: Vec<WarpMarker>,
+        /// The transpose in semitones (version 8 and later).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        transpose: f32,
     },
     /// A MIDI clip.
     Midi(MidiArrangementClip),
@@ -152,6 +169,19 @@ pub struct ClipFile {
     pub name: String,
     /// The content.
     pub content: ClipContentFile,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+/// A take lane in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TakeLaneFile {
+    /// The lane name.
+    pub name: String,
+    /// The clips of the lane.
+    pub clips: Vec<ClipFile>,
 }
 
 /// The content of a clip slot in a project file.
@@ -258,6 +288,9 @@ pub struct TrackFile {
     /// The routing settings (version 7 and later).
     #[serde(default, skip_serializing_if = "TrackRouting::is_default")]
     pub routing: TrackRouting,
+    /// The take lanes (version 8 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<TakeLaneFile>,
 }
 
 /// A project file.
@@ -350,28 +383,18 @@ impl ProjectFile {
                 let clips = track
                     .clips
                     .iter()
-                    .filter_map(|clip| {
-                        let content = match &clip.content {
-                            TimelineContent::Midi(midi) => ClipContentFile::Midi(midi.clone()),
-                            TimelineContent::Audio(audio) => {
-                                let Some(file) = &clip.file else {
-                                    warnings.push(format!(
-                                        "Clip {} ({}) has no source file. The project file does not keep it.",
-                                        clip.id, clip.name
-                                    ));
-                                    return None;
-                                };
-                                ClipContentFile::Audio {
-                                    audio: audio_ref(file, &audio.clip),
-                                    warp: audio.warp,
-                                }
-                            }
-                        };
-                        Some(ClipFile {
-                            id: clip.id,
-                            name: clip.name.clone(),
-                            content,
-                        })
+                    .filter_map(|clip| clip_file(clip, base, &mut warnings))
+                    .collect();
+                let takes = track
+                    .takes
+                    .iter()
+                    .map(|lane| TakeLaneFile {
+                        name: lane.name.clone(),
+                        clips: lane
+                            .clips
+                            .iter()
+                            .filter_map(|clip| clip_file(clip, base, &mut warnings))
+                            .collect(),
                     })
                     .collect();
                 let slots = track
@@ -434,6 +457,7 @@ impl ProjectFile {
                     clips,
                     slots,
                     routing: track.routing.clone(),
+                    takes,
                 }
             })
             .collect();
@@ -515,28 +539,41 @@ impl ProjectFile {
             .tracks
             .into_iter()
             .map(|track| {
-                let clips = track
-                    .clips
-                    .into_iter()
-                    .map(|clip| {
-                        let (file, content) = match clip.content {
-                            ClipContentFile::Midi(midi) => (None, TimelineContent::Midi(midi)),
-                            ClipContentFile::Audio { audio, warp } => {
-                                let (file, model) = audio_clip(audio);
-                                let content = TimelineContent::Audio(AudioTimelineClip {
-                                    clip: model,
-                                    warp,
-                                    stretched: None,
-                                });
-                                (Some(file), content)
-                            }
-                        };
-                        TimelineClip {
-                            id: clip.id,
-                            name: clip.name,
-                            file,
-                            content,
+                let mut clip_model = |clip: ClipFile| {
+                    let (file, content) = match clip.content {
+                        ClipContentFile::Midi(midi) => (None, TimelineContent::Midi(midi)),
+                        ClipContentFile::Audio {
+                            audio,
+                            warp,
+                            warp_mode,
+                            markers,
+                            transpose,
+                        } => {
+                            let (file, model) = audio_clip(audio);
+                            let content = TimelineContent::Audio(AudioTimelineClip {
+                                warp,
+                                warp_mode,
+                                markers,
+                                transpose,
+                                ..AudioTimelineClip::new(model)
+                            });
+                            (Some(file), content)
                         }
+                    };
+                    TimelineClip {
+                        id: clip.id,
+                        name: clip.name,
+                        file,
+                        content,
+                    }
+                };
+                let clips = track.clips.into_iter().map(&mut clip_model).collect();
+                let takes = track
+                    .takes
+                    .into_iter()
+                    .map(|lane| TakeLane {
+                        name: lane.name,
+                        clips: lane.clips.into_iter().map(&mut clip_model).collect(),
                     })
                     .collect();
                 let slots = track
@@ -609,6 +646,7 @@ impl ProjectFile {
                     devices: track.devices,
                     automation: track.automation,
                     routing: track.routing,
+                    takes,
                 }
             })
             .collect();
@@ -628,6 +666,43 @@ impl ProjectFile {
             midi_map: self.midi_map,
         }
     }
+}
+
+/// Give the file data of a timeline clip, or `None` with a warning for an
+/// audio clip without a source file.
+fn clip_file(
+    clip: &TimelineClip,
+    base: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Option<ClipFile> {
+    let content = match &clip.content {
+        TimelineContent::Midi(midi) => ClipContentFile::Midi(midi.clone()),
+        TimelineContent::Audio(audio) => {
+            let Some(file) = &clip.file else {
+                warnings.push(format!(
+                    "Clip {} ({}) has no source file. The project file does not keep it.",
+                    clip.id, clip.name
+                ));
+                return None;
+            };
+            ClipContentFile::Audio {
+                audio: AudioRef {
+                    file: relative_path(file, base),
+                    sample_rate: audio.clip.sample_rate,
+                    params: audio.clip.params,
+                },
+                warp: audio.warp,
+                warp_mode: audio.warp_mode,
+                markers: audio.markers.clone(),
+                transpose: audio.transpose,
+            }
+        }
+    };
+    Some(ClipFile {
+        id: clip.id,
+        name: clip.name.clone(),
+        content,
+    })
 }
 
 /// Change a file of an older format version to the current version.
@@ -664,11 +739,35 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             }
         }
     }
+    if file.version < 8 {
+        set_version_8_defaults(file);
+    }
     if file.version < 6 {
         pad_outputs_to_chains(file);
     }
     file.version = FORMAT_VERSION;
     Ok(())
+}
+
+/// Give the audio clips of a file before version 8 the default seam fade and
+/// the warp mode Tones, the only warp mode before version 8.
+fn set_version_8_defaults(file: &mut ProjectFile) {
+    for track in &mut file.tracks {
+        for clip in &mut track.clips {
+            if let ClipContentFile::Audio {
+                audio, warp_mode, ..
+            } = &mut clip.content
+            {
+                audio.params.seam_fade = ClipParams::default_fade(audio.sample_rate as f32);
+                *warp_mode = WarpMode::Tones;
+            }
+        }
+        for slot in track.slots.iter_mut().flatten() {
+            if let SlotContentFile::Audio(audio) = &mut slot.content {
+                audio.params.seam_fade = ClipParams::default_fade(audio.sample_rate as f32);
+            }
+        }
+    }
 }
 
 /// The drum machine pad parameter of the output in versions 1 to 5 (see `sounder_dsp::drums`).
@@ -1099,6 +1198,75 @@ mod tests {
         let (file, warnings) = ProjectFile::new(&project, transport(), None);
         assert_eq!(warnings.len(), 1);
         assert!(file.tracks[0].clips.is_empty());
+    }
+
+    #[test]
+    fn audio_edits_and_takes_round_trip() {
+        let mut project = Project::new();
+        let track = project.add_track("t");
+        let mut audio = AudioTimelineClip::new(audio_clip(48_000, 0.0));
+        audio.warp = Some(100.0);
+        audio.warp_mode = WarpMode::Complex;
+        audio.markers = vec![WarpMarker {
+            frame: 24_000,
+            tick: 960.0,
+        }];
+        audio.transpose = -3.0;
+        audio.clip.params.reverse = true;
+        let clip = TimelineClip {
+            id: project.new_clip_id(),
+            name: "a".into(),
+            file: Some(PathBuf::from("/a.wav")),
+            content: TimelineContent::Audio(audio),
+        };
+        project
+            .add_take(track, std::slice::from_ref(&clip))
+            .unwrap();
+        project.insert_clip(track, clip);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let model = loaded.project.track(track).unwrap();
+        let TimelineContent::Audio(read) = &model.clips[0].content else {
+            panic!()
+        };
+        assert_eq!(read.warp_mode, WarpMode::Complex);
+        assert_eq!(read.markers.len(), 1);
+        assert_eq!(read.transpose, -3.0);
+        assert!(read.clip.params.reverse);
+        assert_eq!(model.takes.len(), 1);
+        assert_eq!(model.takes[0].clips.len(), 1);
+        // A new clip ID is after the take clips.
+        let mut copy = loaded.project.clone();
+        assert!(copy.new_clip_id().0 > model.takes[0].clips[0].id.0);
+    }
+
+    #[test]
+    fn version_7_audio_clips_get_seam_fade_and_tones() {
+        let mut project = Project::new();
+        let track = project.add_track("t");
+        let mut audio = AudioTimelineClip::new(audio_clip(48_000, 0.0));
+        audio.warp = Some(100.0);
+        audio.clip.params.seam_fade = 0;
+        let clip = TimelineClip {
+            id: project.new_clip_id(),
+            name: "a".into(),
+            file: Some(PathBuf::from("/a.wav")),
+            content: TimelineContent::Audio(audio),
+        };
+        project.insert_clip(track, clip);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 7");
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let TimelineContent::Audio(read) = &loaded.project.track(track).unwrap().clips[0].content
+        else {
+            panic!()
+        };
+        assert_eq!(read.warp_mode, WarpMode::Tones);
+        assert_eq!(read.clip.params.seam_fade, 176);
     }
 
     #[test]

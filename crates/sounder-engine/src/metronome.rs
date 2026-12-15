@@ -1,4 +1,5 @@
-//! The metronome: a click on each beat, with an accent on the first beat of a bar.
+//! The metronome: a click on each beat, with an accent on the first beat of a
+//! bar. The count-in clicks before the play starts.
 
 use sounder_dsp::ClickVoice;
 
@@ -37,9 +38,13 @@ impl Metronome {
 
     /// Start a click for `beat` if the metronome is on.
     pub(crate) fn on_beat(&mut self, beat: Beat) {
-        if !self.enabled {
-            return;
+        if self.enabled {
+            self.click(beat);
         }
+    }
+
+    /// Start a click for `beat`, also if the metronome is off (the count-in).
+    pub(crate) fn click(&mut self, beat: Beat) {
         if beat.is_bar_start {
             self.voice.trigger(ACCENT_FREQUENCY, ACCENT_LEVEL);
         } else {
@@ -50,5 +55,47 @@ impl Metronome {
     /// Give the next sample of the click sound.
     pub(crate) fn next_sample(&mut self) -> f32 {
         self.voice.next_sample()
+    }
+}
+
+/// A count-in: clicks on the beats of some bars while the transport is
+/// stopped, then the start of play.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CountIn {
+    /// The samples of one beat.
+    beat_samples: f64,
+    /// The number of beats of the count-in.
+    beats: u64,
+    /// The beats in one bar.
+    beats_per_bar: u64,
+    /// The sample since the count-in start.
+    sample: u64,
+}
+
+impl CountIn {
+    /// Make a count-in of `bars` bars of `beats_per_bar` beats of `beat_samples` samples each.
+    pub(crate) fn new(bars: u32, beats_per_bar: u32, beat_samples: f64) -> Self {
+        Self {
+            beat_samples,
+            beats: u64::from(bars) * u64::from(beats_per_bar),
+            beats_per_bar: u64::from(beats_per_bar).max(1),
+            sample: 0,
+        }
+    }
+
+    /// Go one sample on. Give the beat that starts at this sample, and tell if
+    /// the count-in ended: the play starts at this sample.
+    pub(crate) fn step(&mut self) -> (Option<Beat>, bool) {
+        let index = (self.sample as f64 / self.beat_samples).floor() as u64;
+        let at_beat = (index as f64 * self.beat_samples).round() as u64 == self.sample;
+        self.sample += 1;
+        if index >= self.beats {
+            return (None, at_beat);
+        }
+        let beat = at_beat.then_some(Beat {
+            index,
+            is_bar_start: index.is_multiple_of(self.beats_per_bar),
+        });
+        (beat, false)
     }
 }

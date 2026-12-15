@@ -646,25 +646,60 @@ notes): a plugin host process with shared-memory audio.
 
 ### Warp
 
-- The time-stretch (`sounder_dsp::stretch`) is WSOLA: frames of 40 ms with 50%
-  overlap. Near each nominal input position (±10 ms), it uses the input frame
-  that matches the previous frame best (cross-correlation). It keeps the pitch.
-- The stretch runs in a worker thread, never in the audio thread. The result
-  is a new buffer for the current tempo (`Stretched`). The engine plays it as a
-  normal clip. The frame values of the clip settings change by the factor
-  original tempo / project tempo.
+- `sounder_dsp::warp::render` makes the audio of a clip for the project
+  tempo. A `TimeMap` gives the source frame for each output frame. Warp
+  markers (`WarpMarker`: a source frame at a tick) make a line of straight
+  parts; without markers it is one straight line (original tempo / project tempo).
+- Warp modes (`WarpMode`):
+  - Beats: cut at the transients, each part at its original speed, with a
+    5 ms fade where a part does not join the next part.
+  - Tones: WSOLA with frames of 40 ms and a search of ±10 ms.
+  - Texture: grains of 100 ms with a small random offset.
+  - Re-Pitch: cubic interpolation, the pitch follows the speed.
+  - Complex: a phase vocoder (2048 points, hop 512) with identity phase
+    locking. All channels use the phase advance of their sum.
+- A transpose renders longer by `2^(semitones / 12)` and reads the result
+  faster (all modes except Re-Pitch).
+- The render runs in a worker thread (`src/warp_render.rs`), never in the
+  audio thread. The result (`Stretched`) has the tempo and a key of the
+  settings (`AudioTimelineClip::render_key`). The engine plays it as a normal
+  clip: `AudioTimelineClip::playback` maps the frame values of the clip
+  settings through the warp map.
+- `sounder_dsp::onset` finds transients (spectral flux of the log magnitude,
+  a moving median threshold, a search for the start of the rise), the tempo
+  (autocorrelation of a pulse train at the transients, loop lengths of 1 to
+  16 bars first) and drum hits (energy in three bands).
+
+### Clip edits
+
+- Reverse plays the content backwards in the clip player (clips in memory only).
+- The loop seam crossfade (`ClipParams::seam_fade`) mixes the end of the
+  content with the audio before `source_start`. Without that audio the seam
+  has no fade.
+- A crossfade between two clips makes them overlap and sets the fade out of
+  the first clip and the fade in of the second clip to the overlap.
+- Consolidate renders the clips of a range with the clip players
+  (`src/audio_edit.rs`) into a file in `Renders`. MIDI clips merge at once.
+- Slice writes one file for each slice into `Renders` and loads them into the
+  pads of a new drum machine track. A MIDI clip plays the slices.
 
 ### Audio recording
 
 - `sounder_io::record::AudioRecorder` opens the input device. The input
   callback copies the samples into a lock-free ring buffer (10 s). A writer
-  thread writes the WAV file.
+  thread writes one WAV file for each armed audio track, with the input
+  channels of the track (`TrackRouting::external`).
 - The input callback gives the capture time of the first frame on the engine
   clock (`MidiClock`). Each block status gives the block time, the position
   at the block start and the samples per tick. The output stream gives its
   latency. From these values, the controller finds the tick that was audible
   at the capture time.
-- The recorded file then goes through the normal import (sample rate
+- A count-in (`Command::CountIn`) clicks with the transport stopped and
+  starts the play on the first sample after the last count-in bar. The audio
+  of the count-in is cut away.
+- With the loop on, each loop pass becomes a take lane (`TakeLane`); the last
+  pass plays. Punch in and punch out cut the take to the loop range.
+- The recorded files then go through the normal import (sample rate
   conversion, memory or disk).
 
 ### Streaming from disk

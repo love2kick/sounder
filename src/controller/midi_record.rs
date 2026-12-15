@@ -269,7 +269,13 @@ impl Controller {
                 length: end - start,
                 offset: 0.0,
             });
-            self.project.add_clip(track, "Rec", None, content);
+            if let Some(id) = self.project.add_clip(track, "Rec", None, content)
+                && let Some((_, recorded)) = self.project.clip(id)
+            {
+                // Each recording also keeps its clip in a take lane for comping.
+                let recorded = recorded.clone();
+                self.project.add_take(track, &[recorded]);
+            }
             self.notice(
                 NoticeKind::Info,
                 format!("Track {track}: recorded {count} notes in the arrangement."),

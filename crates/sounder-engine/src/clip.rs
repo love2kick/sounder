@@ -315,10 +315,21 @@ fn source_frame(params: &ClipParams, frame: u64, samples_per_tick: f64) -> Optio
     } else {
         frame
     };
-    Some(params.source_start + offset)
+    Some(content_frame(params, offset))
 }
 
-/// Give the clip output for `frame` from the clip start, with the clip fades and gain.
+/// Give the source frame of the content frame `offset`: from the content start,
+/// or from the content end if the clip plays backwards.
+fn content_frame(params: &ClipParams, offset: u64) -> u64 {
+    if params.reverse {
+        params.source_end - 1 - offset
+    } else {
+        params.source_start + offset
+    }
+}
+
+/// Give the clip output for `frame` from the clip start, with the clip fades,
+/// the loop seam crossfade and the gain.
 fn sample_at(
     source: &ClipSource,
     params: &ClipParams,
@@ -336,6 +347,37 @@ fn sample_at(
     let region = region_frames(params, samples_per_tick);
     let gain = params.gain * edge_gain(frame, region, params.fade_in, params.fade_out);
     let (left, right) = read_source(source, position, slot_hint);
+    let content = params.content_frames();
+    let seam = u64::from(params.seam_fade).min(content / 2);
+    if !params.looped || seam == 0 {
+        return (left * gain, right * gain);
+    }
+
+    // The audio that plays before the content start in play order: before
+    // `source_start`, or after `source_end` if the clip plays backwards.
+    // Without it the seam plays as it is: a loop of a full file is usually cut
+    // to join well.
+    let pre_roll = if params.reverse {
+        params.source_end + seam <= source.frames()
+    } else {
+        params.source_start >= seam
+    };
+    let offset = (frame + params.loop_offset) % content;
+    if pre_roll && offset >= content - seam {
+        // The end of the content goes into the pre-roll, which joins the content start.
+        let i = offset - (content - seam);
+        let fade = (seam - i) as f32 / seam as f32;
+        let pre = if params.reverse {
+            params.source_end + seam - 1 - i
+        } else {
+            params.source_start - seam + i
+        };
+        let (pl, pr) = read_source(source, pre, slot_hint);
+        return (
+            (left * fade + pl * (1.0 - fade)) * gain,
+            (right * fade + pr * (1.0 - fade)) * gain,
+        );
+    }
     (left * gain, right * gain)
 }
 
@@ -405,6 +447,7 @@ mod tests {
         ClipParams {
             fade_in: 0,
             fade_out: 0,
+            seam_fade: 0,
             ..params
         }
     }
@@ -466,6 +509,61 @@ mod tests {
             assert_eq!(out[n], content[n % 100], "sample {n}");
         }
         assert!(out[1_000..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn reverse_plays_content_backwards() {
+        let content: Vec<f32> = (0..100).map(|n| n as f32 / 100.0).collect();
+        let params = no_fades(ClipParams {
+            source_start: 10,
+            source_end: 90,
+            reverse: true,
+            ..ClipParams::full(100, 20.0, SAMPLE_RATE)
+        });
+        let mut player = ClipPlayer::new(memory(content), params, SAMPLE_RATE);
+        let mut t = transport();
+        t.play();
+        let out = run(&mut player, &mut t, 700);
+        // The clip starts at sample 500 with the last content frame (89).
+        assert_eq!(out[500], 0.89);
+        assert_eq!(out[579], 0.10);
+        assert_eq!(out[580], 0.0);
+    }
+
+    #[test]
+    fn loop_seam_crossfades_into_pre_roll() {
+        // A ramp: the jump at the seam from 0.99 back to 0.20 is large without a crossfade.
+        let content: Vec<f32> = (0..100).map(|n| n as f32 / 100.0).collect();
+        let params = ClipParams {
+            source_start: 20,
+            looped: true,
+            loop_length: 40.0,
+            seam_fade: 10,
+            ..no_fades(ClipParams::full(100, 0.0, SAMPLE_RATE))
+        };
+        let mut player = ClipPlayer::new(memory(content.clone()), params, SAMPLE_RATE);
+        let mut t = transport();
+        t.play();
+        let out = run(&mut player, &mut t, 1_000);
+        // At the seam the pre-roll (frames 10 to 19) joins the content start (frame 20).
+        assert!(
+            max_step(&out[300..900]) < 0.1,
+            "{}",
+            max_step(&out[300..900])
+        );
+        assert_eq!(out[400], content[20]);
+
+        // Without pre-roll the seam plays as it is.
+        let params = ClipParams {
+            source_start: 0,
+            ..params
+        };
+        let mut player = ClipPlayer::new(memory(content.clone()), params, SAMPLE_RATE);
+        let mut t = transport();
+        t.play();
+        let out = run(&mut player, &mut t, 1_000);
+        assert_eq!(out[399], content[99]);
+        assert_eq!(out[400], content[0]);
     }
 
     #[test]

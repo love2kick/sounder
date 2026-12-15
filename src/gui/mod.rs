@@ -36,6 +36,7 @@ mod session;
 mod settings;
 mod shortcuts;
 mod transport;
+mod warp_view;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -1007,6 +1008,8 @@ impl eframe::App for SounderApp {
                 write: controller.automation_write(),
                 overrides: controller.has_automation_overrides(),
                 overdub: controller.overdub(),
+                count_in: controller.count_in(),
+                punch: controller.punch(),
             };
             transport::show(ui, controller.settings(), automation, &mut actions);
             ui.add_space(4.0);

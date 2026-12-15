@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{BlockStatus, LaneStatus, TrackId};
-use sounder_io::record::{AudioRecorder, RecordingResult};
+use sounder_io::record::{AudioRecorder, RecordOutput, RecordingResult};
 use sounder_model::{
     AudioTimelineClip, ClipId, ClipModel, ClipSource, MIN_CLIP_TICKS, MidiArrangementClip, Monitor,
     Project, SlotClip, Stretched, TimelineClip, TimelineContent,
@@ -33,8 +33,16 @@ pub(super) struct TimelineState {
     /// Tells if the arrangement recording runs.
     pub(super) recording: bool,
     pub(super) recorder: Option<AudioRecorder>,
-    /// The tracks that get the recorded audio.
+    /// The tracks that get the recorded audio, in the order of the recorder outputs.
     pub(super) record_tracks: Vec<TrackId>,
+    /// The position where the recording started, in ticks.
+    record_start: f64,
+    /// The number of bars of the count-in before a recording from stop.
+    pub(super) count_in: u32,
+    /// Tells if a recording keeps only the audio after the loop start (punch in).
+    pub(super) punch_in: bool,
+    /// Tells if a recording keeps only the audio before the loop end (punch out).
+    pub(super) punch_out: bool,
     /// The folder for new recordings.
     pub(super) record_dir: PathBuf,
     /// The input device ID for recordings, or `None` for the default input device.
@@ -46,8 +54,8 @@ pub(super) struct TimelineState {
     pub(super) timings: VecDeque<BlockStatus>,
     warp_tx: Sender<WarpDone>,
     warp_rx: Receiver<WarpDone>,
-    /// The warp renders in progress: clip and tempo.
-    warp_pending: Vec<(ClipId, u64)>,
+    /// The warp renders in progress: clip, tempo and render key.
+    warp_pending: Vec<(ClipId, u64, u64)>,
     takes: u32,
 }
 
@@ -59,6 +67,10 @@ impl TimelineState {
             recording: false,
             recorder: None,
             record_tracks: Vec::new(),
+            record_start: 0.0,
+            count_in: 0,
+            punch_in: false,
+            punch_out: false,
             record_dir,
             input_device: None,
             capture: HashMap::new(),
@@ -88,8 +100,7 @@ struct WarpDone {
     clip: ClipId,
     /// The source that the render used.
     original: Arc<AudioBuffer>,
-    tempo: f64,
-    stretched: Arc<AudioBuffer>,
+    stretched: Stretched,
 }
 
 impl Controller {
@@ -182,7 +193,7 @@ impl Controller {
     }
 
     /// Change a clip with an undo step and send the new render graph.
-    fn edit_clip(
+    pub(super) fn edit_clip(
         &mut self,
         id: ClipId,
         label: &str,
@@ -411,6 +422,7 @@ impl Controller {
             track,
             placements: vec![placement],
             replace: false,
+            takes: false,
         };
         self.importer.start(path, kind, rate);
         Ok(())
@@ -453,10 +465,11 @@ impl Controller {
         Ok(())
     }
 
-    /// Start the stretch of each warped clip that has no audio for the current tempo.
+    /// Start the render of each clip with warp or a transpose that has no
+    /// audio for its settings and the current tempo.
     pub(super) fn refresh_warp(&mut self) {
         let tempo = self.settings.tempo;
-        let jobs: Vec<(ClipId, Arc<AudioBuffer>, f64)> = self
+        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip)> = self
             .project
             .tracks()
             .iter()
@@ -465,28 +478,26 @@ impl Controller {
                 let TimelineContent::Audio(audio) = &clip.content else {
                     return None;
                 };
-                let bpm = audio.warp?;
                 let ClipSource::Memory(buffer) = &audio.clip.source else {
                     return None;
                 };
-                let ready = audio.stretched.as_ref().is_some_and(|s| s.tempo == tempo);
-                (!ready).then(|| (clip.id, Arc::clone(buffer), bpm))
+                (audio.needs_render() && !audio.is_rendered(tempo) && buffer.frames() > 0)
+                    .then(|| (clip.id, Arc::clone(buffer), audio.clone()))
             })
             .collect();
-        for (clip, original, bpm) in jobs {
-            let key = (clip, tempo.to_bits());
+        for (clip, original, audio) in jobs {
+            let key = (clip, tempo.to_bits(), audio.render_key());
             if self.timeline.warp_pending.contains(&key) {
                 continue;
             }
             self.timeline.warp_pending.push(key);
             let done = self.timeline.warp_tx.clone();
             thread::spawn(move || {
-                let stretched = Arc::new(sounder_dsp::stretch(&original, bpm / tempo));
+                let stretched = crate::warp_render::render(&audio, &original, tempo);
                 // The receiver is gone only when Sounder stops.
                 let _ = done.send(WarpDone {
                     clip,
                     original,
-                    tempo,
                     stretched,
                 });
             });
@@ -497,29 +508,29 @@ impl Controller {
     pub(super) fn handle_warp_results(&mut self) {
         let mut changed = false;
         while let Ok(done) = self.timeline.warp_rx.try_recv() {
+            let WarpDone {
+                clip,
+                original,
+                stretched,
+            } = done;
             self.timeline
                 .warp_pending
-                .retain(|key| *key != (done.clip, done.tempo.to_bits()));
-            if done.tempo != self.settings.tempo {
-                // The tempo changed again: a newer render comes.
-                continue;
-            }
-            let stretched = Stretched {
-                tempo: done.tempo,
-                source: ClipSource::Memory(Arc::clone(&done.stretched)),
-            };
-            let original = ClipSource::Memory(Arc::clone(&done.original));
+                .retain(|key| *key != (clip, stretched.tempo.to_bits(), stretched.key));
+            let original = ClipSource::Memory(original);
+            let tempo = self.settings.tempo;
+            // A render for an old tempo or old settings is not used: a newer render comes.
             self.apply_everywhere(|project| {
-                project.change_clip(done.clip, |clip| {
+                project.change_clip(clip, |clip| {
                     if let TimelineContent::Audio(audio) = &mut clip.content
-                        && audio.warp.is_some()
+                        && audio.render_key() == stretched.key
+                        && (audio.warp.is_none() || stretched.tempo == tempo)
                         && audio.clip.source.same_data(&original)
                     {
                         audio.stretched = Some(stretched.clone());
+                        changed = true;
                     }
                 });
             });
-            changed = true;
         }
         if changed {
             self.rebuild_graph();
@@ -576,22 +587,28 @@ impl Controller {
             .collect();
         if !tracks.is_empty() {
             self.timeline.takes += 1;
-            let path = self
-                .timeline
-                .record_dir
-                .join(take_name(self.timeline.takes));
+            let take = self.timeline.takes;
+            let outputs: Vec<RecordOutput> = tracks
+                .iter()
+                .filter_map(|&id| self.project.track(id))
+                .map(|track| RecordOutput {
+                    path: self.timeline.record_dir.join(take_name(take, &track.name)),
+                    channels: track.routing.external.channels(),
+                })
+                .collect();
             let recorder = AudioRecorder::start(
                 self.timeline.input_device.as_deref(),
-                &path,
+                &outputs,
                 self.midi.clock().origin(),
             )
             .map_err(|error| format!("Cannot start the audio input: {error}."))?;
             self.notice(
                 NoticeKind::Info,
                 format!(
-                    "Recording from {} into {}.",
+                    "Recording {} tracks from {} into {}.",
+                    outputs.len(),
                     recorder.device_name(),
-                    path.display()
+                    self.timeline.record_dir.display()
                 ),
             );
             self.timeline.recorder = Some(recorder);
@@ -620,10 +637,34 @@ impl Controller {
             })
             .collect();
         self.timeline.capture.extend(playing);
+        self.timeline.record_start = position;
         if !self.settings.playing {
-            self.play();
+            self.send(sounder_engine::Command::CountIn(self.timeline.count_in));
         }
         Ok(())
+    }
+
+    /// Set the count-in in bars before a recording from stop: 0, 1, 2 or 4.
+    pub fn set_count_in(&mut self, bars: u32) {
+        self.timeline.count_in = bars.min(4);
+    }
+
+    /// The count-in in bars before a recording from stop.
+    pub fn count_in(&self) -> u32 {
+        self.timeline.count_in
+    }
+
+    /// Turn punch in and punch out on or off. With punch in, a recording keeps
+    /// only the audio after the loop start, with punch out only the audio
+    /// before the loop end.
+    pub fn set_punch(&mut self, punch_in: bool, punch_out: bool) {
+        self.timeline.punch_in = punch_in;
+        self.timeline.punch_out = punch_out;
+    }
+
+    /// The punch in and punch out settings.
+    pub fn punch(&self) -> (bool, bool) {
+        (self.timeline.punch_in, self.timeline.punch_out)
     }
 
     /// Keep the timing of a block, for the placement of audio recordings.
@@ -771,17 +812,21 @@ impl Controller {
             return;
         }
         let tick = self.tick_at_time(time).unwrap_or(self.settings.position);
-        // Audio before the timeline start is cut away.
-        let skip_seconds = if tick < 0.0 {
-            -tick * self.timeline_spt() / f64::from(rate)
-        } else {
-            0.0
-        };
-        let placement = ClipPlacement {
-            start: tick.max(0.0),
-            loop_length: None,
-            skip_seconds,
-        };
+        let spt = self.timeline_spt();
+        let seconds_per_tick = spt / f64::from(rate);
+        let length = result.frames as f64 * f64::from(rate) / f64::from(result.sample_rate) / spt;
+        let settings = &self.settings;
+        let placements = take_placements(
+            Take {
+                tick,
+                length,
+                record_start: self.timeline.record_start,
+            },
+            (settings.loop_range.start(), settings.loop_range.end()),
+            settings.loop_enabled,
+            (self.timeline.punch_in, self.timeline.punch_out),
+            seconds_per_tick,
+        );
         self.notice(
             NoticeKind::Info,
             format!(
@@ -790,13 +835,15 @@ impl Controller {
                 result.sample_rate
             ),
         );
-        for track in std::mem::take(&mut self.timeline.record_tracks) {
+        let tracks = std::mem::take(&mut self.timeline.record_tracks);
+        for (track, path) in tracks.into_iter().zip(result.paths) {
             let kind = ImportKind::Place {
                 track,
-                placements: vec![placement],
+                placements: placements.clone(),
                 replace: true,
+                takes: true,
             };
-            self.importer.start(result.path.clone(), kind, rate);
+            self.importer.start(path, kind, rate);
         }
     }
 
@@ -841,17 +888,136 @@ fn tick_at(timings: &VecDeque<BlockStatus>, latency: u64, rate: u32, time: u64) 
     Some(block.start_position + frames / block.samples_per_tick)
 }
 
-/// Give the file name of the take number `take`: the time and the number.
-fn take_name(take: u32) -> String {
+/// Give the file name of the take number `take` of a track: the time, the number and the track.
+fn take_name(take: u32, track: &str) -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    format!("take-{seconds}-{take}.wav")
+    let track: String = track
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("take-{seconds}-{take}-{track}.wav")
+}
+
+/// The timing of a recording, in ticks.
+#[derive(Debug, Clone, Copy)]
+struct Take {
+    /// The timeline position of the first recorded frame.
+    tick: f64,
+    /// The recording length.
+    length: f64,
+    /// The position where the recording started: audio before it (the
+    /// count-in) is cut away.
+    record_start: f64,
+}
+
+/// Give the placements of a recording: one for each loop pass, cut by the punch range.
+///
+/// `range` is the loop range in ticks. With the loop on, each pass through
+/// the loop becomes one placement. `punch` (in, out) cuts the audio to the
+/// loop range also with the loop off. Audio before tick 0 is cut away.
+fn take_placements(
+    take: Take,
+    range: (f64, f64),
+    loop_on: bool,
+    punch: (bool, bool),
+    seconds_per_tick: f64,
+) -> Vec<ClipPlacement> {
+    let Take {
+        tick,
+        length,
+        record_start,
+    } = take;
+    let (loop_start, loop_end) = range;
+    // A part of the recording: the timeline position and the recording time range.
+    let placement = |at: f64, from: f64, to: f64| ClipPlacement {
+        start: at,
+        loop_length: None,
+        skip_seconds: (from - tick).max(0.0) * seconds_per_tick,
+        max_seconds: Some((to - from).max(0.0) * seconds_per_tick),
+    };
+    let first = record_start.max(0.0).max(tick);
+    let end = tick + length;
+    let mut parts = Vec::new();
+    let (mut time, mut position) = (first, first);
+    while time < end {
+        // The timeline jumps back to the loop start at the loop end; the recording time runs on.
+        let wraps = loop_on && loop_end > loop_start && position < loop_end;
+        let pass_end = if wraps {
+            (time + (loop_end - position)).min(end)
+        } else {
+            end
+        };
+        let (mut from, mut at, mut to) = (time, position, pass_end);
+        if punch.0 && at < loop_start {
+            from += loop_start - at;
+            at = loop_start;
+        }
+        if punch.1 {
+            to = to.min(from + (loop_end - at).max(0.0));
+        }
+        if to > from {
+            parts.push(placement(at, from, to));
+        }
+        if !wraps {
+            break;
+        }
+        time = pass_end;
+        position = loop_start;
+    }
+    parts
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Give the start, the skipped ticks and the length in ticks of each
+    /// placement, at one tick per second.
+    fn parts(take: Take, loop_on: bool, punch: (bool, bool)) -> Vec<(f64, f64, f64)> {
+        take_placements(take, (1_920.0, 3_840.0), loop_on, punch, 1.0)
+            .iter()
+            .map(|p| (p.start, p.skip_seconds, p.max_seconds.unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn recording_without_loop_is_one_take_after_the_count_in() {
+        let take = Take {
+            tick: -960.0,
+            length: 4_800.0,
+            record_start: 0.0,
+        };
+        assert_eq!(parts(take, false, (false, false)), [(0.0, 960.0, 3_840.0)]);
+        // Punch in and out keep the loop range.
+        assert_eq!(
+            parts(take, false, (true, true)),
+            [(1_920.0, 2_880.0, 1_920.0)]
+        );
+    }
+
+    #[test]
+    fn loop_recording_gives_one_take_for_each_pass() {
+        let take = Take {
+            tick: 960.0,
+            length: 960.0 + 1_920.0 * 2.0 + 480.0,
+            record_start: 960.0,
+        };
+        assert_eq!(
+            parts(take, true, (false, false)),
+            [
+                (960.0, 0.0, 2_880.0),
+                (1_920.0, 2_880.0, 1_920.0),
+                (1_920.0, 4_800.0, 480.0),
+            ]
+        );
+        // Punch in cuts the first pass to the loop start.
+        assert_eq!(
+            parts(take, true, (true, false))[0],
+            (1_920.0, 960.0, 1_920.0)
+        );
+    }
 
     /// A block of 512 frames at 48 kHz and 120 BPM (25 samples per tick).
     fn block(time_ms: u64, start: f64, playing: bool) -> BlockStatus {
@@ -942,7 +1108,7 @@ mod tests {
 
     #[test]
     fn take_names_differ_by_number() {
-        assert_ne!(take_name(1), take_name(2));
-        assert!(take_name(3).ends_with("-3.wav"));
+        assert_ne!(take_name(1, "a"), take_name(2, "a"));
+        assert!(take_name(3, "Vox 1").ends_with("-3-Vox_1.wav"));
     }
 }

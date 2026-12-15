@@ -12,11 +12,13 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, FollowAction, InstrumentKind,
-    MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note, RackOwner, StepSettings,
+    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ExternalInput, FollowAction,
+    InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note, RackOwner,
+    StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
+use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
 use crate::controller::{
     ChainChange, ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
@@ -98,6 +100,8 @@ pub enum Action {
     ClipLoop(ClipId, Option<f64>),
     /// Turn warp on with the original tempo in BPM, or off (`None`).
     Warp(ClipId, Option<f64>),
+    /// An audio clip edit, a take edit or a recording setting.
+    Edit(EditAction),
     /// Load an audio file into a new clip on a track at a position in ticks.
     AddClipFromFile(TrackId, PathBuf, f64),
     /// Undo the last edit.
@@ -431,6 +435,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeleteClip(id) => controller.delete_clip(id)?,
         Action::ClipLoop(id, length) => controller.set_clip_loop(id, length)?,
         Action::Warp(id, bpm) => controller.set_warp(id, bpm)?,
+        Action::Edit(edit) => apply_edit(controller, edit)?,
         Action::AddClipFromFile(track, path, at) => {
             controller.add_clip_from_file(track, path, at)?
         }
@@ -720,5 +725,81 @@ impl RoutingAction {
             Self::Render(track, mode) => controller.render_track(track, mode),
             Self::Unfreeze(track) => controller.unfreeze(track),
         }
+    }
+}
+
+/// An audio clip edit, a take edit or a recording setting. See the
+/// functions of the controller with the same names.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditAction {
+    /// Clip gain in dB.
+    Gain(ClipId, f32),
+    /// Clip transpose in semitones.
+    Transpose(ClipId, f32),
+    /// Play the clip backwards or forwards.
+    Reverse(ClipId, bool),
+    /// Fade in and fade out in milliseconds.
+    Fades(ClipId, f32, f32),
+    /// Loop seam crossfade in milliseconds.
+    SeamFade(ClipId, f32),
+    /// Crossfade into the next clip, length in ticks.
+    CrossfadeNext(ClipId, f64),
+    /// Warp mode.
+    WarpMode(ClipId, WarpMode),
+    /// Find the tempo and turn warp on.
+    DetectTempo(ClipId),
+    /// Add a warp marker at a source frame.
+    AddMarker(ClipId, u64),
+    /// Move a warp marker to a tick from the first source frame.
+    MoveMarker(ClipId, usize, f64),
+    /// Remove a warp marker.
+    RemoveMarker(ClipId, usize),
+    /// Join the clips of a track in a range of ticks.
+    Consolidate(TrackId, f64, f64),
+    /// Cut a clip into slices on a new drum track.
+    Slice(ClipId, SliceMode),
+    /// Put the drum hits of a clip on a new drum track.
+    DrumsToMidi(ClipId),
+    /// Copy a range of ticks of a take lane to the timeline.
+    Comp(TrackId, usize, f64, f64),
+    /// Remove a take lane.
+    RemoveTake(TrackId, usize),
+    /// The count-in in bars.
+    CountIn(u32),
+    /// Punch in and punch out.
+    Punch(bool, bool),
+    /// The input channels of an audio track.
+    ExternalInput(TrackId, ExternalInput),
+}
+
+fn apply_edit(controller: &mut Controller, edit: EditAction) -> Result<(), String> {
+    match edit {
+        EditAction::Gain(id, db) => controller.set_clip_gain(id, db),
+        EditAction::Transpose(id, st) => controller.set_clip_transpose(id, st),
+        EditAction::Reverse(id, on) => controller.set_clip_reverse(id, on),
+        EditAction::Fades(id, fade_in, fade_out) => {
+            controller.set_clip_fades(id, fade_in, fade_out)
+        }
+        EditAction::SeamFade(id, ms) => controller.set_seam_fade(id, ms),
+        EditAction::CrossfadeNext(id, ticks) => controller.crossfade_next(id, ticks),
+        EditAction::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
+        EditAction::DetectTempo(id) => controller.detect_tempo(id).map(|_| ()),
+        EditAction::AddMarker(id, frame) => controller.add_warp_marker(id, frame).map(|_| ()),
+        EditAction::MoveMarker(id, index, tick) => controller.move_warp_marker(id, index, tick),
+        EditAction::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
+        EditAction::Consolidate(track, start, end) => controller.consolidate(track, start, end),
+        EditAction::Slice(id, mode) => controller.slice_clip(id, mode).map(|_| ()),
+        EditAction::DrumsToMidi(id) => controller.drums_to_midi(id).map(|_| ()),
+        EditAction::Comp(track, lane, start, end) => controller.comp_take(track, lane, start, end),
+        EditAction::RemoveTake(track, lane) => controller.remove_take(track, lane),
+        EditAction::CountIn(bars) => {
+            controller.set_count_in(bars);
+            Ok(())
+        }
+        EditAction::Punch(punch_in, punch_out) => {
+            controller.set_punch(punch_in, punch_out);
+            Ok(())
+        }
+        EditAction::ExternalInput(track, input) => controller.set_external_input(track, input),
     }
 }

@@ -24,7 +24,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
 use sounder_io::export::{WavExport, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
-use sounder_model::{ClipModel, PROJECT_EXTENSION, Project, SlotClip, Stretched, TimelineContent};
+use sounder_model::{ClipModel, PROJECT_EXTENSION, Project, SlotClip, TimelineContent};
 use sounder_plugin::{Catalog, PluginHost};
 
 /// The file name extension of an autosave file, after the project extension.
@@ -288,18 +288,17 @@ pub fn memory_project(
             };
             audio.stretched = None;
         }
-        let (Some(bpm), ClipSource::Memory(original)) = (audio.warp, &audio.clip.source) else {
+        let ClipSource::Memory(original) = &audio.clip.source else {
             continue;
         };
-        let ready = audio
-            .stretched
-            .as_ref()
-            .is_some_and(|s| s.tempo == tempo && matches!(s.source, ClipSource::Memory(_)));
-        if !ready && original.frames() > 0 {
-            audio.stretched = Some(Stretched {
-                tempo,
-                source: ClipSource::Memory(Arc::new(sounder_dsp::stretch(original, bpm / tempo))),
-            });
+        let ready = audio.is_rendered(tempo)
+            && audio
+                .stretched
+                .as_ref()
+                .is_some_and(|s| matches!(s.source, ClipSource::Memory(_)));
+        if audio.needs_render() && !ready && original.frames() > 0 {
+            let original = Arc::clone(original);
+            audio.stretched = Some(crate::warp_render::render(audio, &original, tempo));
         }
     }
     let ids: Vec<_> = copy.tracks().iter().map(|t| t.id).collect();

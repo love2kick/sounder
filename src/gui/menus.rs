@@ -556,6 +556,33 @@ fn routing_items(
             );
         });
     }
+    if !track.is_midi() && !track.routing.group {
+        ui.menu_button("Input channels", |ui| {
+            let current = track.routing.external;
+            let choices = (0..8_u16)
+                .step_by(2)
+                .map(|first| sounder_model::ExternalInput {
+                    first,
+                    stereo: true,
+                })
+                .chain((0..8_u16).map(|first| sounder_model::ExternalInput {
+                    first,
+                    stereo: false,
+                }));
+            for choice in choices {
+                if ui.radio(current == choice, choice.name()).clicked() {
+                    actions.push(Action::Edit(super::actions::EditAction::ExternalInput(
+                        id, choice,
+                    )));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(
+            "The channels of the audio input device that a recording of this track takes",
+        );
+    }
     ui.menu_button("Crossfader", |ui| {
         for side in [
             sounder_model::Crossfade::None,

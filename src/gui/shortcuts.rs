@@ -328,6 +328,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Ctrl+E or S",
         "Split the clip at the play head (S without the piano)",
     ),
+    (
+        "Arrangement",
+        "Ctrl+J",
+        "Consolidate the clips in the range of the selected clip",
+    ),
     ("Arrangement", "Ctrl+wheel", "Zoom"),
     ("Clip editor", "Delete", "Delete the selected notes"),
     ("Clip editor", "Ctrl+A", "Select all notes"),

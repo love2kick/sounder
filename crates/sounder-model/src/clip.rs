@@ -80,6 +80,14 @@ pub struct ClipParams {
     pub fade_in: u32,
     /// The fade at the clip end in frames.
     pub fade_out: u32,
+    /// Tells if the content plays backwards: from `source_end` to `source_start`.
+    #[serde(default)]
+    pub reverse: bool,
+    /// The crossfade at the loop seam of a looped clip in frames: the end of
+    /// the content fades into the audio before `source_start` (after
+    /// `source_end` if `reverse`). Without that audio the seam has no fade.
+    #[serde(default)]
+    pub seam_fade: u32,
 }
 
 impl ClipParams {
@@ -87,7 +95,7 @@ impl ClipParams {
     ///
     /// The clip has the default fades for `sample_rate` Hz.
     pub fn full(source_frames: u64, start: f64, sample_rate: f32) -> Self {
-        let fade = (DEFAULT_FADE_SECONDS * sample_rate).round() as u32;
+        let fade = Self::default_fade(sample_rate);
         Self {
             start,
             source_start: 0,
@@ -98,7 +106,14 @@ impl ClipParams {
             gain: 1.0,
             fade_in: fade,
             fade_out: fade,
+            reverse: false,
+            seam_fade: fade,
         }
+    }
+
+    /// Give the default fade for `sample_rate` Hz in frames.
+    pub fn default_fade(sample_rate: f32) -> u32 {
+        (DEFAULT_FADE_SECONDS * sample_rate).round() as u32
     }
 
     /// Give the settings with the content range inside `0..source_frames`.
@@ -129,6 +144,7 @@ impl ClipParams {
         self.loop_offset = scale(self.loop_offset);
         self.fade_in = scale(u64::from(self.fade_in)) as u32;
         self.fade_out = scale(u64::from(self.fade_out)) as u32;
+        self.seam_fade = scale(u64::from(self.seam_fade)) as u32;
         self.clamped(source_frames)
     }
 }

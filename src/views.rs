@@ -254,11 +254,19 @@ pub fn print_clips(project: &Project, settings: &EngineSettings) {
                             format!("stream, {} missed samples", cache.misses())
                         }
                     };
-                    let warp = match (audio.warp, &audio.stretched) {
-                        (None, _) => String::new(),
-                        (Some(bpm), Some(s)) if s.tempo == tempo => format!(", warp {bpm} BPM"),
-                        (Some(bpm), _) => format!(", warp {bpm} BPM (stretch in progress)"),
+                    let mut warp = match audio.warp {
+                        None => String::new(),
+                        Some(bpm) => format!(", warp {bpm} BPM {}", audio.warp_mode.name()),
                     };
+                    if audio.transpose != 0.0 {
+                        warp += &format!(", {:+} st", audio.transpose);
+                    }
+                    if audio.clip.params.reverse {
+                        warp += ", reverse";
+                    }
+                    if audio.needs_render() && !audio.is_rendered(tempo) {
+                        warp += " (render in progress)";
+                    }
                     format!("audio, {storage}{warp}")
                 }
                 TimelineContent::Midi(midi) => format!("MIDI, {} notes", midi.clip.notes().len()),

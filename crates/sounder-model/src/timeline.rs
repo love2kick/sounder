@@ -8,11 +8,14 @@
 //! The edits (move, trim, split) keep the content in place on the timeline:
 //! a trim of the start moves the content start by the same amount.
 
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_core::warp::{WarpMarker, WarpMode, inverse, piecewise};
 
 use crate::clip::{ClipModel, ClipSource};
 use crate::midi::MidiArrangementClip;
@@ -36,13 +39,26 @@ pub fn frames_per_tick(sample_rate: u32, bpm: f64) -> f64 {
     f64::from(sample_rate) * 60.0 / (bpm * f64::from(TICKS_PER_QUARTER))
 }
 
-/// Audio that the time-stretch made for one project tempo.
+/// Audio that the warp render made for one project tempo.
 #[derive(Debug, Clone)]
 pub struct Stretched {
     /// The project tempo of the render in BPM.
     pub tempo: f64,
-    /// The stretched audio. Its sample rate is the sample rate of the clip.
+    /// The warp settings of the render: see [`AudioTimelineClip::render_key`].
+    pub key: u64,
+    /// The rendered audio. Its sample rate is the sample rate of the clip.
     pub source: ClipSource,
+}
+
+/// The input of a warp render: the map from output frames to source frames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderPlan {
+    /// `(output frame, source frame)` pairs, both increasing.
+    pub points: Vec<(f64, f64)>,
+    /// The source frames for each output frame after the last point.
+    pub end_slope: f64,
+    /// The length of the output in frames: the full source.
+    pub frames: usize,
 }
 
 /// An audio clip on the timeline.
@@ -53,10 +69,18 @@ pub struct AudioTimelineClip {
     pub clip: ClipModel,
     /// The original tempo of the audio in BPM if warp is on, or `None`.
     ///
-    /// With warp, the clip follows the project tempo: the time-stretch makes
+    /// With warp, the clip follows the project tempo: the warp render makes
     /// [`AudioTimelineClip::stretched`] for the current tempo.
     pub warp: Option<f64>,
-    /// The stretched audio for the current tempo, or `None` while it is not ready.
+    /// The algorithm of the warp render.
+    pub warp_mode: WarpMode,
+    /// The warp markers, sorted, with frames and ticks that increase. They
+    /// apply only when warp is on. The first source frame is always at tick 0.
+    pub markers: Vec<WarpMarker>,
+    /// The pitch change in semitones. A value other than 0 needs a render
+    /// also without warp.
+    pub transpose: f32,
+    /// The rendered audio, or `None` while it is not ready.
     pub stretched: Option<Stretched>,
 }
 
@@ -66,27 +90,125 @@ impl AudioTimelineClip {
         Self {
             clip,
             warp: None,
+            warp_mode: WarpMode::default(),
+            markers: Vec::new(),
+            transpose: 0.0,
             stretched: None,
         }
     }
 
-    /// Give the source frames in one tick at the project tempo `tempo`.
-    pub fn frames_per_tick(&self, tempo: f64) -> f64 {
-        frames_per_tick(self.clip.sample_rate, self.warp.unwrap_or(tempo))
+    /// The anchors of the warp map: `(source frame, tick)` with `(0, 0)` first.
+    fn anchors(&self) -> Vec<(f64, f64)> {
+        std::iter::once((0.0, 0.0))
+            .chain(
+                self.markers
+                    .iter()
+                    .filter(|m| m.frame > 0)
+                    .map(|m| (m.frame as f64, m.tick)),
+            )
+            .collect()
     }
 
-    /// Give the clip that the engine plays: the stretched audio if it is
-    /// ready, or else the original audio.
+    /// Give the ticks from the first source frame to the source frame `frame`
+    /// at the project tempo `tempo`.
+    pub fn tick_of(&self, frame: f64, tempo: f64) -> f64 {
+        match self.warp {
+            Some(bpm) => {
+                let slope = 1.0 / frames_per_tick(self.clip.sample_rate, bpm);
+                piecewise(&self.anchors(), slope, frame)
+            }
+            None => frame / frames_per_tick(self.clip.sample_rate, tempo),
+        }
+    }
+
+    /// Give the source frame at `tick` ticks from the first source frame: the
+    /// inverse of [`AudioTimelineClip::tick_of`].
+    pub fn frame_of(&self, tick: f64, tempo: f64) -> f64 {
+        match self.warp {
+            Some(bpm) => {
+                let slope = frames_per_tick(self.clip.sample_rate, bpm);
+                piecewise(&inverse(&self.anchors()), slope, tick)
+            }
+            None => tick * frames_per_tick(self.clip.sample_rate, tempo),
+        }
+    }
+
+    /// Tell if the clip plays rendered audio: with warp or with a transpose.
+    pub fn needs_render(&self) -> bool {
+        self.warp.is_some() || self.transpose != 0.0
+    }
+
+    /// Give a key of the settings that change the render: warp tempo, mode,
+    /// markers and transpose.
+    pub fn render_key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.warp.map(f64::to_bits).hash(&mut hasher);
+        self.warp_mode.hash(&mut hasher);
+        for marker in &self.markers {
+            (marker.frame, marker.tick.to_bits()).hash(&mut hasher);
+        }
+        self.transpose.to_bits().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Tell if the rendered audio fits the settings and the project tempo `tempo`.
+    pub fn is_rendered(&self, tempo: f64) -> bool {
+        self.stretched.as_ref().is_some_and(|s| {
+            s.key == self.render_key() && (self.warp.is_none() || s.tempo == tempo)
+        })
+    }
+
+    /// Give the plan of a render for the project tempo `tempo`.
+    pub fn render_plan(&self, tempo: f64) -> RenderPlan {
+        let rate = self.clip.sample_rate;
+        let out_per_tick = frames_per_tick(rate, tempo);
+        let total = self.clip.source.frames() as f64;
+        let (points, end_slope) = match self.warp {
+            Some(bpm) => (
+                self.anchors()
+                    .into_iter()
+                    .map(|(frame, tick)| (tick * out_per_tick, frame))
+                    .collect(),
+                frames_per_tick(rate, bpm) / out_per_tick,
+            ),
+            None => (vec![(0.0, 0.0)], 1.0),
+        };
+        let frames = (self.tick_of(total, tempo) * out_per_tick).round().max(0.0) as usize;
+        let frames = if self.warp.is_some() {
+            frames
+        } else {
+            total as usize
+        };
+        RenderPlan {
+            points,
+            end_slope,
+            frames,
+        }
+    }
+
+    /// Give the clip that the engine plays: the rendered audio if it fits the
+    /// settings, or else the original audio.
     ///
-    /// The frame values of the settings change to the stretched audio.
+    /// The frame values of the settings change to the rendered audio. A
+    /// render for an older tempo still plays until the new one is ready.
     pub fn playback(&self) -> ClipModel {
-        let (Some(bpm), Some(stretched)) = (self.warp, &self.stretched) else {
+        let Some(stretched) = self
+            .stretched
+            .as_ref()
+            .filter(|s| self.needs_render() && s.key == self.render_key())
+        else {
             return self.clip.clone();
         };
-        let factor = bpm / stretched.tempo;
-        let scale = |frames: u64| (frames as f64 * factor).round() as u64;
-        let params = self.clip.params;
-        let params = scaled_params(params, scale).clamped(stretched.source.frames());
+        let tempo = stretched.tempo;
+        let out_per_tick = frames_per_tick(self.clip.sample_rate, tempo);
+        let scale = |frames: u64| {
+            if self.warp.is_some() {
+                (self.tick_of(frames as f64, tempo) * out_per_tick).round() as u64
+            } else {
+                frames
+            }
+        };
+        let params = scaled_params(self.clip.params, scale).clamped(stretched.source.frames());
         ClipModel {
             source: stretched.source.clone(),
             sample_rate: self.clip.sample_rate,
@@ -100,9 +222,10 @@ fn scaled_params(
     mut params: crate::clip::ClipParams,
     scale: impl Fn(u64) -> u64,
 ) -> crate::clip::ClipParams {
-    params.source_start = scale(params.source_start);
+    let start = params.source_start;
+    params.source_start = scale(start);
     params.source_end = scale(params.source_end);
-    params.loop_offset = scale(params.loop_offset);
+    params.loop_offset = scale(start + params.loop_offset) - params.source_start;
     params
 }
 
@@ -162,7 +285,8 @@ impl TimelineClip {
                 if params.looped {
                     params.loop_length
                 } else {
-                    params.content_frames() as f64 / audio.frames_per_tick(tempo)
+                    audio.tick_of(params.source_end as f64, tempo)
+                        - audio.tick_of(params.source_start as f64, tempo)
                 }
             }
             TimelineContent::Midi(midi) => {
@@ -191,23 +315,35 @@ impl TimelineClip {
         let delta = new_start - self.start();
         match &mut self.content {
             TimelineContent::Audio(audio) => {
-                let fpt = audio.frames_per_tick(tempo);
-                let params = &mut audio.clip.params;
-                let frames = (delta * fpt).round() as i64;
-                if params.looped {
-                    let content = params.content_frames().max(1) as i64;
-                    params.loop_offset =
-                        (params.loop_offset as i64 + frames).rem_euclid(content) as u64;
-                    params.loop_length -= delta;
-                    params.start = new_start;
+                let params = audio.clip.params;
+                let first = params.source_start as f64;
+                let first_tick = audio.tick_of(first, tempo);
+                let new_params = if params.looped {
+                    let content = params.content_frames().max(1);
+                    let content_ticks = audio.tick_of(params.source_end as f64, tempo) - first_tick;
+                    let offset_ticks =
+                        audio.tick_of(first + params.loop_offset as f64, tempo) - first_tick;
+                    let ticks = (offset_ticks + delta).rem_euclid(content_ticks.max(f64::EPSILON));
+                    let frame = audio.frame_of(first_tick + ticks, tempo) - first;
+                    crate::clip::ClipParams {
+                        loop_offset: (frame.round().max(0.0) as u64) % content,
+                        loop_length: params.loop_length - delta,
+                        start: new_start,
+                        ..params
+                    }
                 } else {
-                    let first = (params.source_start as i64 + frames)
-                        .clamp(0, params.source_end.saturating_sub(1) as i64)
-                        as u64;
-                    let moved = first as f64 - params.source_start as f64;
-                    params.source_start = first;
-                    params.start += moved / fpt;
-                }
+                    let frame = audio
+                        .frame_of(first_tick + delta, tempo)
+                        .round()
+                        .clamp(0.0, params.source_end.saturating_sub(1) as f64);
+                    let moved = audio.tick_of(frame, tempo) - first_tick;
+                    crate::clip::ClipParams {
+                        source_start: frame as u64,
+                        start: params.start + moved,
+                        ..params
+                    }
+                };
+                audio.clip.params = new_params;
             }
             TimelineContent::Midi(midi) => {
                 let content = midi.clip.length();
@@ -234,14 +370,14 @@ impl TimelineClip {
         let length = (new_end - self.start()).max(MIN_CLIP_TICKS);
         match &mut self.content {
             TimelineContent::Audio(audio) => {
-                let fpt = audio.frames_per_tick(tempo);
                 let frames = audio.clip.source.frames();
-                let params = &mut audio.clip.params;
+                let params = audio.clip.params;
                 if params.looped {
-                    params.loop_length = length;
+                    audio.clip.params.loop_length = length;
                 } else {
-                    let end = params.source_start + (length * fpt).round().max(1.0) as u64;
-                    params.source_end = end.min(frames);
+                    let first_tick = audio.tick_of(params.source_start as f64, tempo);
+                    let end = audio.frame_of(first_tick + length, tempo).round() as u64;
+                    audio.clip.params.source_end = end.max(params.source_start + 1).min(frames);
                 }
             }
             TimelineContent::Midi(midi) => {
@@ -442,11 +578,63 @@ mod tests {
         let stretched = Arc::new(AudioBuffer::new(RATE, vec![vec![0.0; 96_000]]));
         audio_clip.stretched = Some(Stretched {
             tempo: 60.0,
+            key: audio_clip.render_key(),
             source: ClipSource::Memory(stretched),
         });
         let played = audio_clip.playback();
         assert_eq!(played.params.source_start, 9_600);
         assert_eq!(played.params.source_end, 96_000);
         assert_eq!(played.source.frames(), 96_000);
+        // A render of other settings does not play.
+        audio_clip.transpose = 3.0;
+        assert_eq!(audio_clip.playback().source.frames(), 48_000);
+        assert!(!audio_clip.is_rendered(60.0));
+    }
+
+    fn warped(clip: &mut TimelineClip) -> &mut AudioTimelineClip {
+        let TimelineContent::Audio(audio) = &mut clip.content else {
+            panic!()
+        };
+        audio.warp = Some(120.0);
+        audio
+    }
+
+    #[test]
+    fn markers_change_length_and_map() {
+        // 48000 frames at 120 BPM are 1920 ticks. A marker puts the middle
+        // frame at tick 480: the first half plays fast, the second half slow.
+        let mut clip = audio(48_000, 0.0, None);
+        let audio = warped(&mut clip);
+        audio.markers = vec![WarpMarker {
+            frame: 24_000,
+            tick: 480.0,
+        }];
+        assert_eq!(audio.tick_of(12_000.0, TEMPO), 240.0);
+        assert_eq!(audio.tick_of(36_000.0, TEMPO), 960.0);
+        assert_eq!(audio.frame_of(960.0, TEMPO), 36_000.0);
+        assert_eq!(clip.length(90.0), 1_440.0);
+        clip.trim_start(240.0, 90.0);
+        assert_eq!(params(&clip).source_start, 12_000);
+        clip.trim_end(720.0, 90.0);
+        assert_eq!(params(&clip).source_end, 30_000);
+    }
+
+    #[test]
+    fn render_plan_maps_markers_to_output_frames() {
+        let mut clip = audio(48_000, 0.0, None);
+        let audio = warped(&mut clip);
+        audio.markers = vec![WarpMarker {
+            frame: 24_000,
+            tick: 480.0,
+        }];
+        // At 60 BPM one tick is 50 output frames.
+        let plan = audio.render_plan(60.0);
+        assert_eq!(plan.points, vec![(0.0, 0.0), (24_000.0, 24_000.0)]);
+        assert_eq!(plan.end_slope, 0.5);
+        assert_eq!(plan.frames, 72_000);
+        audio.warp = None;
+        audio.transpose = 2.0;
+        let plan = audio.render_plan(60.0);
+        assert_eq!((plan.frames, plan.end_slope), (48_000, 1.0));
     }
 }

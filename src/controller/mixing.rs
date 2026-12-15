@@ -466,6 +466,7 @@ impl Controller {
             start: 0.0,
             loop_length: None,
             skip_seconds: 0.0,
+            max_seconds: None,
         };
         self.importer.start(
             job.file.clone(),
@@ -473,6 +474,7 @@ impl Controller {
                 track: id,
                 placements: vec![placement],
                 replace: false,
+                takes: false,
             },
             rate,
         );
@@ -485,7 +487,7 @@ impl Controller {
 
     /// The folder of the rendered files: `Renders` next to the project file,
     /// or in the recording folder for a project without a file.
-    fn render_folder(&self) -> PathBuf {
+    pub(super) fn render_folder(&self) -> PathBuf {
         self.project_path()
             .and_then(|p| p.parent())
             .map_or_else(|| self.timeline.record_dir.clone(), Path::to_path_buf)
@@ -540,7 +542,7 @@ fn render_project(project: &Project, id: TrackId) -> Project {
 }
 
 /// Give a file name part from a track name: letters, digits, `-` and `_`.
-fn sanitize(name: &str) -> String {
+pub(super) fn sanitize(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
@@ -559,7 +561,7 @@ fn sanitize(name: &str) -> String {
 }
 
 /// Give a time stamp for a file name: seconds since 1970.
-fn chrono_stamp() -> u64 {
+pub(super) fn chrono_stamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())

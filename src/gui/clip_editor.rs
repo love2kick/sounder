@@ -175,6 +175,8 @@ pub struct ClipEditorUi {
     humanize: (f64, u8),
     /// Tells if a clip on a drum track shows the piano roll instead of the step view.
     drum_piano_roll: bool,
+    /// The view of an audio clip: the warp markers.
+    warp: super::warp_view::WarpView,
 }
 
 impl Default for ClipEditorUi {
@@ -212,6 +214,7 @@ impl Default for ClipEditorUi {
             control_drag: None,
             humanize: (20.0, 10),
             drum_piano_roll: false,
+            warp: super::warp_view::WarpView::default(),
         }
     }
 }
@@ -357,7 +360,7 @@ pub fn show(
 ) {
     let Some(clip) = state.clip else {
         ui.weak(
-            "No clip. Double-click a MIDI clip in the Arrangement view, or use \
+            "No clip. Double-click a clip in the Arrangement view, or use \
              \"Edit clip…\" in the menu of a clip slot.",
         );
         return;
@@ -369,6 +372,15 @@ pub fn show(
         ClipRef::Timeline(_) => None,
     };
     if midi.is_none() && slot.is_none() {
+        if let ClipRef::Timeline(id) = clip
+            && controller
+                .project()
+                .clip(id)
+                .is_some_and(|(_, c)| matches!(c.content, TimelineContent::Audio(_)))
+        {
+            super::warp_view::show(ui, controller, &mut state.warp, id, actions);
+            return;
+        }
         state.clip = None;
         return;
     }

@@ -1,5 +1,6 @@
 //! Sounder application: starts the threads and connects the crates.
 
+mod audio_edit;
 mod browser;
 mod cli;
 mod console;
@@ -17,6 +18,7 @@ mod presets;
 mod project_io;
 mod settings;
 mod views;
+mod warp_render;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU32;

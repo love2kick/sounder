@@ -5,7 +5,7 @@
 //! calculates the level of each frequency with an FFT. A level goes up at
 //! once and falls slowly, so the display is easy to read.
 
-use std::f32::consts::PI;
+use sounder_dsp::fft::{Fft, hann};
 
 /// The number of samples in one analysis. At 48 kHz one frequency band is 23 Hz wide.
 pub const FFT_SIZE: usize = 2048;
@@ -24,19 +24,18 @@ pub struct Spectrum {
     /// The index in `samples` of the next sample to write.
     next: usize,
     window: Vec<f32>,
+    fft: Fft,
     /// The level of each frequency band in dB, from 0 Hz to the Nyquist frequency.
     levels: Vec<f32>,
 }
 
 impl Default for Spectrum {
     fn default() -> Self {
-        let window = (0..FFT_SIZE)
-            .map(|n| 0.5 - 0.5 * (2.0 * PI * n as f32 / FFT_SIZE as f32).cos())
-            .collect();
         Self {
             samples: vec![0.0; FFT_SIZE],
             next: 0,
-            window,
+            window: hann(FFT_SIZE),
+            fft: Fft::new(FFT_SIZE),
             levels: vec![FLOOR_DB; FFT_SIZE / 2 + 1],
         }
     }
@@ -62,7 +61,7 @@ impl Spectrum {
             .map(|n| self.samples[(self.next + n) % FFT_SIZE] * self.window[n])
             .collect();
         let mut im = vec![0.0; FFT_SIZE];
-        fft(&mut re, &mut im);
+        self.fft.forward(&mut re, &mut im);
         // The Hann window has the mean 0.5: a full-scale sine gives |X| = N / 4.
         let scale = 4.0 / FFT_SIZE as f32;
         let fall = FALL_DB_PER_SECOND * seconds.max(0.0);
@@ -89,60 +88,13 @@ impl Spectrum {
     }
 }
 
-/// Calculate the discrete Fourier transform of `re` + j `im` in place (radix 2).
-///
-/// The length must be a power of two.
-fn fft(re: &mut [f32], im: &mut [f32]) {
-    let n = re.len();
-    debug_assert!(n.is_power_of_two() && im.len() == n);
-    // Put the samples in bit-reversed order.
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut length = 2;
-    while length <= n {
-        let angle = -2.0 * PI / length as f32;
-        for start in (0..n).step_by(length) {
-            for k in 0..length / 2 {
-                let (sin, cos) = (angle * k as f32).sin_cos();
-                let (a, b) = (start + k, start + k + length / 2);
-                let tre = re[b] * cos - im[b] * sin;
-                let tim = re[b] * sin + im[b] * cos;
-                re[b] = re[a] - tre;
-                im[b] = im[a] - tim;
-                re[a] += tre;
-                im[a] += tim;
-            }
-        }
-        length <<= 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::PI;
+
     use super::*;
 
     const RATE: f32 = 48_000.0;
-
-    #[test]
-    fn fft_of_impulse_is_flat() {
-        let mut re = vec![0.0; 8];
-        let mut im = vec![0.0; 8];
-        re[0] = 1.0;
-        fft(&mut re, &mut im);
-        assert!(re.iter().all(|v| (v - 1.0).abs() < 1e-6));
-        assert!(im.iter().all(|v| v.abs() < 1e-6));
-    }
 
     #[test]
     fn full_scale_sine_shows_zero_db_at_its_frequency() {

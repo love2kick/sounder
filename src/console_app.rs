@@ -9,8 +9,9 @@ use sounder_core::level::gain_to_db;
 use sounder_engine::{ChannelParam, ChannelTarget, TrackId};
 use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
 
+use crate::audio_edit::SliceMode;
 use crate::browser;
-use crate::console::{self, ConsoleCommand, PortChoice, SceneChoice};
+use crate::console::{self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec};
 use crate::controller::{
     self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, percent,
 };
@@ -302,6 +303,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.set_clip_loop(id, bars.map(|bars| bars as f64 * ticks_per_bar))
         }
         ConsoleCommand::Warp(id, bpm) => controller.set_warp(id, bpm),
+        ConsoleCommand::Edit(edit) => run_edit(controller, edit),
         ConsoleCommand::Notes(clip) => show_notes(controller, clip),
         ConsoleCommand::AddNote {
             clip,
@@ -1130,4 +1132,135 @@ fn print_routing(controller: &Controller) {
         println!("{line}");
     }
     println!("Crossfader: {:+.2}", controller.crossfader());
+}
+
+/// Run an audio edit, a take command or a recording setting.
+fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String> {
+    let signature = controller.settings().time_signature;
+    let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+    match edit {
+        EditCommand::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
+        EditCommand::Markers(id) => {
+            let (_, clip) = controller
+                .project()
+                .clip(id)
+                .ok_or_else(|| format!("No clip {id}."))?;
+            let sounder_model::TimelineContent::Audio(audio) = &clip.content else {
+                return Err("Warp markers are for audio clips only.".into());
+            };
+            let rate = f64::from(audio.clip.sample_rate);
+            match (audio.warp, audio.markers.is_empty()) {
+                (None, _) => println!("Warp is off. Mode {}.", audio.warp_mode.name()),
+                (Some(bpm), true) => {
+                    println!("Warp {bpm} BPM, {}, no markers.", audio.warp_mode.name())
+                }
+                (Some(bpm), false) => {
+                    println!("Warp {bpm} BPM, {}:", audio.warp_mode.name());
+                    for (n, marker) in audio.markers.iter().enumerate() {
+                        println!(
+                            "  {}: {:.3} s at beat {:.3}",
+                            n + 1,
+                            marker.frame as f64 / rate,
+                            marker.tick / quarter
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        EditCommand::AddMarker(id, seconds) => {
+            let rate = controller
+                .project()
+                .clip(id)
+                .and_then(|(_, c)| match &c.content {
+                    sounder_model::TimelineContent::Audio(a) => Some(a.clip.sample_rate),
+                    sounder_model::TimelineContent::Midi(_) => None,
+                })
+                .ok_or("Warp markers are for audio clips only.")?;
+            let frame = (seconds.max(0.0) * f64::from(rate)).round() as u64;
+            controller
+                .add_warp_marker(id, frame)
+                .map(|index| println!("Marker {}.", index + 1))
+        }
+        EditCommand::MoveMarker(id, index, beats) => {
+            controller.move_warp_marker(id, index, beats * quarter)
+        }
+        EditCommand::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
+        EditCommand::DetectTempo(id) => controller
+            .detect_tempo(id)
+            .map(|bpm| println!("Tempo {bpm} BPM. Warp is on.")),
+        EditCommand::Transients(id) => {
+            let rate = controller
+                .project()
+                .clip(id)
+                .and_then(|(_, c)| match &c.content {
+                    sounder_model::TimelineContent::Audio(a) => Some(f64::from(a.clip.sample_rate)),
+                    sounder_model::TimelineContent::Midi(_) => None,
+                })
+                .ok_or("Transients are for audio clips only.")?;
+            let found = controller.clip_transients(id);
+            let times: Vec<String> = found
+                .iter()
+                .map(|&f| format!("{:.3}", f as f64 / rate))
+                .collect();
+            println!("{} transients (s): {}", found.len(), times.join(" "));
+            Ok(())
+        }
+        EditCommand::Gain(id, db) => controller.set_clip_gain(id, db),
+        EditCommand::Transpose(id, st) => controller.set_clip_transpose(id, st),
+        EditCommand::Reverse(id, on) => controller.set_clip_reverse(id, on),
+        EditCommand::Fades(id, fade_in, fade_out) => {
+            controller.set_clip_fades(id, fade_in, fade_out)
+        }
+        EditCommand::SeamFade(id, ms) => controller.set_seam_fade(id, ms),
+        EditCommand::Crossfade(id, beats) => controller.crossfade_next(id, beats * quarter),
+        EditCommand::Consolidate(track, from, to) => {
+            controller.consolidate(track, from.ticks(signature), to.ticks(signature))
+        }
+        EditCommand::Slice(id, spec) => {
+            let mode = match spec {
+                SliceSpec::Transients => SliceMode::Transients,
+                SliceSpec::Quarters(q) => SliceMode::Grid(q * quarter),
+                SliceSpec::Bar => SliceMode::Grid(f64::from(signature.ticks_per_bar())),
+            };
+            controller.slice_clip(id, mode).map(|_| ())
+        }
+        EditCommand::DrumsToMidi(id) => controller.drums_to_midi(id).map(|_| ()),
+        EditCommand::Takes(track) => {
+            let model = controller
+                .project()
+                .track(track)
+                .ok_or_else(|| format!("No track {track}."))?;
+            if model.takes.is_empty() {
+                println!("Track {track} has no takes.");
+            }
+            let tempo = controller.settings().tempo;
+            for (n, lane) in model.takes.iter().enumerate() {
+                let clips: Vec<String> = lane
+                    .clips
+                    .iter()
+                    .map(|c| format!("{} {:.0}-{:.0}", c.name, c.start(), c.end(tempo)))
+                    .collect();
+                println!("  {}: {} ({})", n + 1, lane.name, clips.join(", "));
+            }
+            Ok(())
+        }
+        EditCommand::Comp(track, lane, from, to) => {
+            controller.comp_take(track, lane, from.ticks(signature), to.ticks(signature))
+        }
+        EditCommand::RemoveTake(track, lane) => controller.remove_take(track, lane),
+        EditCommand::CountIn(bars) => {
+            controller.set_count_in(bars);
+            Ok(())
+        }
+        EditCommand::PunchIn(on) => {
+            controller.set_punch(on, controller.punch().1);
+            Ok(())
+        }
+        EditCommand::PunchOut(on) => {
+            controller.set_punch(controller.punch().0, on);
+            Ok(())
+        }
+        EditCommand::ExternalInput(track, input) => controller.set_external_input(track, input),
+    }
 }

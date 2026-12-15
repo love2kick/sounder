@@ -4,7 +4,7 @@ use eframe::egui::{Button, ComboBox, DragValue, RichText, Ui};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
 use sounder_engine::EngineSettings;
 
-use super::actions::{Action, loop_bars};
+use super::actions::{Action, EditAction, loop_bars};
 
 /// The denominators that the time signature menu offers.
 const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
@@ -24,6 +24,10 @@ pub struct RecordButtons {
     pub overrides: bool,
     /// Tells if the overdub into the session clips is on.
     pub overdub: bool,
+    /// The count-in in bars before a recording from stop.
+    pub count_in: u32,
+    /// The punch in and punch out settings.
+    pub punch: (bool, bool),
 }
 
 /// Show the transport bar. Add the actions of the user to `actions`.
@@ -85,6 +89,42 @@ pub fn show(
 
         ui.separator();
         loop_controls(ui, settings, actions);
+
+        ui.separator();
+        let mut count_in = automation.count_in;
+        ComboBox::from_id_salt("count-in")
+            .selected_text(match count_in {
+                0 => "No count-in".to_owned(),
+                1 => "Count-in 1 bar".to_owned(),
+                bars => format!("Count-in {bars} bars"),
+            })
+            .show_ui(ui, |ui| {
+                for bars in [0, 1, 2, 4] {
+                    let label = if bars == 0 {
+                        "None".to_owned()
+                    } else {
+                        format!("{bars} bars")
+                    };
+                    ui.selectable_value(&mut count_in, bars, label);
+                }
+            })
+            .response
+            .on_hover_text("Metronome bars before a recording that starts from stop");
+        if count_in != automation.count_in {
+            actions.push(Action::Edit(EditAction::CountIn(count_in)));
+        }
+        let (mut punch_in, mut punch_out) = automation.punch;
+        let changed_in = ui
+            .toggle_value(&mut punch_in, "Punch in")
+            .on_hover_text("A recording keeps only the audio after the loop start")
+            .changed();
+        let changed_out = ui
+            .toggle_value(&mut punch_out, "Punch out")
+            .on_hover_text("A recording keeps only the audio before the loop end")
+            .changed();
+        if changed_in || changed_out {
+            actions.push(Action::Edit(EditAction::Punch(punch_in, punch_out)));
+        }
 
         ui.separator();
         let mut overdub = automation.overdub;

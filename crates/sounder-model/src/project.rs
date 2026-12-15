@@ -16,6 +16,7 @@ use crate::rack::{
 };
 use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
+use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
@@ -134,6 +135,8 @@ pub struct TrackModel {
     pub automation: Vec<AutomationLane>,
     /// The group, output, input, delay and crossfader settings.
     pub routing: TrackRouting,
+    /// The take lanes: the clips of each recording pass. They do not play.
+    pub takes: Vec<TakeLane>,
 }
 
 /// The MIDI input of a track: the port and the channel that it plays.
@@ -371,7 +374,12 @@ impl Project {
             next_track: next(&mut tracks.iter().map(|t| t.id.0)),
             next_return: next(&mut returns.iter().map(|r| r.id.0)),
             next_device: next(&mut device_ids.into_iter()),
-            next_clip: next(&mut tracks.iter().flat_map(|t| &t.clips).map(|c| c.id.0)),
+            next_clip: next(
+                &mut tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter().chain(t.takes.iter().flat_map(|l| &l.clips)))
+                    .map(|c| c.id.0),
+            ),
             tracks,
             returns,
             scenes,
@@ -518,6 +526,7 @@ impl Project {
             devices: Vec::new(),
             automation: Vec::new(),
             routing: TrackRouting::default(),
+            takes: Vec::new(),
         });
         id
     }
@@ -1009,9 +1018,14 @@ impl Project {
         })
     }
 
-    /// All timeline clips of all tracks, for a change that keeps their starts.
+    /// All timeline clips of all tracks, also of the take lanes, for a change
+    /// that keeps their starts.
     pub fn clips_mut(&mut self) -> impl Iterator<Item = &mut TimelineClip> {
-        self.tracks.iter_mut().flat_map(|t| t.clips.iter_mut())
+        self.tracks.iter_mut().flat_map(|t| {
+            t.clips
+                .iter_mut()
+                .chain(t.takes.iter_mut().flat_map(|lane| lane.clips.iter_mut()))
+        })
     }
 
     /// Give a new clip ID. The ID is not used again.
