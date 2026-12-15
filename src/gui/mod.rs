@@ -22,6 +22,7 @@ mod envelope;
 mod file;
 mod instrument;
 mod keyboard;
+mod layouts;
 mod menus;
 mod midi;
 mod mixer;
@@ -199,8 +200,8 @@ struct SounderApp {
     keyboard: ComputerKeyboard,
     show_midi: bool,
     midi_ports: MidiPorts,
-    /// The channel of the device panel. `None` selects the armed track.
-    device_channel: Option<ChannelTarget>,
+    /// The device panel: its channel and the selected device.
+    devices: devices::DevicePanelUi,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
     /// Tells if the user changes the height of the device panel with the mouse now.
@@ -229,7 +230,7 @@ impl SounderApp {
             keyboard: ComputerKeyboard::default(),
             show_midi: false,
             midi_ports: MidiPorts::default(),
-            device_channel: None,
+            devices: devices::DevicePanelUi::default(),
             selected_track: None,
             panel_resized: false,
             rename: None,
@@ -245,7 +246,7 @@ impl SounderApp {
             self.session.scroll_to(track);
         }
         self.selected_track = Some(track);
-        self.device_channel = Some(ChannelTarget::Track(track));
+        self.devices.show_channel(ChannelTarget::Track(track));
     }
 
     fn add_notice(&mut self, notice: Notice) {
@@ -967,11 +968,22 @@ impl eframe::App for SounderApp {
                 devices::show(
                     ui,
                     &controller,
-                    &mut self.device_channel,
+                    &mut self.devices,
                     self.keyboard.enabled,
                     &mut actions,
                 );
             });
+        // A click outside the device panel ends the device selection: the
+        // Delete key and the copy keys go to the views again.
+        let panel_rect = panel.response.rect;
+        if ctx.input(|i| {
+            i.pointer.primary_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|position| !panel_rect.contains(position))
+        }) {
+            self.devices.deselect();
+        }
         // Keep the height that the user dragged, after the drag ends.
         let height = panel.response.rect.height();
         let changed = (height - self.settings.device_panel_height()).abs() > 1.0;
@@ -1135,6 +1147,13 @@ impl eframe::App for SounderApp {
                 }
                 Action::SelectTrack(track) => {
                     self.select_track(track);
+                    continue;
+                }
+                Action::SelectDevice(target, device) => {
+                    if let ChannelTarget::Track(track) = target {
+                        self.select_track(track);
+                    }
+                    self.devices.select_device(target, device);
                     continue;
                 }
                 // The armed track gets the keys: the device panel shows it.

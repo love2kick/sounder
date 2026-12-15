@@ -1,208 +1,371 @@
 //! The parameter controls of the device panel.
 //!
-//! A continuous parameter is a bar: drag it to change the value, Shift + drag
-//! for fine steps, double-click to set the default value. A single click opens
-//! a text field to type a value with its unit. A stepped parameter is a menu.
-//! The right-click menu of each control has the value, reset and MIDI learn
-//! items. A parameter that has no effect now (for example the delay time while
-//! the delay follows the tempo) is gray.
+//! Each parameter is a knob (see [`sounder_ui::knob`]): drag up or down to
+//! change the value, Shift + drag for fine steps, double-click to set the
+//! default value. A single click opens a text field to type a value with its
+//! unit. A stepped parameter is a menu. The right-click menu of each control
+//! has the value, reset, favorite and MIDI learn items. A parameter that has
+//! no effect now (for example the delay time while the delay follows the
+//! tempo) is gray.
 //!
-//! A parameter list with sections ([`ParamInfo::group`]) shows each section as a
-//! header that the user can collapse.
+//! The knobs of a device are in sections, side by side. A built-in device has
+//! a hand-made layout (see [`super::layouts`]). A plugin has the sections of
+//! its parameter groups ([`ParamInfo::group`]). A plugin with many parameters
+//! shows one section at a time, with a tab for each section, and its favorite
+//! parameters in a row above the tabs.
 
 use eframe::egui::{
-    self, Align2, CollapsingHeader, ComboBox, FontId, Grid, Id, Key, Response, RichText, Sense,
-    TextEdit, Ui, vec2,
+    self, Align, ComboBox, Grid, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
+    UiBuilder,
 };
 use sounder_dsp::ParamInfo;
+use sounder_plugin::Owner;
+use sounder_ui::knob::{self, KNOB_CELL, KnobText};
 
 use super::actions::Action;
+use super::layouts::Layout as HandLayout;
 use crate::controller::{Controller, LearnTarget};
-
-/// The width of a parameter control in points.
-const CONTROL_WIDTH: f32 = 110.0;
-
-/// The height of a parameter bar in points.
-const CONTROL_HEIGHT: f32 = 18.0;
-
-/// The part of a normal drag that a Shift + drag moves.
-const FINE_DRAG: f32 = 0.1;
 
 /// The time in seconds after a click before the text field opens. A second
 /// click in this time is a double click (reset) instead.
 const TYPE_DELAY: f64 = 0.3;
 
-/// The layout and the targets of a parameter list for [`show_list`].
+/// The parameter count above which a device with sections shows one section at a time.
+const TAB_LIMIT: usize = 24;
+
+/// The most knob rows of a section before it gets more columns.
+const MAX_ROWS: usize = 3;
+
+/// The section count above which a menu replaces the tabs.
+const TAB_LIMIT_SECTIONS: usize = 6;
+
+/// The knob rows of the section that a tab shows.
+const TAB_ROWS: usize = 2;
+
+/// The most knob columns of a section.
+const MAX_COLUMNS: usize = 4;
+
+/// One section of a device: a name for people and the indices of its parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The name, or empty for a section without a header.
+    pub name: &'static str,
+    /// The parameter indices, in the order of the knobs.
+    pub params: Vec<usize>,
+}
+
+/// The targets of the controls of one device for [`show_device`].
 pub struct ParamTarget<L, A> {
-    /// The number of parameter columns.
-    pub columns: usize,
     /// Gives the MIDI learn target of parameter `index`.
     pub learn: L,
     /// Gives the action that sets parameter `index` to a value.
     pub action: A,
+    /// The plugin whose favorites the controls change, or `None` for a
+    /// device without favorites (the built-in devices).
+    pub favorites_of: Option<Owner>,
+    /// The indices of the favorite parameters.
+    pub favorites: Vec<usize>,
 }
 
-/// Show the controls of a parameter list in `target.columns` columns.
+/// Show the knobs of a device in sections.
 ///
-/// A list with sections shows one collapsible header for each section.
-/// `values` has the current values (a missing value shows the default).
-pub fn show_list<L, A>(
+/// `layout` is the hand-made layout of a built-in device, or `None` for the
+/// sections of the parameter groups. `values` has the current values (a
+/// missing value shows the default).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the panel needs the parameters, their values, the layout and the targets of one device"
+)]
+pub fn show_device<L, A>(
     ui: &mut Ui,
     controller: &Controller,
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
     infos: &[ParamInfo],
     values: &[f32],
+    layout: Option<HandLayout>,
     target: &ParamTarget<L, A>,
     actions: &mut Vec<Action>,
 ) where
     L: Fn(usize) -> LearnTarget,
     A: Fn(usize, f32) -> Action,
 {
-    let columns = target.columns.max(1);
-    let value = |index: usize| values.get(index).copied().unwrap_or(infos[index].default);
-    let all: Vec<f32> = (0..infos.len()).map(value).collect();
-    let mut grid = |ui: &mut Ui, range: std::ops::Range<usize>| {
-        Grid::new((id_salt, range.start))
-            .num_columns(columns * 3)
-            .spacing([8.0, 3.0])
-            .show(ui, |ui| {
-                for (n, index) in range.enumerate() {
-                    param_control(
-                        ui,
-                        controller,
-                        (id_salt, index),
-                        &infos[index],
-                        all[index],
-                        !inactive(infos, &all, index),
-                        (target.learn)(index),
-                        |value| (target.action)(index, value),
-                        actions,
-                    );
-                    if (n + 1) % columns == 0 {
-                        ui.end_row();
-                    }
-                }
-            });
+    let all: Vec<f32> = (0..infos.len())
+        .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
+        .collect();
+    let knobs = Knobs {
+        controller,
+        id_salt: Id::unique(id_salt),
+        infos,
+        values: &all,
+        target,
     };
-    for (group, range) in sections(infos) {
-        if group.is_empty() {
-            grid(ui, range);
-        } else {
-            CollapsingHeader::new(RichText::new(group).strong())
-                .id_salt((id_salt, group))
-                .default_open(true)
-                .show(ui, |ui| grid(ui, range));
-        }
+    let sections = sections(infos, layout);
+    if !target.favorites.is_empty() {
+        let favorites = Section {
+            name: "Favorites",
+            params: target.favorites.clone(),
+        };
+        ui.horizontal_top(|ui| {
+            knobs.section(ui, &favorites, target.favorites.len(), true, actions);
+        });
+        // No separator: a horizontal line takes all the width of the chain.
+        ui.add_space(6.0);
+    }
+    if infos.len() > TAB_LIMIT && sections.len() > 1 {
+        let tab_id = ui.scope_id().with((id_salt, "tab"));
+        let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0);
+        tab = tab.min(sections.len() - 1);
+        let name = |n: usize| {
+            let name = sections[n].name;
+            if name.is_empty() { "Other" } else { name }
+        };
+        ui.horizontal(|ui| {
+            if sections.len() <= TAB_LIMIT_SECTIONS {
+                for n in 0..sections.len() {
+                    ui.selectable_value(&mut tab, n, name(n));
+                }
+            } else {
+                // Many sections: a menu keeps the box narrow.
+                ui.label("Section");
+                ComboBox::from_id_salt(tab_id)
+                    .selected_text(name(tab))
+                    .show_ui(ui, |ui| {
+                        for n in 0..sections.len() {
+                            ui.selectable_value(&mut tab, n, name(n));
+                        }
+                    });
+                if ui
+                    .small_button("◀")
+                    .on_hover_text("Previous section")
+                    .clicked()
+                {
+                    tab = tab.checked_sub(1).unwrap_or(sections.len() - 1);
+                }
+                if ui.small_button("▶").on_hover_text("Next section").clicked() {
+                    tab = (tab + 1) % sections.len();
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(tab_id, tab));
+        // The tab names the section: no header. Two rows keep the box low.
+        let section = &sections[tab];
+        let columns = section.params.len().div_ceil(TAB_ROWS).max(MAX_COLUMNS);
+        ui.horizontal_top(|ui| knobs.section(ui, section, columns, false, actions));
+    } else {
+        ui.horizontal_top(|ui| {
+            for (n, section) in sections.iter().enumerate() {
+                if n > 0 {
+                    ui.separator();
+                }
+                let columns = section
+                    .params
+                    .len()
+                    .div_ceil(MAX_ROWS)
+                    .clamp(1, MAX_COLUMNS);
+                knobs.section(ui, section, columns, true, actions);
+            }
+        });
     }
 }
 
-/// Split a parameter list into runs of the same section. Give each section
-/// name and its index range.
-fn sections(infos: &[ParamInfo]) -> Vec<(&'static str, std::ops::Range<usize>)> {
-    let mut list: Vec<(&'static str, std::ops::Range<usize>)> = Vec::new();
-    for (index, info) in infos.iter().enumerate() {
-        match list.last_mut() {
-            Some((group, range)) if *group == info.group => range.end = index + 1,
-            _ => list.push((info.group, index..index + 1)),
+/// Give the sections of a device: the hand-made layout, or the runs of the
+/// same parameter group. A parameter that the layout does not name goes to
+/// a last section "More".
+pub fn sections(infos: &[ParamInfo], layout: Option<HandLayout>) -> Vec<Section> {
+    let Some(layout) = layout else {
+        let mut list: Vec<Section> = Vec::new();
+        for (index, info) in infos.iter().enumerate() {
+            match list.last_mut() {
+                Some(section) if section.name == info.group => section.params.push(index),
+                _ => list.push(Section {
+                    name: info.group,
+                    params: vec![index],
+                }),
+            }
         }
+        return list;
+    };
+    let mut used = vec![false; infos.len()];
+    let mut list: Vec<Section> = layout
+        .iter()
+        .map(|(name, params)| Section {
+            name,
+            params: params
+                .iter()
+                .filter_map(|param| infos.iter().position(|info| info.name == *param))
+                .inspect(|index| used[*index] = true)
+                .collect(),
+        })
+        .filter(|section| !section.params.is_empty())
+        .collect();
+    let rest: Vec<usize> = (0..infos.len()).filter(|index| !used[*index]).collect();
+    if !rest.is_empty() {
+        list.push(Section {
+            name: "More",
+            params: rest,
+        });
     }
     list
 }
 
-/// Show the name, the control and the MIDI learn mark of one parameter: three grid cells.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one control needs the parameter, its value, its state, its learn target and its action"
-)]
-pub fn param_control(
-    ui: &mut Ui,
-    controller: &Controller,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    info: &ParamInfo,
-    value: f32,
-    enabled: bool,
-    learn: LearnTarget,
-    action: impl Fn(f32) -> Action,
-    actions: &mut Vec<Action>,
-) {
-    let id = ui.scope_id().with(id_salt);
-    ui.add_enabled(enabled, egui::Label::new(info.name));
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            if info.steps.is_empty() {
-                continuous(ui, id, info, value, &action, actions)
-            } else {
-                stepped(ui, id, info, value, &action, actions)
-            }
-        })
-        .inner;
-    response.context_menu(|ui| {
-        control_menu(ui, controller, id, info, learn, &action, actions);
-    });
-    learn_mark(ui, controller, learn);
+/// Give the knob label of a parameter in a section: the name without the
+/// section name in front, for example `Freq` for `Mid 1 freq` in `Mid 1`.
+pub fn short_name<'a>(name: &'a str, section: &str) -> std::borrow::Cow<'a, str> {
+    let rest = name
+        .get(..section.len())
+        .filter(|start| !section.is_empty() && start.eq_ignore_ascii_case(section))
+        .and_then(|_| name[section.len()..].strip_prefix(' '))
+        .filter(|rest| !rest.is_empty());
+    match rest {
+        Some(rest) => {
+            let mut chars = rest.chars();
+            let first = chars.next().map(|c| c.to_uppercase().to_string());
+            std::borrow::Cow::Owned(first.unwrap_or_default() + chars.as_str())
+        }
+        None => std::borrow::Cow::Borrowed(name),
+    }
 }
 
-/// Show the bar of a continuous parameter, or its text field while the user types.
+/// The parameters and targets of one device, for the knob sections.
+struct Knobs<'a, L, A> {
+    controller: &'a Controller,
+    id_salt: Id,
+    infos: &'a [ParamInfo],
+    values: &'a [f32],
+    target: &'a ParamTarget<L, A>,
+}
+
+impl<L, A> Knobs<'_, L, A>
+where
+    L: Fn(usize) -> LearnTarget,
+    A: Fn(usize, f32) -> Action,
+{
+    /// Show one section: the header (if `header`) and a grid of knobs in `columns` columns.
+    fn section(
+        &self,
+        ui: &mut Ui,
+        section: &Section,
+        columns: usize,
+        header: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.vertical(|ui| {
+            if header && !section.name.is_empty() {
+                ui.label(RichText::new(section.name).small().strong());
+            }
+            Grid::new(self.id_salt.with(section.name))
+                .num_columns(columns)
+                .spacing([4.0, 8.0])
+                .show(ui, |ui| {
+                    for (n, index) in section.params.iter().enumerate() {
+                        self.control(ui, *index, section.name, actions);
+                        if (n + 1) % columns == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        });
+    }
+
+    /// Show the control of parameter `index`: a knob, or a menu for steps.
+    fn control(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
+        let Some(info) = self.infos.get(index) else {
+            return;
+        };
+        let value = self.values[index];
+        let id = self.id_salt.with(index);
+        let learn = (self.target.learn)(index);
+        let action = |value| (self.target.action)(index, value);
+        let enabled = !inactive(self.infos, self.values, index);
+        let name = short_name(info.name, section);
+        let mark = learn_mark(self.controller, learn);
+        let response = ui
+            .add_enabled_ui(enabled, |ui| {
+                if info.steps.is_empty() {
+                    continuous(ui, id, info, &name, &mark, value, &action, actions)
+                } else {
+                    stepped(ui, id, info, &name, &mark, value, &action, actions)
+                }
+            })
+            .inner;
+        let favorite = self
+            .target
+            .favorites_of
+            .map(|owner| (owner, self.target.favorites.contains(&index)));
+        response.context_menu(|ui| {
+            control_menu(ui, self.controller, id, info, learn, &action, actions);
+            if let Some((owner, on)) = favorite {
+                let text = if on {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                };
+                if ui.button(text).clicked() {
+                    actions.push(Action::ToggleFavorite(owner, index));
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+
+/// Show the knob of a continuous parameter, or its text field while the user types.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one knob needs the parameter, its texts, its value and its action"
+)]
 fn continuous(
     ui: &mut Ui,
     id: Id,
     info: &ParamInfo,
+    name: &str,
+    mark: &str,
     value: f32,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) -> Response {
     if let Some(mut text) = ui.data(|d| d.get_temp::<String>(id.with("text"))) {
-        let response = ui.add_sized(
-            [CONTROL_WIDTH, CONTROL_HEIGHT],
-            TextEdit::singleline(&mut text).id(id.with("edit")),
-        );
-        if !response.has_focus() && !response.lost_focus() {
-            response.request_focus();
-        }
-        if response.lost_focus() {
-            ui.data_mut(|d| d.remove::<String>(id.with("text")));
-            if ui.input(|i| i.key_pressed(Key::Enter))
-                && let Some(typed) = info.parse(&text)
-            {
-                actions.push(action(typed));
+        return cell(ui, name, |ui| {
+            let response = ui.add(
+                TextEdit::singleline(&mut text)
+                    .id(id.with("edit"))
+                    .desired_width(KNOB_CELL.x - 4.0),
+            );
+            if !response.has_focus() && !response.lost_focus() {
+                response.request_focus();
             }
-        } else {
-            ui.data_mut(|d| d.insert_temp(id.with("text"), text));
-        }
-        return response;
+            if response.lost_focus() {
+                ui.data_mut(|d| d.remove::<String>(id.with("text")));
+                if ui.input(|i| i.key_pressed(Key::Enter))
+                    && let Some(typed) = info.parse(&text)
+                {
+                    actions.push(action(typed));
+                }
+            } else {
+                ui.data_mut(|d| d.insert_temp(id.with("text"), text));
+            }
+            response
+        });
     }
 
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(CONTROL_WIDTH, CONTROL_HEIGHT), Sense::click_and_drag());
     let position = info.to_normalized(value);
-    let visuals = ui.style().interact(&response);
-    let painter = ui.painter();
-    painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-    let mut fill = rect;
-    fill.set_width(rect.width() * position);
-    let color = if ui.is_enabled() {
-        ui.visuals().selection.bg_fill
-    } else {
-        ui.visuals().widgets.inactive.bg_fill
-    };
-    painter.rect_filled(fill, 2.0, color);
-    painter.rect_stroke(rect, 2.0, visuals.bg_stroke, egui::StrokeKind::Inside);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        info.format(value),
-        FontId::proportional(12.0),
-        visuals.text_color(),
+    let response = knob::knob(
+        ui,
+        position,
+        &KnobText {
+            name,
+            value: &info.format(value),
+            mark,
+        },
+        info.min < 0.0 && (info.min + info.max).abs() < f32::EPSILON,
     );
-
     let pending = id.with("pending click");
     if response.double_clicked() {
         ui.data_mut(|d| d.remove::<f64>(pending));
         actions.push(action(info.default));
     } else if response.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
-        let speed = if fine { FINE_DRAG } else { 1.0 };
-        let delta = response.drag_delta().x / rect.width() * speed;
+        let delta = knob::drag_delta(&response, fine);
         if delta != 0.0 {
             actions.push(action(info.from_normalized(position + delta)));
         }
@@ -224,33 +387,66 @@ fn continuous(
                 .request_repaint_after(std::time::Duration::from_secs_f64(TYPE_DELAY));
         }
     }
-    response.on_hover_text(
-        "Drag to change, Shift + drag for fine steps. Click to type a value. \
-         Double-click: default value. Right-click: MIDI learn.",
-    )
+    response.on_hover_text(format!(
+        "{}: {}\nDrag up or down, Shift + drag for fine steps. Click to type a value. \
+         Double-click: default value. Right-click: more.",
+        info.name,
+        info.format(value)
+    ))
 }
 
-/// Show the menu of a stepped parameter.
+/// Show the menu of a stepped parameter in a knob cell.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one menu needs the parameter, its texts, its value and its action"
+)]
 fn stepped(
     ui: &mut Ui,
     id: Id,
     info: &ParamInfo,
+    name: &str,
+    mark: &str,
     value: f32,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) -> Response {
     let mut step = value as usize;
-    ComboBox::from_id_salt(id)
-        .width(CONTROL_WIDTH)
-        .selected_text(info.format(value))
-        .show_ui(ui, |ui| {
-            for (n, name) in info.steps.iter().enumerate() {
-                if ui.selectable_value(&mut step, n, *name).changed() {
-                    actions.push(action(n as f32));
+    let label = if mark.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} · {mark}")
+    };
+    cell(ui, &label, |ui| {
+        ComboBox::from_id_salt(id)
+            .width(KNOB_CELL.x - 4.0)
+            .truncate()
+            .selected_text(info.format(value))
+            .show_ui(ui, |ui| {
+                for (n, step_name) in info.steps.iter().enumerate() {
+                    if ui.selectable_value(&mut step, n, *step_name).changed() {
+                        actions.push(action(n as f32));
+                    }
                 }
-            }
-        })
-        .response
+            })
+            .response
+            .on_hover_text(info.name)
+    })
+}
+
+/// Show a knob cell with a name and the contents below it. Give the response of the contents.
+fn cell(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui) -> Response) -> Response {
+    let (rect, _) = ui.allocate_exact_size(KNOB_CELL, Sense::hover());
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Center)),
+        |ui| {
+            ui.add(egui::Label::new(RichText::new(name).size(11.0)).truncate());
+            ui.add_space(6.0);
+            contents(ui)
+        },
+    )
+    .inner
 }
 
 /// Show the right-click menu of a control: type a value, reset, MIDI learn.
@@ -308,16 +504,13 @@ fn learned_cc(controller: &Controller, target: LearnTarget) -> Option<u8> {
         .map(|((_, cc), _)| *cc)
 }
 
-/// Show the MIDI learn mark: `CC 74` for a connection, `…` while learn waits, else nothing.
-fn learn_mark(ui: &mut Ui, controller: &Controller, target: LearnTarget) {
+/// Give the MIDI learn mark of a control: `CC 74` for a connection, `…`
+/// while learn waits, else empty.
+fn learn_mark(controller: &Controller, target: LearnTarget) -> String {
     if controller.learn_waiting() == Some(target) {
-        ui.label(RichText::new("…").color(ui.visuals().warn_fg_color))
-            .on_hover_text("Move a controller on your MIDI device. Esc cancels.");
-    } else if let Some(cc) = learned_cc(controller, target) {
-        ui.label(RichText::new(format!("CC {cc}")).small())
-            .on_hover_text("MIDI controller connection. Right-click the control to remove it.");
+        "…".to_owned()
     } else {
-        ui.label("");
+        learned_cc(controller, target).map_or_else(String::new, |cc| format!("CC {cc}"))
     }
 }
 
@@ -431,15 +624,40 @@ mod tests {
     }
 
     #[test]
-    fn sections_follow_the_groups() {
+    fn sections_follow_the_groups_or_the_layout() {
         let infos = [
             TIME.in_group("Delay"),
             SYNC.in_group("Delay"),
             DETUNE.in_group("Voices"),
             TIME,
         ];
-        let list = sections(&infos);
-        assert_eq!(list, [("Delay", 0..2), ("Voices", 2..3), ("", 3..4)]);
-        assert!(sections(&[]).is_empty());
+        let names: Vec<_> = sections(&infos, None)
+            .into_iter()
+            .map(|s| (s.name, s.params))
+            .collect();
+        assert_eq!(
+            names,
+            [("Delay", vec![0, 1]), ("Voices", vec![2]), ("", vec![3])]
+        );
+        assert!(sections(&[], None).is_empty());
+
+        let layout: HandLayout = &[("Sync", &["Sync", "Nothing"]), ("Main", &["Time"])];
+        let names: Vec<_> = sections(&[TIME, SYNC, DETUNE], Some(layout))
+            .into_iter()
+            .map(|s| (s.name, s.params))
+            .collect();
+        assert_eq!(
+            names,
+            [("Sync", vec![1]), ("Main", vec![0]), ("More", vec![2])]
+        );
+    }
+
+    #[test]
+    fn short_names_drop_the_section_name() {
+        assert_eq!(short_name("Mid 1 freq", "Mid 1"), "Freq");
+        assert_eq!(short_name("Osc 1 wave", "osc 1"), "Wave");
+        assert_eq!(short_name("Low", "Low"), "Low");
+        assert_eq!(short_name("Lowpass", "Low"), "Lowpass");
+        assert_eq!(short_name("Cutoff", ""), "Cutoff");
     }
 }

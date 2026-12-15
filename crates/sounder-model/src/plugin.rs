@@ -55,12 +55,24 @@ pub struct PluginRef {
     /// The plugin state from the CLAP state extension, or `None`.
     #[serde(default, with = "base64_state")]
     pub state: Option<Vec<u8>>,
+    /// The parameter IDs of the favorite parameters, in the order of the
+    /// user. The device panel shows them in one row. Empty for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<u32>,
 }
 
 impl PluginRef {
     /// Give the default values of all parameters, in index order.
     pub fn default_values(&self) -> Vec<f32> {
         self.params.iter().map(|p| p.default).collect()
+    }
+
+    /// Give the indices of the favorite parameters that the plugin still has.
+    pub fn favorite_indices(&self) -> Vec<usize> {
+        self.favorites
+            .iter()
+            .filter_map(|id| self.params.iter().position(|p| p.id == *id))
+            .collect()
     }
 }
 
@@ -150,6 +162,7 @@ mod tests {
                 module: String::new(),
             }],
             state: Some(vec![0, 1, 2, 250, 255]),
+            favorites: Vec::new(),
         }
     }
 

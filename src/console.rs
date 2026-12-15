@@ -133,6 +133,11 @@ Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, 
   addfx <CHANNEL> <KIND>   Add a device at the end of the chain of a channel.
   removefx <DEVICE>   Remove a device.
   movefx <DEVICE> <POSITION>  Move a device to a position in its chain (from 1).
+  movefxto <DEVICE> <CHANNEL>  Move a device to the end of the chain of another channel.
+  dupfx <DEVICE>      Put a copy of a device directly after it.
+  copyfx <DEVICE>     Copy a device with its values.
+  pastefx <CHANNEL>   Add the copied device at the end of the chain of a channel.
+  favorite <DEVICE> <N>  Add parameter N of a plugin device to its favorites, or remove it.
   bypass <DEVICE> on|off   Turn the bypass of a device on or off.
   fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
   learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
@@ -276,6 +281,16 @@ pub enum ConsoleCommand {
     RemoveFx(DeviceId),
     /// Move a device to a position (from 0) in its chain.
     MoveFx(DeviceId, usize),
+    /// Move a device to the end of the chain of a channel.
+    MoveFxTo(DeviceId, ChannelTarget),
+    /// Put a copy of a device directly after it.
+    DupFx(DeviceId),
+    /// Copy a device.
+    CopyFx(DeviceId),
+    /// Add the copied device at the end of the chain of a channel.
+    PasteFx(ChannelTarget),
+    /// Add a plugin parameter (device, parameter index) to the favorites, or remove it.
+    Favorite(DeviceId, usize),
     /// Turn the bypass of a device on or off.
     Bypass(DeviceId, bool),
     /// Set a device parameter (device, parameter index, value).
@@ -817,6 +832,15 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("movefx", [device, position]) => {
             ConsoleCommand::MoveFx(parse_device(device)?, parse_position(position)?)
         }
+        ("movefxto", [device, target]) => {
+            ConsoleCommand::MoveFxTo(parse_device(device)?, parse_target(target)?)
+        }
+        ("dupfx", [device]) => ConsoleCommand::DupFx(parse_device(device)?),
+        ("copyfx", [device]) => ConsoleCommand::CopyFx(parse_device(device)?),
+        ("pastefx", [target]) => ConsoleCommand::PasteFx(parse_target(target)?),
+        ("favorite", [device, index]) => {
+            ConsoleCommand::Favorite(parse_device(device)?, parse_param_index(index)?)
+        }
         ("bypass", [device, state]) => {
             ConsoleCommand::Bypass(parse_device(device)?, parse_on_off(state)?)
         }
@@ -1163,7 +1187,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
-            | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
+            | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
+            | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
             | "importsyx" | "exportsyx"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
@@ -1918,6 +1943,30 @@ mod tests {
         assert!(parse("addfx 1 chorus").is_err());
         assert!(parse("removefx d0").is_err());
         assert!(parse("movefx d1 0").is_err());
+        assert_eq!(
+            parse("movefxto d3 2"),
+            Ok(Some(ConsoleCommand::MoveFxTo(
+                DeviceId(3),
+                ChannelTarget::Track(TrackId(2))
+            )))
+        );
+        assert_eq!(
+            parse("dupfx d3"),
+            Ok(Some(ConsoleCommand::DupFx(DeviceId(3))))
+        );
+        assert_eq!(
+            parse("copyfx d3"),
+            Ok(Some(ConsoleCommand::CopyFx(DeviceId(3))))
+        );
+        assert_eq!(
+            parse("pastefx m"),
+            Ok(Some(ConsoleCommand::PasteFx(ChannelTarget::Master)))
+        );
+        assert_eq!(
+            parse("favorite d4 2"),
+            Ok(Some(ConsoleCommand::Favorite(DeviceId(4), 1)))
+        );
+        assert!(parse("favorite d4 0").is_err());
     }
 
     #[test]

@@ -340,6 +340,7 @@ impl PluginHost {
             version: info.version.clone(),
             params,
             state,
+            favorites: Vec::new(),
         };
         Ok((plugin, values))
     }

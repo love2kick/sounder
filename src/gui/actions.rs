@@ -264,6 +264,28 @@ pub enum Action {
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
     MoveDevice(DeviceId, usize),
+    /// Move a device, or a copy of it (`copy`), to a position in the chain of
+    /// a channel (`None`: the end). The position is the index before the move.
+    MoveDeviceTo {
+        /// The device.
+        device: DeviceId,
+        /// The channel of the new place.
+        target: ChannelTarget,
+        /// The position in the chain, or `None` for the end.
+        position: Option<usize>,
+        /// Tells if a copy goes to the new place and the device stays.
+        copy: bool,
+    },
+    /// Put a copy of a device directly after it.
+    DuplicateDevice(DeviceId),
+    /// Copy a device for a paste.
+    CopyDevice(DeviceId),
+    /// Insert the copied device into the chain of a channel at a position (`None`: the end).
+    PasteDevice(ChannelTarget, Option<usize>),
+    /// Select a device in the device panel and show its channel.
+    SelectDevice(ChannelTarget, DeviceId),
+    /// Add a plugin parameter to the favorites of its plugin, or remove it.
+    ToggleFavorite(Owner, usize),
     /// Turn the bypass of an effect device on or off.
     DeviceBypass(DeviceId, bool),
     /// Set a parameter of an effect device (device, parameter index, value).
@@ -329,7 +351,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSavePreset(_)
         | Action::OpenSysexDialog(..)
         | Action::OpenSceneRename(_)
-        | Action::SelectTrack(_) => {}
+        | Action::SelectTrack(_)
+        | Action::SelectDevice(..) => {}
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
@@ -482,6 +505,24 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,
+        Action::MoveDeviceTo {
+            device,
+            target,
+            position,
+            copy,
+        } => {
+            controller.move_device_to(device, target, position, copy)?;
+        }
+        Action::DuplicateDevice(id) => {
+            controller.duplicate_device(id)?;
+        }
+        Action::CopyDevice(id) => controller.copy_device(id)?,
+        Action::PasteDevice(target, position) => {
+            controller.paste_device(target, position)?;
+        }
+        Action::ToggleFavorite(owner, index) => {
+            controller.toggle_favorite(owner, index)?;
+        }
         Action::DeviceBypass(id, bypass) => controller.set_device_bypass(id, bypass)?,
         Action::DeviceParam(id, index, value) => {
             controller.set_device_param(id, index, value)?;

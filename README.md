@@ -60,6 +60,9 @@ Quick start:
 - `cargo run --release -- --console` gives the text commands. Type `help`.
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.
+- Click a device box to select it: Delete, Ctrl+D, Ctrl+C and Ctrl+V remove,
+  duplicate, copy and paste it. Drag the name of a device to move it (Ctrl:
+  copy), also to a track header.
 
 ### Synth plugins
 
@@ -182,13 +185,23 @@ cargo test --workspace
   the transport plays, a meter moves, a file loads or the file dialog is
   open. Else it asks every 100 ms, so the controller still follows the device
   and the imports.
-- `sounder-ui` has the widgets (fader, pan slider, meters) and the display
-  logic (scales, meter ballistics, text formats). It depends only on `egui`
-  and `sounder-core`. It has no engine types.
-- `src/gui/params.rs` has the parameter controls of the device panel: a bar
+- `sounder-ui` has the widgets (fader, pan slider, meters, the knob of
+  `knob.rs`) and the display logic (scales, meter ballistics, text formats).
+  It depends only on `egui` and `sounder-core`. It has no engine types: the
+  knob works with a position from 0 to 1, the caller maps it to the value.
+- `src/gui/params.rs` has the parameter controls of the device panel: knobs
   with drag, fine drag (Shift), typed values and a right-click menu (MIDI
-  learn), collapsible sections from `ParamInfo::group`, and the name rules
-  that make a parameter gray when it has no effect (`params::inactive`).
+  learn, favorites), the sections of a device side by side (one section at a
+  time for plugins with more than 24 parameters), the favorites row, and the
+  name rules that make a parameter gray when it has no effect
+  (`params::inactive`).
+- `src/gui/layouts.rs` has the hand-made sections of the built-in devices
+  (parameter names in each section). A test checks that each layout names
+  each parameter one time.
+- `src/gui/devices.rs` has the device panel: the device selection and its
+  keys (Delete, Ctrl+D, Ctrl+C, Ctrl+V), the collapse of the boxes and the
+  drag of devices (egui drag and drop with the payload `DeviceDrag`). The
+  panel takes the keys of a selected device before the views read them.
 - `src/gui/menus.rs` has the right-click menus for tracks, instruments and
   effects. The Session view, the Arrangement view, the mixer and the device
   panel use them. A background area that takes the right-click is a
@@ -354,6 +367,12 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   clip launches are exact to the sample. Thus the chains call `process`.
 - The project model keeps each device as plain data (`DeviceModel`): ID,
   kind, parameter values and bypass. That is the saved state of a device.
+  A plugin reference (`PluginRef`) also keeps the favorite parameters, as
+  CLAP parameter IDs, so a new plugin version with other indices keeps them.
+- A copy of a device (duplicate, paste, a move to another channel) is a new
+  device with a new ID: the plugin host starts a new instance with the saved
+  state. A graph swap moves a device state only inside the same chain, so a
+  move to another chain cannot keep the running instance.
 - `sounder_engine::device_params` gives the parameter list of a device kind.
   The window and the console make their controls from this list.
 - Run the benchmarks with `cargo bench -p sounder-dsp` (devices and the warp stretch).

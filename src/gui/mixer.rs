@@ -72,17 +72,41 @@ pub fn show(
                         if strip.clicked() {
                             actions.push(Action::SelectTrack(track.id));
                         }
+                        super::devices::accept_device_drop(
+                            ui,
+                            &strip,
+                            ChannelTarget::Track(track.id),
+                            actions,
+                        );
                         strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
                     }
                     if project.tracks().is_empty() {
                         empty_hint(ui);
                     }
                     for ret in project.returns() {
-                        ui.push_id(("return", ret.id.0), |ui| {
-                            return_strip(ui, ret, meters, actions);
-                        });
+                        let response = ui
+                            .push_id(("return", ret.id.0), |ui| {
+                                return_strip(ui, ret, meters, actions);
+                            })
+                            .response;
+                        super::devices::accept_device_drop(
+                            ui,
+                            &response,
+                            ChannelTarget::Return(ret.id),
+                            actions,
+                        );
                     }
-                    master_strip(ui, project.master(), meters, limiter_gain, actions);
+                    let response = ui
+                        .scope(|ui| {
+                            master_strip(ui, project.master(), meters, limiter_gain, actions);
+                        })
+                        .response;
+                    super::devices::accept_device_drop(
+                        ui,
+                        &response,
+                        ChannelTarget::Master,
+                        actions,
+                    );
                 });
             });
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
@@ -345,7 +369,7 @@ fn learn_menu(response: &Response, target: LearnTarget, actions: &mut Vec<Action
 }
 
 /// Show the effects of a track as short lines with an on or off mark. A click
-/// shows the track in the device panel.
+/// selects the device in the device panel.
 fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
     if track.devices.is_empty() {
         ui.weak("No effects");
@@ -363,10 +387,13 @@ fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
                     .truncate()
                     .sense(Sense::click()),
             )
-            .on_hover_text("Click to show the track in the device panel")
+            .on_hover_text("Click to show the device in the device panel")
             .clicked()
         {
-            actions.push(Action::SelectTrack(track.id));
+            actions.push(Action::SelectDevice(
+                ChannelTarget::Track(track.id),
+                device.id,
+            ));
         }
     }
 }

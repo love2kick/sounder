@@ -324,7 +324,7 @@ pub fn device_menu(
 ) {
     let id = device.id;
     let midi = is_midi_track(controller, target);
-    ui.label(RichText::new(format!("{id} {}", device.name())).strong());
+    ui.label(RichText::new(device.name()).strong());
     ui.menu_button("Insert before", |ui| {
         effect_items(
             ui,
@@ -374,7 +374,26 @@ pub fn device_menu(
     }
     plugin_window_item(ui, controller, Owner::Device(id), actions);
     ui.separator();
-    if ui.button("Remove").clicked() {
+    if ui.button("Duplicate (Ctrl+D)").clicked() {
+        actions.push(Action::DuplicateDevice(id));
+        ui.close();
+    }
+    if ui.button("Copy (Ctrl+C)").clicked() {
+        actions.push(Action::CopyDevice(id));
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            controller.has_copied_device(),
+            Button::new("Paste after (Ctrl+V)"),
+        )
+        .clicked()
+    {
+        actions.push(Action::PasteDevice(target, Some(position + 1)));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Remove (Delete)").clicked() {
         actions.push(Action::RemoveDevice(id));
         ui.close();
     }

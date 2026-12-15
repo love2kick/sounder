@@ -2,8 +2,8 @@
 //! view of a MIDI clip on a drum track.
 
 use eframe::egui::{
-    self, Color32, ComboBox, CornerRadius, DragValue, Grid, Id, Pos2, Rect, RichText, Sense,
-    Slider, Stroke, StrokeKind, Ui, Vec2,
+    self, Color32, ComboBox, CornerRadius, DragValue, Id, Pos2, Rect, RichText, Sense, Slider,
+    Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::ParamInfo;
@@ -11,7 +11,8 @@ use sounder_dsp::drums::{self, PAD_PARAMS, PADS, VOICE, VOICE_NAMES, Voice, pad_
 use sounder_model::{InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Step, StepSettings, TrackId};
 
 use super::actions::Action;
-use super::params::param_control;
+use super::layouts;
+use super::params::{self, ParamTarget};
 use crate::controller::{ClipRef, Controller, LearnTarget};
 
 /// The size of a pad button.
@@ -19,9 +20,6 @@ const PAD_SIZE: Vec2 = Vec2::new(78.0, 44.0);
 
 /// The number of pad columns.
 const PAD_COLUMNS: usize = 4;
-
-/// The number of parameter columns of the selected pad.
-const PARAM_COLUMNS: usize = 3;
 
 /// The color of a pad with a sound, of a selected pad and of a step.
 const PAD_COLOR: Color32 = Color32::from_rgb(70, 82, 104);
@@ -96,27 +94,12 @@ pub fn show(
     let selected_id = Id::unique(("drum-pad", track.0));
     let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Drum machine").strong());
         if ui.button("Load kit…").clicked() {
             actions.push(Action::OpenKitDialog(track, false));
         }
         if ui.button("Save kit…").clicked() {
             actions.push(Action::OpenKitDialog(track, true));
         }
-        ui.separator();
-        let infos = drums::params();
-        let volume = instrument.params.get(drums::VOLUME).copied();
-        param_control(
-            ui,
-            controller,
-            ("drum-volume", track.0),
-            &infos[drums::VOLUME],
-            volume.unwrap_or(infos[drums::VOLUME].default),
-            true,
-            LearnTarget::Instrument(track, drums::VOLUME),
-            |value| Action::InstrumentParam(track, drums::VOLUME, value),
-            actions,
-        );
     });
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| pads(ui, controller, track, instrument, &mut selected, actions));
@@ -260,43 +243,53 @@ fn pad_params(
         }
     });
     let infos = drums::params();
-    Grid::new(("drum-pad-params", track.0))
-        .num_columns(PARAM_COLUMNS * 3)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            for param in 0..PAD_PARAMS {
-                let index = pad_param(pad, param);
-                let info = &infos[index];
-                // The name without the pad number: the title shows the pad.
-                let short = ParamInfo {
-                    name: info
-                        .name
-                        .split_once(' ')
-                        .and_then(|(_, rest)| rest.split_once(' '))
-                        .map_or(info.name, |(_, name)| name),
-                    ..*info
-                };
-                let value = instrument
-                    .params
-                    .get(index)
-                    .copied()
-                    .unwrap_or(info.default);
-                param_control(
-                    ui,
-                    controller,
-                    ("drum-param", track.0, index),
-                    &short,
-                    value,
-                    true,
-                    LearnTarget::Instrument(track, index),
-                    |value| Action::InstrumentParam(track, index, value),
-                    actions,
-                );
-                if (param + 1) % PARAM_COLUMNS == 0 {
-                    ui.end_row();
-                }
+    // The pad parameters without the pad number (the title shows the pad), then the volume.
+    let mut pad_infos: Vec<ParamInfo> = (0..PAD_PARAMS)
+        .map(|param| {
+            let info = infos[pad_param(pad, param)];
+            ParamInfo {
+                name: info
+                    .name
+                    .split_once(' ')
+                    .and_then(|(_, rest)| rest.split_once(' '))
+                    .map_or(info.name, |(_, name)| name),
+                ..info
             }
-        });
+        })
+        .collect();
+    pad_infos.push(infos[drums::VOLUME]);
+    let index_of = |local: usize| {
+        if local < PAD_PARAMS {
+            pad_param(pad, local)
+        } else {
+            drums::VOLUME
+        }
+    };
+    let values: Vec<f32> = (0..pad_infos.len())
+        .map(|local| {
+            let index = index_of(local);
+            instrument
+                .params
+                .get(index)
+                .copied()
+                .unwrap_or(infos[index].default)
+        })
+        .collect();
+    params::show_device(
+        ui,
+        controller,
+        ("drum-pad", track.0, pad),
+        &pad_infos,
+        &values,
+        Some(layouts::PAD),
+        &ParamTarget {
+            learn: |local| LearnTarget::Instrument(track, index_of(local)),
+            action: |local, value| Action::InstrumentParam(track, index_of(local), value),
+            favorites_of: None,
+            favorites: Vec::new(),
+        },
+        actions,
+    );
 }
 
 /// The settings of the step view: the clip settings or the defaults (1/16 notes).

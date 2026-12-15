@@ -23,8 +23,8 @@ use sounder_engine::{
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
 use sounder_model::{
-    AudioTimelineClip, AutomationTarget, ClipModel, History, Project, SlotClip, SlotModel,
-    SlotState, TimelineClip, TimelineContent,
+    AudioTimelineClip, AutomationTarget, ClipModel, DeviceModel, History, Project, SlotClip,
+    SlotModel, SlotState, TimelineClip, TimelineContent,
 };
 use sounder_plugin::{Catalog, PluginHost};
 
@@ -163,6 +163,8 @@ pub struct Controller {
     pool: Option<Arc<WorkerPool>>,
     load: CpuLoad,
     scenes: scenes::SceneState,
+    /// The device that [`Controller::copy_device`] copied.
+    device_clipboard: Option<DeviceModel>,
 }
 
 impl Controller {
@@ -199,6 +201,7 @@ impl Controller {
             pool: None,
             load: CpuLoad::default(),
             scenes: scenes::SceneState::default(),
+            device_clipboard: None,
         }
     }
 

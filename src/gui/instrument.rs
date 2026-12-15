@@ -8,12 +8,9 @@ use sounder_plugin::Owner;
 
 use super::actions::Action;
 use super::devices::plugin_status;
-use super::menus;
 use super::params::{self, ParamTarget};
+use super::{layouts, menus};
 use crate::controller::{Controller, LearnTarget};
-
-/// The number of parameter columns.
-const COLUMNS: usize = 3;
 
 /// The size of the sample drop zone of the sampler in points.
 const DROP_SIZE: [f32; 2] = [260.0, 36.0];
@@ -56,25 +53,31 @@ pub fn show(
         });
         return;
     };
-    if instrument.kind == InstrumentKind::Drums {
-        super::drums::show(ui, controller, track.id, instrument, actions);
-        return;
-    }
-
     let owner = Owner::Instrument(track.id);
+    let mut collapsed = false;
     ui.horizontal(|ui| {
+        collapsed =
+            super::devices::collapse_toggle(ui, egui::Id::unique(("instrument", track.id.0)));
         let mut title = instrument.name().to_owned();
         if let Some(preset) = controller.plugin_preset_name(owner) {
             title = format!("{title} · {preset}");
         }
-        ui.label(RichText::new(title).strong());
-        if instrument.plugin.is_some() {
+        ui.label(RichText::new(title).strong())
+            .on_hover_text("Click the box to select the instrument: Delete removes it.");
+        if instrument.plugin.is_some() && !collapsed {
             plugin_status(ui, controller, owner, actions);
         }
         if track.armed && keys {
             ui.weak("Press A to K to play (Z and X: octave).");
         }
     });
+    if collapsed {
+        return;
+    }
+    if instrument.kind == InstrumentKind::Drums {
+        super::drums::show(ui, controller, track.id, instrument, actions);
+        return;
+    }
     if instrument.kind == InstrumentKind::Sampler {
         sample_zone(
             ui,
@@ -85,16 +88,23 @@ pub fn show(
     }
 
     let id = track.id;
-    params::show_list(
+    let favorites = instrument
+        .plugin
+        .as_ref()
+        .map(sounder_model::PluginRef::favorite_indices)
+        .unwrap_or_default();
+    params::show_device(
         ui,
         controller,
         ("instrument", id.0),
         instrument_model_params(instrument),
         &instrument.params,
+        layouts::instrument_layout(instrument.kind),
         &ParamTarget {
-            columns: COLUMNS,
             learn: |index| LearnTarget::Instrument(id, index),
             action: |index, value| Action::InstrumentParam(id, index, value),
+            favorites_of: instrument.plugin.as_ref().map(|_| owner),
+            favorites,
         },
         actions,
     );

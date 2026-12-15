@@ -5,6 +5,7 @@ use sounder_engine::{InstrumentKind, TrackId};
 use sounder_model::InstrumentModel;
 
 use super::Controller;
+use super::devices::same_device;
 use super::midi::default_instrument;
 use crate::controller::LearnTarget;
 
@@ -137,7 +138,9 @@ impl Controller {
 
     /// Put a new instrument into a MIDI track, or remove its instrument (`None`).
     ///
-    /// The automation of the old instrument and its MIDI learn connections are removed.
+    /// An instrument of the same kind (the same plugin) stays as it is, with its
+    /// values, its samples and its plugin state. Else the automation of the old
+    /// instrument and its MIDI learn connections are removed.
     ///
     /// # Errors
     ///
@@ -159,6 +162,16 @@ impl Controller {
         } else {
             "Remove instrument"
         };
+        let old = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref());
+        if let (Some(new), Some(old)) = (&instrument, old)
+            && same_device(old.kind, old.plugin.as_ref(), new.kind, new.plugin.as_ref())
+        {
+            // The same kind keeps the values, the samples and the plugin state.
+            return Ok(());
+        }
         // Undo gives back the old plugin with its current state.
         self.store_plugin_states();
         self.checkpoint(label, None);
@@ -292,6 +305,16 @@ mod tests {
                 AutomationTarget::Instrument(0),
             )
             .unwrap();
+        controller.set_instrument_param(midi, 3, 900.0).unwrap();
+        let undo = controller.undo_label().map(str::to_owned);
+        // The same kind keeps the values and the automation: no change, no undo step.
+        controller
+            .set_instrument(midi, Some(InstrumentChoice::Builtin(InstrumentKind::Synth)))
+            .unwrap();
+        let track = controller.project().track(midi).unwrap();
+        assert_eq!(track.instrument.as_ref().unwrap().params[3], 900.0);
+        assert_eq!(track.automation.len(), 1);
+        assert_eq!(controller.undo_label().map(str::to_owned), undo);
         controller
             .set_instrument(
                 midi,

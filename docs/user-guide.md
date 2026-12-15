@@ -733,20 +733,54 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 
-The device panel at the bottom of the window:
+The device panel at the bottom of the window shows the devices of one
+channel as compact boxes, side by side. Each box has a title bar and knobs in
+sections. The built-in devices have fixed sections, for example "Low",
+"Mid 1", "Mid 2" and "High" for the EQ. A plugin has the sections of its
+parameter groups.
 
 | Control            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
 | Channel (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. |
-| + Add effect       | Add a device at the end of the chain. The large "+" at the end of the chain does the same. |
+| + Add effect       | Add a device at the end of the chain. The large "+" at the end of the chain does the same. Its menu also has "Paste device" when you copied a device. |
 | Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
+| Click on a box     | Select the device. The box gets a frame in the selection color. |
 | Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
+| ▾ and ▸            | Show only the title bar of the box, or show the knobs again.    |
 | ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
-| ◀ ▶                | Move the device in the chain.                                   |
+| Name               | Drag the name to move the device (see below).                   |
 | ✕                  | Remove the device.                                              |
-| Bar                | Drag to change a parameter. Shift + drag changes it in fine steps. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). |
+| Knob               | Drag up or down to change a parameter. Shift + drag changes it in fine steps. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). The value with its unit is below the knob. |
 | Menu               | Select a step of a stepped parameter.                           |
-| Right-click on a bar or a menu | Type a value, set the default value, MIDI learn, remove the MIDI connection. |
+| Right-click on a knob or a menu | Type a value, set the default value, add the parameter to the favorites or remove it (plugins), MIDI learn, remove the MIDI connection. |
+| Favorites          | A row of up to 8 parameters of a plugin above its sections. The project keeps the favorites. |
+| Section menu, ◀ ▶  | A plugin with more than 24 parameters shows one section at a time. Select the section with the tabs or, for more than 6 sections, with the menu and the arrows. |
+
+Keys for the selected device (a click outside the device panel ends the
+selection, then the keys go to the views again):
+
+| Keys     | Function                                                          |
+|----------|-------------------------------------------------------------------|
+| Delete   | Remove the device. For a selected instrument: remove the instrument. |
+| Ctrl+D   | Put a copy of the device directly after it.                       |
+| Ctrl+C   | Copy the device with its values (and the plugin state).           |
+| Ctrl+V   | Paste the copied device after the selected device. Also in another chain or on another track. |
+
+Move and copy devices with the mouse:
+
+- Drag the name of a device to another box. The line in the box shows the
+  new place: before the box (left half) or after it (right half).
+- Drop it on the "+" at the end of the chain to move it to the end.
+- Drop it on a track header in the Session view or the Arrangement view, or
+  on a mixer strip (also of a return track or the master), to move it to the
+  end of the chain of that channel.
+- Hold Ctrl at the drop to make a copy. The device then stays in its place.
+- A device that moves to another channel is a new device with the same values
+  and plugin state. Its automation lanes and MIDI learn connections are
+  removed. A move in the same chain keeps them.
+- "Replace" with a device of the same kind (or the same plugin) keeps the
+  values. For an instrument of the same kind, nothing changes.
+- All these changes are undo steps.
 
 - A value that you type can have a unit: `1.5k` or `1.5 kHz` is 1500 Hz,
   `250 ms` is 0.25 s, `40` is 40 % for a percent parameter.
@@ -1305,7 +1339,8 @@ the focus.
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the list of shortcuts.                      |
 | Esc            | Stop the wait of MIDI learn.                     |
-| Delete         | Remove the selected track. In the Arrangement view, only when no clip is selected. In the Session view, only when no slot is selected. |
+| Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip is selected, in the Session view only when no slot is selected. |
+| Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
 
 The views have more keys: see [Session view](#4-session-view), [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in
@@ -1456,6 +1491,11 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 | `addfx <CHANNEL> <KIND>`         | Add a device at the end of the chain.              |
 | `removefx <DEVICE>`              | Remove a device.                                   |
 | `movefx <DEVICE> <POSITION>`     | Move a device to a position in its chain (from 1). |
+| `movefxto <DEVICE> <CHANNEL>`    | Move a device to the end of the chain of another channel. |
+| `dupfx <DEVICE>`                 | Put a copy of a device directly after it.          |
+| `copyfx <DEVICE>`                | Copy a device with its values.                     |
+| `pastefx <CHANNEL>`              | Add the copied device at the end of the chain of a channel. |
+| `favorite <DEVICE> <N>`          | Add parameter N of a plugin device to its favorites, or remove it. |
 | `bypass <DEVICE> on`, `off`      | Turn the bypass of a device on or off.             |
 | `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24`.   |
 | `learnfx <DEVICE> <N>`           | Connect the next MIDI controller to parameter N.   |

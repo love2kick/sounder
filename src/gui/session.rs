@@ -27,7 +27,7 @@ use eframe::egui::{
     Sense, Slider, Stroke, Ui, vec2,
 };
 use sounder_core::time::TimeSignature;
-use sounder_engine::{LaunchMode, Quantization, TrackId};
+use sounder_engine::{ChannelTarget, LaunchMode, Quantization, TrackId};
 use sounder_model::{FollowAction, FollowKind, SceneModel, SlotState, TrackModel};
 
 use super::actions::Action;
@@ -570,6 +570,7 @@ fn track_header(
         actions.push(Action::SelectTrack(track.id));
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+    super::devices::accept_device_drop(ui, &response, ChannelTarget::Track(track.id), actions);
     response
 }
 

@@ -263,6 +263,16 @@ pub const GLOBAL: &[Binding] = &[
 /// The shortcuts of the views, for the Help list only: (place, keys, function).
 pub const LOCAL: &[(&str, &str, &str)] = &[
     (
+        "Device panel",
+        "Delete",
+        "Remove the selected device (click a device box to select it)",
+    ),
+    (
+        "Device panel",
+        "Ctrl+D, Ctrl+C, Ctrl+V",
+        "Duplicate, copy the selected device, paste the copy after it",
+    ),
+    (
         "Session, Mixer",
         "Delete",
         "Delete the selected track (click a track header to select it)",

@@ -298,5 +298,6 @@ fn unknown_plugin() -> PluginRef {
         version: String::new(),
         params: Vec::new(),
         state: Some(vec![1, 2, 3]),
+        favorites: Vec::new(),
     }
 }

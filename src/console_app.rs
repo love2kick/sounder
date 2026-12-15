@@ -442,6 +442,24 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
         }
         ConsoleCommand::MoveFx(id, position) => controller.move_device(id, position),
+        ConsoleCommand::MoveFxTo(id, target) => controller
+            .move_device_to(id, target, None, false)
+            .map(|new| println!("Device {new} on {target}.")),
+        ConsoleCommand::DupFx(id) => controller
+            .duplicate_device(id)
+            .map(|new| println!("Device {new}: a copy of {id}.")),
+        ConsoleCommand::CopyFx(id) => controller
+            .copy_device(id)
+            .map(|()| println!("Copied {id}.")),
+        ConsoleCommand::PasteFx(target) => controller
+            .paste_device(target, None)
+            .map(|new| println!("Device {new} on {target}.")),
+        ConsoleCommand::Favorite(id, index) => controller
+            .toggle_favorite(sounder_plugin::Owner::Device(id), index)
+            .map(|on| {
+                let state = if on { "a favorite" } else { "not a favorite" };
+                println!("Parameter {} of {id} is {state} now.", index + 1);
+            }),
         ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
         ConsoleCommand::FxParam(id, index, value) => {
             controller.set_device_param(id, index, value).map(|value| {
