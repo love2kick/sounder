@@ -29,6 +29,7 @@ use sounder_model::{
 
 use super::actions::Action;
 use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
+use super::menus;
 use crate::controller::{ClipRef, Controller};
 
 /// The width of the track header column in points.
@@ -56,18 +57,6 @@ const PEAK_BLOCK: usize = 256;
 
 /// The smallest distance in points between two drawn beat lines.
 const MIN_LINE_SPACING: f32 = 6.0;
-
-/// The track colors, in the order of the tracks.
-const TRACK_COLORS: [Color32; 8] = [
-    Color32::from_rgb(70, 130, 180),
-    Color32::from_rgb(200, 120, 60),
-    Color32::from_rgb(90, 160, 90),
-    Color32::from_rgb(170, 90, 160),
-    Color32::from_rgb(190, 170, 70),
-    Color32::from_rgb(80, 160, 160),
-    Color32::from_rgb(180, 80, 80),
-    Color32::from_rgb(120, 110, 190),
-];
 
 /// What a drag on a clip changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,6 +196,11 @@ impl ArrangementUi {
     }
 
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
+    /// Tell if a clip is selected.
+    pub fn has_selected_clip(&self) -> bool {
+        self.selected.is_some()
+    }
+
     /// Zoom in on the timeline by one step.
     pub fn zoom_in(&mut self) {
         self.zoom = (self.zoom * 1.5).min(MAX_ZOOM);
@@ -271,6 +265,8 @@ pub fn show(
         area.max,
     );
     handle_wheel(ui, &response, state);
+    // The area is below all rows: a right-click on the empty part adds a track.
+    response.context_menu(|ui| menus::add_menu(ui, controller, actions));
     if state.follow && settings.playing {
         follow_play_head(state, settings.position);
     }
@@ -317,6 +313,7 @@ pub fn show(
         if row.clicked() {
             state.selected_track = Some(track.id);
             state.selected = None;
+            actions.push(Action::SelectTrack(track.id));
         }
         if row.double_clicked()
             && let Some(position) = row.interact_pointer_pos()
@@ -344,7 +341,7 @@ pub fn show(
     }
 
     for (index, track) in tracks.iter().enumerate() {
-        let color = TRACK_COLORS[index % TRACK_COLORS.len()];
+        let color = menus::track_color(track, index);
         for clip in &track.clips {
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
@@ -845,12 +842,14 @@ fn track_headers(
         );
         if header.clicked() {
             state.selected_track = Some(track.id);
+            actions.push(Action::SelectTrack(track.id));
         }
+        header.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
         ui.painter().rect_filled(visible, 0.0, fill);
         ui.painter().rect_filled(
             Rect::from_min_size(row.min, Vec2::new(4.0, ROW_HEIGHT)).intersect(column),
             0.0,
-            TRACK_COLORS[index % TRACK_COLORS.len()],
+            menus::track_color(track, index),
         );
         let off_arrangement = controller
             .lane_status(track.id)

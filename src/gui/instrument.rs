@@ -8,6 +8,7 @@ use sounder_plugin::Owner;
 
 use super::actions::Action;
 use super::devices::{param_control, plugin_status};
+use super::menus;
 use crate::controller::{Controller, LearnTarget};
 
 /// The number of parameter columns.
@@ -16,6 +17,11 @@ const COLUMNS: usize = 3;
 /// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
 pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &mut Vec<Action>) {
     let Some(instrument) = &track.instrument else {
+        ui.label(RichText::new("No instrument").strong());
+        ui.weak("The notes go only to the MIDI output.");
+        ui.menu_button("+ Instrument", |ui| {
+            menus::instrument_menu(ui, controller, track, actions);
+        });
         return;
     };
 

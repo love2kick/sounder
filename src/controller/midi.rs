@@ -14,7 +14,7 @@ use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
 use sounder_model::{
     AutomationTarget, InstrumentModel, LaunchMode, MidiArrangementClip, MidiClip, SamplerSample,
-    SlotClip, SlotModel, TimelineContent, notes_from_recording,
+    SlotClip, SlotModel, TimelineContent, TrackModel, notes_from_recording,
 };
 
 use super::{Controller, NoticeKind, file_name};
@@ -44,6 +44,17 @@ pub enum LearnTarget {
 }
 
 impl LearnTarget {
+    /// Tell if the target is a part of a track: its channel, its instrument or one of its devices.
+    pub fn belongs_to(self, track: &TrackModel) -> bool {
+        match self {
+            Self::Volume(target) | Self::Pan(target) | Self::Mute(target) | Self::Solo(target) => {
+                target == ChannelTarget::Track(track.id)
+            }
+            Self::Instrument(id, _) => id == track.id,
+            Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
+        }
+    }
+
     /// The effect device of the target, or `None`.
     pub fn device(self) -> Option<DeviceId> {
         match self {
@@ -123,36 +134,6 @@ fn learned_volume(value: u8) -> f32 {
 
 impl Controller {
     // --- MIDI tracks and instruments ---
-
-    /// Add a MIDI track with an instrument, and arm it. Give its ID.
-    pub fn add_midi_track(&mut self, kind: InstrumentKind) -> TrackId {
-        let count = self
-            .project
-            .tracks()
-            .iter()
-            .filter(|t| t.instrument.as_ref().is_some_and(|i| i.kind == kind))
-            .count();
-        let name = match kind {
-            InstrumentKind::Synth => format!("Synth {}", count + 1),
-            InstrumentKind::Sampler => format!("Sampler {}", count + 1),
-            InstrumentKind::Plugin => format!("Plugin {}", count + 1),
-        };
-        self.add_instrument_track(&name, default_instrument(kind))
-    }
-
-    /// Add a MIDI track with the instrument `instrument`. Give its ID.
-    pub(crate) fn add_instrument_track(
-        &mut self,
-        name: &str,
-        instrument: InstrumentModel,
-    ) -> TrackId {
-        self.checkpoint("Add MIDI track", None);
-        let id = self.project.add_midi_track(name, instrument);
-        self.rebuild_graph();
-        // A new MIDI track is ready to play: it takes the arm from the other tracks.
-        let _ = self.set_armed(id, true);
-        id
-    }
 
     /// Set a parameter of the instrument of a track. Give the value in the parameter range.
     ///

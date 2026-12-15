@@ -5,15 +5,18 @@
 //! name, an "On" switch (bypass), move buttons, a remove button and one
 //! control for each parameter. The controls come from the parameter list of
 //! the device, so all devices use the same panel code.
+//!
+//! A right-click on a box opens its menu (see [`super::menus`]). A right-click
+//! on the empty part of the chain adds an effect at the end.
 
-use eframe::egui::{ComboBox, Frame, Grid, RichText, ScrollArea, Slider, Ui};
+use eframe::egui::{ComboBox, Frame, Grid, Response, RichText, ScrollArea, Slider, Ui};
 use sounder_dsp::ParamInfo;
-use sounder_engine::{ChannelTarget, DeviceKind, model_params};
+use sounder_engine::{ChannelTarget, model_params};
 use sounder_model::{DeviceModel, Project};
 use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
-use super::instrument;
+use super::{instrument, menus};
 use crate::controller::{Controller, LearnTarget};
 
 /// The width of a parameter slider in points.
@@ -49,18 +52,10 @@ pub fn show(
             });
         let target = *selected;
         ui.menu_button("+ Add effect", |ui| {
-            for kind in DeviceKind::ALL {
-                if ui.button(kind.name()).clicked() {
-                    actions.push(Action::AddDevice(target, kind));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            plugin_menu(
+            menus::effect_items(
                 ui,
                 controller,
-                false,
-                |id| Action::AddPluginDevice(target, id),
+                |choice| Action::InsertDevice(target, None, choice),
                 actions,
             );
         });
@@ -78,17 +73,48 @@ pub fn show(
                 if let ChannelTarget::Track(id) = target
                     && let Some(track) = project.track(id).filter(|t| t.is_midi())
                 {
-                    device_frame(ui, |ui| instrument::show(ui, controller, track, actions));
+                    let response = device_frame(ui, ("instrument box", id.0), |ui| {
+                        instrument::show(ui, controller, track, actions);
+                    });
+                    response.context_menu(|ui| {
+                        menus::instrument_menu(ui, controller, track, actions);
+                    });
                 }
                 let devices = project.devices(target).unwrap_or_default();
                 for (position, device) in devices.iter().enumerate() {
-                    device_frame(ui, |ui| {
+                    let response = device_frame(ui, ("device box", device.id.0), |ui| {
                         device_box(ui, controller, device, position, devices.len(), actions);
                     });
+                    response.context_menu(|ui| {
+                        menus::device_menu(
+                            ui,
+                            controller,
+                            target,
+                            device,
+                            position,
+                            devices.len(),
+                            actions,
+                        );
+                    });
                 }
-                if devices.is_empty() {
-                    ui.weak("No effects. \"+ Add effect\" adds one.");
-                }
+                let hint = if devices.is_empty() {
+                    "No effects. Right-click here or use \"+ Add effect\"."
+                } else {
+                    "Right-click here to add an effect."
+                };
+                let empty = menus::clickable(ui, ("empty chain", target), |ui| {
+                    ui.set_min_size(eframe::egui::vec2(ui.available_width().max(160.0), 40.0));
+                    ui.weak(hint);
+                });
+                empty.context_menu(|ui| {
+                    ui.label(RichText::new("Add an effect").strong());
+                    menus::effect_items(
+                        ui,
+                        controller,
+                        |choice| Action::InsertDevice(target, None, choice),
+                        actions,
+                    );
+                });
             });
         });
 }
@@ -129,10 +155,17 @@ fn channel_name(project: &Project, target: ChannelTarget) -> String {
     format!("{target} {}", name.unwrap_or_default())
 }
 
-fn device_frame(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    Frame::group(ui.style()).show(ui, |ui| {
-        ui.vertical(contents);
-    });
+/// Show a device box. Give the response of its background for the right-click menu.
+fn device_frame(
+    ui: &mut Ui,
+    id_salt: impl eframe::egui::AsIdSalt,
+    contents: impl FnOnce(&mut Ui),
+) -> Response {
+    menus::clickable(ui, id_salt, |ui| {
+        Frame::group(ui.style()).show(ui, |ui| {
+            ui.vertical(contents);
+        });
+    })
 }
 
 /// Show one effect device: the header with the switches and the parameter controls.

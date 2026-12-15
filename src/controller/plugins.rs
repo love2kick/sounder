@@ -10,8 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use sounder_engine::{ChannelTarget, DeviceId, TrackId};
-use sounder_model::{InstrumentKind, InstrumentModel};
+use sounder_engine::ChannelTarget;
 use sounder_plugin::catalog::{self, Scanner};
 use sounder_plugin::{Catalog, Owner, PluginStatus};
 
@@ -108,54 +107,6 @@ impl Controller {
         self.plugins.catalog()
     }
 
-    /// Add a plugin effect at the end of the chain of a channel. Give its device ID.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the channel does not exist or the plugin does not load.
-    pub fn add_plugin_device(
-        &mut self,
-        target: ChannelTarget,
-        plugin_id: &str,
-    ) -> Result<DeviceId, String> {
-        if !self.project.has_channel(target) {
-            return Err(format!("No channel {target}."));
-        }
-        let (plugin, values) = self
-            .plugins
-            .describe(plugin_id)
-            .map_err(|e| e.to_string())?;
-        let name = plugin.name.clone();
-        self.checkpoint("Add plugin", None);
-        let id = self
-            .project
-            .add_plugin_device(target, plugin, values)
-            .ok_or_else(|| format!("No channel {target}."))?;
-        self.rebuild_graph();
-        self.notice(NoticeKind::Info, format!("Added {name} as {id}."));
-        Ok(id)
-    }
-
-    /// Add a MIDI track with a plugin instrument. Give the track ID.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the plugin does not load.
-    pub fn add_plugin_track(&mut self, plugin_id: &str) -> Result<TrackId, String> {
-        let (plugin, values) = self
-            .plugins
-            .describe(plugin_id)
-            .map_err(|e| e.to_string())?;
-        let name = plugin.name.clone();
-        let instrument = InstrumentModel {
-            kind: InstrumentKind::Plugin,
-            params: values,
-            sample: None,
-            plugin: Some(plugin),
-        };
-        Ok(self.add_instrument_track(&name, instrument))
-    }
-
     /// The state of the plugin of `owner`, or `None` if `owner` has no plugin.
     pub fn plugin_status(&self, owner: Owner) -> Option<PluginStatus> {
         self.plugins.status(owner)
@@ -188,7 +139,8 @@ impl Controller {
 
     /// Save the current state of each running plugin into the project.
     ///
-    /// Call this before a save, an autosave, an export and an engine restart.
+    /// Call this before a save, an autosave, an export, an engine restart and an
+    /// edit that removes or copies a plugin (for undo and for the copy).
     pub(crate) fn store_plugin_states(&mut self) {
         let (mut devices, mut instruments) = self.project.plugin_models_mut();
         self.plugins.store_states(&mut devices, &mut instruments);

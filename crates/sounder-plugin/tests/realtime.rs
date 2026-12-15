@@ -53,7 +53,7 @@ fn engine_with_plugins_does_not_allocate() {
     let mut host = host();
     let mut project = Project::new();
     let synth_model = instrument(&mut host, SINE_ID);
-    let track = project.add_midi_track("Plugin synth", synth_model);
+    let track = project.add_midi_track("Plugin synth", Some(synth_model));
     let gain = device(&mut host, 0, GAIN_ID);
     let plugin = gain.plugin.clone().unwrap();
     project

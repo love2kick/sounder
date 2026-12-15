@@ -91,16 +91,21 @@ pub struct SendModel {
     pub pre_fader: bool,
 }
 
-/// A track: an audio track, or a MIDI track with an instrument.
+/// A track: an audio track, or a MIDI track with or without an instrument.
 #[derive(Debug, Clone)]
 pub struct TrackModel {
     /// The track ID.
     pub id: TrackId,
     /// The name for people.
     pub name: String,
+    /// The color: an index into the palette of the window. `None` uses the color of the position.
+    pub color: Option<u8>,
     /// The clips on the timeline (the arrangement clips), sorted by start.
     pub clips: Vec<TimelineClip>,
-    /// The instrument. `Some` makes the track a MIDI track.
+    /// Tells if the track is a MIDI track: it plays MIDI clips and gets the MIDI input.
+    pub midi: bool,
+    /// The instrument of a MIDI track. A MIDI track without an instrument
+    /// sends its notes only to the MIDI output. An audio track has none.
     pub instrument: Option<InstrumentModel>,
     /// Tells if the track records: a MIDI track gets the MIDI input and records
     /// into its slots, an audio track records the audio input on the timeline.
@@ -122,7 +127,7 @@ pub struct TrackModel {
 impl TrackModel {
     /// Tell if the track is a MIDI track.
     pub fn is_midi(&self) -> bool {
-        self.instrument.is_some()
+        self.midi
     }
 
     /// The source file of the first clip with a file, or `None`.
@@ -299,7 +304,9 @@ impl Project {
         self.tracks.push(TrackModel {
             id,
             name: name.into(),
+            color: None,
             clips: Vec::new(),
+            midi: false,
             instrument: None,
             armed: false,
             midi_out: false,
@@ -326,23 +333,102 @@ impl Project {
         id
     }
 
-    /// Add a MIDI track with an instrument. Give its ID.
+    /// Add a MIDI track with an instrument, or without one (`None`). Give its ID.
     pub fn add_midi_track(
         &mut self,
         name: impl Into<String>,
-        instrument: InstrumentModel,
+        instrument: Option<InstrumentModel>,
     ) -> TrackId {
         let id = self.add_track(name);
         if let Some(track) = self.track_mut(id) {
-            track.instrument = Some(instrument);
+            track.midi = true;
+            track.instrument = instrument;
         }
         id
     }
 
     /// Remove a track. Give the removed track.
     pub fn remove_track(&mut self, id: TrackId) -> Option<TrackModel> {
-        let index = self.tracks.iter().position(|t| t.id == id)?;
+        let index = self.track_index(id)?;
         Some(self.tracks.remove(index))
+    }
+
+    /// The position of a track in the track list, or `None`.
+    pub fn track_index(&self, id: TrackId) -> Option<usize> {
+        self.tracks.iter().position(|t| t.id == id)
+    }
+
+    /// Move a track to `index` in the track list. An index after the end moves it to the end.
+    ///
+    /// Gives `false` if the track does not exist.
+    pub fn move_track(&mut self, id: TrackId, index: usize) -> bool {
+        let Some(from) = self.track_index(id) else {
+            return false;
+        };
+        let track = self.tracks.remove(from);
+        let index = index.min(self.tracks.len());
+        self.tracks.insert(index, track);
+        true
+    }
+
+    /// Put a copy of a track directly after it. Give the ID of the copy.
+    ///
+    /// The copy gets new IDs for itself, its timeline clips and its devices.
+    /// The automation lanes and clip envelopes of the devices follow the new
+    /// device IDs. The copy is not armed. Gives `None` if the track does not exist.
+    pub fn duplicate_track(&mut self, id: TrackId) -> Option<TrackId> {
+        let index = self.track_index(id)?;
+        let mut copy = self.tracks[index].clone();
+        copy.id = TrackId(self.next_track);
+        self.next_track += 1;
+        copy.armed = false;
+        for clip in &mut copy.clips {
+            clip.id = self.new_clip_id();
+        }
+        let mut new_ids = Vec::new();
+        for device in &mut copy.devices {
+            let new = DeviceId(self.next_device);
+            self.next_device += 1;
+            new_ids.push((device.id, new));
+            device.id = new;
+        }
+        let follow = |lane: &mut AutomationLane| {
+            if let AutomationTarget::Device(old, param) = lane.target
+                && let Some(&(_, new)) = new_ids.iter().find(|(from, _)| *from == old)
+            {
+                lane.target = AutomationTarget::Device(new, param);
+            }
+        };
+        copy.automation.iter_mut().for_each(&follow);
+        copy.slots
+            .iter_mut()
+            .flatten()
+            .flat_map(|slot| &mut slot.envelopes)
+            .for_each(&follow);
+        let copy_id = copy.id;
+        self.tracks.insert(index + 1, copy);
+        Some(copy_id)
+    }
+
+    /// Put an instrument into a MIDI track, or remove its instrument (`None`).
+    /// Give the old instrument.
+    ///
+    /// The automation lanes and the clip envelopes of the old instrument
+    /// parameters are removed. Gives `None` if the track does not exist or is
+    /// not a MIDI track.
+    pub fn set_instrument(
+        &mut self,
+        id: TrackId,
+        instrument: Option<InstrumentModel>,
+    ) -> Option<Option<InstrumentModel>> {
+        let track = self.track_mut(id).filter(|t| t.midi)?;
+        let old = std::mem::replace(&mut track.instrument, instrument);
+        let keep = |lane: &AutomationLane| !matches!(lane.target, AutomationTarget::Instrument(_));
+        track.automation.retain(keep);
+        for slot in track.slots.iter_mut().flatten() {
+            slot.envelopes.retain(keep);
+        }
+        Some(old)
     }
 
     /// The track with the ID `id`.
@@ -626,6 +712,24 @@ impl Project {
         Some(id)
     }
 
+    /// Insert a device at `position` in the chain of a channel. `None` or a
+    /// position after the end adds it at the end. Give its ID, or `None` if
+    /// the channel does not exist.
+    pub fn insert_device(
+        &mut self,
+        target: ChannelTarget,
+        position: Option<usize>,
+        kind: DeviceKind,
+        params: Vec<f32>,
+        plugin: Option<PluginRef>,
+    ) -> Option<DeviceId> {
+        let id = self.push_device(target, kind, params, plugin)?;
+        if let Some(position) = position {
+            self.move_device(id, position);
+        }
+        Some(id)
+    }
+
     /// Give the channel and the chain position of a device, or `None`.
     pub fn device_location(&self, id: DeviceId) -> Option<(ChannelTarget, usize)> {
         let tracks = self
@@ -868,18 +972,120 @@ mod tests {
     fn midi_track_has_instrument() {
         let mut project = Project::new();
         let audio = project.add_track("a");
-        let midi = project.add_midi_track(
-            "synth",
-            crate::InstrumentModel {
-                kind: crate::InstrumentKind::Synth,
-                params: vec![0.0; 3],
-                sample: None,
-                plugin: None,
-            },
-        );
+        let midi = project.add_midi_track("synth", Some(synth()));
         assert!(!project.track(audio).unwrap().is_midi());
         assert!(project.track(midi).unwrap().is_midi());
         assert!(!project.track(midi).unwrap().armed);
+    }
+
+    fn synth() -> crate::InstrumentModel {
+        crate::InstrumentModel {
+            kind: crate::InstrumentKind::Synth,
+            params: vec![0.0; 3],
+            sample: None,
+            plugin: None,
+        }
+    }
+
+    #[test]
+    fn set_instrument_replaces_and_removes_instrument_and_its_lanes() {
+        let mut project = Project::new();
+        let audio = project.add_track("a");
+        let midi = project.add_midi_track("m", Some(synth()));
+        let track = project.track_mut(midi).unwrap();
+        track.automation = vec![
+            AutomationLane::new(AutomationTarget::Instrument(0)),
+            AutomationLane::new(AutomationTarget::Volume),
+        ];
+        assert!(project.set_instrument(audio, None).is_none());
+        let old = project.set_instrument(midi, None).unwrap();
+        assert!(old.is_some());
+        let track = project.track(midi).unwrap();
+        assert!(track.is_midi() && track.instrument.is_none());
+        assert_eq!(track.automation.len(), 1);
+        assert_eq!(track.automation[0].target, AutomationTarget::Volume);
+        assert!(matches!(
+            project.set_instrument(midi, Some(synth())),
+            Some(None)
+        ));
+    }
+
+    #[test]
+    fn move_track_changes_order() {
+        let mut project = Project::new();
+        let a = project.add_track("a");
+        let b = project.add_track("b");
+        let c = project.add_track("c");
+        assert!(project.move_track(c, 0));
+        assert!(project.move_track(a, 99));
+        let order: Vec<_> = project.tracks().iter().map(|t| t.id).collect();
+        assert_eq!(order, [c, b, a]);
+        assert!(!project.move_track(TrackId(9), 0));
+        assert_eq!(project.track_index(b), Some(1));
+    }
+
+    #[test]
+    fn duplicate_track_gets_new_ids_and_follows_devices() {
+        let mut project = Project::new();
+        let a = project.add_track("a");
+        project.add_track("b");
+        let target = ChannelTarget::Track(a);
+        let eq = project.add_device(target, DeviceKind::Eq, vec![]).unwrap();
+        project.track_mut(a).unwrap().automation =
+            vec![AutomationLane::new(AutomationTarget::Device(eq, 2))];
+        project.track_mut(a).unwrap().armed = true;
+        project.add_scene("s");
+        let mut with_lane = slot("x");
+        with_lane.envelopes = vec![AutomationLane::new(AutomationTarget::Device(eq, 1))];
+        project.set_slot(a, 0, Some(with_lane));
+
+        let copy = project.duplicate_track(a).unwrap();
+        assert_eq!(project.track_index(copy), Some(1));
+        let track = project.track(copy).unwrap();
+        assert!(!track.armed);
+        assert_eq!(track.name, "a");
+        let new_eq = track.devices[0].id;
+        assert_ne!(new_eq, eq);
+        assert_eq!(
+            track.automation[0].target,
+            AutomationTarget::Device(new_eq, 2)
+        );
+        let envelope = &project.slot(copy, 0).unwrap().envelopes[0];
+        assert_eq!(envelope.target, AutomationTarget::Device(new_eq, 1));
+        // The original keeps its device.
+        assert_eq!(project.device_location(eq), Some((target, 0)));
+        assert!(project.duplicate_track(TrackId(9)).is_none());
+    }
+
+    #[test]
+    fn insert_device_at_position() {
+        let mut project = Project::new();
+        let target = ChannelTarget::Track(project.add_track("a"));
+        let a = project.add_device(target, DeviceKind::Eq, vec![]).unwrap();
+        let b = project
+            .insert_device(target, Some(0), DeviceKind::Delay, vec![], None)
+            .unwrap();
+        let c = project
+            .insert_device(target, None, DeviceKind::Reverb, vec![], None)
+            .unwrap();
+        let order: Vec<_> = project
+            .devices(target)
+            .unwrap()
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(order, [b, a, c]);
+        assert!(
+            project
+                .insert_device(
+                    ChannelTarget::Track(TrackId(9)),
+                    None,
+                    DeviceKind::Eq,
+                    vec![],
+                    None
+                )
+                .is_none()
+        );
     }
 
     #[test]

@@ -31,6 +31,9 @@ Transport:
 Tracks:
   load <PATH>         Load an audio file into a new track. The clip starts at bar 1.
   tracks              Show the tracks.
+  audiotrack          Add an empty audio track.
+  duptrack <TRACK>    Put a copy of a track with its clips and devices after it.
+  rename <TRACK> <NAME>    Give a track a new name.
   remove <TRACK>      Remove a track.
 Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like 5 or 5.3):
   clips               Show the timeline clips of all tracks.
@@ -102,8 +105,9 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
-MIDI (a MIDI track has an instrument; the armed track gets the MIDI input):
-  miditrack synth|sampler  Add a MIDI track with an instrument and arm it.
+MIDI (the armed MIDI track gets the MIDI input):
+  miditrack synth|sampler|none  Add a MIDI track with an instrument (or none) and arm it.
+  instrument <TRACK> synth|sampler|none  Replace or remove the instrument of a MIDI track.
   mididevices         Show the MIDI input and output ports with their numbers.
   midiin <N>|off      Use MIDI input port N, or close the input.
   midiout <N>|off     Use MIDI output port N, or close the output.
@@ -182,6 +186,12 @@ pub enum ConsoleCommand {
     Load(PathBuf),
     /// Show the tracks.
     Tracks,
+    /// Add an empty audio track.
+    AudioTrack,
+    /// Put a copy of a track after it.
+    DuplicateTrack(TrackId),
+    /// Give a track a new name.
+    Rename(TrackId, String),
     /// Remove a track.
     Remove(TrackId),
     /// Set the volume of a mixer channel as a linear gain.
@@ -318,8 +328,10 @@ pub enum ConsoleCommand {
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if a slot clip repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
-    /// Add a MIDI track with an instrument.
-    MidiTrack(InstrumentKind),
+    /// Add a MIDI track with an instrument, or without one (`None`).
+    MidiTrack(Option<InstrumentKind>),
+    /// Replace the instrument of a MIDI track, or remove it (`None`).
+    Instrument(TrackId, Option<InstrumentKind>),
     /// Show the MIDI ports.
     MidiDevices,
     /// Open MIDI input port N (from 1), or close the input (`None`).
@@ -586,6 +598,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("metro", [state]) => ConsoleCommand::Metronome(parse_on_off(state)?),
         ("tracks", []) => ConsoleCommand::Tracks,
         ("remove", [track]) => ConsoleCommand::Remove(parse_track(track)?),
+        ("audiotrack", []) => ConsoleCommand::AudioTrack,
+        ("duptrack", [track]) => ConsoleCommand::DuplicateTrack(parse_track(track)?),
+        ("rename", [track, name @ ..]) if !name.is_empty() => {
+            ConsoleCommand::Rename(parse_track(track)?, name.join(" "))
+        }
         ("gain", [target, gain]) => ConsoleCommand::Gain(
             parse_target(target)?,
             parse_gain(gain, MAX_CHANNEL_GAIN_DB)?,
@@ -757,9 +774,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             parse_scene(scene)?,
             parse_on_off(state)?,
         ),
-        ("miditrack", [kind]) => ConsoleCommand::MidiTrack(
-            InstrumentKind::parse(kind).ok_or("Type `miditrack synth` or `miditrack sampler`.")?,
-        ),
+        ("miditrack", [kind]) => ConsoleCommand::MidiTrack(parse_instrument(kind)?),
+        ("instrument", [track, kind]) => {
+            ConsoleCommand::Instrument(parse_track(track)?, parse_instrument(kind)?)
+        }
         ("mididevices", []) => ConsoleCommand::MidiDevices,
         ("midiin", ["off"]) => ConsoleCommand::MidiIn(None),
         ("midiin", [port]) => ConsoleCommand::MidiIn(Some(parse_port(port)?)),
@@ -814,7 +832,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
-            | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
+            | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
             | "rescan" | "addplugin" | "plugintrack" | "window"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
@@ -902,6 +920,17 @@ fn parse_bar(value: &str) -> Result<u64, String> {
         return Err("Bars start at 1.".into());
     }
     Ok(bar)
+}
+
+/// Read an instrument: `synth`, `sampler`, or `none` for no instrument.
+fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
+    match value {
+        "none" => Ok(None),
+        _ => InstrumentKind::parse(value)
+            .filter(|kind| *kind != InstrumentKind::Plugin)
+            .map(Some)
+            .ok_or_else(|| format!("`{value}` is not an instrument. Type synth, sampler or none.")),
+    }
 }
 
 fn parse_track(value: &str) -> Result<TrackId, String> {
@@ -1582,6 +1611,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_track_edit_commands() {
+        assert_eq!(parse("audiotrack"), Ok(Some(ConsoleCommand::AudioTrack)));
+        assert_eq!(
+            parse("duptrack 2"),
+            Ok(Some(ConsoleCommand::DuplicateTrack(TrackId(2))))
+        );
+        assert_eq!(
+            parse("rename 2 Lead synth"),
+            Ok(Some(ConsoleCommand::Rename(
+                TrackId(2),
+                "Lead synth".into()
+            )))
+        );
+        assert!(parse("rename 2").is_err());
+    }
+
+    #[test]
     fn rejects_unknown_command() {
         assert!(parse("rewind").is_err());
         assert!(parse("freq 440 880").is_err());
@@ -1591,9 +1637,21 @@ mod tests {
     fn reads_midi_commands() {
         assert_eq!(
             parse("miditrack synth"),
-            Ok(Some(ConsoleCommand::MidiTrack(InstrumentKind::Synth)))
+            Ok(Some(ConsoleCommand::MidiTrack(Some(InstrumentKind::Synth))))
         );
         assert!(parse("miditrack organ").is_err());
+        assert_eq!(
+            parse("miditrack none"),
+            Ok(Some(ConsoleCommand::MidiTrack(None)))
+        );
+        assert_eq!(
+            parse("instrument 4 sampler"),
+            Ok(Some(ConsoleCommand::Instrument(
+                TrackId(4),
+                Some(InstrumentKind::Sampler)
+            )))
+        );
+        assert!(parse("instrument 4 plugin").is_err());
         assert_eq!(parse("midiin 2"), Ok(Some(ConsoleCommand::MidiIn(Some(1)))));
         assert_eq!(
             parse("midiout off"),

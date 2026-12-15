@@ -57,6 +57,8 @@ Quick start:
 - "Settings" in the status bar (Ctrl+,) selects the audio and MIDI devices,
   the theme and the worker threads.
 - `cargo run --release -- --console` gives the text commands. Type `help`.
+- Right-click a track header, a mixer strip, a device box or an empty area
+  to add or remove tracks, instruments and effects.
 
 ### Release package
 
@@ -142,6 +144,11 @@ cargo test --workspace
 - `sounder-ui` has the widgets (fader, pan slider, meters) and the display
   logic (scales, meter ballistics, text formats). It depends only on `egui`
   and `sounder-core`. It has no engine types.
+- `src/gui/menus.rs` has the right-click menus for tracks, instruments and
+  effects. The Session view, the Arrangement view, the mixer and the device
+  panel use them. A background area that takes the right-click is a
+  `UiBuilder::sense` scope: egui puts it below the widgets in it, so the
+  widgets get their clicks first.
 - The window code is in the binary, not in `sounder-ui`, because it needs the
   controller. The controller needs the engine, the model and the I/O crates.
   Thus `sounder-ui` stays small and easy to test.
@@ -441,8 +448,10 @@ notes): a plugin host process with shared-memory audio.
 - Unsaved changes: the controller compares the file text of the current
   project with the text of the last save (at most every 500 ms). Thus each
   change of the model counts, without change flags.
-- `migrate` in `project_file.rs` is the place for the conversion of older
-  format versions.
+- `migrate` in `project_file.rs` changes a file of an older format version
+  after the parse. Version 2 (phase 14) adds the `midi` flag of a track: a
+  MIDI track can have no instrument. A version 1 file gets `midi` from its
+  instrument. Version 2 also adds the optional track `color`.
 
 ### Offline render and export
 
@@ -487,6 +496,8 @@ for the engine without an audio device.
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `src/controller/load.rs` | CPU load of the engine and of each track    |
+| `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
+| `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |

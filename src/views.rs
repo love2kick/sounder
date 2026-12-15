@@ -94,9 +94,10 @@ fn cell(text: &str) -> String {
 /// Show the tracks: kind, arm state and number of timeline clips.
 pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize) {
     for track in project.tracks() {
-        let kind = match &track.instrument {
-            Some(instrument) => format!("MIDI, {}", instrument.kind.label()),
-            None => "audio".to_owned(),
+        let kind = match (&track.instrument, track.is_midi()) {
+            (Some(instrument), _) => format!("MIDI, {}", instrument.kind.label()),
+            (None, true) => "MIDI, no instrument".to_owned(),
+            (None, false) => "audio".to_owned(),
         };
         let clips = match track.clips.len() {
             0 => "no timeline clips".to_owned(),
@@ -347,7 +348,7 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
     let instrument = project
         .track(track)
         .and_then(|t| t.instrument.as_ref())
-        .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+        .ok_or_else(|| format!("Track {track} has no instrument."))?;
     println!("Track {track}: {}", instrument.name());
     print_param_list(instrument_model_params(instrument), &instrument.params);
     Ok(())

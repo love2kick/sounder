@@ -1,4 +1,4 @@
-//! Effect devices: add, remove, move, bypass and parameter changes.
+//! Effect devices: add, insert, replace, remove, move, bypass and parameter changes.
 //!
 //! A change of the chain (add, remove, move) or of a latency (compressor
 //! lookahead) makes a new render graph. Other parameter changes and the
@@ -10,32 +10,73 @@ use sounder_engine::{
     param_changes_latency,
 };
 
-use sounder_model::AutomationTarget;
+use sounder_model::{AutomationTarget, PluginRef};
 
 use super::Controller;
 
+/// An effect device: a built-in effect or a CLAP plugin effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceChoice {
+    /// A built-in effect with default values.
+    Builtin(DeviceKind),
+    /// A CLAP effect (plugin ID).
+    Plugin(String),
+}
+
 impl Controller {
-    /// Add a device with default values at the end of the chain of a channel. Give its ID.
+    /// Insert a device with default values at `position` (from 0) in the chain
+    /// of a channel. `None` adds it at the end. Give its ID.
     ///
     /// # Errors
     ///
-    /// Gives a message if the channel does not exist.
-    pub fn add_device(
+    /// Gives a message if the channel does not exist or a plugin does not load.
+    pub fn insert_device(
         &mut self,
         target: ChannelTarget,
-        kind: DeviceKind,
+        position: Option<usize>,
+        choice: &DeviceChoice,
     ) -> Result<DeviceId, String> {
         if !self.project.has_channel(target) {
             return Err(format!("No channel {target}."));
         }
+        let (kind, params, plugin) = self.device_model(choice)?;
         self.checkpoint("Add device", None);
-        let params = defaults(device_params(kind));
         let id = self
             .project
-            .add_device(target, kind, params)
+            .insert_device(target, position, kind, params, plugin)
             .ok_or_else(|| format!("No channel {target}."))?;
         self.rebuild_graph();
         Ok(id)
+    }
+
+    /// Put a new device with default values in the place of a device. Give the new ID.
+    ///
+    /// The automation and the MIDI learn connections of the old device are removed.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device does not exist or a plugin does not load.
+    pub fn replace_device(
+        &mut self,
+        id: DeviceId,
+        choice: &DeviceChoice,
+    ) -> Result<DeviceId, String> {
+        let (target, position) = self
+            .project
+            .device_location(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        let (kind, params, plugin) = self.device_model(choice)?;
+        // Undo gives back the old plugin with its current state.
+        self.store_plugin_states();
+        self.checkpoint("Replace device", None);
+        self.project.remove_device(id);
+        self.forget_device_learn(id);
+        let new = self
+            .project
+            .insert_device(target, Some(position), kind, params, plugin)
+            .ok_or_else(|| format!("No channel {target}."))?;
+        self.rebuild_graph();
+        Ok(new)
     }
 
     /// Remove a device.
@@ -47,15 +88,34 @@ impl Controller {
         self.project
             .device(id)
             .ok_or_else(|| format!("No device {id}."))?;
+        self.store_plugin_states();
         self.checkpoint("Remove device", None);
         self.project
             .remove_device(id)
             .ok_or_else(|| format!("No device {id}."))?;
+        self.forget_device_learn(id);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    fn forget_device_learn(&mut self, id: DeviceId) {
         self.learn
             .map
             .retain(|(_, target)| target.device() != Some(id));
-        self.rebuild_graph();
-        Ok(())
+    }
+
+    /// Give the kind, the default values and the plugin reference of a new device.
+    fn device_model(
+        &mut self,
+        choice: &DeviceChoice,
+    ) -> Result<(DeviceKind, Vec<f32>, Option<PluginRef>), String> {
+        match choice {
+            DeviceChoice::Builtin(kind) => Ok((*kind, defaults(device_params(*kind)), None)),
+            DeviceChoice::Plugin(id) => {
+                let (plugin, values) = self.plugins.describe(id).map_err(|e| e.to_string())?;
+                Ok((DeviceKind::Plugin, values, Some(plugin)))
+            }
+        }
     }
 
     /// Move a device to `position` (from 0) in its chain.
@@ -131,5 +191,76 @@ impl Controller {
             self.touch_parameter(track, AutomationTarget::Device(id, index), value);
         }
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::TrackId;
+    use sounder_model::AutomationOwner;
+
+    use super::*;
+    use crate::controller::{NewTrack, offline_controller};
+
+    #[test]
+    fn insert_and_replace_keep_positions_and_undo() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        let target = ChannelTarget::Track(track);
+        let builtin = |kind| DeviceChoice::Builtin(kind);
+        let eq = controller
+            .insert_device(target, None, &builtin(DeviceKind::Eq))
+            .unwrap();
+        let delay = controller
+            .insert_device(target, Some(0), &builtin(DeviceKind::Delay))
+            .unwrap();
+        controller
+            .add_automation_lane(
+                AutomationOwner::Track(track),
+                AutomationTarget::Device(eq, 0),
+            )
+            .unwrap();
+        let reverb = controller
+            .replace_device(eq, &builtin(DeviceKind::Reverb))
+            .unwrap();
+        let chain: Vec<_> = controller
+            .project()
+            .devices(target)
+            .unwrap()
+            .iter()
+            .map(|d| (d.id, d.kind))
+            .collect();
+        assert_eq!(
+            chain,
+            [(delay, DeviceKind::Delay), (reverb, DeviceKind::Reverb)]
+        );
+        assert!(
+            controller
+                .project()
+                .track(track)
+                .unwrap()
+                .automation
+                .is_empty()
+        );
+
+        assert_eq!(controller.undo().unwrap(), "Replace device");
+        assert_eq!(
+            controller.project().device(eq).unwrap().kind,
+            DeviceKind::Eq
+        );
+        assert!(
+            controller
+                .replace_device(reverb, &builtin(DeviceKind::Eq))
+                .is_err()
+        );
+        assert!(
+            controller
+                .insert_device(
+                    ChannelTarget::Track(TrackId(99)),
+                    None,
+                    &builtin(DeviceKind::Eq)
+                )
+                .is_err()
+        );
     }
 }

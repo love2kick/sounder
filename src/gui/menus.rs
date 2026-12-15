@@ -1,0 +1,339 @@
+//! The right-click menus for tracks, instruments and effect devices, and the
+//! track colors.
+//!
+//! The Session view, the Arrangement view and the mixer use the same menus.
+//! Each item gives an [`Action`]. All track, instrument and device changes are
+//! undo steps in the controller.
+
+use eframe::egui::{AsIdSalt, Button, Color32, Response, RichText, Sense, Ui, UiBuilder, vec2};
+use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
+use sounder_model::{DeviceModel, TrackModel};
+use sounder_plugin::{Owner, PluginStatus};
+
+use super::actions::Action;
+use super::devices::plugin_menu;
+use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack};
+
+/// The track colors. A track without a color uses the color of its position.
+pub const TRACK_COLORS: [Color32; 12] = [
+    Color32::from_rgb(70, 130, 180),
+    Color32::from_rgb(200, 120, 60),
+    Color32::from_rgb(90, 160, 90),
+    Color32::from_rgb(170, 90, 160),
+    Color32::from_rgb(190, 170, 70),
+    Color32::from_rgb(80, 160, 160),
+    Color32::from_rgb(180, 80, 80),
+    Color32::from_rgb(120, 110, 190),
+    Color32::from_rgb(230, 140, 170),
+    Color32::from_rgb(140, 190, 60),
+    Color32::from_rgb(150, 120, 90),
+    Color32::from_rgb(130, 130, 140),
+];
+
+/// The number of colors that tracks without a color use, in the order of the positions.
+const POSITION_COLORS: usize = 8;
+
+/// Give the color of a track at `index` in the track list.
+pub fn track_color(track: &TrackModel, index: usize) -> Color32 {
+    let color = track.color.map_or(index % POSITION_COLORS, usize::from);
+    TRACK_COLORS[color % TRACK_COLORS.len()]
+}
+
+/// Show `contents` in an area that takes clicks and right-clicks on its
+/// background. The widgets in `contents` get their own clicks first.
+pub fn clickable(ui: &mut Ui, id_salt: impl AsIdSalt, contents: impl FnOnce(&mut Ui)) -> Response {
+    ui.scope_builder(
+        UiBuilder::new().id_salt(id_salt).sense(Sense::click()),
+        contents,
+    )
+    .response
+}
+
+/// Show the menu of a track: insert tracks, duplicate, delete, rename and color.
+pub fn track_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    ui.label(RichText::new(format!("{} {}", track.id, track.name)).strong());
+    new_track_items(ui, controller, Some(track.id), "Insert", actions);
+    ui.separator();
+    if ui.button("Duplicate track").clicked() {
+        actions.push(Action::DuplicateTrack(track.id));
+        ui.close();
+    }
+    if ui.button("Rename…").clicked() {
+        actions.push(Action::OpenRename(track.id));
+        ui.close();
+    }
+    ui.menu_button("Color", |ui| color_items(ui, track, actions));
+    if track.is_midi() {
+        ui.menu_button("Instrument", |ui| {
+            instrument_items(
+                ui,
+                controller,
+                track.instrument.is_some(),
+                |choice| Action::SetInstrument(track.id, choice),
+                actions,
+            );
+        });
+    }
+    ui.separator();
+    if ui.button("Delete track").clicked() {
+        actions.push(Action::RemoveTrack(track.id));
+        ui.close();
+    }
+}
+
+/// Show the menu of an empty area: add a track or a return track at the end.
+pub fn add_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    new_track_items(ui, controller, None, "Add", actions);
+    if ui.button("Add return track").clicked() {
+        actions.push(Action::AddReturn);
+        ui.close();
+    }
+}
+
+/// Show the items for a new audio track and a new MIDI track, at the end or after `after`.
+pub fn new_track_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    after: Option<TrackId>,
+    verb: &str,
+    actions: &mut Vec<Action>,
+) {
+    if ui.button(format!("{verb} audio track")).clicked() {
+        actions.push(Action::AddTrack(NewTrack::Audio, after));
+        ui.close();
+    }
+    ui.menu_button(format!("{verb} MIDI track"), |ui| {
+        instrument_items(
+            ui,
+            controller,
+            true,
+            |choice| Action::AddTrack(NewTrack::Midi(choice), after),
+            actions,
+        );
+    });
+}
+
+/// Show the instruments as items: the built-in ones, "No instrument" (if
+/// `with_none`) and the CLAP instruments. A click adds the action of `action`.
+fn instrument_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    with_none: bool,
+    action: impl Fn(Option<InstrumentChoice>) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    for kind in InstrumentKind::ALL {
+        let name = match kind {
+            InstrumentKind::Synth => "Synth",
+            InstrumentKind::Sampler => "Sampler",
+            InstrumentKind::Plugin => continue,
+        };
+        if ui.button(name).clicked() {
+            actions.push(action(Some(InstrumentChoice::Builtin(kind))));
+            ui.close();
+        }
+    }
+    if with_none
+        && ui
+            .button("No instrument")
+            .on_hover_text("The notes go only to the MIDI output")
+            .clicked()
+    {
+        actions.push(action(None));
+        ui.close();
+    }
+    ui.separator();
+    plugin_menu(
+        ui,
+        controller,
+        true,
+        |id| action(Some(InstrumentChoice::Plugin(id))),
+        actions,
+    );
+}
+
+/// Show the effects as items: the built-in ones and the CLAP effects.
+pub fn effect_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    action: impl Fn(DeviceChoice) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    for kind in DeviceKind::ALL {
+        if ui.button(kind.name()).clicked() {
+            actions.push(action(DeviceChoice::Builtin(kind)));
+            ui.close();
+        }
+    }
+    ui.separator();
+    plugin_menu(
+        ui,
+        controller,
+        false,
+        |id| action(DeviceChoice::Plugin(id)),
+        actions,
+    );
+}
+
+/// Show the color swatches of a track and the item for the color of the position.
+fn color_items(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.set_max_width(6.0 * 26.0);
+        for (index, color) in TRACK_COLORS.iter().enumerate() {
+            let index = index as u8;
+            let selected = track.color == Some(index);
+            let swatch = Button::new("")
+                .fill(*color)
+                .selected(selected)
+                .min_size(vec2(20.0, 20.0));
+            if ui.add(swatch).clicked() {
+                actions.push(Action::TrackColor(track.id, Some(index)));
+                ui.close();
+            }
+        }
+    });
+    if ui
+        .add_enabled(track.color.is_some(), Button::new("Color of the position"))
+        .clicked()
+    {
+        actions.push(Action::TrackColor(track.id, None));
+        ui.close();
+    }
+}
+
+/// Show the menu of the instrument of a MIDI track: replace, remove, plugin window.
+pub fn instrument_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let id = track.id;
+    let has_instrument = track.instrument.is_some();
+    let title = if has_instrument {
+        "Replace instrument"
+    } else {
+        "Add instrument"
+    };
+    ui.menu_button(title, |ui| {
+        instrument_items(
+            ui,
+            controller,
+            false,
+            |choice| Action::SetInstrument(id, choice),
+            actions,
+        );
+    });
+    if has_instrument && ui.button("Remove instrument").clicked() {
+        actions.push(Action::SetInstrument(id, None));
+        ui.close();
+    }
+    plugin_window_item(ui, controller, Owner::Instrument(id), actions);
+}
+
+/// Show the menu of an effect device: insert before or after, replace,
+/// bypass, move and remove.
+pub fn device_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: ChannelTarget,
+    device: &DeviceModel,
+    position: usize,
+    count: usize,
+    actions: &mut Vec<Action>,
+) {
+    let id = device.id;
+    ui.label(RichText::new(format!("{id} {}", device.name())).strong());
+    ui.menu_button("Insert before", |ui| {
+        effect_items(
+            ui,
+            controller,
+            |choice| Action::InsertDevice(target, Some(position), choice),
+            actions,
+        );
+    });
+    ui.menu_button("Insert after", |ui| {
+        effect_items(
+            ui,
+            controller,
+            |choice| Action::InsertDevice(target, Some(position + 1), choice),
+            actions,
+        );
+    });
+    ui.menu_button("Replace", |ui| {
+        effect_items(
+            ui,
+            controller,
+            |choice| Action::ReplaceDevice(id, choice),
+            actions,
+        );
+    });
+    ui.separator();
+    let bypass = if device.bypass { "Turn on" } else { "Bypass" };
+    if ui.button(bypass).clicked() {
+        actions.push(Action::DeviceBypass(id, !device.bypass));
+        ui.close();
+    }
+    if ui
+        .add_enabled(position > 0, Button::new("Move left"))
+        .clicked()
+    {
+        actions.push(Action::MoveDevice(id, position - 1));
+        ui.close();
+    }
+    if ui
+        .add_enabled(position + 1 < count, Button::new("Move right"))
+        .clicked()
+    {
+        actions.push(Action::MoveDevice(id, position + 1));
+        ui.close();
+    }
+    plugin_window_item(ui, controller, Owner::Device(id), actions);
+    ui.separator();
+    if ui.button("Remove").clicked() {
+        actions.push(Action::RemoveDevice(id));
+        ui.close();
+    }
+}
+
+/// Show "Show plugin window" if the owner has a running plugin with a window.
+fn plugin_window_item(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: Owner,
+    actions: &mut Vec<Action>,
+) {
+    let running = matches!(controller.plugin_status(owner), Some(PluginStatus::Running));
+    if running && controller.plugin_has_window(owner) && ui.button("Show plugin window").clicked() {
+        actions.push(Action::OpenPluginWindow(owner));
+        ui.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_model::Project;
+
+    use super::*;
+
+    #[test]
+    fn track_color_uses_own_color_or_position() {
+        let mut project = Project::new();
+        let id = project.add_track("a");
+        let track = project.track_mut(id).unwrap();
+        assert_eq!(track_color(track, 9), TRACK_COLORS[1]);
+        track.color = Some(11);
+        assert_eq!(track_color(track, 0), TRACK_COLORS[11]);
+        // A color index from a newer palette does not panic.
+        track.color = Some(200);
+        assert_eq!(
+            track_color(track, 0),
+            TRACK_COLORS[200 % TRACK_COLORS.len()]
+        );
+    }
+}

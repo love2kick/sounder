@@ -20,6 +20,7 @@ mod envelope;
 mod file;
 mod instrument;
 mod keyboard;
+mod menus;
 mod midi;
 mod mixer;
 mod session;
@@ -38,7 +39,7 @@ use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_engine::{ChannelTarget, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
-use crate::controller::{Controller, Notice, NoticeKind, percent};
+use crate::controller::{Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent};
 use crate::project_io::ExportRequest;
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
@@ -173,6 +174,10 @@ struct SounderApp {
     midi_ports: MidiPorts,
     /// The channel of the device panel. `None` selects the armed track.
     device_channel: Option<ChannelTarget>,
+    /// The track that a click on its header selected: the target of the Delete key.
+    selected_track: Option<TrackId>,
+    /// The track that the rename window changes, and the new name.
+    rename: Option<(TrackId, String)>,
     file: FileUi,
     settings: SettingsUi,
     show_help: bool,
@@ -196,6 +201,8 @@ impl SounderApp {
             show_midi: false,
             midi_ports: MidiPorts::default(),
             device_channel: None,
+            selected_track: None,
+            rename: None,
             file: FileUi::default(),
             settings,
             show_help: false,
@@ -543,6 +550,49 @@ impl SounderApp {
                 .any(|side| side.peak.is_active() || side.rms.is_active())
     }
 
+    /// Tell if the Delete key removes the selected track in this frame.
+    ///
+    /// The Delete key removes the selected track in the Session view and the
+    /// mixer, and in the Arrangement view when no clip is selected (else it
+    /// removes the clip). A text field with the focus gets the key first.
+    fn delete_key_removes_track(&self, ctx: &egui::Context) -> bool {
+        let view_allows = match self.view {
+            View::Session | View::Mixer => true,
+            View::Arrangement => !self.arrangement.has_selected_clip(),
+            View::Clip => false,
+        };
+        view_allows
+            && self.rename.is_none()
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|input| input.key_pressed(Key::Delete))
+    }
+
+    /// Show the window that renames a track. Enter or OK applies the name.
+    fn rename_window(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let Some((track, name)) = &mut self.rename else {
+            return;
+        };
+        let mut done = false;
+        let mut apply = false;
+        egui::Modal::new(egui::Id::unique("rename track")).show(ctx, |ui| {
+            ui.heading(format!("Rename track {track}"));
+            let field = ui.text_edit_singleline(name);
+            field.request_focus();
+            let enter = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            ui.horizontal(|ui| {
+                apply = ui.button("OK").clicked() || enter;
+                done = ui.button("Cancel").clicked()
+                    || ui.input(|input| input.key_pressed(Key::Escape));
+            });
+        });
+        if apply {
+            actions.push(Action::RenameTrack(*track, name.clone()));
+        }
+        if apply || done {
+            self.rename = None;
+        }
+    }
+
     fn help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
         egui::Window::new("Keyboard shortcuts")
@@ -618,7 +668,13 @@ impl SounderApp {
             Shortcut::SaveAs => *file_request = Some(FileRequest::SaveAs),
             Shortcut::Export => *file_request = Some(FileRequest::ExportWindow),
             Shortcut::LoadFiles => actions.push(Action::OpenFileDialog),
-            Shortcut::AddSynthTrack => actions.push(Action::AddMidiTrack(InstrumentKind::Synth)),
+            Shortcut::AddAudioTrack => {
+                actions.push(Action::AddTrack(NewTrack::Audio, self.selected_track));
+            }
+            Shortcut::AddSynthTrack => actions.push(Action::AddTrack(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+                self.selected_track,
+            )),
             Shortcut::AddReturn => actions.push(Action::AddReturn),
             Shortcut::AddScene => actions.push(Action::AddScene),
             Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
@@ -731,6 +787,10 @@ impl eframe::App for SounderApp {
         self.update_meters(&mut controller, seconds);
 
         self.watch_close_and_title(&ctx, &mut controller);
+        // A removed track (also by undo) is not selected.
+        self.selected_track = self
+            .selected_track
+            .filter(|id| controller.project().track(*id).is_some());
         let mut actions = Vec::new();
         if let Some(result) = self.poll_file_dialog() {
             self.dialog_done(&ctx, &mut controller, result, &mut actions);
@@ -805,7 +865,13 @@ impl eframe::App for SounderApp {
             });
             ui.separator();
             match self.view {
-                View::Session => session::show(ui, &controller, &mut self.session, &mut actions),
+                View::Session => session::show(
+                    ui,
+                    &controller,
+                    &mut self.session,
+                    self.selected_track,
+                    &mut actions,
+                ),
                 View::Arrangement => arrangement::show(
                     ui,
                     &controller,
@@ -815,11 +881,10 @@ impl eframe::App for SounderApp {
                 ),
                 View::Mixer => mixer::show(
                     ui,
-                    controller.project(),
-                    controller.settings().time_signature,
+                    &controller,
                     &self.meters,
                     self.limiter_gain,
-                    controller.cpu_load(),
+                    self.selected_track,
                     &mut actions,
                 ),
                 View::Clip => clip_editor::show(ui, &controller, &mut self.editor, &mut actions),
@@ -861,6 +926,12 @@ impl eframe::App for SounderApp {
                 None => actions.push(Action::Load(dropped)),
             }
         }
+        if self.delete_key_removes_track(&ctx)
+            && let Some(track) = self.selected_track.take()
+        {
+            actions.push(Action::RemoveTrack(track));
+        }
+        self.rename_window(&ctx, &mut actions);
         self.log_window(&ctx);
         self.help_window(&ctx);
         self.settings.show(&ctx, &mut controller);
@@ -897,6 +968,17 @@ impl eframe::App for SounderApp {
                 Action::OpenEditor(clip) => {
                     self.editor.open(clip);
                     self.view = View::Clip;
+                    continue;
+                }
+                Action::SelectTrack(track) => {
+                    self.selected_track = Some(track);
+                    self.device_channel = Some(ChannelTarget::Track(track));
+                    continue;
+                }
+                Action::OpenRename(track) => {
+                    if let Some(model) = controller.project().track(track) {
+                        self.rename = Some((track, model.name.clone()));
+                    }
                     continue;
                 }
                 Action::OpenMidiWindow => {

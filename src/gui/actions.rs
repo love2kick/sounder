@@ -8,13 +8,14 @@ use std::path::PathBuf;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, LoopRange,
-    Quantization, ReturnId, TrackId,
+    ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
 use sounder_model::{AutomationOwner, AutomationTarget, ClipId, Note};
 use sounder_plugin::Owner;
 
-use crate::controller::{ClipRef, Controller, LearnTarget};
+use crate::controller::{
+    ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack,
+};
 
 /// The file name extensions for the file dialog.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -51,8 +52,22 @@ pub enum Action {
     OpenMidiWindow,
     /// Load audio files into new tracks.
     Load(Vec<PathBuf>),
+    /// Add a track at the end, or directly after a track.
+    AddTrack(NewTrack, Option<TrackId>),
+    /// Put a copy of a track directly after it.
+    DuplicateTrack(TrackId),
     /// Remove a track.
     RemoveTrack(TrackId),
+    /// Select a track: the target of the Delete key and of the device panel.
+    SelectTrack(TrackId),
+    /// Open the window that renames a track.
+    OpenRename(TrackId),
+    /// Give a track a new name.
+    RenameTrack(TrackId, String),
+    /// Set the color of a track (palette index), or use the color of its position (`None`).
+    TrackColor(TrackId, Option<u8>),
+    /// Put a new instrument into a MIDI track, or remove its instrument (`None`).
+    SetInstrument(TrackId, Option<InstrumentChoice>),
     /// Go to a position in ticks.
     Locate(f64),
     /// Move a timeline clip to a position in ticks, and to another track if `Some`.
@@ -126,8 +141,6 @@ pub enum Action {
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if the clip of a slot repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
-    /// Add a MIDI track with an instrument.
-    AddMidiTrack(InstrumentKind),
     /// Set a parameter of the instrument of a track (track, parameter index, value).
     InstrumentParam(TrackId, usize, f32),
     /// Open the file dialog for the sample of a sampler track.
@@ -158,12 +171,10 @@ pub enum Action {
     CancelLearn,
     /// Remove the MIDI controller connection of a target.
     ForgetLearn(LearnTarget),
-    /// Add an effect device at the end of the chain of a channel.
-    AddDevice(ChannelTarget, DeviceKind),
-    /// Add a plugin effect (plugin ID) at the end of the chain of a channel.
-    AddPluginDevice(ChannelTarget, String),
-    /// Add a MIDI track with a plugin instrument (plugin ID).
-    AddPluginTrack(String),
+    /// Insert an effect device at a position (from 0) in the chain of a channel, or at the end (`None`).
+    InsertDevice(ChannelTarget, Option<usize>, DeviceChoice),
+    /// Put a new effect device in the place of a device.
+    ReplaceDevice(DeviceId, DeviceChoice),
     /// Scan the plugin folders again.
     RescanPlugins,
     /// Open the window of a plugin.
@@ -228,13 +239,24 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenMidiWindow
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(_)
-        | Action::OpenEditor(_) => {}
+        | Action::OpenEditor(_)
+        | Action::OpenRename(_)
+        | Action::SelectTrack(_) => {}
         Action::Load(paths) => {
             for path in paths {
                 controller.load(path)?;
             }
         }
+        Action::AddTrack(new, after) => {
+            controller.add_track(new, after)?;
+        }
+        Action::DuplicateTrack(id) => {
+            controller.duplicate_track(id)?;
+        }
         Action::RemoveTrack(id) => controller.remove_track(id)?,
+        Action::RenameTrack(id, name) => controller.rename_track(id, &name)?,
+        Action::TrackColor(id, color) => controller.set_track_color(id, color)?,
+        Action::SetInstrument(track, choice) => controller.set_instrument(track, choice)?,
         Action::Locate(ticks) => controller.locate(ticks),
         Action::MoveClip(id, start, track) => controller.move_clip(id, start, track)?,
         Action::TrimClipStart(id, start) => controller.trim_clip_start(id, start)?,
@@ -291,9 +313,6 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SlotLoop(track, scene, looped) => {
             controller.set_slot_looped(track, scene, looped)?;
         }
-        Action::AddMidiTrack(kind) => {
-            controller.add_midi_track(kind);
-        }
         Action::InstrumentParam(track, index, value) => {
             controller.set_instrument_param(track, index, value)?;
         }
@@ -314,14 +333,11 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::Learn(target) => controller.start_learn(target),
         Action::CancelLearn => controller.cancel_learn(),
         Action::ForgetLearn(target) => controller.forget_learn(target),
-        Action::AddDevice(target, kind) => {
-            controller.add_device(target, kind)?;
+        Action::InsertDevice(target, position, choice) => {
+            controller.insert_device(target, position, &choice)?;
         }
-        Action::AddPluginDevice(target, plugin) => {
-            controller.add_plugin_device(target, &plugin)?;
-        }
-        Action::AddPluginTrack(plugin) => {
-            controller.add_plugin_track(&plugin)?;
+        Action::ReplaceDevice(id, choice) => {
+            controller.replace_device(id, &choice)?;
         }
         Action::RescanPlugins => controller.start_plugin_scan(true),
         Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,

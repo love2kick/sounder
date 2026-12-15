@@ -1,18 +1,24 @@
 //! The mixer: one channel strip for each track, each return track and the master track.
+//!
+//! A click on a track strip selects the track. A right-click on it opens the
+//! track menu. A right-click on the empty area adds a track.
 
 use std::collections::HashMap;
 
-use eframe::egui::{Button, Frame, Label, Response, RichText, ScrollArea, Ui};
+use eframe::egui::{
+    Button, Color32, Frame, Label, Response, RichText, ScrollArea, Sense, Ui, vec2,
+};
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget, ClipSource};
-use sounder_model::{ChannelModel, Project, ReturnModel, TimelineContent, TrackModel};
+use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, TrackId};
+use sounder_model::{ChannelModel, ReturnModel, TimelineContent, TrackModel};
 use sounder_ui::format::{db_text, reduction_text};
 use sounder_ui::widgets::{
     MeterSide, level_slider, pan_slider, reduction_meter, stereo_meter, volume_fader,
 };
 
 use super::actions::Action;
-use crate::controller::{CpuLoad, LearnTarget, percent};
+use super::menus;
+use crate::controller::{Controller, CpuLoad, LearnTarget, percent};
 
 /// The width of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
@@ -29,41 +35,66 @@ pub type MeterDisplay = HashMap<ChannelTarget, [MeterSide; 2]>;
 /// Show the mixer. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
-    project: &Project,
-    signature: TimeSignature,
+    controller: &Controller,
     meters: &MeterDisplay,
     limiter_gain: f32,
-    load: &CpuLoad,
+    selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
+    let project = controller.project();
+    let signature = controller.settings().time_signature;
+    let load = controller.cpu_load();
     ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                for track in project.tracks() {
-                    ui.push_id(("track", track.id.0), |ui| {
-                        track_strip(
-                            ui,
-                            track,
-                            project.returns(),
-                            signature,
-                            meters,
-                            load,
-                            actions,
-                        );
-                    });
-                }
-                if project.tracks().is_empty() {
-                    empty_hint(ui);
-                }
-                for ret in project.returns() {
-                    ui.push_id(("return", ret.id.0), |ui| {
-                        return_strip(ui, ret, meters, actions);
-                    });
-                }
-                master_strip(ui, project.master(), meters, limiter_gain, actions);
+            // The background takes the right-clicks on the empty area. The strips are on top of it.
+            let background = menus::clickable(ui, "mixer background", |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.horizontal_top(|ui| {
+                    for (index, track) in project.tracks().iter().enumerate() {
+                        let strip = menus::clickable(ui, ("track strip", track.id.0), |ui| {
+                            let view = TrackView {
+                                track,
+                                color: menus::track_color(track, index),
+                                selected: selected == Some(track.id),
+                            };
+                            track_strip(
+                                ui,
+                                &view,
+                                project.returns(),
+                                signature,
+                                meters,
+                                load,
+                                actions,
+                            );
+                        });
+                        if strip.clicked() {
+                            actions.push(Action::SelectTrack(track.id));
+                        }
+                        strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+                    }
+                    if project.tracks().is_empty() {
+                        empty_hint(ui);
+                    }
+                    for ret in project.returns() {
+                        ui.push_id(("return", ret.id.0), |ui| {
+                            return_strip(ui, ret, meters, actions);
+                        });
+                    }
+                    master_strip(ui, project.master(), meters, limiter_gain, actions);
+                });
             });
+            background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
+}
+
+/// A track strip with its display state.
+struct TrackView<'a> {
+    track: &'a TrackModel,
+    /// The track color.
+    color: Color32,
+    /// Tells if the track is selected.
+    selected: bool,
 }
 
 fn empty_hint(ui: &mut Ui) {
@@ -74,7 +105,7 @@ fn empty_hint(ui: &mut Ui) {
             ui.add_space(FADER_HEIGHT / 3.0);
             ui.label("No tracks.");
             ui.label("Drop audio files on the window,");
-            ui.label("or click \"Load files…\".");
+            ui.label("or right-click to add a track.");
         });
     });
 }
@@ -88,13 +119,14 @@ fn strip(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 }
 
 /// Show the name of a channel and a remove button. Give `true` if the user clicked remove.
-fn title(ui: &mut Ui, name: &str, hover: &str, removable: bool) -> bool {
+fn title(ui: &mut Ui, name: RichText, hover: &str, removable: bool) -> bool {
     let mut remove = false;
     ui.horizontal(|ui| {
         if removable {
             remove = ui.small_button("✕").on_hover_text("Remove").clicked();
         }
-        ui.add(Label::new(RichText::new(name).strong()).truncate())
+        // A selectable label takes the clicks: the strip background must get them.
+        ui.add(Label::new(name).truncate().selectable(false))
             .on_hover_text(hover);
     });
     remove
@@ -102,24 +134,32 @@ fn title(ui: &mut Ui, name: &str, hover: &str, removable: bool) -> bool {
 
 fn track_strip(
     ui: &mut Ui,
-    track: &TrackModel,
+    view: &TrackView<'_>,
     returns: &[ReturnModel],
     signature: TimeSignature,
     meters: &MeterDisplay,
     load: &CpuLoad,
     actions: &mut Vec<Action>,
 ) {
+    let track = view.track;
     let target = ChannelTarget::Track(track.id);
     strip(ui, |ui| {
+        let (bar, _) = ui.allocate_exact_size(vec2(STRIP_WIDTH, 4.0), Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, view.color);
         let hover = track
             .file()
             .map_or_else(|| track.name.clone(), |f| f.display().to_string());
-        if title(ui, &format!("{} {}", track.id, track.name), &hover, true) {
+        let mut name = RichText::new(format!("{} {}", track.id, track.name)).strong();
+        if view.selected {
+            name = name.background_color(ui.visuals().selection.bg_fill);
+        }
+        if title(ui, name, &hover, true) {
             actions.push(Action::RemoveTrack(track.id));
         }
-        match &track.instrument {
-            Some(instrument) => midi_controls(ui, track, instrument.name(), actions),
-            None => audio_controls(ui, track, actions),
+        match (&track.instrument, track.is_midi()) {
+            (Some(instrument), _) => midi_controls(ui, track, instrument.name(), actions),
+            (None, true) => midi_controls(ui, track, "No instrument", actions),
+            (None, false) => audio_controls(ui, track, actions),
         }
         ui.weak(clips_text(track, signature));
         ui.weak(format!("CPU {}", percent(load.track(track.id))))
@@ -178,7 +218,7 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
         }
     }
     let count = match track.clips.len() {
-        0 if track.instrument.is_none() => return "Loading...".to_owned(),
+        0 if !track.is_midi() => return "Loading...".to_owned(),
         1 => "1 clip".to_owned(),
         n => format!("{n} clips"),
     };
@@ -215,12 +255,8 @@ fn midi_controls(ui: &mut Ui, track: &TrackModel, name: &str, actions: &mut Vec<
 fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {
     let target = ChannelTarget::Return(ret.id);
     strip(ui, |ui| {
-        if title(
-            ui,
-            &format!("{} {}", ret.id, ret.name),
-            "Return track",
-            true,
-        ) {
+        let name = RichText::new(format!("{} {}", ret.id, ret.name)).strong();
+        if title(ui, name, "Return track", true) {
             actions.push(Action::RemoveReturn(ret.id));
         }
         channel_controls(ui, target, &ret.channel, true, meters, actions);
@@ -235,7 +271,7 @@ fn master_strip(
     actions: &mut Vec<Action>,
 ) {
     strip(ui, |ui| {
-        title(ui, "Master", "Master track", false);
+        title(ui, RichText::new("Master").strong(), "Master track", false);
         channel_controls(ui, ChannelTarget::Master, master, false, meters, actions);
         ui.horizontal(|ui| {
             reduction_meter(ui, limiter_gain, 40.0);

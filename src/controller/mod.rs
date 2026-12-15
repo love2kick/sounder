@@ -38,12 +38,15 @@ mod midi;
 mod plugins;
 mod project;
 mod timeline;
+mod tracks;
 
 pub use automation::{ClipRef, ValueScale};
+pub use devices::DeviceChoice;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
+pub use tracks::{InstrumentChoice, NewTrack};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -515,10 +518,16 @@ impl Controller {
         self.project
             .track(id)
             .ok_or_else(|| format!("No track {id}."))?;
+        // Undo gives back the plugins of the track with their current state.
+        self.store_plugin_states();
         self.checkpoint("Remove track", None);
-        self.project
+        let removed = self
+            .project
             .remove_track(id)
             .ok_or_else(|| format!("No track {id}."))?;
+        self.learn
+            .map
+            .retain(|(_, target)| !target.belongs_to(&removed));
         self.rebuild_graph();
         Ok(())
     }
@@ -1252,4 +1261,14 @@ fn default_record_dir() -> PathBuf {
 /// Gives an error if the driver cannot list the devices.
 pub fn output_devices() -> anyhow::Result<Vec<audio::DeviceInfo>> {
     Ok(audio::output_devices()?)
+}
+
+/// Make a controller without an audio output for the tests. The project changes
+/// work, and no render graph goes anywhere.
+#[cfg(test)]
+pub(crate) fn offline_controller() -> Controller {
+    let cache =
+        std::env::temp_dir().join(format!("sounder-test-controller-{}", std::process::id()));
+    let importer = Importer::new(cache, 60.0).expect("the disk thread starts");
+    Controller::new(OutputRequest::default(), importer, None)
 }

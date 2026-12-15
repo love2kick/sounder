@@ -7,12 +7,16 @@
 //!
 //! A MIDI track has an arm button (●). A click on an empty slot of the armed
 //! MIDI track records into the slot. A second click ends the recording.
+//!
+//! A click on a track header selects the track. A right-click on it opens the
+//! track menu. A right-click on the empty area adds a track.
 
-use eframe::egui::{Button, Color32, ComboBox, Label, Rect, RichText, ScrollArea, Ui, vec2};
-use sounder_engine::{InstrumentKind, LaunchMode, Quantization, TrackId};
+use eframe::egui::{Button, Color32, ComboBox, Label, Rect, RichText, ScrollArea, Sense, Ui, vec2};
+use sounder_engine::{LaunchMode, Quantization, TrackId};
 use sounder_model::{SlotState, TrackModel};
 
 use super::actions::Action;
+use super::menus;
 use crate::controller::{ClipRef, Controller};
 
 /// The width of a slot cell in points.
@@ -48,6 +52,7 @@ pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut SessionUi,
+    selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
     toolbar(ui, controller, actions);
@@ -60,51 +65,17 @@ pub fn show(
 
     state.slot_rects.clear();
     let mut down_now = None;
-    let time = ui.input(|input| input.time);
-    let primary_down = ui.input(|input| input.pointer.primary_down());
 
     ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            eframe::egui::Grid::new("session_grid")
-                .spacing(vec2(4.0, 4.0))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("Scenes").strong());
-                    for track in project.tracks() {
-                        track_header(ui, controller, track, actions);
-                    }
-                    ui.end_row();
-
-                    for (scene, scene_model) in project.scenes().iter().enumerate() {
-                        scene_button(ui, scene, &scene_model.name, actions);
-                        for track in project.tracks() {
-                            let cell = (track.id, scene);
-                            let response = slot_cell(ui, controller, track, scene, time, actions);
-                            if response.is_pointer_button_down_on() && primary_down {
-                                down_now = Some(cell);
-                                if state.held != Some(cell) {
-                                    actions.push(press_action(controller, track, scene));
-                                }
-                            }
-                            state.slot_rects.push((response.rect, track.id, scene));
-                        }
-                        ui.end_row();
-                    }
-
-                    if !project.scenes().is_empty() {
-                        ui.label("Stop clip");
-                        for track in project.tracks() {
-                            if ui
-                                .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
-                                .on_hover_text("Stop the session clip of this track")
-                                .clicked()
-                            {
-                                actions.push(Action::StopClips(Some(track.id)));
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
+            // The background takes the right-clicks on the empty area. The
+            // grid cells are on top of it.
+            let background = menus::clickable(ui, "session background", |ui| {
+                ui.set_min_size(ui.available_size());
+                grid(ui, controller, state, selected, &mut down_now, actions);
+            });
+            background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
 
     // The release of the slot that the user held: the gate and repeat modes need it.
@@ -114,6 +85,61 @@ pub fn show(
         actions.push(Action::ReleaseSlot(track, scene));
     }
     state.held = down_now;
+}
+
+/// Show the grid: the track headers, the scene buttons, the slots and the stop
+/// buttons. Set `down_now` to the slot that the primary button holds.
+fn grid(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut SessionUi,
+    selected: Option<TrackId>,
+    down_now: &mut Option<(TrackId, usize)>,
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    let time = ui.input(|input| input.time);
+    let primary_down = ui.input(|input| input.pointer.primary_down());
+    eframe::egui::Grid::new("session_grid")
+        .spacing(vec2(4.0, 4.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new("Scenes").strong());
+            for (index, track) in project.tracks().iter().enumerate() {
+                let is_selected = selected == Some(track.id);
+                track_header(ui, controller, track, index, is_selected, actions);
+            }
+            ui.end_row();
+
+            for (scene, scene_model) in project.scenes().iter().enumerate() {
+                scene_button(ui, scene, &scene_model.name, actions);
+                for track in project.tracks() {
+                    let cell = (track.id, scene);
+                    let response = slot_cell(ui, controller, track, scene, time, actions);
+                    if response.is_pointer_button_down_on() && primary_down {
+                        *down_now = Some(cell);
+                        if state.held != Some(cell) {
+                            actions.push(press_action(controller, track, scene));
+                        }
+                    }
+                    state.slot_rects.push((response.rect, track.id, scene));
+                }
+                ui.end_row();
+            }
+
+            if !project.scenes().is_empty() {
+                ui.label("Stop clip");
+                for track in project.tracks() {
+                    if ui
+                        .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
+                        .on_hover_text("Stop the session clip of this track")
+                        .clicked()
+                    {
+                        actions.push(Action::StopClips(Some(track.id)));
+                    }
+                }
+                ui.end_row();
+            }
+        });
 }
 
 fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
@@ -153,25 +179,9 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             actions.push(Action::AddScene);
         }
         ui.separator();
-        if ui
-            .button("+ Synth")
-            .on_hover_text("Add a MIDI track with the synth")
-            .clicked()
-        {
-            actions.push(Action::AddMidiTrack(InstrumentKind::Synth));
-        }
-        if ui
-            .button("+ Sampler")
-            .on_hover_text("Add a MIDI track with the sampler")
-            .clicked()
-        {
-            actions.push(Action::AddMidiTrack(InstrumentKind::Sampler));
-        }
-        ui.menu_button("+ Plugin", |ui| {
-            super::devices::plugin_menu(ui, controller, true, Action::AddPluginTrack, actions);
-        })
-        .response
-        .on_hover_text("Add a MIDI track with a CLAP instrument");
+        ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
+            .response
+            .on_hover_text("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
     });
 }
 
@@ -202,10 +212,13 @@ fn scene_button(ui: &mut Ui, scene: usize, name: &str, actions: &mut Vec<Action>
     });
 }
 
+/// Show the header of a track: the color, the arm button and the name, with the track menu.
 fn track_header(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
+    index: usize,
+    selected: bool,
     actions: &mut Vec<Action>,
 ) {
     let off = controller
@@ -215,29 +228,54 @@ fn track_header(
     if off {
         text = text.color(Color32::from_rgb(255, 170, 60));
     }
+    if selected {
+        text = text.background_color(ui.visuals().selection.bg_fill);
+    }
     let hover = if off {
         "A session clip took this track. The arrangement clip does not play."
     } else {
         "The track plays its arrangement clip."
     };
-    ui.horizontal(|ui| {
-        ui.set_width(CELL_WIDTH);
-        if track.is_midi() {
-            let arm = RichText::new("●").color(if track.armed {
-                Color32::from_rgb(230, 60, 60)
-            } else {
-                Color32::GRAY
-            });
-            if ui
-                .selectable_label(track.armed, arm)
-                .on_hover_text("Arm: the track gets the MIDI input and records into an empty slot")
-                .clicked()
-            {
-                actions.push(Action::Arm(track.id, !track.armed));
-            }
-        }
-        ui.add(Label::new(text).truncate()).on_hover_text(hover);
+    let response = menus::clickable(ui, ("session header", track.id.0), |ui| {
+        ui.horizontal(|ui| {
+            ui.set_width(CELL_WIDTH);
+            let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
+            ui.painter()
+                .rect_filled(bar, 0.0, menus::track_color(track, index));
+            header_contents(ui, track, text, hover, actions);
+        });
     });
+    if response.clicked() {
+        actions.push(Action::SelectTrack(track.id));
+    }
+    response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+}
+
+/// Show the arm button of a MIDI track and the name of a track.
+fn header_contents(
+    ui: &mut Ui,
+    track: &TrackModel,
+    text: RichText,
+    hover: &str,
+    actions: &mut Vec<Action>,
+) {
+    if track.is_midi() {
+        let arm = RichText::new("●").color(if track.armed {
+            Color32::from_rgb(230, 60, 60)
+        } else {
+            Color32::GRAY
+        });
+        if ui
+            .selectable_label(track.armed, arm)
+            .on_hover_text("Arm: the track gets the MIDI input and records into an empty slot")
+            .clicked()
+        {
+            actions.push(Action::Arm(track.id, !track.armed));
+        }
+    }
+    // A selectable label takes the clicks: the header background must get them.
+    ui.add(Label::new(text).truncate().selectable(false))
+        .on_hover_text(hover);
 }
 
 /// Show one slot cell with its menu. Give the response of the cell.

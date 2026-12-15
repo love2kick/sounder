@@ -1118,12 +1118,12 @@ mod tests {
         let mut project = sounder_model::Project::new();
         let track = project.add_midi_track(
             "synth",
-            InstrumentModel {
+            Some(InstrumentModel {
                 kind: InstrumentKind::Synth,
                 params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
                 sample: None,
                 plugin: None,
-            },
+            }),
         );
         project.track_mut(track).unwrap().armed = true;
         project.add_scene("one");
@@ -1247,6 +1247,26 @@ mod tests {
         );
         // Frame 240 of a block that plays one block (10 ms) after 1000 ms.
         assert_eq!(sent.time, 1_015 * MS);
+    }
+
+    #[test]
+    fn midi_track_without_instrument_is_silent_and_sends_notes() {
+        let mut project = synth_project();
+        project.set_instrument(TrackId(1), None).unwrap();
+        project.track_mut(TrackId(1)).unwrap().midi_out = true;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let mut input = handle.take_midi_input().unwrap();
+        let mut output = handle.take_midi_output().unwrap();
+
+        input.push(note_on(995 * MS, 64)).unwrap();
+        assert!(block_at(&mut engine, 1_000 * MS).iter().all(|&s| s == 0.0));
+        let sent = output.pop().unwrap();
+        assert_eq!(sent.time, 1_015 * MS);
+        assert!(matches!(
+            sent.message,
+            crate::midi::MidiMessage::NoteOn { pitch: 64, .. }
+        ));
     }
 
     #[test]

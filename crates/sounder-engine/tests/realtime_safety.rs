@@ -285,16 +285,16 @@ fn midi_project() -> Project {
     project.add_scene("two");
     let synth = project.add_midi_track(
         "synth",
-        InstrumentModel {
+        Some(InstrumentModel {
             kind: InstrumentKind::Synth,
             params: defaults(&sounder_dsp::synth::PARAMS),
             sample: None,
             plugin: None,
-        },
+        }),
     );
     let sampler = project.add_midi_track(
         "sampler",
-        InstrumentModel {
+        Some(InstrumentModel {
             kind: InstrumentKind::Sampler,
             params: defaults(&sounder_dsp::sampler::PARAMS),
             sample: Some(SamplerSample {
@@ -302,7 +302,7 @@ fn midi_project() -> Project {
                 file: None,
             }),
             plugin: None,
-        },
+        }),
     );
     for track in [synth, sampler] {
         project.track_mut(track).expect("the track exists").armed = true;

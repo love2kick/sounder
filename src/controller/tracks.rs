@@ -1,0 +1,333 @@
+//! Tracks: add, insert, duplicate, rename and color them, and change the
+//! instrument of a MIDI track. Each change is one undo step.
+
+use sounder_engine::{InstrumentKind, TrackId};
+use sounder_model::InstrumentModel;
+
+use super::Controller;
+use super::midi::default_instrument;
+use crate::controller::LearnTarget;
+
+/// An instrument for a MIDI track: a built-in instrument or a CLAP plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstrumentChoice {
+    /// A built-in instrument with default values.
+    Builtin(InstrumentKind),
+    /// A CLAP instrument (plugin ID).
+    Plugin(String),
+}
+
+/// A new track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewTrack {
+    /// An empty audio track.
+    Audio,
+    /// A MIDI track with an instrument, or without one (`None`).
+    Midi(Option<InstrumentChoice>),
+}
+
+impl Controller {
+    /// Add a track at the end, or directly after the track `after`. Give its ID.
+    ///
+    /// A new MIDI track takes the arm from the other MIDI tracks.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `after` does not exist or a plugin does not load.
+    pub fn add_track(&mut self, new: NewTrack, after: Option<TrackId>) -> Result<TrackId, String> {
+        let position = after
+            .map(|after| {
+                self.project
+                    .track_index(after)
+                    .map(|index| index + 1)
+                    .ok_or_else(|| format!("No track {after}."))
+            })
+            .transpose()?;
+        let (midi, instrument) = match &new {
+            NewTrack::Audio => (false, None),
+            NewTrack::Midi(choice) => (
+                true,
+                choice
+                    .as_ref()
+                    .map(|c| self.instrument_model(c))
+                    .transpose()?,
+            ),
+        };
+        let name = self.new_track_name(midi, instrument.as_ref());
+        self.checkpoint(
+            if midi {
+                "Add MIDI track"
+            } else {
+                "Add audio track"
+            },
+            None,
+        );
+        let id = if midi {
+            self.project.add_midi_track(name, instrument)
+        } else {
+            self.project.add_track(name)
+        };
+        if let Some(position) = position {
+            self.project.move_track(id, position);
+        }
+        self.rebuild_graph();
+        if midi {
+            // A new MIDI track is ready to play.
+            let _ = self.set_armed(id, true);
+        }
+        Ok(id)
+    }
+
+    /// Put a copy of a track with its clips, devices and automation directly after it. Give its ID.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn duplicate_track(&mut self, id: TrackId) -> Result<TrackId, String> {
+        self.project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        // The copy gets the current plugin states, not the states of the last save.
+        self.store_plugin_states();
+        self.checkpoint("Duplicate track", None);
+        let copy = self
+            .project
+            .duplicate_track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.rebuild_graph();
+        Ok(copy)
+    }
+
+    /// Give a track a new name.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist or the name is empty.
+    pub fn rename_track(&mut self, id: TrackId, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A track name cannot be empty.".into());
+        }
+        self.project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.checkpoint("Rename track", None);
+        if let Some(track) = self.project.track_mut(id) {
+            track.name = name.to_owned();
+        }
+        Ok(())
+    }
+
+    /// Set the color of a track: an index into the palette of the window, or
+    /// `None` for the color of its position.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn set_track_color(&mut self, id: TrackId, color: Option<u8>) -> Result<(), String> {
+        self.project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.checkpoint("Track color", None);
+        if let Some(track) = self.project.track_mut(id) {
+            track.color = color;
+        }
+        Ok(())
+    }
+
+    /// Put a new instrument into a MIDI track, or remove its instrument (`None`).
+    ///
+    /// The automation of the old instrument and its MIDI learn connections are removed.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track or a plugin does not load.
+    pub fn set_instrument(
+        &mut self,
+        track: TrackId,
+        choice: Option<InstrumentChoice>,
+    ) -> Result<(), String> {
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        let instrument = choice
+            .as_ref()
+            .map(|c| self.instrument_model(c))
+            .transpose()?;
+        let label = if instrument.is_some() {
+            "Replace instrument"
+        } else {
+            "Remove instrument"
+        };
+        // Undo gives back the old plugin with its current state.
+        self.store_plugin_states();
+        self.checkpoint(label, None);
+        self.project.set_instrument(track, instrument);
+        self.learn
+            .map
+            .retain(|(_, target)| !matches!(target, LearnTarget::Instrument(t, _) if *t == track));
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Make the model of a new instrument with default values.
+    fn instrument_model(&mut self, choice: &InstrumentChoice) -> Result<InstrumentModel, String> {
+        match choice {
+            InstrumentChoice::Builtin(kind) => Ok(default_instrument(*kind)),
+            InstrumentChoice::Plugin(id) => {
+                let (plugin, values) = self.plugins.describe(id).map_err(|e| e.to_string())?;
+                Ok(InstrumentModel {
+                    kind: InstrumentKind::Plugin,
+                    params: values,
+                    sample: None,
+                    plugin: Some(plugin),
+                })
+            }
+        }
+    }
+
+    /// Give a name for a new track: the kind of track and a number, for
+    /// example `Synth 2` or `Audio 1`. A plugin track gets the plugin name.
+    fn new_track_name(&self, midi: bool, instrument: Option<&InstrumentModel>) -> String {
+        let base = match instrument {
+            Some(instrument) if instrument.plugin.is_some() => return instrument.name().to_owned(),
+            Some(instrument) => instrument.name(),
+            None if midi => "MIDI",
+            None => "Audio",
+        };
+        let count = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| {
+                t.name
+                    .strip_prefix(base)
+                    .is_some_and(|rest| rest.starts_with(' '))
+            })
+            .count();
+        format!("{base} {}", count + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::{ChannelTarget, DeviceKind};
+    use sounder_model::AutomationTarget;
+
+    use super::*;
+    use crate::controller::{DeviceChoice, offline_controller};
+
+    fn synth() -> NewTrack {
+        NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth)))
+    }
+
+    fn order(controller: &Controller) -> Vec<TrackId> {
+        controller.project().tracks().iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn add_track_inserts_after_a_track_and_names_by_kind() {
+        let mut controller = offline_controller();
+        let a = controller.add_track(NewTrack::Audio, None).unwrap();
+        let b = controller.add_track(synth(), None).unwrap();
+        let c = controller.add_track(NewTrack::Audio, Some(a)).unwrap();
+        let d = controller.add_track(NewTrack::Midi(None), Some(c)).unwrap();
+        assert_eq!(order(&controller), [a, c, d, b]);
+        let name = |id| controller.project().track(id).unwrap().name.clone();
+        assert_eq!((name(a), name(c)), ("Audio 1".into(), "Audio 2".into()));
+        assert_eq!(name(b), "Synth 1");
+        assert_eq!(name(d), "MIDI 1");
+        let midi = controller.project().track(d).unwrap();
+        assert!(midi.is_midi() && midi.instrument.is_none());
+        // The new MIDI track took the arm.
+        assert_eq!(controller.armed_track(), Some(d));
+        assert!(
+            controller
+                .add_track(NewTrack::Audio, Some(TrackId(99)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn each_track_change_is_one_undo_step() {
+        let mut controller = offline_controller();
+        let a = controller.add_track(synth(), None).unwrap();
+        let copy = controller.duplicate_track(a).unwrap();
+        controller.rename_track(copy, "  Lead ").unwrap();
+        controller.set_track_color(copy, Some(4)).unwrap();
+        controller.set_instrument(copy, None).unwrap();
+        let track = controller.project().track(copy).unwrap();
+        assert_eq!(track.name, "Lead");
+        assert_eq!(track.color, Some(4));
+        assert!(track.instrument.is_none());
+
+        assert_eq!(controller.undo().unwrap(), "Remove instrument");
+        assert!(
+            controller
+                .project()
+                .track(copy)
+                .unwrap()
+                .instrument
+                .is_some()
+        );
+        assert_eq!(controller.undo().unwrap(), "Track color");
+        assert_eq!(controller.undo().unwrap(), "Rename track");
+        assert_eq!(controller.project().track(copy).unwrap().name, "Synth 1");
+        assert_eq!(controller.undo().unwrap(), "Duplicate track");
+        assert_eq!(order(&controller), [a]);
+        controller.redo().unwrap();
+        assert_eq!(order(&controller), [a, copy]);
+    }
+
+    #[test]
+    fn set_instrument_needs_midi_track_and_drops_its_automation() {
+        let mut controller = offline_controller();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.set_instrument(audio, None).is_err());
+        assert!(controller.rename_track(audio, " ").is_err());
+        let midi = controller.add_track(synth(), None).unwrap();
+        controller
+            .add_automation_lane(
+                sounder_model::AutomationOwner::Track(midi),
+                AutomationTarget::Instrument(0),
+            )
+            .unwrap();
+        controller
+            .set_instrument(
+                midi,
+                Some(InstrumentChoice::Builtin(InstrumentKind::Sampler)),
+            )
+            .unwrap();
+        let track = controller.project().track(midi).unwrap();
+        assert_eq!(
+            track.instrument.as_ref().unwrap().kind,
+            InstrumentKind::Sampler
+        );
+        assert!(track.automation.is_empty());
+    }
+
+    #[test]
+    fn remove_track_removes_its_learn_connections() {
+        let mut controller = offline_controller();
+        let a = controller.add_track(synth(), None).unwrap();
+        let b = controller.add_track(synth(), None).unwrap();
+        let device = controller
+            .insert_device(
+                ChannelTarget::Track(a),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Eq),
+            )
+            .unwrap();
+        controller.learn.map = vec![
+            ((0, 1), LearnTarget::Volume(ChannelTarget::Track(a))),
+            ((0, 2), LearnTarget::Instrument(a, 0)),
+            ((0, 3), LearnTarget::Device(device, 0)),
+            ((0, 4), LearnTarget::Volume(ChannelTarget::Track(b))),
+        ];
+        controller.remove_track(a).unwrap();
+        assert_eq!(
+            controller.learn.map,
+            [((0, 4), LearnTarget::Volume(ChannelTarget::Track(b)))]
+        );
+    }
+}

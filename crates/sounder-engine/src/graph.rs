@@ -197,10 +197,12 @@ struct TrackNode {
     id: TrackId,
     /// The audio clips on the timeline.
     players: Vec<(ClipId, ClipPlayer)>,
-    /// The instrument of a MIDI track.
+    /// The instrument of a MIDI track. A MIDI track can have none.
     instrument: Option<InstrumentNode>,
     /// The MIDI clips on the timeline.
     midi_players: Vec<(ClipId, MidiPlayer)>,
+    /// Tells if the track is a MIDI track.
+    midi: bool,
     /// Tells if the track gets the MIDI input.
     armed: bool,
     /// Tells if the notes of the track also go to the MIDI output.
@@ -385,6 +387,7 @@ pub fn compile_with(
                 players,
                 instrument,
                 midi_players,
+                midi: track.is_midi(),
                 armed: track.armed,
                 midi_out: track.midi_out,
                 notes: NoteBuffer::default(),
@@ -579,7 +582,7 @@ impl RenderGraph {
     /// Start or end a note on the instrument of a track (velocity 0 ends it).
     /// The user hears a note of the piano roll this way.
     pub(crate) fn track_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
-        if let Some(node) = self.track_mut(track).filter(|t| t.instrument.is_some()) {
+        if let Some(node) = self.track_mut(track).filter(|t| t.midi) {
             if velocity > 0 {
                 node.notes.note_on(pitch, velocity);
             } else {
@@ -1002,34 +1005,34 @@ impl TrackNode {
             }
             let (session_left, session_right) =
                 self.session.process(&ahead, input.grid, &mut self.notes);
-            let (inst_left, inst_right) = match &mut self.instrument {
-                Some(node) => {
-                    for event in self.notes.events() {
-                        if event.velocity > 0 {
-                            node.instrument.note_on(event.pitch, event.velocity);
-                        } else {
-                            node.instrument.note_off(event.pitch);
-                        }
-                        if self.midi_out && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY {
-                            let message = if event.velocity > 0 {
-                                MidiMessage::NoteOn {
-                                    channel: 0,
-                                    pitch: event.pitch,
-                                    velocity: event.velocity,
-                                }
-                            } else {
-                                MidiMessage::NoteOff {
-                                    channel: 0,
-                                    pitch: event.pitch,
-                                }
-                            };
-                            self.midi_events.push((frame, message));
-                        }
+            for event in self.notes.events() {
+                if let Some(node) = &mut self.instrument {
+                    if event.velocity > 0 {
+                        node.instrument.note_on(event.pitch, event.velocity);
+                    } else {
+                        node.instrument.note_off(event.pitch);
                     }
-                    node.instrument.next_frame()
                 }
-                None => (0.0, 0.0),
-            };
+                if self.midi_out && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY {
+                    let message = if event.velocity > 0 {
+                        MidiMessage::NoteOn {
+                            channel: 0,
+                            pitch: event.pitch,
+                            velocity: event.velocity,
+                        }
+                    } else {
+                        MidiMessage::NoteOff {
+                            channel: 0,
+                            pitch: event.pitch,
+                        }
+                    };
+                    self.midi_events.push((frame, message));
+                }
+            }
+            let (inst_left, inst_right) = self
+                .instrument
+                .as_mut()
+                .map_or((0.0, 0.0), |node| node.instrument.next_frame());
             self.notes.clear();
             let left = arr_left * level + session_left + inst_left;
             let right = arr_right * level + session_right + inst_right;
@@ -1050,7 +1053,7 @@ impl TrackNode {
     /// Give a MIDI input message to the track if it is armed. A track that
     /// records keeps the note event. `position` is the transport position in ticks.
     fn midi_input(&mut self, message: MidiMessage, position: f64) {
-        if !self.armed || self.instrument.is_none() {
+        if !self.armed || !self.midi {
             return;
         }
         let (pitch, velocity) = match message {
@@ -1633,7 +1636,7 @@ mod tests {
             sample: None,
             plugin: None,
         };
-        let track = project.add_midi_track("synth", instrument);
+        let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
         graph.track_note(track, 60, 100);
         let out = run(&mut graph, &mut playing_transport(), 4_000);

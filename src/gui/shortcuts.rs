@@ -47,7 +47,9 @@ pub enum Shortcut {
     LoadFiles,
     /// Open the Export window.
     Export,
-    /// Add a MIDI track with the synth.
+    /// Add an audio track after the selected track.
+    AddAudioTrack,
+    /// Add a MIDI track with the synth after the selected track.
     AddSynthTrack,
     /// Add a return track.
     AddReturn,
@@ -197,7 +199,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::T,
         Shortcut::AddSynthTrack,
         "Ctrl+Shift+T",
-        "Add a MIDI track with the synth",
+        "Add a MIDI track with the synth (after the selected track)",
     ),
     bind(
         CMD_ALT,
@@ -205,6 +207,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::AddReturn,
         "Ctrl+Alt+T",
         "Add a return track",
+    ),
+    bind(
+        CMD,
+        Key::T,
+        Shortcut::AddAudioTrack,
+        "Ctrl+T",
+        "Add an audio track (after the selected track)",
     ),
     bind(
         CMD,
@@ -253,7 +262,16 @@ pub const GLOBAL: &[Binding] = &[
 
 /// The shortcuts of the views, for the Help list only: (place, keys, function).
 pub const LOCAL: &[(&str, &str, &str)] = &[
-    ("Arrangement", "Delete", "Delete the selected clip"),
+    (
+        "Session, Mixer",
+        "Delete",
+        "Delete the selected track (click a track header to select it)",
+    ),
+    (
+        "Arrangement",
+        "Delete",
+        "Delete the selected clip, or the selected track if no clip is selected",
+    ),
     ("Arrangement", "Ctrl+D", "Duplicate the selected clip"),
     (
         "Arrangement",
@@ -367,6 +385,7 @@ mod tests {
             Shortcut::SaveAs,
             Shortcut::LoadFiles,
             Shortcut::Export,
+            Shortcut::AddAudioTrack,
             Shortcut::AddSynthTrack,
             Shortcut::AddReturn,
             Shortcut::AddScene,

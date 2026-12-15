@@ -12,7 +12,13 @@
 //! load and puts the audio into the clips.
 //!
 //! `version` is [`FORMAT_VERSION`]. A file of a newer version gives an error.
-//! A file of an older version goes through [`migrate`] first.
+//! A file of an older version goes through [`migrate`] after the parse.
+//!
+//! Versions:
+//!
+//! 1. The first version. A track with an instrument is a MIDI track.
+//! 2. Each track has a `midi` flag: a MIDI track can have no instrument.
+//!    Tracks have an optional `color`.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -38,7 +44,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -170,6 +176,12 @@ pub struct TrackFile {
     pub id: TrackId,
     /// The track name.
     pub name: String,
+    /// The color index, or `None` for the color of the position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+    /// Tells if the track is a MIDI track (version 2 and later).
+    #[serde(default)]
+    pub midi: bool,
     /// The instrument of a MIDI track.
     #[serde(default)]
     pub instrument: Option<InstrumentFile>,
@@ -318,6 +330,8 @@ impl ProjectFile {
                 TrackFile {
                     id: track.id,
                     name: track.name.clone(),
+                    color: track.color,
+                    midi: track.midi,
                     instrument: track.instrument.as_ref().map(|instrument| InstrumentFile {
                         kind: instrument.kind,
                         params: instrument.params.clone(),
@@ -386,10 +400,9 @@ impl ProjectFile {
                 supported: FORMAT_VERSION,
             });
         }
-        let text = migrate(text, header.version)?;
         let mut file: Self =
-            ron::from_str(&text).map_err(|e| ProjectFileError::Parse(e.to_string()))?;
-        file.version = FORMAT_VERSION;
+            ron::from_str(text).map_err(|e| ProjectFileError::Parse(e.to_string()))?;
+        migrate(&mut file)?;
         Ok(file)
     }
 
@@ -483,7 +496,9 @@ impl ProjectFile {
                 TrackModel {
                     id: track.id,
                     name: track.name,
+                    color: track.color,
                     clips,
+                    midi: track.midi,
                     instrument,
                     armed: track.armed,
                     midi_out: track.midi_out,
@@ -511,18 +526,28 @@ impl ProjectFile {
     }
 }
 
-/// Change the text of an older format version to the current version.
+/// Change a file of an older format version to the current version.
 ///
-/// Version 1 is the first version: there is nothing to change yet. A later
-/// version adds a step here for each older version.
-pub fn migrate(text: &str, version: u32) -> Result<String, ProjectFileError> {
-    match version {
-        1 => Ok(text.to_owned()),
-        found => Err(ProjectFileError::Version {
-            found,
+/// Each step changes one version to the next. The new fields have serde
+/// defaults, so a step only sets values that depend on other fields.
+///
+/// # Errors
+///
+/// Gives an error for a version that no Sounder wrote (0).
+pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
+    if file.version == 0 {
+        return Err(ProjectFileError::Version {
+            found: 0,
             supported: FORMAT_VERSION,
-        }),
+        });
     }
+    if file.version == 1 {
+        for track in &mut file.tracks {
+            track.midi = track.instrument.is_some();
+        }
+    }
+    file.version = FORMAT_VERSION;
+    Ok(())
 }
 
 /// Give the path of `file` for a project file in the folder `base`.
@@ -676,7 +701,7 @@ mod tests {
 
         let synth = project.add_midi_track(
             "Synth",
-            InstrumentModel {
+            Some(InstrumentModel {
                 kind: InstrumentKind::Sampler,
                 params: vec![1.0, 2.0],
                 sample: Some(SamplerSample {
@@ -684,7 +709,7 @@ mod tests {
                     file: Some(base.join("samples/hit.wav")),
                 }),
                 plugin: None,
-            },
+            }),
         );
         let id = project.new_clip_id();
         project.insert_clip(
@@ -779,12 +804,12 @@ mod tests {
         let mut project = Project::new();
         let track = project.add_midi_track(
             "Plugin synth",
-            InstrumentModel {
+            Some(InstrumentModel {
                 kind: InstrumentKind::Plugin,
                 params: vec![0.25],
                 sample: None,
                 plugin: Some(plugin.clone()),
-            },
+            }),
         );
         let device = project
             .add_plugin_device(ChannelTarget::Track(track), plugin.clone(), vec![0.75])
@@ -862,7 +887,7 @@ mod tests {
     fn newer_version_and_other_format_give_errors() {
         let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
         let text = file.to_text().unwrap();
-        let newer = text.replace("version: 1", "version: 99");
+        let newer = text.replace("version: 2", "version: 99");
         assert!(matches!(
             ProjectFile::from_text(&newer),
             Err(ProjectFileError::Version { found: 99, .. })
@@ -891,6 +916,45 @@ mod tests {
         assert_eq!(loaded.transport.tempo, 90.0);
         assert_eq!(loaded.project.tracks()[0].id, TrackId(5));
         assert!(loaded.files.is_empty());
+    }
+
+    #[test]
+    fn version_1_track_with_instrument_becomes_midi_track() {
+        let text = format!(
+            r#"(format: "{FORMAT_NAME}", version: 1,
+                transport: (tempo: 120.0, numerator: 4, denominator: 4, loop_start: 0.0,
+                    loop_end: 3840.0, loop_enabled: false, metronome: false, launch_quantization: Bar),
+                master: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                tracks: [
+                    (id: 1, name: "audio", channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                    (id: 2, name: "synth", instrument: Some((kind: Synth, params: [])),
+                        channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                ])"#
+        );
+        let file = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(file.version, FORMAT_VERSION);
+        let project = file.into_project(None).project;
+        assert!(!project.track(TrackId(1)).unwrap().is_midi());
+        assert!(project.track(TrackId(2)).unwrap().is_midi());
+        let zero = text.replace("version: 1", "version: 0");
+        assert!(matches!(
+            ProjectFile::from_text(&zero),
+            Err(ProjectFileError::Version { found: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn midi_track_without_instrument_and_color_survive_save_and_load() {
+        let mut project = Project::new();
+        let track = project.add_midi_track("notes", None);
+        project.track_mut(track).unwrap().color = Some(3);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let track = loaded.project.track(track).unwrap();
+        assert!(track.is_midi());
+        assert!(track.instrument.is_none());
+        assert_eq!(track.color, Some(3));
     }
 
     #[test]

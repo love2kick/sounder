@@ -10,7 +10,9 @@ use sounder_engine::ChannelParam;
 use sounder_model::InstrumentKind;
 
 use crate::console::{self, ConsoleCommand};
-use crate::controller::{self, Controller, NoticeKind, percent};
+use crate::controller::{
+    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, percent,
+};
 use crate::views;
 
 /// The time between two runs of the control loop.
@@ -111,6 +113,16 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             Ok(())
         }
         ConsoleCommand::Remove(id) => controller.remove_track(id),
+        ConsoleCommand::AudioTrack => controller
+            .add_track(NewTrack::Audio, None)
+            .map(|id| println!("Track {id}: audio.")),
+        ConsoleCommand::DuplicateTrack(id) => controller
+            .duplicate_track(id)
+            .map(|copy| println!("Track {copy}: a copy of track {id}.")),
+        ConsoleCommand::Rename(id, name) => controller.rename_track(id, &name),
+        ConsoleCommand::Instrument(track, kind) => {
+            controller.set_instrument(track, kind.map(InstrumentChoice::Builtin))
+        }
         ConsoleCommand::Session => {
             controller.tick();
             views::print_session(controller);
@@ -280,9 +292,9 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             pre_fader,
         } => controller.set_send(track, target, level, pre_fader),
         ConsoleCommand::Fx(target) => views::print_fx(controller.project(), target),
-        ConsoleCommand::AddFx(target, kind) => controller.add_device(target, kind).map(|id| {
-            println!("Device {id}: {} on {target}.", kind.name());
-        }),
+        ConsoleCommand::AddFx(target, kind) => controller
+            .insert_device(target, None, &DeviceChoice::Builtin(kind))
+            .map(|id| println!("Device {id}: {} on {target}.", kind.name())),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
         ConsoleCommand::Plugins => {
             views::print_plugins(controller.plugin_catalog());
@@ -296,13 +308,16 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::AddPlugin(target, plugin) => {
             plugin_id(controller, &plugin).and_then(|id| {
                 controller
-                    .add_plugin_device(target, &id)
+                    .insert_device(target, None, &DeviceChoice::Plugin(id.clone()))
                     .map(|device| println!("Device {device}: {id} on {target}."))
             })
         }
         ConsoleCommand::PluginTrack(plugin) => plugin_id(controller, &plugin).and_then(|id| {
             controller
-                .add_plugin_track(&id)
+                .add_track(
+                    NewTrack::Midi(Some(InstrumentChoice::Plugin(id.clone()))),
+                    None,
+                )
                 .map(|track| println!("Track {track}: {id} (armed)."))
         }),
         ConsoleCommand::DeviceWindow(id) => {
@@ -344,16 +359,18 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.clear_meter_hold();
             Ok(())
         }
-        ConsoleCommand::MidiTrack(kind) => {
-            let id = controller.add_midi_track(kind);
-            let hint = match kind {
-                InstrumentKind::Synth => "",
-                InstrumentKind::Sampler => " Type `sample <TRACK> <PATH>` to load a sample.",
-                InstrumentKind::Plugin => "",
-            };
-            println!("Track {id}: {} (armed).{hint}", kind.label());
-            Ok(())
-        }
+        ConsoleCommand::MidiTrack(kind) => controller
+            .add_track(NewTrack::Midi(kind.map(InstrumentChoice::Builtin)), None)
+            .map(|id| {
+                let (label, hint) = match kind {
+                    Some(InstrumentKind::Sampler) => {
+                        ("sampler", " Type `sample <TRACK> <PATH>` to load a sample.")
+                    }
+                    Some(kind) => (kind.label(), ""),
+                    None => ("no instrument", ""),
+                };
+                println!("Track {id}: {label} (armed).{hint}");
+            }),
         ConsoleCommand::MidiDevices => views::print_midi_ports(controller),
         ConsoleCommand::MidiIn(port) => open_port(controller, port, true),
         ConsoleCommand::MidiOut(port) => open_port(controller, port, false),

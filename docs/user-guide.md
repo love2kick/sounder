@@ -134,7 +134,8 @@ Channel strip of a track, from top to bottom:
 
 | Control       | Function                                                          |
 |---------------|-------------------------------------------------------------------|
-| ✕ and name    | Remove the track. Hold the pointer on the name to see the file path. |
+| Color bar     | The track color. Select it in the track menu.                     |
+| ✕ and name    | Remove the track. Hold the pointer on the name to see the file path. A click on the strip selects the track. A right-click opens the track menu. |
 | ● Arm         | Arm the track for recording. See "Arrangement view".              |
 | Info line     | The number of timeline clips and the storage. For a disk stream, the number of missed samples. |
 | CPU           | The processing time of the track as a part of the audio time.      |
@@ -157,6 +158,36 @@ Other actions:
   transport (tempo, loop) and the arm state.
 - Click "Messages" in the status bar to see all messages. Errors are red.
 
+### Right-click menus
+
+Use the right mouse button to add and remove tracks, instruments and effects.
+The menus are the same in the Session view, the Arrangement view and the
+mixer. Each change is one undo step: Ctrl+Z puts it back.
+
+| Right-click on                  | Menu                                                     |
+|---------------------------------|----------------------------------------------------------|
+| A track header or a track strip | Insert an audio track or a MIDI track after this track, duplicate the track, rename it, select its color, replace or remove its instrument (MIDI track), delete the track. |
+| The empty area of a view        | Add an audio track, a MIDI track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. |
+| The instrument box (device panel) | Replace the instrument, remove it, show the plugin window. |
+| An effect box (device panel)    | Insert an effect before or after it, replace it, bypass it, move it left or right, show the plugin window, remove it. |
+| The empty part of the device chain | Add an effect at the end of the chain.                |
+
+- The MIDI track submenu has the built-in instruments (Synth, Sampler), "No
+  instrument" and the CLAP instruments.
+- A MIDI track without an instrument plays no sound. It sends its notes only
+  to the MIDI output (switch "MIDI out" on in the mixer). Add an instrument
+  later with the instrument box or the track menu.
+- A duplicate track has copies of the clips, the clip slots, the devices,
+  the automation and the sends. It comes directly after the original track
+  and is not armed.
+- A new instrument starts with its default values. The automation lanes
+  and the MIDI learn connections of the old instrument are removed.
+- A delete of a track asks for no confirmation. Undo is the protection.
+- A click on a track header (or a mixer strip) selects the track. The
+  device panel shows the selected track. The Delete key removes the
+  selected track (in the Arrangement view only when no clip is selected).
+  Ctrl+T and Ctrl+Shift+T add the new track after the selected track.
+
 ## 4. Session view
 
 The Session view is a grid. The tracks are the columns, the scenes are the
@@ -169,8 +200,9 @@ last row has a stop button (■) for each track.
 | ■ Stop all clips     | Stop the session clips of all tracks at the next grid step.  |
 | Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
 | + Scene              | Add a scene at the bottom.                                   |
+| + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
+| Track header         | Click: select the track. Right-click: the track menu (see [Right-click menus](#right-click-menus)). |
 | Clip slot            | Press to launch the clip (see the launch modes). A press on an empty slot stops the track. On the armed MIDI track, a press on an empty slot records into it. |
-| + Synth, + Sampler   | Add a MIDI track (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)).                        |
 | Right-click on a slot | The slot menu: launch mode, loop, "Load file…" and "Clear slot". |
 | ▶ N Name (scene)     | Launch the clips of all tracks in this row. A track with an empty slot stops. Right-click: remove the scene. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
@@ -366,13 +398,15 @@ Sounder records in two ways:
 Select the input device for audio recordings in the
 [Settings](#12-settings).
 
-A MIDI track has an instrument: the synth or the sampler. MIDI clips give
-notes to the instrument. The armed track also gets the notes from the MIDI
-input and from the computer keyboard.
+A MIDI track has an instrument (the synth, the sampler or a CLAP
+instrument), or no instrument. MIDI clips give notes to the instrument. The
+armed track also gets the notes from the MIDI input and from the computer
+keyboard. A track without an instrument sends its notes only to the MIDI
+output.
 
 | Control (window)        | Function                                                   |
 |-------------------------|------------------------------------------------------------|
-| + Synth, + Sampler      | Add a MIDI track with the synth or the sampler. The new track is armed. |
+| + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The new track is armed. A right-click on a track header inserts it after that track. |
 | ● (track header), ● Arm (mixer) | Arm the track. Only one track is armed: it takes the arm from the other tracks. |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a slider sets the default value. |
 | Load sample… (sampler)  | Load the sample of the sampler. The root note (default C4) plays it at the original speed. |
@@ -443,7 +477,8 @@ The device panel at the bottom of the window:
 | Control            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
 | Devices (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. |
-| + Add effect       | Add a device at the end of the chain.                           |
+| + Add effect       | Add a device at the end of the chain. A right-click on the empty part of the chain does the same. |
+| Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
 | On                 | Turn the device on or off. Off (bypass) lets the signal go around the device. |
 | ◀ ▶                | Move the device in the chain.                                   |
 | ✕                  | Remove the device.                                              |
@@ -482,7 +517,7 @@ In the window:
 | Control                      | Function                                              |
 |------------------------------|-------------------------------------------------------|
 | + Add effect → CLAP plugins  | Add a plugin effect at the end of the chain.          |
-| + Plugin (Session toolbar)   | Add a MIDI track with a plugin instrument. The new track is armed. |
+| + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The new track is armed. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
 | Window                       | Open the plugin window (only for plugins with a window). |
 | missing (red)                | The plugin is not installed or did not load. Point to it for the reason. |
@@ -695,7 +730,8 @@ the focus.
 | Ctrl+S, Ctrl+Shift+S | Save, save as.                             |
 | Ctrl+I         | Load audio files into new tracks.                |
 | Ctrl+Shift+R   | Export the mix or the stems.                     |
-| Ctrl+Shift+T   | Add a MIDI track with the synth.                 |
+| Ctrl+T         | Add an audio track after the selected track.     |
+| Ctrl+Shift+T   | Add a MIDI track with the synth after the selected track. |
 | Ctrl+Alt+T     | Add a return track.                              |
 | Ctrl+Shift+I   | Add a scene.                                     |
 | Ctrl+.         | Stop all session clips.                          |
@@ -704,6 +740,7 @@ the focus.
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the list of shortcuts.                      |
 | Esc            | Stop the wait of MIDI learn.                     |
+| Delete         | Remove the selected track. In the Arrangement view, only when no clip is selected. |
 
 The views have more keys: see [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in
@@ -773,6 +810,9 @@ Tracks:
 |---------------------------|-----------------------------------------------------------|
 | `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
 | `tracks`                  | Show the tracks: number, kind, arm state and number of clips. |
+| `audiotrack`              | Add an empty audio track.                                 |
+| `duptrack <TRACK>`        | Put a copy of a track with its clips and devices after it. |
+| `rename <TRACK> <NAME>`   | Give a track a new name.                                  |
 | `remove <TRACK>`          | Remove a track.                                           |
 
 Timeline. `<CLIP>` is a clip ID like `c3` (`clips` shows them). `<POS>` is
@@ -845,7 +885,8 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|sampler`       | Add a MIDI track with an instrument and arm it.           |
+| `miditrack synth\|sampler\|none` | Add a MIDI track with an instrument (or none) and arm it. |
+| `instrument <TRACK> synth\|sampler\|none` | Replace or remove the instrument of a MIDI track. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N>\|off`                | Use MIDI input port N, or close the input.                |
 | `midiout <N>\|off`               | Use MIDI output port N, or close the output.              |
