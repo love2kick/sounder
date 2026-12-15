@@ -321,6 +321,7 @@ mod tests {
 
     fn device(id: u32, rack: Option<RackModel>) -> DeviceModel {
         DeviceModel {
+            sidechain: None,
             id: DeviceId(id),
             kind: if rack.is_some() {
                 DeviceKind::AudioRack

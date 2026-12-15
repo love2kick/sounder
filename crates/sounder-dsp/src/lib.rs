@@ -34,6 +34,7 @@ pub use effects::compressor::Compressor;
 pub use effects::echo::Echo;
 pub use effects::eq::Eq;
 pub use effects::filter::FilterEffect;
+pub use effects::gate::Gate;
 pub use effects::reverb::Reverb;
 pub use effects::utility::Utility;
 pub use envelope::Adsr;

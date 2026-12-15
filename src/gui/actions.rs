@@ -62,6 +62,8 @@ pub enum Action {
     AddTrack(NewTrack, Option<TrackId>),
     /// Put a copy of a track directly after it.
     DuplicateTrack(TrackId),
+    /// Change the routing of the mix: groups, outputs, inputs, side-chains.
+    Routing(RoutingAction),
     /// Remove a track.
     RemoveTrack(TrackId),
     /// Select a track: the target of the Delete key and of the device panel.
@@ -407,6 +409,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DuplicateTrack(id) => {
             controller.duplicate_track(id)?;
         }
+        Action::Routing(change) => change.apply(controller)?,
         Action::RemoveTrack(id) => controller.remove_track(id)?,
         Action::RenameTrack(id, name) => controller.rename_track(id, &name)?,
         Action::TrackColor(id, color) => controller.set_track_color(id, color)?,
@@ -662,5 +665,60 @@ mod tests {
                 .iter()
                 .all(|e| *e == e.to_ascii_lowercase())
         );
+    }
+}
+
+/// A change of the routing of the mix.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RoutingAction {
+    /// Put a track into a new group track.
+    Group(TrackId),
+    /// Remove a group track.
+    Ungroup(TrackId),
+    /// Fold or unfold a group track.
+    Fold(TrackId, bool),
+    /// Arm or disarm the MIDI tracks inside a group track.
+    ArmGroup(TrackId, bool),
+    /// Send the output of a track to the master (`None`) or a track.
+    Output(TrackId, Option<TrackId>),
+    /// Set or remove the audio input of a track.
+    Input(TrackId, Option<sounder_model::AudioInput>),
+    /// Set or remove the side-chain input of a device.
+    Sidechain(sounder_engine::DeviceId, Option<sounder_model::Sidechain>),
+    /// Set the track delay in milliseconds.
+    Delay(TrackId, f32),
+    /// Assign a track to a side of the crossfader.
+    Crossfade(TrackId, sounder_model::Crossfade),
+    /// Move the crossfader.
+    Crossfader(f32),
+    /// Move a track to a position in the track list.
+    MoveTrack(TrackId, usize),
+    /// Render a track into audio.
+    Render(TrackId, crate::controller::RenderMode),
+    /// Put the original track back in place of a frozen track.
+    Unfreeze(TrackId),
+}
+
+impl RoutingAction {
+    /// Do the change in the controller.
+    fn apply(self, controller: &mut Controller) -> Result<(), String> {
+        match self {
+            Self::Group(track) => controller.group_tracks(&[track]).map(|_| ()),
+            Self::Ungroup(group) => controller.ungroup(group),
+            Self::Fold(group, folded) => controller.set_folded(group, folded),
+            Self::ArmGroup(group, armed) => controller.arm_group(group, armed),
+            Self::Output(track, output) => controller.set_track_output(track, output),
+            Self::Input(track, input) => controller.set_audio_input(track, input),
+            Self::Sidechain(device, sidechain) => controller.set_sidechain(device, sidechain),
+            Self::Delay(track, ms) => controller.set_track_delay(track, ms),
+            Self::Crossfade(track, side) => controller.set_crossfade(track, side),
+            Self::Crossfader(position) => {
+                controller.set_crossfader(position);
+                Ok(())
+            }
+            Self::MoveTrack(track, index) => controller.move_track(track, index),
+            Self::Render(track, mode) => controller.render_track(track, mode),
+            Self::Unfreeze(track) => controller.unfreeze(track),
+        }
     }
 }

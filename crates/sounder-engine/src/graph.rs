@@ -54,9 +54,9 @@ use sounder_dsp::{
     DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, TransportInfo,
 };
 use sounder_model::{
-    ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, MidiInputRoute,
-    MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent, ReturnId, TimelineContent,
-    TrackId,
+    ChannelTarget, ClipId, Crossfade, DeviceId, InstrumentKind, InstrumentModel, LaunchMode,
+    MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent, ReturnId, Tap,
+    TimelineContent, TrackId,
 };
 
 use crate::automation::{
@@ -70,6 +70,7 @@ use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
+use crate::routing::{Routing, tap_slot};
 use crate::scenes::SceneNode;
 use crate::session::{FinishedRecording, LaneStatus, SessionLane};
 use crate::workers::WorkerPool;
@@ -291,6 +292,37 @@ struct TrackNode {
     transport_generation: u64,
     /// Tells if the track must run on the audio thread: it has a plugin.
     audio_thread_only: bool,
+    /// The graph index of the track that gets the output, or `None` for the master.
+    output_track: Option<usize>,
+    /// The graph indices of the tracks that send their output into this track, in track order.
+    members: Box<[usize]>,
+    /// The audio input: the graph index of the source track and the tap.
+    audio_input: Option<(usize, Tap)>,
+    /// The signal of the members and of the audio input for each frame of the block.
+    /// Empty if the track gets no signal from other tracks.
+    ext_in: Box<[(f32, f32)]>,
+    /// The delay of the own clips and instrument, so that they meet the members in time.
+    source_delay: DelayLine,
+    /// The signal at each [`Tap`] (in the order of [`Tap::ALL`]) for each
+    /// frame of the block. Empty if no other track reads the tap.
+    taps: [Box<[(f32, f32)]>; 3],
+    /// The delays that bring the pre-fader and the post-fader sends to the time of the master.
+    send_delays: (DelayLine, DelayLine),
+    /// The crossfader assignment.
+    crossfade: Crossfade,
+    /// The gain of the crossfader for this track.
+    crossfade_gain: SmoothedValue,
+    /// Tells if the track plays while other tracks are soloed: it is soloed,
+    /// or a group around it or a track in it is soloed.
+    solo_keep: bool,
+}
+
+/// The tracks of one play level: they need only tracks of lower levels.
+struct Level {
+    /// The indices of the tracks that a worker thread can process.
+    parallel: Box<[usize]>,
+    /// The indices of the tracks that run on the audio thread.
+    serial: Box<[usize]>,
 }
 
 /// A return track in the render graph.
@@ -319,10 +351,10 @@ pub struct RenderGraph {
     tempo: f64,
     /// The frames until the next automation read.
     automation_countdown: u32,
-    /// The indices of the tracks that a worker thread can process.
-    parallel: Box<[usize]>,
-    /// The indices of the tracks that run on the audio thread.
-    serial: Box<[usize]>,
+    /// The play levels of the tracks, in play order.
+    levels: Box<[Level]>,
+    /// The crossfader position: -1 is side A, 1 is side B.
+    crossfader: f32,
     /// The scene settings, in the order of the scenes.
     scenes: Box<[SceneNode]>,
     /// The new scene index of each scene of the graph before, or `None` if
@@ -390,28 +422,31 @@ pub fn compile_with(
         sample_rate,
         plugins,
     );
-    // The latency of a track: its instrument and its device chain.
+    // The latency of the instrument and of the device chain of each track.
+    let instrument_latencies: Vec<u32> = instruments
+        .iter()
+        .map(|i| i.as_ref().map_or(0, |i| i.instrument.latency()))
+        .collect();
     let track_latencies: Vec<u32> = track_chains
         .iter()
-        .zip(&instruments)
-        .map(|(chain, instrument)| {
-            chain.latency() + instrument.as_ref().map_or(0, |i| i.instrument.latency())
-        })
+        .zip(&instrument_latencies)
+        .map(|(chain, instrument)| chain.latency() + instrument)
         .collect();
-    let track_latency = track_latencies.iter().copied().max().unwrap_or(0);
     let return_latency = return_chains
         .iter()
         .map(DeviceChain::latency)
         .max()
         .unwrap_or(0);
+    let routing = Routing::new(project, &track_latencies, sample_rate);
+    let master_latency = routing.master;
 
     let tracks = project
         .tracks()
         .iter()
         .zip(track_chains)
         .zip(instruments)
-        .zip(track_latencies)
-        .map(|(((track, devices), instrument), latency)| {
+        .enumerate()
+        .map(|(index, ((track, devices), instrument))| {
             let mut players = Vec::new();
             let mut midi_players = Vec::new();
             for clip in &track.clips {
@@ -457,6 +492,16 @@ pub fn compile_with(
                     }
                 })
                 .collect();
+            let route = &routing.tracks[index];
+            let block = |used: bool| {
+                if used {
+                    vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice()
+                } else {
+                    Box::default()
+                }
+            };
+            let receives = !route.members.is_empty() || route.audio_input.is_some();
+            let crossfade = track.routing.crossfade;
             TrackNode {
                 id: track.id,
                 players,
@@ -489,17 +534,21 @@ pub fn compile_with(
                         })
                     })
                     .collect(),
-                compensation: DelayLine::new((track_latency - latency) as usize),
+                compensation: DelayLine::new(route.compensation as usize),
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
-                direct: DelayLine::new(return_latency as usize),
+                direct: DelayLine::new(if route.output.is_none() {
+                    return_latency as usize
+                } else {
+                    0
+                }),
                 chain: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
                 aux: vec![(0.0, 0.0); MAX_BLOCK * aux_count].into_boxed_slice(),
                 aux_delays: (0..aux_count)
-                    .map(|_| DelayLine::new(track_latency as usize))
+                    .map(|_| DelayLine::new(master_latency as usize))
                     .collect(),
                 midi_events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
                 midi_cursor: 0,
@@ -508,11 +557,39 @@ pub fn compile_with(
                 instrument_meter: InstrumentMeter::default(),
                 transport_generation: u64::MAX,
                 audio_thread_only,
+                output_track: route.output,
+                members: route.members.clone().into_boxed_slice(),
+                audio_input: route.audio_input,
+                ext_in: block(receives),
+                source_delay: DelayLine::new(route.source_delay as usize),
+                taps: Tap::ALL.map(|tap| block(routing.tap_used(index, tap))),
+                send_delays: (
+                    DelayLine::new(route.send_delay as usize),
+                    DelayLine::new(route.send_delay as usize),
+                ),
+                crossfade,
+                crossfade_gain: SmoothedValue::new(crossfade.gain(project.crossfader()), send_ramp),
+                solo_keep: false,
             }
         })
         .collect::<Vec<_>>();
-    let (serial, parallel): (Vec<usize>, Vec<usize>) =
-        (0..tracks.len()).partition(|&index| tracks[index].audio_thread_only);
+    let level_count = routing
+        .tracks
+        .iter()
+        .map(|r| r.level + 1)
+        .max()
+        .unwrap_or(1);
+    let levels = (0..level_count)
+        .map(|level| {
+            let (serial, parallel): (Vec<usize>, Vec<usize>) = (0..tracks.len())
+                .filter(|&index| routing.tracks[index].level == level)
+                .partition(|&index| tracks[index].audio_thread_only);
+            Level {
+                parallel: parallel.into_boxed_slice(),
+                serial: serial.into_boxed_slice(),
+            }
+        })
+        .collect();
 
     let returns = project
         .returns()
@@ -527,7 +604,7 @@ pub fn compile_with(
         })
         .collect();
 
-    let latency = track_latency + return_latency + master_devices.latency();
+    let latency = master_latency + return_latency + master_devices.latency();
     let mut graph = Box::new(RenderGraph {
         sample_rate,
         tracks,
@@ -538,14 +615,15 @@ pub fn compile_with(
         latency,
         tempo: 0.0,
         automation_countdown: 0,
-        parallel: parallel.into_boxed_slice(),
-        serial: serial.into_boxed_slice(),
+        levels,
+        crossfader: project.crossfader(),
         scenes: project.scenes().iter().map(SceneNode::new).collect(),
         scene_map: None,
         edited_slots: Vec::new(),
         record_midi: false,
         overdub: false,
     });
+    graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
     graph.update_solo();
     graph
 }
@@ -604,6 +682,65 @@ impl RenderGraph {
     /// Make a graph without tracks and return tracks.
     pub fn empty(sample_rate: u32) -> Box<Self> {
         compile(&Project::new(), sample_rate)
+    }
+
+    /// Connect the side-chain inputs of the devices of all channels to their
+    /// source tracks. Call this in the UI thread: it allocates.
+    ///
+    /// A device on a track gets the signal at the time of its input: the
+    /// entry of the track, the instrument and the devices before it. A device
+    /// of a return track gets its input at the master latency of the tracks,
+    /// a device of the master after the return tracks too.
+    fn connect_sidechains(
+        &mut self,
+        project: &Project,
+        routing: &Routing,
+        instruments: &[u32],
+        return_latency: u32,
+    ) {
+        let index_of = |id| project.track_index(id);
+        let chains: Vec<u32> = self.tracks.iter().map(|t| t.devices.latency()).collect();
+        let tap_latency = |source: usize, tap: Tap| {
+            routing.tap_latency(source, tap, instruments[source], chains[source])
+        };
+        for (index, track) in self.tracks.iter_mut().enumerate() {
+            let route = &routing.tracks[index];
+            for (device, sidechain, before) in track.devices.sidechains() {
+                let Some(source) = index_of(sidechain.track) else {
+                    continue;
+                };
+                // Only a source of a lower level has its signal ready.
+                if routing.tracks[source].level >= route.level {
+                    continue;
+                }
+                let at = route.entry + instruments[index] + before;
+                let delay = at.saturating_sub(tap_latency(source, sidechain.tap));
+                track
+                    .devices
+                    .connect_sidechain(device, source, sidechain.tap, delay);
+            }
+        }
+        let returns_at = routing.master;
+        let master_at = routing.master + return_latency;
+        for (chain, at) in self
+            .returns
+            .iter_mut()
+            .map(|r| (&mut r.devices, returns_at))
+            .chain(std::iter::once((&mut self.master_devices, master_at)))
+        {
+            for (device, sidechain, before) in chain.sidechains() {
+                let Some(source) = index_of(sidechain.track) else {
+                    continue;
+                };
+                let delay = (at + before).saturating_sub(tap_latency(source, sidechain.tap));
+                chain.connect_sidechain(device, source, sidechain.tap, delay);
+            }
+        }
+    }
+
+    /// Set the crossfader position: -1 is side A, 1 is side B.
+    pub(crate) fn set_crossfader(&mut self, position: f32) {
+        self.crossfader = position.clamp(-1.0, 1.0);
     }
 
     /// The sample rate in Hz.
@@ -697,6 +834,11 @@ impl RenderGraph {
             track.devices.take_state_from(&mut previous.devices);
             track.compensation.copy_state_from(&previous.compensation);
             track.direct.copy_state_from(&previous.direct);
+            track.source_delay.copy_state_from(&previous.source_delay);
+            track.send_delays.0.copy_state_from(&previous.send_delays.0);
+            track.send_delays.1.copy_state_from(&previous.send_delays.1);
+            track.crossfade_gain =
+                continued(previous.crossfade_gain, track.crossfade_gain.target());
             track.strip.take_state_from(&previous.strip);
             for (send, ret) in track.sends.iter_mut().zip(&self.returns) {
                 let old_index = old.returns.iter().position(|r| r.id == ret.id);
@@ -1104,8 +1246,11 @@ impl RenderGraph {
     fn update_solo(&mut self) {
         let track_solo = self.tracks.iter().any(|t| t.strip.is_solo());
         let return_solo = self.returns.iter().any(|r| r.strip.is_solo());
-        for track in &mut self.tracks {
-            track.strip.update_activity(track_solo);
+        for index in 0..self.tracks.len() {
+            let keep = solo_kept(&self.tracks, index);
+            let track = &mut self.tracks[index];
+            track.solo_keep = keep;
+            track.strip.update_activity_kept(track_solo, keep);
         }
         for ret in &mut self.returns {
             ret.strip.update_activity(return_solo);
@@ -1174,32 +1319,66 @@ impl RenderGraph {
             self.automation_countdown -= 1;
         }
 
-        match pool {
-            Some(pool) if self.parallel.len() > 1 => {
-                for &index in &self.serial {
-                    self.tracks[index].process_block(&context);
-                }
-                let job = TrackJob {
-                    tracks: self.tracks.as_mut_ptr(),
-                    indices: self.parallel.as_ptr(),
-                    context: (&raw const context).cast::<TrackContext<'static>>(),
-                };
-                // SAFETY: `parallel` has unique indices of tracks in `tracks`,
-                // the job and the context live until `run` returns, and this
-                // thread does not use the tracks during the job.
-                unsafe {
-                    pool.run(
-                        self.parallel.len(),
-                        (&raw const job).cast_mut().cast(),
-                        run_track_job,
-                    );
+        if self.tracks.iter().any(|t| t.crossfade != Crossfade::None) {
+            let position = self.crossfader;
+            for track in &mut self.tracks {
+                let gain = track.crossfade.gain(position);
+                // A new target restarts the ramp: set it only on a change.
+                if track.crossfade_gain.target() != gain {
+                    track.crossfade_gain.set_target(gain);
                 }
             }
-            _ => {
-                for track in &mut self.tracks {
-                    track.process_block(&context);
+        }
+        for level in 0..self.levels.len() {
+            let Self { levels, tracks, .. } = &mut *self;
+            let plan = &levels[level];
+            if level > 0 {
+                for &index in plan.serial.iter().chain(plan.parallel.iter()) {
+                    gather_inputs(tracks, index, frames);
                 }
             }
+            match pool {
+                Some(pool) if plan.parallel.len() > 1 => {
+                    for &index in &plan.serial {
+                        tracks[index].process_block(&context);
+                    }
+                    let job = TrackJob {
+                        tracks: tracks.as_mut_ptr(),
+                        indices: plan.parallel.as_ptr(),
+                        context: (&raw const context).cast::<TrackContext<'static>>(),
+                    };
+                    // SAFETY: `parallel` has unique indices of tracks in `tracks`,
+                    // the job and the context live until `run` returns, and this
+                    // thread does not use the tracks during the job.
+                    unsafe {
+                        pool.run(
+                            plan.parallel.len(),
+                            (&raw const job).cast_mut().cast(),
+                            run_track_job,
+                        );
+                    }
+                }
+                _ if levels.len() == 1 => {
+                    for track in tracks.iter_mut() {
+                        track.process_block(&context);
+                    }
+                }
+                _ => {
+                    for &index in plan.serial.iter().chain(plan.parallel.iter()) {
+                        tracks[index].process_block(&context);
+                    }
+                }
+            }
+        }
+        let tracks = &self.tracks;
+        for chain in self
+            .returns
+            .iter_mut()
+            .map(|r| &mut r.devices)
+            .chain(std::iter::once(&mut self.master_devices))
+            .filter(|chain| chain.has_side_inputs())
+        {
+            chain.fill_side_inputs(frames, |source, tap| &tracks[source].taps[tap_slot(tap)]);
         }
 
         self.mix_block(frames, mix);
@@ -1224,7 +1403,7 @@ impl RenderGraph {
                 ret.block[frame] = sum;
             }
             let mut sum = (0.0, 0.0);
-            for track in &self.tracks {
+            for track in self.tracks.iter().filter(|t| t.output_track.is_none()) {
                 let direct = track.direct_out[frame];
                 sum.0 += direct.0;
                 sum.1 += direct.1;
@@ -1294,6 +1473,65 @@ impl RenderGraph {
     }
 }
 
+/// Tell if track `index` plays while tracks are soloed: it is soloed, a
+/// group around it is soloed, or a track inside it is soloed.
+fn solo_kept(tracks: &[TrackNode], index: usize) -> bool {
+    // Walk from `start` to the master through the outputs. The routing has
+    // no cycles, but the walk stops after all tracks anyway.
+    let reaches = |start: usize, found: &dyn Fn(usize) -> bool| {
+        let mut current = Some(start);
+        for _ in 0..=tracks.len() {
+            match current {
+                Some(i) if found(i) => return true,
+                Some(i) => current = tracks[i].output_track,
+                None => return false,
+            }
+        }
+        false
+    };
+    reaches(index, &|i| tracks[i].strip.is_solo())
+        || tracks
+            .iter()
+            .enumerate()
+            .any(|(j, t)| t.strip.is_solo() && reaches(j, &|i| i == index))
+}
+
+/// Fill the inputs of track `index` from the tracks of lower levels: the
+/// outputs of its members, its audio input and the side-chains of its devices.
+///
+/// Runs on the audio thread between two levels. Does not allocate: the
+/// buffers move out of the track and back.
+fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
+    let mut external = std::mem::take(&mut tracks[index].ext_in);
+    if let Some(block) = external.get_mut(..frames) {
+        block.fill((0.0, 0.0));
+        let track = &tracks[index];
+        for &member in track.members.iter() {
+            for (sum, out) in block.iter_mut().zip(&tracks[member].direct_out[..frames]) {
+                sum.0 += out.0;
+                sum.1 += out.1;
+            }
+        }
+        if let Some((source, tap)) = track.audio_input
+            && track.monitor.plays(track.armed)
+        {
+            for (sum, out) in block
+                .iter_mut()
+                .zip(tracks[source].taps[tap_slot(tap)].iter())
+            {
+                sum.0 += out.0;
+                sum.1 += out.1;
+            }
+        }
+    }
+    tracks[index].ext_in = external;
+    if tracks[index].devices.has_side_inputs() {
+        let mut devices = std::mem::take(&mut tracks[index].devices);
+        devices.fill_side_inputs(frames, |source, tap| &tracks[source].taps[tap_slot(tap)]);
+        tracks[index].devices = devices;
+    }
+}
+
 /// Give the transport of `frame` for the devices.
 fn transport_info(
     frame: &TransportFrame,
@@ -1347,7 +1585,13 @@ impl TrackNode {
                 // The time of the clips and the instrument: the instrument uses most of it.
                 self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
             }
+            if let Some(tap) = self.taps[0].get_mut(start..end) {
+                tap.copy_from_slice(&self.chain[start..end]);
+            }
             self.devices.process_block(&mut self.chain[start..end]);
+            if let Some(tap) = self.taps[1].get_mut(start..end) {
+                tap.copy_from_slice(&self.chain[start..end]);
+            }
             for frame in start..end {
                 self.channel_frame(frame, context);
             }
@@ -1389,7 +1633,8 @@ impl TrackNode {
         if context.reads_automation(frame)
             && self.read_automation(ahead.position, ahead.samples_per_tick)
         {
-            self.strip.update_activity(context.track_solo);
+            self.strip
+                .update_activity_kept(context.track_solo, self.solo_keep);
         }
 
         let level = self.session.next_arrangement_level();
@@ -1444,8 +1689,15 @@ impl TrackNode {
         self.notes.clear();
         let meter = &mut self.instrument_meter;
         meter.peak = meter.peak.max(inst_left.abs()).max(inst_right.abs());
-        let left = arr_left * level + session_left + inst_left;
-        let right = arr_right * level + session_right + inst_right;
+        let mut left = arr_left * level + session_left + inst_left;
+        let mut right = arr_right * level + session_right + inst_right;
+        if self.source_delay.frames() > 0 {
+            (left, right) = self.source_delay.process(left, right);
+        }
+        if let Some(external) = self.ext_in.get(frame) {
+            left += external.0;
+            right += external.1;
+        }
         self.chain[frame] = (left, right);
     }
 
@@ -1454,7 +1706,23 @@ impl TrackNode {
     fn channel_frame(&mut self, frame: usize, context: &TrackContext<'_>) {
         let (left, right) = self.chain[frame];
         let (left, right) = self.compensation.process(left, right);
-        let (pre, post) = self.strip.process(left, right);
+        let (pre, mut post) = self.strip.process(left, right);
+        if self.crossfade != Crossfade::None {
+            let gain = self.crossfade_gain.next_value();
+            post = (post.0 * gain, post.1 * gain);
+        }
+        if let Some(tap) = self.taps[2].get_mut(frame) {
+            *tap = post;
+        }
+        let direct = post;
+        let (pre, post) = if self.send_delays.0.frames() > 0 {
+            (
+                self.send_delays.0.process(pre.0, pre.1),
+                self.send_delays.1.process(post.0, post.1),
+            )
+        } else {
+            (pre, post)
+        };
         let sends = &mut self.send_out[frame * context.returns..(frame + 1) * context.returns];
         for (send, out) in self.sends.iter_mut().zip(sends.iter_mut()) {
             let level = send.next_level();
@@ -1469,7 +1737,7 @@ impl TrackNode {
             out.0 += left;
             out.1 += right;
         }
-        self.direct_out[frame] = self.direct.process(post.0, post.1);
+        self.direct_out[frame] = self.direct.process(direct.0, direct.1);
     }
 
     /// Give a MIDI input message to the track if its input route accepts it.
@@ -1873,6 +2141,107 @@ mod tests {
     }
 
     #[test]
+    fn group_sums_members_through_its_channel() {
+        let mut project = Project::new();
+        let a = add_constant_track(&mut project, 0.1, 0.0);
+        let b = add_constant_track(&mut project, 0.2, 0.0);
+        let group = project.add_group("Group", 0, &[a, b]);
+        project
+            .channel_mut(ChannelTarget::Track(group))
+            .unwrap()
+            .volume = 0.5;
+        let mut graph = compile(&project, RATE);
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.15).abs() < 1e-6);
+        // Solo of a member keeps its group and silences the other member.
+        graph.set_channel(ChannelTarget::Track(a), ChannelParam::Solo(true));
+        assert!((last(&mut graph, &mut playing_transport(), 4_000) - 0.05).abs() < 1e-6);
+        graph.set_channel(ChannelTarget::Track(a), ChannelParam::Solo(false));
+        graph.set_channel(ChannelTarget::Track(group), ChannelParam::Mute(true));
+        assert_eq!(last(&mut graph, &mut playing_transport(), 4_000), 0.0);
+    }
+
+    #[test]
+    fn group_with_latency_stays_in_time() {
+        let mut project = Project::new();
+        add_constant_track(&mut project, 0.25, 960.0); // sample 24000
+        let member = add_constant_track(&mut project, 0.125, 960.0);
+        let slow = add_constant_track(&mut project, 0.0625, 960.0);
+        add_lookahead(&mut project, ChannelTarget::Track(slow), 40);
+        let group = project.add_group("Group", 0, &[member, slow]);
+        add_lookahead(&mut project, ChannelTarget::Track(group), 96);
+        let mut graph = compile(&project, RATE);
+        assert_eq!(graph.latency(), 136);
+        let out = run(&mut graph, &mut playing_transport(), 25_000);
+        assert_eq!(out[23_999], 0.0);
+        assert!((out[24_000] - 0.4375).abs() < 1e-6, "{}", out[24_000]);
+    }
+
+    #[test]
+    fn sidechain_opens_a_gate() {
+        use sounder_model::{DeviceKind, Sidechain, Tap};
+        for (source_level, expected) in [(0.0, 0.0), (0.3, 0.8)] {
+            let mut project = Project::new();
+            let pad = add_constant_track(&mut project, 0.5, 0.0);
+            let source = add_constant_track(&mut project, source_level, 0.0);
+            let params = sounder_dsp::param::defaults(&sounder_dsp::effects::gate::PARAMS);
+            let gate = project
+                .add_device(ChannelTarget::Track(pad), DeviceKind::Gate, params)
+                .unwrap();
+            let sidechain = Sidechain {
+                track: source,
+                tap: Tap::PostMixer,
+            };
+            project.set_sidechain(gate, Some(sidechain)).unwrap();
+            let mut graph = compile(&project, RATE);
+            let out = last(&mut graph, &mut playing_transport(), 10_000);
+            assert!((out - expected).abs() < 1e-3, "{source_level}: {out}");
+        }
+    }
+
+    #[test]
+    fn audio_input_plays_the_source_while_monitored() {
+        use sounder_model::{AudioInput, Monitor, Tap};
+        let mut project = Project::new();
+        let source = add_constant_track(&mut project, 0.25, 0.0);
+        let resample = project.add_track("Resample");
+        let input = AudioInput {
+            track: source,
+            tap: Tap::PostMixer,
+        };
+        project.set_audio_input(resample, Some(input)).unwrap();
+        let mut graph = compile(&project, RATE);
+        // Monitor "Auto" plays the input only when the track is armed.
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.25).abs() < 1e-6);
+        project.track_mut(resample).unwrap().monitor = Monitor::In;
+        let mut graph = compile(&project, RATE);
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn crossfader_fades_assigned_tracks() {
+        use sounder_model::Crossfade;
+        let mut project = Project::new();
+        let a = add_constant_track(&mut project, 0.25, 0.0);
+        add_constant_track(&mut project, 0.125, 0.0);
+        project.track_mut(a).unwrap().routing.crossfade = Crossfade::A;
+        let mut graph = compile(&project, RATE);
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.375).abs() < 1e-6);
+        graph.set_crossfader(1.0);
+        let out = last(&mut graph, &mut playing_transport(), 4_000);
+        assert!((out - 0.125).abs() < 1e-6, "{out}");
+    }
+
+    #[test]
+    fn cycle_is_rejected() {
+        let mut project = Project::new();
+        let a = project.add_track("A");
+        let group = project.add_group("G", 0, &[a]);
+        let err = project.set_output(group, Some(a)).unwrap_err();
+        assert!(err.contains("cycle"), "{err}");
+        assert_eq!(project.track(group).unwrap().routing.output, None);
+    }
+
+    #[test]
     fn return_and_master_latency_stay_in_time() {
         // A dry track, and a send into a return with a lookahead, and a master lookahead:
         // the dry signal and the return signal start at the same sample, in time with the transport.
@@ -2127,6 +2496,7 @@ mod tests {
             plugin: None,
             rack: None,
             pad_chains: vec![vec![sounder_model::DeviceModel {
+                sidechain: None,
                 id: DeviceId(1),
                 kind: sounder_model::DeviceKind::Utility,
                 params: gain,

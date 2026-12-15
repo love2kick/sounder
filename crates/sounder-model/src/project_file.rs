@@ -32,6 +32,10 @@
 //!    instrument kind `Rack` have chains (`rack`). Drum machine pads have
 //!    effect chains (`pad_chains`). The pad output "Return N" of version 5
 //!    becomes a pad chain with a copy of the devices of return track N.
+//! 7. Routing: tracks have optional routing settings (`routing`: group,
+//!    output, audio input, track delay, crossfader assignment). Devices have
+//!    an optional side-chain input (`sidechain`). The file has the crossfader
+//!    position (`crossfader`). All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -52,6 +56,7 @@ use crate::project::{
     TrackId, TrackModel,
 };
 use crate::rack::{RackModel, all_device_ids, visit_devices_mut};
+use crate::routing::TrackRouting;
 use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -62,7 +67,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -250,6 +255,9 @@ pub struct TrackFile {
     /// The clip slots, one for each scene.
     #[serde(default)]
     pub slots: Vec<Option<SlotFile>>,
+    /// The routing settings (version 7 and later).
+    #[serde(default, skip_serializing_if = "TrackRouting::is_default")]
+    pub routing: TrackRouting,
 }
 
 /// A project file.
@@ -278,6 +286,13 @@ pub struct ProjectFile {
     /// The MIDI learn connections (version 4 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_map: Vec<MidiMapping>,
+    /// The crossfader position (version 7 and later).
+    #[serde(default, skip_serializing_if = "is_center")]
+    pub crossfader: f32,
+}
+
+fn is_center(value: &f32) -> bool {
+    *value == 0.0
 }
 
 fn is_default_input(route: &MidiInputRoute) -> bool {
@@ -418,6 +433,7 @@ impl ProjectFile {
                     automation: track.automation.clone(),
                     clips,
                     slots,
+                    routing: track.routing.clone(),
                 }
             })
             .collect();
@@ -434,6 +450,7 @@ impl ProjectFile {
             scenes: project.scenes().to_vec(),
             tracks,
             midi_map: Vec::new(),
+            crossfader: project.crossfader(),
         };
         (file, warnings)
     }
@@ -591,16 +608,18 @@ impl ProjectFile {
                     sends: track.sends,
                     devices: track.devices,
                     automation: track.automation,
+                    routing: track.routing,
                 }
             })
             .collect();
-        let project = Project::from_parts(
+        let mut project = Project::from_parts(
             tracks,
             self.returns,
             self.scenes,
             self.master,
             self.master_devices,
         );
+        project.set_crossfader(self.crossfader);
         LoadedProject {
             project,
             transport: self.transport,
@@ -1306,6 +1325,7 @@ mod tests {
                 crate::ChainRef::Channel(ChannelTarget::Track(track)),
                 None,
                 DeviceModel {
+                    sidechain: None,
                     id: DeviceId(0),
                     kind: DeviceKind::Eq,
                     params: vec![1.0],

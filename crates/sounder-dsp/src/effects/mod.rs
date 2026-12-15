@@ -10,6 +10,7 @@ pub mod compressor;
 pub mod echo;
 pub mod eq;
 pub mod filter;
+pub mod gate;
 pub mod reverb;
 pub mod utility;
 

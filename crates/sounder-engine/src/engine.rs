@@ -97,6 +97,8 @@ pub enum Command {
     SwapGraph(Box<RenderGraph>),
     /// Change a value of a mixer channel.
     SetChannel(ChannelTarget, ChannelParam),
+    /// Move the crossfader: -1 is side A, 1 is side B.
+    SetCrossfader(f32),
     /// Change a send from a track to a return track.
     SetSend {
         /// The track.
@@ -753,6 +755,7 @@ impl Engine {
                 Command::SetChannel(target, param) => {
                     self.graph.set_channel(target, param);
                 }
+                Command::SetCrossfader(position) => self.graph.set_crossfader(position),
                 Command::SetScope(device) => {
                     self.scope_device = device;
                     if let Some(scope) = self.scope.take().or_else(|| self.graph.take_scope()) {

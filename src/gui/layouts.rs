@@ -26,6 +26,11 @@ const COMPRESSOR: Layout = &[
     ("Output", &["Makeup", "Mix"]),
 ];
 
+const GATE: Layout = &[
+    ("Level", &["Threshold", "Return", "Range"]),
+    ("Time", &["Attack", "Hold", "Release"]),
+];
+
 const DELAY: Layout = &[
     ("Time", &["Sync", "Time"]),
     (
@@ -108,6 +113,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Eq => EQ,
         DeviceKind::Compressor => COMPRESSOR,
+        DeviceKind::Gate => GATE,
         DeviceKind::Delay => DELAY,
         DeviceKind::Reverb => REVERB,
         DeviceKind::Filter => FILTER,

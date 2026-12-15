@@ -896,6 +896,7 @@ mod tests {
 
     fn device(kind: DeviceKind, params: &[f32]) -> DeviceModel {
         DeviceModel {
+            sidechain: None,
             id: DeviceId(1),
             kind,
             params: params.to_vec(),

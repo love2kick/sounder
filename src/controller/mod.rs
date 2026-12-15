@@ -40,6 +40,7 @@ mod load;
 mod midi;
 mod midi_files;
 mod midi_record;
+mod mixing;
 mod plugins;
 mod presets;
 mod project;
@@ -54,6 +55,7 @@ pub use browser::Place;
 pub use devices::DeviceChoice;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
+pub use mixing::RenderMode;
 pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
 pub use racks::ChainChange;
@@ -172,6 +174,8 @@ pub struct Controller {
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
     preview: browser::PreviewState,
+    /// The renders and the frozen tracks.
+    mix: mixing::MixState,
 }
 
 impl Controller {
@@ -211,6 +215,7 @@ impl Controller {
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
+            mix: mixing::MixState::default(),
         }
     }
 
@@ -318,6 +323,7 @@ impl Controller {
         self.preview_tick();
         self.autosave_tick();
         self.poll_export();
+        self.poll_render();
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);
 

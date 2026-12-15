@@ -60,6 +60,8 @@ pub struct Compressor {
     attack: f32,
     release: f32,
     lookahead: DelayLine,
+    /// The side-chain frame for the next frame, if the engine gave one.
+    side: Option<(f32, f32)>,
 }
 
 impl Compressor {
@@ -72,6 +74,7 @@ impl Compressor {
             attack: 0.0,
             release: 0.0,
             lookahead: DelayLine::new(latency(params, rate) as usize),
+            side: None,
         };
         compressor.update_times();
         compressor
@@ -110,7 +113,9 @@ impl Device for Compressor {
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         self.ramps.advance();
-        let peak = left.abs().max(right.abs());
+        // The side-chain signal controls the gain if the engine gave one.
+        let (side_left, side_right) = self.side.take().unwrap_or((left, right));
+        let peak = side_left.abs().max(side_right.abs());
         let level = if peak > 0.0 {
             (20.0 * peak.log10()).max(FLOOR_DB)
         } else {
@@ -136,6 +141,10 @@ impl Device for Compressor {
 
     fn gain_reduction(&self) -> f32 {
         self.reduction
+    }
+
+    fn set_sidechain(&mut self, left: f32, right: f32) {
+        self.side = Some((left, right));
     }
 
     fn reset(&mut self) {

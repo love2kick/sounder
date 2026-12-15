@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.gate",
+    name: "Side-chain chop",
+    state: Some("VGhyZXNob2xkID0gLTI0ClJhbmdlID0gLTQwCkF0dGFjayA9IDAuMDAwNQpIb2xkID0gMC4wMDUKUmVsZWFzZSA9IDAuMDMK"),
+)

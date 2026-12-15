@@ -30,6 +30,7 @@ mod offline;
 mod plugins;
 mod preview;
 mod rack;
+mod routing;
 mod scenes;
 mod session;
 mod transport;

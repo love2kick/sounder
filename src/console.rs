@@ -39,6 +39,20 @@ Tracks:
   duptrack <TRACK>    Put a copy of a track with its clips and devices after it.
   rename <TRACK> <NAME>    Give a track a new name.
   remove <TRACK>      Remove a track.
+Routing (TAP is pre, post or mixer):
+  grouptracks <TRACK>...   Put tracks into a new group track.
+  ungroup <GROUP>     Remove a group track. Its tracks go to the output of the group.
+  fold <GROUP> on|off Hide or show the tracks of a group in the views.
+  output <TRACK> master|<TRACK>    Send the output of a track to the master or a track.
+  input <TRACK> off|<TRACK> [TAP]  Take the signal of another track as audio input.
+  sidechain <DEVICE> off|<TRACK> [TAP]  Set the side-chain input of a compressor or gate.
+  trackdelay <TRACK> <MS>  Play a track later (positive) or earlier (negative).
+  xfade <TRACK> a|b|off    Assign a track to a side of the crossfader.
+  crossfader <-1..1>  Move the crossfader: -1 is side A, 1 is side B.
+  movetrack <TRACK> <POSITION>  Move a track to a position (1 is the first).
+  bounce|freeze|flatten <TRACK>  Render the arrangement of a track into audio.
+  unfreeze <TRACK>    Put the original track back in place of a frozen track.
+  routing             Show the routing of all tracks.
 Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like 5 or 5.3):
   clips               Show the timeline clips of all tracks.
   addclip <TRACK> <POS> <PATH>  Load an audio file into a new clip on a track.
@@ -265,6 +279,32 @@ pub enum ConsoleCommand {
     DuplicateTrack(TrackId),
     /// Give a track a new name.
     Rename(TrackId, String),
+    /// Put tracks into a new group track.
+    GroupTracks(Vec<TrackId>),
+    /// Remove a group track.
+    Ungroup(TrackId),
+    /// Fold or unfold a group track.
+    Fold(TrackId, bool),
+    /// Send the output of a track to the master (`None`) or a track.
+    Output(TrackId, Option<TrackId>),
+    /// Set or remove the audio input of a track.
+    Input(TrackId, Option<sounder_model::AudioInput>),
+    /// Set or remove the side-chain input of a device.
+    Sidechain(DeviceId, Option<sounder_model::Sidechain>),
+    /// Set the track delay in milliseconds.
+    TrackDelay(TrackId, f32),
+    /// Assign a track to a side of the crossfader.
+    Crossfade(TrackId, sounder_model::Crossfade),
+    /// Move the crossfader.
+    Crossfader(f32),
+    /// Move a track to a position (0 is the first).
+    MoveTrack(TrackId, usize),
+    /// Render a track into audio.
+    Render(TrackId, crate::controller::RenderMode),
+    /// Put the original track back in place of a frozen track.
+    Unfreeze(TrackId),
+    /// Show the routing of all tracks.
+    Routing,
     /// Remove a track.
     Remove(TrackId),
     /// Set the volume of a mixer channel as a linear gain.
@@ -832,6 +872,65 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("remove", [track]) => ConsoleCommand::Remove(parse_track(track)?),
         ("audiotrack", []) => ConsoleCommand::AudioTrack,
         ("duptrack", [track]) => ConsoleCommand::DuplicateTrack(parse_track(track)?),
+        ("grouptracks", tracks) if !tracks.is_empty() => ConsoleCommand::GroupTracks(
+            tracks
+                .iter()
+                .map(|t| parse_track(t))
+                .collect::<Result<_, _>>()?,
+        ),
+        ("ungroup", [group]) => ConsoleCommand::Ungroup(parse_track(group)?),
+        ("fold", [group, on]) => ConsoleCommand::Fold(parse_track(group)?, parse_on_off(on)?),
+        ("output", [track, target]) => ConsoleCommand::Output(
+            parse_track(track)?,
+            match *target {
+                "master" => None,
+                target => Some(parse_track(target)?),
+            },
+        ),
+        ("input", [track, "off"]) => ConsoleCommand::Input(parse_track(track)?, None),
+        ("input", [track, source, tap @ ..]) if tap.len() <= 1 => ConsoleCommand::Input(
+            parse_track(track)?,
+            Some(sounder_model::AudioInput {
+                track: parse_track(source)?,
+                tap: parse_tap(tap.first().copied())?,
+            }),
+        ),
+        ("sidechain", [device, "off"]) => ConsoleCommand::Sidechain(parse_device(device)?, None),
+        ("sidechain", [device, source, tap @ ..]) if tap.len() <= 1 => ConsoleCommand::Sidechain(
+            parse_device(device)?,
+            Some(sounder_model::Sidechain {
+                track: parse_track(source)?,
+                tap: parse_tap(tap.first().copied())?,
+            }),
+        ),
+        ("trackdelay", [track, ms]) => {
+            ConsoleCommand::TrackDelay(parse_track(track)?, parse_number(ms)?)
+        }
+        ("xfade", [track, side]) => ConsoleCommand::Crossfade(
+            parse_track(track)?,
+            match *side {
+                "a" | "A" => sounder_model::Crossfade::A,
+                "b" | "B" => sounder_model::Crossfade::B,
+                "off" => sounder_model::Crossfade::None,
+                other => return Err(format!("Use a, b or off, not \"{other}\".")),
+            },
+        ),
+        ("crossfader", [position]) => ConsoleCommand::Crossfader(parse_number(position)?),
+        ("movetrack", [track, position]) => {
+            let position: usize = parse_number(position)?;
+            ConsoleCommand::MoveTrack(parse_track(track)?, position.saturating_sub(1))
+        }
+        ("bounce", [track]) => {
+            ConsoleCommand::Render(parse_track(track)?, crate::controller::RenderMode::Bounce)
+        }
+        ("freeze", [track]) => {
+            ConsoleCommand::Render(parse_track(track)?, crate::controller::RenderMode::Freeze)
+        }
+        ("flatten", [track]) => {
+            ConsoleCommand::Render(parse_track(track)?, crate::controller::RenderMode::Flatten)
+        }
+        ("unfreeze", [track]) => ConsoleCommand::Unfreeze(parse_track(track)?),
+        ("routing", []) => ConsoleCommand::Routing,
         ("rename", [track, name @ ..]) if !name.is_empty() => {
             ConsoleCommand::Rename(parse_track(track)?, name.join(" "))
         }
@@ -1279,7 +1378,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
-            | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
+            | "remove" | "audiotrack" | "duptrack" | "rename" | "grouptracks" | "ungroup"
+            | "fold" | "output" | "input" | "sidechain" | "trackdelay" | "xfade"
+            | "crossfader" | "movetrack" | "bounce" | "freeze" | "flatten" | "unfreeze"
+            | "routing" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
@@ -1444,6 +1546,14 @@ fn parse_list_number(text: &str) -> Result<usize, String> {
         Ok(number) if number > 0 => Ok(number),
         _ => Err(format!("{text} is not a number from 1.")),
     }
+}
+
+/// Read a tap name (see [`sounder_model::Tap::parse`]). No name gives "Post mixer".
+fn parse_tap(value: Option<&str>) -> Result<sounder_model::Tap, String> {
+    value.map_or(Ok(sounder_model::Tap::PostMixer), |text| {
+        sounder_model::Tap::parse(text)
+            .ok_or_else(|| format!("Use pre, post or mixer, not \"{text}\"."))
+    })
 }
 
 fn parse_track(value: &str) -> Result<TrackId, String> {

@@ -121,6 +121,27 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             .duplicate_track(id)
             .map(|copy| println!("Track {copy}: a copy of track {id}.")),
         ConsoleCommand::Rename(id, name) => controller.rename_track(id, &name),
+        ConsoleCommand::GroupTracks(tracks) => controller
+            .group_tracks(&tracks)
+            .map(|id| println!("Track {id}: a group track.")),
+        ConsoleCommand::Ungroup(group) => controller.ungroup(group),
+        ConsoleCommand::Fold(group, folded) => controller.set_folded(group, folded),
+        ConsoleCommand::Output(track, output) => controller.set_track_output(track, output),
+        ConsoleCommand::Input(track, input) => controller.set_audio_input(track, input),
+        ConsoleCommand::Sidechain(device, sidechain) => controller.set_sidechain(device, sidechain),
+        ConsoleCommand::TrackDelay(track, ms) => controller.set_track_delay(track, ms),
+        ConsoleCommand::Crossfade(track, side) => controller.set_crossfade(track, side),
+        ConsoleCommand::Crossfader(position) => {
+            controller.set_crossfader(position);
+            Ok(())
+        }
+        ConsoleCommand::MoveTrack(track, position) => controller.move_track(track, position),
+        ConsoleCommand::Render(track, mode) => controller.render_track(track, mode),
+        ConsoleCommand::Unfreeze(track) => controller.unfreeze(track),
+        ConsoleCommand::Routing => {
+            print_routing(controller);
+            Ok(())
+        }
         ConsoleCommand::Instrument(track, kind) => {
             controller.set_instrument(track, kind.map(InstrumentChoice::Builtin))
         }
@@ -1067,4 +1088,46 @@ fn change_launch(
         .ok_or_else(|| format!("The slot of track {track} in scene {} is empty.", scene + 1))?;
     change(&mut launch);
     controller.set_slot_launch(track, scene, launch)
+}
+
+/// Print the routing of each track: group, output, input, delay, crossfader
+/// side and the side-chains of its devices.
+fn print_routing(controller: &Controller) {
+    let project = controller.project();
+    for track in project.tracks() {
+        let routing = &track.routing;
+        let output = routing
+            .output
+            .and_then(|id| project.track(id))
+            .map_or_else(|| "master".to_owned(), |t| format!("{} {}", t.id, t.name));
+        let mut line = format!(
+            "{}{} {}{} -> {output}",
+            "  ".repeat(project.group_depth(track.id)),
+            track.id,
+            track.name,
+            if routing.group { " [group]" } else { "" },
+        );
+        if let Some(input) = routing.audio_input {
+            line.push_str(&format!(", input {} ({})", input.track, input.tap.label()));
+        }
+        if routing.delay_ms != 0.0 {
+            line.push_str(&format!(", delay {:+.1} ms", routing.delay_ms));
+        }
+        if routing.crossfade != sounder_model::Crossfade::None {
+            line.push_str(&format!(", crossfader {}", routing.crossfade.label()));
+        }
+        for device in track.devices.iter().filter(|d| d.sidechain.is_some()) {
+            if let Some(side) = device.sidechain {
+                line.push_str(&format!(
+                    ", {} {} side-chain from {} ({})",
+                    device.id,
+                    device.name(),
+                    side.track,
+                    side.tap.label()
+                ));
+            }
+        }
+        println!("{line}");
+    }
+    println!("Crossfader: {:+.2}", controller.crossfader());
 }

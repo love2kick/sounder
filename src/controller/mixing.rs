@@ -1,0 +1,634 @@
+//! Track routing in the mix: group tracks, track outputs, audio inputs from
+//! other tracks, side-chains, track delay, the crossfader, track moves and
+//! the render of a track into audio (bounce, freeze, flatten).
+//!
+//! Each change is one undo step. A change that makes a cycle in the routing
+//! gives an error and changes nothing.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU32;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use sounder_engine::{ChannelTarget, Command, DeviceId, TrackId};
+use sounder_model::{AudioInput, ChannelModel, Crossfade, Project, Sidechain, TrackModel};
+
+use super::{Controller, NoticeKind};
+use crate::importer::{ClipPlacement, ImportKind};
+use crate::project_io::{self, EXPORT_RATE, ExportRange, ExportRequest, memory_project};
+
+/// What a render of a track does with the result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderMode {
+    /// Put the audio on a new audio track after the source track and mute the source.
+    Bounce,
+    /// Put an audio track in place of the source. Unfreeze gives the source back.
+    Freeze,
+    /// Put an audio track in place of the source for good.
+    Flatten,
+}
+
+impl RenderMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bounce => "Bounce track",
+            Self::Freeze => "Freeze track",
+            Self::Flatten => "Flatten track",
+        }
+    }
+}
+
+/// A render of a track in a worker thread.
+pub(super) struct RenderJob {
+    source: TrackId,
+    mode: RenderMode,
+    file: PathBuf,
+    done: Receiver<Result<(), String>>,
+}
+
+/// The routing state of the controller.
+#[derive(Default)]
+pub(super) struct MixState {
+    /// The render that runs, or `None`.
+    render: Option<RenderJob>,
+    /// The original tracks of the frozen tracks: the ID of the audio track and the original.
+    frozen: Vec<(TrackId, TrackModel)>,
+}
+
+impl Controller {
+    /// Put tracks into a new group track before the first of them. Give the group ID.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `members` is empty or a track does not exist.
+    pub fn group_tracks(&mut self, members: &[TrackId]) -> Result<TrackId, String> {
+        let first = members.first().ok_or("Select a track to group.")?;
+        let index = self
+            .project
+            .track_index(*first)
+            .ok_or_else(|| format!("No track {first}."))?;
+        if let Some(missing) = members.iter().find(|m| self.project.track(**m).is_none()) {
+            return Err(format!("No track {missing}."));
+        }
+        self.checkpoint("Group tracks", None);
+        let name = format!(
+            "Group {}",
+            self.project
+                .tracks()
+                .iter()
+                .filter(|t| t.routing.group)
+                .count()
+                + 1
+        );
+        let id = self.project.add_group(name, index, members);
+        self.rebuild_graph();
+        Ok(id)
+    }
+
+    /// Remove a group track. Its member tracks send their output to the output of the group.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a group track.
+    pub fn ungroup(&mut self, group: TrackId) -> Result<(), String> {
+        if !self.project.track(group).is_some_and(|t| t.routing.group) {
+            return Err(format!("Track {group} is not a group track."));
+        }
+        self.remove_track(group)
+    }
+
+    /// Fold or unfold a group track: the views hide or show its members.
+    /// The fold is not an undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a group track.
+    pub fn set_folded(&mut self, group: TrackId, folded: bool) -> Result<(), String> {
+        match self.project.track_mut(group) {
+            Some(track) if track.routing.group => {
+                track.routing.folded = folded;
+                Ok(())
+            }
+            _ => Err(format!("Track {group} is not a group track.")),
+        }
+    }
+
+    /// Arm or disarm all MIDI tracks inside a group track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a group track.
+    pub fn arm_group(&mut self, group: TrackId, armed: bool) -> Result<(), String> {
+        if !self.project.track(group).is_some_and(|t| t.routing.group) {
+            return Err(format!("Track {group} is not a group track."));
+        }
+        let inside: Vec<TrackId> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.is_midi() && self.is_inside(t.id, group))
+            .map(|t| t.id)
+            .collect();
+        for track in inside {
+            self.set_armed(track, armed)?;
+        }
+        Ok(())
+    }
+
+    /// Tell if track `id` sends its output into `group`, directly or through other tracks.
+    pub fn is_inside(&self, id: TrackId, group: TrackId) -> bool {
+        let mut current = self.project.track(id).and_then(|t| t.routing.output);
+        for _ in 0..self.project.tracks().len() {
+            match current {
+                Some(parent) if parent == group => return true,
+                Some(parent) => {
+                    current = self.project.track(parent).and_then(|t| t.routing.output);
+                }
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Send the output of a track to the master (`None`) or to another track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a track does not exist or the change makes a cycle.
+    pub fn set_track_output(&mut self, id: TrackId, output: Option<TrackId>) -> Result<(), String> {
+        self.routing_edit("Track output", |project| project.set_output(id, output))
+    }
+
+    /// Set the audio input of an audio track from another track, or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the change is not possible (see [`Project::set_audio_input`]).
+    pub fn set_audio_input(
+        &mut self,
+        id: TrackId,
+        input: Option<AudioInput>,
+    ) -> Result<(), String> {
+        self.routing_edit("Audio input", |project| project.set_audio_input(id, input))
+    }
+
+    /// Set the side-chain input of a compressor or a gate, or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device takes no side-chain or the change makes a cycle.
+    pub fn set_sidechain(
+        &mut self,
+        device: DeviceId,
+        sidechain: Option<Sidechain>,
+    ) -> Result<(), String> {
+        let kind = self
+            .project
+            .device(device)
+            .map(|d| d.kind)
+            .ok_or_else(|| format!("No device {device}."))?;
+        if sidechain.is_some() && !kind.takes_sidechain() {
+            return Err(format!("A {} takes no side-chain.", kind.name()));
+        }
+        self.routing_edit("Side-chain", |project| {
+            project.set_sidechain(device, sidechain)
+        })
+    }
+
+    /// Set the track delay in milliseconds: a positive value plays the track
+    /// later, a negative value earlier. The value is clamped.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn set_track_delay(&mut self, id: TrackId, ms: f32) -> Result<(), String> {
+        let limit = sounder_model::MAX_TRACK_DELAY_MS;
+        let ms = ms.clamp(-limit, limit);
+        self.routing_edit("Track delay", |project| {
+            let track = project
+                .track_mut(id)
+                .ok_or_else(|| format!("No track {id}."))?;
+            track.routing.delay_ms = ms;
+            Ok(())
+        })
+    }
+
+    /// Assign a track to a side of the crossfader.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn set_crossfade(&mut self, id: TrackId, crossfade: Crossfade) -> Result<(), String> {
+        self.routing_edit("Crossfade", |project| {
+            let track = project
+                .track_mut(id)
+                .ok_or_else(|| format!("No track {id}."))?;
+            track.routing.crossfade = crossfade;
+            Ok(())
+        })
+    }
+
+    /// Move the crossfader: -1 is side A, 1 is side B. Changes in a row are one undo step.
+    pub fn set_crossfader(&mut self, position: f32) {
+        self.checkpoint("Crossfader", Some("crossfader"));
+        self.project.set_crossfader(position);
+        self.send(Command::SetCrossfader(self.project.crossfader()));
+    }
+
+    /// The crossfader position: -1 is side A, 1 is side B.
+    pub fn crossfader(&self) -> f32 {
+        self.project.crossfader()
+    }
+
+    /// Move a track to `index` in the track list.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn move_track(&mut self, id: TrackId, index: usize) -> Result<(), String> {
+        let from = self
+            .project
+            .track_index(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        if from == index || from + 1 == index {
+            return Ok(());
+        }
+        self.checkpoint("Move track", None);
+        // An index after the track counts without the track.
+        let to = if index > from { index - 1 } else { index };
+        self.project.move_track(id, to);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Change the routing of the project with `edit` as one undo step.
+    /// Nothing changes if `edit` gives an error.
+    fn routing_edit(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Project) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut project = self.project.clone();
+        edit(&mut project)?;
+        self.checkpoint(label, None);
+        self.project = project;
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    // --- Render a track into audio ---
+
+    /// Tell if a render of a track runs.
+    pub fn is_rendering(&self) -> bool {
+        self.mix.render.is_some()
+    }
+
+    /// Tell if a track is a frozen track: an audio track with an original to unfreeze.
+    pub fn is_frozen(&self, id: TrackId) -> bool {
+        self.mix.frozen.iter().any(|(frozen, _)| *frozen == id)
+    }
+
+    /// Start a render of the arrangement of a track into an audio file in a
+    /// worker thread. The result goes to a track when it is ready (see [`RenderMode`]).
+    ///
+    /// The render takes the signal after the device chain, before the volume,
+    /// pan and sends. Its member tracks (of a group) and the side-chain
+    /// sources play too, but only the track goes into the file.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a render runs, the track does not exist or the
+    /// arrangement is empty.
+    pub fn render_track(&mut self, id: TrackId, mode: RenderMode) -> Result<(), String> {
+        if self.mix.render.is_some() {
+            return Err("A render runs already.".into());
+        }
+        let track = self
+            .project
+            .track(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        if track.routing.group && mode != RenderMode::Bounce {
+            // The members would play into the new track and double the sound.
+            return Err("A group track cannot be frozen or flattened. Bounce it instead.".into());
+        }
+        if self.project.arrangement_end(self.settings.tempo) <= 0.0 {
+            return Err("The arrangement is empty: there is nothing to render.".into());
+        }
+        let folder = self.render_folder();
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| format!("Cannot make {}: {e}", folder.display()))?;
+        let file = folder.join(format!("{}-{}.wav", sanitize(&track.name), chrono_stamp()));
+        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        self.store_plugin_states();
+        let project = render_project(&self.project, id);
+        let plugins = self.plugins.catalog().clone();
+        let settings = self.settings;
+        let options = self.importer.options(rate);
+        let request = ExportRequest {
+            path: file.clone(),
+            format: sounder_io::export::WavFormat::Float32,
+            range: ExportRange::Arrangement,
+            tail_seconds: 0.0,
+            stems: false,
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (project, _) = memory_project(&project, settings.tempo, rate, &options);
+            let progress = AtomicU32::new(0);
+            let result =
+                project_io::export(&project, &settings, &request, rate, &plugins, &progress)
+                    .map(|_| ());
+            // The receiver is gone only when Sounder stops.
+            let _ = tx.send(result);
+        });
+        self.mix.render = Some(RenderJob {
+            source: id,
+            mode,
+            file,
+            done: rx,
+        });
+        self.notice(NoticeKind::Info, format!("{} started.", mode.label()));
+        Ok(())
+    }
+
+    /// Put the original track back in place of a frozen track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not frozen.
+    pub fn unfreeze(&mut self, id: TrackId) -> Result<(), String> {
+        let position = self
+            .mix
+            .frozen
+            .iter()
+            .position(|(frozen, _)| *frozen == id)
+            .ok_or_else(|| format!("Track {id} is not frozen."))?;
+        let index = self
+            .project
+            .track_index(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        self.checkpoint("Unfreeze track", None);
+        let (_, mut original) = self.mix.frozen.remove(position);
+        if let Some(frozen) = self.project.track(id) {
+            // The mixer settings of the frozen track stay.
+            original.channel = frozen.channel;
+            original.sends.clone_from(&frozen.sends);
+            original.routing.output = frozen.routing.output;
+        }
+        self.project.remove_track(id);
+        self.project.insert_track(index, original);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Give the project to save: each frozen track goes back to its original,
+    /// so the file never loses the instrument, the clips and the devices.
+    pub(super) fn project_to_save(&self) -> Project {
+        let mut project = self.project.clone();
+        for (frozen, original) in &self.mix.frozen {
+            if let Some(index) = project.track_index(*frozen) {
+                let mut original = original.clone();
+                if let Some(track) = project.track(*frozen) {
+                    original.channel = track.channel;
+                    original.sends.clone_from(&track.sends);
+                    original.routing.output = track.routing.output;
+                }
+                project.remove_track(*frozen);
+                project.insert_track(index, original);
+            }
+        }
+        project
+    }
+
+    /// Check the render job. Call this in each tick.
+    pub(super) fn poll_render(&mut self) {
+        let Some(job) = &self.mix.render else {
+            return;
+        };
+        let result = match job.done.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("The render stopped with an error.".into())
+            }
+        };
+        let Some(job) = self.mix.render.take() else {
+            return;
+        };
+        if let Err(message) = result.and_then(|()| self.place_render(&job)) {
+            self.notice(NoticeKind::Error, message);
+        }
+    }
+
+    /// Put the rendered file of `job` on a new audio track.
+    fn place_render(&mut self, job: &RenderJob) -> Result<(), String> {
+        let source = self
+            .project
+            .track(job.source)
+            .ok_or("The rendered track is gone.")?
+            .clone();
+        let index = self
+            .project
+            .track_index(job.source)
+            .ok_or("The rendered track is gone.")?;
+        self.checkpoint(job.mode.label(), None);
+        let id = self.project.add_track(match job.mode {
+            RenderMode::Bounce => format!("{} (bounce)", source.name),
+            RenderMode::Freeze | RenderMode::Flatten => source.name.clone(),
+        });
+        if let Some(track) = self.project.track_mut(id) {
+            track.color = source.color;
+            track.routing.output = source.routing.output;
+            track.routing.crossfade = source.routing.crossfade;
+            if job.mode != RenderMode::Bounce {
+                track.channel = source.channel;
+                track.sends.clone_from(&source.sends);
+            }
+        }
+        match job.mode {
+            RenderMode::Bounce => {
+                self.project.move_track(id, index + 1);
+                if let Some(channel) = self.project.channel_mut(ChannelTarget::Track(job.source)) {
+                    channel.mute = true;
+                }
+            }
+            RenderMode::Freeze | RenderMode::Flatten => {
+                self.project.remove_track(job.source);
+                self.project.move_track(id, index);
+                if job.mode == RenderMode::Freeze {
+                    self.mix.frozen.push((id, source));
+                }
+            }
+        }
+        self.rebuild_graph();
+        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        let placement = ClipPlacement {
+            start: 0.0,
+            loop_length: None,
+            skip_seconds: 0.0,
+        };
+        self.importer.start(
+            job.file.clone(),
+            ImportKind::Place {
+                track: id,
+                placements: vec![placement],
+                replace: false,
+            },
+            rate,
+        );
+        self.notice(
+            NoticeKind::Info,
+            format!("{}: {}.", job.mode.label(), job.file.display()),
+        );
+        Ok(())
+    }
+
+    /// The folder of the rendered files: `Renders` next to the project file,
+    /// or in the recording folder for a project without a file.
+    fn render_folder(&self) -> PathBuf {
+        self.project_path()
+            .and_then(|p| p.parent())
+            .map_or_else(|| self.timeline.record_dir.clone(), Path::to_path_buf)
+            .join("Renders")
+    }
+}
+
+/// Give the project for the render of track `id`: only the signal of the
+/// track after its device chain reaches the master.
+///
+/// The track sends its output to the master with a neutral channel and solo.
+/// The other tracks stay, so the members of a group and the side-chain
+/// sources play, but solo silences their outputs. The return tracks are
+/// muted and the master has no effects.
+fn render_project(project: &Project, id: TrackId) -> Project {
+    let mut render = project.clone();
+    let others: Vec<TrackId> = render.tracks().iter().map(|t| t.id).collect();
+    for other in others {
+        if let Some(channel) = render.channel_mut(ChannelTarget::Track(other)) {
+            channel.solo = other == id;
+        }
+    }
+    let _ = render.set_output(id, None);
+    if let Some(track) = render.track_mut(id) {
+        track.channel = ChannelModel {
+            solo: true,
+            ..ChannelModel::default()
+        };
+        track.sends.clear();
+        track.routing.delay_ms = 0.0;
+        track.routing.crossfade = Crossfade::None;
+    }
+    let returns: Vec<_> = render.returns().iter().map(|r| r.id).collect();
+    for ret in returns {
+        if let Some(channel) = render.channel_mut(ChannelTarget::Return(ret)) {
+            channel.mute = true;
+        }
+    }
+    let master: Vec<_> = render
+        .devices(ChannelTarget::Master)
+        .unwrap_or_default()
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    for device in master {
+        render.remove_device(device);
+    }
+    if let Some(channel) = render.channel_mut(ChannelTarget::Master) {
+        *channel = ChannelModel::default();
+    }
+    render
+}
+
+/// Give a file name part from a track name: letters, digits, `-` and `_`.
+fn sanitize(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() {
+        "track".into()
+    } else {
+        clean
+    }
+}
+
+/// Give a time stamp for a file name: seconds since 1970.
+fn chrono_stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_project_keeps_only_the_track_signal() {
+        let mut project = Project::new();
+        let a = project.add_track("A");
+        let b = project.add_track("B");
+        let group = project.add_group("G", 0, &[a, b]);
+        project.add_return("FX");
+        let render = render_project(&project, a);
+        let track = render.track(a).unwrap();
+        assert_eq!(track.routing.output, None);
+        assert!(track.channel.solo);
+        assert!(!render.track(b).unwrap().channel.solo);
+        assert!(!render.track(group).unwrap().channel.solo);
+        assert!(render.returns()[0].channel.mute);
+    }
+
+    #[test]
+    fn routing_error_changes_nothing_and_group_undo_works() {
+        let mut controller = crate::controller::offline_controller();
+        let a = controller
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        let group = controller.group_tracks(&[a]).unwrap();
+        let label = controller.history.undo_label().map(str::to_owned);
+        assert!(controller.set_track_output(group, Some(a)).is_err());
+        assert_eq!(controller.history.undo_label().map(str::to_owned), label);
+        assert_eq!(
+            controller.project().track(a).unwrap().routing.output,
+            Some(group)
+        );
+        controller.undo().unwrap();
+        assert!(controller.project().track(group).is_none());
+        assert_eq!(controller.project().track(a).unwrap().routing.output, None);
+    }
+
+    #[test]
+    fn unfreeze_gives_back_the_original_and_save_writes_it() {
+        let mut controller = crate::controller::offline_controller();
+        let original = controller
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        controller.rename_track(original, "Lead").unwrap();
+        let model = controller.project().track(original).unwrap().clone();
+        // Freeze without the render: the frozen track replaces the original.
+        let frozen = controller.project.add_track("Lead");
+        controller.project.remove_track(original);
+        controller.mix.frozen.push((frozen, model));
+        let saved = controller.project_to_save();
+        assert!(saved.track(original).is_some());
+        assert!(saved.track(frozen).is_none());
+        assert!(controller.is_frozen(frozen));
+        controller.unfreeze(frozen).unwrap();
+        assert!(controller.project().track(original).is_some());
+        assert!(controller.project().track(frozen).is_none());
+        assert!(!controller.is_frozen(frozen));
+    }
+
+    #[test]
+    fn sanitize_keeps_a_file_name() {
+        assert_eq!(sanitize("Lead 1/2"), "Lead_1_2");
+        assert_eq!(sanitize(""), "track");
+    }
+}

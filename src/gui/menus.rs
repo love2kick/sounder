@@ -12,9 +12,9 @@ use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
 use sounder_plugin::{Owner, PluginStatus};
 
-use super::actions::Action;
+use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
-use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack};
+use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack, RenderMode};
 
 /// The track colors. A track without a color uses the color of its position.
 pub const TRACK_COLORS: [Color32; 12] = [
@@ -78,6 +78,9 @@ pub fn track_menu(
             actions,
         );
     });
+    ui.menu_button("Routing", |ui| {
+        routing_items(ui, controller, track, actions)
+    });
     if track.is_midi() {
         ui.menu_button("Instrument", |ui| {
             instrument_items(
@@ -92,6 +95,38 @@ pub fn track_menu(
     ui.separator();
     if ui.button("Delete track").clicked() {
         actions.push(Action::RemoveTrack(track.id));
+        ui.close();
+    }
+}
+
+/// Show the menu of a return track (`Some`) or of the master (`None`).
+pub fn bus_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    ret: Option<&sounder_model::ReturnModel>,
+    actions: &mut Vec<Action>,
+) {
+    let target = ret.map_or(ChannelTarget::Master, |r| ChannelTarget::Return(r.id));
+    let name = ret.map_or_else(|| "Master".to_owned(), |r| format!("{} {}", r.id, r.name));
+    ui.label(RichText::new(name).strong());
+    ui.menu_button("Add effect", |ui| {
+        effect_items(
+            ui,
+            controller,
+            false,
+            |choice| Action::InsertDevice(target, None, choice),
+            actions,
+        );
+    });
+    ui.separator();
+    if ui.button("Add return track").clicked() {
+        actions.push(Action::AddReturn);
+        ui.close();
+    }
+    if let Some(ret) = ret
+        && ui.button("Delete return track").clicked()
+    {
+        actions.push(Action::RemoveReturn(ret.id));
         ui.close();
     }
 }
@@ -389,6 +424,27 @@ pub fn device_menu(
         actions.push(Action::GroupIntoRack(id));
         ui.close();
     }
+    if device.kind.takes_sidechain() {
+        ui.menu_button("Side-chain", |ui| {
+            let own = match target {
+                ChannelTarget::Track(track) => Some(track),
+                _ => None,
+            };
+            source_items(
+                ui,
+                controller,
+                own,
+                device.sidechain.map(|s| (s.track, s.tap)),
+                |pick| {
+                    Action::Routing(RoutingAction::Sidechain(
+                        id,
+                        pick.map(|(track, tap)| sounder_model::Sidechain { track, tap }),
+                    ))
+                },
+                actions,
+            );
+        });
+    }
     plugin_window_item(ui, controller, Owner::Device(id), actions);
     ui.separator();
     if ui.button("Duplicate (Ctrl+D)").clicked() {
@@ -413,6 +469,183 @@ pub fn device_menu(
     if ui.button("Remove (Delete)").clicked() {
         actions.push(Action::RemoveDevice(id));
         ui.close();
+    }
+}
+
+/// Show the routing items of a track: group, output, audio input, crossfader and render.
+fn routing_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let id = track.id;
+    let mut push = |ui: &mut Ui, action: RoutingAction| {
+        actions.push(Action::Routing(action));
+        ui.close();
+    };
+    if ui
+        .button("Group track")
+        .on_hover_text("Put the track into a new group track")
+        .clicked()
+    {
+        push(ui, RoutingAction::Group(id));
+    }
+    if track.routing.group {
+        let fold = if track.routing.folded {
+            "Unfold group"
+        } else {
+            "Fold group"
+        };
+        if ui.button(fold).clicked() {
+            push(ui, RoutingAction::Fold(id, !track.routing.folded));
+        }
+        if ui.button("Arm all MIDI tracks").clicked() {
+            push(ui, RoutingAction::ArmGroup(id, true));
+        }
+        if ui.button("Disarm all MIDI tracks").clicked() {
+            push(ui, RoutingAction::ArmGroup(id, false));
+        }
+        if ui
+            .button("Ungroup")
+            .on_hover_text("Remove the group track and keep its tracks")
+            .clicked()
+        {
+            push(ui, RoutingAction::Ungroup(id));
+        }
+    }
+    ui.menu_button("Output", |ui| {
+        if ui.radio(track.routing.output.is_none(), "Master").clicked() {
+            push(ui, RoutingAction::Output(id, None));
+        }
+        let project = controller.project();
+        for other in project.tracks() {
+            // A track inside this track cannot get its output: that is a cycle.
+            if other.id == id || other.is_midi() || controller.is_inside(other.id, id) {
+                continue;
+            }
+            let label = format!(
+                "{} {}{}",
+                other.id,
+                other.name,
+                if other.routing.group { " (group)" } else { "" }
+            );
+            if ui
+                .radio(track.routing.output == Some(other.id), label)
+                .clicked()
+            {
+                push(ui, RoutingAction::Output(id, Some(other.id)));
+            }
+        }
+    });
+    if !track.is_midi() && !track.routing.group {
+        ui.menu_button("Audio input", |ui| {
+            let current = track.routing.audio_input.map(|i| (i.track, i.tap));
+            source_items(
+                ui,
+                controller,
+                Some(id),
+                current,
+                |pick| {
+                    Action::Routing(RoutingAction::Input(
+                        id,
+                        pick.map(|(track, tap)| sounder_model::AudioInput { track, tap }),
+                    ))
+                },
+                actions,
+            );
+        });
+    }
+    ui.menu_button("Crossfader", |ui| {
+        for side in [
+            sounder_model::Crossfade::None,
+            sounder_model::Crossfade::A,
+            sounder_model::Crossfade::B,
+        ] {
+            let label = match side {
+                sounder_model::Crossfade::None => "Off",
+                sounder_model::Crossfade::A => "Side A",
+                sounder_model::Crossfade::B => "Side B",
+            };
+            if ui.radio(track.routing.crossfade == side, label).clicked() {
+                actions.push(Action::Routing(RoutingAction::Crossfade(id, side)));
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Render", |ui| {
+        let busy = controller.is_rendering();
+        let items = [
+            (
+                RenderMode::Bounce,
+                "Bounce to new track",
+                "Render the track after its effects to a new audio track and mute the track",
+            ),
+            (
+                RenderMode::Freeze,
+                "Freeze",
+                "Replace the track with its audio. Unfreeze gives the track back",
+            ),
+            (
+                RenderMode::Flatten,
+                "Flatten",
+                "Replace the track with its audio for good",
+            ),
+        ];
+        for (mode, label, hint) in items {
+            if ui
+                .add_enabled(!busy, Button::new(label))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                actions.push(Action::Routing(RoutingAction::Render(id, mode)));
+                ui.close();
+            }
+        }
+        if controller.is_frozen(id) && ui.button("Unfreeze").clicked() {
+            actions.push(Action::Routing(RoutingAction::Unfreeze(id)));
+            ui.close();
+        }
+    });
+}
+
+/// Show the source tracks for an audio input or a side-chain: "Off", then a
+/// submenu with the taps for each track except `own`. `current` is the
+/// current source. `pick` makes the action of a choice (`None` is off).
+fn source_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    own: Option<TrackId>,
+    current: Option<(TrackId, sounder_model::Tap)>,
+    pick: impl Fn(Option<(TrackId, sounder_model::Tap)>) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    if ui.radio(current.is_none(), "Off").clicked() {
+        actions.push(pick(None));
+        ui.close();
+    }
+    for track in controller.project().tracks() {
+        if Some(track.id) == own {
+            continue;
+        }
+        let selected = current.is_some_and(|(t, _)| t == track.id);
+        let label = format!(
+            "{}{} {}",
+            if selected { "● " } else { "" },
+            track.id,
+            track.name
+        );
+        ui.menu_button(label, |ui| {
+            for tap in sounder_model::Tap::ALL {
+                if ui
+                    .radio(current == Some((track.id, tap)), tap.label())
+                    .clicked()
+                {
+                    actions.push(pick(Some((track.id, tap))));
+                    ui.close();
+                }
+            }
+        });
     }
 }
 

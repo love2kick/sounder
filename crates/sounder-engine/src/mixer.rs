@@ -173,7 +173,14 @@ impl ChannelStrip {
     /// Start a fade if mute or solo changed. `solo_active` tells if any channel
     /// in the same group (tracks or returns) is soloed.
     pub(crate) fn update_activity(&mut self, solo_active: bool) {
-        let target = if self.is_muted() || (solo_active && !self.solo) {
+        self.update_activity_kept(solo_active, self.solo);
+    }
+
+    /// Start a fade if mute or solo changed. `kept` tells if the channel
+    /// plays while `solo_active`: it is soloed, or a group around it or a
+    /// track in it is soloed.
+    pub(crate) fn update_activity_kept(&mut self, solo_active: bool, kept: bool) {
+        let target = if self.is_muted() || (solo_active && !kept) {
             0.0
         } else {
             1.0

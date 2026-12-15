@@ -327,6 +327,33 @@ and closes if `SOUNDER_SCREENSHOT_EXIT` is set.
 7. The engine sends a meter report for each channel every 30 ms through the
    status queue.
 
+### Routing
+
+Tracks can send their output into group tracks and other audio tracks, take
+the signal of another track as an audio input, and give their signal to the
+side-chain of a compressor or a gate (`sounder_model::routing`). The tracks
+and these connections make a graph without loops:
+
+- `Project::routing_levels` gives each track a play level: a track needs only
+  tracks of lower levels. A change that makes a loop gives an error and
+  changes nothing.
+- The engine plays the levels in order. Between two levels, the audio thread
+  copies the outputs of the members, the audio input and the side-chain
+  signals into the buffers of the next tracks (`gather_inputs`). The tracks
+  of one level can run on the worker threads. A project without routing has
+  one level and gives the same output as before, bit for bit.
+- Latency (`sounder_engine::routing`): the members of a group arrive at the
+  input of the group at the same time. All outputs to the master and all
+  sends arrive at the same time. The track delay moves a track from that
+  time. A side-chain that is early gets a delay. An audio input is a live
+  input: it is not delayed.
+- Solo keeps a soloed track, the groups around it and the tracks inside it.
+- The crossfader gain of a track has a ramp (`Command::SetCrossfader`).
+- Bounce, freeze and flatten render the track with the export code in a
+  worker thread: the track is soloed, sends to the master with a neutral
+  channel, and the return tracks are muted. A frozen track keeps its
+  original in the controller. A save writes the original.
+
 ### Blocks and worker threads
 
 1. The engine splits each audio callback into graph blocks of at most 256
@@ -734,6 +761,7 @@ for the engine without an audio device.
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
+| `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |
@@ -749,6 +777,9 @@ for the engine without an audio device.
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
 | `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
+| `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
+| `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
+| `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis and side-chain |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |

@@ -535,6 +535,63 @@ controls of a strip.
   master chain delays all signals. The clip players read ahead by the sum.
   Thus all tracks stay in time with the transport and the metronome.
 
+### Groups and routing
+
+Right-click a track header or a mixer strip, then open **Routing**:
+
+| Item | What it does |
+|------|--------------|
+| Group track | Put the track into a new group track. The group track goes before it. |
+| Fold group, Unfold group | Hide or show the tracks of the group in the Session view and the mixer. The ▾ and ▸ buttons do the same. |
+| Arm all MIDI tracks | Arm the MIDI tracks inside the group. |
+| Ungroup | Remove the group track. Its tracks send their output to the output of the group. |
+| Output | Send the output to the master, to a group track or to an audio track. |
+| Audio input | Take the signal of another track (Pre FX, Post FX or Post mixer) as the input of an audio track. |
+| Crossfader | Put the track on side A or side B of the crossfader. |
+| Render | Bounce to new track, Freeze, Flatten and Unfreeze. See below. |
+
+- A group track has no clips. The outputs of its tracks go into it, then
+  through its device chain and its channel.
+- Mute of a group silences all its tracks. Solo of a group keeps all its
+  tracks. Solo of a track inside a group keeps the group.
+- An audio input plays when the monitor of the track is "In", or "Auto" and
+  the track is armed. Use it to record the signal of another track
+  (resample). Sounder does not delay an audio input for the latency.
+- Sounder refuses a change that makes a loop, for example a group that sends
+  its output into one of its own tracks. A message tells which track is in
+  the loop.
+- Drag a track by its handle (⠿) in the Session header or the mixer strip.
+  Drop it on another track header or strip: it goes before or after that track.
+
+**Side-chain.** A compressor or a gate can take the signal of another track
+as its control signal. Right-click the device box → **Side-chain** → a track
+→ a tap. The title of the box shows the source: `SC ← Drums`. For example,
+put a compressor on a pad and take the kick track as the side-chain: the pad
+gets quieter on each kick.
+
+**Track delay.** Each mixer strip has a delay field in milliseconds (−500 to
+500). A positive value plays the track later, a negative value earlier.
+
+**Crossfader.** The master strip has the crossfader (A to B). The A and B
+buttons of a track strip put the track on a side. At the center both sides
+play at full level. Double-click the crossfader to put it at the center.
+
+**Render a track.** The render plays the arrangement of the track and writes
+the signal after its device chain (before the volume, pan and sends) to a
+WAV file in the folder `Renders` next to the project file. Without a project
+file, the folder is in the recording folder.
+
+| Item | Result |
+|------|--------|
+| Bounce to new track | A new audio track with the audio after the track. The track gets muted. |
+| Freeze | An audio track with the audio replaces the track and uses less CPU. **Unfreeze** gives back the track with its clips, instrument and devices. A save writes the original track, so the file never loses it. |
+| Flatten | An audio track with the audio replaces the track. The original track is gone (Undo gives it back). |
+
+A group track can only be bounced, not frozen or flattened.
+
+**Return tracks and the master.** Right-click a return strip or the master
+strip to add an effect, add a return track or delete a return track.
+
 ## 7. Clip editor
 
 The clip editor shows the notes of a MIDI clip. Open it:
@@ -1577,6 +1634,19 @@ Tracks:
 | `tracks`                  | Show the tracks: number, kind, arm state and number of clips. |
 | `audiotrack`              | Add an empty audio track.                                 |
 | `duptrack <TRACK>`        | Put a copy of a track with its clips and devices after it. |
+| `grouptracks <TRACK>...`  | Put tracks into a new group track. |
+| `ungroup <GROUP>`         | Remove a group track. Its tracks go to the output of the group. |
+| `fold <GROUP> on\|off`    | Hide or show the tracks of a group. |
+| `output <TRACK> master\|<TRACK>` | Send the output of a track to the master or to a track. |
+| `input <TRACK> off\|<TRACK> [TAP]` | Set the audio input of a track. TAP is `pre`, `post` or `mixer` (default). |
+| `sidechain <DEVICE> off\|<TRACK> [TAP]` | Set the side-chain of a compressor or a gate. |
+| `trackdelay <TRACK> <MS>` | Set the track delay in milliseconds. |
+| `xfade <TRACK> a\|b\|off` | Put a track on a side of the crossfader. |
+| `crossfader <-1..1>`      | Move the crossfader. |
+| `movetrack <TRACK> <POSITION>` | Move a track to a position (1 is the first). |
+| `bounce\|freeze\|flatten <TRACK>` | Render the arrangement of a track into audio. |
+| `unfreeze <TRACK>`        | Give back the original track of a frozen track. |
+| `routing`                 | Show the routing of all tracks. |
 | `rename <TRACK> <NAME>`   | Give a track a new name.                                  |
 | `remove <TRACK>`          | Remove a track.                                           |
 

@@ -850,6 +850,7 @@ fn track_headers(
         header.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
         ui.painter().rect_filled(visible, 0.0, fill);
         super::devices::accept_device_drop(ui, &header, ChannelTarget::Track(track.id), actions);
+        super::mixer::accept_track_drop(ui, &header, index, actions);
         ui.painter().rect_filled(
             Rect::from_min_size(row.min, Vec2::new(4.0, ROW_HEIGHT)).intersect(column),
             0.0,

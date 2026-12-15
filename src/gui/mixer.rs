@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    Button, Color32, Frame, Label, Response, RichText, ScrollArea, Sense, Ui, vec2,
+    Button, Color32, DragValue, Frame, Id, Label, Response, RichText, ScrollArea, Sense, Slider,
+    Ui, vec2,
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, TrackId};
@@ -16,7 +17,7 @@ use sounder_ui::widgets::{
     MeterSide, level_slider, pan_slider, reduction_meter, stereo_meter, volume_fader,
 };
 
-use super::actions::Action;
+use super::actions::{Action, RoutingAction};
 use super::menus;
 use super::routing::{self, PortNames};
 use crate::controller::{Controller, CpuLoad, LearnTarget, Place, percent};
@@ -54,6 +55,9 @@ pub fn show(
                 ui.set_min_size(ui.available_size());
                 ui.horizontal_top(|ui| {
                     for (index, track) in project.tracks().iter().enumerate() {
+                        if project.is_hidden(track.id) {
+                            continue;
+                        }
                         let strip = menus::clickable(ui, ("track strip", track.id.0), |ui| {
                             let view = TrackView {
                                 track,
@@ -62,6 +66,7 @@ pub fn show(
                                 activity: controller.midi_activity(track.id),
                             };
                             let context = StripContext {
+                                project,
                                 returns: project.returns(),
                                 signature,
                                 meters,
@@ -79,6 +84,7 @@ pub fn show(
                             ChannelTarget::Track(track.id),
                             actions,
                         );
+                        accept_track_drop(ui, &strip, index, actions);
                         strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
                     }
                     if project.tracks().is_empty() {
@@ -90,6 +96,9 @@ pub fn show(
                                 return_strip(ui, ret, meters, actions);
                             })
                             .response;
+                        let response = response.interact(Sense::click());
+                        response
+                            .context_menu(|ui| menus::bus_menu(ui, controller, Some(ret), actions));
                         super::devices::accept_device_drop(
                             ui,
                             &response,
@@ -99,9 +108,11 @@ pub fn show(
                     }
                     let response = ui
                         .scope(|ui| {
-                            master_strip(ui, project.master(), meters, limiter_gain, actions);
+                            master_strip(ui, controller, meters, limiter_gain, actions);
                         })
                         .response;
+                    let response = response.interact(Sense::click());
+                    response.context_menu(|ui| menus::bus_menu(ui, controller, None, actions));
                     super::devices::accept_device_drop(
                         ui,
                         &response,
@@ -117,6 +128,7 @@ pub fn show(
 
 /// The data that all track strips use.
 struct StripContext<'a> {
+    project: &'a sounder_model::Project,
     returns: &'a [ReturnModel],
     signature: TimeSignature,
     meters: &'a MeterDisplay,
@@ -177,6 +189,7 @@ fn track_strip(
     actions: &mut Vec<Action>,
 ) {
     let StripContext {
+        project,
         returns,
         signature,
         meters,
@@ -195,9 +208,30 @@ fn track_strip(
         if view.selected {
             name = name.background_color(ui.visuals().selection.bg_fill);
         }
-        if title(ui, name, &hover, true) {
-            actions.push(Action::RemoveTrack(track.id));
-        }
+        ui.horizontal(|ui| {
+            drag_handle(ui, track.id);
+            let depth = project.group_depth(track.id);
+            if depth > 0 {
+                ui.add_space(6.0 * depth as f32);
+            }
+            if track.routing.group {
+                let fold = if track.routing.folded { "▸" } else { "▾" };
+                if ui
+                    .small_button(fold)
+                    .on_hover_text("Fold or unfold the tracks of the group")
+                    .clicked()
+                {
+                    actions.push(Action::Routing(RoutingAction::Fold(
+                        track.id,
+                        !track.routing.folded,
+                    )));
+                }
+            }
+            if title(ui, name, &hover, true) {
+                actions.push(Action::RemoveTrack(track.id));
+            }
+        });
+        routing_row(ui, project, track, actions);
         match (&track.instrument, track.is_midi()) {
             (Some(instrument), _) => {
                 midi_controls(ui, view, instrument.name(), ports, actions);
@@ -303,13 +337,28 @@ fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: 
 
 fn master_strip(
     ui: &mut Ui,
-    master: &ChannelModel,
+    controller: &Controller,
     meters: &MeterDisplay,
     limiter_gain: f32,
     actions: &mut Vec<Action>,
 ) {
+    let master = controller.project().master();
     strip(ui, |ui| {
         title(ui, RichText::new("Master").strong(), "Master track", false);
+        let mut position = controller.crossfader();
+        ui.horizontal(|ui| {
+            ui.label("A");
+            let slider = Slider::new(&mut position, -1.0..=1.0).show_value(false);
+            let response = ui
+                .add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
+                .on_hover_text("The crossfader. Double-click for the center");
+            if response.double_clicked() {
+                actions.push(Action::Routing(RoutingAction::Crossfader(0.0)));
+            } else if response.changed() {
+                actions.push(Action::Routing(RoutingAction::Crossfader(position)));
+            }
+            ui.label("B");
+        });
         channel_controls(ui, ChannelTarget::Master, master, false, meters, actions);
         ui.horizontal(|ui| {
             reduction_meter(ui, limiter_gain, 40.0);
@@ -406,4 +455,103 @@ fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
             ));
         }
     }
+}
+
+/// The drag payload of a track: the user drags a track to a new position.
+#[derive(Debug, Clone, Copy)]
+pub struct TrackDrag(pub TrackId);
+
+/// Show a handle that drags a track to a new position.
+pub fn drag_handle(ui: &mut Ui, track: TrackId) {
+    ui.dnd_drag_source(
+        Id::unique(("track drag", track.0)),
+        TrackDrag(track),
+        |ui| {
+            ui.weak("⠿");
+        },
+    )
+    .response
+    .on_hover_text("Drag the track to a new position");
+}
+
+/// Accept a dropped track on the strip or header of the track at `index`:
+/// the track goes before it (left or top half) or after it.
+pub fn accept_track_drop(ui: &Ui, response: &Response, index: usize, actions: &mut Vec<Action>) {
+    let Some(payload) = response.dnd_hover_payload::<TrackDrag>() else {
+        return;
+    };
+    let pointer = ui.ctx().pointer_hover_pos().unwrap_or_default();
+    let rect = response.rect;
+    let after = if rect.width() > rect.height() {
+        pointer.y > rect.center().y
+    } else {
+        pointer.x > rect.center().x
+    };
+    let x = if after { rect.right() } else { rect.left() };
+    if rect.width() > rect.height() {
+        let y = if after { rect.bottom() } else { rect.top() };
+        ui.painter()
+            .hline(rect.x_range(), y, ui.visuals().selection.stroke);
+    } else {
+        ui.painter()
+            .vline(x, rect.y_range(), ui.visuals().selection.stroke);
+    }
+    if response.dnd_release_payload::<TrackDrag>().is_some() {
+        let index = if after { index + 1 } else { index };
+        actions.push(Action::Routing(RoutingAction::MoveTrack(payload.0, index)));
+    }
+}
+
+/// Show the output of a track, its track delay and its crossfader side.
+fn routing_row(
+    ui: &mut Ui,
+    project: &sounder_model::Project,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let output = track
+        .routing
+        .output
+        .and_then(|id| project.track(id))
+        .map_or_else(|| "Master".to_owned(), |t| t.name.clone());
+    ui.weak(format!("→ {output}"))
+        .on_hover_text("The output of the track. Right-click the strip → Routing → Output");
+    if let Some(input) = track.routing.audio_input
+        && let Some(source) = project.track(input.track)
+    {
+        ui.weak(format!("← {} ({})", source.name, input.tap.label()))
+            .on_hover_text(
+                "The audio input from another track. It plays with monitor In or when armed",
+            );
+    }
+    ui.horizontal(|ui| {
+        let mut delay = track.routing.delay_ms;
+        let limit = sounder_model::MAX_TRACK_DELAY_MS;
+        let response = ui
+            .add(
+                DragValue::new(&mut delay)
+                    .range(-limit..=limit)
+                    .speed(0.1)
+                    .suffix(" ms"),
+            )
+            .on_hover_text("Track delay: a positive value plays later, a negative value earlier");
+        if response.drag_stopped() || (response.changed() && !response.dragged()) {
+            actions.push(Action::Routing(RoutingAction::Delay(track.id, delay)));
+        }
+        for side in [sounder_model::Crossfade::A, sounder_model::Crossfade::B] {
+            let on = track.routing.crossfade == side;
+            if ui
+                .add(Button::new(side.label()).selected(on))
+                .on_hover_text("Put the track on this side of the crossfader")
+                .clicked()
+            {
+                let new = if on {
+                    sounder_model::Crossfade::None
+                } else {
+                    side
+                };
+                actions.push(Action::Routing(RoutingAction::Crossfade(track.id, new)));
+            }
+        }
+    });
 }

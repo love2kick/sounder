@@ -598,6 +598,18 @@ pub(crate) fn device_box(
             "Drag to move the device: in the chain, to the + or to a track header. \
              Ctrl at the drop makes a copy. Right-click for more.",
         );
+        if let Some(side) = device.sidechain
+            && let Some(source) = controller.project().track(side.track)
+        {
+            ui.weak(format!("SC ← {}", source.name))
+                .on_hover_text(format!(
+                    "Side-chain: the signal of track {} {} ({}) controls the device. \
+                 Right-click → Side-chain to change it.",
+                    source.id,
+                    source.name,
+                    side.tap.label()
+                ));
+        }
         if !collapsed {
             if device.plugin.is_some() {
                 plugin_status(ui, controller, Owner::Device(device.id), actions);

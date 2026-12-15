@@ -14,6 +14,7 @@ use crate::rack::{
     MacroTarget, RackModel, all_device_ids, find_device, find_device_mut, find_list_mut,
     visit_devices_mut,
 };
+use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -131,6 +132,8 @@ pub struct TrackModel {
     pub devices: Vec<DeviceModel>,
     /// The automation lanes of the arrangement. The point positions are ticks on the timeline.
     pub automation: Vec<AutomationLane>,
+    /// The group, output, input, delay and crossfader settings.
+    pub routing: TrackRouting,
 }
 
 /// The MIDI input of a track: the port and the channel that it plays.
@@ -235,6 +238,8 @@ pub struct Project {
     scenes: Vec<SceneModel>,
     master: ChannelModel,
     master_devices: Vec<DeviceModel>,
+    /// The crossfader position: -1 is side A, 1 is side B.
+    crossfader: f32,
     next_track: u32,
     next_return: u32,
     next_device: u32,
@@ -324,6 +329,7 @@ impl Project {
             scenes: Vec::new(),
             master: ChannelModel::default(),
             master_devices: Vec::new(),
+            crossfader: 0.0,
             next_track: 1,
             next_return: 1,
             next_device: 1,
@@ -361,6 +367,7 @@ impl Project {
         let device_ids = ids.into_iter().map(|d| d.0);
         let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
         Self {
+            crossfader: 0.0,
             next_track: next(&mut tracks.iter().map(|t| t.id.0)),
             next_return: next(&mut returns.iter().map(|r| r.id.0)),
             next_device: next(&mut device_ids.into_iter()),
@@ -510,6 +517,7 @@ impl Project {
             sends: Vec::new(),
             devices: Vec::new(),
             automation: Vec::new(),
+            routing: TrackRouting::default(),
         });
         id
     }
@@ -543,14 +551,304 @@ impl Project {
     }
 
     /// Remove a track. Give the removed track.
+    ///
+    /// The member tracks of the removed track send their output to the output
+    /// of the removed track. Audio inputs and side-chains from it are removed.
     pub fn remove_track(&mut self, id: TrackId) -> Option<TrackModel> {
         let index = self.track_index(id)?;
-        Some(self.tracks.remove(index))
+        let removed = self.tracks.remove(index);
+        for track in &mut self.tracks {
+            if track.routing.output == Some(id) {
+                track.routing.output = removed.routing.output;
+            }
+            if track
+                .routing
+                .audio_input
+                .is_some_and(|input| input.track == id)
+            {
+                track.routing.audio_input = None;
+            }
+        }
+        let master = &mut self.master_devices;
+        let chains = self
+            .tracks
+            .iter_mut()
+            .flat_map(|t| &mut t.devices)
+            .chain(self.returns.iter_mut().flat_map(|r| &mut r.devices))
+            .chain(master.iter_mut());
+        for device in chains {
+            if device.sidechain.is_some_and(|s| s.track == id) {
+                device.sidechain = None;
+            }
+        }
+        Some(removed)
+    }
+
+    /// Put a track at `index` in the track list. An index after the end puts it at the end.
+    ///
+    /// The track keeps its ID: use it only for a track that came out of this project.
+    pub fn insert_track(&mut self, index: usize, track: TrackModel) {
+        let index = index.min(self.tracks.len());
+        self.tracks.insert(index, track);
     }
 
     /// The position of a track in the track list, or `None`.
     pub fn track_index(&self, id: TrackId) -> Option<usize> {
         self.tracks.iter().position(|t| t.id == id)
+    }
+
+    /// The crossfader position: -1 is side A, 1 is side B.
+    pub fn crossfader(&self) -> f32 {
+        self.crossfader
+    }
+
+    /// Set the crossfader position. The value is clamped to -1 to 1.
+    pub fn set_crossfader(&mut self, position: f32) {
+        self.crossfader = position.clamp(-1.0, 1.0);
+    }
+
+    /// The tracks that send their output into track `id`, in track order.
+    pub fn members(&self, id: TrackId) -> impl Iterator<Item = &TrackModel> {
+        self.tracks
+            .iter()
+            .filter(move |t| t.routing.output == Some(id))
+    }
+
+    /// Tell if track `id` is hidden: a group track that holds it (directly or
+    /// through other groups) is folded.
+    pub fn is_hidden(&self, id: TrackId) -> bool {
+        let mut current = self.track(id).and_then(|t| t.routing.output);
+        // The routing has no cycles, but a broken file can: stop after all tracks.
+        for _ in 0..self.tracks.len() {
+            let Some(parent) = current.and_then(|p| self.track(p)) else {
+                return false;
+            };
+            if parent.routing.group && parent.routing.folded {
+                return true;
+            }
+            current = parent.routing.output;
+        }
+        false
+    }
+
+    /// The nesting depth of a track: the number of group tracks that hold it.
+    pub fn group_depth(&self, id: TrackId) -> usize {
+        let mut depth = 0;
+        let mut current = self.track(id).and_then(|t| t.routing.output);
+        while let Some(parent) = current.and_then(|p| self.track(p)) {
+            if parent.routing.group {
+                depth += 1;
+            }
+            current = parent.routing.output;
+            if depth > self.tracks.len() {
+                break;
+            }
+        }
+        depth
+    }
+
+    /// The tracks that track `index` needs before it can play: the tracks
+    /// whose output it gets, the source of its audio input and the sources of
+    /// the side-chains of its devices. Indices into the track list.
+    fn sources(&self, index: usize) -> Vec<usize> {
+        let track = &self.tracks[index];
+        let mut sources: Vec<usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.routing.output == Some(track.id))
+            .map(|(i, _)| i)
+            .collect();
+        let inputs = track
+            .routing
+            .audio_input
+            .map(|input| input.track)
+            .into_iter()
+            .chain(
+                track
+                    .devices
+                    .iter()
+                    .filter_map(|d| d.sidechain)
+                    .map(|s| s.track),
+            );
+        sources.extend(inputs.filter_map(|id| self.track_index(id)));
+        sources
+    }
+
+    /// Find the play level of each track (index order of the track list).
+    ///
+    /// A track of level 0 needs no other track. A track of level N needs only
+    /// tracks of lower levels, so the tracks of one level can play at the same
+    /// time. Gives the name of a track in a cycle if the routing has a cycle.
+    ///
+    /// # Errors
+    ///
+    /// The name of one track in a cycle.
+    pub fn routing_levels(&self) -> Result<Vec<u32>, String> {
+        const UNKNOWN: u32 = u32::MAX;
+        const VISITING: u32 = u32::MAX - 1;
+        let sources: Vec<Vec<usize>> = (0..self.tracks.len()).map(|i| self.sources(i)).collect();
+        let mut levels = vec![UNKNOWN; self.tracks.len()];
+        // Depth-first search without recursion: (track, next source to visit).
+        for root in 0..self.tracks.len() {
+            let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+            while let Some(&(index, next)) = stack.last() {
+                if next == 0 {
+                    if levels[index] != UNKNOWN && levels[index] != VISITING {
+                        stack.pop();
+                        continue;
+                    }
+                    levels[index] = VISITING;
+                }
+                if let Some(&source) = sources[index].get(next) {
+                    if let Some(top) = stack.last_mut() {
+                        top.1 += 1;
+                    }
+                    if levels[source] == VISITING {
+                        return Err(self.tracks[source].name.clone());
+                    }
+                    if levels[source] == UNKNOWN {
+                        stack.push((source, 0));
+                    }
+                } else {
+                    levels[index] = sources[index]
+                        .iter()
+                        .map(|&s| levels[s] + 1)
+                        .max()
+                        .unwrap_or(0);
+                    stack.pop();
+                }
+            }
+        }
+        Ok(levels)
+    }
+
+    /// Set the output of a track: the master (`None`) or another track.
+    ///
+    /// # Errors
+    ///
+    /// The track or the target does not exist, the target is the track itself,
+    /// or the change makes a cycle. Then nothing changes.
+    pub fn set_output(&mut self, id: TrackId, output: Option<TrackId>) -> Result<(), String> {
+        if let Some(target) = output {
+            if target == id {
+                return Err("A track cannot send its output to itself.".to_owned());
+            }
+            if self.track(target).is_none() {
+                return Err(format!("No track {target}."));
+            }
+        }
+        self.change_routing(id, |track| track.routing.output = output)
+    }
+
+    /// Set the audio input of an audio track from another track, or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::set_output`]. Also a MIDI track or a group track cannot have an audio input.
+    pub fn set_audio_input(
+        &mut self,
+        id: TrackId,
+        input: Option<crate::routing::AudioInput>,
+    ) -> Result<(), String> {
+        let track = self.track(id).ok_or_else(|| format!("No track {id}."))?;
+        if input.is_some() && (track.is_midi() || track.routing.group) {
+            return Err("Only an audio track can take an audio input.".to_owned());
+        }
+        if let Some(input) = input {
+            if input.track == id {
+                return Err("A track cannot take its own signal.".to_owned());
+            }
+            if self.track(input.track).is_none() {
+                return Err(format!("No track {}.", input.track));
+            }
+        }
+        self.change_routing(id, |track| track.routing.audio_input = input)
+    }
+
+    /// Set the side-chain input of a device, or remove it (`None`).
+    ///
+    /// # Errors
+    ///
+    /// The device or the source track does not exist, the source is the track
+    /// of the device, or the change makes a cycle.
+    pub fn set_sidechain(
+        &mut self,
+        device: DeviceId,
+        sidechain: Option<Sidechain>,
+    ) -> Result<(), String> {
+        let channel = self
+            .device_channel(device)
+            .ok_or_else(|| format!("No device {device}."))?;
+        if let Some(source) = sidechain {
+            if self.track(source.track).is_none() {
+                return Err(format!("No track {}.", source.track));
+            }
+            if channel == ChannelTarget::Track(source.track) {
+                return Err("A device cannot take the signal of its own track.".to_owned());
+            }
+        }
+        let before = self.clone();
+        let model = self
+            .device_mut(device)
+            .ok_or_else(|| format!("No device {device}."))?;
+        model.sidechain = sidechain;
+        if let Err(name) = self.routing_levels() {
+            *self = before;
+            return Err(format!(
+                "The side-chain makes a cycle through track \"{name}\"."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Change the routing of a track with `change`. Undo the change if it makes a cycle.
+    fn change_routing(
+        &mut self,
+        id: TrackId,
+        change: impl FnOnce(&mut TrackModel),
+    ) -> Result<(), String> {
+        let index = self
+            .track_index(id)
+            .ok_or_else(|| format!("No track {id}."))?;
+        let before = self.tracks[index].routing.clone();
+        change(&mut self.tracks[index]);
+        if let Err(name) = self.routing_levels() {
+            self.tracks[index].routing = before;
+            return Err(format!(
+                "The routing makes a cycle through track \"{name}\"."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Add a group track at `index` in the track list. Give its ID.
+    ///
+    /// The tracks `members` send their output into the new group. Their old
+    /// output becomes the output of the group, so the group can sit inside
+    /// another group.
+    pub fn add_group(
+        &mut self,
+        name: impl Into<String>,
+        index: usize,
+        members: &[TrackId],
+    ) -> TrackId {
+        let id = self.add_track(name);
+        let output = members
+            .first()
+            .and_then(|m| self.track(*m))
+            .and_then(|t| t.routing.output);
+        if let Some(track) = self.track_mut(id) {
+            track.routing.group = true;
+            track.routing.output = output;
+        }
+        self.move_track(id, index);
+        for member in members {
+            if let Some(track) = self.track_mut(*member) {
+                track.routing.output = Some(id);
+            }
+        }
+        id
     }
 
     /// Move a track to `index` in the track list. An index after the end moves it to the end.
@@ -920,6 +1218,7 @@ impl Project {
         }
         let chain = self.devices_mut(target)?;
         let device = DeviceModel {
+            sidechain: None,
             id,
             kind,
             params,
@@ -1160,6 +1459,7 @@ impl Project {
         list.insert(
             index,
             DeviceModel {
+                sidechain: None,
                 id: rack_id,
                 kind,
                 params,

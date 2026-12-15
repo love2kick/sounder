@@ -237,6 +237,7 @@ mod tests {
     #[test]
     fn model_params_use_plugin_list_for_plugins() {
         let mut device = DeviceModel {
+            sidechain: None,
             id: DeviceId(1),
             kind: DeviceKind::Plugin,
             params: vec![0.0, 1.0],

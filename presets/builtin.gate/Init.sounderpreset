@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.gate",
+    name: "Init",
+    state: Some(""),
+)

@@ -136,6 +136,24 @@ const EQ: &[Preset] = &[
 ];
 
 /// The presets of the compressor.
+const GATE: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Tight drums",
+        &[("Threshold", -30.0), ("Hold", 0.01), ("Release", 0.05)],
+    ),
+    (
+        "Side-chain chop",
+        &[
+            ("Threshold", -24.0),
+            ("Range", -40.0),
+            ("Attack", 0.000_5),
+            ("Hold", 0.005),
+            ("Release", 0.03),
+        ],
+    ),
+];
+
 const COMPRESSOR: &[Preset] = &[
     ("Init", &[]),
     (
@@ -333,6 +351,7 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         instrument(InstrumentKind::Sampler, SAMPLER),
         device(DeviceKind::Eq, EQ),
         device(DeviceKind::Compressor, COMPRESSOR),
+        device(DeviceKind::Gate, GATE),
         device(DeviceKind::Delay, DELAY),
         device(DeviceKind::Reverb, REVERB),
         device(DeviceKind::Filter, FILTER),
@@ -408,6 +427,7 @@ fn all() -> Vec<PluginPreset> {
 /// Give a device model with the default values and the changes (parameter name, value).
 fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
     DeviceModel {
+        sidechain: None,
         id: DeviceId(id),
         kind,
         params: values(device_params(kind), changes),

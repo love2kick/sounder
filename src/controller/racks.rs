@@ -56,6 +56,7 @@ impl Controller {
         }
         self.checkpoint("Add device", None);
         let model = DeviceModel {
+            sidechain: None,
             id: DeviceId(0),
             kind,
             params,

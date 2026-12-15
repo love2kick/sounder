@@ -347,8 +347,11 @@ impl Controller {
 
     /// Give the file data of the project for the project folder `base`.
     pub(super) fn document(&self, base: Option<&Path>) -> (ProjectFile, Vec<String>) {
-        let (mut file, warnings) =
-            ProjectFile::new(&self.project, transport_file(&self.settings), base);
+        let (mut file, warnings) = ProjectFile::new(
+            &self.project_to_save(),
+            transport_file(&self.settings),
+            base,
+        );
         file.midi_map = self.midi_map();
         (file, warnings)
     }

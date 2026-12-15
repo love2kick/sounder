@@ -159,6 +159,9 @@ fn grid(
         .show(ui, |ui| {
             ui.label(RichText::new("Scenes").strong());
             for (index, track) in project.tracks().iter().enumerate() {
+                if project.is_hidden(track.id) {
+                    continue;
+                }
                 let is_selected = selected == Some(track.id);
                 let header = track_header(ui, controller, track, index, is_selected, actions);
                 if state.scroll_to == Some(track.id) {
@@ -170,7 +173,7 @@ fn grid(
 
             for (scene, scene_model) in project.scenes().iter().enumerate() {
                 scene_cell(ui, controller, scene, scene_model, time, state, actions);
-                for track in project.tracks() {
+                for track in project.tracks().iter().filter(|t| !project.is_hidden(t.id)) {
                     let cell = (track.id, scene);
                     let (press, rect) =
                         slot_cell(ui, controller, track, scene, time, state, actions);
@@ -187,7 +190,7 @@ fn grid(
 
             if !project.scenes().is_empty() {
                 ui.label("Stop clip");
-                for track in project.tracks() {
+                for track in project.tracks().iter().filter(|t| !project.is_hidden(t.id)) {
                     if ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
                         .on_hover_text("Stop the session clip of this track at the next grid step")
@@ -563,6 +566,20 @@ fn track_header(
                 ui.set_width(CELL_WIDTH - 2.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
                 ui.painter().rect_filled(bar, 0.0, color);
+                super::mixer::drag_handle(ui, track.id);
+                if track.routing.group {
+                    let fold = if track.routing.folded { "▸" } else { "▾" };
+                    if ui
+                        .small_button(fold)
+                        .on_hover_text("Fold or unfold the tracks of the group")
+                        .clicked()
+                    {
+                        actions.push(Action::Routing(super::actions::RoutingAction::Fold(
+                            track.id,
+                            !track.routing.folded,
+                        )));
+                    }
+                }
                 header_contents(ui, controller, track, text, hover, actions);
             });
         });
@@ -572,6 +589,7 @@ fn track_header(
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
     super::devices::accept_device_drop(ui, &response, ChannelTarget::Track(track.id), actions);
+    super::mixer::accept_track_drop(ui, &response, index, actions);
     response
 }
 

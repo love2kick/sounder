@@ -12,15 +12,15 @@
 //! device keeps its output peak, its gain reduction and its time for the
 //! meters. One device can also send its output to the spectrum display.
 
-use sounder_dsp::effects::{compressor, echo, eq, filter, reverb, utility};
+use sounder_dsp::effects::{compressor, echo, eq, filter, gate, reverb, utility};
 use sounder_dsp::{
-    Compressor, DelayLine, Device, Echo, Eq, FilterEffect, ParamInfo, Reverb, SmoothedValue,
+    Compressor, DelayLine, Device, Echo, Eq, FilterEffect, Gate, ParamInfo, Reverb, SmoothedValue,
     TransportInfo, Utility,
 };
 use std::time::Instant;
 
 use rtrb::Producer;
-use sounder_model::{DeviceId, DeviceKind, DeviceModel};
+use sounder_model::{DeviceId, DeviceKind, DeviceModel, Sidechain, Tap};
 
 use crate::plugins::PluginProvider;
 use crate::rack::Rack;
@@ -36,6 +36,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
     match kind {
         DeviceKind::Eq => &eq::PARAMS,
         DeviceKind::Compressor => &compressor::PARAMS,
+        DeviceKind::Gate => &gate::PARAMS,
         DeviceKind::Delay => &echo::PARAMS,
         DeviceKind::Reverb => &reverb::PARAMS,
         DeviceKind::Filter => &filter::PARAMS,
@@ -123,6 +124,7 @@ fn create_device(
         )),
         DeviceKind::Eq => Box::new(Eq::new(rate, params)),
         DeviceKind::Compressor => Box::new(Compressor::new(rate, params)),
+        DeviceKind::Gate => Box::new(Gate::new(rate, params)),
         DeviceKind::Delay => Box::new(Echo::new(rate, params)),
         DeviceKind::Reverb => Box::new(Reverb::new(rate, params)),
         DeviceKind::Filter => Box::new(FilterEffect::new(rate, params)),
@@ -143,6 +145,18 @@ pub(crate) struct DeviceMeter {
     pub nanos: u64,
 }
 
+/// The side-chain input of a device: a copy of the signal of a source track for each block.
+pub(crate) struct SideInput {
+    /// The index of the source track in the render graph.
+    pub source: usize,
+    /// The point in the source track that gives the signal.
+    pub tap: Tap,
+    /// The delay that brings the source signal to the time of the device input.
+    pub delay: DelayLine,
+    /// The side-chain frames of the current block.
+    pub buffer: Box<[(f32, f32)]>,
+}
+
 /// One device of a chain.
 struct DeviceNode {
     id: DeviceId,
@@ -156,12 +170,19 @@ struct DeviceNode {
     meter: DeviceMeter,
     /// The queue of the spectrum display, if the display shows this device.
     scope: Option<Producer<f32>>,
+    /// The side-chain source of the model: the track and the tap.
+    sidechain: Option<Sidechain>,
+    /// The side-chain input, after [`DeviceChain::connect_sidechain`].
+    side: Option<SideInput>,
 }
 
 /// The device chain of one channel.
+#[derive(Default)]
 pub(crate) struct DeviceChain {
     nodes: Vec<DeviceNode>,
     latency: u32,
+    /// The next frame of the side-chain buffers in the current block.
+    side_position: usize,
 }
 
 impl DeviceChain {
@@ -189,11 +210,66 @@ impl DeviceChain {
                     active: SmoothedValue::new(if model.bypass { 0.0 } else { 1.0 }, fade),
                     meter: DeviceMeter::default(),
                     scope: None,
+                    sidechain: model.sidechain.filter(|_| model.kind.takes_sidechain()),
+                    side: None,
                 }
             })
             .collect();
         let latency = nodes.iter().map(|n| n.device.device().latency()).sum();
-        Self { nodes, latency }
+        Self {
+            nodes,
+            latency,
+            side_position: 0,
+        }
+    }
+
+    /// Give the side-chain sources of the devices: the device index in the
+    /// chain, the source and the latency of the chain before the device.
+    pub(crate) fn sidechains(&self) -> Vec<(usize, Sidechain, u32)> {
+        let mut before = 0;
+        let mut found = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if let Some(sidechain) = node.sidechain {
+                found.push((index, sidechain, before));
+            }
+            before += node.device.device().latency();
+        }
+        found
+    }
+
+    /// Connect the side-chain input of device `index` to the track at graph
+    /// index `source`, with a delay in frames. Call this in the UI thread: it allocates.
+    pub(crate) fn connect_sidechain(&mut self, index: usize, source: usize, tap: Tap, delay: u32) {
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.side = Some(SideInput {
+                source,
+                tap,
+                delay: DelayLine::new(delay as usize),
+                buffer: vec![(0.0, 0.0); crate::graph::MAX_BLOCK].into_boxed_slice(),
+            });
+        }
+    }
+
+    /// Tell if a device of the chain has a connected side-chain input.
+    pub(crate) fn has_side_inputs(&self) -> bool {
+        self.nodes.iter().any(|n| n.side.is_some())
+    }
+
+    /// Fill the side-chain buffers of a new block with `read`, which gives
+    /// the source frames of a track index and a tap.
+    pub(crate) fn fill_side_inputs<'a>(
+        &mut self,
+        frames: usize,
+        read: impl Fn(usize, Tap) -> &'a [(f32, f32)],
+    ) {
+        self.side_position = 0;
+        for side in self.nodes.iter_mut().filter_map(|n| n.side.as_mut()) {
+            let source = read(side.source, side.tap);
+            for (frame, out) in side.buffer[..frames].iter_mut().enumerate() {
+                let (left, right) = source.get(frame).copied().unwrap_or_default();
+                *out = side.delay.process(left, right);
+            }
+        }
     }
 
     /// The latency of the chain in frames: the sum of the device latencies.
@@ -219,11 +295,18 @@ impl DeviceChain {
             return;
         }
         let mut last = Instant::now();
+        let offset = self.side_position;
+        self.side_position = self.side_position.wrapping_add(frames.len());
         for node in &mut self.nodes {
             let mut peak = node.meter.peak;
             match &mut node.device {
                 Processor::Device(device) => {
-                    for frame in frames.iter_mut() {
+                    for (index, frame) in frames.iter_mut().enumerate() {
+                        if let Some(side) = &node.side {
+                            let (left, right) =
+                                side.buffer.get(offset + index).copied().unwrap_or_default();
+                            device.set_sidechain(left, right);
+                        }
                         let wet = device.process(frame.0, frame.1);
                         let dry = node.dry.process(frame.0, frame.1);
                         let active = node.active.next_value();
@@ -473,6 +556,7 @@ mod tests {
             params[*index] = *value;
         }
         DeviceModel {
+            sidechain: None,
             id: DeviceId(id),
             kind,
             params,
@@ -487,6 +571,7 @@ mod tests {
         for kind in DeviceKind::ALL {
             let params = defaults(device_params(kind));
             let model = DeviceModel {
+                sidechain: None,
                 id: DeviceId(1),
                 kind,
                 params: params.clone(),

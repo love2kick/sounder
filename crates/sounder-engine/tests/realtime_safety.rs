@@ -879,6 +879,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                 }
                 for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
                     chain.devices.push(sounder_model::DeviceModel {
+                        sidechain: None,
                         id: next(),
                         kind,
                         params: defaults(device_params(kind)),
@@ -992,5 +993,68 @@ fn racks_need_no_allocation() {
         std::iter::from_fn(|| handle.pop_returned()).count(),
         graphs_sent
     );
+    assert!(block.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn routing_needs_no_allocation() {
+    let settings = EngineSettings {
+        loop_range: LoopRange::new(0.0, 7_680.0).unwrap(),
+        loop_enabled: true,
+        ..EngineSettings::default()
+    };
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+    let mut project = timeline_project();
+    let ids: Vec<TrackId> = project.tracks().iter().map(|t| t.id).collect();
+    let group = project.add_group("Group", 0, &ids[..2]);
+    project.add_device(
+        ChannelTarget::Track(group),
+        DeviceKind::Compressor,
+        defaults(device_params(DeviceKind::Compressor)),
+    );
+    let gate = project
+        .add_device(
+            ChannelTarget::Track(ids[2]),
+            DeviceKind::Gate,
+            defaults(device_params(DeviceKind::Gate)),
+        )
+        .unwrap();
+    let source = sounder_model::Sidechain {
+        track: ids[0],
+        tap: sounder_model::Tap::PostFx,
+    };
+    project.set_sidechain(gate, Some(source)).unwrap();
+    let resample = project.add_track("Resample");
+    let input = sounder_model::AudioInput {
+        track: group,
+        tap: sounder_model::Tap::PostMixer,
+    };
+    project.set_audio_input(resample, Some(input)).unwrap();
+    project.track_mut(resample).unwrap().monitor = sounder_model::Monitor::In;
+    project.track_mut(ids[1]).unwrap().routing.crossfade = sounder_model::Crossfade::A;
+    project.track_mut(ids[1]).unwrap().routing.delay_ms = 2.0;
+    engine.set_graph(compile(&project, 48_000));
+    engine.set_worker_pool(Some(Arc::new(WorkerPool::new(2).unwrap())));
+    let mut block = vec![0.0_f32; 1_024 * 2];
+
+    handle.send(Command::Play).unwrap();
+    for i in 0..200 {
+        if i == 50 {
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+        }
+        if i == 100 {
+            handle.send(Command::SetCrossfader(0.7)).unwrap();
+            handle
+                .send(Command::SetChannel(
+                    ChannelTarget::Track(ids[0]),
+                    ChannelParam::Solo(true),
+                ))
+                .unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+    }
     assert!(block.iter().all(|s| s.is_finite()));
 }

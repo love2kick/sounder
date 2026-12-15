@@ -60,6 +60,13 @@ pub trait Device: Send {
         0
     }
 
+    /// Give the side-chain input frame for the next [`Self::process`] call.
+    ///
+    /// The engine calls it before each frame only for a device with a
+    /// side-chain source. Dynamics devices use it for their detector instead
+    /// of the input.
+    fn set_sidechain(&mut self, _left: f32, _right: f32) {}
+
     /// The current gain reduction in dB: 0 or less. Only dynamics devices reduce the gain.
     ///
     /// The engine reads it once in each block for the meter of the device.

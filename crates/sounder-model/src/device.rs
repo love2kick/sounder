@@ -33,6 +33,8 @@ pub enum DeviceKind {
     Eq,
     /// A compressor with an optional lookahead.
     Compressor,
+    /// A noise gate with hold and hysteresis.
+    Gate,
     /// A delay (echo) with tempo sync.
     Delay,
     /// An algorithmic reverb.
@@ -63,9 +65,10 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     /// All built-in audio effects, in the order of the menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Eq,
         Self::Compressor,
+        Self::Gate,
         Self::Delay,
         Self::Reverb,
         Self::Filter,
@@ -87,6 +90,11 @@ impl DeviceKind {
         self == Self::MidiRack || Self::MIDI_EFFECTS.contains(&self)
     }
 
+    /// Tell if the kind takes a side-chain input.
+    pub fn takes_sidechain(self) -> bool {
+        matches!(self, Self::Compressor | Self::Gate)
+    }
+
     /// Tell if the kind is a rack.
     pub fn is_rack(self) -> bool {
         matches!(self, Self::AudioRack | Self::MidiRack)
@@ -97,6 +105,7 @@ impl DeviceKind {
         match self {
             Self::Eq => "eq",
             Self::Compressor => "compressor",
+            Self::Gate => "gate",
             Self::Delay => "delay",
             Self::Reverb => "reverb",
             Self::Filter => "filter",
@@ -118,6 +127,7 @@ impl DeviceKind {
         match self {
             Self::Eq => "EQ",
             Self::Compressor => "Compressor",
+            Self::Gate => "Gate",
             Self::Delay => "Delay",
             Self::Reverb => "Reverb",
             Self::Filter => "Filter",
@@ -161,6 +171,9 @@ pub struct DeviceModel {
     /// The chains of a rack, or `None` for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rack: Option<Box<RackModel>>,
+    /// The side-chain input of a compressor or a gate, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<crate::routing::Sidechain>,
 }
 
 impl DeviceModel {

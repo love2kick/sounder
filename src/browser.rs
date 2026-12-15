@@ -337,6 +337,7 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Eq => "Four bands: low shelf, two peaks, high shelf",
         DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
+        DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
         DeviceKind::Reverb => "Room and hall reverb",
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
@@ -537,7 +538,7 @@ mod tests {
         // The racks are in the lists too.
         assert_eq!(catalog.category(Category::Instruments).count(), 4);
         assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
-        assert_eq!(catalog.category(Category::AudioEffects).count(), 7);
+        assert_eq!(catalog.category(Category::AudioEffects).count(), 8);
         let plugins: Vec<_> = catalog.category(Category::Plugins).collect();
         assert_eq!(plugins.len(), 2);
         assert_eq!(

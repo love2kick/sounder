@@ -137,6 +137,16 @@ enum View {
 }
 
 impl View {
+    /// Give the view of the start: `SOUNDER_VIEW` (`session`, `arrangement`
+    /// or `mixer`) for screenshots of the live checks, else the Session view.
+    fn from_env() -> Self {
+        match std::env::var("SOUNDER_VIEW").as_deref() {
+            Ok("arrangement") => Self::Arrangement,
+            Ok("mixer") => Self::Mixer,
+            _ => Self::Session,
+        }
+    }
+
     /// The next view for the Tab key. The clip editor is not in the cycle.
     fn next(self) -> Self {
         match self {
@@ -237,7 +247,7 @@ impl SounderApp {
             log: VecDeque::new(),
             show_log: false,
             dialog: None,
-            view: View::Session,
+            view: View::from_env(),
             session: SessionUi::default(),
             arrangement: ArrangementUi::default(),
             editor: ClipEditorUi::default(),

@@ -13,6 +13,7 @@ pub mod plugin;
 pub mod project;
 pub mod project_file;
 pub mod rack;
+pub mod routing;
 pub mod session;
 pub mod steps;
 pub mod timeline;
@@ -41,6 +42,7 @@ pub use rack::{
     ChainInstrument, MacroMap, MacroTarget, RackChain, RackModel, Zone, find_device,
     find_device_mut,
 };
+pub use routing::{AudioInput, Crossfade, MAX_TRACK_DELAY_MS, Sidechain, Tap, TrackRouting};
 pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
     SlotModel, SlotState,
