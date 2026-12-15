@@ -118,11 +118,6 @@ impl Controller {
         Ok(label)
     }
 
-    /// Remove all undo and redo steps.
-    pub fn clear_history(&mut self) {
-        self.history.clear();
-    }
-
     /// The label of the edit that undo puts back, or `None`.
     pub fn undo_label(&self) -> Option<&str> {
         self.history.undo_label()
@@ -399,7 +394,6 @@ impl Controller {
         let kind = ImportKind::Place {
             track,
             placements: vec![placement],
-            undo: true,
             replace: false,
         };
         self.importer.start(path, kind, rate);
@@ -743,7 +737,6 @@ impl Controller {
             let kind = ImportKind::Place {
                 track,
                 placements: vec![placement],
-                undo: true,
                 replace: true,
             };
             self.importer.start(result.path.clone(), kind, rate);

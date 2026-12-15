@@ -1,0 +1,845 @@
+//! The project file: a project as RON text.
+//!
+//! The file keeps the model: the tracks, the timeline clips, the clip slots,
+//! the scenes, the MIDI clips, the devices, the automation, the mixer and the
+//! transport settings. It does not keep engine state, caches or the undo
+//! history.
+//!
+//! Audio is not in the file. Each audio clip keeps the path of its source
+//! file: relative to the project folder if the file is in that folder, else
+//! absolute. [`ProjectFile::into_project`] gives clips with placeholder audio
+//! ([`ClipSource::placeholder`]). The application imports the files after the
+//! load and puts the audio into the clips.
+//!
+//! `version` is [`FORMAT_VERSION`]. A file of a newer version gives an error.
+//! A file of an older version goes through [`migrate`] first.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use sounder_core::buffer::AudioBuffer;
+
+use crate::automation::AutomationLane;
+use crate::clip::{ClipModel, ClipParams, ClipSource};
+use crate::device::DeviceModel;
+use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
+use crate::project::{ChannelModel, Project, ReturnModel, SendModel, TrackId, TrackModel};
+use crate::session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
+use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
+
+/// The file name extension of a project file.
+pub const PROJECT_EXTENSION: &str = "sounder";
+
+/// The format name at the start of each project file.
+pub const FORMAT_NAME: &str = "sounder-project";
+
+/// The version of the file format that this build writes.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// The depth of the values that the text puts on separate lines.
+const TEXT_DEPTH: usize = 5;
+
+/// The sample rate of a placeholder sampler sample. A load replaces the sample.
+const PLACEHOLDER_RATE: u32 = 48_000;
+
+/// An error of a project file.
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectFileError {
+    /// A file operation failed.
+    #[error("file error: {0}")]
+    Io(#[from] io::Error),
+    /// The text is not a correct project file.
+    #[error("the file is not a correct project file: {0}")]
+    Parse(String),
+    /// The file is not a Sounder project.
+    #[error("the file is not a Sounder project")]
+    Format,
+    /// A newer Sounder wrote the file.
+    #[error("the file has format version {found}, this Sounder reads version {supported} or older")]
+    Version {
+        /// The version in the file.
+        found: u32,
+        /// The newest version that this build reads.
+        supported: u32,
+    },
+}
+
+/// The transport settings in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransportFile {
+    /// The tempo in BPM.
+    pub tempo: f64,
+    /// The numerator of the time signature.
+    pub numerator: u8,
+    /// The denominator of the time signature.
+    pub denominator: u8,
+    /// The loop start in ticks.
+    pub loop_start: f64,
+    /// The loop end in ticks.
+    pub loop_end: f64,
+    /// Tells if the loop is on.
+    pub loop_enabled: bool,
+    /// Tells if the metronome is on.
+    pub metronome: bool,
+    /// The grid for clip launches.
+    pub launch_quantization: Quantization,
+}
+
+/// A reference to audio in a file, with the clip settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioRef {
+    /// The source file: relative to the project folder, or absolute.
+    pub file: PathBuf,
+    /// The sample rate of the frame values in `params`, in Hz.
+    pub sample_rate: u32,
+    /// The clip settings.
+    pub params: ClipParams,
+}
+
+/// The content of a timeline clip in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ClipContentFile {
+    /// An audio clip.
+    Audio {
+        /// The audio and the settings.
+        audio: AudioRef,
+        /// The original tempo in BPM if warp is on.
+        warp: Option<f64>,
+    },
+    /// A MIDI clip.
+    Midi(MidiArrangementClip),
+}
+
+/// A timeline clip in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipFile {
+    /// The clip ID.
+    pub id: ClipId,
+    /// The clip name.
+    pub name: String,
+    /// The content.
+    pub content: ClipContentFile,
+}
+
+/// The content of a clip slot in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SlotContentFile {
+    /// An audio clip.
+    Audio(AudioRef),
+    /// A MIDI clip.
+    Midi(MidiClip),
+}
+
+/// A clip slot in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotFile {
+    /// The slot name.
+    pub name: String,
+    /// The launch mode.
+    pub mode: LaunchMode,
+    /// The clip envelopes.
+    #[serde(default)]
+    pub envelopes: Vec<AutomationLane>,
+    /// The content.
+    pub content: SlotContentFile,
+}
+
+/// The instrument of a MIDI track in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstrumentFile {
+    /// The kind of instrument.
+    pub kind: InstrumentKind,
+    /// The parameter values.
+    pub params: Vec<f32>,
+    /// The sample file of a sampler: relative to the project folder, or absolute.
+    #[serde(default)]
+    pub sample: Option<PathBuf>,
+}
+
+/// A track in a project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrackFile {
+    /// The track ID.
+    pub id: TrackId,
+    /// The track name.
+    pub name: String,
+    /// The instrument of a MIDI track.
+    #[serde(default)]
+    pub instrument: Option<InstrumentFile>,
+    /// Tells if the track records.
+    #[serde(default)]
+    pub armed: bool,
+    /// Tells if the notes also go to the MIDI output.
+    #[serde(default)]
+    pub midi_out: bool,
+    /// The mixer channel.
+    pub channel: ChannelModel,
+    /// The sends.
+    #[serde(default)]
+    pub sends: Vec<SendModel>,
+    /// The effect devices.
+    #[serde(default)]
+    pub devices: Vec<DeviceModel>,
+    /// The arrangement automation lanes.
+    #[serde(default)]
+    pub automation: Vec<AutomationLane>,
+    /// The timeline clips.
+    #[serde(default)]
+    pub clips: Vec<ClipFile>,
+    /// The clip slots, one for each scene.
+    #[serde(default)]
+    pub slots: Vec<Option<SlotFile>>,
+}
+
+/// A project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    /// Always [`FORMAT_NAME`].
+    pub format: String,
+    /// The format version.
+    pub version: u32,
+    /// The transport settings.
+    pub transport: TransportFile,
+    /// The master channel.
+    pub master: ChannelModel,
+    /// The effect devices of the master channel.
+    #[serde(default)]
+    pub master_devices: Vec<DeviceModel>,
+    /// The return tracks.
+    #[serde(default)]
+    pub returns: Vec<ReturnModel>,
+    /// The scenes.
+    #[serde(default)]
+    pub scenes: Vec<SceneModel>,
+    /// The tracks.
+    #[serde(default)]
+    pub tracks: Vec<TrackFile>,
+}
+
+/// The format name and the version: the first fields of each project file.
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+}
+
+/// A project from a file, with the audio files to import.
+#[derive(Debug, Clone)]
+pub struct LoadedProject {
+    /// The project. Its audio clips and sampler samples have placeholder audio.
+    pub project: Project,
+    /// The transport settings.
+    pub transport: TransportFile,
+    /// The audio files of the timeline clips and the clip slots, each one time.
+    pub files: Vec<PathBuf>,
+    /// The sample files of the samplers.
+    pub samples: Vec<(TrackId, PathBuf)>,
+}
+
+impl ProjectFile {
+    /// Make the file data of a project.
+    ///
+    /// `base` is the project folder: paths of files in it become relative.
+    /// Gives also a message for each part that the file cannot keep (an audio
+    /// clip without a source file).
+    pub fn new(
+        project: &Project,
+        transport: TransportFile,
+        base: Option<&Path>,
+    ) -> (Self, Vec<String>) {
+        let mut warnings = Vec::new();
+        let audio_ref = |file: &Path, clip: &ClipModel| AudioRef {
+            file: relative_path(file, base),
+            sample_rate: clip.sample_rate,
+            params: clip.params,
+        };
+        let tracks = project
+            .tracks()
+            .iter()
+            .map(|track| {
+                let clips = track
+                    .clips
+                    .iter()
+                    .filter_map(|clip| {
+                        let content = match &clip.content {
+                            TimelineContent::Midi(midi) => ClipContentFile::Midi(midi.clone()),
+                            TimelineContent::Audio(audio) => {
+                                let Some(file) = &clip.file else {
+                                    warnings.push(format!(
+                                        "Clip {} ({}) has no source file. The project file does not keep it.",
+                                        clip.id, clip.name
+                                    ));
+                                    return None;
+                                };
+                                ClipContentFile::Audio {
+                                    audio: audio_ref(file, &audio.clip),
+                                    warp: audio.warp,
+                                }
+                            }
+                        };
+                        Some(ClipFile {
+                            id: clip.id,
+                            name: clip.name.clone(),
+                            content,
+                        })
+                    })
+                    .collect();
+                let slots = track
+                    .slots
+                    .iter()
+                    .map(|slot| {
+                        let slot = slot.as_ref()?;
+                        let content = match (&slot.clip, &slot.file) {
+                            (SlotClip::Midi(clip), _) => SlotContentFile::Midi(MidiClip::clone(clip)),
+                            (SlotClip::Audio(clip), Some(file)) => SlotContentFile::Audio(audio_ref(file, clip)),
+                            (SlotClip::Audio(_), None) => {
+                                warnings.push(format!(
+                                    "Slot {} of track {} has no source file. The project file does not keep it.",
+                                    slot.name, track.id
+                                ));
+                                return None;
+                            }
+                        };
+                        Some(SlotFile {
+                            name: slot.name.clone(),
+                            mode: slot.mode,
+                            envelopes: slot.envelopes.clone(),
+                            content,
+                        })
+                    })
+                    .collect();
+                TrackFile {
+                    id: track.id,
+                    name: track.name.clone(),
+                    instrument: track.instrument.as_ref().map(|instrument| InstrumentFile {
+                        kind: instrument.kind,
+                        params: instrument.params.clone(),
+                        sample: instrument
+                            .sample
+                            .as_ref()
+                            .and_then(|s| s.file.as_deref())
+                            .map(|file| relative_path(file, base)),
+                    }),
+                    armed: track.armed,
+                    midi_out: track.midi_out,
+                    channel: track.channel,
+                    sends: track.sends.clone(),
+                    devices: track.devices.clone(),
+                    automation: track.automation.clone(),
+                    clips,
+                    slots,
+                }
+            })
+            .collect();
+        let file = Self {
+            format: FORMAT_NAME.to_owned(),
+            version: FORMAT_VERSION,
+            transport,
+            master: *project.master(),
+            master_devices: project
+                .devices(crate::project::ChannelTarget::Master)
+                .unwrap_or_default()
+                .to_vec(),
+            returns: project.returns().to_vec(),
+            scenes: project.scenes().to_vec(),
+            tracks,
+        };
+        (file, warnings)
+    }
+
+    /// Give the file as RON text.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if a value cannot be written, for example a number that is not finite.
+    pub fn to_text(&self) -> Result<String, ProjectFileError> {
+        // Deeper values (parameter lists, notes, points) stay on one line: the file is shorter.
+        let config = ron::ser::PrettyConfig::new()
+            .indentor("  ".to_owned())
+            .depth_limit(TEXT_DEPTH);
+        ron::ser::to_string_pretty(self, config).map_err(|e| ProjectFileError::Parse(e.to_string()))
+    }
+
+    /// Read a file from RON text.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the text is not a Sounder project, or if a newer
+    /// version of Sounder wrote it.
+    pub fn from_text(text: &str) -> Result<Self, ProjectFileError> {
+        let header: Header =
+            ron::from_str(text).map_err(|e| ProjectFileError::Parse(e.to_string()))?;
+        if header.format != FORMAT_NAME {
+            return Err(ProjectFileError::Format);
+        }
+        if header.version > FORMAT_VERSION {
+            return Err(ProjectFileError::Version {
+                found: header.version,
+                supported: FORMAT_VERSION,
+            });
+        }
+        let text = migrate(text, header.version)?;
+        let mut file: Self =
+            ron::from_str(&text).map_err(|e| ProjectFileError::Parse(e.to_string()))?;
+        file.version = FORMAT_VERSION;
+        Ok(file)
+    }
+
+    /// Make the project. `base` is the project folder for the relative paths.
+    ///
+    /// The audio clips and the sampler samples get placeholder audio. The
+    /// result lists the files to import.
+    pub fn into_project(self, base: Option<&Path>) -> LoadedProject {
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut samples = Vec::new();
+        let mut audio_clip = |audio: AudioRef| {
+            let file = resolve_path(&audio.file, base);
+            if !files.contains(&file) {
+                files.push(file.clone());
+            }
+            let clip = ClipModel {
+                source: ClipSource::placeholder(audio.sample_rate),
+                sample_rate: audio.sample_rate,
+                params: audio.params,
+            };
+            (file, clip)
+        };
+        let tracks = self
+            .tracks
+            .into_iter()
+            .map(|track| {
+                let clips = track
+                    .clips
+                    .into_iter()
+                    .map(|clip| {
+                        let (file, content) = match clip.content {
+                            ClipContentFile::Midi(midi) => (None, TimelineContent::Midi(midi)),
+                            ClipContentFile::Audio { audio, warp } => {
+                                let (file, model) = audio_clip(audio);
+                                let content = TimelineContent::Audio(AudioTimelineClip {
+                                    clip: model,
+                                    warp,
+                                    stretched: None,
+                                });
+                                (Some(file), content)
+                            }
+                        };
+                        TimelineClip {
+                            id: clip.id,
+                            name: clip.name,
+                            file,
+                            content,
+                        }
+                    })
+                    .collect();
+                let slots = track
+                    .slots
+                    .into_iter()
+                    .map(|slot| {
+                        slot.map(|slot| {
+                            let (file, clip) = match slot.content {
+                                SlotContentFile::Midi(clip) => {
+                                    (None, SlotClip::Midi(Arc::new(clip)))
+                                }
+                                SlotContentFile::Audio(audio) => {
+                                    let (file, model) = audio_clip(audio);
+                                    (Some(file), SlotClip::Audio(model))
+                                }
+                            };
+                            SlotModel {
+                                name: slot.name,
+                                file,
+                                clip,
+                                mode: slot.mode,
+                                envelopes: slot.envelopes,
+                            }
+                        })
+                    })
+                    .collect();
+                let instrument = track.instrument.map(|instrument| {
+                    let sample = instrument.sample.map(|file| {
+                        let file = resolve_path(&file, base);
+                        samples.push((track.id, file.clone()));
+                        SamplerSample {
+                            buffer: Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new())),
+                            file: Some(file),
+                        }
+                    });
+                    InstrumentModel {
+                        kind: instrument.kind,
+                        params: instrument.params,
+                        sample,
+                    }
+                });
+                TrackModel {
+                    id: track.id,
+                    name: track.name,
+                    clips,
+                    instrument,
+                    armed: track.armed,
+                    midi_out: track.midi_out,
+                    slots,
+                    channel: track.channel,
+                    sends: track.sends,
+                    devices: track.devices,
+                    automation: track.automation,
+                }
+            })
+            .collect();
+        let project = Project::from_parts(
+            tracks,
+            self.returns,
+            self.scenes,
+            self.master,
+            self.master_devices,
+        );
+        LoadedProject {
+            project,
+            transport: self.transport,
+            files,
+            samples,
+        }
+    }
+}
+
+/// Change the text of an older format version to the current version.
+///
+/// Version 1 is the first version: there is nothing to change yet. A later
+/// version adds a step here for each older version.
+pub fn migrate(text: &str, version: u32) -> Result<String, ProjectFileError> {
+    match version {
+        1 => Ok(text.to_owned()),
+        found => Err(ProjectFileError::Version {
+            found,
+            supported: FORMAT_VERSION,
+        }),
+    }
+}
+
+/// Give the path of `file` for a project file in the folder `base`.
+///
+/// A file in `base` (or in a folder below it) gets a relative path. Other
+/// files get an absolute path. Without `base`, all paths are absolute.
+pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+    let Some(base) = base else {
+        return file;
+    };
+    let base = std::path::absolute(base).unwrap_or_else(|_| base.to_owned());
+    file.strip_prefix(&base)
+        .map_or_else(|_| file.clone(), Path::to_path_buf)
+}
+
+/// Give the full path of a path from a project file in the folder `base`.
+pub fn resolve_path(file: &Path, base: Option<&Path>) -> PathBuf {
+    match base {
+        Some(base) if file.is_relative() => base.join(file),
+        _ => file.to_owned(),
+    }
+}
+
+/// Write `text` to `path` atomically: into a temporary file in the same
+/// folder first, then a rename. A crash during the write never leaves a
+/// half-written file at `path`.
+///
+/// # Errors
+///
+/// Gives an error if the folder does not exist or a file operation fails.
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(format!(".{}.tmp", std::process::id()));
+    let temp = path.with_file_name(temp_name);
+    let result = (|| {
+        let mut file = File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automation::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope};
+    use crate::device::{DeviceId, DeviceKind};
+    use crate::midi::Note;
+    use crate::project::{ChannelTarget, ReturnId};
+
+    fn transport() -> TransportFile {
+        TransportFile {
+            tempo: 128.0,
+            numerator: 7,
+            denominator: 8,
+            loop_start: 960.0,
+            loop_end: 7_680.0,
+            loop_enabled: true,
+            metronome: false,
+            launch_quantization: Quantization::Quarter,
+        }
+    }
+
+    fn audio_clip(frames: u64, start: f64) -> ClipModel {
+        ClipModel {
+            source: ClipSource::Memory(Arc::new(AudioBuffer::new(
+                44_100,
+                vec![vec![0.0; frames as usize]],
+            ))),
+            sample_rate: 44_100,
+            params: ClipParams {
+                looped: true,
+                loop_length: 3_840.0,
+                loop_offset: 7,
+                gain: 0.5,
+                ..ClipParams::full(frames, start, 44_100.0)
+            },
+        }
+    }
+
+    fn midi_clip() -> MidiClip {
+        let note = |start, pitch| Note {
+            start,
+            length: 240.0,
+            pitch,
+            velocity: 99,
+        };
+        MidiClip::new(vec![note(0.0, 60), note(480.0, 64)], 3_840.0, true)
+    }
+
+    /// Make a project with each part of the model.
+    fn full_project(base: &Path) -> Project {
+        let mut project = Project::new();
+        let fx = project.add_return("FX");
+        project.add_device(
+            ChannelTarget::Return(fx),
+            DeviceKind::Reverb,
+            vec![0.1, 0.2],
+        );
+        project.add_device(ChannelTarget::Master, DeviceKind::Eq, vec![1.0; 3]);
+        project.channel_mut(ChannelTarget::Master).unwrap().volume = 0.7;
+        project.add_scene("Intro");
+        project.add_scene("Full");
+
+        let drums = project.add_audio_track(
+            "Drums",
+            Some(base.join("audio/drums.wav")),
+            audio_clip(1_000, 0.0),
+        );
+        project.set_send(drums, fx, 0.25, true);
+        let eq = project
+            .add_device(ChannelTarget::Track(drums), DeviceKind::Eq, vec![0.5; 4])
+            .unwrap();
+        project.device_mut(eq).unwrap().bypass = true;
+        {
+            let track = project.track_mut(drums).unwrap();
+            track.channel.pan = -0.4;
+            track.channel.mute = true;
+            track.armed = true;
+        }
+        let lanes = project.lanes_mut(AutomationOwner::Track(drums)).unwrap();
+        let mut lane = AutomationLane::new(AutomationTarget::Device(eq, 1));
+        lane.envelope = Envelope::new(vec![
+            AutomationPoint {
+                tick: 0.0,
+                value: 0.1,
+            },
+            AutomationPoint {
+                tick: 960.0,
+                value: 0.9,
+            },
+        ]);
+        lanes.push(lane);
+        let slot = SlotModel {
+            name: "loop".into(),
+            file: Some(PathBuf::from("/elsewhere/loop.wav")),
+            clip: SlotClip::Audio(audio_clip(500, 0.0)),
+            mode: LaunchMode::Gate,
+            envelopes: vec![AutomationLane::new(AutomationTarget::Volume)],
+        };
+        project.set_slot(drums, 1, Some(slot));
+
+        let synth = project.add_midi_track(
+            "Synth",
+            InstrumentModel {
+                kind: InstrumentKind::Sampler,
+                params: vec![1.0, 2.0],
+                sample: Some(SamplerSample {
+                    buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 10]])),
+                    file: Some(base.join("samples/hit.wav")),
+                }),
+            },
+        );
+        let id = project.new_clip_id();
+        project.insert_clip(
+            synth,
+            TimelineClip {
+                id,
+                name: "Chords".into(),
+                file: None,
+                content: TimelineContent::Midi(MidiArrangementClip {
+                    clip: Arc::new(midi_clip()),
+                    start: 3_840.0,
+                    length: 7_680.0,
+                    offset: 240.0,
+                }),
+            },
+        );
+        project.set_slot(
+            synth,
+            0,
+            Some(SlotModel::new(
+                "stab",
+                None,
+                SlotClip::Midi(Arc::new(midi_clip())),
+            )),
+        );
+        project
+    }
+
+    #[test]
+    fn full_project_round_trip_keeps_all_parts() {
+        let base = Path::new("/projects/song");
+        let project = full_project(base);
+        let (file, warnings) = ProjectFile::new(&project, transport(), Some(base));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let text = file.to_text().unwrap();
+
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read, file);
+        let loaded = read.into_project(Some(base));
+        assert_eq!(loaded.transport, transport());
+        assert_eq!(
+            loaded.files,
+            [
+                base.join("audio/drums.wav"),
+                PathBuf::from("/elsewhere/loop.wav")
+            ]
+        );
+        assert_eq!(loaded.samples, [(TrackId(2), base.join("samples/hit.wav"))]);
+
+        // The loaded project gives the same file again.
+        let (again, _) = ProjectFile::new(&loaded.project, transport(), Some(base));
+        assert_eq!(again, file);
+
+        let project = loaded.project;
+        let drums = project.track(TrackId(1)).unwrap();
+        let TimelineContent::Audio(audio) = &drums.clips[0].content else {
+            panic!()
+        };
+        assert!(audio.clip.source.is_placeholder());
+        assert_eq!(audio.clip.params.loop_offset, 7);
+        assert!(drums.devices[0].bypass);
+        assert_eq!(drums.sends[0].target, ReturnId(1));
+        assert!(drums.armed);
+        assert_eq!(project.slot(TrackId(1), 1).unwrap().mode, LaunchMode::Gate);
+        assert_eq!(project.scenes().len(), 2);
+        assert_eq!(project.master().volume, 0.7);
+        // New IDs continue after the loaded IDs.
+        let mut project = project;
+        assert_eq!(project.add_track("new"), TrackId(3));
+        assert_eq!(project.new_clip_id(), crate::timeline::ClipId(3));
+        let device = project.add_device(ChannelTarget::Master, DeviceKind::Filter, vec![]);
+        assert_eq!(device, Some(DeviceId(4)));
+    }
+
+    #[test]
+    fn paths_in_project_folder_are_relative() {
+        let base = Path::new("/projects/song");
+        assert_eq!(
+            relative_path(&base.join("audio/a.wav"), Some(base)),
+            PathBuf::from("audio/a.wav")
+        );
+        assert_eq!(
+            relative_path(Path::new("/samples/b.wav"), Some(base)),
+            PathBuf::from("/samples/b.wav")
+        );
+        assert_eq!(
+            relative_path(Path::new("/samples/b.wav"), None),
+            PathBuf::from("/samples/b.wav")
+        );
+        assert_eq!(
+            resolve_path(Path::new("audio/a.wav"), Some(base)),
+            base.join("audio/a.wav")
+        );
+        assert_eq!(
+            resolve_path(Path::new("/x/a.wav"), Some(base)),
+            PathBuf::from("/x/a.wav")
+        );
+    }
+
+    #[test]
+    fn clip_without_file_gives_warning() {
+        let mut project = Project::new();
+        let track = project.add_track("t");
+        let id = project.new_clip_id();
+        let clip = TimelineClip {
+            id,
+            name: "take".into(),
+            file: None,
+            content: TimelineContent::Audio(AudioTimelineClip::new(audio_clip(10, 0.0))),
+        };
+        project.insert_clip(track, clip);
+        let (file, warnings) = ProjectFile::new(&project, transport(), None);
+        assert_eq!(warnings.len(), 1);
+        assert!(file.tracks[0].clips.is_empty());
+    }
+
+    #[test]
+    fn newer_version_and_other_format_give_errors() {
+        let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
+        let text = file.to_text().unwrap();
+        let newer = text.replace("version: 1", "version: 99");
+        assert!(matches!(
+            ProjectFile::from_text(&newer),
+            Err(ProjectFileError::Version { found: 99, .. })
+        ));
+        let other = text.replace(FORMAT_NAME, "other");
+        assert!(matches!(
+            ProjectFile::from_text(&other),
+            Err(ProjectFileError::Format)
+        ));
+        assert!(matches!(
+            ProjectFile::from_text("not ron"),
+            Err(ProjectFileError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored_and_missing_fields_get_defaults() {
+        let text = format!(
+            r#"(format: "{FORMAT_NAME}", version: 1, future_field: 3,
+                transport: (tempo: 90.0, numerator: 4, denominator: 4, loop_start: 0.0,
+                    loop_end: 3840.0, loop_enabled: false, metronome: true, launch_quantization: Bar),
+                master: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                tracks: [(id: 5, name: "a", channel: (volume: 1.0, pan: 0.0, mute: false, solo: false))])"#
+        );
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        assert_eq!(loaded.transport.tempo, 90.0);
+        assert_eq!(loaded.project.tracks()[0].id, TrackId(5));
+        assert!(loaded.files.is_empty());
+    }
+
+    #[test]
+    fn write_atomic_replaces_file_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.sounder");
+        write_atomic(&path, "one").unwrap();
+        write_atomic(&path, "two").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(write_atomic(&dir.join("missing/x.sounder"), "x").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

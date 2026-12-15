@@ -26,16 +26,18 @@ use sounder_model::{
     SlotState, TimelineClip, TimelineContent,
 };
 
-use crate::importer::{ClipPlacement, ImportDone, ImportKind, Importer};
+use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod automation;
 mod devices;
 mod midi;
+mod project;
 mod timeline;
 
 pub use automation::{ClipRef, ValueScale};
 pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
+pub use project::{engine_settings, read_project};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -133,6 +135,8 @@ pub struct Controller {
     history: History,
     timeline: timeline::TimelineState,
     automation: automation::AutomationState,
+    /// The project file, the autosave and the export.
+    file: project::ProjectState,
 }
 
 impl Controller {
@@ -160,6 +164,7 @@ impl Controller {
             history: History::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
+            file: project::ProjectState::default(),
         }
     }
 
@@ -209,6 +214,7 @@ impl Controller {
             tracing::info!(?kind, "Sample rate changed. Loading the file again");
             self.importer.start(path, kind, rate);
         }
+        self.start_waiting_imports(rate);
         // The new engine starts without session clips. It reports its state.
         self.session.clear();
 
@@ -242,6 +248,8 @@ impl Controller {
             self.handle_import(done);
         }
         self.handle_warp_results();
+        self.autosave_tick();
+        self.poll_export();
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);
 
@@ -414,66 +422,6 @@ impl Controller {
             .sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
         self.importer.start(path, ImportKind::NewTrack, rate);
-        Ok(())
-    }
-
-    /// Make a track now and start the import of its clips.
-    ///
-    /// The track is silent until the import is complete. Then it gets one
-    /// clip for each item of `clips`: the start bar and the loop length in
-    /// bars (`None` plays the content one time). All clips use the same audio.
-    /// Thus the order of the tracks does not depend on the import time. The
-    /// track and its clips are not an undo step.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the audio output does not run.
-    pub fn load_placed(
-        &mut self,
-        path: PathBuf,
-        name: &str,
-        clips: &[(u64, Option<u64>)],
-    ) -> Result<TrackId, String> {
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
-        let signature = self.settings.time_signature;
-        let ticks_per_bar = f64::from(signature.ticks_per_bar());
-        let placements = clips
-            .iter()
-            .map(|&(start_bar, loop_bars)| ClipPlacement {
-                start: bar_to_ticks(start_bar, signature),
-                loop_length: loop_bars.map(|bars| bars as f64 * ticks_per_bar),
-                skip_seconds: 0.0,
-            })
-            .collect();
-        let id = self.project.add_track(name);
-        self.rebuild_graph();
-        let kind = ImportKind::Place {
-            track: id,
-            placements,
-            undo: false,
-            replace: false,
-        };
-        self.importer.start(path, kind, rate);
-        Ok(id)
-    }
-
-    /// Change the name of a track.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track does not exist.
-    pub fn rename_track(&mut self, id: TrackId, name: &str) -> Result<(), String> {
-        self.project
-            .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
-        self.checkpoint("Rename track", Some(&format!("rename {id}")));
-        let track = self
-            .project
-            .track_mut(id)
-            .ok_or_else(|| format!("No track {id}."))?;
-        track.name = name.to_owned();
         Ok(())
     }
 
@@ -693,34 +641,6 @@ impl Controller {
         scene: usize,
         looped: bool,
     ) -> Result<(), String> {
-        self.start_slot_import(path, track, scene, looped, true)
-    }
-
-    /// Start the import of an audio file into a clip slot, without an undo step.
-    ///
-    /// Use this to set up a project, for example the demo.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the slot does not exist or the audio output does not run.
-    pub fn preload_slot(
-        &mut self,
-        path: PathBuf,
-        track: TrackId,
-        scene: usize,
-        looped: bool,
-    ) -> Result<(), String> {
-        self.start_slot_import(path, track, scene, looped, false)
-    }
-
-    fn start_slot_import(
-        &mut self,
-        path: PathBuf,
-        track: TrackId,
-        scene: usize,
-        looped: bool,
-        undo: bool,
-    ) -> Result<(), String> {
         self.check_slot(track, scene)?;
         let rate = self
             .sample_rate()
@@ -729,7 +649,6 @@ impl Controller {
             track,
             scene,
             looped,
-            undo,
         };
         self.importer.start(path, kind, rate);
         Ok(())
@@ -834,6 +753,8 @@ impl Controller {
             thread::sleep(FADE_OUT);
         }
         drop(self.audio.take());
+        // A clean stop: no recovery is necessary at the next start.
+        self.remove_autosave();
         tracing::info!("Sounder stopped");
     }
 
@@ -967,10 +888,21 @@ impl Controller {
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
-                self.notice(
-                    NoticeKind::Error,
-                    format!("Cannot load {}: {error}", path.display()),
-                );
+                if matches!(kind, ImportKind::Open | ImportKind::Sample(_)) {
+                    self.notice(
+                        NoticeKind::Error,
+                        format!(
+                            "Missing file {}: {error}. Its clips are silent. Relink it or skip it.",
+                            path.display()
+                        ),
+                    );
+                    self.add_missing(path);
+                } else {
+                    self.notice(
+                        NoticeKind::Error,
+                        format!("Cannot load {}: {error}", path.display()),
+                    );
+                }
                 return;
             }
         };
@@ -1006,16 +938,13 @@ impl Controller {
             ImportKind::Place {
                 track,
                 placements,
-                undo,
                 replace,
             } => {
                 if self.project.track(track).is_none() {
                     // The user removed the track during the import.
                     return;
                 }
-                if undo {
-                    self.checkpoint(&format!("Add {name}"), None);
-                }
+                self.checkpoint(&format!("Add {name}"), None);
                 for placement in &placements {
                     let content = TimelineContent::Audio(AudioTimelineClip::new(ClipModel {
                         params: placement.params(audio.frames, audio.sample_rate),
@@ -1033,14 +962,7 @@ impl Controller {
                         let (start, end) = (timeline_clip.start(), timeline_clip.end(tempo));
                         self.project.clear_range(track, start, end, tempo);
                     }
-                    if undo {
-                        self.project.insert_clip(track, timeline_clip);
-                    } else {
-                        // Not an edit: the clip also goes into the undo history.
-                        self.apply_everywhere(|project| {
-                            project.insert_clip(track, timeline_clip.clone());
-                        });
-                    }
+                    self.project.insert_clip(track, timeline_clip);
                 }
                 ImportKind::ReloadClips
             }
@@ -1071,7 +993,6 @@ impl Controller {
                 track,
                 scene,
                 looped,
-                undo,
             } => {
                 if self.check_slot(track, scene).is_err() {
                     return;
@@ -1093,15 +1014,8 @@ impl Controller {
                     mode: LaunchMode::default(),
                     envelopes: Vec::new(),
                 };
-                if undo {
-                    self.checkpoint("Load into slot", None);
-                    let _ = self.project.set_slot(track, scene, Some(slot));
-                } else {
-                    // Not an edit: the clip also goes into the undo history.
-                    self.apply_everywhere(|project| {
-                        let _ = project.set_slot(track, scene, Some(slot.clone()));
-                    });
-                }
+                self.checkpoint("Load into slot", None);
+                let _ = self.project.set_slot(track, scene, Some(slot));
                 ImportKind::ReloadSlot(track, scene)
             }
             ImportKind::ReloadSlot(track, scene) => {
@@ -1120,6 +1034,10 @@ impl Controller {
                     }
                 });
                 ImportKind::ReloadSlot(track, scene)
+            }
+            ImportKind::Open => {
+                self.fill_opened_audio(&path, &clip, audio.frames);
+                ImportKind::Open
             }
             ImportKind::Sample(_) => return,
         };

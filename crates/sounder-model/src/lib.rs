@@ -9,6 +9,7 @@ pub mod device;
 pub mod history;
 pub mod midi;
 pub mod project;
+pub mod project_file;
 pub mod session;
 pub mod timeline;
 
@@ -24,6 +25,9 @@ pub use midi::{
 };
 pub use project::{
     ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
+};
+pub use project_file::{
+    FORMAT_VERSION, LoadedProject, PROJECT_EXTENSION, ProjectFile, ProjectFileError, TransportFile,
 };
 pub use session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel, SlotState};
 pub use timeline::{

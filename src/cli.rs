@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use sounder_io::export::WavFormat;
+
+use crate::project_io::ExportRange;
 
 /// Sounder: audio sequencer and DAW.
 #[derive(Debug, Parser)]
@@ -24,9 +27,34 @@ pub struct Cli {
     #[arg(long)]
     pub console: bool,
 
-    /// Audio files to load into new tracks at the start. Without files, Sounder loads the demo project.
+    /// A project file (.sounder) to open, and audio files to load into new
+    /// tracks. Without files, Sounder opens the demo project.
     #[arg(value_name = "FILE")]
     pub files: Vec<PathBuf>,
+
+    /// Render the project to this WAV file and stop. No audio device is necessary.
+    #[arg(long, value_name = "PATH")]
+    pub export: Option<PathBuf>,
+
+    /// The sample format of the export: 16, 24 or 32f.
+    #[arg(long, value_name = "FORMAT", default_value = "24", value_parser = parse_format)]
+    pub format: WavFormat,
+
+    /// The range of the export: all (the arrangement) or loop.
+    #[arg(long, value_name = "RANGE", default_value = "all", value_parser = parse_range)]
+    pub range: ExportRange,
+
+    /// The tail of the export after the range, in seconds.
+    #[arg(long, value_name = "SECONDS", default_value_t = 2.0, value_parser = parse_seconds)]
+    pub tail: f64,
+
+    /// Export one file for each track (stems) instead of the mix.
+    #[arg(long)]
+    pub stems: bool,
+
+    /// The sample rate of the export in Hz.
+    #[arg(long, value_name = "HZ", default_value_t = 48_000, value_parser = clap::value_parser!(u32).range(8_000..=384_000))]
+    pub export_rate: u32,
 
     /// Folder for audio recordings. The default is `Sounder/Recordings` in the home folder.
     #[arg(long, value_name = "PATH")]
@@ -47,6 +75,14 @@ pub struct Cli {
     /// Audio files longer than this stream from disk.
     #[arg(long, value_name = "SECONDS", default_value_t = 60.0, value_parser = parse_seconds)]
     pub stream_threshold: f64,
+}
+
+fn parse_format(value: &str) -> Result<WavFormat, String> {
+    WavFormat::parse(value).ok_or_else(|| "the format must be 16, 24 or 32f".to_owned())
+}
+
+fn parse_range(value: &str) -> Result<ExportRange, String> {
+    ExportRange::parse(value).ok_or_else(|| "the range must be all or loop".to_owned())
 }
 
 /// Read a number of seconds that is 0 or more.

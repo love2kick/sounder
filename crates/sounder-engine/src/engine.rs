@@ -280,6 +280,7 @@ pub struct Engine {
     metronome: Metronome,
     graph: Box<RenderGraph>,
     limiter: Limiter,
+    limiter_enabled: bool,
     launch_quantization: Quantization,
     meter_interval: usize,
     frames_since_meters: usize,
@@ -329,6 +330,7 @@ impl Engine {
             metronome: Metronome::new(sample_rate, settings.metronome),
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
+            limiter_enabled: true,
             launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
             frames_since_meters: 0,
@@ -365,6 +367,14 @@ impl Engine {
     /// [`Command::SwapGraph`] there.
     pub fn set_graph(&mut self, graph: Box<RenderGraph>) {
         self.graph = graph;
+    }
+
+    /// Turn the output limiter on or off. It is on by default.
+    ///
+    /// The offline render of stems turns it off: then the sum of the stems
+    /// is the mix. Do not turn it off for the audio device.
+    pub fn set_limiter_enabled(&mut self, enabled: bool) {
+        self.limiter_enabled = enabled;
     }
 
     /// The current render graph.
@@ -436,7 +446,11 @@ impl Engine {
                 time: output_time(now, index, block_frames, self.sample_rate),
             };
             let (mix_left, mix_right) = self.graph.process_frame(&transport, grid, &mut io);
-            let (left, right) = self.limiter.process(mix_left + mono, mix_right + mono);
+            let (left, right) = if self.limiter_enabled {
+                self.limiter.process(mix_left + mono, mix_right + mono)
+            } else {
+                (mix_left + mono, mix_right + mono)
+            };
             write_frame(frame, left, right);
             peak = peak.max(left.abs()).max(right.abs());
             frames += 1;

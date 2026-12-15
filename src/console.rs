@@ -13,6 +13,8 @@ use sounder_engine::{
 use sounder_model::{AutomationOwner, AutomationTarget, ClipId};
 
 use crate::controller::ClipRef;
+use crate::project_io::{ExportRange, ExportRequest};
+use sounder_io::export::WavFormat;
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -116,6 +118,20 @@ Test tone:
   freq <HZ>           Set the tone frequency (20 to 20000 Hz).
   vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
   vol <DB>db          Set the tone volume in dB, for example `vol -12db`.
+Project (a project file has the extension .sounder):
+  project             Show the project file and tell if there are unsaved changes.
+  save [PATH]         Save the project, or save it to a new file.
+  open <PATH>         Open a project file.
+  new                 Start a new empty project.
+  collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
+  export [16|24|32f] [all|loop] [tail=SECONDS] [stems] <PATH>
+                      Render the arrangement (all) or the loop range to a WAV file. The default
+                      is 24-bit, all, a tail of 2 seconds. `stems` makes one file for each track.
+  missing             Show the audio files that the last load did not find.
+  relink <N> <PATH>   Use another file for missing file N.
+  skip                Forget the missing files. Their clips stay silent.
+  recover             Open the autosave after a crash.
+  discard             Delete the autosave after a crash.
 Other:
   peak                Show the peak level since the last `peak` command.
   info                Show the output device and the stream format.
@@ -327,10 +343,126 @@ pub enum ConsoleCommand {
     Info,
     /// Show the output devices.
     Devices,
+    /// Show the project file and the unsaved state.
+    ProjectInfo,
+    /// Save the project, to its file (`None`) or to a new file.
+    Save(Option<PathBuf>),
+    /// Open a project file.
+    Open(PathBuf),
+    /// Start a new empty project.
+    New,
+    /// Copy the audio files next to the project, then save to the path.
+    Collect(PathBuf),
+    /// Render the arrangement to WAV.
+    Export(ExportRequest),
+    /// Show the missing files.
+    Missing,
+    /// Use another file for a missing file (number from 1).
+    Relink(usize, PathBuf),
+    /// Forget the missing files.
+    Skip,
+    /// Open the autosave after a crash.
+    Recover,
+    /// Delete the autosave after a crash.
+    Discard,
     /// Show the help text.
     Help,
     /// Stop Sounder.
     Quit,
+}
+
+/// The default tail of an export in seconds.
+pub const DEFAULT_EXPORT_TAIL: f64 = 2.0;
+
+/// Give the rest of the line after the command `name` as a path, or `None` if
+/// the line is not this command. A path can have spaces and quotes.
+fn path_after(line: &str, name: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix(name)?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    Some(
+        rest.trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_owned(),
+    )
+}
+
+/// Read the project commands that take a path. Gives `None` for other lines.
+fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
+    let need_path = |name: &str| Err(format!("`{name}` needs a path."));
+    if let Some(path) = path_after(line, "save") {
+        let path = (!path.is_empty()).then(|| PathBuf::from(path));
+        return Some(Ok(ConsoleCommand::Save(path)));
+    }
+    for (name, make) in [
+        (
+            "open",
+            ConsoleCommand::Open as fn(PathBuf) -> ConsoleCommand,
+        ),
+        ("collect", ConsoleCommand::Collect),
+    ] {
+        if let Some(path) = path_after(line, name) {
+            return Some(if path.is_empty() {
+                need_path(name)
+            } else {
+                Ok(make(PathBuf::from(path)))
+            });
+        }
+    }
+    if let Some(rest) = path_after(line, "relink") {
+        let message = "Type `relink <N> <PATH>`. `missing` shows the numbers.";
+        let Some((number, path)) = rest.split_once(char::is_whitespace) else {
+            return Some(Err(message.into()));
+        };
+        let path = path.trim().trim_matches(|c| c == '"' || c == '\'');
+        let number = number.parse::<usize>().ok().filter(|n| *n >= 1);
+        return Some(match number {
+            Some(number) if !path.is_empty() => {
+                Ok(ConsoleCommand::Relink(number, PathBuf::from(path)))
+            }
+            _ => Err(message.into()),
+        });
+    }
+    let rest = path_after(line, "export")?;
+    Some(parse_export(&rest))
+}
+
+/// Read the options and the path of `export`.
+fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
+    let mut request = ExportRequest {
+        path: PathBuf::new(),
+        format: WavFormat::default(),
+        range: ExportRange::default(),
+        tail_seconds: DEFAULT_EXPORT_TAIL,
+        stems: false,
+    };
+    let mut rest = text.trim();
+    loop {
+        let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if let Some(format) = WavFormat::parse(word) {
+            request.format = format;
+        } else if let Some(range) = ExportRange::parse(word) {
+            request.range = range;
+        } else if word == "stems" {
+            request.stems = true;
+        } else if let Some(seconds) = word.strip_prefix("tail=") {
+            request.tail_seconds = seconds
+                .parse::<f64>()
+                .ok()
+                .filter(|s| (0.0..=60.0).contains(s))
+                .ok_or("The tail must be 0 to 60 seconds, for example `tail=2`.")?;
+        } else {
+            break;
+        }
+        rest = after.trim_start();
+    }
+    let path = rest.trim_matches(|c| c == '"' || c == '\'');
+    if path.is_empty() {
+        return Err("`export` needs the path of a WAV file.".into());
+    }
+    request.path = PathBuf::from(path);
+    Ok(ConsoleCommand::Export(request))
 }
 
 /// Read one console line.
@@ -341,6 +473,9 @@ pub enum ConsoleCommand {
 ///
 /// Gives a message for the user if the line is not a valid command.
 pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
+    if let Some(command) = parse_project_command(line) {
+        return command.map(Some);
+    }
     // A path can have spaces: `sample` takes the rest of the line after the track.
     if let Some(rest) = line.trim_start().strip_prefix("sample ") {
         let message = "Type `sample <TRACK> <PATH>`.";
@@ -637,6 +772,12 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("peak", []) => ConsoleCommand::Peak,
         ("info", []) => ConsoleCommand::Info,
         ("devices", []) => ConsoleCommand::Devices,
+        ("project", []) => ConsoleCommand::ProjectInfo,
+        ("new", []) => ConsoleCommand::New,
+        ("missing", []) => ConsoleCommand::Missing,
+        ("skip", []) => ConsoleCommand::Skip,
+        ("recover", []) => ConsoleCommand::Recover,
+        ("discard", []) => ConsoleCommand::Discard,
         ("help", []) => ConsoleCommand::Help,
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
@@ -650,7 +791,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
             | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
-            | "autopoint" | "autodel" | "autoclear" | "autorec" | "reenable",
+            | "autopoint" | "autodel" | "autoclear" | "autorec" | "reenable" | "project" | "new"
+            | "missing" | "skip" | "recover" | "discard",
             _,
         ) => {
             return Err(format!(
@@ -1550,5 +1692,52 @@ mod tests {
             ))))
         );
         assert!(parse("autopoint 2 gain 1 0.5").is_err());
+    }
+
+    #[test]
+    fn reads_project_commands() {
+        assert_eq!(parse("save"), Ok(Some(ConsoleCommand::Save(None))));
+        assert_eq!(
+            parse("save /tmp/my song.sounder"),
+            Ok(Some(ConsoleCommand::Save(Some(PathBuf::from(
+                "/tmp/my song.sounder"
+            )))))
+        );
+        assert_eq!(
+            parse("open \"/a b/x.sounder\""),
+            Ok(Some(ConsoleCommand::Open(PathBuf::from("/a b/x.sounder"))))
+        );
+        assert!(parse("open").is_err());
+        assert_eq!(parse("new"), Ok(Some(ConsoleCommand::New)));
+        assert_eq!(
+            parse("relink 2 /x/y.wav"),
+            Ok(Some(ConsoleCommand::Relink(2, PathBuf::from("/x/y.wav"))))
+        );
+        assert!(parse("relink 0 /x").is_err());
+        assert!(parse("saveas x").is_err());
+    }
+
+    #[test]
+    fn reads_export_options_and_path() {
+        let Ok(Some(ConsoleCommand::Export(request))) =
+            parse("export 16 loop tail=0.5 stems /tmp/a b.wav")
+        else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.format, WavFormat::Int16);
+        assert_eq!(request.range, ExportRange::Loop);
+        assert_eq!(request.tail_seconds, 0.5);
+        assert!(request.stems);
+        assert_eq!(request.path, PathBuf::from("/tmp/a b.wav"));
+
+        let Ok(Some(ConsoleCommand::Export(request))) = parse("export mix.wav") else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.format, WavFormat::Int24);
+        assert_eq!(request.range, ExportRange::Arrangement);
+        assert_eq!(request.tail_seconds, DEFAULT_EXPORT_TAIL);
+        assert!(!request.stems);
+        assert!(parse("export 24").is_err());
+        assert!(parse("export tail=99 x.wav").is_err());
     }
 }

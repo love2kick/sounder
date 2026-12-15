@@ -24,10 +24,6 @@ pub enum ImportKind {
         track: TrackId,
         /// The positions of the clips.
         placements: Vec<ClipPlacement>,
-        /// Tells if the clips are an edit of the user with an undo step.
-        /// Without an undo step, the clips also go into the states of the
-        /// undo history (for example the clips of the demo project).
-        undo: bool,
         /// Tells if the clips replace the timeline content in their range (a recording).
         replace: bool,
     },
@@ -41,13 +37,14 @@ pub enum ImportKind {
         scene: usize,
         /// Tells if the clip repeats until a stop.
         looped: bool,
-        /// Tells if the clip is an edit of the user with an undo step.
-        undo: bool,
     },
     /// Replace the clip of a clip slot (track, scene index). The engine sample rate changed.
     ReloadSlot(TrackId, usize),
     /// Put the audio into the sampler of a track.
     Sample(TrackId),
+    /// Put the audio into all clips and slots of the file: a project load.
+    /// The clips have placeholder audio and the settings from the project file.
+    Open,
 }
 
 /// The position of a new clip on the timeline.
@@ -108,13 +105,18 @@ impl Importer {
         })
     }
 
-    /// Start an import in a worker thread. [`Importer::poll`] gives the result.
-    pub fn start(&mut self, path: PathBuf, kind: ImportKind, sample_rate: u32) {
-        let options = ImportOptions {
+    /// Give the import settings for the engine sample rate `sample_rate` (Hz).
+    pub fn options(&self, sample_rate: u32) -> ImportOptions {
+        ImportOptions {
             sample_rate,
             cache_dir: self.cache_dir.clone(),
             stream_threshold: (self.stream_threshold_seconds * f64::from(sample_rate)) as u64,
-        };
+        }
+    }
+
+    /// Start an import in a worker thread. [`Importer::poll`] gives the result.
+    pub fn start(&mut self, path: PathBuf, kind: ImportKind, sample_rate: u32) {
+        let options = self.options(sample_rate);
         let done_tx = self.done_tx.clone();
         self.pending += 1;
         thread::spawn(move || {

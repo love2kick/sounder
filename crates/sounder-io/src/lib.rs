@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod disk;
+pub mod export;
 pub mod import;
 pub mod midi;
 pub mod record;

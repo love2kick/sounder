@@ -1,0 +1,512 @@
+(
+  format: "sounder-project",
+  version: 1,
+  transport: (
+    tempo: 120.0,
+    numerator: 4,
+    denominator: 4,
+    loop_start: 0.0,
+    loop_end: 72960.0,
+    loop_enabled: true,
+    metronome: false,
+    launch_quantization: Bar,
+  ),
+  master: (
+    volume: 0.5011872,
+    pan: 0.0,
+    mute: false,
+    solo: false,
+  ),
+  master_devices: [],
+  returns: [
+    (
+      id: 1,
+      name: "FX",
+      channel: (
+        volume: 1.0,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      devices: [
+        (
+          id: 1,
+          kind: Delay,
+          params: [3.0, 0.25, 0.3, 0.0, 100.0, 8000.0, 0.3],
+          bypass: false,
+        ),
+        (
+          id: 2,
+          kind: Reverb,
+          params: [0.8, 0.45, 1.0, 0.02, 1.0],
+          bypass: false,
+        ),
+      ],
+    ),
+  ],
+  scenes: [
+    (
+      name: "Intro",
+    ),
+    (
+      name: "Groove",
+    ),
+    (
+      name: "Full",
+    ),
+  ],
+  tracks: [
+    (
+      id: 1,
+      name: "Drums",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 1.0,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [
+        (
+          id: 3,
+          kind: Compressor,
+          params: [-20.0, 3.0, 0.005, 0.12, 6.0, 3.0, 0.0, 1.0],
+          bypass: false,
+        ),
+      ],
+      automation: [],
+      clips: [
+        (
+          id: 15,
+          name: "drums_main_120.wav",
+          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 7680.0, source_start: 0, source_end: 384000, looped: true, loop_length: 30720.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 16,
+          name: "drums_main_120.wav",
+          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        Some((
+          name: "drums_main_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        Some((
+          name: "drums_main_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 2,
+      name: "Funky beat",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 0.5011872,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 5,
+          name: "beat_funky_120.wav",
+          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 192000, looped: true, loop_length: 7680.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 6,
+          name: "beat_funky_120.wav",
+          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        None,
+        Some((
+          name: "beat_funky_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 3,
+      name: "Filter hats",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 0.63095737,
+        pan: -0.3,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [],
+      automation: [
+        (
+          target: Volume,
+          envelope: [(tick: 0.0, value: 0.0), (tick: 7680.0, value: 0.63095737)],
+        ),
+      ],
+      clips: [
+        (
+          id: 11,
+          name: "hats_filtered_120.wav",
+          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 38400.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 12,
+          name: "hats_filtered_120.wav",
+          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        Some((
+          name: "hats_filtered_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        Some((
+          name: "hats_filtered_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        Some((
+          name: "hats_filtered_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 4,
+      name: "Percussion",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 0.7943282,
+        pan: 0.35,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 9,
+          name: "perc_crossed_120.wav",
+          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 23040.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 10,
+          name: "perc_crossed_120.wav",
+          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        None,
+        Some((
+          name: "perc_crossed_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 5,
+      name: "Bass",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 0.56234133,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [
+        (
+          id: 4,
+          kind: Eq,
+          params: [80.0, 2.0, 500.0, 0.0, 1.0, 3000.0, 0.0, 1.0, 4000.0, -6.0, 0.0],
+          bypass: false,
+        ),
+      ],
+      automation: [],
+      clips: [
+        (
+          id: 13,
+          name: "bass_sounder_120.wav",
+          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 15360.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 14,
+          name: "bass_sounder_120.wav",
+          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        Some((
+          name: "bass_sounder_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        Some((
+          name: "bass_sounder_120",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 6,
+      name: "Count-in",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 1.2589254,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.5011872,
+          pre_fader: false,
+        ),
+      ],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 7,
+          name: "vocal_count_in.wav",
+          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+        (
+          id: 8,
+          name: "vocal_count_in.wav",
+          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        Some((
+          name: "vocal_count_in",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        None,
+        None,
+      ],
+    ),
+    (
+      id: 7,
+      name: "Word up",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 1.9952624,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.5011872,
+          pre_fader: false,
+        ),
+      ],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 3,
+          name: "vocal_word_up.wav",
+          content: Audio(audio: (file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        Some((
+          name: "vocal_word_up",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+        None,
+      ],
+    ),
+    (
+      id: 8,
+      name: "Check this out",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 1.2589254,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.5011872,
+          pre_fader: false,
+        ),
+      ],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 2,
+          name: "vocal_check_this_out.wav",
+          content: Audio(audio: (file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        None,
+        Some((
+          name: "vocal_check_this_out",
+          mode: Trigger,
+          envelopes: [],
+          content: Audio((file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+        )),
+      ],
+    ),
+    (
+      id: 9,
+      name: "Alien shot",
+      instrument: None,
+      armed: false,
+      midi_out: false,
+      channel: (
+        volume: 1.1220185,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.70794576,
+          pre_fader: false,
+        ),
+      ],
+      devices: [],
+      automation: [],
+      clips: [
+        (
+          id: 4,
+          name: "fx_alien_shot.wav",
+          content: Audio(audio: (file: "audio/fx_alien_shot.wav", sample_rate: 48000, params: (start: 61440.0, source_start: 0, source_end: 201600, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+        ),
+      ],
+      slots: [
+        None,
+        None,
+        None,
+      ],
+    ),
+    (
+      id: 10,
+      name: "Chords",
+      instrument: Some((
+        kind: Synth,
+        params: [
+          0.0,
+          8.0,
+          0.5,
+          1400.0,
+          0.2,
+          2.0,
+          0.2,
+          0.2,
+          0.005,
+          0.3,
+          0.35,
+          0.15,
+          -6.0,
+        ],
+        sample: None,
+      )),
+      armed: true,
+      midi_out: false,
+      channel: (
+        volume: 0.3548134,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.25118864,
+          pre_fader: false,
+        ),
+      ],
+      devices: [],
+      automation: [
+        (
+          target: Instrument(3),
+          envelope: [(tick: 30720.0, value: 400.0), (tick: 46080.0, value: 2500.0), (tick: 61440.0, value: 700.0)],
+        ),
+      ],
+      clips: [
+        (
+          id: 1,
+          name: "Chords",
+          content: Midi((clip: (notes: [(start: 0.0, length: 384.0, pitch: 57, velocity: 100), (start: 0.0, length: 384.0, pitch: 60, velocity: 100), (start: 0.0, length: 384.0, pitch: 64, velocity: 100), (start: 1440.0, length: 384.0, pitch: 57, velocity: 80), (start: 1440.0, length: 384.0, pitch: 60, velocity: 80), (start: 1440.0, length: 384.0, pitch: 64, velocity: 80), (start: 1920.0, length: 768.0, pitch: 57, velocity: 80), (start: 1920.0, length: 768.0, pitch: 60, velocity: 80), (start: 1920.0, length: 768.0, pitch: 64, velocity: 80), (start: 3360.0, length: 384.0, pitch: 57, velocity: 80), (start: 3360.0, length: 384.0, pitch: 60, velocity: 80), (start: 3360.0, length: 384.0, pitch: 64, velocity: 80), (start: 3840.0, length: 384.0, pitch: 57, velocity: 100), (start: 3840.0, length: 384.0, pitch: 60, velocity: 100), (start: 3840.0, length: 384.0, pitch: 64, velocity: 100), (start: 5280.0, length: 384.0, pitch: 57, velocity: 80), (start: 5280.0, length: 384.0, pitch: 60, velocity: 80), (start: 5280.0, length: 384.0, pitch: 64, velocity: 80), (start: 5760.0, length: 768.0, pitch: 57, velocity: 80), (start: 5760.0, length: 768.0, pitch: 60, velocity: 80), (start: 5760.0, length: 768.0, pitch: 64, velocity: 80), (start: 7200.0, length: 384.0, pitch: 57, velocity: 80), (start: 7200.0, length: 384.0, pitch: 60, velocity: 80), (start: 7200.0, length: 384.0, pitch: 64, velocity: 80), (start: 7680.0, length: 384.0, pitch: 53, velocity: 100), (start: 7680.0, length: 384.0, pitch: 57, velocity: 100), (start: 7680.0, length: 384.0, pitch: 60, velocity: 100), (start: 9120.0, length: 384.0, pitch: 53, velocity: 80), (start: 9120.0, length: 384.0, pitch: 57, velocity: 80), (start: 9120.0, length: 384.0, pitch: 60, velocity: 80), (start: 9600.0, length: 768.0, pitch: 53, velocity: 80), (start: 9600.0, length: 768.0, pitch: 57, velocity: 80), (start: 9600.0, length: 768.0, pitch: 60, velocity: 80), (start: 11040.0, length: 384.0, pitch: 53, velocity: 80), (start: 11040.0, length: 384.0, pitch: 57, velocity: 80), (start: 11040.0, length: 384.0, pitch: 60, velocity: 80), (start: 11520.0, length: 384.0, pitch: 55, velocity: 100), (start: 11520.0, length: 384.0, pitch: 59, velocity: 100), (start: 11520.0, length: 384.0, pitch: 62, velocity: 100), (start: 12960.0, length: 384.0, pitch: 55, velocity: 80), (start: 12960.0, length: 384.0, pitch: 59, velocity: 80), (start: 12960.0, length: 384.0, pitch: 62, velocity: 80), (start: 13440.0, length: 768.0, pitch: 55, velocity: 80), (start: 13440.0, length: 768.0, pitch: 59, velocity: 80), (start: 13440.0, length: 768.0, pitch: 62, velocity: 80), (start: 14880.0, length: 384.0, pitch: 55, velocity: 80), (start: 14880.0, length: 384.0, pitch: 59, velocity: 80), (start: 14880.0, length: 384.0, pitch: 62, velocity: 80)], length: 15360.0, looped: true), start: 30720.0, length: 30720.0, offset: 0.0)),
+        ),
+      ],
+      slots: [
+        None,
+        Some((
+          name: "Chords",
+          mode: Trigger,
+          envelopes: [],
+          content: Midi((notes: [(start: 0.0, length: 384.0, pitch: 57, velocity: 100), (start: 0.0, length: 384.0, pitch: 60, velocity: 100), (start: 0.0, length: 384.0, pitch: 64, velocity: 100), (start: 1440.0, length: 384.0, pitch: 57, velocity: 80), (start: 1440.0, length: 384.0, pitch: 60, velocity: 80), (start: 1440.0, length: 384.0, pitch: 64, velocity: 80), (start: 1920.0, length: 768.0, pitch: 57, velocity: 80), (start: 1920.0, length: 768.0, pitch: 60, velocity: 80), (start: 1920.0, length: 768.0, pitch: 64, velocity: 80), (start: 3360.0, length: 384.0, pitch: 57, velocity: 80), (start: 3360.0, length: 384.0, pitch: 60, velocity: 80), (start: 3360.0, length: 384.0, pitch: 64, velocity: 80), (start: 3840.0, length: 384.0, pitch: 57, velocity: 100), (start: 3840.0, length: 384.0, pitch: 60, velocity: 100), (start: 3840.0, length: 384.0, pitch: 64, velocity: 100), (start: 5280.0, length: 384.0, pitch: 57, velocity: 80), (start: 5280.0, length: 384.0, pitch: 60, velocity: 80), (start: 5280.0, length: 384.0, pitch: 64, velocity: 80), (start: 5760.0, length: 768.0, pitch: 57, velocity: 80), (start: 5760.0, length: 768.0, pitch: 60, velocity: 80), (start: 5760.0, length: 768.0, pitch: 64, velocity: 80), (start: 7200.0, length: 384.0, pitch: 57, velocity: 80), (start: 7200.0, length: 384.0, pitch: 60, velocity: 80), (start: 7200.0, length: 384.0, pitch: 64, velocity: 80), (start: 7680.0, length: 384.0, pitch: 53, velocity: 100), (start: 7680.0, length: 384.0, pitch: 57, velocity: 100), (start: 7680.0, length: 384.0, pitch: 60, velocity: 100), (start: 9120.0, length: 384.0, pitch: 53, velocity: 80), (start: 9120.0, length: 384.0, pitch: 57, velocity: 80), (start: 9120.0, length: 384.0, pitch: 60, velocity: 80), (start: 9600.0, length: 768.0, pitch: 53, velocity: 80), (start: 9600.0, length: 768.0, pitch: 57, velocity: 80), (start: 9600.0, length: 768.0, pitch: 60, velocity: 80), (start: 11040.0, length: 384.0, pitch: 53, velocity: 80), (start: 11040.0, length: 384.0, pitch: 57, velocity: 80), (start: 11040.0, length: 384.0, pitch: 60, velocity: 80), (start: 11520.0, length: 384.0, pitch: 55, velocity: 100), (start: 11520.0, length: 384.0, pitch: 59, velocity: 100), (start: 11520.0, length: 384.0, pitch: 62, velocity: 100), (start: 12960.0, length: 384.0, pitch: 55, velocity: 80), (start: 12960.0, length: 384.0, pitch: 59, velocity: 80), (start: 12960.0, length: 384.0, pitch: 62, velocity: 80), (start: 13440.0, length: 768.0, pitch: 55, velocity: 80), (start: 13440.0, length: 768.0, pitch: 59, velocity: 80), (start: 13440.0, length: 768.0, pitch: 62, velocity: 80), (start: 14880.0, length: 384.0, pitch: 55, velocity: 80), (start: 14880.0, length: 384.0, pitch: 59, velocity: 80), (start: 14880.0, length: 384.0, pitch: 62, velocity: 80)], length: 15360.0, looped: true)),
+        )),
+        Some((
+          name: "Chords",
+          mode: Trigger,
+          envelopes: [(target: Instrument(3), envelope: [(tick: 0.0, value: 600.0), (tick: 7680.0, value: 3200.0), (tick: 15360.0, value: 600.0)])],
+          content: Midi((notes: [(start: 0.0, length: 384.0, pitch: 57, velocity: 100), (start: 0.0, length: 384.0, pitch: 60, velocity: 100), (start: 0.0, length: 384.0, pitch: 64, velocity: 100), (start: 1440.0, length: 384.0, pitch: 57, velocity: 80), (start: 1440.0, length: 384.0, pitch: 60, velocity: 80), (start: 1440.0, length: 384.0, pitch: 64, velocity: 80), (start: 1920.0, length: 768.0, pitch: 57, velocity: 80), (start: 1920.0, length: 768.0, pitch: 60, velocity: 80), (start: 1920.0, length: 768.0, pitch: 64, velocity: 80), (start: 3360.0, length: 384.0, pitch: 57, velocity: 80), (start: 3360.0, length: 384.0, pitch: 60, velocity: 80), (start: 3360.0, length: 384.0, pitch: 64, velocity: 80), (start: 3840.0, length: 384.0, pitch: 57, velocity: 100), (start: 3840.0, length: 384.0, pitch: 60, velocity: 100), (start: 3840.0, length: 384.0, pitch: 64, velocity: 100), (start: 5280.0, length: 384.0, pitch: 57, velocity: 80), (start: 5280.0, length: 384.0, pitch: 60, velocity: 80), (start: 5280.0, length: 384.0, pitch: 64, velocity: 80), (start: 5760.0, length: 768.0, pitch: 57, velocity: 80), (start: 5760.0, length: 768.0, pitch: 60, velocity: 80), (start: 5760.0, length: 768.0, pitch: 64, velocity: 80), (start: 7200.0, length: 384.0, pitch: 57, velocity: 80), (start: 7200.0, length: 384.0, pitch: 60, velocity: 80), (start: 7200.0, length: 384.0, pitch: 64, velocity: 80), (start: 7680.0, length: 384.0, pitch: 53, velocity: 100), (start: 7680.0, length: 384.0, pitch: 57, velocity: 100), (start: 7680.0, length: 384.0, pitch: 60, velocity: 100), (start: 9120.0, length: 384.0, pitch: 53, velocity: 80), (start: 9120.0, length: 384.0, pitch: 57, velocity: 80), (start: 9120.0, length: 384.0, pitch: 60, velocity: 80), (start: 9600.0, length: 768.0, pitch: 53, velocity: 80), (start: 9600.0, length: 768.0, pitch: 57, velocity: 80), (start: 9600.0, length: 768.0, pitch: 60, velocity: 80), (start: 11040.0, length: 384.0, pitch: 53, velocity: 80), (start: 11040.0, length: 384.0, pitch: 57, velocity: 80), (start: 11040.0, length: 384.0, pitch: 60, velocity: 80), (start: 11520.0, length: 384.0, pitch: 55, velocity: 100), (start: 11520.0, length: 384.0, pitch: 59, velocity: 100), (start: 11520.0, length: 384.0, pitch: 62, velocity: 100), (start: 12960.0, length: 384.0, pitch: 55, velocity: 80), (start: 12960.0, length: 384.0, pitch: 59, velocity: 80), (start: 12960.0, length: 384.0, pitch: 62, velocity: 80), (start: 13440.0, length: 768.0, pitch: 55, velocity: 80), (start: 13440.0, length: 768.0, pitch: 59, velocity: 80), (start: 13440.0, length: 768.0, pitch: 62, velocity: 80), (start: 14880.0, length: 384.0, pitch: 55, velocity: 80), (start: 14880.0, length: 384.0, pitch: 59, velocity: 80), (start: 14880.0, length: 384.0, pitch: 62, velocity: 80)], length: 15360.0, looped: true)),
+        )),
+      ],
+    ),
+  ],
+)

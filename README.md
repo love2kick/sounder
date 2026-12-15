@@ -36,8 +36,10 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 cargo build --release
 cargo run --release                              # the window with the demo project
 cargo run --release -- --no-demo                 # the window with an empty project
+cargo run --release -- song.sounder              # the window with a project file
 cargo run --release -- drums.wav bass.flac       # the window with two files
 cargo run --release -- --console                 # text commands in the console
+cargo run --release -- song.sounder --export mix.wav   # render to WAV and stop, no audio device
 ```
 
 ## Usage
@@ -52,7 +54,13 @@ cargo run --release -- --console                 # text commands in the console
 | `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. The default is `sounder-cache` in the system temporary folder. |
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. The default is 60 seconds. |
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
-| `<FILE>...`            | Load these audio files into new tracks at the start. Without files, Sounder loads the demo project. |
+| `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, Sounder opens the demo project. |
+| `--export <PATH>`      | Render the project (or the demo) to this WAV file and stop. Sounder opens no audio device. |
+| `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
+| `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default) or `loop`. |
+| `--tail <SECONDS>`     | The time after the range for the end of the reverb and the delay. The default is 2 seconds. |
+| `--stems`              | Export one file for each track instead of the mix. |
+| `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. |
 | `--no-demo`            | Start with an empty project. |
 | `--record-dir <PATH>`  | Set the folder for audio recordings. The default is `Sounder/Recordings` in the home folder. |
 | `--input-device <ID>`  | Use this input device for audio recordings. Without this flag, Sounder uses the default input device. |
@@ -95,11 +103,79 @@ their files are ready.
   and the license of each file. All files are CC0 (public domain).
 - Sounder looks for the `demo` folder next to the program, two folders up
   from the program (for `target/release`) and in the source tree.
-- The demo is defined in `src/demo.rs`. A project file format comes in phase 11.
+- The demo is the project file `demo/demo.sounder`. Its paths to the audio
+  files are relative to the `demo` folder.
+- The demo opens as a template: it has no file after the load. "Save" asks
+  for a new file, so the `demo` folder does not change.
 - All loops are whole bars at 120 BPM. Warp is off in the demo: if you change
   the tempo, the loops do not follow it. Turn on warp for a clip (Arrangement
   view, "Warp" with 120 BPM) to make it follow the tempo.
-- The demo setup is not an undo step: undo starts with your first edit.
+- A load is not an undo step: undo starts with your first edit.
+
+### Projects and export
+
+A project file has the extension `.sounder`. It is RON text: you can read
+it in a text editor.
+
+- The file keeps the tracks, the timeline clips, the clip slots, the scenes,
+  the MIDI clips, the devices, the automation, the mixer and the transport
+  settings (tempo, time signature, loop, metronome, launch grid, warp).
+- The file does not keep the audio, the undo history, the play position or
+  the MIDI learn connections.
+- Each audio clip keeps the path of its file. A file in the project folder
+  (or in a folder below it) gets a relative path. Other files get an absolute
+  path.
+- The first fields are `format: "sounder-project"` and `version: 1`. A newer
+  Sounder reads older versions. An older Sounder does not open a newer version.
+- Sounder writes a project file into a temporary file first, then renames it.
+  A crash during a save never damages the project file.
+
+The File menu (in the window) and the shortcuts:
+
+| Item                | Shortcut     | Function |
+|---------------------|--------------|----------|
+| New                 | Ctrl+N       | Start a new empty project. |
+| Open…               | Ctrl+O       | Open a project file. |
+| Open recent         |              | Open one of the last 8 projects. |
+| Save                | Ctrl+S       | Save the project. A project without a file asks for a file. |
+| Save as…            | Ctrl+Shift+S | Save the project to a new file. |
+| Collect and save…   |              | Copy all audio files into the `audio` folder next to the new project file, then save. The source files do not change. |
+| Export…             |              | Render the mix or the stems to WAV. |
+
+- The window title shows the project name. `*` shows unsaved changes.
+- Before New, Open and the close of the window, Sounder asks about unsaved
+  changes: "Save", "Do not save" or "Cancel".
+- If a file of the project is missing, the window "Missing files" shows it.
+  Its clips are silent. "Relink…" uses another file for all clips of the
+  missing file. "Skip" keeps the clips silent; a save keeps their paths.
+
+Autosave and recovery:
+
+- Every 30 seconds, Sounder writes the project into an autosave file if it
+  has unsaved changes: `<project>.sounder.autosave` next to the project file,
+  or `autosave/untitled.sounder` in the data folder for a project without a
+  file. The data folder is `$XDG_DATA_HOME/sounder` or `~/.local/share/sounder`.
+- A clean stop deletes the autosave file. After a crash, the next start
+  finds it and asks: "Recover" or "Delete the autosave". In the console, type
+  `recover` or `discard`.
+- A recovered project has unsaved changes until you save it.
+
+Export:
+
+- The export renders the arrangement offline, through its own engine, faster
+  than real time (about 20 times for the demo). It does not use the audio
+  device and does not stop the playback.
+- Range: the arrangement (from bar 1 to the end of the last clip) or the loop
+  range. The tail continues after the range, for the end of the reverb and
+  the delay. At the range end, the clips stop. Clip slots do not play.
+- Formats: 16-bit, 24-bit and 32-bit float WAV. Integer formats clip at full
+  scale. The 16-bit export has no dither.
+- Stems: one file for each track, `<name>-<NN>-<track>.wav` next to the mix
+  file. A stem has its track only, with its effects, its sends and the return
+  tracks that it feeds. The master volume and pan apply. The master effects
+  and the limiter do not apply. Thus the stems add up to the mix if the master
+  has no effects and the limiter does not reduce the level.
+- The export loads all audio into memory, also files that stream from disk.
 
 ### MIDI
 
@@ -608,6 +684,23 @@ Test tone:
 | `vol <GAIN>`   | Set the tone volume (0 to 1), for example `vol 0.5`. `vol 0` turns the tone off. |
 | `vol <DB>db`   | Set the tone volume in dB, for example `vol -12db`.           |
 
+Project:
+
+| Command                    | Function                                                  |
+|----------------------------|-----------------------------------------------------------|
+| `project`                  | Show the project file and tell if there are unsaved changes. |
+| `save`, `save <PATH>`      | Save the project, or save it to a new file. The path can have spaces. |
+| `open <PATH>`              | Open a project file.                                      |
+| `new`                      | Start a new empty project.                                |
+| `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
+| `export [16\|24\|32f] [all\|loop] [tail=SECONDS] [stems] <PATH>` | Render to WAV. The defaults are 24-bit, all and a tail of 2 seconds. |
+| `missing`                  | Show the files that the last load did not find.           |
+| `relink <N> <PATH>`        | Use another file for missing file N.                      |
+| `skip`                     | Forget the missing files. Their clips stay silent.        |
+| `recover`, `discard`       | Open or delete the autosave after a crash.                |
+
+`quit` with unsaved changes gives a warning. A second `quit` stops without a save.
+
 Other:
 
 | Command        | Function                                                      |
@@ -732,10 +825,10 @@ cargo test --workspace
 |------------------|---------------------------------------------------------------|
 | `sounder`        | The application. Starts the threads and connects the crates.  |
 | `sounder-core`   | Shared types: time, tempo map, sample buffers, IDs, errors.   |
-| `sounder-model`  | Project model: tracks, clips, devices, automation.            |
+| `sounder-model`  | Project model: tracks, clips, devices, automation, the project file (RON). |
 | `sounder-engine` | Real-time engine: render graph, transport, playback, mixer.   |
 | `sounder-dsp`    | Built-in devices: instruments and effects.                    |
-| `sounder-io`     | Audio driver, MIDI and file I/O.                              |
+| `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
 | `sounder-plugin` | Plugin host. CLAP is the first format.                        |
 | `sounder-ui`     | User interface.                                               |
 
@@ -948,6 +1041,38 @@ general device interface.
    after the read) finds a slot that the disk thread changed during the read.
    Then the read gives silence and counts a miss.
 
+### Project files
+
+- `sounder-model/src/project_file.rs` has the file data: `ProjectFile`. The
+  plain model types (channels, devices, automation, notes, clip settings) use
+  `serde` directly. Tracks, clips, slots and instruments have file types,
+  because the model keeps audio data there and the file keeps a path.
+- A load (`ProjectFile::into_project`) gives clips with placeholder audio: an
+  empty buffer that plays silence. The controller imports each file one time
+  (`ImportKind::Open`) and puts the audio into all clips and slots of the
+  file. The frame values change by the rate ratio if the device sample rate
+  is not the rate in the file.
+- Unsaved changes: the controller compares the file text of the current
+  project with the text of the last save (at most every 500 ms). Thus each
+  change of the model counts, without change flags.
+- `migrate` in `project_file.rs` is the place for the conversion of older
+  format versions.
+
+### Offline render and export
+
+1. `project_io::memory_project` makes a copy of the project with all
+   arrangement audio in memory at the export sample rate. Streamed files,
+   missing files and other sample rates load again. Warped clips get the
+   time-stretch for the tempo.
+2. `sounder_engine::render` makes its own engine and render graph, plays from
+   the range start, stops the transport at the exact range end and renders
+   the tail. A block never crosses the range end.
+3. `sounder_io::export::WavExport` writes the WAV file into a temporary file
+   and renames it at the end. An export that stops early leaves no file.
+4. In the window and the console, the export runs in a worker thread. The
+   status bar shows the progress. The headless export (`--export`) runs in
+   the main thread without an audio device.
+
 ### Real-time safety check
 
 In debug builds, the audio callback runs inside `assert_no_alloc`. If the
@@ -964,14 +1089,15 @@ for the engine without an audio device.
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`) |
+| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, velocity lane, clip envelopes), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, velocity lane, clip envelopes), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
-| `src/demo.rs`         | The demo project: tracks, clip positions, mixer settings |
-| `demo/`               | Demo audio files (CC0) and their sources (`SOURCES.md`) |
+| `src/project_io.rs`   | Data folder, autosave paths, recent projects, collect, memory copy of a project, export of the mix and the stems |
+| `src/demo.rs`         | Finds the demo folder                         |
+| `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `crates/`             | Library crates of the workspace               |
 | `.github/workflows/`  | CI configuration                              |
@@ -989,6 +1115,11 @@ The documentation uses these terms. Each term has one meaning.
 | Audio thread | The real-time thread that the audio driver calls to get samples.      |
 | Block      | The group of samples that the audio thread makes in one callback.       |
 | Clip       | A part of audio or MIDI data that a track can play.                     |
+| Project file | A `.sounder` file: the model of a project as RON text, with paths to the audio files. |
+| Autosave   | A copy of a project with unsaved changes that Sounder writes every 30 seconds. |
+| Collect    | The copy of all audio files of a project into the `audio` folder of the project. |
+| Stem       | An export file with one track only.                                     |
+| Offline render | A render of the project by its own engine, without an audio device, faster than real time. |
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |
 | Track      | A line of clips with one device chain and one mixer channel.            |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |

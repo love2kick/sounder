@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 
 use crate::automation::AutomationLane;
@@ -15,7 +16,7 @@ use crate::clip::ClipModel;
 use crate::midi::MidiClip;
 
 /// The grid for clip launches and clip stops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Quantization {
     /// Launch at once.
     None,
@@ -97,7 +98,7 @@ impl fmt::Display for Quantization {
 }
 
 /// What a press and a release of a clip slot do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum LaunchMode {
     /// A press launches the clip. A second press launches it again from the start.
     #[default]
@@ -220,7 +221,7 @@ impl SlotModel {
 }
 
 /// A row of the Session view.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SceneModel {
     /// The name for people.
     pub name: String,

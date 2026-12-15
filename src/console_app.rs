@@ -20,10 +20,17 @@ const TICK: Duration = Duration::from_millis(50);
 pub fn run(mut controller: Controller) {
     let lines = spawn_console_reader();
     println!("Type `help` to see the commands.");
+    if let Some(autosave) = controller.recovery() {
+        println!(
+            "Sounder did not stop correctly. An autosave exists: {}. Type `recover` to open it, or `discard` to delete it.",
+            autosave.display()
+        );
+    }
+    let mut quit_warned = false;
     loop {
         match lines.recv_timeout(TICK) {
             Ok(line) => {
-                if !handle_line(&mut controller, &line) {
+                if !handle_line(&mut controller, &line, &mut quit_warned) {
                     break;
                 }
             }
@@ -46,7 +53,7 @@ fn print_notices(controller: &mut Controller) {
 }
 
 /// Handle one console line. Give `false` if the user wants to stop.
-fn handle_line(controller: &mut Controller, line: &str) -> bool {
+fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) -> bool {
     let command = match console::parse(line) {
         Ok(Some(command)) => command,
         Ok(None) => return true,
@@ -415,7 +422,64 @@ fn handle_line(controller: &mut Controller, line: &str) -> bool {
             println!("{}", console::HELP);
             Ok(())
         }
-        ConsoleCommand::Quit => return false,
+        ConsoleCommand::ProjectInfo => {
+            let file = controller
+                .project_path()
+                .map_or_else(|| "no file".to_owned(), |p| p.display().to_string());
+            let state = if controller.is_dirty() {
+                "unsaved changes"
+            } else {
+                "saved"
+            };
+            println!("Project: {} ({file}), {state}.", controller.project_name());
+            Ok(())
+        }
+        ConsoleCommand::Save(path) => controller.save_project(path).map(|_| ()),
+        ConsoleCommand::Open(path) => controller.open_project(&path),
+        ConsoleCommand::New => {
+            controller.new_project();
+            println!("New project.");
+            Ok(())
+        }
+        ConsoleCommand::Collect(path) => controller.collect_and_save(path).map(|_| ()),
+        ConsoleCommand::Export(request) => controller.start_export(request),
+        ConsoleCommand::Missing => {
+            let missing = controller.missing_files();
+            if missing.is_empty() {
+                println!("No missing files.");
+            }
+            for (index, file) in missing.iter().enumerate() {
+                println!("{:>3}  {}", index + 1, file.display());
+            }
+            Ok(())
+        }
+        ConsoleCommand::Relink(number, path) => {
+            match controller.missing_files().get(number - 1).cloned() {
+                Some(old) => controller.relink(&old, path),
+                None => Err(format!(
+                    "No missing file {number}. Type `missing` to see them."
+                )),
+            }
+        }
+        ConsoleCommand::Skip => {
+            controller.skip_missing();
+            Ok(())
+        }
+        ConsoleCommand::Recover => controller.recover(),
+        ConsoleCommand::Discard => {
+            controller.discard_recovery();
+            Ok(())
+        }
+        ConsoleCommand::Quit => {
+            if controller.is_dirty() && !*quit_warned {
+                *quit_warned = true;
+                println!(
+                    "The project has unsaved changes. Type `save`, or `quit` again to stop without a save."
+                );
+                return true;
+            }
+            return false;
+        }
     };
     if let Err(message) = result {
         println!("{message}");

@@ -3,6 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
@@ -11,7 +13,8 @@ use crate::session::{SceneModel, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct TrackId(pub u32);
 
 impl fmt::Display for TrackId {
@@ -21,7 +24,8 @@ impl fmt::Display for TrackId {
 }
 
 /// The ID of a return track. Return IDs start at 1 and are not used again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ReturnId(pub u32);
 
 impl fmt::Display for ReturnId {
@@ -52,7 +56,7 @@ impl fmt::Display for ChannelTarget {
 }
 
 /// The settings of a mixer channel.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChannelModel {
     /// The volume as a linear gain.
     pub volume: f32,
@@ -76,7 +80,7 @@ impl Default for ChannelModel {
 }
 
 /// A send from a track to a return track.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SendModel {
     /// The return track.
     pub target: ReturnId,
@@ -131,7 +135,7 @@ impl TrackModel {
 }
 
 /// A return track. Sends from the tracks feed it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReturnModel {
     /// The return ID.
     pub id: ReturnId,
@@ -177,6 +181,51 @@ impl Project {
             next_device: 1,
             next_clip: 1,
         }
+    }
+
+    /// Make a project from its parts, for example from a project file.
+    ///
+    /// Each track gets one slot for each scene: missing slots are empty, extra
+    /// slots are removed. The next IDs come after the highest IDs in the parts.
+    pub fn from_parts(
+        mut tracks: Vec<TrackModel>,
+        returns: Vec<ReturnModel>,
+        scenes: Vec<SceneModel>,
+        master: ChannelModel,
+        master_devices: Vec<DeviceModel>,
+    ) -> Self {
+        for track in &mut tracks {
+            track.slots.resize(scenes.len(), None);
+            track.sort_clips();
+        }
+        let device_ids = tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .chain(returns.iter().flat_map(|r| &r.devices))
+            .chain(&master_devices)
+            .map(|d| d.id.0);
+        let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
+        Self {
+            next_track: next(&mut tracks.iter().map(|t| t.id.0)),
+            next_return: next(&mut returns.iter().map(|r| r.id.0)),
+            next_device: next(&mut device_ids.into_iter()),
+            next_clip: next(&mut tracks.iter().flat_map(|t| &t.clips).map(|c| c.id.0)),
+            tracks,
+            returns,
+            scenes,
+            master,
+            master_devices,
+        }
+    }
+
+    /// Give the end of the last timeline clip in ticks at the tempo `tempo`
+    /// (BPM), or 0 for an empty timeline.
+    pub fn arrangement_end(&self, tempo: f64) -> f64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(|clip| clip.end(tempo))
+            .fold(0.0, f64::max)
     }
 
     /// The tracks in the order of creation.

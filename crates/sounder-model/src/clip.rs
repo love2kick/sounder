@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::stream::StreamCache;
 
@@ -27,6 +28,17 @@ impl ClipSource {
         }
     }
 
+    /// Make an empty source: a clip of a project file before its audio is loaded,
+    /// or a clip with a missing file. It plays silence.
+    pub fn placeholder(sample_rate: u32) -> Self {
+        Self::Memory(Arc::new(AudioBuffer::new(sample_rate, Vec::new())))
+    }
+
+    /// Tell if the source has no audio: see [`ClipSource::placeholder`].
+    pub fn is_placeholder(&self) -> bool {
+        self.frames() == 0
+    }
+
     /// Tell if both values use the same audio data.
     pub fn same_data(&self, other: &Self) -> bool {
         match (self, other) {
@@ -47,7 +59,7 @@ impl fmt::Debug for ClipSource {
 }
 
 /// The settings of a clip.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ClipParams {
     /// The clip position on the timeline in ticks.
     pub start: f64,

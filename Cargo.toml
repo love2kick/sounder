@@ -29,7 +29,9 @@ eframe = "0.38.0"
 egui = "0.38.0"
 rfd = "0.18.0"
 rtrb = "0.4.1"
+ron = "0.12.3"
 rubato = "5.1.1"
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 symphonia = { version = "0.6.1", features = ["aac", "aiff", "alac", "isomp4", "mp3"] }
 thiserror = "2.0.21"
 tracing = "0.1.45"

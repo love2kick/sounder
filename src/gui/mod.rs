@@ -17,6 +17,7 @@ mod arrangement;
 mod clip_editor;
 mod devices;
 mod envelope;
+mod file;
 mod instrument;
 mod keyboard;
 mod midi;
@@ -33,11 +34,14 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Ui};
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_engine::{ChannelTarget, TrackId};
+use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{Controller, Notice, NoticeKind};
+use crate::project_io::ExportRequest;
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
+use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::MeterDisplay;
@@ -101,8 +105,8 @@ impl View {
     }
 }
 
-/// What a file dialog loads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a file dialog is for.
+#[derive(Debug, Clone, PartialEq)]
 enum DialogTarget {
     /// New tracks.
     Tracks,
@@ -110,6 +114,20 @@ enum DialogTarget {
     Slot(TrackId, usize),
     /// The sample of a sampler track.
     Sample(TrackId),
+    /// A project file to open.
+    OpenProject,
+    /// A new project file. With `collect`, the audio files go next to it.
+    /// `then` is the action that waits for the save.
+    SaveProject {
+        /// Copy the audio files into the project folder.
+        collect: bool,
+        /// The action after the save.
+        then: Option<Pending>,
+    },
+    /// The WAV file of an export with these settings.
+    Export(ExportRequest),
+    /// A new file for a missing file.
+    Relink(PathBuf),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -137,6 +155,7 @@ struct SounderApp {
     midi_ports: MidiPorts,
     /// The channel of the device panel. `None` selects the armed track.
     device_channel: Option<ChannelTarget>,
+    file: FileUi,
 }
 
 impl SounderApp {
@@ -157,6 +176,7 @@ impl SounderApp {
             show_midi: false,
             midi_ports: MidiPorts::default(),
             device_channel: None,
+            file: FileUi::default(),
         }
     }
 
@@ -175,10 +195,40 @@ impl SounderApp {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let dialog = rfd::FileDialog::new()
+            let project =
+                rfd::FileDialog::new().add_filter("Sounder project", &[PROJECT_EXTENSION]);
+            let audio = rfd::FileDialog::new()
                 .add_filter("Audio files", AUDIO_EXTENSIONS)
                 .add_filter("All files", &["*"]);
-            let files = match target {
+            let dialog = audio.clone();
+            let files = match &target {
+                DialogTarget::OpenProject => project
+                    .set_title("Open a project")
+                    .pick_file()
+                    .map(|file| vec![file]),
+                DialogTarget::SaveProject { collect, .. } => project
+                    .set_title(if *collect {
+                        "Collect and save: the audio files go into the audio folder next to the project"
+                    } else {
+                        "Save the project"
+                    })
+                    .set_file_name(format!("song.{PROJECT_EXTENSION}"))
+                    .save_file()
+                    .map(|file| vec![file]),
+                DialogTarget::Export(request) => rfd::FileDialog::new()
+                    .add_filter("WAV", &["wav"])
+                    .set_title(if request.stems {
+                        "Export stems: the files get the track names"
+                    } else {
+                        "Export the mix"
+                    })
+                    .set_file_name("export.wav")
+                    .save_file()
+                    .map(|file| vec![file]),
+                DialogTarget::Relink(old) => audio
+                    .set_title(format!("Find {}", old.display()))
+                    .pick_file()
+                    .map(|file| vec![file]),
                 DialogTarget::Slot(..) => dialog
                     .set_title("Load an audio file into the clip slot")
                     .pick_file()
@@ -196,28 +246,232 @@ impl SounderApp {
         self.dialog = Some(rx);
     }
 
-    /// Give the actions for the files from a closed file dialog.
-    fn poll_file_dialog(&mut self) -> Option<Action> {
+    /// Give the result of a closed file dialog, or `None` while it is open.
+    fn poll_file_dialog(&mut self) -> Option<DialogResult> {
         let result = self.dialog.as_ref()?.try_recv();
         match result {
-            Ok((files, target)) => {
+            Ok(result) => {
                 self.dialog = None;
-                let mut files = files?;
-                match target {
-                    DialogTarget::Slot(track, scene) => {
-                        Some(Action::LoadSlot(files.swap_remove(0), track, scene))
-                    }
-                    DialogTarget::Sample(track) => {
-                        Some(Action::LoadSample(files.swap_remove(0), track))
-                    }
-                    DialogTarget::Tracks => Some(Action::Load(files)),
-                }
+                Some(result)
             }
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.dialog = None;
                 None
             }
+        }
+    }
+
+    /// Use the files of a closed file dialog: give actions, or call the controller for project files.
+    fn dialog_done(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        (files, target): DialogResult,
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(mut files) = files.filter(|f| !f.is_empty()) else {
+            return;
+        };
+        let first = files.swap_remove(0);
+        let result = match target {
+            DialogTarget::Tracks => {
+                files.insert(0, first);
+                actions.push(Action::Load(files));
+                Ok(())
+            }
+            DialogTarget::Slot(track, scene) => {
+                actions.push(Action::LoadSlot(first, track, scene));
+                Ok(())
+            }
+            DialogTarget::Sample(track) => {
+                actions.push(Action::LoadSample(first, track));
+                Ok(())
+            }
+            DialogTarget::OpenProject => controller.open_project(&first),
+            DialogTarget::SaveProject { collect, then } => {
+                let saved = if collect {
+                    controller.collect_and_save(first)
+                } else {
+                    controller.save_project(Some(first))
+                };
+                saved.map(|_| {
+                    if let Some(pending) = then {
+                        self.run_pending(ctx, controller, pending);
+                    }
+                })
+            }
+            DialogTarget::Export(request) => {
+                let path = if first
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+                {
+                    first
+                } else {
+                    first.with_extension("wav")
+                };
+                controller.start_export(ExportRequest { path, ..request })
+            }
+            DialogTarget::Relink(old) => controller.relink(&old, first),
+        };
+        if let Err(text) = result {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
+    }
+
+    /// Do a File menu request. New and Open ask about unsaved changes first.
+    fn file_request(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        request: FileRequest,
+    ) {
+        match request {
+            FileRequest::New => self.ask_unsaved(ctx, controller, Pending::New),
+            FileRequest::Open => self.ask_unsaved(ctx, controller, Pending::Open(None)),
+            FileRequest::OpenPath(path) => {
+                self.ask_unsaved(ctx, controller, Pending::Open(Some(path)));
+            }
+            FileRequest::Save if controller.project_path().is_some() => {
+                if let Err(text) = controller.save_project(None) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    });
+                }
+            }
+            FileRequest::Save | FileRequest::SaveAs => self.open_file_dialog(
+                ctx,
+                DialogTarget::SaveProject {
+                    collect: false,
+                    then: None,
+                },
+            ),
+            FileRequest::Collect => self.open_file_dialog(
+                ctx,
+                DialogTarget::SaveProject {
+                    collect: true,
+                    then: None,
+                },
+            ),
+            FileRequest::ExportWindow => self.file.export.open = true,
+        }
+    }
+
+    /// Do `pending` now, or first ask about unsaved changes.
+    fn ask_unsaved(&mut self, ctx: &egui::Context, controller: &mut Controller, pending: Pending) {
+        if controller.is_dirty() {
+            self.file.pending = Some(pending);
+        } else {
+            self.run_pending(ctx, controller, pending);
+        }
+    }
+
+    /// Use the answer about unsaved changes.
+    fn answer_unsaved(&mut self, ctx: &egui::Context, controller: &mut Controller, answer: Answer) {
+        let Some(pending) = self.file.pending.take() else {
+            return;
+        };
+        match answer {
+            Answer::Cancel => {}
+            Answer::Discard => self.run_pending(ctx, controller, pending),
+            Answer::Save if controller.project_path().is_some() => {
+                match controller.save_project(None) {
+                    Ok(_) => self.run_pending(ctx, controller, pending),
+                    Err(text) => self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    }),
+                }
+            }
+            Answer::Save => self.open_file_dialog(
+                ctx,
+                DialogTarget::SaveProject {
+                    collect: false,
+                    then: Some(pending),
+                },
+            ),
+        }
+    }
+
+    fn run_pending(&mut self, ctx: &egui::Context, controller: &mut Controller, pending: Pending) {
+        match pending {
+            Pending::Close => {
+                self.file.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Pending::New => controller.new_project(),
+            Pending::Open(None) => self.open_file_dialog(ctx, DialogTarget::OpenProject),
+            Pending::Open(Some(path)) => {
+                if let Err(text) = controller.open_project(&path) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
+    fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        if file::export_window(ctx, &mut self.file.export, controller.export_progress()) {
+            let form = &self.file.export;
+            let request = ExportRequest {
+                path: PathBuf::new(),
+                format: form.format,
+                range: form.range,
+                tail_seconds: form.tail_seconds,
+                stems: form.stems,
+            };
+            self.open_file_dialog(ctx, DialogTarget::Export(request));
+        }
+        if self.file.pending.is_some() {
+            let name = controller.project_name().to_owned();
+            if let Some(answer) = file::unsaved_modal(ctx, &name) {
+                self.answer_unsaved(ctx, controller, answer);
+            }
+        }
+        if let Some(autosave) = controller.recovery().map(PathBuf::from) {
+            match file::recovery_modal(ctx, &autosave) {
+                Some(true) => {
+                    if let Err(text) = controller.recover() {
+                        self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        });
+                    }
+                }
+                Some(false) => controller.discard_recovery(),
+                None => {}
+            }
+        }
+        if !controller.missing_files().is_empty() {
+            match file::missing_window(ctx, controller.missing_files()) {
+                Some(MissingAnswer::Relink(old)) => {
+                    self.open_file_dialog(ctx, DialogTarget::Relink(old));
+                }
+                Some(MissingAnswer::Skip) => controller.skip_missing(),
+                None => {}
+            }
+        }
+    }
+
+    /// Ask about unsaved changes before the window closes, and keep the title up to date.
+    fn watch_close_and_title(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        let close = ctx.input(|input| input.viewport().close_requested());
+        if close && !self.file.allow_close && controller.is_dirty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.file.pending = Some(Pending::Close);
+        }
+        let dirty = controller.is_dirty();
+        let title = file::title(controller.project_name(), dirty);
+        if title != self.file.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.file.title = title;
         }
     }
 
@@ -292,6 +546,11 @@ impl SounderApp {
                 ui.spinner();
                 ui.label(format!("Loading {pending} file(s)…"));
             }
+            if let Some(progress) = controller.export_progress() {
+                ui.separator();
+                ui.spinner();
+                ui.label(format!("Export {:.0} %", progress * 100.0));
+            }
             ui.separator();
             if ui.button("Messages").clicked() {
                 self.show_log = !self.show_log;
@@ -340,10 +599,12 @@ impl eframe::App for SounderApp {
         }
         self.update_meters(&mut controller, seconds);
 
+        self.watch_close_and_title(&ctx, &mut controller);
         let mut actions = Vec::new();
-        if let Some(action) = self.poll_file_dialog() {
-            actions.push(action);
+        if let Some(result) = self.poll_file_dialog() {
+            self.dialog_done(&ctx, &mut controller, result, &mut actions);
         }
+        let mut file_request = None;
         let (mut dropped, drop_position) = ctx.input(|input| {
             let files: Vec<PathBuf> = input
                 .raw
@@ -383,6 +644,25 @@ impl eframe::App for SounderApp {
             {
                 actions.push(Action::CancelLearn);
             }
+            file_request = ctx.input(|input| {
+                let (command, shift) = (input.modifiers.command, input.modifiers.shift);
+                if !command {
+                    return None;
+                }
+                if input.key_pressed(Key::S) {
+                    Some(if shift {
+                        FileRequest::SaveAs
+                    } else {
+                        FileRequest::Save
+                    })
+                } else if input.key_pressed(Key::O) {
+                    Some(FileRequest::Open)
+                } else if input.key_pressed(Key::N) {
+                    Some(FileRequest::New)
+                } else {
+                    None
+                }
+            });
         }
         // The computer keyboard: notes for the armed track. A text field gets
         // the keys first. Without the focus, the held notes end.
@@ -401,7 +681,9 @@ impl eframe::App for SounderApp {
         }));
 
         egui::Panel::top("transport").show(ui, |ui| {
-            ui.add_space(4.0);
+            if let Some(request) = file::menu(ui, &mut self.file) {
+                file_request = Some(request);
+            }
             let automation = transport::AutomationButtons {
                 write: controller.automation_write(),
                 overrides: controller.has_automation_overrides(),
@@ -488,6 +770,10 @@ impl eframe::App for SounderApp {
             }
         }
         self.log_window(&ctx);
+        if let Some(request) = file_request {
+            self.file_request(&ctx, &mut controller, request);
+        }
+        self.file_windows(&ctx, &mut controller);
         let mut show_midi = self.show_midi;
         midi::window(
             &ctx,
@@ -539,6 +825,7 @@ impl eframe::App for SounderApp {
         let busy = controller.settings().playing
             || controller.has_queued_actions()
             || controller.pending_imports() > 0
+            || controller.export_progress().is_some()
             || self.dialog.is_some()
             || self.meters_move();
         ctx.request_repaint_after(if busy { ACTIVE_FRAME } else { IDLE_FRAME });

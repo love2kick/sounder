@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 
 /// One note of a MIDI clip.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     /// The start in ticks from the clip start.
     pub start: f64,
@@ -19,7 +20,8 @@ pub struct Note {
 }
 
 /// A MIDI clip: notes in a range of ticks.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "MidiClipData", into = "MidiClipData")]
 pub struct MidiClip {
     notes: Vec<Note>,
     /// The clip length in ticks.
@@ -87,6 +89,33 @@ impl MidiClip {
     }
 }
 
+/// The fields of a MIDI clip in a project file.
+///
+/// A file gives them through [`MidiClip::new`], which sorts the notes and
+/// removes notes outside the clip.
+#[derive(Clone, Serialize, Deserialize)]
+struct MidiClipData {
+    notes: Vec<Note>,
+    length: f64,
+    looped: bool,
+}
+
+impl From<MidiClipData> for MidiClip {
+    fn from(data: MidiClipData) -> Self {
+        Self::new(data.notes, data.length, data.looped)
+    }
+}
+
+impl From<MidiClip> for MidiClipData {
+    fn from(clip: MidiClip) -> Self {
+        Self {
+            notes: clip.notes,
+            length: clip.length,
+            looped: clip.looped,
+        }
+    }
+}
+
 /// Move notes toward the nearest steps of a grid.
 ///
 /// `step` is the grid step in ticks. `strength` is the part of the way to the
@@ -128,7 +157,7 @@ pub fn quantize_notes(
 }
 
 /// A MIDI clip on the timeline.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MidiArrangementClip {
     /// The clip.
     pub clip: Arc<MidiClip>,
@@ -188,7 +217,7 @@ pub fn notes_from_recording(events: &[RecordedEvent], start: f64, end: f64) -> V
 }
 
 /// The kind of instrument on a MIDI track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InstrumentKind {
     /// The built-in subtractive synth.
     Synth,

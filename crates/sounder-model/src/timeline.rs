@@ -11,6 +11,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use sounder_core::time::TICKS_PER_QUARTER;
 
 use crate::clip::{ClipModel, ClipSource};
@@ -20,7 +21,8 @@ use crate::midi::MidiArrangementClip;
 pub const MIN_CLIP_TICKS: f64 = 60.0;
 
 /// The ID of a timeline clip. Clip IDs start at 1 and are not used again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ClipId(pub u32);
 
 impl fmt::Display for ClipId {

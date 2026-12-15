@@ -6,8 +6,11 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// The ID of a device. Device IDs start at 1 and are not used again in a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct DeviceId(pub u32);
 
 impl fmt::Display for DeviceId {
@@ -17,7 +20,7 @@ impl fmt::Display for DeviceId {
 }
 
 /// The kind of an effect device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DeviceKind {
     /// A four-band equalizer.
     Eq,
@@ -75,7 +78,7 @@ impl DeviceKind {
 }
 
 /// An effect device in a device chain.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceModel {
     /// The device ID.
     pub id: DeviceId,

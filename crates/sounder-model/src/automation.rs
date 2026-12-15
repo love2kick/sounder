@@ -15,6 +15,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::device::DeviceId;
 use crate::project::{ReturnId, TrackId};
 
@@ -22,7 +24,7 @@ use crate::project::{ReturnId, TrackId};
 pub const POINT_EPSILON: f64 = 1e-6;
 
 /// A parameter of a track that automation can change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AutomationTarget {
     /// The volume of the channel (linear gain).
     Volume,
@@ -111,7 +113,7 @@ impl fmt::Display for AutomationOwner {
 }
 
 /// One point of an envelope.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AutomationPoint {
     /// The position in ticks.
     pub tick: f64,
@@ -121,7 +123,8 @@ pub struct AutomationPoint {
 
 /// Points sorted by position. Between two points, the value moves in a
 /// straight line (or holds, for a toggle target).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Vec<AutomationPoint>", into = "Vec<AutomationPoint>")]
 pub struct Envelope {
     points: Vec<AutomationPoint>,
 }
@@ -206,15 +209,29 @@ impl Envelope {
     }
 }
 
+// A file gives the points through `Envelope::new`, which sorts them and removes bad points.
+impl From<Vec<AutomationPoint>> for Envelope {
+    fn from(points: Vec<AutomationPoint>) -> Self {
+        Self::new(points)
+    }
+}
+
+impl From<Envelope> for Vec<AutomationPoint> {
+    fn from(envelope: Envelope) -> Self {
+        envelope.points
+    }
+}
+
 /// An envelope for one parameter.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationLane {
     /// The parameter.
     pub target: AutomationTarget,
     /// The points.
     pub envelope: Envelope,
     /// Tells if a manual change of the parameter stopped the automation. A
-    /// "re-enable automation" clears it.
+    /// "re-enable automation" clears it. A project file does not keep it.
+    #[serde(skip)]
     pub overridden: bool,
 }
 

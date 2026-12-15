@@ -24,6 +24,7 @@ mod metronome;
 mod midi;
 mod midi_player;
 mod mixer;
+mod offline;
 mod session;
 mod transport;
 
@@ -37,6 +38,7 @@ pub use engine::{
 pub use graph::{RenderGraph, compile};
 pub use midi::{MidiClock, MidiMessage, TimedMidi};
 pub use mixer::{ChannelParam, MeterLevels};
+pub use offline::{RenderSettings, render};
 pub use session::{FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{
     ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,

@@ -390,34 +390,6 @@ impl Controller {
         }
     }
 
-    /// Put a MIDI clip into a clip slot of a MIDI track.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the slot does not exist or the track is not a MIDI track.
-    pub fn set_midi_slot(
-        &mut self,
-        track: TrackId,
-        scene: usize,
-        name: &str,
-        clip: MidiClip,
-    ) -> Result<(), String> {
-        self.check_slot(track, scene)?;
-        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
-            return Err(format!("Track {track} is not a MIDI track."));
-        }
-        let slot = SlotModel {
-            name: name.to_owned(),
-            file: None,
-            clip: SlotClip::Midi(Arc::new(clip)),
-            mode: LaunchMode::default(),
-            envelopes: Vec::new(),
-        };
-        let _ = self.project.set_slot(track, scene, Some(slot));
-        self.rebuild_graph();
-        Ok(())
-    }
-
     /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
     ///
     /// The timeline clip plays the content `repeats` times.

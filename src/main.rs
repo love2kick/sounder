@@ -8,15 +8,22 @@ mod demo;
 mod gui;
 mod importer;
 mod midi_io;
+mod project_io;
 mod views;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU32;
 
 use anyhow::Context;
 use clap::Parser;
 use sounder_io::audio::OutputRequest;
+use sounder_io::import::ImportOptions;
+use sounder_model::PROJECT_EXTENSION;
 use tracing_subscriber::EnvFilter;
 
 use crate::controller::Controller;
 use crate::importer::Importer;
+use crate::project_io::ExportRequest;
 
 /// The log filter when `RUST_LOG` is not set.
 const DEFAULT_LOG_FILTER: &str = "info";
@@ -39,13 +46,28 @@ fn main() -> anyhow::Result<()> {
         return console_app::print_devices();
     }
 
+    let (projects, audio_files): (Vec<PathBuf>, Vec<PathBuf>) = cli
+        .files
+        .iter()
+        .cloned()
+        .partition(|file| file.extension().is_some_and(|e| e == PROJECT_EXTENSION));
+    if projects.len() > 1 {
+        anyhow::bail!("give at most one project file");
+    }
+    let project = projects.into_iter().next();
+    let cache_dir = cli
+        .cache_dir
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
+
+    if let Some(path) = &cli.export {
+        return export_headless(&cli, project.as_deref(), path, cache_dir);
+    }
+
     let request = OutputRequest {
         device_id: cli.device,
         block_size: cli.block_size,
     };
-    let cache_dir = cli
-        .cache_dir
-        .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
     let importer =
         Importer::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer);
@@ -56,10 +78,18 @@ fn main() -> anyhow::Result<()> {
     controller
         .start_audio()
         .context("cannot start the audio output")?;
-    if cli.files.is_empty() && !cli.no_demo {
-        load_demo(&mut controller);
+    let recovery = project_io::recovery_candidate(project.as_deref());
+    match &project {
+        Some(path) => {
+            if let Err(message) = controller.open_project(path) {
+                tracing::warn!(message, "Cannot open the project");
+            }
+        }
+        None if audio_files.is_empty() && !cli.no_demo => load_demo(&mut controller),
+        None => {}
     }
-    for file in cli.files {
+    controller.set_recovery(recovery);
+    for file in audio_files {
         // The audio output runs, so a load cannot fail here.
         if let Err(message) = controller.load(file) {
             tracing::warn!(message, "Cannot load a file");
@@ -74,15 +104,72 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Load the demo project. A missing demo folder or an error is not fatal.
+/// Render a project to WAV without an audio device and stop. Without a
+/// project file, the demo project renders.
+fn export_headless(
+    cli: &cli::Cli,
+    project: Option<&Path>,
+    path: &Path,
+    cache_dir: PathBuf,
+) -> anyhow::Result<()> {
+    let project = match project {
+        Some(project) => project.to_owned(),
+        None => demo::find_dir()
+            .map(|dir| dir.join(demo::PROJECT_FILE))
+            .context("no project file and no demo project")?,
+    };
+    let loaded = controller::read_project(&project).map_err(anyhow::Error::msg)?;
+    let settings = controller::engine_settings(&loaded.transport);
+    let options = ImportOptions {
+        sample_rate: cli.export_rate,
+        cache_dir,
+        stream_threshold: u64::MAX,
+    };
+    let (memory, warnings) =
+        project_io::memory_project(&loaded.project, settings.tempo, cli.export_rate, &options);
+    for warning in warnings {
+        eprintln!("Warning: {warning}");
+    }
+    let request = ExportRequest {
+        path: path.to_owned(),
+        format: cli.format,
+        range: cli.range,
+        tail_seconds: cli.tail,
+        stems: cli.stems,
+    };
+    let summary = project_io::export(
+        &memory,
+        &settings,
+        &request,
+        cli.export_rate,
+        &AtomicU32::new(0),
+    )
+    .map_err(anyhow::Error::msg)?;
+    for file in &summary.files {
+        println!("{}", file.display());
+    }
+    println!(
+        "Exported {} file(s): {:.2} s of audio each, {} at {} Hz, in {:.2} s ({:.0}x real time).",
+        summary.files.len(),
+        summary.seconds,
+        cli.format,
+        cli.export_rate,
+        summary.elapsed,
+        summary.speed()
+    );
+    Ok(())
+}
+
+/// Open the demo project as a template. A missing demo folder or an error is not fatal.
 fn load_demo(controller: &mut Controller) {
     let Some(dir) = demo::find_dir() else {
         tracing::warn!("Demo files not found. Starting with an empty project");
         return;
     };
-    tracing::info!(folder = %dir.display(), "Loading the demo project");
-    if let Err(message) = demo::load(controller, &dir) {
-        tracing::warn!(message, "Cannot load the demo project");
+    let path = dir.join(demo::PROJECT_FILE);
+    tracing::info!(file = %path.display(), "Opening the demo project");
+    if let Err(message) = controller.open_template(&path, demo::NAME) {
+        tracing::warn!(message, "Cannot open the demo project");
     }
 }
 
