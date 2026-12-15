@@ -71,6 +71,8 @@ struct Slot {
 pub struct VoiceAllocator<const N: usize> {
     mode: VoiceMode,
     unison: usize,
+    /// The number of voices that poly play uses, from the first voice (1 to `N`).
+    limit: usize,
     slots: [Slot; N],
     /// The held keys in mono and legato play, the newest last.
     stack: [u8; STACK],
@@ -86,6 +88,7 @@ impl<const N: usize> VoiceAllocator<N> {
         Self {
             mode,
             unison: unison.clamp(1, N),
+            limit: N,
             slots: [Slot::default(); N],
             stack: [0; STACK],
             stack_len: 0,
@@ -106,13 +109,39 @@ impl<const N: usize> VoiceAllocator<N> {
 
     /// Change the mode and the unison count. If they change, all voices release.
     pub fn configure(&mut self, mode: VoiceMode, unison: usize, out: &mut impl FnMut(VoiceAction)) {
-        let unison = unison.clamp(1, N);
+        let unison = unison.clamp(1, self.limit);
         if mode != self.mode || unison != self.unison {
             self.release_all(out);
             self.stack_len = 0;
             self.mode = mode;
             self.unison = unison;
         }
+    }
+
+    /// Use only the first `limit` voices (1 to `N`) for new notes.
+    ///
+    /// The unison count goes down to the limit if it is larger. Voices above
+    /// the limit that hold a note release.
+    pub fn set_voice_limit(&mut self, limit: usize, out: &mut impl FnMut(VoiceAction)) {
+        let limit = limit.clamp(1, N);
+        if limit == self.limit {
+            return;
+        }
+        self.limit = limit;
+        for (voice, slot) in self.slots.iter_mut().enumerate().skip(limit) {
+            if slot.held {
+                slot.held = false;
+                out(VoiceAction::Release { voice });
+            }
+        }
+        if self.unison > limit {
+            self.configure(self.mode, limit, out);
+        }
+    }
+
+    /// The number of voices that the allocator uses.
+    pub fn voice_limit(&self) -> usize {
+        self.limit
     }
 
     /// Tell if `voice` plays or releases a note.
@@ -253,11 +282,11 @@ impl<const N: usize> VoiceAllocator<N> {
     /// voice, else the oldest voice.
     fn choose(&self) -> usize {
         let oldest = |held: bool| {
-            (0..N)
+            (0..self.limit)
                 .filter(|&v| self.slots[v].held == held)
                 .min_by_key(|&v| self.slots[v].age)
         };
-        (0..N)
+        (0..self.limit)
             .find(|&v| !self.slots[v].active)
             .or_else(|| oldest(false))
             .or_else(|| oldest(true))
@@ -357,6 +386,19 @@ mod tests {
         actions(&mut a, |a, out| a.note_on(60, 1.0, &mut |x| out(x)));
         let second = actions(&mut a, |a, out| a.note_on(62, 1.0, &mut |x| out(x)));
         assert_eq!(started(&second), vec![(0, 62, true), (1, 62, true)]);
+    }
+
+    #[test]
+    fn voice_limit_keeps_new_notes_on_the_first_voices() {
+        let mut a = VoiceAllocator::<4>::new(VoiceMode::Poly, 1);
+        for key in 60..63 {
+            actions(&mut a, |a, out| a.note_on(key, 1.0, &mut |x| out(x)));
+        }
+        let list = actions(&mut a, |a, out| a.set_voice_limit(2, &mut |x| out(x)));
+        assert_eq!(list, vec![VoiceAction::Release { voice: 2 }]);
+        let next = actions(&mut a, |a, out| a.note_on(70, 1.0, &mut |x| out(x)));
+        assert_eq!(started(&next), vec![(0, 70, true)]);
+        assert_eq!(a.voice_limit(), 2);
     }
 
     #[test]

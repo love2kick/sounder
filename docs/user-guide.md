@@ -50,7 +50,7 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
-4. To use the synth plugins of Sounder (Sketch and Mono), build them
+4. To use the synth plugins of Sounder (Sketch, Mono and Supernova), build them
    first: `scripts/build-plugins.sh release`. The script puts them into
    `target/release/plugins`, and Sounder finds them there.
 
@@ -806,6 +806,7 @@ Synth plugins of Sounder:
 | Sketch | A small subtractive synth: one oscillator (saw, square, triangle, sine), a resonant low-pass filter, one envelope for the level and the filter, an LFO with tempo sync, poly, mono and legato play, unison (up to 4 voices for each note), glide and a chorus. 16 voices. The mod wheel adds vibrato. Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range". |
 
 | Mono | A monophonic synth of the analog type. See "Mono" below. |
+| Supernova | A polyphonic virtual analog synth with a supersaw. See "Supernova" below. |
 
 More synth plugins come in the next versions (see the plan).
 
@@ -849,6 +850,79 @@ through the drive and the filter to the amplifier.
 
 Mono has 24 factory presets. Mono has no audio input: a MIDI track gives
 no audio to its instrument.
+
+### Supernova
+
+Supernova is a polyphonic synth of the virtual analog type. Its main sound
+is the supersaw: seven saws with a small detune against each other. The
+signal goes from the two oscillators through the filter to the amplifier,
+then through the chorus and the delay.
+
+- **Oscillator 1.** "Osc 1 wave" selects the wave. "Osc 1 control 1" and
+  "Osc 1 control 2" change it:
+
+  | Wave | Control 1 | Control 2 |
+  |------|-----------|-----------|
+  | Supersaw | The detune of the side saws. The first half of the control gives a small detune, the last part a strong detune. | The level of the six side saws against the center saw. |
+  | Feedback | The output of the saw moves its own phase: more control gives a rougher sound. | Not used. |
+  | Triangle mod | A fold of the triangle: more control gives more harmonics. | Not used. |
+  | Noise | The color, from dark to white. | Not used. |
+  | Square | The pulse width. | The LFO 1 amount on the pulse width (PWM). |
+  | Saw | The detune of a second saw (up to half a semitone). | The level of the second saw. |
+
+- **Oscillator 2.** "Osc 2 wave" is square, saw, triangle or noise. "Osc 2
+  coarse" and "Osc 2 fine" set its pitch against oscillator 1. "Balance"
+  mixes the two oscillators (0 is only oscillator 1). "Ring mod" adds the
+  product of the two oscillators. "Cross mod" lets oscillator 2 change the
+  frequency of oscillator 1. With "Osc 2 sync" on, oscillator 2 starts a new
+  cycle with each cycle of oscillator 1 (hard sync): change "Osc 2 coarse"
+  to change the sound, not the pitch.
+- **Pitch envelope.** "Pitch env depth" (in semitones, also negative) moves
+  the pitch at the note start and goes back in "Pitch env decay". "Pitch env
+  target" selects oscillator 1, oscillator 2 or both.
+- **Filter.** "Filter type" is low pass, band pass or high pass. "Filter
+  slope" is 12 or 24 dB/octave. The filter envelope moves the cutoff ("Filter
+  env", in octaves, also negative).
+- **LFOs.** LFO 1 has a shape, a rate or a tempo sync, and a "LFO 1 fade":
+  the time after the note start until LFO 1 has its full depth. It can move
+  the pitch, the cutoff and the level. LFO 2 is a sine for the vibrato
+  ("LFO 2 to pitch", and "Wheel to vibrato" with the mod wheel), the cutoff
+  and the level.
+- **Voices.** "Voices" sets the number of voices (4 to 16). "Voice mode" is
+  poly, mono or legato. "Unison" plays up to 4 voices for each note with
+  "Unison detune". "Glide" sets the time of the pitch slide.
+- **Tone modes.** "Tone mode" is single, dual or split:
+  - Dual plays each note on two layers, A and B.
+  - Split plays the keys below "Split key" on layer B and the other keys on
+    layer A. The split key is a MIDI note number (60 is the middle C).
+  - Layer B is the same sound as layer A, with these changes: "B transpose",
+    "B detune", "B osc 1 wave", "B cutoff" (in octaves) and "B level".
+  - "Layer spread" puts layer A to the left and layer B to the right.
+  - In the dual and split modes, each layer has half the voices.
+- **Motion control.** Two motion sets record the movement of one parameter
+  in a loop and play it again:
+  1. Select the parameter in "Motion 1 target" (cutoff, resonance, the
+     oscillator 1 controls, balance, filter envelope, LFO 1 to cutoff or
+     cross mod) and the loop length in "Motion 1 length" (1 to 8 bars, at
+     most 32 quarter notes).
+  2. Set "Motion 1 mode" to "Record" and move the target parameter. The loop
+     follows the bars and beats when the transport plays.
+  3. Set "Motion 1 mode" to "Play". The recording now sets the parameter.
+     "Off" gives the control back to the knob.
+
+  A new record starts from the current value of the knob. The recordings are
+  part of the plugin state: the project and the user presets keep them. A
+  factory preset has no recording.
+- **Arpeggiator.** The same as the arpeggiator of Mono ("Arp mode", "Arp
+  rate", "Arp octaves", "Arp swing", "Arp gate"). It plays one note at a
+  time through the tone mode.
+- **Effects.** "Chorus type" is chorus or flanger. "Chorus mix" 0 turns the
+  chorus off. The delay follows the tempo with "Delay sync", or uses "Delay
+  time" with "Delay sync" off. "Delay mix" 0 turns the delay off.
+- Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range".
+
+Supernova has 33 factory presets: leads, pads, plucks, basses, arpeggios,
+and dual and split sounds.
 
 Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
 frames of latency and a sine instrument). To try them:

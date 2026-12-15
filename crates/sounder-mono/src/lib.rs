@@ -9,12 +9,13 @@
 //! - "Brute factor": the filter output goes back into the filter input.
 //! - Two ADSR envelopes (filter and amplifier), two LFOs (one for vibrato).
 //! - One voice with a note priority, legato and glide, and an arpeggiator
-//!   with tempo sync, octaves and swing ([`arp`]).
+//!   with tempo sync, octaves and swing ([`arp`], shared with the other synths).
 //!
 //! The drive, the brute factor and the filter run at twice the sample rate.
 
-pub mod arp;
 pub mod filter;
+
+pub use sounder_synths::arp;
 pub mod osc;
 
 use sounder_dsp::lfo::{self, Lfo, LfoShape};

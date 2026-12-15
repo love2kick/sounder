@@ -1,6 +1,6 @@
 //! A stereo chorus: two delay lines that a slow LFO moves, a quarter cycle apart.
 
-use super::{FractionalDelay, Ramps, mix};
+use super::{FractionalDelay, Ramps, flush_tiny, mix};
 use crate::device::Device;
 use crate::lfo::{Lfo, LfoShape};
 use crate::param::{ParamInfo, Unit};
@@ -77,7 +77,7 @@ impl Device for Chorus {
         let feedback = self.ramps.get(FEEDBACK);
         self.lines[0].write(left + self.feedback.0 * feedback, 0.0);
         self.lines[1].write(right + self.feedback.1 * feedback, 0.0);
-        self.feedback = wet;
+        self.feedback = (flush_tiny(wet.0), flush_tiny(wet.1));
         mix((left, right), wet, self.ramps.get(MIX))
     }
 
@@ -123,6 +123,20 @@ mod tests {
             .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i);
         assert_eq!(peak, Some(delay));
+    }
+
+    #[test]
+    fn feedback_tail_ends_without_subnormal_numbers() {
+        let mut params = defaults(&PARAMS);
+        params[FEEDBACK] = 0.9;
+        params[MIX] = 1.0;
+        let mut chorus = Chorus::new(RATE_HZ, &params);
+        chorus.process(1.0, 1.0);
+        let tail: Vec<f32> = (0..20 * 48_000)
+            .map(|_| chorus.process(0.0, 0.0).0)
+            .collect();
+        assert!(!crate::analysis::has_subnormal(&tail));
+        assert_eq!(tail.last(), Some(&0.0));
     }
 
     #[test]

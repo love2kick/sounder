@@ -1,4 +1,7 @@
-//! The held keys of a mono synth with a note priority, and the arpeggiator.
+//! The held keys with a note priority, and the arpeggiator.
+//!
+//! A mono synth plays the key that the priority chooses. The arpeggiator
+//! plays the held keys one after the other, on the transport grid.
 
 /// The number of held keys that the synth remembers.
 const STACK: usize = 32;

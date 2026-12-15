@@ -3919,6 +3919,7 @@ dependencies = [
  "sounder-model",
  "sounder-mono",
  "sounder-sketch",
+ "sounder-supernova",
  "sounder-synths",
  "sounder-test-plugins",
  "thiserror 2.0.21",
@@ -3931,6 +3932,16 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "ron",
+ "sounder-dsp",
+ "sounder-model",
+ "sounder-synths",
+]
+
+[[package]]
+name = "sounder-supernova"
+version = "0.1.0"
+dependencies = [
+ "criterion",
  "sounder-dsp",
  "sounder-model",
  "sounder-synths",

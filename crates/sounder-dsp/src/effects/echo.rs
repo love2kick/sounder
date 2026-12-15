@@ -1,6 +1,6 @@
 //! A stereo delay effect (echo) with tempo sync, ping-pong and a filtered feedback.
 
-use super::{FractionalDelay, OnePole, Ramps, mix};
+use super::{FractionalDelay, OnePole, Ramps, flush_tiny, mix};
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
 use crate::smoothed::SmoothedValue;
@@ -21,7 +21,7 @@ pub const HIGH_CUT: usize = 5;
 pub const MIX: usize = 6;
 
 /// The names of the sync steps. Step 0 uses the free time.
-const SYNC_STEPS: &[&str] = &[
+pub const SYNC_STEPS: &[&str] = &[
     "Off",
     "1/16",
     "1/8",
@@ -113,7 +113,10 @@ impl Device for Echo {
         let mut filter = |side: usize, sample: f32| {
             self.low_cut[side].high(self.high_cut[side].low(sample, high), low)
         };
-        let echo = (filter(0, delayed.0), filter(1, delayed.1));
+        let echo = (
+            flush_tiny(filter(0, delayed.0)),
+            flush_tiny(filter(1, delayed.1)),
+        );
         if self.ramps.get(PING_PONG) >= 0.5 {
             // The input goes to the left side; the echoes cross from side to side.
             let input = 0.5 * (left + right);

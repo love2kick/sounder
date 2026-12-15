@@ -1,0 +1,27 @@
+[package]
+name = "sounder-supernova"
+description = "Supernova: a virtual analog synth plugin (CLAP) with a supersaw, on the Sounder synth base."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# `cdylib` makes the plugin file. `rlib` lets the tests and benchmarks use the engine.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sounder-dsp.workspace = true
+sounder-synths.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+sounder-model.workspace = true
+
+[[bench]]
+name = "supernova"
+harness = false
+
+[lints]
+workspace = true

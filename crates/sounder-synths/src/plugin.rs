@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use clack_plugin;
 
@@ -34,7 +35,7 @@ use sounder_dsp::TransportInfo;
 
 use crate::engine::{SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
-use crate::params::Params;
+use crate::params::{Params, decode_extra, encode_extra};
 
 /// The number of MIDI keys.
 const KEYS: usize = 128;
@@ -56,9 +57,30 @@ impl<D: SynthDef> Plugin for SynthPlugin<D> {
     }
 }
 
-/// The data that all threads of one instance share: the parameter values.
+/// The data that all threads of one instance share: the parameter values and the extra state.
 pub struct SynthShared {
     params: Params,
+    /// The extra state of the engine as `f32` bits ([`SynthDef::EXTRA_STATE`] values).
+    extra: Vec<AtomicU32>,
+    /// Goes up at each state load: the audio thread then gives the new extra state to the engine.
+    extra_generation: AtomicU32,
+}
+
+impl SynthShared {
+    fn new(params: Params, extra: usize) -> Self {
+        Self {
+            params,
+            extra: (0..extra).map(|_| AtomicU32::new(0)).collect(),
+            extra_generation: AtomicU32::new(0),
+        }
+    }
+
+    fn extra_values(&self) -> Vec<f32> {
+        self.extra
+            .iter()
+            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .collect()
+    }
 }
 
 impl PluginShared<'_> for SynthShared {}
@@ -129,8 +151,9 @@ impl PluginMainThreadParams for SynthMainThread<'_> {
 
 impl PluginStateImpl for SynthMainThread<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        let text = self.shared.params.save() + &encode_extra(&self.shared.extra_values());
         output
-            .write_all(self.shared.params.save().as_bytes())
+            .write_all(text.as_bytes())
             .map_err(|_| PluginError::Message("cannot write the state"))
     }
 
@@ -142,7 +165,16 @@ impl PluginStateImpl for SynthMainThread<'_> {
         self.shared
             .params
             .load(&text)
-            .map_err(|_| PluginError::Message("the state is not a Sounder synth state"))
+            .map_err(|_| PluginError::Message("the state is not a Sounder synth state"))?;
+        if !self.shared.extra.is_empty() {
+            let mut values = vec![0.0; self.shared.extra.len()];
+            decode_extra(&text, &mut values);
+            for (slot, value) in self.shared.extra.iter().zip(values) {
+                slot.store(value.to_bits(), Ordering::Relaxed);
+            }
+            self.shared.extra_generation.fetch_add(1, Ordering::Release);
+        }
+        Ok(())
     }
 }
 
@@ -194,9 +226,33 @@ pub struct SynthProcessor<'a, D: SynthDef> {
     left: Vec<f32>,
     right: Vec<f32>,
     sample_rate: f32,
+    /// The extra state generation that the engine has.
+    extra_seen: u32,
+    /// A buffer for the extra state at a load, made at the activation.
+    extra: Vec<f32>,
 }
 
 impl<D: SynthDef> SynthProcessor<'_, D> {
+    /// Give a new extra state to the engine after a state load, and copy a changed extra state
+    /// of the engine for the next save.
+    fn sync_extra_state(&mut self) {
+        if self.extra.is_empty() {
+            return;
+        }
+        let generation = self.shared.extra_generation.load(Ordering::Acquire);
+        if generation != self.extra_seen {
+            self.extra_seen = generation;
+            for (value, slot) in self.extra.iter_mut().zip(&self.shared.extra) {
+                *value = f32::from_bits(slot.load(Ordering::Relaxed));
+            }
+            self.engine.load_extra_state(&self.extra);
+        } else if self.engine.take_extra_state_change() {
+            for (slot, value) in self.shared.extra.iter().zip(self.engine.extra_state()) {
+                slot.store(value.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Give the parameter values that changed outside the audio thread to the engine.
     fn sync_params(&mut self) {
         for (index, applied) in self.applied.iter_mut().enumerate() {
@@ -324,6 +380,12 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             left: vec![0.0; frames],
             right: vec![0.0; frames],
             sample_rate,
+            // A different generation: the first block gives the extra state to the engine.
+            extra_seen: shared
+                .extra_generation
+                .load(Ordering::Acquire)
+                .wrapping_sub(1),
+            extra: vec![0.0; D::EXTRA_STATE],
         })
     }
 
@@ -338,6 +400,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             .map(|event| transport_info(event, self.sample_rate))
             .unwrap_or_default();
         self.sync_params();
+        self.sync_extra_state();
         let frames = (audio.frames_count() as usize).min(self.left.len());
         let mut start = 0;
         for event in events.input {
@@ -414,11 +477,7 @@ impl<D: SynthDef> PluginFactoryImpl for SynthFactory<D> {
             PluginInstance::new::<SynthPlugin<D>>(
                 host_info,
                 &self.descriptor,
-                |_| {
-                    Ok(SynthShared {
-                        params: Params::new(D::PARAMS),
-                    })
-                },
+                |_| Ok(SynthShared::new(Params::new(D::PARAMS), D::EXTRA_STATE)),
                 |_, shared| Ok(SynthMainThread { shared }),
             )
         })

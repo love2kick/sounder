@@ -14,6 +14,10 @@
 //! Each line after the header has a parameter ID and a value. A load ignores
 //! unknown IDs and keeps the current value of a missing ID, so a new plugin
 //! version reads the state of an old version.
+//!
+//! A synth with an extra state (for example recorded motion) adds lines
+//! `x <index> <value>` for each value that is not 0 ([`encode_extra`]). The
+//! parameter load skips these lines: their first word is not a number.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -230,6 +234,38 @@ pub fn encode_state(specs: &[ParamSpec], values: &[f64]) -> String {
     text
 }
 
+/// Give the state lines of an extra state: one line `x <index> <value>` for each value that is not 0.
+pub fn encode_extra(values: &[f32]) -> String {
+    let mut text = String::new();
+    for (index, value) in values.iter().enumerate() {
+        if *value != 0.0 {
+            // Writing to a `String` does not fail.
+            let _ = writeln!(text, "x {index} {value}");
+        }
+    }
+    text
+}
+
+/// Read the extra state lines of a state text into `values`. The values without a line become 0.
+pub fn decode_extra(text: &str, values: &mut [f32]) {
+    values.fill(0.0);
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("x") {
+            continue;
+        }
+        let (Some(index), Some(value)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(index), Ok(value)) = (index.parse::<usize>(), value.parse::<f32>())
+            && let Some(slot) = values.get_mut(index)
+            && value.is_finite()
+        {
+            *slot = value;
+        }
+    }
+}
+
 /// Give the values of a preset: the defaults, with the values in `changes` (ID, value) on top.
 pub fn preset_values(specs: &[ParamSpec], changes: &[(u32, f64)]) -> Vec<f64> {
     specs
@@ -300,6 +336,19 @@ mod tests {
         assert_eq!(SPECS[1].parse("square"), Some(1.0));
         assert_eq!(SPECS[2].parse(" -6.5 dB"), Some(-6.5));
         assert_eq!(SPECS[2].parse("loud"), None);
+    }
+
+    #[test]
+    fn extra_state_round_trip_next_to_parameters() {
+        let params = Params::new(&SPECS);
+        let text = format!("{}{}", params.save(), encode_extra(&[0.0, 0.5, 0.0, -2.0]));
+        let mut values = [9.0; 4];
+        decode_extra(&text, &mut values);
+        assert_eq!(values, [0.0, 0.5, 0.0, -2.0]);
+        // The parameter load skips the extra lines.
+        assert_eq!(Params::new(&SPECS).load(&text), Ok(()));
+        decode_extra("x 9 1\nx 1 nan\n", &mut values);
+        assert_eq!(values, [0.0; 4]);
     }
 
     #[test]

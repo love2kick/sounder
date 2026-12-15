@@ -133,7 +133,7 @@ impl OnePole {
 
     /// Filter one sample with the coefficient `a`. Give the low-pass output.
     pub(crate) fn low(&mut self, input: f32, a: f32) -> f32 {
-        self.state += a * (input - self.state);
+        self.state = flush_tiny(self.state + a * (input - self.state));
         self.state
     }
 
@@ -141,6 +141,14 @@ impl OnePole {
     pub(crate) fn high(&mut self, input: f32, a: f32) -> f32 {
         input - self.low(input, a)
     }
+}
+
+/// Give 0 for a value that is too small to hear.
+///
+/// A feedback loop that decays makes subnormal numbers, and these are slow
+/// on most processors. The loops flush the value to 0 before it gets there.
+pub(crate) fn flush_tiny(x: f32) -> f32 {
+    if x.abs() < 1e-20 { 0.0 } else { x }
 }
 
 /// Mix a dry and a wet frame. `mix` 0 gives the dry frame, 1 gives the wet frame.

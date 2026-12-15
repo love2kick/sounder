@@ -21,6 +21,8 @@ pub trait SynthDef: 'static {
     const FEATURES: &'static [&'static CStr] = &[c"instrument", c"synthesizer", c"stereo"];
     /// The parameters. The index in this list is the index for [`SynthEngine::set_param`].
     const PARAMS: &'static [ParamSpec];
+    /// The number of extra state values (see [`SynthEngine::extra_state`]). 0 for none.
+    const EXTRA_STATE: usize = 0;
 
     /// The sound engine.
     type Engine: SynthEngine;
@@ -53,4 +55,19 @@ pub trait SynthEngine: Send + 'static {
 
     /// Stop all sound at once and clear the state.
     fn reset(&mut self);
+
+    /// The extra state that the plugin saves with the parameters, for example recorded motion.
+    ///
+    /// The slice has [`SynthDef::EXTRA_STATE`] values. The default is empty.
+    fn extra_state(&self) -> &[f32] {
+        &[]
+    }
+
+    /// Replace the extra state after a state load. `values` has [`SynthDef::EXTRA_STATE`] values.
+    fn load_extra_state(&mut self, _values: &[f32]) {}
+
+    /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
+    fn take_extra_state_change(&mut self) -> bool {
+        false
+    }
 }

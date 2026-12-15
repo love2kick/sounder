@@ -72,6 +72,8 @@ a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
 3. The shared code does the CLAP part: parameters and their text, the state
    (UTF-8 text, `sounder-synth 1` and one `ID value` line for each
    parameter), events at the exact frame, the sustain pedal, the transport.
+   A synth can also save an extra state (`SynthDef::EXTRA_STATE`, lines
+   `x <index> <value>`), for example the motion recordings of Supernova.
 4. Test the engine with `sounder_synths::testing` (offline render, pitch,
    aliasing, bad samples) and through the CLAP host (`sounder-plugin`
    tests). Add a `criterion` benchmark.
@@ -153,9 +155,10 @@ cargo test --workspace
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
 | `sounder-plugin` | CLAP plugin host: plugin scan and catalog, plugin instances, the audio-thread processor. |
 | `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
-| `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, test harness. |
+| `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, arpeggiator, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
 | `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
+| `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, dual and split modes, motion control and effects. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -578,6 +581,7 @@ for the engine without an audio device.
 | `crates/sounder-synths/` | Shared code of the synth plugins           |
 | `crates/sounder-sketch/` | The Sketch synth plugin                    |
 | `crates/sounder-mono/` | The Mono synth plugin                        |
+| `crates/sounder-supernova/` | The Supernova synth plugin              |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |

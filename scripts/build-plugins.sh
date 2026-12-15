@@ -13,7 +13,7 @@ profile="${1:-release}"
 cd "$root"
 
 # Each entry: the crate and the plugin file name.
-plugins=("sounder-sketch:Sketch" "sounder-mono:Mono")
+plugins=("sounder-sketch:Sketch" "sounder-mono:Mono" "sounder-supernova:Supernova")
 
 case "$profile" in
     dev) folder=debug ;;

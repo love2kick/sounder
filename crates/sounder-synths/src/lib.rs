@@ -4,6 +4,7 @@
 //! list) and [`SynthEngine`] (the sound). [`export_synth!`] makes the CLAP
 //! entry. The shared code does the rest:
 //!
+//! - [`arp`]: the held keys with a note priority, and the arpeggiator.
 //! - [`plugin`]: the CLAP plugin, the parameter and state extensions, the
 //!   event handling at the exact frame, and the sustain pedal.
 //! - [`params`]: the parameter table that the threads share, and the state format.
@@ -15,6 +16,7 @@
 //! The rules for the synth plugins are in `dev_plan.md` ("v2.0 phases"): own
 //! names, own presets and samples, no copied firmware, no GPL code.
 
+pub mod arp;
 pub mod engine;
 pub mod expression;
 pub mod glide;
