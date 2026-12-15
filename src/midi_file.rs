@@ -77,6 +77,7 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
                                     length: (at - start).max(1.0),
                                     pitch: key,
                                     velocity,
+                                    chance: sounder_model::FULL_CHANCE,
                                 });
                             }
                         };
@@ -118,6 +119,7 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
                 length: (track_end - start).max(1.0),
                 pitch: key,
                 velocity,
+                chance: sounder_model::FULL_CHANCE,
             });
         }
     }
@@ -279,6 +281,7 @@ mod tests {
             length,
             pitch,
             velocity,
+            chance: sounder_model::FULL_CHANCE,
         }
     }
 

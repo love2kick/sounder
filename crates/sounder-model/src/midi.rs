@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::plugin::PluginRef;
+use crate::steps::StepSettings;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
@@ -19,6 +20,20 @@ pub struct Note {
     pub pitch: u8,
     /// The velocity from 1 to 127.
     pub velocity: u8,
+    /// The chance in percent (1 to 100) that the note plays at each pass.
+    #[serde(default = "full_chance", skip_serializing_if = "is_full_chance")]
+    pub chance: u8,
+}
+
+/// The chance of a note that always plays.
+pub const FULL_CHANCE: u8 = 100;
+
+fn full_chance() -> u8 {
+    FULL_CHANCE
+}
+
+fn is_full_chance(chance: &u8) -> bool {
+    *chance >= FULL_CHANCE
 }
 
 /// A MIDI clip: notes and controller values in a range of ticks.
@@ -32,6 +47,8 @@ pub struct MidiClip {
     length: f64,
     /// Tells if the content repeats.
     pub looped: bool,
+    /// The settings of the step view, or `None` if the step view did not edit the clip.
+    steps: Option<StepSettings>,
 }
 
 impl MidiClip {
@@ -46,6 +63,7 @@ impl MidiClip {
         for note in &mut notes {
             note.length = note.length.max(1.0).min(length - note.start);
             note.velocity = note.velocity.clamp(1, 127);
+            note.chance = note.chance.clamp(1, FULL_CHANCE);
         }
         notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
         Self {
@@ -53,7 +71,23 @@ impl MidiClip {
             controls: Vec::new(),
             length,
             looped,
+            steps: None,
         }
+    }
+
+    /// The settings of the step view, or `None`.
+    pub fn steps(&self) -> Option<&StepSettings> {
+        self.steps.as_ref()
+    }
+
+    /// Give a copy with other notes, another length and step view settings.
+    /// The loop and the controller values in the new length do not change.
+    pub fn with_steps(&self, notes: Vec<Note>, length: f64, steps: StepSettings) -> Self {
+        let clip = Self {
+            steps: Some(steps),
+            ..Self::new(notes, length, self.looped)
+        };
+        clip.with_controls(self.controls.clone())
     }
 
     /// The notes, sorted by start.
@@ -99,6 +133,7 @@ impl MidiClip {
     pub fn with_notes(&self, notes: Vec<Note>) -> Self {
         Self {
             controls: self.controls.clone(),
+            steps: self.steps.clone(),
             ..Self::new(notes, self.length, self.looped)
         }
     }
@@ -137,11 +172,16 @@ struct MidiClipData {
     controls: Vec<ControlPoint>,
     length: f64,
     looped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steps: Option<StepSettings>,
 }
 
 impl From<MidiClipData> for MidiClip {
     fn from(data: MidiClipData) -> Self {
-        Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
+        Self {
+            steps: data.steps,
+            ..Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
+        }
     }
 }
 
@@ -152,6 +192,7 @@ impl From<MidiClip> for MidiClipData {
             controls: clip.controls,
             length: clip.length,
             looped: clip.looped,
+            steps: clip.steps,
         }
     }
 }
@@ -320,6 +361,7 @@ pub fn notes_from_recording(events: &[RecordedEvent], start: f64, end: f64) -> V
         length: if off >= on { off - on } else { end - on },
         pitch,
         velocity,
+        chance: FULL_CHANCE,
     };
     for event in events.iter().filter(|e| e.tick >= start && e.tick < end) {
         let (pitch, velocity) = match event.event {
@@ -371,19 +413,22 @@ pub enum InstrumentKind {
     Synth,
     /// The built-in sampler.
     Sampler,
+    /// The built-in drum machine.
+    Drums,
     /// An external plugin. [`InstrumentModel::plugin`] names it.
     Plugin,
 }
 
 impl InstrumentKind {
     /// All built-in kinds, in the order of the menu.
-    pub const ALL: [Self; 2] = [Self::Synth, Self::Sampler];
+    pub const ALL: [Self; 3] = [Self::Synth, Self::Sampler, Self::Drums];
 
     /// The lower-case name.
     pub fn label(self) -> &'static str {
         match self {
             Self::Synth => "synth",
             Self::Sampler => "sampler",
+            Self::Drums => "drums",
             Self::Plugin => "plugin",
         }
     }
@@ -394,7 +439,7 @@ impl InstrumentKind {
     }
 }
 
-/// The sample of a sampler.
+/// A sample of a sampler or of a drum machine pad.
 #[derive(Debug, Clone)]
 pub struct SamplerSample {
     /// The audio. Its sample rate is the engine rate of the import.
@@ -410,19 +455,35 @@ pub struct InstrumentModel {
     pub kind: InstrumentKind,
     /// The parameter values, in the index order of the instrument.
     pub params: Vec<f32>,
-    /// The sample of a sampler, or `None`.
-    pub sample: Option<SamplerSample>,
+    /// The samples: one for a sampler, one for each pad of a drum machine.
+    /// An entry is `None` for no sample. The list can be shorter than the
+    /// number of pads: the missing entries have no sample.
+    pub samples: Vec<Option<SamplerSample>>,
     /// The external plugin of an [`InstrumentKind::Plugin`] instrument, or `None`.
     pub plugin: Option<PluginRef>,
 }
 
 impl InstrumentModel {
+    /// Give the sample with this index (the pad of a drum machine), or `None`.
+    pub fn sample(&self, index: usize) -> Option<&SamplerSample> {
+        self.samples.get(index).and_then(Option::as_ref)
+    }
+
+    /// Set the sample with this index. The list grows if necessary.
+    pub fn set_sample(&mut self, index: usize, sample: Option<SamplerSample>) {
+        if self.samples.len() <= index {
+            self.samples.resize(index + 1, None);
+        }
+        self.samples[index] = sample;
+    }
+
     /// The name for people: the plugin name or the kind name.
     pub fn name(&self) -> &str {
         match (&self.plugin, self.kind) {
             (Some(plugin), _) => &plugin.name,
             (None, InstrumentKind::Synth) => "Synth",
             (None, InstrumentKind::Sampler) => "Sampler",
+            (None, InstrumentKind::Drums) => "Drum machine",
             (None, InstrumentKind::Plugin) => "Plugin",
         }
     }
@@ -438,6 +499,7 @@ mod tests {
             length,
             pitch,
             velocity: 100,
+            chance: FULL_CHANCE,
         }
     }
 
@@ -504,19 +566,22 @@ mod tests {
                     start: 0.0,
                     length: 200.0,
                     pitch: 60,
-                    velocity: 90
+                    velocity: 90,
+                    chance: FULL_CHANCE,
                 },
                 Note {
                     start: 50.0,
                     length: 350.0,
                     pitch: 64,
-                    velocity: 80
+                    velocity: 80,
+                    chance: FULL_CHANCE,
                 },
                 Note {
                     start: 300.0,
                     length: 100.0,
                     pitch: 67,
-                    velocity: 70
+                    velocity: 70,
+                    chance: FULL_CHANCE,
                 },
             ]
         );

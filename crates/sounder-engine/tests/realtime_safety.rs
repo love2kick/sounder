@@ -262,8 +262,9 @@ fn session_launches_need_no_allocation() {
     );
 }
 
-/// A project with a synth track (1), a sampler track (2) and a MIDI clip in a slot of each.
-/// Both tracks are armed. Track 1 sends its notes to the MIDI output.
+/// A project with a synth track (1), a sampler track (2), a drum machine track (3)
+/// and a MIDI clip in a slot of each. All tracks are armed. Track 1 sends its
+/// notes to the MIDI output. Pad 13 of the drum machine plays a sample to a return track.
 fn midi_project() -> Project {
     use sounder_dsp::param::defaults;
     use sounder_model::{
@@ -276,6 +277,7 @@ fn midi_project() -> Project {
             length: 200.0,
             pitch: 48 + n as u8 * 3,
             velocity: 100,
+            chance: sounder_model::FULL_CHANCE,
         })
         .collect();
     let clip = Arc::new(MidiClip::new(notes, 3_840.0, true));
@@ -289,7 +291,7 @@ fn midi_project() -> Project {
         Some(InstrumentModel {
             kind: InstrumentKind::Synth,
             params: defaults(&sounder_dsp::synth::PARAMS),
-            sample: None,
+            samples: Vec::new(),
             plugin: None,
         }),
     );
@@ -298,14 +300,34 @@ fn midi_project() -> Project {
         Some(InstrumentModel {
             kind: InstrumentKind::Sampler,
             params: defaults(&sounder_dsp::sampler::PARAMS),
-            sample: Some(SamplerSample {
+            samples: vec![Some(SamplerSample {
                 buffer: Arc::new(sample),
                 file: None,
-            }),
+            })],
             plugin: None,
         }),
     );
-    for track in [synth, sampler] {
+    let mut drum_params = defaults(sounder_dsp::drums::params());
+    let pad = |param| sounder_dsp::drums::pad_param(12, param);
+    drum_params[pad(sounder_dsp::drums::VOICE)] = 0.0;
+    drum_params[pad(sounder_dsp::drums::OUTPUT)] = 1.0;
+    drum_params[pad(sounder_dsp::drums::FILTER)] = 1.0;
+    let mut drum_samples = vec![None; sounder_dsp::drums::PADS];
+    drum_samples[12] = Some(SamplerSample {
+        buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.2; 4_800]])),
+        file: None,
+    });
+    let drums = project.add_midi_track(
+        "drums",
+        Some(InstrumentModel {
+            kind: InstrumentKind::Drums,
+            params: drum_params,
+            samples: drum_samples,
+            plugin: None,
+        }),
+    );
+    project.add_return("pads");
+    for track in [synth, sampler, drums] {
         project.track_mut(track).expect("the track exists").armed = true;
         let content = TimelineContent::Midi(MidiArrangementClip {
             clip: Arc::clone(&clip),
@@ -732,6 +754,7 @@ fn automation_and_note_edits_need_no_allocation() {
                         length: 480.0,
                         pitch: 72,
                         velocity: 100,
+                        chance: sounder_model::FULL_CHANCE,
                     }];
                     midi.clip = Arc::new(midi.clip.with_notes(notes));
                 }

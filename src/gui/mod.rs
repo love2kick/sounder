@@ -17,6 +17,7 @@ mod arrangement;
 mod clip_editor;
 mod control_lane;
 mod devices;
+mod drums;
 mod envelope;
 mod file;
 mod instrument;
@@ -135,8 +136,10 @@ enum DialogTarget {
     Tracks,
     /// A clip slot (track, scene index).
     Slot(TrackId, usize),
-    /// The sample of a sampler track.
-    Sample(TrackId),
+    /// The sample of a sampler track (index 0) or of a drum pad.
+    Sample(TrackId, usize),
+    /// A drum kit file to load (`false`) or to save (`true`).
+    Kit(TrackId, bool),
     /// A project file to open.
     OpenProject,
     /// A new project file. With `collect`, the audio files go next to it.
@@ -275,10 +278,22 @@ impl SounderApp {
                     .set_title("Load an audio file or a MIDI file into the clip slot")
                     .pick_file()
                     .map(|file| vec![file]),
-                DialogTarget::Sample(_) => dialog
-                    .set_title("Load a sample for the sampler")
+                DialogTarget::Sample(..) => dialog
+                    .set_title("Load a sample")
                     .pick_file()
                     .map(|file| vec![file]),
+                DialogTarget::Kit(_, save) => {
+                    let kit = rfd::FileDialog::new()
+                        .add_filter("Drum kit", &[crate::kit::KIT_EXTENSION]);
+                    if *save {
+                        kit.set_title("Save the drum kit")
+                            .set_file_name(format!("kit.{}", crate::kit::KIT_EXTENSION))
+                            .save_file()
+                    } else {
+                        kit.set_title("Load a drum kit").pick_file()
+                    }
+                    .map(|file| vec![file])
+                }
                 DialogTarget::Tracks => dialog.set_title("Load audio and MIDI files").pick_files(),
                 DialogTarget::MidiExport(_) => rfd::FileDialog::new()
                     .add_filter("MIDI file", &crate::midi_file::EXTENSIONS)
@@ -332,8 +347,16 @@ impl SounderApp {
                 actions.push(Action::LoadSlot(first, track, scene));
                 Ok(())
             }
-            DialogTarget::Sample(track) => {
-                actions.push(Action::LoadSample(first, track));
+            DialogTarget::Sample(track, index) => {
+                actions.push(Action::LoadSample(first, track, index));
+                Ok(())
+            }
+            DialogTarget::Kit(track, save) => {
+                actions.push(if save {
+                    Action::SaveKit(first, track)
+                } else {
+                    Action::LoadKit(first, track)
+                });
                 Ok(())
             }
             DialogTarget::OpenProject => controller.open_project(&first),
@@ -939,6 +962,12 @@ impl eframe::App for SounderApp {
             }
             dropped = rest;
         }
+        // A file dropped on a drum pad goes into the pad.
+        if let Some((track, pad)) = drop_position.and_then(|position| drums::pad_at(&ctx, position))
+            && !dropped.is_empty()
+        {
+            actions.push(Action::LoadSample(dropped.remove(0), track, pad));
+        }
         if !dropped.is_empty() {
             let slot = drop_position
                 .filter(|_| self.view == View::Session)
@@ -992,8 +1021,12 @@ impl eframe::App for SounderApp {
                     self.open_file_dialog(&ctx, DialogTarget::Slot(track, scene));
                     continue;
                 }
-                Action::OpenSampleDialog(track) => {
-                    self.open_file_dialog(&ctx, DialogTarget::Sample(track));
+                Action::OpenSampleDialog(track, index) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Sample(track, index));
+                    continue;
+                }
+                Action::OpenKitDialog(track, save) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Kit(track, save));
                     continue;
                 }
                 Action::OpenEditor(clip) => {

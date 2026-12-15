@@ -173,6 +173,8 @@ pub struct ClipEditorUi {
     control_drag: Option<ControlDrag>,
     /// The largest change of a humanize: ticks and velocity.
     humanize: (f64, u8),
+    /// Tells if a clip on a drum track shows the piano roll instead of the step view.
+    drum_piano_roll: bool,
 }
 
 impl Default for ClipEditorUi {
@@ -209,6 +211,7 @@ impl Default for ClipEditorUi {
             cc: 74,
             control_drag: None,
             humanize: (20.0, 10),
+            drum_piano_roll: false,
         }
     }
 }
@@ -386,6 +389,19 @@ pub fn show(
         actions,
     );
     ui.separator();
+
+    if let Some((_, midi)) = &midi
+        && controller.pad_notes(track).is_some()
+    {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut state.drum_piano_roll, false, "Steps");
+            ui.selectable_value(&mut state.drum_piano_roll, true, "Piano roll");
+        });
+        if !state.drum_piano_roll {
+            super::drums::step_view(ui, controller, clip, track, midi, actions);
+            return;
+        }
+    }
 
     let area = ui.available_rect_before_wrap();
     let envelope_height = if slot.is_some() { ENVELOPE_HEIGHT } else { 0.0 };
@@ -751,6 +767,7 @@ fn paint_notes(
             length,
             pitch,
             velocity: NEW_VELOCITY,
+            chance: sounder_model::FULL_CHANCE,
         }
     };
     if (background.clicked() || background.drag_started())
@@ -992,6 +1009,7 @@ fn note_area(
             length: state.new_length(signature),
             pitch: grid.pitch_at(pointer.y),
             velocity: NEW_VELOCITY,
+            chance: sounder_model::FULL_CHANCE,
         };
         let mut notes = midi.notes().to_vec();
         notes.push(note);
@@ -1641,6 +1659,7 @@ mod tests {
             length,
             pitch,
             velocity: 100,
+            chance: sounder_model::FULL_CHANCE,
         }
     }
 

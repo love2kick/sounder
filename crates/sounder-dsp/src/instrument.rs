@@ -37,6 +37,16 @@ pub trait Instrument: Device {
     /// Give the next left and right sample.
     fn next_frame(&mut self) -> (f32, f32);
 
+    /// Give the next left and right sample of the main output, and add the
+    /// signals for return tracks to `aux` (one entry for each return track).
+    ///
+    /// Only an instrument with separate outputs (the drum machine) uses `aux`.
+    /// The default gives [`Instrument::next_frame`].
+    fn next_frame_aux(&mut self, aux: &mut [(f32, f32)]) -> (f32, f32) {
+        let _ = aux;
+        self.next_frame()
+    }
+
     /// Change a controller value: pitch bend, a control change or a pressure.
     /// See [`ControlKind`] for the value ranges. The default ignores it.
     fn control(&mut self, kind: ControlKind, value: u16) {

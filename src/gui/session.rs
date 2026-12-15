@@ -768,9 +768,16 @@ fn slot_menu(
             "Ctrl+D",
             Action::DuplicateSlot(track, scene),
         );
-    } else if track_model.is_midi() && ui.button("Record here").clicked() {
-        actions.push(Action::RecordSlot(track, scene));
-        ui.close();
+    } else if track_model.is_midi() {
+        if ui.button("Record here").clicked() {
+            actions.push(Action::RecordSlot(track, scene));
+            ui.close();
+        }
+        if ui.button("Insert MIDI clip").clicked() {
+            actions.push(Action::InsertMidiClip(track, scene));
+            actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+            ui.close();
+        }
     }
     if ui
         .add_enabled(

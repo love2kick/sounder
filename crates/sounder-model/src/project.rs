@@ -1190,7 +1190,7 @@ mod tests {
         crate::InstrumentModel {
             kind: crate::InstrumentKind::Synth,
             params: vec![0.0; 3],
-            sample: None,
+            samples: Vec::new(),
             plugin: None,
         }
     }

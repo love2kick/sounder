@@ -123,7 +123,7 @@ impl Controller {
         Ok(path)
     }
 
-    fn require_midi_track(&self, track: TrackId) -> Result<(), String> {
+    pub(super) fn require_midi_track(&self, track: TrackId) -> Result<(), String> {
         if self.project.track(track).is_some_and(|t| t.is_midi()) {
             Ok(())
         } else {
@@ -158,6 +158,7 @@ mod tests {
             length: 240.0,
             pitch: 67,
             velocity: 80,
+            chance: sounder_model::FULL_CHANCE,
         };
         let clip = MidiClip::new(vec![note], 3_840.0, true);
         std::fs::write(

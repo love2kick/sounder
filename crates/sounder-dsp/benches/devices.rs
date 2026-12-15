@@ -8,7 +8,8 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use sounder_dsp::effects::{compressor, echo, eq, filter, reverb, utility};
 use sounder_dsp::param::defaults;
 use sounder_dsp::{
-    Compressor, Device, Echo, Eq, FilterEffect, Instrument, Reverb, Synth, Utility, synth,
+    Compressor, Device, DrumMachine, Echo, Eq, FilterEffect, Instrument, Reverb, Synth, Utility,
+    drums, synth,
 };
 
 const RATE: f32 = 48_000.0;
@@ -79,6 +80,33 @@ fn devices(c: &mut Criterion) {
         synth.note_on(pitch, 100);
     }
     bench_device(c, "synth 8 voices", Box::new(synth));
+
+    drum_machine(c);
+}
+
+/// The drum machine with all 16 pads: each block starts all pads again, so
+/// all voices play in each measured block.
+fn drum_machine(c: &mut Criterion) {
+    let mut params = defaults(drums::params());
+    for pad in 0..drums::PADS {
+        // A low-pass filter on each pad: the most expensive path.
+        params[drums::pad_param(pad, drums::FILTER)] = 1.0;
+        params[drums::pad_param(pad, drums::CHOKE)] = 0.0;
+    }
+    let mut machine = DrumMachine::new(RATE, &params, Default::default());
+    let (left, right) = noise();
+    let mut group = c.benchmark_group("devices");
+    group.throughput(Throughput::Elements(BLOCK as u64));
+    group.bench_function("drum machine 16 pads", |b| {
+        let (mut l, mut r) = (left.clone(), right.clone());
+        b.iter(|| {
+            for pad in 0..drums::PADS {
+                machine.note_on(drums::FIRST_NOTE + pad as u8, 100);
+            }
+            machine.process_block(black_box(&mut l), black_box(&mut r));
+        });
+    });
+    group.finish();
 }
 
 criterion_group! {

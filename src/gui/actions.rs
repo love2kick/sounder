@@ -13,7 +13,7 @@ use sounder_engine::{
 };
 use sounder_model::{
     AutomationOwner, AutomationTarget, ClipId, ClipLaunch, FollowAction, MidiInputRoute,
-    MidiOutputRoute, Monitor, Note,
+    MidiOutputRoute, Monitor, Note, StepSettings,
 };
 use sounder_plugin::Owner;
 
@@ -184,10 +184,26 @@ pub enum Action {
     SlotLoop(TrackId, usize, bool),
     /// Set a parameter of the instrument of a track (track, parameter index, value).
     InstrumentParam(TrackId, usize, f32),
-    /// Open the file dialog for the sample of a sampler track.
-    OpenSampleDialog(TrackId),
-    /// Load a sample into the sampler of a track.
-    LoadSample(PathBuf, TrackId),
+    /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
+    OpenSampleDialog(TrackId, usize),
+    /// Load a sample into the sampler of a track (index 0) or into a drum pad.
+    LoadSample(PathBuf, TrackId, usize),
+    /// Remove the sample of a sampler (index 0) or of a drum pad.
+    ClearSample(TrackId, usize),
+    /// Play a drum pad (track, pad, velocity), or end it (velocity 0).
+    PreviewPad(TrackId, usize, u8),
+    /// Copy a drum pad (track, pad) onto another drum pad (track, pad).
+    CopyPad((TrackId, usize), (TrackId, usize)),
+    /// Open the file dialog to load (`false`) or save (`true`) a drum kit.
+    OpenKitDialog(TrackId, bool),
+    /// Load a drum kit file into the drum machine of a track.
+    LoadKit(PathBuf, TrackId),
+    /// Save the drum machine of a track as a kit file.
+    SaveKit(PathBuf, TrackId),
+    /// Put an empty MIDI clip into a slot (track, scene index).
+    InsertMidiClip(TrackId, usize),
+    /// Replace the notes, the length and the step settings of a MIDI clip.
+    SetSteps(ClipRef, Vec<Note>, f64, StepSettings, &'static str),
     /// Arm a track for the recording, or disarm it.
     Arm(TrackId, bool),
     /// Arm a MIDI track and disarm the other MIDI tracks.
@@ -295,7 +311,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::OpenFileDialog
         | Action::OpenMidiWindow
         | Action::OpenSlotDialog(..)
-        | Action::OpenSampleDialog(_)
+        | Action::OpenSampleDialog(..)
+        | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
@@ -404,7 +421,16 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::InstrumentParam(track, index, value) => {
             controller.set_instrument_param(track, index, value)?;
         }
-        Action::LoadSample(path, track) => controller.load_sample(track, path)?,
+        Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
+        Action::ClearSample(track, index) => controller.clear_sample(track, index)?,
+        Action::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
+        Action::CopyPad(from, to) => controller.copy_pad(from, to)?,
+        Action::LoadKit(path, track) => controller.load_kit(track, &path)?,
+        Action::SaveKit(path, track) => controller.save_kit(track, &path)?,
+        Action::InsertMidiClip(track, scene) => controller.insert_midi_clip(track, scene)?,
+        Action::SetSteps(clip, notes, length, steps, label) => {
+            controller.set_steps(clip, notes, length, steps, label)?;
+        }
         Action::Arm(track, armed) => controller.set_armed(track, armed)?,
         Action::ArmOnly(track) => controller.arm_only(track)?,
         Action::Monitor(track, monitor) => controller.set_monitor(track, monitor)?,

@@ -129,12 +129,12 @@ pub fn used_files(project: &Project) -> Vec<PathBuf> {
     for track in project.tracks() {
         let clips = track.clips.iter().filter_map(|c| c.file.as_ref());
         let slots = track.slots.iter().flatten().filter_map(|s| s.file.as_ref());
-        let sample = track
+        let samples = track
             .instrument
-            .as_ref()
-            .and_then(|i| i.sample.as_ref())
-            .and_then(|s| s.file.as_ref());
-        for file in clips.chain(slots).chain(sample) {
+            .iter()
+            .flat_map(|i| i.samples.iter().flatten())
+            .filter_map(|s| s.file.as_ref());
+        for file in clips.chain(slots).chain(samples) {
             if !files.contains(file) {
                 files.push(file.clone());
             }
@@ -161,7 +161,11 @@ pub fn replace_files(project: &mut Project, paths: &HashMap<PathBuf, PathBuf>) {
             .iter_mut()
             .flatten()
             .for_each(|s| replace(&mut s.file));
-        if let Some(sample) = track.instrument.as_mut().and_then(|i| i.sample.as_mut()) {
+        for sample in track
+            .instrument
+            .iter_mut()
+            .flat_map(|i| i.samples.iter_mut().flatten())
+        {
             replace(&mut sample.file);
         }
     }
@@ -250,12 +254,17 @@ pub fn memory_project(
                 files.push(file.clone());
             }
         }
-        if let Some(sample) = track.instrument.as_ref().and_then(|i| i.sample.as_ref())
-            && (sample.buffer.frames() == 0 || sample.buffer.sample_rate() != sample_rate)
-            && let Some(file) = &sample.file
-            && !files.contains(file)
+        for sample in track
+            .instrument
+            .iter()
+            .flat_map(|i| i.samples.iter().flatten())
         {
-            files.push(file.clone());
+            if (sample.buffer.frames() == 0 || sample.buffer.sample_rate() != sample_rate)
+                && let Some(file) = &sample.file
+                && !files.contains(file)
+            {
+                files.push(file.clone());
+            }
         }
     }
 
@@ -298,10 +307,14 @@ pub fn memory_project(
         let Some(track) = copy.track_mut(id) else {
             continue;
         };
-        if let Some(sample) = track.instrument.as_mut().and_then(|i| i.sample.as_mut())
-            && let Some(buffer) = sample.file.as_ref().and_then(|f| loaded.get(f))
+        for sample in track
+            .instrument
+            .iter_mut()
+            .flat_map(|i| i.samples.iter_mut().flatten())
         {
-            sample.buffer = Arc::clone(buffer);
+            if let Some(buffer) = sample.file.as_ref().and_then(|f| loaded.get(f)) {
+                sample.buffer = Arc::clone(buffer);
+            }
         }
         // The export plays the arrangement only: the clip slots are not needed.
         for slot in track.slots.iter_mut().flatten() {

@@ -13,6 +13,7 @@ pub mod plugin;
 pub mod project;
 pub mod project_file;
 pub mod session;
+pub mod steps;
 pub mod timeline;
 
 pub use automation::{
@@ -23,9 +24,9 @@ pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
 pub use mapping::{LearnTarget, MidiMapping};
 pub use midi::{
-    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, Random, RecordedEvent,
-    SamplerSample, controls_from_recording, humanize_notes, legato_notes, notes_from_recording,
-    quantize_notes,
+    FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, Random,
+    RecordedEvent, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
+    notes_from_recording, quantize_notes,
 };
 pub use plugin::{PluginParam, PluginRef};
 pub use project::{
@@ -39,6 +40,7 @@ pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
     SlotModel, SlotState,
 };
+pub use steps::{MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings};
 pub use timeline::{
     AudioTimelineClip, ClipId, MIN_CLIP_TICKS, Stretched, TimelineClip, TimelineContent,
     frames_per_tick,

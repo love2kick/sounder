@@ -139,6 +139,7 @@ fn instrument_items(
         let name = match kind {
             InstrumentKind::Synth => "Synth",
             InstrumentKind::Sampler => "Sampler",
+            InstrumentKind::Drums => "Drum machine",
             InstrumentKind::Plugin => continue,
         };
         if ui.button(name).clicked() {

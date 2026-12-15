@@ -41,7 +41,7 @@ pub fn find_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use sounder_io::import::{ImportOptions, import_audio_file};
-    use sounder_model::{AutomationTarget, LoadedProject, TimelineContent};
+    use sounder_model::{AutomationTarget, InstrumentKind, LoadedProject, TimelineContent};
 
     use super::*;
     use crate::controller::read_project;
@@ -80,7 +80,7 @@ mod tests {
         let project = &loaded.project;
         assert_eq!(loaded.transport.tempo, 120.0);
         assert!(loaded.transport.loop_enabled);
-        assert_eq!(project.tracks().len(), 10);
+        assert_eq!(project.tracks().len(), 11);
         assert_eq!(project.scenes().len(), 3);
         assert_eq!(project.returns()[0].devices.len(), 2);
         // Each scene has at least one clip.
@@ -95,6 +95,17 @@ mod tests {
                 .iter()
                 .any(|lane| matches!(lane.target, AutomationTarget::Instrument(_)))
         );
+        let drums = project
+            .tracks()
+            .iter()
+            .find_map(|t| {
+                t.instrument
+                    .as_ref()
+                    .filter(|i| i.kind == InstrumentKind::Drums)
+            })
+            .unwrap();
+        assert_eq!(drums.params.len(), sounder_dsp::drums::PARAM_COUNT);
+        assert!(drums.samples.iter().flatten().count() >= 8);
         // The arrangement ends in the transport loop.
         assert!(project.arrangement_end(120.0) <= loaded.transport.loop_end);
     }

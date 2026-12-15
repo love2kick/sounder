@@ -33,6 +33,7 @@ use crate::midi_io::MidiIo;
 
 mod automation;
 mod devices;
+mod drums;
 mod load;
 mod midi;
 mod midi_files;
@@ -236,11 +237,17 @@ impl Controller {
                     reload.push((file.clone(), ImportKind::ReloadSlot(track.id, scene)));
                 }
             }
-            if let Some(sample) = track.instrument.as_ref().and_then(|i| i.sample.as_ref())
-                && sample.buffer.sample_rate() != rate
-                && let Some(file) = &sample.file
-            {
-                reload.push((file.clone(), ImportKind::Sample(track.id)));
+            let samples = track
+                .instrument
+                .iter()
+                .flat_map(|i| i.samples.iter().enumerate());
+            for (index, sample) in samples {
+                if let Some(sample) = sample
+                    && sample.buffer.sample_rate() != rate
+                    && let Some(file) = &sample.file
+                {
+                    reload.push((file.clone(), ImportKind::Sample(track.id, index)));
+                }
             }
         }
         for (path, kind) in reload {
@@ -1035,7 +1042,7 @@ impl Controller {
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
-                if matches!(kind, ImportKind::Open | ImportKind::Sample(_)) {
+                if matches!(kind, ImportKind::Open | ImportKind::Sample(..)) {
                     self.notice(
                         NoticeKind::Error,
                         format!(
@@ -1053,8 +1060,8 @@ impl Controller {
                 return;
             }
         };
-        if let ImportKind::Sample(track) = kind {
-            self.set_sample(track, path, audio);
+        if let ImportKind::Sample(track, index) = kind {
+            self.set_sample(track, index, path, audio);
             return;
         }
         let Some(clip) = self.import_clip(&audio, &path) else {
@@ -1184,7 +1191,7 @@ impl Controller {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
             }
-            ImportKind::Sample(_) => return,
+            ImportKind::Sample(..) => return,
         };
 
         match self.sample_rate() {

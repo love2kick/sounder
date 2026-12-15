@@ -26,6 +26,8 @@
 //!    (`monitor`) and a MIDI output route (`midi_output`) instead of the
 //!    `midi_out` flag. MIDI clips have controller values (`controls`). The
 //!    file has the MIDI learn connections (`midi_map`).
+//! 5. The instrument kind `Drums`. Instruments have a list of sample files
+//!    (`samples`, one for each drum pad) instead of one `sample`.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -55,7 +57,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -175,9 +177,14 @@ pub struct InstrumentFile {
     pub kind: InstrumentKind,
     /// The parameter values.
     pub params: Vec<f32>,
-    /// The sample file of a sampler: relative to the project folder, or absolute.
-    #[serde(default)]
+    /// The sample file of a sampler (versions 1 to 4): relative to the project
+    /// folder, or absolute. Version 5 uses `samples`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<PathBuf>,
+    /// The sample files (version 5 and later): one for a sampler, one for each
+    /// drum machine pad. Relative to the project folder, or absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<Option<PathBuf>>,
     /// The external plugin of a plugin instrument.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
@@ -286,8 +293,9 @@ pub struct LoadedProject {
     pub transport: TransportFile,
     /// The audio files of the timeline clips and the clip slots, each one time.
     pub files: Vec<PathBuf>,
-    /// The sample files of the samplers.
-    pub samples: Vec<(TrackId, PathBuf)>,
+    /// The sample files of the samplers and drum machines: the track, the
+    /// sample index (the pad) and the file.
+    pub samples: Vec<(TrackId, usize, PathBuf)>,
     /// The MIDI learn connections.
     pub midi_map: Vec<MidiMapping>,
 }
@@ -373,11 +381,17 @@ impl ProjectFile {
                     instrument: track.instrument.as_ref().map(|instrument| InstrumentFile {
                         kind: instrument.kind,
                         params: instrument.params.clone(),
-                        sample: instrument
-                            .sample
-                            .as_ref()
-                            .and_then(|s| s.file.as_deref())
-                            .map(|file| relative_path(file, base)),
+                        sample: None,
+                        samples: instrument
+                            .samples
+                            .iter()
+                            .map(|sample| {
+                                sample
+                                    .as_ref()
+                                    .and_then(|s| s.file.as_deref())
+                                    .map(|file| relative_path(file, base))
+                            })
+                            .collect(),
                         plugin: instrument.plugin.clone(),
                     }),
                     armed: track.armed,
@@ -521,18 +535,28 @@ impl ProjectFile {
                     })
                     .collect();
                 let instrument = track.instrument.map(|instrument| {
-                    let sample = instrument.sample.map(|file| {
-                        let file = resolve_path(&file, base);
-                        samples.push((track.id, file.clone()));
-                        SamplerSample {
-                            buffer: Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new())),
-                            file: Some(file),
-                        }
-                    });
+                    let samples_of_track = instrument
+                        .samples
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, file)| {
+                            file.map(|file| {
+                                let file = resolve_path(&file, base);
+                                samples.push((track.id, index, file.clone()));
+                                SamplerSample {
+                                    buffer: Arc::new(AudioBuffer::new(
+                                        PLACEHOLDER_RATE,
+                                        Vec::new(),
+                                    )),
+                                    file: Some(file),
+                                }
+                            })
+                        })
+                        .collect();
                     InstrumentModel {
                         kind: instrument.kind,
                         params: instrument.params,
-                        sample,
+                        samples: samples_of_track,
                         plugin: instrument.plugin,
                     }
                 });
@@ -596,6 +620,13 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
         for track in &mut file.tracks {
             if std::mem::take(&mut track.midi_out) {
                 track.midi_output = Some(MidiOutputRoute::default());
+            }
+        }
+    }
+    if file.version < 5 {
+        for instrument in file.tracks.iter_mut().filter_map(|t| t.instrument.as_mut()) {
+            if let Some(sample) = instrument.sample.take() {
+                instrument.samples = vec![Some(sample)];
             }
         }
     }
@@ -702,6 +733,7 @@ mod tests {
             length: 240.0,
             pitch,
             velocity: 99,
+            chance: crate::midi::FULL_CHANCE,
         };
         MidiClip::new(vec![note(0.0, 60), note(480.0, 64)], 3_840.0, true)
     }
@@ -785,10 +817,10 @@ mod tests {
             Some(InstrumentModel {
                 kind: InstrumentKind::Sampler,
                 params: vec![1.0, 2.0],
-                sample: Some(SamplerSample {
+                samples: vec![Some(SamplerSample {
                     buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 10]])),
                     file: Some(base.join("samples/hit.wav")),
-                }),
+                })],
                 plugin: None,
             }),
         );
@@ -838,7 +870,10 @@ mod tests {
                 PathBuf::from("/elsewhere/loop.wav")
             ]
         );
-        assert_eq!(loaded.samples, [(TrackId(2), base.join("samples/hit.wav"))]);
+        assert_eq!(
+            loaded.samples,
+            [(TrackId(2), 0, base.join("samples/hit.wav"))]
+        );
 
         // The loaded project gives the same file again.
         let (again, _) = ProjectFile::new(&loaded.project, transport(), Some(base));
@@ -895,7 +930,7 @@ mod tests {
             Some(InstrumentModel {
                 kind: InstrumentKind::Plugin,
                 params: vec![0.25],
-                sample: None,
+                samples: Vec::new(),
                 plugin: Some(plugin.clone()),
             }),
         );
@@ -1083,6 +1118,37 @@ mod tests {
             ProjectFile::from_text(&zero),
             Err(ProjectFileError::Version { found: 0, .. })
         ));
+    }
+
+    #[test]
+    fn version_4_sampler_sample_moves_to_sample_list() {
+        let text = format!(
+            r#"(format: "{FORMAT_NAME}", version: 4,
+                transport: (tempo: 120.0, numerator: 4, denominator: 4, loop_start: 0.0,
+                    loop_end: 3840.0, loop_enabled: false, metronome: false, launch_quantization: Bar),
+                master: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                tracks: [
+                    (id: 2, name: "sampler", midi: true,
+                        instrument: Some((kind: Sampler, params: [], sample: Some("/s/hit.wav"))),
+                        channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                ])"#
+        );
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        assert_eq!(
+            loaded.samples,
+            [(TrackId(2), 0, PathBuf::from("/s/hit.wav"))]
+        );
+        let instrument = loaded
+            .project
+            .track(TrackId(2))
+            .unwrap()
+            .instrument
+            .clone()
+            .unwrap();
+        assert_eq!(
+            instrument.sample(0).and_then(|s| s.file.clone()),
+            Some(PathBuf::from("/s/hit.wav"))
+        );
     }
 
     #[test]

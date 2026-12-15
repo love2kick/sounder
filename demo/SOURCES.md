@@ -28,6 +28,34 @@ Changes to the original files:
   exactly 2 bars at 120 BPM (176400 frames).
 - The files have new names.
 
+## Drum one-shots in `audio/drums/` (from the Stargate sample pack)
+
+- Source: the same sample pack and license as above (CC0 1.0 Universal).
+- Author (per the pack): Fugue State Audio, kit "x0xproc1".
+- `demo/drums.sounderkit` (the default drum kit) and the "Drum machine"
+  track of the demo use these files.
+
+| File in `audio/drums/` | Original file in the sample pack                                             |
+|------------------------|------------------------------------------------------------------------------|
+| `kick.wav`             | `stargate-sample-pack/fugue-state-audio/drums/kicks/x0xproc1-kick.wav`       |
+| `snare.wav`            | `stargate-sample-pack/fugue-state-audio/drums/snares/x0xproc1-snare.wav`     |
+| `clap.wav`             | `stargate-sample-pack/fugue-state-audio/drums/claps/x0xproc1-clap.wav`       |
+| `rim.wav`              | `stargate-sample-pack/fugue-state-audio/drums/percussion/x0xproc1-rimshot.wav` |
+| `hat_closed.wav`       | `stargate-sample-pack/fugue-state-audio/drums/hihats/x0xproc1-hatclsd.wav`   |
+| `hat_open.wav`         | `stargate-sample-pack/fugue-state-audio/drums/hihats/x0xproc1-hatopen.wav`   |
+| `crash.wav`            | `stargate-sample-pack/fugue-state-audio/drums/cymbals/x0xproc1-crash.wav`    |
+| `ride.wav`             | `stargate-sample-pack/fugue-state-audio/drums/cymbals/x0xproc1-ride.wav`     |
+
+Changes to the original files:
+
+- The sample format changed from 24-bit to 16-bit PCM. The sample rate
+  (44.1 kHz) and the channels (stereo) did not change.
+- The files have new names. The length did not change (all files are
+  shorter than 1.2 seconds).
+
+The other pads of the default kit use the synthesized voices of the drum
+machine. They have no audio file.
+
 ## Files made for Sounder
 
 | File in `audio/`        | Description                                                         |

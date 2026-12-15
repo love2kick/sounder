@@ -10,7 +10,7 @@ use sounder_model::{
     AutomationOwner, ChannelModel, FollowAction, MidiClip, Project, SlotState, TimelineContent,
 };
 
-use crate::controller::{Controller, Meters, midi_inputs, midi_outputs};
+use crate::controller::{ClipRef, Controller, Meters, midi_inputs, midi_outputs};
 
 /// The width of a column in the session view, in characters.
 const SESSION_COLUMN: usize = 16;
@@ -285,6 +285,38 @@ pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
             note.velocity
         );
     }
+}
+
+/// Show the steps of a MIDI clip on a drum track: one row for each pad that
+/// has steps, `x` for a step, `X` for an accent, `.` for an empty step.
+pub fn print_steps(controller: &Controller, clip: ClipRef) -> Result<(), String> {
+    let (settings, pitches) = controller.step_settings(clip)?;
+    let (_, midi) = controller
+        .midi_clip(clip)
+        .ok_or("The clip is not a MIDI clip.")?;
+    let count = settings.count(midi.length());
+    println!(
+        "{count} steps of {} ticks, swing {:.0} %",
+        settings.step,
+        settings.swing * 100.0
+    );
+    for (pad, pitch) in pitches.iter().enumerate() {
+        let row: String = (0..count)
+            .map(|index| match settings.read(midi.notes(), *pitch, index) {
+                Some(step) if step.velocity >= 120 => 'X',
+                Some(_) => 'x',
+                None => '.',
+            })
+            .collect();
+        if row.contains(['x', 'X']) {
+            println!(
+                "pad {:>2} {:<4} {row}",
+                pad + 1,
+                sounder_dsp::param::note_name(*pitch)
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Show the automation lanes of a track or a slot with their points.

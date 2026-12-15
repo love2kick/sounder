@@ -47,7 +47,7 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
     InstrumentModel {
         kind,
         params: sounder_dsp::param::defaults(instrument_params(kind)),
-        sample: None,
+        samples: Vec::new(),
         plugin: None,
     }
 }
@@ -122,29 +122,72 @@ impl Controller {
         Ok(value)
     }
 
-    /// Start the import of a sample for the sampler of a track.
+    /// Start the import of a sample for the sampler of a track (`index` 0) or
+    /// for pad `index` of a drum machine.
     ///
     /// # Errors
     ///
-    /// Gives a message if the track has no sampler or the audio output does not run.
-    pub fn load_sample(&mut self, track: TrackId, path: PathBuf) -> Result<(), String> {
+    /// Gives a message if the track has no sampler or drum machine, the pad
+    /// does not exist, or the audio output does not run.
+    pub fn load_sample(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        self.check_sample_index(track, index)?;
+        let rate = self
+            .sample_rate()
+            .ok_or("The audio output does not run. Try again later.")?;
+        self.importer
+            .start(path, ImportKind::Sample(track, index), rate);
+        Ok(())
+    }
+
+    /// Remove the sample of a sampler or of a drum machine pad.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no sampler or drum machine, or the pad does not exist.
+    pub fn clear_sample(&mut self, track: TrackId, index: usize) -> Result<(), String> {
+        self.check_sample_index(track, index)?;
+        self.checkpoint("Clear sample", None);
+        if let Some(instrument) = self
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+        {
+            instrument.set_sample(index, None);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Check that a track has a sample with this index: index 0 of a sampler or a drum machine pad.
+    fn check_sample_index(&self, track: TrackId, index: usize) -> Result<(), String> {
         let kind = self
             .project
             .track(track)
             .and_then(|t| t.instrument.as_ref())
             .map(|i| i.kind);
-        if kind != Some(InstrumentKind::Sampler) {
-            return Err(format!("Track {track} has no sampler."));
+        match kind {
+            Some(InstrumentKind::Sampler) if index == 0 => Ok(()),
+            Some(InstrumentKind::Drums) if index < sounder_dsp::drums::PADS => Ok(()),
+            Some(InstrumentKind::Drums) => Err(format!("Pad {} does not exist.", index + 1)),
+            _ => Err(format!("Track {track} has no sampler or drum machine.")),
         }
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
-        self.importer.start(path, ImportKind::Sample(track), rate);
-        Ok(())
     }
 
-    /// Put an imported sample into the sampler of a track.
-    pub(super) fn set_sample(&mut self, track: TrackId, path: PathBuf, audio: ImportedAudio) {
+    /// Put an imported sample into the sampler of a track or into a drum machine pad.
+    ///
+    /// A pad that gets its first sample also gets the voice "Sample" and full sustain.
+    pub(super) fn set_sample(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        path: PathBuf,
+        audio: ImportedAudio,
+    ) {
         let ImportedSource::Memory(buffer) = audio.source else {
             self.notice(
                 NoticeKind::Error,
@@ -163,13 +206,29 @@ impl Controller {
             // The user removed the track during the import.
             return;
         };
-        instrument.sample = Some(SamplerSample {
-            buffer,
-            file: Some(path.clone()),
-        });
+        instrument.set_sample(
+            index,
+            Some(SamplerSample {
+                buffer,
+                file: Some(path.clone()),
+            }),
+        );
+        if instrument.kind == InstrumentKind::Drums {
+            use sounder_dsp::drums::{SUSTAIN, VOICE, Voice, pad_param};
+            // A new sample plays to its end: full sustain, unless the pad plays a sample already.
+            let voice = pad_param(index, VOICE);
+            if instrument.params.get(voice) != Some(&Voice::Sample.value()) {
+                for (param, value) in [(VOICE, Voice::Sample.value()), (SUSTAIN, 1.0)] {
+                    if let Some(slot) = instrument.params.get_mut(pad_param(index, param)) {
+                        *slot = value;
+                    }
+                }
+            }
+        }
         match self.sample_rate() {
             Some(rate) if rate != audio.sample_rate => {
-                self.importer.start(path, ImportKind::Sample(track), rate);
+                self.importer
+                    .start(path, ImportKind::Sample(track, index), rate);
             }
             Some(_) => self.rebuild_graph(),
             None => {}
@@ -382,7 +441,7 @@ mod tests {
         for kind in InstrumentKind::ALL {
             let model = default_instrument(kind);
             assert_eq!(model.params.len(), instrument_params(kind).len());
-            assert!(model.sample.is_none());
+            assert!(model.samples.is_empty());
         }
     }
 

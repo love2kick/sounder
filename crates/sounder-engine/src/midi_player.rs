@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent};
-use sounder_model::MidiClip;
+use sounder_model::{FULL_CHANCE, MidiClip, Random};
 
 use crate::clip::TransportFrame;
 use crate::midi::NoteBuffer;
@@ -62,6 +62,8 @@ pub(crate) struct MidiPlayer {
     controls_sent: bool,
     /// The content position of the last frame in ticks.
     content_position: f64,
+    /// The random numbers for the note chances.
+    random: Random,
 }
 
 impl MidiPlayer {
@@ -73,6 +75,7 @@ impl MidiPlayer {
             control_cursor: 0,
             controls_sent: false,
             content_position: 0.0,
+            random: Random::new(start.to_bits() ^ 0x9e37_79b9_7f4a_7c15),
             clip,
             start,
             region,
@@ -294,6 +297,11 @@ impl MidiPlayer {
                 break;
             }
             self.cursor += 1;
+            if note.chance < FULL_CHANCE
+                && self.random.next_f64() * f64::from(FULL_CHANCE) >= f64::from(note.chance)
+            {
+                continue;
+            }
             if let Some(index) = self.active[..self.active_len]
                 .iter()
                 .position(|(pitch, _)| *pitch == note.pitch)
@@ -426,6 +434,7 @@ mod tests {
                 length,
                 pitch,
                 velocity: 100,
+                chance: sounder_model::FULL_CHANCE,
             })
             .collect();
         Arc::new(MidiClip::new(notes, length, looped))
@@ -573,6 +582,27 @@ mod tests {
         let player = MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), 100.0, f64::INFINITY);
         assert!(!player.has_ended(500.0));
         assert!(player.has_ended(1_060.0));
+    }
+
+    #[test]
+    fn note_chance_skips_some_passes() {
+        let note = Note {
+            start: 0.0,
+            length: 2.0,
+            pitch: 60,
+            velocity: 100,
+            chance: 50,
+        };
+        let clip = Arc::new(MidiClip::new(vec![note], 4.0, true));
+        let mut player = MidiPlayer::new(clip, 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        // 200 passes of 4 ticks (100 samples each).
+        let events = run(&mut player, &mut t, 20_000);
+        let starts = events.iter().filter(|(_, e)| *e == on(60, 100)).count();
+        let ends = events.iter().filter(|(_, e)| *e == off(60)).count();
+        assert!((60..=140).contains(&starts), "{starts}");
+        assert!(ends + 1 >= starts, "each played note ends");
     }
 
     #[test]

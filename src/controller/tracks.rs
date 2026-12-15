@@ -179,7 +179,7 @@ impl Controller {
                 Ok(InstrumentModel {
                     kind: InstrumentKind::Plugin,
                     params: values,
-                    sample: None,
+                    samples: Vec::new(),
                     plugin: Some(plugin),
                 })
             }

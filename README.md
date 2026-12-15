@@ -6,7 +6,8 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 
 > **Status:** all phases of the development plan are complete on Linux. The
 > macOS and Windows builds are not tested. Sounder plays and records audio and MIDI
-> clips in a Session view and an Arrangement view, with instruments, effects,
+> clips in a Session view and an Arrangement view, with instruments (synth,
+> sampler, drum machine with a step sequencer), effects,
 > CLAP plugins, automation, a mixer, project files and WAV export. You
 > control it in a window, or with text commands in the console. The user
 > guide is in [`docs/user-guide.md`](docs/user-guide.md).
@@ -315,6 +316,15 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
 - `Device::instance_key` identifies a plugin instance (0 for built-in
   devices). A graph swap moves a device to the new graph only if the keys
   are the same.
+- The drum machine (`sounder_dsp::drums`) has 16 pads with 23 parameters
+  each, in one flat list (`pad_param(pad, param)`). `Instrument::next_frame_aux`
+  gives the signals of pads with a return track as output, and the pad sends.
+  The render graph adds them to the send outputs of the track, after a delay
+  of the track latency.
+- The step view does not keep its own data. `StepSettings` in a MIDI clip
+  (step length, swing, row lengths) tells how to read the notes as steps.
+  The note `chance` (1 to 100 %) is the only new note field: the MIDI clip
+  player skips a note by chance at each pass.
 
 ### Plugin host
 
@@ -464,6 +474,10 @@ notes): a plugin host process with shared-memory audio.
   MIDI input and output routes and the monitor setting of a track, the
   controller values of MIDI clips and the MIDI learn connections. The
   migration changes the old `midi_out` flag into an output route to all ports.
+  Version 5 (phase 17) adds the instrument kind `Drums`, the sample list of an
+  instrument (`samples`, one entry for each pad) instead of one `sample`, the
+  note `chance` and the step view settings of MIDI clips. The migration moves
+  the `sample` of a sampler into `samples`.
 
 ### Offline render and export
 
@@ -579,9 +593,11 @@ The documentation uses these terms. Each term has one meaning.
 | Bypass     | The state of a device that is off: the signal goes around it.           |
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
-| Instrument | A device that makes sound from notes: the synth or the sampler.         |
+| Instrument | A device that makes sound from notes: the synth, the sampler or the drum machine. |
+| Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |
+| Step view  | The editor of a drum clip: a grid of pads and steps. It edits the notes of the clip. |
 | Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
-| Note       | A MIDI note in a clip: start, length, pitch and velocity.               |
+| Note       | A MIDI note in a clip: start, length, pitch, velocity and chance.      |
 | MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
 | Record quantization | The grid for the note starts of a recording.                   |
 | Piano roll | The editor of the notes of a MIDI clip: pitch from top to bottom, time from left to right. |

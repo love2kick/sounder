@@ -309,6 +309,7 @@ mod tests {
             length: 100.0,
             pitch: 60,
             velocity: 100,
+            chance: crate::midi::FULL_CHANCE,
         };
         TimelineClip {
             id: ClipId(2),

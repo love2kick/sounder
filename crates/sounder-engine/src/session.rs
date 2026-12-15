@@ -1053,6 +1053,7 @@ mod tests {
             length: 100.0,
             pitch: 60,
             velocity: 90,
+            chance: sounder_model::FULL_CHANCE,
         };
         SlotModel {
             name: "midi".into(),

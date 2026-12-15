@@ -280,17 +280,19 @@ impl Controller {
             .project
             .tracks()
             .iter()
-            .filter(|t| {
-                t.instrument
-                    .as_ref()
-                    .and_then(|i| i.sample.as_ref())
-                    .is_some_and(|s| s.file.as_ref() == Some(&new))
+            .filter_map(|t| t.instrument.as_ref().map(|i| (t.id, i)))
+            .flat_map(|(track, instrument)| {
+                instrument
+                    .samples
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.as_ref().is_some_and(|s| s.file.as_ref() == Some(&new)))
+                    .map(move |(index, _)| (track, index))
             })
-            .map(|t| t.id)
             .collect();
         self.start_project_import(new.clone(), ImportKind::Open)?;
-        for track in samples {
-            self.start_project_import(new.clone(), ImportKind::Sample(track))?;
+        for (track, index) in samples {
+            self.start_project_import(new.clone(), ImportKind::Sample(track, index))?;
         }
         Ok(())
     }
@@ -402,7 +404,7 @@ impl Controller {
             .chain(
                 samples
                     .into_iter()
-                    .map(|(track, file)| (file, ImportKind::Sample(track))),
+                    .map(|(track, index, file)| (file, ImportKind::Sample(track, index))),
             );
         for (file, kind) in imports {
             if let Err(message) = self.start_project_import(file, kind) {

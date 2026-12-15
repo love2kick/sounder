@@ -6,6 +6,7 @@
 pub mod click;
 pub mod delay;
 pub mod device;
+pub mod drums;
 pub mod effects;
 pub mod envelope;
 pub mod filter;
@@ -22,6 +23,7 @@ pub mod synth;
 pub use click::ClickVoice;
 pub use delay::DelayLine;
 pub use device::{Device, load_params};
+pub use drums::DrumMachine;
 pub use effects::compressor::Compressor;
 pub use effects::echo::Echo;
 pub use effects::eq::Eq;

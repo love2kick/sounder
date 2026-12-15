@@ -48,7 +48,7 @@ pub fn instrument(host: &mut PluginHost, plugin_id: &str) -> InstrumentModel {
     InstrumentModel {
         kind: InstrumentKind::Plugin,
         params,
-        sample: None,
+        samples: Vec::new(),
         plugin: Some(plugin),
     }
 }

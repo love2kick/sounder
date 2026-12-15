@@ -1276,7 +1276,7 @@ mod tests {
             Some(InstrumentModel {
                 kind: InstrumentKind::Synth,
                 params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
-                sample: None,
+                samples: Vec::new(),
                 plugin: None,
             }),
         );
@@ -1671,6 +1671,7 @@ mod tests {
             length: 100.0,
             pitch,
             velocity: 100,
+            chance: sounder_model::FULL_CHANCE,
         };
         let with_notes = |notes: Vec<sounder_model::Note>| {
             let mut project = synth_project();

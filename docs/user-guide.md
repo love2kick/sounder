@@ -616,6 +616,79 @@ Sampler parameters: Root, Tune, Attack, Decay, Sustain, Release, Volume. The
 sampler has 16 voices. The sample plays one time. A sample longer than the
 stream threshold is not accepted.
 
+### Drum machine
+
+The drum machine is a built-in instrument with 16 pads. Add it with
+"+ Track" → "Add MIDI track" → "Drum machine", or replace the instrument of
+a MIDI track with it (right-click the instrument box). The demo project has
+a drum machine track ("Drum machine") with clips in the scenes "Groove" and
+"Full".
+
+Each pad has a MIDI note. The default notes follow the General MIDI drum map:
+pad 1 is C2 (note 36, the kick), pad 16 is D#3 (note 51). A pad plays a
+sample or a synthesized voice: Kick, Snare, Clap, Closed hat, Open hat, Tom,
+Rim, Cymbal or Noise.
+
+The pad view (device panel of a drum track):
+
+- Click a pad to play it and to select it. The parameters of the selected
+  pad show on the right.
+- Drop an audio file on a pad to load it as the sample of the pad. A pad
+  that gets its first sample plays it to the end (Sustain 100 %).
+- Right-click a pad: "Load sample…", "Clear sample", "Copy pad",
+  "Paste pad" (all parameters except the note, and the sample) and "Voice".
+- "Load kit…" and "Save kit…" load and save all pads as a kit file
+  (`.sounderkit`). The demo folder has a kit of CC0 samples:
+  `demo/drums.sounderkit`.
+- To play the pads with the computer keyboard, arm the drum track and press
+  `Z` one time: the `A` key plays C2 (pad 1).
+
+Pad parameters:
+
+| Parameter          | Function                                                     |
+|--------------------|--------------------------------------------------------------|
+| Note               | The MIDI note that plays the pad.                            |
+| Voice              | "Sample" or a synthesized voice.                             |
+| Tune               | The pitch in semitones (−24 to +24).                         |
+| Start              | The start position in the sample.                            |
+| Attack, Decay, Sustain, Release | The envelope of the level.                      |
+| Tone               | The sound of a synthesized voice, for example the click of the kick or the noise of the snare. |
+| Filter, Cutoff, Resonance | A low-pass, high-pass or band-pass filter.            |
+| Drive              | Saturation before the filter.                                |
+| Level, Pan         | The level in dB and the pan of the pad.                      |
+| Send, Send to      | A send from the pad to a return track (Return 1 to 8).        |
+| Output             | "Main" (the drum track) or a return track. A pad on a return track skips the effects, the volume and the mute of the drum track: the return track is the mixer channel of the pad. |
+| Reverse            | Play the sample backward.                                    |
+| Velocity to level, Velocity to filter | How much the velocity changes the level and the cutoff. |
+| Choke              | A group from 1 to 8. A pad stops the other pads of its group. The default kit has the hats in group 1: a closed hat stops the open hat. |
+| Mode               | One-shot (the note end has no effect) or Gate (the note end starts the release). |
+
+The drum machine has 32 voices for all pads. A new note of a pad stops the
+old note of that pad in 3 ms. The Volume parameter is the output level of
+the drum machine (default −6 dB).
+
+### Step view
+
+A MIDI clip on a drum track opens in the step view. "Insert MIDI clip" in
+the menu of an empty slot of a MIDI track makes an empty clip of one bar and
+opens it. "Steps" and "Piano roll" above the editor change the view. Both
+views edit the same notes.
+
+- Each row is a pad (pad 1 at the bottom), each column a step.
+- Click a step to set it or to clear it. A new step gets the velocity of
+  "New step velocity".
+- Shift+click a step: accent (velocity 127) on or off. An accent has a white
+  border.
+- Right-click a step: Velocity, Nudge (a delay of 0 to 45 % of a step),
+  Chance (25, 50, 75 or 100 %: the note plays at each pass by chance) and
+  Ratchet (1 to 4 notes in the step).
+- Step: the step length, 1/32 to 1/4. Steps: 16, 32, 48 or 64 steps. A change
+  keeps the steps and changes the clip length.
+- Swing: the delay of each second step (0 to 50 % of a step).
+- The number next to a row name is the length of the row. A shorter row
+  repeats its first steps (polymeter). The repeats are darker: change them
+  in the first steps of the row.
+
 ## 9. Effects and plugins
 
 Each track, each return track and the master track has a device chain. The
@@ -1075,8 +1148,8 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|sampler\|none` | Add a MIDI track with an instrument (or none) and arm it. |
-| `instrument <TRACK> synth\|sampler\|none` | Replace or remove the instrument of a MIDI track. |
+| `miditrack synth\|sampler\|drums\|none` | Add a MIDI track with an instrument (or none) and arm it. |
+| `instrument <TRACK> synth\|sampler\|drums\|none` | Replace or remove the instrument of a MIDI track. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |
 | `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |
@@ -1096,7 +1169,12 @@ MIDI:
 | `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
 | `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
 | `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
-| `sample <TRACK> <PATH>`          | Load a sample into the sampler of a track.                |
+| `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
+| `newclip <TRACK>:<SCENE>`        | Put an empty MIDI clip of one bar into a slot.            |
+| `kit <TRACK> <PATH>`             | Load a drum kit file into the drum machine of a track.    |
+| `savekit <TRACK> <PATH>`         | Save the drum machine of a track as a kit file.           |
+| `step <CLIP> <PAD> <STEP> [VEL]` | Set a step of a drum clip (velocity 0 clears it), for example `step 11:2 1 5`. |
+| `steps <CLIP>`                   | Show the steps of a drum clip: `x` is a step, `X` an accent. |
 | `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the MIDI clip of a slot to the timeline.   |
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
 | `learned`                        | Show the MIDI learn connections.                          |

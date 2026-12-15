@@ -66,6 +66,11 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   humanize <CLIP> <TICKS> <VEL>  Move the notes by at most TICKS and change the velocities
                       by at most VEL, by chance.
   exportmidi <CLIP> <PATH>  Write the clip as a standard MIDI file (.mid).
+  newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
+  kit <TRACK> <PATH>  Load a drum kit file into the drum machine of a track.
+  savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
+  step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
+  steps <CLIP>        Show the steps of a clip on a drum track.
 Automation (OWNER is a track like 3, or a slot TRACK:SCENE for clip envelopes;
 TARGET is volume, pan, mute, send:r1, d3:2 (device d3, parameter 2) or inst:4;
 POS is on the timeline for a track, from the clip start for a slot):
@@ -137,8 +142,8 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
-  miditrack synth|sampler|none  Add a MIDI track with an instrument (or none) and arm it.
-  instrument <TRACK> synth|sampler|none  Replace or remove the instrument of a MIDI track.
+  miditrack synth|sampler|drums|none  Add a MIDI track with an instrument (or none) and arm it.
+  instrument <TRACK> synth|sampler|drums|none  Replace or remove the instrument of a MIDI track.
   mididevices         Show the MIDI ports with their numbers and the open ports.
   midiin <N> [off]    Open MIDI input port N, or close it. `midiin off` closes all inputs.
   midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
@@ -158,7 +163,8 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
   params <TRACK>      Show the instrument parameters of a MIDI track.
   param <TRACK> <N> <VALUE>  Set instrument parameter N, for example `param 3 4 800`.
-  sample <TRACK> <PATH>    Load a sample into the sampler of a track.
+  sample <TRACK>[:<PAD>] <PATH>  Load a sample into the sampler of a track, or into
+                           a drum machine pad (1 to 16).
   totimeline <TRACK> <SCENE> <BAR> [TIMES]  Copy a MIDI slot clip to the timeline.
   learn <TRACK> <N>   Connect the next MIDI controller to instrument parameter N.
   learn off           Stop the wait of MIDI learn.
@@ -441,6 +447,16 @@ pub enum ConsoleCommand {
     Humanize(ClipRef, f64, u8),
     /// Write a MIDI clip as a MIDI file.
     ExportMidi(ClipRef, PathBuf),
+    /// Load a drum kit file into the drum machine of a track.
+    LoadKit(TrackId, PathBuf),
+    /// Save the drum machine of a track as a kit file.
+    SaveKit(TrackId, PathBuf),
+    /// Put an empty MIDI clip into a slot (track, scene index).
+    NewClip(TrackId, usize),
+    /// Set or clear a step of the step view (clip, pad index, step index, velocity or 0).
+    Step(ClipRef, usize, usize, u8),
+    /// Show the steps of a clip on a drum track.
+    Steps(ClipRef),
     /// Start a note on the armed track (pitch, velocity).
     Note(u8, u8),
     /// End a note on the armed track.
@@ -453,8 +469,8 @@ pub enum ConsoleCommand {
     Params(TrackId),
     /// Set an instrument parameter (track, parameter index, value).
     Param(TrackId, usize, f32),
-    /// Load a sample into the sampler of a track.
-    Sample(TrackId, PathBuf),
+    /// Load a sample into the sampler of a track (index 0) or into a drum pad.
+    Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
     ToTimeline(TrackId, usize, u64, u32),
     /// Connect the next MIDI controller to an instrument parameter (track, parameter index).
@@ -650,8 +666,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     }
     // A path can have spaces: `sample` takes the rest of the line after the track.
     if let Some(rest) = line.trim_start().strip_prefix("sample ") {
-        let message = "Type `sample <TRACK> <PATH>`.";
-        let (track, path) = rest
+        let message = "Type `sample <TRACK>[:<PAD>] <PATH>`.";
+        let (target, path) = rest
             .trim_start()
             .split_once(char::is_whitespace)
             .ok_or(message)?;
@@ -659,8 +675,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         if path.is_empty() {
             return Err(message.into());
         }
+        let (track, pad) = match target.split_once(':') {
+            Some((track, pad)) => (track, parse_pad(pad)?),
+            None => (target, 0),
+        };
         return Ok(Some(ConsoleCommand::Sample(
             parse_track(track)?,
+            pad,
             PathBuf::from(path),
         )));
     }
@@ -886,6 +907,25 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("exportmidi", [clip, path @ ..]) if !path.is_empty() => {
             ConsoleCommand::ExportMidi(parse_clip_ref(clip)?, PathBuf::from(path.join(" ")))
         }
+        ("kit", [track, path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::LoadKit(parse_track(track)?, PathBuf::from(path.join(" ")))
+        }
+        ("savekit", [track, path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::SaveKit(parse_track(track)?, PathBuf::from(path.join(" ")))
+        }
+        ("newclip", [slot]) => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => ConsoleCommand::NewClip(track, scene),
+            ClipRef::Timeline(_) => return Err("Type `newclip <TRACK>:<SCENE>`.".into()),
+        },
+        ("step", [clip, pad, step, rest @ ..]) if rest.len() <= 1 => ConsoleCommand::Step(
+            parse_clip_ref(clip)?,
+            parse_pad(pad)?,
+            parse_number::<usize>(step)?
+                .checked_sub(1)
+                .ok_or("Steps start at 1.")?,
+            rest.first().map_or(Ok(100), |v| parse_number::<u8>(v))?.min(127),
+        ),
+        ("steps", [clip]) => ConsoleCommand::Steps(parse_clip_ref(clip)?),
         ("auto", [owner]) => ConsoleCommand::Automation(parse_owner(owner)?),
         ("autopoint", [owner, target, position, value]) => ConsoleCommand::AutoPoint(
             parse_owner(owner)?,
@@ -1105,7 +1145,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
-            | "humanize" | "exportmidi"
+            | "humanize" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
             | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
@@ -1218,14 +1258,25 @@ fn parse_bar(value: &str) -> Result<u64, String> {
     Ok(bar)
 }
 
-/// Read an instrument: `synth`, `sampler`, or `none` for no instrument.
+/// Read a drum pad number from 1 to 16. Gives the index from 0.
+fn parse_pad(value: &str) -> Result<usize, String> {
+    let pad: usize = parse_number(value)?;
+    if !(1..=sounder_dsp::drums::PADS).contains(&pad) {
+        return Err(format!("Pads are 1 to {}.", sounder_dsp::drums::PADS));
+    }
+    Ok(pad - 1)
+}
+
+/// Read an instrument: `synth`, `sampler`, `drums`, or `none` for no instrument.
 fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
     match value {
         "none" => Ok(None),
         _ => InstrumentKind::parse(value)
             .filter(|kind| *kind != InstrumentKind::Plugin)
             .map(Some)
-            .ok_or_else(|| format!("`{value}` is not an instrument. Type synth, sampler or none.")),
+            .ok_or_else(|| {
+                format!("`{value}` is not an instrument. Type synth, sampler, drums or none.")
+            }),
     }
 }
 
@@ -2197,9 +2248,19 @@ mod tests {
             parse("sample 2 /tmp/my kick.wav"),
             Ok(Some(ConsoleCommand::Sample(
                 TrackId(2),
+                0,
                 PathBuf::from("/tmp/my kick.wav")
             )))
         );
+        assert_eq!(
+            parse("sample 2:16 /tmp/hat.wav"),
+            Ok(Some(ConsoleCommand::Sample(
+                TrackId(2),
+                15,
+                PathBuf::from("/tmp/hat.wav")
+            )))
+        );
+        assert!(parse("sample 2:17 /tmp/hat.wav").is_err());
         assert!(parse("sample 2").is_err());
         assert_eq!(
             parse("totimeline 1 2 5"),

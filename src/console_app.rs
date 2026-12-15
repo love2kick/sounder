@@ -293,6 +293,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                 length,
                 pitch,
                 velocity,
+                chance: sounder_model::FULL_CHANCE,
             };
             edit_notes(controller, clip, "Add note", |notes| {
                 notes.push(note);
@@ -318,6 +319,13 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::ExportMidi(clip, path) => controller
             .export_midi_clip(clip, &path)
             .map(|path| println!("Saved {}.", path.display())),
+        ConsoleCommand::LoadKit(track, path) => controller.load_kit(track, &path),
+        ConsoleCommand::SaveKit(track, path) => controller.save_kit(track, &path),
+        ConsoleCommand::NewClip(track, scene) => controller.insert_midi_clip(track, scene),
+        ConsoleCommand::Step(clip, pad, index, velocity) => {
+            controller.set_step(clip, pad, index, velocity)
+        }
+        ConsoleCommand::Steps(clip) => views::print_steps(controller, clip),
         ConsoleCommand::Automation(owner) => views::print_automation(controller, owner),
         ConsoleCommand::AutoPoint(owner, target, position, value) => {
             let tick = position.ticks(controller.settings().time_signature);
@@ -507,10 +515,10 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                     println!("{}: {}", info.name, info.format(value));
                 }
             }),
-        ConsoleCommand::Sample(track, path) => {
+        ConsoleCommand::Sample(track, index, path) => {
             let text = format!("Loading {} ...", path.display());
             controller
-                .load_sample(track, path)
+                .load_sample(track, index, path)
                 .map(|()| println!("{text}"))
         }
         ConsoleCommand::ToTimeline(track, scene, bar, times) => {

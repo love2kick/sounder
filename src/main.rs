@@ -7,6 +7,7 @@ mod controller;
 mod demo;
 mod gui;
 mod importer;
+mod kit;
 mod midi_file;
 mod midi_io;
 mod project_io;

@@ -227,7 +227,7 @@ impl Controller {
     }
 
     /// Put a new version of a MIDI clip in its place. A slot clip that plays continues with it.
-    fn replace_midi_clip(&mut self, clip: ClipRef, new: MidiClip, label: &str) {
+    pub(super) fn replace_midi_clip(&mut self, clip: ClipRef, new: MidiClip, label: &str) {
         let new = Arc::new(new);
         self.checkpoint(label, None);
         match clip {

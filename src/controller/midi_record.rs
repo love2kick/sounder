@@ -299,6 +299,7 @@ impl Controller {
                     length,
                     pitch,
                     velocity,
+                    chance: sounder_model::FULL_CHANCE,
                 };
                 self.record
                     .pending
@@ -341,6 +342,7 @@ impl Controller {
                     length: (end - start).max(1.0),
                     pitch,
                     velocity,
+                    chance: sounder_model::FULL_CHANCE,
                 };
                 self.record
                     .pending
@@ -542,7 +544,8 @@ mod tests {
                 start: 40.0,
                 length: 500.0,
                 pitch: 60,
-                velocity: 90
+                velocity: 90,
+                chance: sounder_model::FULL_CHANCE,
             }]
         );
     }

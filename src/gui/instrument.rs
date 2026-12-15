@@ -24,6 +24,10 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
         });
         return;
     };
+    if instrument.kind == InstrumentKind::Drums {
+        super::drums::show(ui, controller, track.id, instrument, actions);
+        return;
+    }
 
     ui.horizontal(|ui| {
         ui.label(RichText::new(instrument.name()).strong());
@@ -33,8 +37,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
         if instrument.kind == InstrumentKind::Sampler {
             ui.separator();
             let sample = instrument
-                .sample
-                .as_ref()
+                .sample(0)
                 .and_then(|s| s.file.as_ref())
                 .and_then(|f| f.file_name())
                 .map_or_else(
@@ -43,7 +46,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
                 );
             ui.label(format!("Sample: {sample}"));
             if ui.button("Load sample…").clicked() {
-                actions.push(Action::OpenSampleDialog(track.id));
+                actions.push(Action::OpenSampleDialog(track.id, 0));
             }
         }
     });

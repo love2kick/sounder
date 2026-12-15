@@ -50,7 +50,7 @@ use std::time::Instant;
 use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
 use sounder_core::time::TimeSignature;
-use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
+use sounder_dsp::{DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth};
 use sounder_model::{
     ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, MidiInputRoute,
     MidiOutputRoute, Monitor, Project, RecordedEvent, ReturnId, TimelineContent, TrackId,
@@ -122,8 +122,8 @@ impl SendNode {
 /// The instrument of a MIDI track in the render graph.
 struct InstrumentNode {
     kind: InstrumentKind,
-    /// The address of the sampler sample, to compare two nodes.
-    sample: Option<usize>,
+    /// The addresses of the samples (0 for none), to compare two nodes.
+    samples: Vec<usize>,
     /// The parameter values from the model.
     params: Vec<f32>,
     instrument: Box<dyn Instrument>,
@@ -250,6 +250,11 @@ struct TrackNode {
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
     send_out: Box<[(f32, f32)]>,
+    /// The separate outputs of the instrument for the current frame, one for
+    /// each return track. Empty if the instrument has no separate outputs.
+    aux: Box<[(f32, f32)]>,
+    /// The delays that bring the separate outputs to the latency of the track.
+    aux_delays: Box<[DelayLine]>,
     /// The MIDI output of the block: the frame, the port and the message.
     midi_events: Vec<(usize, u8, MidiMessage)>,
     /// The next MIDI output event to send.
@@ -398,6 +403,12 @@ pub fn compile_with(
                     }
                 }
             }
+            let aux_count = match &instrument {
+                Some(node) if node.kind == InstrumentKind::Drums => {
+                    project.returns().len().min(sounder_dsp::drums::MAX_RETURNS)
+                }
+                _ => 0,
+            };
             let audio_thread_only = devices.has_plugin()
                 || instrument
                     .as_ref()
@@ -457,6 +468,10 @@ pub fn compile_with(
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
+                aux: vec![(0.0, 0.0); aux_count].into_boxed_slice(),
+                aux_delays: (0..aux_count)
+                    .map(|_| DelayLine::new(track_latency as usize))
+                    .collect(),
                 midi_events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
                 midi_cursor: 0,
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
@@ -503,9 +518,9 @@ pub fn compile_with(
     graph
 }
 
-/// Make the instrument of a MIDI track. A sampler sample with a different
-/// sample rate is not used: the sampler is silent until the import for this
-/// rate is ready.
+/// Make the instrument of a MIDI track. A sample with a different sample
+/// rate is not used: the sampler or the pad is silent until the import for
+/// this rate is ready.
 fn instrument_node(
     track: TrackId,
     model: &InstrumentModel,
@@ -513,20 +528,29 @@ fn instrument_node(
     plugins: &mut dyn PluginProvider,
 ) -> InstrumentNode {
     let rate = sample_rate as f32;
-    let sample = model
-        .sample
-        .as_ref()
-        .map(|s| &s.buffer)
-        .filter(|buffer| buffer.sample_rate() == sample_rate)
-        .cloned();
+    let sample = |index: usize| {
+        model
+            .sample(index)
+            .map(|s| &s.buffer)
+            .filter(|buffer| buffer.sample_rate() == sample_rate)
+            .cloned()
+    };
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
-        InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample.clone())),
+        InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample(0))),
+        InstrumentKind::Drums => Box::new(DrumMachine::new(
+            rate,
+            &model.params,
+            std::array::from_fn(sample),
+        )),
         InstrumentKind::Plugin => plugins.instrument(track, model, sample_rate),
     };
+    let count = model.samples.len();
     InstrumentNode {
         kind: model.kind,
-        sample: sample.map(|buffer| Arc::as_ptr(&buffer) as usize),
+        samples: (0..count)
+            .map(|index| sample(index).map_or(0, |buffer| Arc::as_ptr(&buffer) as usize))
+            .collect(),
         params: model.params.clone(),
         instrument,
     }
@@ -578,7 +602,7 @@ impl RenderGraph {
             let mut moved = false;
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
                 && node.kind == old_node.kind
-                && node.sample == old_node.sample
+                && node.samples == old_node.samples
                 && node.instrument.instance_key() == old_node.instrument.instance_key()
                 && node.instrument.latency() == old_node.instrument.latency()
             {
@@ -1193,10 +1217,14 @@ impl TrackNode {
                     self.midi_events.push((frame, port, message));
                 }
             }
-            let (inst_left, inst_right) = self
-                .instrument
-                .as_mut()
-                .map_or((0.0, 0.0), |node| node.instrument.next_frame());
+            let (inst_left, inst_right) = match &mut self.instrument {
+                Some(node) if !self.aux.is_empty() => {
+                    self.aux.fill((0.0, 0.0));
+                    node.instrument.next_frame_aux(&mut self.aux)
+                }
+                Some(node) => node.instrument.next_frame(),
+                None => (0.0, 0.0),
+            };
             self.notes.clear();
             let left = arr_left * level + session_left + inst_left;
             let right = arr_right * level + session_right + inst_right;
@@ -1204,10 +1232,16 @@ impl TrackNode {
             let (left, right) = self.compensation.process(left, right);
             let (pre, post) = self.strip.process(left, right);
             let sends = &mut self.send_out[frame * context.returns..(frame + 1) * context.returns];
-            for (send, out) in self.sends.iter_mut().zip(sends) {
+            for (send, out) in self.sends.iter_mut().zip(sends.iter_mut()) {
                 let level = send.next_level();
                 let source = if send.pre_fader { pre } else { post };
                 *out = (source.0 * level, source.1 * level);
+            }
+            // The separate outputs skip the device chain and the channel of the track.
+            for ((out, aux), delay) in sends.iter_mut().zip(&self.aux).zip(&mut self.aux_delays) {
+                let (left, right) = delay.process(aux.0, aux.1);
+                out.0 += left;
+                out.1 += right;
             }
             self.direct_out[frame] = self.direct.process(post.0, post.1);
         }
@@ -1834,7 +1868,7 @@ mod tests {
         let instrument = sounder_model::InstrumentModel {
             kind: InstrumentKind::Synth,
             params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
-            sample: None,
+            samples: Vec::new(),
             plugin: None,
         };
         let track = project.add_midi_track("synth", Some(instrument));
@@ -1842,6 +1876,37 @@ mod tests {
         graph.track_note(track, 60, 100);
         let out = run(&mut graph, &mut playing_transport(), 4_000);
         assert!(out.iter().any(|s| s.abs() > 0.01));
+    }
+
+    #[test]
+    fn drum_pad_output_skips_track_channel() {
+        use sounder_dsp::drums::{self, OUTPUT, pad_param};
+
+        let mut project = Project::new();
+        let mut params = sounder_dsp::param::defaults(drums::params());
+        params[pad_param(0, OUTPUT)] = 1.0;
+        let instrument = sounder_model::InstrumentModel {
+            kind: InstrumentKind::Drums,
+            params,
+            samples: Vec::new(),
+            plugin: None,
+        };
+        let track = project.add_midi_track("drums", Some(instrument));
+        project.add_return("pads");
+        project
+            .channel_mut(ChannelTarget::Track(track))
+            .expect("the track exists")
+            .mute = true;
+        let mut graph = compile(&project, RATE);
+        // Pad 1 (the kick) plays to the return track, so the track mute does not stop it.
+        graph.track_note(track, drums::FIRST_NOTE, 127);
+        let out = run(&mut graph, &mut playing_transport(), 4_000);
+        assert!(out.iter().any(|s| s.abs() > 0.05));
+        // Pad 3 (the snare) plays to the main output: the mute stops it.
+        let mut graph = compile(&project, RATE);
+        graph.track_note(track, drums::FIRST_NOTE + 2, 127);
+        let out = run(&mut graph, &mut playing_transport(), 4_000);
+        assert!(out.iter().all(|s| s.abs() < 1e-6));
     }
 
     #[test]
