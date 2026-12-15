@@ -57,6 +57,39 @@ impl FilterEffect {
     }
 }
 
+/// Give the gain of a filter effect with the values `params` in dB at a frequency in Hz.
+///
+/// The state variable filter is the bilinear transform of an analog second
+/// order filter, with the cutoff prewarped. Thus the analog response with
+/// `s = j tan(pi f / rate) / tan(pi cutoff / rate)` is exact. The user
+/// interface draws the curve with it.
+pub fn response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
+    let value = |index: usize| {
+        PARAMS[index].clamp(params.get(index).copied().unwrap_or(PARAMS[index].default))
+    };
+    let cutoff = f64::from(value(CUTOFF).clamp(10.0, rate * 0.49));
+    let rate = f64::from(rate);
+    let k = f64::from(crate::filter::damping(value(RESONANCE)));
+    let w = (std::f64::consts::PI * f64::from(hz) / rate).tan()
+        / (std::f64::consts::PI * cutoff / rate).tan();
+    // H(jw) = N / (1 - w^2 + j k w). The numerators: low 1, band j w, high -w^2, notch 1 - w^2.
+    let (den_re, den_im) = (1.0 - w * w, k * w);
+    let (num_re, num_im) = match value(TYPE) as usize {
+        1 => (-w * w, 0.0),
+        2 => (0.0, w),
+        3 => (1.0 - w * w, 0.0),
+        _ => (1.0, 0.0),
+    };
+    let den = den_re * den_re + den_im * den_im;
+    // The wet response, then the mix with the dry signal (1 + 0j).
+    let wet_re = (num_re * den_re + num_im * den_im) / den;
+    let wet_im = (num_im * den_re - num_re * den_im) / den;
+    let mix = f64::from(value(MIX));
+    let re = 1.0 + (wet_re - 1.0) * mix;
+    let im = wet_im * mix;
+    (10.0 * (re * re + im * im).max(1e-12).log10()) as f32
+}
+
 impl Device for FilterEffect {
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
@@ -131,6 +164,24 @@ mod tests {
         assert!(gain(1.0, 100.0) < 0.05 && gain(1.0, 10_000.0) > 0.9);
         assert!(gain(2.0, 1_000.0) > gain(2.0, 100.0) * 5.0);
         assert!(gain(3.0, 1_000.0) < 0.05 && gain(3.0, 100.0) > 0.9);
+    }
+
+    #[test]
+    fn response_matches_signal_gain() {
+        for kind in 0..4 {
+            let mut values = defaults(&PARAMS);
+            values[TYPE] = kind as f32;
+            values[CUTOFF] = 1_000.0;
+            values[RESONANCE] = 0.0;
+            for hz in [100.0, 700.0, 3_000.0] {
+                let measured = 20.0 * gain(kind as f32, hz).log10();
+                let calculated = response_db(&values, hz, RATE);
+                assert!(
+                    (measured - calculated).abs() < 0.5,
+                    "type {kind} at {hz} Hz: {measured} {calculated}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ use crate::midi_io::MidiIo;
 mod automation;
 mod devices;
 mod drums;
+mod feedback;
 mod load;
 mod midi;
 mod midi_files;
@@ -165,6 +166,7 @@ pub struct Controller {
     scenes: scenes::SceneState,
     /// The device that [`Controller::copy_device`] copied.
     device_clipboard: Option<DeviceModel>,
+    feedback: feedback::Feedback,
 }
 
 impl Controller {
@@ -202,6 +204,7 @@ impl Controller {
             load: CpuLoad::default(),
             scenes: scenes::SceneState::default(),
             device_clipboard: None,
+            feedback: feedback::Feedback::default(),
         }
     }
 
@@ -285,6 +288,7 @@ impl Controller {
         // The new engine starts without the MIDI states that are not in the project.
         self.send_clock_settings();
         self.send(Command::SetOverdub(self.overdub()));
+        self.send_scope();
         if self.timeline.recording {
             self.send(Command::SetRecordMidi(true));
         }
@@ -295,6 +299,7 @@ impl Controller {
     /// finished imports, restart a lost output and follow the default device.
     pub fn tick(&mut self) {
         self.read_engine_status();
+        self.spectrum_tick();
         self.handle_plugins();
         self.handle_controls();
         self.handle_sync();
@@ -978,6 +983,8 @@ impl Controller {
                 Status::TrackLoad(track, load) => {
                     self.load.tracks.insert(track, load);
                 }
+                Status::Device(id, status) => self.feedback.device(id, status),
+                Status::Instrument(track, status) => self.feedback.instrument(track, status),
                 Status::Scene(scene) => self.scenes.status = scene,
                 Status::Transport(tempo, signature) => {
                     self.settings.tempo = tempo;
@@ -1022,7 +1029,7 @@ impl Controller {
     }
 
     /// The sample rate of the running output, or `None`.
-    fn sample_rate(&self) -> Option<u32> {
+    pub fn sample_rate(&self) -> Option<u32> {
         self.audio
             .as_ref()
             .map(|audio| audio.output.device().sample_rate())

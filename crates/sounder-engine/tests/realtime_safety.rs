@@ -503,8 +503,12 @@ fn devices_do_not_allocate() {
     );
     engine.set_graph(compile(&project, 48_000));
     handle.send(Command::Play).unwrap();
+    // The spectrum display follows the EQ through the graph swaps.
+    handle.send(Command::SetScope(Some(devices[0]))).unwrap();
 
     let mut graphs_sent = 0;
+    let mut device_meters = 0;
+    let mut scope = Vec::with_capacity(120 * 256);
     for i in 0..120 {
         if i == 10 {
             // Value changes of all parameters of all devices, and bypass changes.
@@ -548,14 +552,22 @@ fn devices_do_not_allocate() {
             handle.send(Command::Stop).unwrap();
             handle.send(Command::Play).unwrap();
         }
+        if i == 90 {
+            handle.send(Command::SetScope(Some(delay))).unwrap();
+        }
         assert_no_alloc(|| engine.process(&mut block, 2));
-        while handle.pop_status().is_some() {}
+        while let Some(status) = handle.pop_status() {
+            device_meters += usize::from(matches!(status, Status::Device(..)));
+        }
+        handle.read_scope(&mut scope);
     }
     assert_eq!(
         std::iter::from_fn(|| handle.pop_returned()).count(),
         graphs_sent
     );
     assert!(engine.graph().has_device(delay));
+    assert!(device_meters > 0);
+    assert_eq!(scope.len(), 120 * 256);
 }
 
 /// A project with many timeline clips: audio clips with loop offsets, a warped

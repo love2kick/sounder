@@ -59,6 +59,13 @@ pub trait Device: Send {
     fn instance_key(&self) -> u64 {
         0
     }
+
+    /// The current gain reduction in dB: 0 or less. Only dynamics devices reduce the gain.
+    ///
+    /// The engine reads it once in each block for the meter of the device.
+    fn gain_reduction(&self) -> f32 {
+        0.0
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

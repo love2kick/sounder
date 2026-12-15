@@ -756,6 +756,21 @@ parameter groups.
 | Favorites          | A row of up to 8 parameters of a plugin above its sections. The project keeps the favorites. |
 | Section menu, ◀ ▶  | A plugin with more than 24 parameters shows one section at a time. Select the section with the tabs or, for more than 6 sections, with the menu and the arrows. |
 
+What the boxes show:
+
+| Display            | Function                                                        |
+|--------------------|-----------------------------------------------------------------|
+| Meter and % in the title bar | The output peak of the device over the last 30 ms, and its CPU load. Hold the pointer on it to see the peak in dB. |
+| GR (compressor)    | The gain reduction of the compressor, from 0 to −24 dB.          |
+| Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB, the filter curve from +24 dB to −36 dB. |
+| Spectrum           | The first EQ or filter of the channel that is on also shows the spectrum of its output behind the curve. |
+| Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
+| Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. |
+| Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play (built-in instruments), the output meter and the CPU load. |
+
+The track headers in the Session view and the Arrangement view, and the
+mixer strips of MIDI tracks, also have the MIDI activity mark.
+
 Keys for the selected device (a click outside the device panel ends the
 selection, then the keys go to the views again):
 
@@ -1305,7 +1320,11 @@ Worker threads:
   last half second. The load is the processing time as a part of the audio
   time. At 100 %, the output has gaps. From a peak of 80 %, the text is red.
 - Each channel strip of a track shows the load of the track.
-- In the console, `cpu` shows the same values.
+- Each device box and the instrument box show their own load (see
+  [Effects and plugins](#9-effects-and-plugins)). The instrument load
+  includes the clips of the track.
+- In the console, `cpu` shows the same values, and for each device its load,
+  its output peak and the gain reduction.
 
 ## 13. Keyboard shortcuts
 
@@ -1602,7 +1621,7 @@ Other:
 |----------------|---------------------------------------------------------------|
 | `peak`         | Show the output peak and the lowest limiter gain since the last `peak` command. |
 | `info`         | Show the output device, the stream format, the underruns and the worker threads. |
-| `cpu`          | Show the CPU load of the engine (mean and peak) and of each track. |
+| `cpu`          | Show the CPU load of the engine (mean and peak), of each track and of each device, with the device peaks and the gain reduction. |
 | `devices`      | Show the output devices.                                      |
 | `help`         | Show the list of commands.                                    |
 | `quit`         | Stop Sounder. `Ctrl+D` also stops Sounder.                    |

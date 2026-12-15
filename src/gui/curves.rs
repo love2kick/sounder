@@ -1,0 +1,182 @@
+//! The response curves of the EQ and the filter in the device panel.
+//!
+//! The curve comes from the parameter values (see
+//! [`sounder_dsp::effects::eq::response_db`]). The spectrum of the device
+//! output is behind it while the spectrum display shows the device. Each EQ
+//! band has a handle: drag it to change the frequency and the gain. The
+//! filter has one handle: drag it left and right for the cutoff, up and down
+//! for the resonance. A double-click on a band handle sets its gain to 0 dB.
+
+use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
+use sounder_dsp::effects::{eq, filter};
+use sounder_engine::{DeviceId, DeviceKind};
+use sounder_model::DeviceModel;
+use sounder_ui::graphs::{self, FrequencyAxes};
+
+use super::actions::Action;
+use crate::controller::Controller;
+
+/// The size of a curve in points.
+const PLOT_SIZE: [f32; 2] = [300.0, 110.0];
+
+/// The radius of a handle in points.
+const HANDLE_RADIUS: f32 = 6.0;
+
+/// The dB range of the EQ plot: the gain range of the bands.
+const EQ_RANGE: (f32, f32) = (18.0, -18.0);
+
+/// The dB range of the filter plot.
+const FILTER_RANGE: (f32, f32) = (24.0, -36.0);
+
+/// The part of the filter plot height that the resonance handle uses, from the bottom.
+const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);
+
+/// The EQ bands: the label, the frequency and the gain parameters.
+const EQ_BANDS: [(&str, usize, usize); 4] = [
+    ("L", eq::LOW_FREQ, eq::LOW_GAIN),
+    ("1", eq::MID1_FREQ, eq::MID1_GAIN),
+    ("2", eq::MID2_FREQ, eq::MID2_GAIN),
+    ("H", eq::HIGH_FREQ, eq::HIGH_GAIN),
+];
+
+/// Tell if a device kind shows a response curve.
+pub fn has_curve(kind: DeviceKind) -> bool {
+    matches!(kind, DeviceKind::Eq | DeviceKind::Filter)
+}
+
+/// Show the response curve of an EQ or a filter with its handles. Other devices show nothing.
+pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions: &mut Vec<Action>) {
+    let rate = controller.sample_rate().unwrap_or(48_000) as f32;
+    let params = &device.params;
+    let spectrum = controller.spectrum(device.id);
+    let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
+    let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
+    let size = vec2(PLOT_SIZE[0], PLOT_SIZE[1]);
+    match device.kind {
+        DeviceKind::Eq => {
+            let (_, axes) = graphs::frequency_plot(
+                ui,
+                size,
+                EQ_RANGE,
+                |hz| eq::response_db(params, hz, rate),
+                level,
+            );
+            eq_handles(ui, device.id, params, &axes, actions);
+        }
+        DeviceKind::Filter => {
+            let (_, axes) = graphs::frequency_plot(
+                ui,
+                size,
+                FILTER_RANGE,
+                |hz| filter::response_db(params, hz, rate),
+                level,
+            );
+            filter_handle(ui, device.id, params, &axes, actions);
+        }
+        _ => {}
+    }
+}
+
+/// Give the value of parameter `index` of `params`, or the default of `infos`.
+fn value(infos: &[sounder_dsp::ParamInfo], params: &[f32], index: usize) -> f32 {
+    params.get(index).copied().unwrap_or(infos[index].default)
+}
+
+/// Show the band handles of an EQ curve.
+fn eq_handles(
+    ui: &mut Ui,
+    id: DeviceId,
+    params: &[f32],
+    axes: &FrequencyAxes,
+    actions: &mut Vec<Action>,
+) {
+    let infos = &eq::PARAMS;
+    for (label, freq, gain) in EQ_BANDS {
+        let hz = value(infos, params, freq);
+        let db = value(infos, params, gain);
+        let center = axes.point(hz, db);
+        let response = handle(ui, Id::unique(("eq handle", id.0, freq)), center, label);
+        if response.double_clicked() {
+            actions.push(Action::DeviceParam(id, gain, infos[gain].default));
+        } else if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let new_hz = infos[freq].clamp(axes.hz(pointer.x));
+            let new_db = infos[gain].clamp(axes.db(pointer.y));
+            actions.push(Action::DeviceParams(
+                id,
+                vec![(freq, new_hz), (gain, new_db)],
+            ));
+        }
+        response.on_hover_text(format!(
+            "{}: {}, {}\nDrag to change the frequency and the gain. Double-click: 0 dB.",
+            band_name(label),
+            infos[freq].format(hz),
+            infos[gain].format(db)
+        ));
+    }
+}
+
+/// Give the name of an EQ band for people.
+fn band_name(label: &str) -> &'static str {
+    match label {
+        "L" => "Low shelf",
+        "1" => "Peak band 1",
+        "2" => "Peak band 2",
+        _ => "High shelf",
+    }
+}
+
+/// Show the cutoff and resonance handle of a filter curve.
+fn filter_handle(
+    ui: &mut Ui,
+    id: DeviceId,
+    params: &[f32],
+    axes: &FrequencyAxes,
+    actions: &mut Vec<Action>,
+) {
+    let infos = &filter::PARAMS;
+    let cutoff = value(infos, params, filter::CUTOFF);
+    let resonance = value(infos, params, filter::RESONANCE);
+    let rect = axes.rect;
+    let (low, high) = RESONANCE_SPAN;
+    let y = rect.bottom() - rect.height() * (low + (high - low) * resonance);
+    let center = eframe::egui::pos2(axes.x(cutoff), y);
+    let response = handle(ui, Id::unique(("filter handle", id.0)), center, "");
+    if response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let new_cutoff = infos[filter::CUTOFF].clamp(axes.hz(pointer.x));
+        let height = (rect.bottom() - pointer.y) / rect.height();
+        let new_resonance = infos[filter::RESONANCE].clamp((height - low) / (high - low));
+        actions.push(Action::DeviceParams(
+            id,
+            vec![
+                (filter::CUTOFF, new_cutoff),
+                (filter::RESONANCE, new_resonance),
+            ],
+        ));
+    }
+    response.on_hover_text(format!(
+        "Cutoff {}, resonance {}\nDrag left and right for the cutoff, up and down for the resonance.",
+        infos[filter::CUTOFF].format(cutoff),
+        infos[filter::RESONANCE].format(resonance)
+    ));
+}
+
+/// Show one round handle at `center` with a short label. Give its response.
+fn handle(ui: &mut Ui, id: Id, center: eframe::egui::Pos2, label: &str) -> eframe::egui::Response {
+    let rect = Rect::from_center_size(center, vec2(HANDLE_RADIUS * 2.0, HANDLE_RADIUS * 2.0));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let active = response.hovered() || response.dragged();
+    let painter = ui.painter();
+    painter.circle_filled(center, HANDLE_RADIUS, graphs::handle_color(ui, active));
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(9.0),
+        ui.visuals().extreme_bg_color,
+    );
+    response
+}

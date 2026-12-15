@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use sounder_core::level::gain_to_db;
-use sounder_engine::{ChannelParam, TrackId};
+use sounder_engine::{ChannelParam, ChannelTarget, TrackId};
 use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
 
 use crate::console::{self, ConsoleCommand, PortChoice, SceneChoice};
@@ -728,10 +728,59 @@ fn print_cpu(controller: &Controller) {
         percent(load.peak),
         controller.threads()
     );
-    for track in controller.project().tracks() {
+    let project = controller.project();
+    for track in project.tracks() {
         let id = track.id.to_string();
-        let load = percent(load.track(track.id));
-        println!("{id:>4}  {load:>7}  {}", track.name);
+        let track_load = percent(load.track(track.id));
+        println!("{id:>4}  {track_load:>7}  {}", track.name);
+        if let (Some(instrument), Some(status)) =
+            (&track.instrument, controller.instrument_status(track.id))
+        {
+            println!(
+                "      {:>7}  {} (peak {}, {})",
+                percent(status.load),
+                instrument.name(),
+                peak_text(status.peak),
+                views::voices_text(status.voices)
+            );
+        }
+        print_device_loads(controller, ChannelTarget::Track(track.id));
+    }
+    for ret in project.returns() {
+        println!("{:>4}  {:>7}  {}", ret.id.to_string(), "", ret.name);
+        print_device_loads(controller, ChannelTarget::Return(ret.id));
+    }
+    println!("{:>4}  {:>7}  Master", "", "");
+    print_device_loads(controller, ChannelTarget::Master);
+}
+
+/// Show the CPU load, the output peak and the gain reduction of each device of a channel.
+fn print_device_loads(controller: &Controller, target: ChannelTarget) {
+    for device in controller.project().devices(target).unwrap_or_default() {
+        let Some(status) = controller.device_status(device.id) else {
+            continue;
+        };
+        let reduction = if status.reduction < 0.0 {
+            format!(", reduction {:.1} dB", status.reduction)
+        } else {
+            String::new()
+        };
+        println!(
+            "      {:>7}  {} {} (peak {}{reduction})",
+            percent(status.load),
+            device.id,
+            device.name(),
+            peak_text(status.peak)
+        );
+    }
+}
+
+/// Give a peak (a linear gain) as dB text, or "silence".
+fn peak_text(peak: f32) -> String {
+    if peak > 0.0 {
+        format!("{:.1} dB", gain_to_db(peak))
+    } else {
+        "silence".to_owned()
     }
 }
 

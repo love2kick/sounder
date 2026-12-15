@@ -158,11 +158,6 @@ impl Synth {
         &self.params
     }
 
-    /// The number of voices that make sound.
-    pub fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|v| !v.state.is_free()).count()
-    }
-
     fn update_envelopes(&mut self) {
         let p = self.params;
         for voice in &mut self.voices {
@@ -178,6 +173,10 @@ impl Synth {
 }
 
 impl Instrument for Synth {
+    fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|v| !v.state.is_free()).count()
+    }
+
     fn note_on(&mut self, pitch: u8, velocity: u8) {
         instrument::note_on(&mut self.voices, &mut self.clock, pitch, velocity);
         // The filter envelope follows the note start of a voice that continues the same note.

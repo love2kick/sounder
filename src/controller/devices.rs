@@ -396,6 +396,39 @@ impl Controller {
             .device(id)
             .ok_or_else(|| format!("No device {id}."))?;
         self.checkpoint("Device parameter", Some(&format!("device {id} {index}")));
+        self.apply_device_param(id, index, value)
+    }
+
+    /// Change more than one parameter of a device in one undo step, for
+    /// example the frequency and the gain of an EQ band from a handle drag.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or a parameter does not exist.
+    pub fn set_device_params(
+        &mut self,
+        id: DeviceId,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
+        self.project
+            .device(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
+        let key = format!("device {id} {}", indices.join(" "));
+        self.checkpoint("Device parameters", Some(&key));
+        for &(index, value) in changes {
+            self.apply_device_param(id, index, value)?;
+        }
+        Ok(())
+    }
+
+    /// Change a device parameter without an undo step. Give the clamped value.
+    fn apply_device_param(
+        &mut self,
+        id: DeviceId,
+        index: usize,
+        value: f32,
+    ) -> Result<f32, String> {
         let device = self
             .project
             .device_mut(id)

@@ -11,7 +11,8 @@ use sounder_model::{
 };
 
 use crate::clip::TransportFrame;
-use crate::graph::{BlockInput, MAX_BLOCK, RenderGraph};
+use crate::devices::DeviceMeter;
+use crate::graph::{BlockInput, InstrumentMeter, MAX_BLOCK, RenderGraph};
 use crate::metronome::Metronome;
 use crate::midi::{
     INPUT_CAPACITY, MidiClock, MidiMessage, ScheduledMidi, TimedMidi, input_frame, output_time,
@@ -49,6 +50,9 @@ const COMMAND_QUEUE_CAPACITY: usize = 1024;
 /// The number of status messages that the status queue holds. The meters
 /// send one message for each channel in each meter interval.
 const STATUS_QUEUE_CAPACITY: usize = 8192;
+
+/// The number of samples that the spectrum queue holds: about 170 ms at 48 kHz.
+const SCOPE_CAPACITY: usize = 8192;
 
 /// The time between two meter reports in seconds.
 const METER_INTERVAL_SECONDS: f32 = 0.03;
@@ -145,6 +149,10 @@ pub enum Command {
     SetDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
+    /// Send the output of an effect device to the spectrum queue
+    /// ([`EngineHandle::read_scope`]), or stop it (`None`). The engine keeps
+    /// the device after each graph swap.
+    SetScope(Option<DeviceId>),
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
@@ -171,6 +179,35 @@ pub enum Status {
     Scene(SceneStatus),
     /// A scene launch changed the tempo (BPM) or the time signature.
     Transport(f64, TimeSignature),
+    /// The meter values of an effect device over the last meter interval.
+    /// The processing time is a part of the audio time of the interval.
+    Device(DeviceId, DeviceStatus),
+    /// The meter values of the instrument of a MIDI track over the last meter interval.
+    Instrument(TrackId, InstrumentStatus),
+}
+
+/// The meter values of an effect device for the UI thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeviceStatus {
+    /// The highest absolute output sample, as a linear gain.
+    pub peak: f32,
+    /// The largest gain reduction in dB: 0 or less.
+    pub reduction: f32,
+    /// The processing time as a part of the audio time of the interval (1.0 = all of it).
+    pub load: f32,
+}
+
+/// The meter values of an instrument for the UI thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InstrumentStatus {
+    /// The highest absolute output sample, as a linear gain.
+    pub peak: f32,
+    /// The number of voices that make sound. A plugin tells 0.
+    pub voices: u16,
+    /// Tells if a note started in the interval.
+    pub notes: bool,
+    /// The processing time of the instrument and the clips as a part of the audio time.
+    pub load: f32,
 }
 
 /// The status of the engine after one block.
@@ -262,6 +299,7 @@ impl Default for EngineSettings {
 pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
+    scope: Consumer<f32>,
     returned: Consumer<Box<RenderGraph>>,
     midi_input: Option<Producer<TimedMidi>>,
     midi_output: Option<Consumer<TimedMidi>>,
@@ -282,6 +320,19 @@ impl EngineHandle {
     /// Give the next status message, or `None` if the status queue is empty.
     pub fn pop_status(&mut self) -> Option<Status> {
         self.status.pop().ok()
+    }
+
+    /// Move all samples of the spectrum queue to the end of `out`.
+    ///
+    /// The samples are the mono output of the device of [`Command::SetScope`].
+    pub fn read_scope(&mut self, out: &mut Vec<f32>) {
+        let count = self.scope.slots();
+        if let Ok(chunk) = self.scope.read_chunk(count) {
+            let (first, second) = chunk.as_slices();
+            out.extend_from_slice(first);
+            out.extend_from_slice(second);
+            chunk.commit_all();
+        }
     }
 
     /// Give the next old render graph that the engine replaced.
@@ -343,6 +394,10 @@ pub struct Engine {
     commands: Consumer<Command>,
     status: Producer<Status>,
     returned: Producer<Box<RenderGraph>>,
+    /// The spectrum queue while no device has it.
+    scope: Option<Producer<f32>>,
+    /// The device whose output goes to the spectrum queue.
+    scope_device: Option<DeviceId>,
 }
 
 impl Engine {
@@ -356,6 +411,7 @@ impl Engine {
         let (returned_tx, returned_rx) = RingBuffer::new(RETURN_QUEUE_CAPACITY);
         let (midi_input_tx, midi_input_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
         let (midi_output_tx, midi_output_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
+        let (scope_tx, scope_rx) = RingBuffer::new(SCOPE_CAPACITY);
         let ramp = SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate);
         let max_frequency = MAX_FREQUENCY.min(sample_rate * MAX_FREQUENCY_RATIO);
         let tone = settings.tone;
@@ -415,12 +471,15 @@ impl Engine {
             commands: command_rx,
             status: status_tx,
             returned: returned_tx,
+            scope: Some(scope_tx),
+            scope_device: None,
         };
         engine.volume.set_target(tone.volume.clamp(0.0, 1.0));
 
         let handle = EngineHandle {
             commands: command_tx,
             status: status_rx,
+            scope: scope_rx,
             returned: returned_rx,
             midi_input: Some(midi_input_tx),
             midi_output: Some(midi_output_rx),
@@ -609,11 +668,41 @@ impl Engine {
             self.graph.take_meters(|target, levels| {
                 let _ = status.push(Status::Meter(target, levels));
             });
+            let load = |nanos: u64| (nanos as f64 / interval_nanos) as f32;
             self.graph.take_loads(|track, nanos| {
-                let load = (nanos as f64 / interval_nanos) as f32;
-                let _ = status.push(Status::TrackLoad(track, load));
+                let _ = status.push(Status::TrackLoad(track, load(nanos)));
             });
+            self.graph.take_device_meters(|device, meter: DeviceMeter| {
+                let _ = status.push(Status::Device(
+                    device,
+                    DeviceStatus {
+                        peak: meter.peak,
+                        reduction: meter.reduction,
+                        load: load(meter.nanos),
+                    },
+                ));
+            });
+            self.graph
+                .take_instrument_meters(|track, meter: InstrumentMeter| {
+                    let _ = status.push(Status::Instrument(
+                        track,
+                        InstrumentStatus {
+                            peak: meter.peak,
+                            voices: meter.voices,
+                            notes: meter.notes,
+                            load: load(meter.nanos),
+                        },
+                    ));
+                });
         }
+    }
+
+    /// Give the spectrum queue to the device of the spectrum display, or keep it.
+    fn place_scope(&mut self, scope: Producer<f32>) {
+        self.scope = match self.scope_device {
+            Some(device) => self.graph.set_scope(device, scope).err(),
+            None => Some(scope),
+        };
     }
 
     /// Apply all commands that are in the queue now.
@@ -638,7 +727,11 @@ impl Engine {
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
                 Command::SwapGraph(mut graph) => {
                     graph.take_state_from(&mut self.graph);
-                    let old = std::mem::replace(&mut self.graph, graph);
+                    let mut old = std::mem::replace(&mut self.graph, graph);
+                    // The old graph goes to the UI thread: the spectrum queue stays here.
+                    if let Some(scope) = old.take_scope().or_else(|| self.graph.take_scope()) {
+                        self.place_scope(scope);
+                    }
                     self.return_graph(old);
                     match self.graph.scene_map() {
                         Some(map) => self.scenes.remap(map),
@@ -647,6 +740,12 @@ impl Engine {
                 }
                 Command::SetChannel(target, param) => {
                     self.graph.set_channel(target, param);
+                }
+                Command::SetScope(device) => {
+                    self.scope_device = device;
+                    if let Some(scope) = self.scope.take().or_else(|| self.graph.take_scope()) {
+                        self.place_scope(scope);
+                    }
                 }
                 Command::SetSend {
                     track,
@@ -1200,6 +1299,98 @@ mod tests {
                 .any(|(t, l)| *t == ChannelTarget::Track(TrackId(1)) && l.peak[0] > 0.49)
         );
         assert!(meters.iter().any(|(t, _)| *t == ChannelTarget::Master));
+    }
+
+    #[test]
+    fn device_and_instrument_meters_arrive_in_status_queue() {
+        use sounder_dsp::effects::compressor;
+        use sounder_model::{DeviceKind, InstrumentKind, InstrumentModel};
+
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let mut project = constant_project(&[0.5]);
+        let mut params = sounder_dsp::param::defaults(&compressor::PARAMS);
+        params[compressor::THRESHOLD] = -30.0;
+        let comp = project
+            .add_device(
+                ChannelTarget::Track(TrackId(1)),
+                DeviceKind::Compressor,
+                params,
+            )
+            .unwrap();
+        let synth = project.add_midi_track(
+            "synth",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Synth,
+                params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
+                samples: Vec::new(),
+                plugin: None,
+            }),
+        );
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::Play).unwrap();
+        handle.send(Command::TrackNote(synth, 60, 100)).unwrap();
+        handle.send(Command::TrackNote(synth, 64, 100)).unwrap();
+        last_stereo_frame(&mut engine, 20); // more than 30 ms
+        let all: Vec<Status> = std::iter::from_fn(|| handle.pop_status()).collect();
+        let device = all
+            .iter()
+            .find_map(|s| match s {
+                Status::Device(id, status) if *id == comp => Some(*status),
+                _ => None,
+            })
+            .unwrap();
+        // 0.5 is -6 dB: 24 dB over the threshold at ratio 4 gives 18 dB of reduction.
+        assert!(device.reduction < -12.0, "{device:?}");
+        assert!(device.peak > 0.0 && device.peak < 0.5);
+        assert!(device.load > 0.0);
+        let instrument = all
+            .iter()
+            .find_map(|s| match s {
+                Status::Instrument(id, status) if *id == synth => Some(*status),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(instrument.voices, 2);
+        assert!(instrument.notes && instrument.peak > 0.0 && instrument.load > 0.0);
+    }
+
+    #[test]
+    fn scope_sends_device_output_and_follows_swaps() {
+        use sounder_model::DeviceKind;
+
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let mut project = constant_project(&[0.5]);
+        let params = sounder_dsp::param::defaults(&sounder_dsp::effects::utility::PARAMS);
+        let utility = project
+            .add_device(
+                ChannelTarget::Track(TrackId(1)),
+                DeviceKind::Utility,
+                params,
+            )
+            .unwrap();
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::SetScope(Some(utility))).unwrap();
+        handle.send(Command::Play).unwrap();
+        last_stereo_frame(&mut engine, 4);
+        let mut samples = Vec::new();
+        handle.read_scope(&mut samples);
+        assert_eq!(samples.len(), 4 * BLOCK_FRAMES);
+        // The clip has +0.5 left and -0.5 right: the mono sum is 0.
+        assert!(samples.iter().all(|s| s.abs() < 1e-6));
+
+        handle
+            .send(Command::SwapGraph(crate::graph::compile(&project, 48_000)))
+            .unwrap();
+        last_stereo_frame(&mut engine, 2);
+        samples.clear();
+        handle.read_scope(&mut samples);
+        assert_eq!(samples.len(), 2 * BLOCK_FRAMES);
+
+        handle.send(Command::SetScope(None)).unwrap();
+        last_stereo_frame(&mut engine, 2);
+        samples.clear();
+        handle.read_scope(&mut samples);
+        assert!(samples.is_empty());
     }
 
     #[test]

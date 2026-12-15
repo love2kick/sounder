@@ -116,6 +116,26 @@ impl Biquad {
         (self.channel(0, left), self.channel(1, right))
     }
 
+    /// Give the gain of the filter in dB at a frequency in Hz, for a sample rate in Hz.
+    ///
+    /// The value comes from the coefficients, not from a signal: the user
+    /// interface draws the response curve with it.
+    pub fn response_db(&self, hz: f32, rate: f32) -> f32 {
+        let c = self.coefficients;
+        let w = 2.0 * std::f64::consts::PI * f64::from(hz) / f64::from(rate);
+        let (sin1, cos1) = w.sin_cos();
+        let (sin2, cos2) = (2.0 * w).sin_cos();
+        // H(z) at z = e^jw: (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2).
+        let part = |x0: f32, x1: f32, x2: f32| {
+            let (x0, x1, x2) = (f64::from(x0), f64::from(x1), f64::from(x2));
+            let re = x0 + x1 * cos1 + x2 * cos2;
+            let im = -x1 * sin1 - x2 * sin2;
+            re * re + im * im
+        };
+        let power = part(c.b0, c.b1, c.b2) / part(1.0, c.a1, c.a2);
+        (10.0 * power.log10()) as f32
+    }
+
     /// Clear the filter memory.
     pub fn reset(&mut self) {
         self.state = [[0.0; 2]; 2];
@@ -162,6 +182,20 @@ mod tests {
         filter.set(BiquadShape::Peak, 1_000.0, 1.0, 6.0, RATE);
         assert!((gain_db(&mut filter, 1_000.0) - 6.0).abs() < 0.2);
         assert!(gain_db(&mut filter, 50.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn response_matches_signal_gain() {
+        let mut filter = Biquad::new();
+        filter.set(BiquadShape::Peak, 1_000.0, 2.0, -9.0, RATE);
+        for hz in [100.0, 800.0, 1_000.0, 5_000.0] {
+            let calculated = filter.response_db(hz, RATE);
+            assert!(
+                (calculated - gain_db(&mut filter, hz)).abs() < 0.1,
+                "{hz} Hz"
+            );
+        }
+        assert!((filter.response_db(1_000.0, RATE) + 9.0).abs() < 0.01);
     }
 
     #[test]

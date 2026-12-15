@@ -62,7 +62,7 @@ use crate::automation::{
     AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_lanes,
 };
 use crate::clip::{ClipPlayer, TransportFrame};
-use crate::devices::DeviceChain;
+use crate::devices::{DeviceChain, DeviceMeter};
 use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, ScheduledMidi, TimedMidi};
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
@@ -119,6 +119,19 @@ impl SendNode {
             }
         }
     }
+}
+
+/// The meter values of the instrument of a MIDI track over one meter interval.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct InstrumentMeter {
+    /// The highest absolute output sample of the instrument, as a linear gain.
+    pub peak: f32,
+    /// The number of voices that make sound at the end of the interval.
+    pub voices: u16,
+    /// Tells if a note started in the interval. A track without an instrument also tells it.
+    pub notes: bool,
+    /// The processing time of the instrument and the clips of the track in nanoseconds.
+    pub nanos: u64,
 }
 
 /// The instrument of a MIDI track in the render graph.
@@ -250,12 +263,15 @@ struct TrackNode {
     sends: Vec<SendNode>,
     /// The delay of the direct path to the master: the latency of the slowest return chain.
     direct: DelayLine,
+    /// The input of the device chain for each frame of the block, then its output.
+    chain: Box<[(f32, f32)]>,
     /// The direct output (to the master) of each frame of the block.
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
     send_out: Box<[(f32, f32)]>,
-    /// The separate outputs of the instrument for the current frame, one for
-    /// each return track. Empty if the instrument has no separate outputs.
+    /// The separate outputs of the instrument for each frame of the block:
+    /// frame-major, one value for each return track. Empty if the instrument
+    /// has no separate outputs.
     aux: Box<[(f32, f32)]>,
     /// The delays that bring the separate outputs to the latency of the track.
     aux_delays: Box<[DelayLine]>,
@@ -267,6 +283,8 @@ struct TrackNode {
     recorded: Vec<RecordedEvent>,
     /// The processing time since the last load report, in nanoseconds.
     busy_nanos: u64,
+    /// The instrument meter of the current meter interval.
+    instrument_meter: InstrumentMeter,
     /// The transport generation of the last transport report to the devices.
     transport_generation: u64,
     /// Tells if the track must run on the audio thread: it has a plugin.
@@ -280,8 +298,8 @@ struct ReturnNode {
     /// The delay that brings this return track to the latency of the slowest return chain.
     compensation: DelayLine,
     strip: ChannelStrip,
-    /// The sum of the sends for the current frame.
-    input: (f32, f32),
+    /// The sum of the sends for each frame of the block, then the output of the device chain.
+    block: Box<[(f32, f32)]>,
 }
 
 /// The compiled mix. The engine processes it one frame at a time.
@@ -291,6 +309,8 @@ pub struct RenderGraph {
     returns: Vec<ReturnNode>,
     master_devices: DeviceChain,
     master: ChannelStrip,
+    /// The sum into the master for each frame of the block, then the output of the master chain.
+    master_block: Box<[(f32, f32)]>,
     /// The total latency in frames: slowest track chain + slowest return chain + master chain.
     latency: u32,
     /// The samples per tick that the devices know, to tell them a tempo change.
@@ -471,10 +491,11 @@ pub fn compile_with(
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
                 direct: DelayLine::new(return_latency as usize),
+                chain: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
-                aux: vec![(0.0, 0.0); aux_count].into_boxed_slice(),
+                aux: vec![(0.0, 0.0); MAX_BLOCK * aux_count].into_boxed_slice(),
                 aux_delays: (0..aux_count)
                     .map(|_| DelayLine::new(track_latency as usize))
                     .collect(),
@@ -482,6 +503,7 @@ pub fn compile_with(
                 midi_cursor: 0,
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
                 busy_nanos: 0,
+                instrument_meter: InstrumentMeter::default(),
                 transport_generation: u64::MAX,
                 audio_thread_only,
             }
@@ -499,7 +521,7 @@ pub fn compile_with(
             compensation: DelayLine::new((return_latency - devices.latency()) as usize),
             devices,
             strip: ChannelStrip::new(&ret.channel, rate),
-            input: (0.0, 0.0),
+            block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
         })
         .collect();
 
@@ -510,6 +532,7 @@ pub fn compile_with(
         returns,
         master_devices,
         master: ChannelStrip::new(project.master(), rate),
+        master_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
         latency,
         tempo: 0.0,
         automation_countdown: 0,
@@ -881,6 +904,51 @@ impl RenderGraph {
         }
     }
 
+    /// Give the meter values of each effect device to `report` and start a new meter interval.
+    pub(crate) fn take_device_meters(&mut self, mut report: impl FnMut(DeviceId, DeviceMeter)) {
+        for chain in self.chains_mut() {
+            chain.take_meters(&mut report);
+        }
+    }
+
+    /// Give the instrument meter of each MIDI track to `report` and start a new meter interval.
+    pub(crate) fn take_instrument_meters(
+        &mut self,
+        mut report: impl FnMut(TrackId, InstrumentMeter),
+    ) {
+        for track in self.tracks.iter_mut().filter(|t| t.midi) {
+            let mut meter = std::mem::take(&mut track.instrument_meter);
+            if let Some(node) = &track.instrument {
+                meter.voices = node.instrument.active_voices().min(usize::from(u16::MAX)) as u16;
+            }
+            report(track.id, meter);
+        }
+    }
+
+    /// Send the output of device `id` to the spectrum queue `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Gives the queue back if the graph has no such device.
+    pub(crate) fn set_scope(
+        &mut self,
+        id: DeviceId,
+        mut scope: Producer<f32>,
+    ) -> Result<(), Producer<f32>> {
+        for chain in self.chains_mut() {
+            match chain.set_scope(id, scope) {
+                Ok(()) => return Ok(()),
+                Err(back) => scope = back,
+            }
+        }
+        Err(scope)
+    }
+
+    /// Take the spectrum queue back from the device that has it.
+    pub(crate) fn take_scope(&mut self) -> Option<Producer<f32>> {
+        self.chains_mut().find_map(DeviceChain::take_scope)
+    }
+
     /// Give the recordings that ended. `report` gives `false` if it cannot take more now.
     pub(crate) fn take_recordings(
         &mut self,
@@ -1095,33 +1163,52 @@ impl RenderGraph {
             }
         }
 
+        self.mix_block(frames, mix);
+        self.send_midi_output(input, frames, midi_out);
+    }
+
+    /// Mix the track outputs of the block through the return tracks and the master into `mix`.
+    ///
+    /// The sums add the tracks in their order and then the return tracks in
+    /// their order, as frame by frame. The return tracks and the master have
+    /// no automation, so their chains process the whole block at once.
+    fn mix_block(&mut self, frames: usize, mix: &mut [(f32, f32)]) {
         let returns = self.returns.len();
-        for (frame, out) in mix.iter_mut().enumerate().take(frames) {
-            for ret in &mut self.returns {
-                ret.input = (0.0, 0.0);
+        for frame in 0..frames {
+            for (index, ret) in self.returns.iter_mut().enumerate() {
+                let mut sum = (0.0, 0.0);
+                for track in &self.tracks {
+                    let send = track.send_out[frame * returns + index];
+                    sum.0 += send.0;
+                    sum.1 += send.1;
+                }
+                ret.block[frame] = sum;
             }
             let mut sum = (0.0, 0.0);
             for track in &self.tracks {
-                let sends = &track.send_out[frame * returns..(frame + 1) * returns];
-                for (ret, send) in self.returns.iter_mut().zip(sends) {
-                    ret.input.0 += send.0;
-                    ret.input.1 += send.1;
-                }
                 let direct = track.direct_out[frame];
                 sum.0 += direct.0;
                 sum.1 += direct.1;
             }
-            for ret in &mut self.returns {
-                let (left, right) = ret.devices.process(ret.input.0, ret.input.1);
-                let (left, right) = ret.compensation.process(left, right);
+            self.master_block[frame] = sum;
+        }
+        for ret in &mut self.returns {
+            ret.devices.process_block(&mut ret.block[..frames]);
+            for (frame, sum) in ret.block[..frames]
+                .iter()
+                .zip(&mut self.master_block[..frames])
+            {
+                let (left, right) = ret.compensation.process(frame.0, frame.1);
                 let (_, post) = ret.strip.process(left, right);
                 sum.0 += post.0;
                 sum.1 += post.1;
             }
-            let (left, right) = self.master_devices.process(sum.0, sum.1);
-            *out = self.master.process(left, right).1;
         }
-        self.send_midi_output(input, frames, midi_out);
+        self.master_devices
+            .process_block(&mut self.master_block[..frames]);
+        for (out, frame) in mix.iter_mut().zip(&self.master_block[..frames]) {
+            *out = self.master.process(frame.0, frame.1).1;
+        }
     }
 
     /// Send the MIDI output events of all tracks in frame order, then clear them.
@@ -1191,6 +1278,12 @@ impl TrackNode {
     ///
     /// The track reads only its own data and the context, so tracks can run on
     /// different threads at the same time. Does not allocate.
+    ///
+    /// The block goes in parts that end before each transport jump and, if
+    /// the track has automation lanes, before each automation read. In each part, the clips and the instrument make the input
+    /// of the device chain frame by frame, the chain processes the part, and the
+    /// channel processes the result frame by frame. No parameter changes inside
+    /// a part, so the result is the same as frame by frame.
     fn process_block(&mut self, context: &TrackContext<'_>) {
         let started = Instant::now();
         let input = context.input;
@@ -1198,97 +1291,144 @@ impl TrackNode {
         let mut next_input = input
             .midi_in
             .partition_point(|m| m.frame < input.frame_offset);
-        for frame in 0..frames {
-            let transport = input.transports[frame];
-            let index = input.frame_offset + frame;
-            while let Some(message) = input.midi_in.get(next_input).filter(|m| m.frame <= index) {
-                self.midi_input(message, &transport, context);
-                next_input += 1;
+        // Without lanes an automation read changes nothing: the parts can be longer.
+        let automated =
+            !self.automation.is_empty() || self.slot_automation.iter().any(|l| !l.is_empty());
+        let mut start = 0;
+        while start < frames {
+            let sources = Instant::now();
+            let mut end = start;
+            while end < frames && (end == start || !self.part_ends_at(end, automated, context)) {
+                self.source_frame(end, &mut next_input, context);
+                end += 1;
             }
-            let ahead = TransportFrame {
-                position: transport.position + context.read_ahead,
-                read_ahead: context.read_ahead,
-                ..transport
-            };
-            if frame == 0 || ahead.generation != self.transport_generation {
-                self.transport_generation = ahead.generation;
-                let info = transport_info(&ahead, input.signature, context.sample_rate);
-                self.devices.set_transport(&info);
-                if let Some(node) = &mut self.instrument {
-                    node.instrument.set_transport(&info);
-                }
+            if self.instrument.is_some() {
+                // The time of the clips and the instrument: the instrument uses most of it.
+                self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
             }
-            if context.reads_automation(frame)
-                && self.read_automation(ahead.position, ahead.samples_per_tick)
-            {
-                self.strip.update_activity(context.track_solo);
+            self.devices.process_block(&mut self.chain[start..end]);
+            for frame in start..end {
+                self.channel_frame(frame, context);
             }
-
-            let level = self.session.next_arrangement_level();
-            let (mut arr_left, mut arr_right) = (0.0, 0.0);
-            for (_, player) in &mut self.players {
-                let (left, right) = player.next_frame(&ahead);
-                arr_left += left;
-                arr_right += right;
-            }
-            let arrangement = self.session.is_arrangement();
-            for (_, player) in &mut self.midi_players {
-                player.set_enabled(arrangement);
-                player.next_frame(&ahead, &mut self.notes);
-            }
-            let (session_left, session_right) =
-                self.session
-                    .process(&ahead, input.grid, input.signature, &mut self.notes);
-            if !self.midi_fx.is_empty() {
-                self.midi_fx.process(&mut self.notes, &ahead);
-            }
-            for &event in self.notes.events() {
-                if let Some(node) = &mut self.instrument {
-                    match event {
-                        MidiEvent::NoteOn { pitch, velocity } => {
-                            node.instrument.note_on(pitch, velocity);
-                        }
-                        MidiEvent::NoteOff { pitch } => node.instrument.note_off(pitch),
-                        MidiEvent::Control { kind, value } => node.instrument.control(kind, value),
-                    }
-                }
-                if let Some((port, channel)) = self.output
-                    && port != NO_PORT
-                    && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY
-                {
-                    let message = MidiMessage::from_event(channel, event);
-                    self.midi_events.push((frame, port, message));
-                }
-            }
-            let (inst_left, inst_right) = match &mut self.instrument {
-                Some(node) if !self.aux.is_empty() => {
-                    self.aux.fill((0.0, 0.0));
-                    node.instrument.next_frame_aux(&mut self.aux)
-                }
-                Some(node) => node.instrument.next_frame(),
-                None => (0.0, 0.0),
-            };
-            self.notes.clear();
-            let left = arr_left * level + session_left + inst_left;
-            let right = arr_right * level + session_right + inst_right;
-            let (left, right) = self.devices.process(left, right);
-            let (left, right) = self.compensation.process(left, right);
-            let (pre, post) = self.strip.process(left, right);
-            let sends = &mut self.send_out[frame * context.returns..(frame + 1) * context.returns];
-            for (send, out) in self.sends.iter_mut().zip(sends.iter_mut()) {
-                let level = send.next_level();
-                let source = if send.pre_fader { pre } else { post };
-                *out = (source.0 * level, source.1 * level);
-            }
-            // The separate outputs skip the device chain and the channel of the track.
-            for ((out, aux), delay) in sends.iter_mut().zip(&self.aux).zip(&mut self.aux_delays) {
-                let (left, right) = delay.process(aux.0, aux.1);
-                out.0 += left;
-                out.1 += right;
-            }
-            self.direct_out[frame] = self.direct.process(post.0, post.1);
+            start = end;
         }
         self.busy_nanos += started.elapsed().as_nanos() as u64;
+    }
+
+    /// Tell if a part of the block ends before frame `frame`: the frame reads
+    /// the automation of an `automated` track, or the transport jumps at the frame.
+    fn part_ends_at(&self, frame: usize, automated: bool, context: &TrackContext<'_>) -> bool {
+        (automated && context.reads_automation(frame))
+            || context.input.transports[frame].generation != self.transport_generation
+    }
+
+    /// Make the input of the device chain for frame `frame`: the MIDI input,
+    /// the automation, the clips and the instrument.
+    fn source_frame(&mut self, frame: usize, next_input: &mut usize, context: &TrackContext<'_>) {
+        let input = context.input;
+        let transport = input.transports[frame];
+        let index = input.frame_offset + frame;
+        while let Some(message) = input.midi_in.get(*next_input).filter(|m| m.frame <= index) {
+            self.midi_input(message, &transport, context);
+            *next_input += 1;
+        }
+        let ahead = TransportFrame {
+            position: transport.position + context.read_ahead,
+            read_ahead: context.read_ahead,
+            ..transport
+        };
+        if frame == 0 || ahead.generation != self.transport_generation {
+            self.transport_generation = ahead.generation;
+            let info = transport_info(&ahead, input.signature, context.sample_rate);
+            self.devices.set_transport(&info);
+            if let Some(node) = &mut self.instrument {
+                node.instrument.set_transport(&info);
+            }
+        }
+        if context.reads_automation(frame)
+            && self.read_automation(ahead.position, ahead.samples_per_tick)
+        {
+            self.strip.update_activity(context.track_solo);
+        }
+
+        let level = self.session.next_arrangement_level();
+        let (mut arr_left, mut arr_right) = (0.0, 0.0);
+        for (_, player) in &mut self.players {
+            let (left, right) = player.next_frame(&ahead);
+            arr_left += left;
+            arr_right += right;
+        }
+        let arrangement = self.session.is_arrangement();
+        for (_, player) in &mut self.midi_players {
+            player.set_enabled(arrangement);
+            player.next_frame(&ahead, &mut self.notes);
+        }
+        let (session_left, session_right) =
+            self.session
+                .process(&ahead, input.grid, input.signature, &mut self.notes);
+        if !self.midi_fx.is_empty() {
+            self.midi_fx.process(&mut self.notes, &ahead);
+        }
+        for &event in self.notes.events() {
+            if matches!(event, MidiEvent::NoteOn { .. }) {
+                self.instrument_meter.notes = true;
+            }
+            if let Some(node) = &mut self.instrument {
+                match event {
+                    MidiEvent::NoteOn { pitch, velocity } => {
+                        node.instrument.note_on(pitch, velocity);
+                    }
+                    MidiEvent::NoteOff { pitch } => node.instrument.note_off(pitch),
+                    MidiEvent::Control { kind, value } => node.instrument.control(kind, value),
+                }
+            }
+            if let Some((port, channel)) = self.output
+                && port != NO_PORT
+                && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY
+            {
+                let message = MidiMessage::from_event(channel, event);
+                self.midi_events.push((frame, port, message));
+            }
+        }
+        let (inst_left, inst_right) = match &mut self.instrument {
+            Some(node) if !self.aux.is_empty() => {
+                let count = self.aux_delays.len();
+                let aux = &mut self.aux[frame * count..(frame + 1) * count];
+                aux.fill((0.0, 0.0));
+                node.instrument.next_frame_aux(aux)
+            }
+            Some(node) => node.instrument.next_frame(),
+            None => (0.0, 0.0),
+        };
+        self.notes.clear();
+        let meter = &mut self.instrument_meter;
+        meter.peak = meter.peak.max(inst_left.abs()).max(inst_right.abs());
+        let left = arr_left * level + session_left + inst_left;
+        let right = arr_right * level + session_right + inst_right;
+        self.chain[frame] = (left, right);
+    }
+
+    /// Process frame `frame` of the device chain output through the channel
+    /// and the sends into the outputs of the block.
+    fn channel_frame(&mut self, frame: usize, context: &TrackContext<'_>) {
+        let (left, right) = self.chain[frame];
+        let (left, right) = self.compensation.process(left, right);
+        let (pre, post) = self.strip.process(left, right);
+        let sends = &mut self.send_out[frame * context.returns..(frame + 1) * context.returns];
+        for (send, out) in self.sends.iter_mut().zip(sends.iter_mut()) {
+            let level = send.next_level();
+            let source = if send.pre_fader { pre } else { post };
+            *out = (source.0 * level, source.1 * level);
+        }
+        // The separate outputs skip the device chain and the channel of the track.
+        let count = self.aux_delays.len();
+        let aux = &self.aux[frame * count..(frame + 1) * count];
+        for ((out, aux), delay) in sends.iter_mut().zip(aux).zip(&mut self.aux_delays) {
+            let (left, right) = delay.process(aux.0, aux.1);
+            out.0 += left;
+            out.1 += right;
+        }
+        self.direct_out[frame] = self.direct.process(post.0, post.1);
     }
 
     /// Give a MIDI input message to the track if its input route accepts it.

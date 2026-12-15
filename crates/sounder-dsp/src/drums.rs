@@ -468,11 +468,6 @@ impl DrumMachine {
         &self.params
     }
 
-    /// The number of voices that make sound.
-    pub fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|v| !v.amp.is_idle()).count()
-    }
-
     /// Give the pad that a MIDI note plays, or `None`.
     pub fn pad_for_note(&self, note: u8) -> Option<usize> {
         self.note_map
@@ -724,6 +719,10 @@ impl DrumMachine {
 }
 
 impl Instrument for DrumMachine {
+    fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|v| !v.amp.is_idle()).count()
+    }
+
     fn note_on(&mut self, pitch: u8, velocity: u8) {
         if let Some(pad) = self.pad_for_note(pitch) {
             self.trigger(pad, velocity);

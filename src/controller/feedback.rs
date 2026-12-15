@@ -1,0 +1,175 @@
+//! The visual feedback of the devices for the views: output peaks, gain
+//! reduction, voices, MIDI activity, CPU load and the spectrum of one device.
+//!
+//! The engine sends the meter values of each device and instrument about
+//! every 30 ms. One device at a time sends its output samples for the
+//! spectrum display: the device panel tells which one (the first open EQ or
+//! filter of the channel that it shows).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use sounder_engine::{Command, DeviceId, DeviceStatus, InstrumentStatus, TrackId};
+use sounder_ui::spectrum::Spectrum;
+
+use super::Controller;
+
+/// The time that the MIDI activity mark stays on after a note start.
+const ACTIVITY_HOLD: Duration = Duration::from_millis(150);
+
+/// The time between two spectrum analyses.
+const SPECTRUM_INTERVAL: Duration = Duration::from_millis(30);
+
+/// The feedback state of the controller. See the module documentation.
+pub(crate) struct Feedback {
+    devices: HashMap<DeviceId, DeviceStatus>,
+    instruments: HashMap<TrackId, InstrumentStatus>,
+    /// The time of the last note start of each MIDI track.
+    notes: HashMap<TrackId, Instant>,
+    /// The device of the spectrum display.
+    scope: Option<DeviceId>,
+    spectrum: Spectrum,
+    /// The samples from the engine since the last analysis.
+    samples: Vec<f32>,
+    last_analysis: Instant,
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        Self {
+            devices: HashMap::new(),
+            instruments: HashMap::new(),
+            notes: HashMap::new(),
+            scope: None,
+            spectrum: Spectrum::default(),
+            samples: Vec::new(),
+            last_analysis: Instant::now(),
+        }
+    }
+}
+
+impl Feedback {
+    /// Keep the meter values of an effect device.
+    pub(crate) fn device(&mut self, id: DeviceId, status: DeviceStatus) {
+        self.devices.insert(id, status);
+    }
+
+    /// Keep the meter values of an instrument.
+    pub(crate) fn instrument(&mut self, track: TrackId, status: InstrumentStatus) {
+        if status.notes {
+            self.notes.insert(track, Instant::now());
+        }
+        self.instruments.insert(track, status);
+    }
+}
+
+impl Controller {
+    /// The last meter values of an effect device, or `None` before the first report.
+    pub fn device_status(&self, id: DeviceId) -> Option<DeviceStatus> {
+        self.feedback.devices.get(&id).copied()
+    }
+
+    /// The last meter values of the instrument of a MIDI track, or `None` before the first report.
+    pub fn instrument_status(&self, track: TrackId) -> Option<InstrumentStatus> {
+        self.feedback.instruments.get(&track).copied()
+    }
+
+    /// Tell if a note started on a MIDI track a short time ago.
+    pub fn midi_activity(&self, track: TrackId) -> bool {
+        self.feedback
+            .notes
+            .get(&track)
+            .is_some_and(|at| at.elapsed() < ACTIVITY_HOLD)
+    }
+
+    /// Show the spectrum of the output of a device, or of no device (`None`).
+    ///
+    /// The engine sends the samples of only one device. A change clears the display.
+    pub fn set_scope(&mut self, device: Option<DeviceId>) {
+        if self.feedback.scope == device {
+            return;
+        }
+        self.feedback.scope = device;
+        self.feedback.spectrum.clear();
+        self.feedback.samples.clear();
+        self.send(Command::SetScope(device));
+    }
+
+    /// The device of the spectrum display, or `None`.
+    pub fn scope(&self) -> Option<DeviceId> {
+        self.feedback.scope
+    }
+
+    /// The spectrum of a device, if the display shows this device.
+    pub fn spectrum(&self, device: DeviceId) -> Option<&Spectrum> {
+        (self.feedback.scope == Some(device)).then_some(&self.feedback.spectrum)
+    }
+
+    /// Tell the new engine the device of the spectrum display.
+    pub(super) fn send_scope(&mut self) {
+        if self.feedback.scope.is_some() {
+            self.send(Command::SetScope(self.feedback.scope));
+        }
+    }
+
+    /// Read the spectrum samples of the engine and analyze them at most every 30 ms.
+    pub(super) fn spectrum_tick(&mut self) {
+        let Some(audio) = &mut self.audio else {
+            return;
+        };
+        let feedback = &mut self.feedback;
+        audio.engine.read_scope(&mut feedback.samples);
+        let elapsed = feedback.last_analysis.elapsed();
+        if feedback.scope.is_none() || elapsed < SPECTRUM_INTERVAL {
+            return;
+        }
+        feedback.last_analysis = Instant::now();
+        feedback.spectrum.push(&feedback.samples);
+        feedback.samples.clear();
+        feedback.spectrum.update(elapsed.as_secs_f32());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::{DeviceId, InstrumentStatus, TrackId};
+
+    use crate::controller::offline_controller;
+
+    #[test]
+    fn note_starts_light_the_activity_mark() {
+        let mut controller = offline_controller();
+        let track = TrackId(3);
+        let quiet = InstrumentStatus {
+            peak: 0.0,
+            voices: 0,
+            notes: false,
+            load: 0.0,
+        };
+        controller.feedback.instrument(track, quiet);
+        assert!(!controller.midi_activity(track));
+        controller.feedback.instrument(
+            track,
+            InstrumentStatus {
+                notes: true,
+                voices: 2,
+                ..quiet
+            },
+        );
+        assert!(controller.midi_activity(track));
+        assert_eq!(controller.instrument_status(track).unwrap().voices, 2);
+    }
+
+    #[test]
+    fn spectrum_belongs_to_the_scope_device() {
+        let mut controller = offline_controller();
+        let (eq, other) = (DeviceId(4), DeviceId(5));
+        assert!(controller.spectrum(eq).is_none());
+        controller.set_scope(Some(eq));
+        assert_eq!(controller.scope(), Some(eq));
+        assert!(controller.spectrum(eq).is_some());
+        assert!(controller.spectrum(other).is_none());
+        controller.set_scope(None);
+        assert!(controller.spectrum(eq).is_none());
+    }
+}

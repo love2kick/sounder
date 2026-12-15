@@ -77,11 +77,6 @@ impl Compressor {
         compressor
     }
 
-    /// The current gain reduction in dB. 0 means no reduction.
-    pub fn gain_reduction(&self) -> f32 {
-        self.reduction
-    }
-
     fn update_times(&mut self) {
         let coefficient = |seconds: f32| (-1.0 / (seconds * self.rate)).exp();
         self.attack = coefficient(self.ramps.target(ATTACK));
@@ -137,6 +132,10 @@ impl Device for Compressor {
 
     fn latency(&self) -> u32 {
         self.lookahead.frames() as u32
+    }
+
+    fn gain_reduction(&self) -> f32 {
+        self.reduction
     }
 
     fn reset(&mut self) {

@@ -19,6 +19,12 @@ pub struct SvfOutput {
     pub high: f32,
 }
 
+/// Give the damping `k` (1 / Q) of a resonance from 0 to 1: Q goes from 0.5 to 25.
+pub fn damping(resonance: f32) -> f32 {
+    let resonance = resonance.clamp(0.0, 1.0);
+    1.0 / (0.5 + 24.5 * resonance * resonance)
+}
+
 /// A state variable filter with resonance: low-pass, band-pass and high-pass outputs.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Svf {
@@ -55,8 +61,7 @@ impl Svf {
     ) -> SvfOutput {
         let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
         let g = (PI * cutoff / sample_rate).tan();
-        // Q from 0.5 (resonance 0) to 25 (resonance 1).
-        let k = 1.0 / (0.5 + 24.5 * resonance.clamp(0.0, 1.0) * resonance.clamp(0.0, 1.0));
+        let k = damping(resonance);
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         let a3 = g * a2;

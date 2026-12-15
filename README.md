@@ -186,7 +186,9 @@ cargo test --workspace
   open. Else it asks every 100 ms, so the controller still follows the device
   and the imports.
 - `sounder-ui` has the widgets (fader, pan slider, meters, the knob of
-  `knob.rs`) and the display logic (scales, meter ballistics, text formats).
+  `knob.rs`, device meter, gain reduction bar, activity mark), the graphs
+  (`graphs.rs`: frequency plot, envelope) and the display logic (scales,
+  meter ballistics, text formats, the spectrum analyzer of `spectrum.rs`).
   It depends only on `egui` and `sounder-core`. It has no engine types: the
   knob works with a position from 0 to 1, the caller maps it to the value.
 - `src/gui/params.rs` has the parameter controls of the device panel: knobs
@@ -308,9 +310,17 @@ cargo test --workspace
    metronome and the test tone for each frame and keeps the values.
 2. Each track then processes the whole block into its own buffers: the
    direct output and one output for each send. MIDI input, recorded notes
-   and MIDI output go into buffers of the track with their frame.
-3. Then the audio thread mixes the block frame by frame in the track order:
-   sends into return tracks, return tracks, master, limiter.
+   and MIDI output go into buffers of the track with their frame. The track
+   does this in parts. A part ends before a transport jump and, for a track
+   with automation lanes, before each automation read (every 32 frames). In
+   a part, the clips and the instrument make the chain input frame by frame,
+   the device chain processes the part one device after the other, and the
+   channel (volume, pan, sends) processes it frame by frame.
+3. Then the audio thread sums the sends into the return tracks and the
+   direct outputs into the master, in the track order. The return chains
+   and the master chain process the whole block (they have no automation),
+   then the limiter. The sums have the same order as frame by frame, so the
+   output did not change to the bit.
 4. Step 2 does not depend on other tracks. A `WorkerPool`
    (`sounder-engine/src/workers.rs`) can do it on several threads:
    - The UI thread starts a fixed number of threads. The pool never
@@ -347,6 +357,33 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   engine sends the load of each track (`Status::TrackLoad`).
 - The controller averages the engine load over 0.5 s and keeps the peak.
   The window shows it in the status bar and in each track strip.
+- A device chain reads the clock one time for each device and part (see
+  [Blocks and worker threads](#blocks-and-worker-threads)), not for each
+  frame. Every meter interval the engine sends `Status::Device` (output peak,
+  largest gain reduction, load) for each effect device and
+  `Status::Instrument` (output peak, voices, note starts, load) for each MIDI
+  track. The instrument load is the time of the clips and the instrument of
+  the track. The extra clock reads did not change the time of the tracks
+  benchmark: 8 and 32 tracks stayed inside ±4 % (the noise on this machine).
+
+### Device feedback
+
+- The engine keeps the meter values of each device in the device node: no
+  allocation, no lock. The compressor gives its gain reduction through
+  `Device::gain_reduction`, the built-in instruments give their voices through
+  `Instrument::active_voices` (a plugin gives 0).
+- The spectrum display: `Command::SetScope(device)` gives one fixed queue
+  (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
+  of its output. The engine takes the queue back before an old graph goes to
+  the UI thread and gives it to the device in the new graph.
+- The controller (`src/controller/feedback.rs`) keeps the last values and the
+  samples. `sounder_ui::spectrum` makes the levels with an FFT of 2048 samples
+  (Hann window) every 30 ms. The levels fall 48 dB per second.
+- The curves come from the parameters, not from the signal:
+  `sounder_dsp::effects::eq::response_db` (the biquad formulas) and
+  `sounder_dsp::effects::filter::response_db` (the analog prototype of the
+  state variable filter, exact after the bilinear transform). Tests compare
+  them with the measured gain of a sine.
 
 ### Settings
 
@@ -363,8 +400,9 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
 - `sounder_dsp::Device` is the interface of all devices: `process` (one
   stereo frame), `process_block` (a block, for benchmarks), `set_param`,
   `latency`, `set_tempo` and `reset`. `Instrument` adds note events to it.
-- The engine processes one frame at a time, because the transport and the
-  clip launches are exact to the sample. Thus the chains call `process`.
+- The transport and the clip launches are exact to the sample. A chain calls
+  `process` for each frame, one device after the other over a part of the
+  block (see [Blocks and worker threads](#blocks-and-worker-threads)).
 - The project model keeps each device as plain data (`DeviceModel`): ID,
   kind, parameter values and bypass. That is the saved state of a device.
   A plugin reference (`PluginRef`) also keeps the favorite parameters, as
@@ -604,6 +642,10 @@ for the engine without an audio device.
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `src/controller/load.rs` | CPU load of the engine and of each track    |
+| `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
+| `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
+| `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
+| `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |

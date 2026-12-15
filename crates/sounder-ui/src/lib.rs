@@ -7,6 +7,8 @@
 //! connects these widgets to the controller.
 
 pub mod format;
+pub mod graphs;
 pub mod knob;
 pub mod level;
+pub mod spectrum;
 pub mod widgets;

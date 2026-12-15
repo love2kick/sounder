@@ -201,7 +201,7 @@ Project (a project file has the extension .sounder):
 Other:
   peak                Show the peak level since the last `peak` command.
   info                Show the output device and the stream format.
-  cpu                 Show the CPU load of the engine and of each track.
+  cpu                 Show the CPU load of the engine, each track and each device, with the device peaks.
   devices             Show the output devices.
   help                Show this text.
   quit                Stop Sounder.";

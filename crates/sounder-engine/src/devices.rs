@@ -6,12 +6,20 @@
 //! its input: its tail (reverb, delay) continues when it comes back. The dry
 //! path of each device has the same delay as the device, so a bypass does not
 //! move the signal in time, and the latency of the chain stays the same.
+//!
+//! The chain processes a block one device after the other, and measures the
+//! time of each device with one clock read for each device and block. Each
+//! device keeps its output peak, its gain reduction and its time for the
+//! meters. One device can also send its output to the spectrum display.
 
 use sounder_dsp::effects::{compressor, echo, eq, filter, reverb, utility};
 use sounder_dsp::{
     Compressor, DelayLine, Device, Echo, Eq, FilterEffect, ParamInfo, Reverb, SmoothedValue,
     TransportInfo, Utility,
 };
+use std::time::Instant;
+
+use rtrb::Producer;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel};
 
 use crate::plugins::PluginProvider;
@@ -71,6 +79,17 @@ fn create_device(
     }
 }
 
+/// The meter values of one device over one meter interval.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct DeviceMeter {
+    /// The highest absolute output sample, as a linear gain.
+    pub peak: f32,
+    /// The largest gain reduction in dB: 0 or less. Only dynamics devices reduce the gain.
+    pub reduction: f32,
+    /// The processing time of the device in nanoseconds.
+    pub nanos: u64,
+}
+
 /// One device of a chain.
 struct DeviceNode {
     id: DeviceId,
@@ -81,6 +100,9 @@ struct DeviceNode {
     active: SmoothedValue,
     /// The dry path, with the latency of the device.
     dry: DelayLine,
+    meter: DeviceMeter,
+    /// The queue of the spectrum display, if the display shows this device.
+    scope: Option<Producer<f32>>,
 }
 
 /// The device chain of one channel.
@@ -112,6 +134,8 @@ impl DeviceChain {
                     dry: DelayLine::new(device.latency() as usize),
                     device,
                     active: SmoothedValue::new(if model.bypass { 0.0 } else { 1.0 }, fade),
+                    meter: DeviceMeter::default(),
+                    scope: None,
                 }
             })
             .collect();
@@ -131,19 +155,72 @@ impl DeviceChain {
             .any(|node| node.device.instance_key() != 0)
     }
 
-    /// Process one frame through all devices.
-    pub(crate) fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        let mut frame = (left, right);
-        for node in &mut self.nodes {
-            let wet = node.device.process(frame.0, frame.1);
-            let dry = node.dry.process(frame.0, frame.1);
-            let active = node.active.next_value();
-            frame = (
-                dry.0 + (wet.0 - dry.0) * active,
-                dry.1 + (wet.1 - dry.1) * active,
-            );
+    /// Process a block of frames in place through all devices.
+    ///
+    /// Each device processes all frames before the next device starts. The
+    /// result is the same as frame by frame: the devices do not share state.
+    /// The parameters must not change inside the block: the caller splits the
+    /// blocks at automation reads.
+    pub(crate) fn process_block(&mut self, frames: &mut [(f32, f32)]) {
+        if self.nodes.is_empty() {
+            return;
         }
-        frame
+        let mut last = Instant::now();
+        for node in &mut self.nodes {
+            let mut peak = node.meter.peak;
+            for frame in frames.iter_mut() {
+                let wet = node.device.process(frame.0, frame.1);
+                let dry = node.dry.process(frame.0, frame.1);
+                let active = node.active.next_value();
+                *frame = (
+                    dry.0 + (wet.0 - dry.0) * active,
+                    dry.1 + (wet.1 - dry.1) * active,
+                );
+                peak = peak.max(frame.0.abs()).max(frame.1.abs());
+            }
+            node.meter.peak = peak;
+            node.meter.reduction = node.meter.reduction.min(node.device.gain_reduction());
+            if let Some(scope) = &mut node.scope {
+                for frame in frames.iter() {
+                    // A full queue drops the samples: the display is slow.
+                    let _ = scope.push(0.5 * (frame.0 + frame.1));
+                }
+            }
+            let now = Instant::now();
+            node.meter.nanos += now.duration_since(last).as_nanos() as u64;
+            last = now;
+        }
+    }
+
+    /// Give the meter values of each device to `report` and start a new meter interval.
+    pub(crate) fn take_meters(&mut self, mut report: impl FnMut(DeviceId, DeviceMeter)) {
+        for node in &mut self.nodes {
+            report(node.id, std::mem::take(&mut node.meter));
+        }
+    }
+
+    /// Send the output of device `id` to the spectrum queue `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Gives the queue back if the device is not in this chain.
+    pub(crate) fn set_scope(
+        &mut self,
+        id: DeviceId,
+        scope: Producer<f32>,
+    ) -> Result<(), Producer<f32>> {
+        match self.nodes.iter_mut().find(|n| n.id == id) {
+            Some(node) => {
+                node.scope = Some(scope);
+                Ok(())
+            }
+            None => Err(scope),
+        }
+    }
+
+    /// Take the spectrum queue back from the device that has it.
+    pub(crate) fn take_scope(&mut self) -> Option<Producer<f32>> {
+        self.nodes.iter_mut().find_map(|n| n.scope.take())
     }
 
     /// Continue the state of the same devices in `old`.
@@ -174,6 +251,7 @@ impl DeviceChain {
             }
             node.dry.copy_state_from(&previous.dry);
             node.active = crate::mixer::continued(previous.active, node.active.target());
+            node.meter = previous.meter;
         }
     }
 
@@ -245,6 +323,13 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
+    /// Process one frame through a chain.
+    fn frame(chain: &mut DeviceChain, left: f32, right: f32) -> (f32, f32) {
+        let mut frames = [(left, right)];
+        chain.process_block(&mut frames);
+        frames[0]
+    }
+
     fn model(id: u32, kind: DeviceKind, changes: &[(usize, f32)]) -> DeviceModel {
         let mut params = defaults(device_params(kind));
         for (index, value) in changes {
@@ -310,11 +395,11 @@ mod tests {
             &mut NoPlugins,
         );
         for _ in 0..2_000 {
-            chain.process(1.0, 1.0);
+            frame(&mut chain, 1.0, 1.0);
         }
-        assert!((chain.process(1.0, 1.0).0 - 0.5).abs() < 1e-3);
+        assert!((frame(&mut chain, 1.0, 1.0).0 - 0.5).abs() < 1e-3);
         assert!(chain.set_bypass(DeviceId(1), true));
-        let fade: Vec<f32> = (0..1_000).map(|_| chain.process(1.0, 1.0).0).collect();
+        let fade: Vec<f32> = (0..1_000).map(|_| frame(&mut chain, 1.0, 1.0).0).collect();
         let steps = fade
             .windows(2)
             .map(|w| (w[1] - w[0]).abs())
@@ -334,7 +419,7 @@ mod tests {
         );
         params.bypass = true;
         let mut chain = DeviceChain::new(&[params], RATE, &mut NoPlugins);
-        let out: Vec<f32> = (0..49).map(|_| chain.process(0.25, 0.25).0).collect();
+        let out: Vec<f32> = (0..49).map(|_| frame(&mut chain, 0.25, 0.25).0).collect();
         assert_eq!(out[47], 0.0);
         assert_eq!(out[48], 0.25);
     }
@@ -343,14 +428,14 @@ mod tests {
     fn swap_moves_device_state_and_new_params() {
         let reverb = model(5, DeviceKind::Reverb, &[(reverb::MIX, 1.0)]);
         let mut old = DeviceChain::new(std::slice::from_ref(&reverb), RATE, &mut NoPlugins);
-        old.process(1.0, 1.0);
+        frame(&mut old, 1.0, 1.0);
         for _ in 0..4_800 {
-            old.process(0.0, 0.0);
+            frame(&mut old, 0.0, 0.0);
         }
         let mut new = DeviceChain::new(&[reverb], RATE, &mut NoPlugins);
         new.take_state_from(&mut old);
         // The tail continues in the new chain.
-        let tail: f32 = (0..4_800).map(|_| new.process(0.0, 0.0).0.abs()).sum();
+        let tail: f32 = (0..4_800).map(|_| frame(&mut new, 0.0, 0.0).0.abs()).sum();
         assert!(tail > 0.0);
     }
 
@@ -360,9 +445,9 @@ mod tests {
             DeviceChain::new(&[model(2, DeviceKind::Utility, &[])], RATE, &mut NoPlugins);
         assert!(chain.set_param(DeviceId(2), utility::GAIN, -6.0206));
         for _ in 0..2_000 {
-            chain.process(1.0, 1.0);
+            frame(&mut chain, 1.0, 1.0);
         }
-        assert!((chain.process(1.0, 1.0).0 - 0.5).abs() < 1e-3);
+        assert!((frame(&mut chain, 1.0, 1.0).0 - 0.5).abs() < 1e-3);
         assert!(!chain.set_param(DeviceId(3), 0, 0.0));
         assert!(chain.has_device(DeviceId(2)));
     }

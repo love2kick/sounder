@@ -37,8 +37,8 @@ pub use automation::instrument_params;
 pub use clip::{ClipPlayer, TransportFrame};
 pub use devices::{device_latency, device_params, param_changes_latency};
 pub use engine::{
-    BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
-    Status, ToneParams,
+    BlockStatus, Command, DeviceStatus, Engine, EngineHandle, EngineSettings, InstrumentStatus,
+    MAX_FREQUENCY, MIN_FREQUENCY, Status, ToneParams,
 };
 pub use graph::{RenderGraph, compile, compile_with};
 pub use midi::{ALL_PORTS, MidiBytes, MidiClock, MidiMessage, NO_PORT, TimedMidi};

@@ -860,6 +860,15 @@ fn track_headers(
         } else {
             ui.visuals().strong_text_color()
         };
+        if track.is_midi() && row.top() + 18.0 > column.top() {
+            let color = if controller.midi_activity(track.id) {
+                Color32::from_rgb(70, 190, 90)
+            } else {
+                ui.visuals().widgets.noninteractive.bg_fill
+            };
+            ui.painter()
+                .circle_filled(Pos2::new(row.right() - 10.0, row.top() + 12.0), 3.5, color);
+        }
         let name: String = track.name.chars().take(18).collect();
         if row.top() + 18.0 > column.top() {
             ui.painter().text(

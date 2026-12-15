@@ -197,6 +197,44 @@ pub fn reduction_meter(ui: &mut Ui, limiter_gain: f32, height: f32) -> Response 
     response.on_hover_text("Limiter gain reduction")
 }
 
+/// Show the output peak of a device as a small horizontal bar. `peak` is a linear gain.
+pub fn device_meter(ui: &mut Ui, peak: f32, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    let db = gain_to_db(peak);
+    let right = rect.left() + rect.width() * meter_fraction(db);
+    painter.rect_filled(
+        Rect::from_min_max(rect.left_top(), pos2(right, rect.bottom())),
+        1.0,
+        zone_color(db),
+    );
+    response
+}
+
+/// Show a gain reduction in dB (0 or less) as a bar from the right side to the left (0 to -24 dB).
+pub fn gain_reduction_bar(ui: &mut Ui, reduction_db: f32, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    let reduction = (-reduction_db).clamp(0.0, MAX_REDUCTION_DB);
+    let left = rect.right() - rect.width() * reduction / MAX_REDUCTION_DB;
+    painter.rect_filled(
+        Rect::from_min_max(pos2(left, rect.top()), rect.right_bottom()),
+        1.0,
+        ORANGE,
+    );
+    response
+}
+
+/// Show a small round mark that lights up while `on` (for example MIDI activity).
+pub fn activity_dot(ui: &mut Ui, on: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+    let color = if on { GREEN } else { METER_BACKGROUND };
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+    response
+}
+
 /// Show a small text label in a fixed width, centered.
 pub fn small_label(ui: &mut Ui, text: &str, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());

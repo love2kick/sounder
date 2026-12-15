@@ -13,6 +13,9 @@
 //! its parameter groups ([`ParamInfo::group`]). A plugin with many parameters
 //! shows one section at a time, with a tab for each section, and its favorite
 //! parameters in a row above the tabs.
+//!
+//! A section with an attack, a decay, a sustain and a release parameter of
+//! one envelope shows the envelope shape above its knobs.
 
 use eframe::egui::{
     self, Align, ComboBox, Grid, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
@@ -44,6 +47,12 @@ const TAB_ROWS: usize = 2;
 
 /// The most knob columns of a section.
 const MAX_COLUMNS: usize = 4;
+
+/// The size of an envelope graph in points.
+const ENVELOPE_SIZE: [f32; 2] = [120.0, 36.0];
+
+/// The last words of the four envelope stage names, in stage order.
+const STAGES: [&str; 4] = ["attack", "decay", "sustain", "release"];
 
 /// One section of a device: a name for people and the indices of its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +217,36 @@ pub fn sections(infos: &[ParamInfo], layout: Option<HandLayout>) -> Vec<Section>
     list
 }
 
+/// Find the envelopes in the parameters `params`: the indices of the attack,
+/// decay, sustain and release parameters with the same name before the stage
+/// word (for example `Amp attack`, ..., `Amp release`, or `Attack`, ..., `Release`).
+pub fn envelopes(infos: &[ParamInfo], params: &[usize]) -> Vec<[usize; 4]> {
+    let stage_of = |index: usize| {
+        let name = infos.get(index)?.name.to_ascii_lowercase();
+        let (prefix, last) = name.rsplit_once(' ').unwrap_or(("", name.as_str()));
+        let stage = STAGES.iter().position(|s| *s == last)?;
+        Some((prefix.to_owned(), stage))
+    };
+    let mut found: Vec<(String, [Option<usize>; 4])> = Vec::new();
+    for &index in params {
+        let Some((prefix, stage)) = stage_of(index) else {
+            continue;
+        };
+        match found.iter_mut().find(|(p, _)| *p == prefix) {
+            Some((_, stages)) => stages[stage] = Some(index),
+            None => {
+                let mut stages = [None; 4];
+                stages[stage] = Some(index);
+                found.push((prefix, stages));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(_, [a, d, s, r])| Some([a?, d?, s?, r?]))
+        .collect()
+}
+
 /// Give the knob label of a parameter in a section: the name without the
 /// section name in front, for example `Freq` for `Mid 1 freq` in `Mid 1`.
 pub fn short_name<'a>(name: &'a str, section: &str) -> std::borrow::Cow<'a, str> {
@@ -252,6 +291,15 @@ where
         ui.vertical(|ui| {
             if header && !section.name.is_empty() {
                 ui.label(RichText::new(section.name).small().strong());
+            }
+            for stages in envelopes(self.infos, &section.params) {
+                let positions = stages.map(|i| self.infos[i].to_normalized(self.values[i]));
+                sounder_ui::graphs::envelope(
+                    ui,
+                    egui::vec2(ENVELOPE_SIZE[0], ENVELOPE_SIZE[1]),
+                    positions,
+                )
+                .on_hover_text("The shape of the envelope: attack, decay, sustain, release");
             }
             Grid::new(self.id_salt.with(section.name))
                 .num_columns(columns)
@@ -650,6 +698,28 @@ mod tests {
             names,
             [("Sync", vec![1]), ("Main", vec![0]), ("More", vec![2])]
         );
+    }
+
+    #[test]
+    fn envelopes_need_all_four_stages_with_one_prefix() {
+        use sounder_dsp::Unit;
+        let p = |name| ParamInfo::linear(name, 0.0, 1.0, 0.5, Unit::None);
+        let infos = [
+            p("Amp attack"),
+            p("Amp decay"),
+            p("Amp sustain"),
+            p("Amp release"),
+            p("Filter decay"),
+            p("Filter sustain"),
+            p("Attack"),
+            p("Decay"),
+            p("Sustain"),
+            p("Release"),
+            p("Pitch env release level"),
+        ];
+        let all: Vec<usize> = (0..infos.len()).collect();
+        assert_eq!(envelopes(&infos, &all), vec![[0, 1, 2, 3], [6, 7, 8, 9]]);
+        assert!(envelopes(&infos, &[4, 5, 10]).is_empty());
     }
 
     #[test]

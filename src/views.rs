@@ -192,6 +192,15 @@ fn cell(text: &str) -> String {
     format!("{cut:<SESSION_COLUMN$}")
 }
 
+/// Give the number of voices that play as text, for example `1 voice` or `3 voices`.
+pub fn voices_text(voices: u16) -> String {
+    if voices == 1 {
+        "1 voice".to_owned()
+    } else {
+        format!("{voices} voices")
+    }
+}
+
 /// Show the tracks: kind, arm state and number of timeline clips.
 pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize) {
     for track in project.tracks() {
@@ -601,6 +610,13 @@ fn midi_route_text(track: &sounder_model::TrackModel) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn voice_text_has_singular_and_plural() {
+        assert_eq!(super::voices_text(1), "1 voice");
+        assert_eq!(super::voices_text(0), "0 voices");
+        assert_eq!(super::voices_text(4), "4 voices");
+    }
+
     use super::*;
 
     #[test]

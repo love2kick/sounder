@@ -16,6 +16,7 @@ mod actions;
 mod arrangement;
 mod clip_editor;
 mod control_lane;
+mod curves;
 mod devices;
 mod drums;
 mod envelope;

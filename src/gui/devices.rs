@@ -13,6 +13,11 @@
 //! header in the Session view, the Arrangement view or the mixer. Ctrl at the
 //! drop makes a copy. A right-click on a box opens its menu (see
 //! [`super::menus`]).
+//!
+//! Each box shows what the device does: a meter of its output peak and its
+//! CPU load in the title bar, the gain reduction of the compressor, and the
+//! response curve of the EQ and the filter (see [`super::curves`]). The first
+//! EQ or filter of the channel that is on also shows the spectrum of its output.
 
 use eframe::egui::{
     Button, ComboBox, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText, ScrollArea,
@@ -24,14 +29,20 @@ use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
 use super::params::{self, ParamTarget};
-use super::{instrument, layouts, menus};
-use crate::controller::{Controller, LearnTarget};
+use super::{curves, instrument, layouts, menus};
+use crate::controller::{Controller, LearnTarget, percent};
 
 /// The size of the "+" button at the end of the chain in points.
 const ADD_SIZE: [f32; 2] = [56.0, 56.0];
 
 /// The width of the line that shows where a dragged device goes, in points.
 const DROP_LINE: f32 = 3.0;
+
+/// The width of the output meter in the title bar of a device, in points.
+const METER_WIDTH: f32 = 36.0;
+
+/// The width of the gain reduction bar of the compressor, in points.
+const REDUCTION_WIDTH: f32 = 140.0;
 
 /// The payload of a device drag: the dragged device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +108,13 @@ pub fn show(
         .selected
         .filter(|selected| is_in_channel(project, target, devices, *selected));
     selection_keys(ui, controller, panel, target, devices, actions);
+    let scope = devices
+        .iter()
+        .find(|d| curves::has_curve(d.kind) && !d.bypass)
+        .map(|d| d.id);
+    if scope != controller.scope() {
+        actions.push(Action::Scope(scope));
+    }
 
     ui.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
@@ -545,6 +563,12 @@ fn device_box(
         if device.plugin.is_some() && !collapsed {
             plugin_status(ui, controller, Owner::Device(device.id), actions);
         }
+        let status = controller.device_status(device.id);
+        output_meter(
+            ui,
+            status.map_or(0.0, |s| s.peak),
+            status.map_or(0.0, |s| s.load),
+        );
         if ui
             .add(Button::new("✕").frame(false))
             .on_hover_text("Remove the device (Delete)")
@@ -555,6 +579,20 @@ fn device_box(
     });
     if collapsed {
         return;
+    }
+    if device.kind == sounder_engine::DeviceKind::Compressor {
+        let reduction = controller
+            .device_status(device.id)
+            .map_or(0.0, |s| s.reduction);
+        ui.horizontal(|ui| {
+            ui.small("GR");
+            sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH)
+                .on_hover_text("The gain reduction of the compressor (0 to -24 dB)");
+            ui.small(format!("{reduction:.1} dB"));
+        });
+    }
+    if curves::has_curve(device.kind) {
+        curves::show(ui, controller, device, actions);
     }
     let id = device.id;
     let favorites_of = device.plugin.as_ref().map(|_| Owner::Device(id));
@@ -578,6 +616,21 @@ fn device_box(
         },
         actions,
     );
+}
+
+/// Show the output peak (a linear gain) and the CPU load (a part of the audio
+/// time) of a device in its title bar.
+pub fn output_meter(ui: &mut Ui, peak: f32, load: f32) {
+    let db = sounder_core::level::gain_to_db(peak);
+    let level = if peak > 0.0 {
+        format!("{db:.1} dB")
+    } else {
+        "silence".to_owned()
+    };
+    let hover = format!("Output peak: {level}\nCPU load: {}", percent(load));
+    sounder_ui::widgets::device_meter(ui, peak, METER_WIDTH).on_hover_text(&hover);
+    ui.label(RichText::new(percent(load)).small().weak())
+        .on_hover_text(hover);
 }
 
 /// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.

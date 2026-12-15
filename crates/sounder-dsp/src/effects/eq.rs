@@ -104,6 +104,34 @@ impl Eq {
     }
 }
 
+/// Give the gain of an equalizer with the values `params` in dB at a frequency in Hz.
+///
+/// The user interface draws the curve with it. It uses the target values, without the ramps.
+pub fn response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
+    let value = |index: usize| {
+        PARAMS[index].clamp(params.get(index).copied().unwrap_or(PARAMS[index].default))
+    };
+    let bands = [
+        (BiquadShape::LowShelf, LOW_FREQ, None, LOW_GAIN),
+        (BiquadShape::Peak, MID1_FREQ, Some(MID1_Q), MID1_GAIN),
+        (BiquadShape::Peak, MID2_FREQ, Some(MID2_Q), MID2_GAIN),
+        (BiquadShape::HighShelf, HIGH_FREQ, None, HIGH_GAIN),
+    ];
+    let mut total = value(OUTPUT);
+    for (shape, freq, q, gain) in bands {
+        let mut band = Biquad::new();
+        band.set(
+            shape,
+            value(freq),
+            q.map_or(SHELF_Q, value),
+            value(gain),
+            rate,
+        );
+        total += band.response_db(hz, rate);
+    }
+    total
+}
+
 impl Device for Eq {
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
@@ -163,6 +191,18 @@ mod tests {
         eq.set_param(MID1_FREQ, 1_000.0);
         eq.set_param(MID1_GAIN, 12.0);
         assert!((gain_db(&mut eq, 1_000.0) - 12.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn response_follows_bands_and_output() {
+        let mut values = defaults(&PARAMS);
+        values[MID1_FREQ] = 1_000.0;
+        values[MID1_GAIN] = 12.0;
+        values[OUTPUT] = -3.0;
+        assert!((response_db(&values, 1_000.0, RATE) - 9.0).abs() < 0.3);
+        assert!((response_db(&values, 30.0, RATE) + 3.0).abs() < 0.3);
+        let mut eq = Eq::new(RATE, &values);
+        assert!((gain_db(&mut eq, 2_500.0) - response_db(&values, 2_500.0, RATE)).abs() < 0.2);
     }
 
     #[test]

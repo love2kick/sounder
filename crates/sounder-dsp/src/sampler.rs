@@ -121,14 +121,13 @@ impl Sampler {
     pub fn params(&self) -> &[f32] {
         &self.params
     }
-
-    /// The number of voices that make sound.
-    pub fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|v| !v.state.is_free()).count()
-    }
 }
 
 impl Instrument for Sampler {
+    fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|v| !v.state.is_free()).count()
+    }
+
     fn note_on(&mut self, pitch: u8, velocity: u8) {
         if self.sample.is_some() {
             instrument::note_on(&mut self.voices, &mut self.clock, pitch, velocity);

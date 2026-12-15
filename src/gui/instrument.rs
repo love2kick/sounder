@@ -1,5 +1,8 @@
 //! The instrument section of the device panel: the parameters of the
 //! instrument of a MIDI track, and the sample of a sampler.
+//!
+//! The title bar shows the MIDI activity of the track, the number of voices
+//! that play, the output peak and the CPU load of the instrument.
 
 use eframe::egui::{self, Pos2, Rect, RichText, Sense, Ui, vec2};
 use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
@@ -55,9 +58,12 @@ pub fn show(
     };
     let owner = Owner::Instrument(track.id);
     let mut collapsed = false;
+    let status = controller.instrument_status(track.id);
     ui.horizontal(|ui| {
         collapsed =
             super::devices::collapse_toggle(ui, egui::Id::unique(("instrument", track.id.0)));
+        sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
+            .on_hover_text("MIDI activity: lights up when a note starts");
         let mut title = instrument.name().to_owned();
         if let Some(preset) = controller.plugin_preset_name(owner) {
             title = format!("{title} · {preset}");
@@ -67,6 +73,21 @@ pub fn show(
         if instrument.plugin.is_some() && !collapsed {
             plugin_status(ui, controller, owner, actions);
         }
+        // A plugin does not tell its voices.
+        if instrument.plugin.is_none() {
+            let voices = status.map_or(0, |s| s.voices);
+            ui.label(
+                RichText::new(crate::views::voices_text(voices))
+                    .small()
+                    .weak(),
+            )
+            .on_hover_text("The number of voices that make sound");
+        }
+        super::devices::output_meter(
+            ui,
+            status.map_or(0.0, |s| s.peak),
+            status.map_or(0.0, |s| s.load),
+        );
         if track.armed && keys {
             ui.weak("Press A to K to play (Z and X: octave).");
         }

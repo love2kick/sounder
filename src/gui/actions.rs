@@ -290,6 +290,10 @@ pub enum Action {
     DeviceBypass(DeviceId, bool),
     /// Set a parameter of an effect device (device, parameter index, value).
     DeviceParam(DeviceId, usize, f32),
+    /// Set more than one parameter of an effect device in one undo step (parameter index, value).
+    DeviceParams(DeviceId, Vec<(usize, f32)>),
+    /// Show the spectrum of the output of a device, or of no device.
+    Scope(Option<DeviceId>),
     /// Open a clip in the clip editor (piano roll and clip envelopes).
     OpenEditor(ClipRef),
     /// Replace the notes of a MIDI clip. The text names the undo step.
@@ -527,6 +531,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeviceParam(id, index, value) => {
             controller.set_device_param(id, index, value)?;
         }
+        Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
+        Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
         Action::SetControls(clip, controls, label) => {
             controller.set_controls(clip, controls, &label)?;

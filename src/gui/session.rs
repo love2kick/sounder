@@ -562,7 +562,7 @@ fn track_header(
                 ui.set_width(CELL_WIDTH - 2.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
                 ui.painter().rect_filled(bar, 0.0, color);
-                header_contents(ui, track, text, hover, actions);
+                header_contents(ui, controller, track, text, hover, actions);
             });
         });
     });
@@ -577,6 +577,7 @@ fn track_header(
 /// Show the arm button of a MIDI track and the name of a track.
 fn header_contents(
     ui: &mut Ui,
+    controller: &Controller,
     track: &TrackModel,
     text: RichText,
     hover: &str,
@@ -597,6 +598,8 @@ fn header_contents(
         {
             actions.push(super::routing::arm_action(ui, track));
         }
+        sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
+            .on_hover_text("MIDI activity: lights up when a note starts");
     }
     // A selectable label takes the clicks: the header background must get them.
     ui.add(Label::new(text).truncate().selectable(false))

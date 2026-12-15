@@ -52,6 +52,12 @@ pub trait Instrument: Device {
     fn control(&mut self, kind: ControlKind, value: u16) {
         let _ = (kind, value);
     }
+
+    /// The number of voices that make sound now. The default is 0: the
+    /// instrument does not tell it (for example a plugin).
+    fn active_voices(&self) -> usize {
+        0
+    }
 }
 
 /// The controller state of a built-in instrument: pitch bend, mod wheel and sustain pedal.

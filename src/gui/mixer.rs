@@ -59,6 +59,7 @@ pub fn show(
                                 track,
                                 color: menus::track_color(track, index),
                                 selected: selected == Some(track.id),
+                                activity: controller.midi_activity(track.id),
                             };
                             let context = StripContext {
                                 returns: project.returns(),
@@ -129,6 +130,8 @@ struct TrackView<'a> {
     color: Color32,
     /// Tells if the track is selected.
     selected: bool,
+    /// Tells if a note started on the track a short time ago.
+    activity: bool,
 }
 
 fn empty_hint(ui: &mut Ui) {
@@ -195,8 +198,10 @@ fn track_strip(
             actions.push(Action::RemoveTrack(track.id));
         }
         match (&track.instrument, track.is_midi()) {
-            (Some(instrument), _) => midi_controls(ui, track, instrument.name(), ports, actions),
-            (None, true) => midi_controls(ui, track, "No instrument", ports, actions),
+            (Some(instrument), _) => {
+                midi_controls(ui, view, instrument.name(), ports, actions);
+            }
+            (None, true) => midi_controls(ui, view, "No instrument", ports, actions),
             (None, false) => audio_controls(ui, track, actions),
         }
         device_list(ui, track, actions);
@@ -271,13 +276,17 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
 /// Show the instrument name, the arm, the monitor and the MIDI routes of a MIDI track.
 fn midi_controls(
     ui: &mut Ui,
-    track: &TrackModel,
+    view: &TrackView<'_>,
     name: &str,
     ports: &PortNames,
     actions: &mut Vec<Action>,
 ) {
-    ui.label(RichText::new(name).italics());
-    routing::show(ui, track, ports, STRIP_WIDTH, actions);
+    ui.horizontal(|ui| {
+        sounder_ui::widgets::activity_dot(ui, view.activity)
+            .on_hover_text("MIDI activity: lights up when a note starts");
+        ui.label(RichText::new(name).italics());
+    });
+    routing::show(ui, view.track, ports, STRIP_WIDTH, actions);
 }
 
 fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {
