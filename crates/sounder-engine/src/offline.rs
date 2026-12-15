@@ -10,7 +10,7 @@
 //! chunks that the disk thread loaded, and an offline render does not wait
 //! for the disk.
 
-use sounder_core::time::TempoMap;
+use sounder_core::time::{TempoMap, TempoTimeline};
 use sounder_model::Project;
 
 use crate::engine::{Command, Engine, EngineSettings, ToneParams};
@@ -44,6 +44,17 @@ impl RenderSettings {
         let map = TempoMap::new(f64::from(self.sample_rate), tempo);
         map.ticks_to_samples((self.end - self.start).max(0.0))
             .round() as u64
+    }
+
+    /// Give the number of frames of the range with the tempo map `timeline`.
+    /// The sample rate of `timeline` must be the render sample rate.
+    pub fn range_frames_in(&self, timeline: &TempoTimeline) -> u64 {
+        if timeline.is_constant() {
+            return self.range_frames(timeline.start().tempo);
+        }
+        let start = timeline.ticks_to_samples(self.start.max(0.0));
+        let end = timeline.ticks_to_samples(self.end.max(self.start).max(0.0));
+        (end - start).round() as u64
     }
 
     /// Give the number of frames of the tail.
@@ -101,9 +112,16 @@ pub fn render_with<E>(
     };
     let (mut engine, mut handle) = Engine::new(render.sample_rate as f32, &engine_settings);
     engine.set_limiter_enabled(render.limiter);
-    engine.set_graph(compile_with(project, render.sample_rate, plugins));
+    let timeline = project.song().timeline(
+        f64::from(render.sample_rate),
+        settings.tempo,
+        settings.time_signature,
+    );
+    let mut graph = compile_with(project, render.sample_rate, plugins);
+    graph.set_tempo_changes(timeline.changes());
+    engine.set_graph(graph);
 
-    let range = render.range_frames(settings.tempo);
+    let range = render.range_frames_in(&timeline);
     let total = range + render.tail_frames();
     let mut buffer = vec![0.0_f32; BLOCK_FRAMES * CHANNELS];
     let mut done = 0_u64;
@@ -244,6 +262,50 @@ mod tests {
                 .iter()
                 .any(|s| s.abs() > 1e-4)
         );
+    }
+
+    #[test]
+    fn tempo_map_moves_clips_and_length() {
+        // 2 bars at 120 BPM (4 s), then 60 BPM: bar 3 starts at 4 s, bar 4 at 8 s.
+        let mut project = Project::new();
+        project.add_audio_track("a", None, sine_clip(440.0, 0.5, 0.5, 3.0));
+        project.song_mut().tempo.push(sounder_model::TempoPoint {
+            tick: 7_680.0,
+            tempo: 60.0,
+            ramp: false,
+        });
+        let range = settings(4.0 * 3_840.0, 0.0, true);
+        let out = render_all(&project, &range);
+        assert_eq!(out.len(), 12 * RATE as usize * CHANNELS);
+        let first = out.iter().position(|s| s.abs() > 1e-3).unwrap() / CHANNELS;
+        assert!(
+            (8 * RATE as usize..8 * RATE as usize + 2).contains(&first),
+            "first sound at {first}"
+        );
+    }
+
+    #[test]
+    fn master_automation_changes_the_volume() {
+        let mut project = Project::new();
+        project.add_audio_track("a", None, sine_clip(440.0, 0.5, 2.0, 0.0));
+        let mut lane = sounder_model::AutomationLane::new(sounder_model::AutomationTarget::Volume);
+        lane.envelope = sounder_model::Envelope::new(vec![
+            sounder_model::AutomationPoint::new(0.0, 1.0),
+            sounder_model::AutomationPoint::new(1_920.0, 1.0),
+            sounder_model::AutomationPoint::new(1_921.0, 0.25),
+        ]);
+        project
+            .lanes_mut(sounder_model::AutomationOwner::Master)
+            .unwrap()
+            .push(lane);
+        let out = render_all(&project, &settings(3_840.0, 0.0, false));
+        let peak = |from: f32, to: f32| {
+            out[(from * RATE as f32) as usize * CHANNELS..(to * RATE as f32) as usize * CHANNELS]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        let (before, after) = (peak(0.2, 0.9), peak(1.2, 1.9));
+        assert!((after / before - 0.25).abs() < 0.01, "{before} {after}");
     }
 
     #[test]

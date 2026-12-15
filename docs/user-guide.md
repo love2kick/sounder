@@ -452,6 +452,11 @@ Toolbar, from left to right:
 | Snap             | The grid for edits: Off, 1/16, 1/8, 1/4, 1, 2 or 4 bars.        |
 | −, +             | Zoom out and in.                                                |
 | Follow           | Scroll with the play head.                                      |
+| Fit, Fit selection | Zoom to the full arrangement (Ctrl+0) or to the selected clips (Ctrl+Shift+0). |
+| Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
+| Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
+| ✏ Draw           | Draw mode: a drag on an automation lane draws points on the grid. |
+| Groove           | The groove pool: add, extract and commit grooves (see below).  |
 | ↶ Undo, ↷ Redo   | Undo or redo an edit. Hold the pointer on the button to see the edit. |
 | Selected clip    | Split, Duplicate, Delete, Loop and Warp for the selected clip.  |
 
@@ -462,6 +467,10 @@ Mouse:
   to trim it. The positions snap to the grid.
 - Click the ruler to go to a position. Drag on the ruler to set the loop range
   in full bars (this turns the loop on).
+- Ctrl+click a clip to add it to the selection. A drag, Delete and Ctrl+D act
+  on all selected clips.
+- Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
+  track: the tracks of a folded group do not show.
 - Right-click a clip: "Split here", "Duplicate", "Copy", "Delete".
   Right-click an empty part of a track: "Paste here".
 - Double-click an empty part of a track to go to that position.
@@ -504,7 +513,47 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 - The recording goes to the position that was audible when the first frame
   came in: Sounder uses the latency of the input and of the output.
 - A session clip becomes a timeline clip from its launch to its stop. The
-  timeline content under it goes away.
+  timeline content under it goes away. Its clip envelopes become arrangement
+  lanes of the track for the same range.
+- Session clips do not follow the arrangement loop: at a loop wrap they play on.
+
+### Locators
+
+- Right-click the ruler: "Add locator here". Ctrl+K adds a locator at the
+  play position.
+- Click a locator flag to go there. Drag it to move it. Right-click it to
+  rename or remove it.
+- Ctrl+Right and Ctrl+Left go to the next and the previous locator. The
+  ruler menu has MIDI learn for these jumps.
+
+### Tempo map and time signature changes
+
+- Right-click the ruler: "Add tempo point here" or "Time signature from this bar".
+- In the tempo lane, double-click to add a tempo point. Drag a point to move
+  it. Double-click a point to remove it. Right-click a point to type the
+  tempo and to set "Ramp to the next point".
+- A ramp changes the tempo in steps of a 1/32 note.
+- The tempo field of the transport bar is the tempo before the first tempo point.
+- MIDI clips, automation, the metronome, the launch grid and the MIDI clock
+  follow the tempo map. The export uses the tempo map.
+- An audio clip that is not warped plays at its own speed. A warped audio
+  clip plays at the tempo at its start: if the tempo changes inside the
+  clip, split the clip at the change.
+
+### Capture MIDI
+
+Arm a MIDI track and play while the transport runs, with no recording. Then
+click "Capture" in the transport bar (Ctrl+Shift+C). Sounder makes a clip of
+the notes, from the bar line before the first note to the bar line after the
+last note. With the loop on, the last pass of the loop goes into the clip.
+
+### Groove pool
+
+- "Groove" → "Add a factory groove" adds a swing or timing groove to the pool.
+- "Extract from the selected clip" makes a groove of 16 sixteenth notes from
+  the notes of the selected MIDI clip.
+- "Commit" writes a groove into the notes of the selected MIDI clip. The
+  sliders set the amount of timing, velocity and quantize.
 
 ### Audio clip edits
 
@@ -1424,9 +1473,19 @@ Arrangement lanes (Arrangement view):
 - Double-click a lane to add a point. Drag a point to move it. Double-click a
   point (or right-click it, "Delete point") to remove it. The positions snap
   to the grid of the view.
-- Between two points, the value moves in a straight line. The mute and the
-  stepped parameters (for example the filter type) hold each value until the
-  next point.
+- Between two points, the value moves in a straight line or in a curve. Alt
+  and a vertical drag on a segment bends it. Right-click a point: "Curve" sets
+  the curve of the segment after the point, "Straight line" removes it. The
+  mute and the stepped parameters (for example the filter type) hold each
+  value until the next point.
+- Ctrl+click points to select them. Shift and a drag on the lane select the
+  points in a range. Drag a selected point to move all selected points.
+  Delete removes them.
+- "✏ Draw" in the toolbar: a drag on a lane draws points on the snap grid.
+- The return tracks and the master have lanes too ("Mixer lanes" in the
+  toolbar, then "A" in their row). The master has a crossfader lane.
+- The faders and the pan controls of the mixer show the automation value
+  while a lane plays. A red frame marks an automated fader.
 - The lanes play while the track plays its arrangement. A session clip that
   plays on the track stops them, "Back to arrangement" starts them again.
 
@@ -1725,6 +1784,15 @@ Timeline. `<CLIP>` is a clip ID like `c3` (`clips` shows them). `<POS>` is
 | `cliploop <CLIP> <BARS>`, `cliploop <CLIP> off` | Repeat the clip content for a number of bars, or play it one time. |
 | `warp <CLIP> <BPM>`, `warp <CLIP> off` | Make an audio clip follow the tempo (BPM is the original tempo of the file), or not. |
 | `undo`, `redo`                 | Undo the last edit, or do it again.                      |
+| `loc [<POSITION> [NAME]]`, `locdel <N>`, `locname <N> <NAME>` | List, add, remove or rename locators. |
+| `jump <N>\|next\|prev`        | Go to a locator.                                         |
+| `tempopoint <POSITION> <BPM> [ramp]`, `tempodel <N>` | Add or remove a tempo point.     |
+| `sigchange <POSITION> <N>/<D>`, `sigdel <N>` | Add or remove a time signature change.  |
+| `tempomap`                     | Show the tempo points and the time signature changes.    |
+| `capturemidi`                  | Make clips of the notes that the armed tracks played with no recording. |
+| `grooves`, `groove add\|del\|extract\|commit …` | Show and edit the groove pool, commit a groove into a clip. |
+| `curve <OWNER> <TARGET> <POINT> <CURVE>` | Bend the segment after an automation point (-0.95 to 0.95). |
+| `dupclips`, `delclips`, `moveclips <BEATS> <ROWS>` with clips | Edit more than one clip. |
 | `rec on`, `rec off`            | Start or stop the arrangement recording.                 |
 
 Session. `<SCENE>` is a scene number from 1:

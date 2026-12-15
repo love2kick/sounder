@@ -15,12 +15,14 @@ pub mod project_file;
 pub mod rack;
 pub mod routing;
 pub mod session;
+pub mod song;
 pub mod steps;
 pub mod takes;
 pub mod timeline;
 
 pub use automation::{
-    AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, Envelope, POINT_EPSILON,
+    AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE,
+    POINT_EPSILON,
 };
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
@@ -49,6 +51,9 @@ pub use routing::{
 pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
     SlotModel, SlotState,
+};
+pub use song::{
+    Groove, GrooveAmounts, Locator, RAMP_STEP_TICKS, SignatureChange, SongModel, TempoPoint,
 };
 pub use sounder_core::warp::{WarpMarker, WarpMode};
 pub use steps::{MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings};

@@ -278,7 +278,7 @@ fn scene_keys_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Actio
 }
 
 /// Show a MIDI learn item for a target, and an item that removes its connection.
-fn learn_items(
+pub(super) fn learn_items(
     ui: &mut Ui,
     controller: &Controller,
     target: LearnTarget,

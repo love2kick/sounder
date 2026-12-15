@@ -48,6 +48,7 @@ mod project;
 mod racks;
 mod routing;
 mod scenes;
+mod song;
 mod timeline;
 mod tracks;
 
@@ -494,12 +495,29 @@ impl Controller {
             bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
         self.send(Command::SetTempo(bpm));
         self.refresh_warp();
+        // The changes of the tempo map carry the start tempo.
+        if self.project.song().has_tempo_changes() {
+            self.rebuild_graph();
+        }
     }
 
     /// Set the time signature.
     pub fn set_signature(&mut self, signature: TimeSignature) {
         self.settings.time_signature = signature;
         self.send(Command::SetTimeSignature(signature));
+        if self.project.song().has_tempo_changes() {
+            self.rebuild_graph();
+        }
+    }
+
+    /// Give the tempo map of the project with the start tempo and time
+    /// signature of the transport, at `sample_rate` (Hz).
+    pub fn tempo_timeline(&self, sample_rate: f64) -> sounder_core::time::TempoTimeline {
+        self.project.song().timeline(
+            sample_rate,
+            self.settings.tempo,
+            self.settings.time_signature,
+        )
     }
 
     /// Set the loop range in bars and turn the loop on.

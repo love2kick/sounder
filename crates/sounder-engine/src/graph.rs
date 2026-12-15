@@ -49,7 +49,7 @@ use std::time::Instant;
 
 use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
-use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TimeSignature};
 use sounder_dsp::{
     DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, TransportInfo,
 };
@@ -60,7 +60,8 @@ use sounder_model::{
 };
 
 use crate::automation::{
-    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_lanes,
+    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_channel_lanes,
+    compile_lanes,
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::{DeviceChain, DeviceMeter};
@@ -334,6 +335,8 @@ struct ReturnNode {
     strip: ChannelStrip,
     /// The sum of the sends for each frame of the block, then the output of the device chain.
     block: Box<[(f32, f32)]>,
+    /// The arrangement automation of the return track.
+    automation: Vec<LaneNode>,
 }
 
 /// The compiled mix. The engine processes it one frame at a time.
@@ -343,6 +346,10 @@ pub struct RenderGraph {
     returns: Vec<ReturnNode>,
     master_devices: DeviceChain,
     master: ChannelStrip,
+    /// The arrangement automation of the master.
+    master_automation: Vec<LaneNode>,
+    /// The changes of the tempo map. The transport takes them on a graph swap.
+    tempo_changes: Box<[TempoChange]>,
     /// The sum into the master for each frame of the block, then the output of the master chain.
     master_block: Box<[(f32, f32)]>,
     /// The total latency in frames: slowest track chain + slowest return chain + master chain.
@@ -601,6 +608,7 @@ pub fn compile_with(
             devices,
             strip: ChannelStrip::new(&ret.channel, rate),
             block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+            automation: compile_channel_lanes(&ret.automation, &ret.devices, false),
         })
         .collect();
 
@@ -611,7 +619,15 @@ pub fn compile_with(
         returns,
         master_devices,
         master: ChannelStrip::new(project.master(), rate),
+        master_automation: compile_channel_lanes(
+            &project.song().master_automation,
+            project
+                .devices(sounder_model::ChannelTarget::Master)
+                .unwrap_or_default(),
+            true,
+        ),
         master_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+        tempo_changes: Box::new([]),
         latency,
         tempo: 0.0,
         automation_countdown: 0,
@@ -626,6 +642,37 @@ pub fn compile_with(
     graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
     graph.update_solo();
     graph
+}
+
+/// The automation lanes that [`RenderGraph::read_channel_automation`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lanes {
+    Returns,
+    Master,
+}
+
+/// Set a parameter of a return track or the master from automation.
+fn apply_channel_target(
+    strip: &mut ChannelStrip,
+    devices: &mut DeviceChain,
+    crossfader: Option<&mut f32>,
+    target: LaneTarget,
+    value: f32,
+) {
+    match target {
+        LaneTarget::Volume => strip.automate_volume(Some(value)),
+        LaneTarget::Pan => strip.automate_pan(Some(value)),
+        LaneTarget::Mute => {
+            strip.automate_mute(Some(value >= 0.5));
+        }
+        LaneTarget::Device(id, index) => devices.automate_param(id, index, value),
+        LaneTarget::Crossfader => {
+            if let Some(position) = crossfader {
+                *position = value.clamp(-1.0, 1.0);
+            }
+        }
+        LaneTarget::Send(_) | LaneTarget::Instrument(_) => {}
+    }
 }
 
 /// Make the instrument of a MIDI track. A sample with a different sample
@@ -736,6 +783,18 @@ impl RenderGraph {
                 chain.connect_sidechain(device, source, sidechain.tap, delay);
             }
         }
+    }
+
+    /// Use the changes of a tempo map. Make them with
+    /// [`sounder_model::SongModel::timeline`] and the start tempo and time
+    /// signature of the transport.
+    pub fn set_tempo_changes(&mut self, changes: &[TempoChange]) {
+        self.tempo_changes = changes.into();
+    }
+
+    /// The changes of the tempo map.
+    pub fn tempo_changes(&self) -> &[TempoChange] {
+        &self.tempo_changes
     }
 
     /// Set the crossfader position: -1 is side A, 1 is side B.
@@ -1381,16 +1440,63 @@ impl RenderGraph {
             chain.fill_side_inputs(frames, |source, tap| &tracks[source].taps[tap_slot(tap)]);
         }
 
-        self.mix_block(frames, mix);
+        self.read_channel_automation(input.transports[0].position, true, Lanes::Returns);
+        self.read_channel_automation(input.transports[0].position, true, Lanes::Master);
+        self.mix_block(input.transports, frames, mix);
         self.send_midi_output(input, frames, midi_out);
+    }
+
+    /// Read the automation of the return tracks and the master at `position` (ticks).
+    ///
+    /// `all` sets all targets, else only the volume and the pan: the device
+    /// parameters and the crossfader change once for each block. Does not allocate.
+    fn read_channel_automation(&mut self, position: f64, all: bool, lanes: Lanes) {
+        let strip_only =
+            |target: LaneTarget| matches!(target, LaneTarget::Volume | LaneTarget::Pan);
+        if lanes == Lanes::Returns {
+            for ret in &mut self.returns {
+                for lane in ret
+                    .automation
+                    .iter_mut()
+                    .filter(|l| all || strip_only(l.target))
+                {
+                    let value = lane.value_at(position);
+                    apply_channel_target(
+                        &mut ret.strip,
+                        &mut ret.devices,
+                        None,
+                        lane.target,
+                        value,
+                    );
+                }
+            }
+            return;
+        }
+        for lane in self
+            .master_automation
+            .iter_mut()
+            .filter(|l| all || strip_only(l.target))
+        {
+            let value = lane.value_at(position);
+            apply_channel_target(
+                &mut self.master,
+                &mut self.master_devices,
+                Some(&mut self.crossfader),
+                lane.target,
+                value,
+            );
+        }
     }
 
     /// Mix the track outputs of the block through the return tracks and the master into `mix`.
     ///
     /// The sums add the tracks in their order and then the return tracks in
-    /// their order, as frame by frame. The return tracks and the master have
-    /// no automation, so their chains process the whole block at once.
-    fn mix_block(&mut self, frames: usize, mix: &mut [(f32, f32)]) {
+    /// their order, as frame by frame. The chains of the return tracks and the
+    /// master process the whole block at once. Their volume and pan
+    /// automation is read every [`AUTOMATION_STEP`] frames.
+    fn mix_block(&mut self, transports: &[TransportFrame], frames: usize, mix: &mut [(f32, f32)]) {
+        let automated = self.returns.iter().any(|r| !r.automation.is_empty())
+            || !self.master_automation.is_empty();
         let returns = self.returns.len();
         for frame in 0..frames {
             for (index, ret) in self.returns.iter_mut().enumerate() {
@@ -1412,20 +1518,29 @@ impl RenderGraph {
         }
         for ret in &mut self.returns {
             ret.devices.process_block(&mut ret.block[..frames]);
-            for (frame, sum) in ret.block[..frames]
-                .iter()
-                .zip(&mut self.master_block[..frames])
-            {
-                let (left, right) = ret.compensation.process(frame.0, frame.1);
+        }
+        for (frame, transport) in transports.iter().enumerate().take(frames) {
+            if automated && frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
+                self.read_channel_automation(transport.position, false, Lanes::Returns);
+            }
+            let mut sum = self.master_block[frame];
+            for ret in &mut self.returns {
+                let input = ret.block[frame];
+                let (left, right) = ret.compensation.process(input.0, input.1);
                 let (_, post) = ret.strip.process(left, right);
                 sum.0 += post.0;
                 sum.1 += post.1;
             }
+            self.master_block[frame] = sum;
         }
         self.master_devices
             .process_block(&mut self.master_block[..frames]);
-        for (out, frame) in mix.iter_mut().zip(&self.master_block[..frames]) {
-            *out = self.master.process(frame.0, frame.1).1;
+        for (frame, out) in mix.iter_mut().enumerate().take(frames) {
+            if automated && frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
+                self.read_channel_automation(transports[frame].position, false, Lanes::Master);
+            }
+            let input = self.master_block[frame];
+            *out = self.master.process(input.0, input.1).1;
         }
     }
 
@@ -1768,16 +1883,19 @@ impl TrackNode {
         if !self.armed || self.recorded.len() >= TRACK_RECORD_CAPACITY {
             return;
         }
+        let mut captured = false;
         let overdub = if self.session.recording_slot().is_some() || context.record_midi {
             None
-        } else if context.overdub {
-            match self
+        } else if context.overdub
+            && let Some(phase) = self
                 .session
                 .playing_phase(transport.position, transport.samples_per_tick)
-            {
-                Some(phase) => Some(phase),
-                None => return,
-            }
+        {
+            Some(phase)
+        } else if transport.playing {
+            // No recording: keep the event for "Capture MIDI".
+            captured = true;
+            None
         } else {
             return;
         };
@@ -1785,6 +1903,7 @@ impl TrackNode {
             tick: transport.position,
             event,
             overdub,
+            captured,
         });
     }
 
@@ -1880,6 +1999,8 @@ impl TrackNode {
                     }
                 }
             }
+            // Tracks have no crossfader lane: the master has it.
+            LaneTarget::Crossfader => {}
         }
         false
     }
@@ -1905,7 +2026,7 @@ impl TrackNode {
             LaneTarget::Pan => pan,
             LaneTarget::Mute => mute,
             LaneTarget::Send(index) => sends.get(index).is_some_and(|s| s.auto.is_some()),
-            LaneTarget::Device(..) | LaneTarget::Instrument(_) => false,
+            LaneTarget::Device(..) | LaneTarget::Instrument(_) | LaneTarget::Crossfader => false,
         };
         for lane in self
             .automation
@@ -1996,6 +2117,7 @@ mod tests {
                         samples_per_tick: transport.samples_per_tick(),
                         loop_start: transport.active_loop_start(),
                         read_ahead: 0.0,
+                        tempo_map: false,
                     };
                     transport.step();
                     frame
@@ -2333,7 +2455,7 @@ mod tests {
         sounder_model::Envelope::new(
             points
                 .iter()
-                .map(|&(tick, value)| sounder_model::AutomationPoint { tick, value })
+                .map(|&(tick, value)| sounder_model::AutomationPoint::new(tick, value))
                 .collect(),
         )
     }

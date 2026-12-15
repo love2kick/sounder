@@ -176,6 +176,15 @@ impl MidiPlayer {
         self.take_state_from(old)
     }
 
+    /// Move the clip start by `shift` ticks without a jump: a player that
+    /// plays continues in the transport generation `generation`.
+    pub(crate) fn shift_start(&mut self, shift: f64, generation: u64) {
+        self.start += shift;
+        if self.generation.is_some() {
+            self.generation = Some(generation);
+        }
+    }
+
     /// Start to play at `start` ticks on the timeline for `region` ticks.
     pub(crate) fn launch(&mut self, start: f64, region: f64) {
         self.start = start;
@@ -392,6 +401,7 @@ mod tests {
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
             read_ahead: 0.0,
+            tempo_map: false,
         }
     }
 

@@ -11,7 +11,9 @@ use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
 
 use crate::audio_edit::SliceMode;
 use crate::browser;
-use crate::console::{self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec};
+use crate::console::{
+    self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SongCommand,
+};
 use crate::controller::{
     self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, percent,
 };
@@ -304,6 +306,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         }
         ConsoleCommand::Warp(id, bpm) => controller.set_warp(id, bpm),
         ConsoleCommand::Edit(edit) => run_edit(controller, edit),
+        ConsoleCommand::Song(song) => run_song(controller, song),
         ConsoleCommand::Notes(clip) => show_notes(controller, clip),
         ConsoleCommand::AddNote {
             clip,
@@ -1135,6 +1138,139 @@ fn print_routing(controller: &Controller) {
 }
 
 /// Run an audio edit, a take command or a recording setting.
+/// Run a song edit of the console.
+fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), String> {
+    let timeline = controller.tempo_timeline(48_000.0);
+    let ticks = |position: console::BarPosition| {
+        let state = timeline.state_at(timeline.bar_tick(position.bar));
+        timeline.bar_tick(position.bar)
+            + f64::from(position.beat.saturating_sub(1))
+                * f64::from(state.signature.ticks_per_beat())
+            + f64::from(position.tick)
+    };
+    match command {
+        SongCommand::Locators => {
+            let song = controller.project().song();
+            if song.locators.is_empty() {
+                println!("No locators. Type `loc <POSITION> [NAME]` to add one.");
+            }
+            for (n, locator) in song.locators.iter().enumerate() {
+                println!(
+                    "  {}: {} at {}",
+                    n + 1,
+                    locator.name,
+                    timeline.position(locator.tick)
+                );
+            }
+            Ok(())
+        }
+        SongCommand::AddLocator(position, name) => {
+            let index = controller.add_locator(ticks(position), &name);
+            println!("Locator {} added.", index + 1);
+            Ok(())
+        }
+        SongCommand::RemoveLocator(index) => controller.remove_locator(index),
+        SongCommand::RenameLocator(index, name) => controller.rename_locator(index, &name),
+        SongCommand::GoTo(choice) => match choice {
+            console::LocatorChoice::Index(index) => controller.locate_locator(index),
+            console::LocatorChoice::Next => controller.jump_to_locator(true).map(|_| ()),
+            console::LocatorChoice::Previous => controller.jump_to_locator(false).map(|_| ()),
+        },
+        SongCommand::AddTempo(position, bpm, ramp) => controller
+            .add_tempo_point(ticks(position), bpm, ramp)
+            .map(|_| ()),
+        SongCommand::RemoveTempo(index) => controller.remove_tempo_point(index),
+        SongCommand::AddSignature(position, signature) => controller
+            .add_signature_change(ticks(position), signature)
+            .map(|_| ()),
+        SongCommand::RemoveSignature(index) => controller.remove_signature_change(index),
+        SongCommand::TempoMap => {
+            let song = controller.project().song();
+            let settings = controller.settings();
+            println!(
+                "Start: {:.2} BPM, {}",
+                settings.tempo, settings.time_signature
+            );
+            for (n, point) in song.tempo.iter().enumerate() {
+                let ramp = if point.ramp { " (ramp to next)" } else { "" };
+                println!(
+                    "  tempo {}: {:.2} BPM at {}{ramp}",
+                    n + 1,
+                    point.tempo,
+                    timeline.position(point.tick)
+                );
+            }
+            for (n, change) in song.signatures.iter().enumerate() {
+                println!(
+                    "  signature {}: {}/{} at {}",
+                    n + 1,
+                    change.numerator,
+                    change.denominator,
+                    timeline.position(change.tick)
+                );
+            }
+            println!(
+                "Tempo at the play position: {:.2} BPM",
+                controller.tempo_at_position()
+            );
+            Ok(())
+        }
+        SongCommand::CaptureMidi => {
+            let count = controller.capture_midi()?;
+            println!("Captured {count} clip(s).");
+            Ok(())
+        }
+        SongCommand::Grooves => {
+            let song = controller.project().song();
+            println!("Groove pool:");
+            if song.grooves.is_empty() {
+                println!("  (empty)");
+            }
+            for (n, groove) in song.grooves.iter().enumerate() {
+                println!(
+                    "  {}: {} ({} steps)",
+                    n + 1,
+                    groove.name,
+                    groove.timing.len()
+                );
+            }
+            println!("Factory grooves (`groove add <N>`):");
+            for (n, groove) in sounder_model::Groove::factory().iter().enumerate() {
+                println!("  {}: {}", n + 1, groove.name);
+            }
+            Ok(())
+        }
+        SongCommand::AddGroove(index) => controller.add_factory_groove(index).map(|_| ()),
+        SongCommand::RemoveGroove(index) => controller.remove_groove(index),
+        SongCommand::ExtractGroove(clip, grid, steps) => {
+            let index = controller.extract_groove(
+                crate::controller::ClipRef::Timeline(clip),
+                grid,
+                steps,
+            )?;
+            println!("Groove {} added to the pool.", index + 1);
+            Ok(())
+        }
+        SongCommand::CommitGroove(index, clip, amounts) => {
+            controller.commit_groove(index, crate::controller::ClipRef::Timeline(clip), amounts)
+        }
+        SongCommand::Curve(owner, target, point, curve) => {
+            controller.set_automation_curve(owner, target, point, curve)
+        }
+        SongCommand::DuplicateClips(clips) => {
+            let copies = controller.duplicate_clips(&clips);
+            let names: Vec<String> = copies.iter().map(ToString::to_string).collect();
+            println!("Copies: {}", names.join(" "));
+            Ok(())
+        }
+        SongCommand::DeleteClips(clips) => {
+            controller.delete_clips(&clips);
+            Ok(())
+        }
+        SongCommand::MoveClips(ticks, rows, clips) => controller.move_clips(&clips, ticks, rows),
+    }
+}
+
 fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String> {
     let signature = controller.settings().time_signature;
     let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);

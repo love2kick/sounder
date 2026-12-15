@@ -295,9 +295,15 @@ and closes if `SOUNDER_SCREENSHOT_EXIT` is set.
 
 - The engine counts time in samples.
 - The musical time unit is the tick: 960 ticks for each quarter note.
-- `TempoMap` (`sounder-core`) converts ticks to samples and samples to ticks.
-  Now the map has one tempo. The API uses absolute positions, so tempo
-  changes can come later without a change of the API.
+- `TempoMap` (`sounder-core`) converts ticks to samples and samples to ticks
+  at one tempo. `TempoTimeline` adds tempo and time signature changes: between
+  two changes the tempo is constant, so each conversion is a sum of exact
+  parts. `SongModel::tempo_steps` gives a ramp as steps of a 1/32 note.
+- The controller puts the changes into the render graph
+  (`RenderGraph::set_tempo_changes`). On a graph swap the transport copies
+  them into a fixed array (8192 changes, no allocation). At each change the
+  transport sets a new anchor without a new generation, so the clip players
+  continue. Without changes the output is the same as before.
 - The transport keeps an anchor tick and a count of samples since the anchor.
   The transport sets a new anchor only on play, locate, tempo change, time
   signature change, loop change and loop wrap.
@@ -641,6 +647,11 @@ notes): a plugin host process with shared-memory audio.
   override), its parameter goes back to the value of the model in a 20 ms ramp.
 - On a graph swap, the automated mixer values continue. A value without a
   lane in the new graph goes back to the model value.
+- Each point has a curve for the segment after it (`sounder_model::automation::shape`,
+  a power curve). A curve of 0 is the straight line of before.
+- Return tracks and the master have arrangement lanes. The graph reads them
+  at each block for the devices and the crossfader, and every 32 frames for
+  the volume and the pan.
 - `Command::TrackNote` plays a note on the instrument of one track: the
   piano roll uses it to play the notes that the user clicks.
 
@@ -745,7 +756,10 @@ notes): a plugin host process with shared-memory audio.
   the `sample` of a sampler into `samples`. Version 6 (phase 27) adds racks
   (`rack` of devices and instruments) and the drum pad chains
   (`pad_chains`). A pad that played to return track N in version 5 gets a
-  pad chain with a copy of the devices of that return track.
+  pad chain with a copy of the devices of that return track. Version 9
+  (phase 30) adds locators, tempo points, time signature changes, the groove
+  pool, the automation of the master and of the return tracks, and the curve
+  of each automation point. All have defaults.
 
 ### Offline render and export
 

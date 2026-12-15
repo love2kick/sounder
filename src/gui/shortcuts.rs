@@ -63,6 +63,18 @@ pub enum Shortcut {
     ZoomIn,
     /// Zoom out on the timeline.
     ZoomOut,
+    /// Zoom to the full arrangement.
+    ZoomToFit,
+    /// Zoom to the selected clips.
+    ZoomToSelection,
+    /// Make clips of the notes that the armed tracks played with no recording.
+    CaptureMidi,
+    /// Add a locator at the play position.
+    AddLocator,
+    /// Go to the next locator.
+    NextLocator,
+    /// Go to the locator before the play position.
+    PreviousLocator,
     /// Open or close the browser.
     Browser,
     /// Open the browser and put the focus into its search field.
@@ -268,6 +280,48 @@ pub const GLOBAL: &[Binding] = &[
         "Ctrl+-",
         "Zoom out on the timeline",
     ),
+    bind(
+        CMD_SHIFT,
+        Key::Num0,
+        Shortcut::ZoomToSelection,
+        "Ctrl+Shift+0",
+        "Zoom to the selected clips",
+    ),
+    bind(
+        CMD,
+        Key::Num0,
+        Shortcut::ZoomToFit,
+        "Ctrl+0",
+        "Zoom to the full arrangement",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::C,
+        Shortcut::CaptureMidi,
+        "Ctrl+Shift+C",
+        "Capture MIDI: make clips of the notes played with no recording",
+    ),
+    bind(
+        CMD,
+        Key::K,
+        Shortcut::AddLocator,
+        "Ctrl+K",
+        "Add a locator at the play position",
+    ),
+    bind(
+        CMD,
+        Key::ArrowRight,
+        Shortcut::NextLocator,
+        "Ctrl+Right",
+        "Go to the next locator",
+    ),
+    bind(
+        CMD,
+        Key::ArrowLeft,
+        Shortcut::PreviousLocator,
+        "Ctrl+Left",
+        "Go to the previous locator",
+    ),
     bind(CMD, Key::Comma, Shortcut::Settings, "Ctrl+,", "Settings"),
     bind(
         NONE,
@@ -318,6 +372,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Delete the selected clip, or the selected track if no clip is selected",
     ),
     ("Arrangement", "Ctrl+D", "Duplicate the selected clip"),
+    (
+        "Arrangement",
+        "Ctrl+click",
+        "Add a clip to the selection. Drag, Delete and Ctrl+D act on all selected clips",
+    ),
+    (
+        "Automation lane",
+        "Ctrl+click, Shift+drag",
+        "Select points, select the points in a range. Delete removes them",
+    ),
+    (
+        "Automation lane",
+        "Alt+drag",
+        "Bend the segment under the pointer",
+    ),
     (
         "Arrangement",
         "Ctrl+C, Ctrl+V",

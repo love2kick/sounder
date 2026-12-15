@@ -13,8 +13,8 @@ use sounder_engine::{
 };
 use sounder_model::{
     AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ExternalInput, FollowAction,
-    InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note, RackOwner,
-    StepSettings, WarpMode,
+    GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note,
+    RackOwner, StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
@@ -321,6 +321,54 @@ pub enum Action {
     RemoveAutomationPoint(AutomationOwner, AutomationTarget, usize),
     /// Remove the points of one lane, or of all lanes of the owner.
     ClearAutomation(AutomationOwner, Option<AutomationTarget>),
+    /// Set the curve of the segment after an automation point (index, curve).
+    SetAutomationCurve(AutomationOwner, AutomationTarget, usize, f32),
+    /// Move automation points (indexes, ticks, value change).
+    MoveAutomationPoints(AutomationOwner, AutomationTarget, Vec<usize>, f64, f32),
+    /// Remove automation points (indexes).
+    RemoveAutomationPoints(AutomationOwner, AutomationTarget, Vec<usize>),
+    /// Draw automation points (tick and value of each).
+    DrawAutomation(AutomationOwner, AutomationTarget, Vec<(f64, f32)>),
+    /// Add a locator at a position in ticks.
+    AddLocator(f64),
+    /// Rename a locator (index, name).
+    RenameLocator(usize, String),
+    /// Move a locator (index, position in ticks).
+    MoveLocator(usize, f64),
+    /// Remove a locator (index).
+    RemoveLocator(usize),
+    /// Go to a locator (index).
+    LocateLocator(usize),
+    /// Go to the next locator (`true`) or the previous one.
+    JumpLocator(bool),
+    /// Add a tempo point (position in ticks, BPM, ramp to the next point).
+    AddTempoPoint(f64, f64, bool),
+    /// Move a tempo point (index, position in ticks, BPM).
+    MoveTempoPoint(usize, f64, f64),
+    /// Turn the ramp of a tempo point on or off.
+    SetTempoRamp(usize, bool),
+    /// Remove a tempo point (index).
+    RemoveTempoPoint(usize),
+    /// Add a time signature change at a position in ticks.
+    AddSignatureChange(f64, TimeSignature),
+    /// Remove a time signature change (index).
+    RemoveSignatureChange(usize),
+    /// Make clips of the notes that the armed tracks played with no recording.
+    CaptureMidi,
+    /// Add a factory groove to the groove pool (index).
+    AddFactoryGroove(usize),
+    /// Make a groove from a MIDI clip (grid in ticks, steps).
+    ExtractGroove(ClipRef, f64, usize),
+    /// Remove a groove from the pool (index).
+    RemoveGroove(usize),
+    /// Write a groove of the pool into a MIDI clip.
+    CommitGroove(usize, ClipRef, GrooveAmounts),
+    /// Remove timeline clips.
+    DeleteClips(Vec<ClipId>),
+    /// Copy timeline clips to the end of their range.
+    DuplicateClips(Vec<ClipId>),
+    /// Move timeline clips by ticks and track rows.
+    MoveClips(Vec<ClipId>, f64, isize),
     /// Turn the automation recording on or off.
     AutomationWrite(bool),
     /// Turn on again the lanes that a manual change turned off.
@@ -627,6 +675,60 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.remove_automation_point(owner, target, index)?;
         }
         Action::ClearAutomation(owner, target) => controller.clear_automation(owner, target)?,
+        Action::SetAutomationCurve(owner, target, index, curve) => {
+            controller.set_automation_curve(owner, target, index, curve)?;
+        }
+        Action::MoveAutomationPoints(owner, target, indexes, ticks, value) => {
+            controller.move_automation_points(owner, target, &indexes, ticks, value)?;
+        }
+        Action::RemoveAutomationPoints(owner, target, indexes) => {
+            controller.remove_automation_points(owner, target, &indexes)?;
+        }
+        Action::DrawAutomation(owner, target, points) => {
+            controller.draw_automation(owner, target, &points, false)?;
+        }
+        Action::AddLocator(tick) => {
+            controller.add_locator(tick, "");
+        }
+        Action::RenameLocator(index, name) => controller.rename_locator(index, &name)?,
+        Action::MoveLocator(index, tick) => {
+            controller.move_locator(index, tick)?;
+        }
+        Action::RemoveLocator(index) => controller.remove_locator(index)?,
+        Action::LocateLocator(index) => controller.locate_locator(index)?,
+        Action::JumpLocator(next) => {
+            controller.jump_to_locator(next)?;
+        }
+        Action::AddTempoPoint(tick, bpm, ramp) => {
+            controller.add_tempo_point(tick, bpm, ramp)?;
+        }
+        Action::MoveTempoPoint(index, tick, bpm) => {
+            controller.move_tempo_point(index, tick, bpm)?;
+        }
+        Action::SetTempoRamp(index, ramp) => controller.set_tempo_ramp(index, ramp)?,
+        Action::RemoveTempoPoint(index) => controller.remove_tempo_point(index)?,
+        Action::AddSignatureChange(tick, signature) => {
+            controller.add_signature_change(tick, signature)?;
+        }
+        Action::RemoveSignatureChange(index) => controller.remove_signature_change(index)?,
+        Action::CaptureMidi => {
+            controller.capture_midi()?;
+        }
+        Action::AddFactoryGroove(index) => {
+            controller.add_factory_groove(index)?;
+        }
+        Action::ExtractGroove(clip, grid, steps) => {
+            controller.extract_groove(clip, grid, steps)?;
+        }
+        Action::RemoveGroove(index) => controller.remove_groove(index)?,
+        Action::CommitGroove(index, clip, amounts) => {
+            controller.commit_groove(index, clip, amounts)?;
+        }
+        Action::DeleteClips(clips) => controller.delete_clips(&clips),
+        Action::DuplicateClips(clips) => {
+            controller.duplicate_clips(&clips);
+        }
+        Action::MoveClips(clips, ticks, rows) => controller.move_clips(&clips, ticks, rows)?,
         Action::AutomationWrite(on) => controller.set_automation_write(on),
         Action::ReenableAutomation => controller.reenable_automation(),
     }

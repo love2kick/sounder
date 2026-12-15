@@ -28,6 +28,8 @@ pub struct RecordButtons {
     pub count_in: u32,
     /// The punch in and punch out settings.
     pub punch: (bool, bool),
+    /// Tells if the armed tracks played notes that "Capture MIDI" can keep.
+    pub can_capture: bool,
 }
 
 /// Show the transport bar. Add the actions of the user to `actions`.
@@ -137,6 +139,15 @@ pub fn show(
             .changed()
         {
             actions.push(Action::Overdub(overdub));
+        }
+        if ui
+            .add_enabled(automation.can_capture, Button::new("Capture"))
+            .on_hover_text(
+                "Capture MIDI: make clips of the notes that the armed MIDI tracks played                  while the transport ran, with no recording (Ctrl+Shift+C)",
+            )
+            .clicked()
+        {
+            actions.push(Action::CaptureMidi);
         }
         let mut write = automation.write;
         if ui

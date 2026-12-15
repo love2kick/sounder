@@ -42,6 +42,11 @@
 //!    (`takes`) and the channels of the audio input (`routing.external`).
 //!    A file of an older version gets the default seam fade of 4 ms and the
 //!    warp mode Tones (the only mode before).
+//! 9. Arrangement: locators (`locators`), tempo points (`tempo_points`),
+//!    time signature changes (`signature_changes`), the groove pool
+//!    (`grooves`), the automation of the master (`master_automation`) and
+//!    of return tracks (`automation` of each return track), and a curve for
+//!    each automation point (`curve`). All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -64,6 +69,7 @@ use crate::project::{
 use crate::rack::{RackModel, all_device_ids, visit_devices_mut};
 use crate::routing::TrackRouting;
 use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
+use crate::song::{Groove, Locator, SignatureChange, TempoPoint};
 use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 use sounder_core::warp::{WarpMarker, WarpMode};
@@ -75,7 +81,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -322,6 +328,21 @@ pub struct ProjectFile {
     /// The crossfader position (version 7 and later).
     #[serde(default, skip_serializing_if = "is_center")]
     pub crossfader: f32,
+    /// The locators (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locators: Vec<Locator>,
+    /// The tempo points (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tempo_points: Vec<TempoPoint>,
+    /// The time signature changes (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signature_changes: Vec<SignatureChange>,
+    /// The groove pool (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grooves: Vec<Groove>,
+    /// The automation of the master (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub master_automation: Vec<AutomationLane>,
 }
 
 fn is_center(value: &f32) -> bool {
@@ -475,6 +496,11 @@ impl ProjectFile {
             tracks,
             midi_map: Vec::new(),
             crossfader: project.crossfader(),
+            locators: project.song().locators.clone(),
+            tempo_points: project.song().tempo.clone(),
+            signature_changes: project.song().signatures.clone(),
+            grooves: project.song().grooves.clone(),
+            master_automation: project.song().master_automation.clone(),
         };
         (file, warnings)
     }
@@ -658,6 +684,13 @@ impl ProjectFile {
             self.master_devices,
         );
         project.set_crossfader(self.crossfader);
+        let song = project.song_mut();
+        song.locators = self.locators;
+        song.tempo = self.tempo_points;
+        song.signatures = self.signature_changes;
+        song.grooves = self.grooves;
+        song.master_automation = self.master_automation;
+        song.sort();
         LoadedProject {
             project,
             transport: self.transport,
@@ -970,13 +1003,39 @@ mod tests {
             AutomationPoint {
                 tick: 0.0,
                 value: 0.1,
+                curve: 0.4,
             },
-            AutomationPoint {
-                tick: 960.0,
-                value: 0.9,
-            },
+            AutomationPoint::new(960.0, 0.9),
         ]);
         lanes.push(lane);
+        let mut master_lane = AutomationLane::new(AutomationTarget::Crossfader);
+        master_lane.envelope = Envelope::new(vec![AutomationPoint::new(0.0, -1.0)]);
+        project
+            .lanes_mut(AutomationOwner::Master)
+            .unwrap()
+            .push(master_lane);
+        project
+            .lanes_mut(AutomationOwner::Return(fx))
+            .unwrap()
+            .push(AutomationLane::new(AutomationTarget::Pan));
+        {
+            let song = project.song_mut();
+            song.locators.push(crate::Locator {
+                tick: 3_840.0,
+                name: "Verse".into(),
+            });
+            song.tempo.push(crate::TempoPoint {
+                tick: 7_680.0,
+                tempo: 90.0,
+                ramp: true,
+            });
+            song.signatures.push(crate::SignatureChange {
+                tick: 15_360.0,
+                numerator: 3,
+                denominator: 4,
+            });
+            song.grooves.push(crate::Groove::swing("Swing", 240.0, 0.6));
+        }
         let slot = SlotModel {
             name: "loop".into(),
             file: Some(PathBuf::from("/elsewhere/loop.wav")),
@@ -1068,7 +1127,14 @@ mod tests {
         assert_eq!(again, file);
 
         let project = loaded.project;
+        assert_eq!(project.song().locators[0].name, "Verse");
+        assert!(project.song().tempo[0].ramp);
+        assert_eq!(project.song().signatures[0].numerator, 3);
+        assert_eq!(project.song().grooves.len(), 1);
+        assert_eq!(project.song().master_automation.len(), 1);
+        assert_eq!(project.returns()[0].automation.len(), 1);
         let drums = project.track(TrackId(1)).unwrap();
+        assert_eq!(drums.automation[0].envelope.points()[0].curve, 0.4);
         let TimelineContent::Audio(audio) = &drums.clips[0].content else {
             panic!()
         };

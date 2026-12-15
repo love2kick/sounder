@@ -814,6 +814,14 @@ impl SounderApp {
             Shortcut::BackToArrangement => actions.push(Action::BackToArrangement),
             Shortcut::ZoomIn => self.arrangement.zoom_in(),
             Shortcut::ZoomOut => self.arrangement.zoom_out(),
+            Shortcut::ZoomToFit => self.arrangement.zoom_to_fit(controller),
+            Shortcut::ZoomToSelection => self.arrangement.zoom_to_selection(controller),
+            Shortcut::CaptureMidi => actions.push(Action::CaptureMidi),
+            Shortcut::AddLocator => {
+                actions.push(Action::AddLocator(controller.settings().position))
+            }
+            Shortcut::NextLocator => actions.push(Action::JumpLocator(true)),
+            Shortcut::PreviousLocator => actions.push(Action::JumpLocator(false)),
             Shortcut::Browser => {
                 let show = !self.settings.saved().show_browser;
                 self.update_settings(move |s| s.show_browser = show);
@@ -1010,6 +1018,7 @@ impl eframe::App for SounderApp {
                 overdub: controller.overdub(),
                 count_in: controller.count_in(),
                 punch: controller.punch(),
+                can_capture: controller.can_capture(),
             };
             transport::show(ui, controller.settings(), automation, &mut actions);
             ui.add_space(4.0);

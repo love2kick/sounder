@@ -429,6 +429,12 @@ impl Controller {
                 self.move_scene_selection(1);
                 Ok(())
             }
+            LearnTarget::Crossfader => {
+                self.set_crossfader(f32::from(value) / 127.0 * 2.0 - 1.0);
+                Ok(())
+            }
+            LearnTarget::NextLocator => self.jump_to_locator(true).map(|_| ()),
+            LearnTarget::PreviousLocator => self.jump_to_locator(false).map(|_| ()),
         };
         if let Err(text) = result {
             tracing::debug!(text, "MIDI learn target not available");

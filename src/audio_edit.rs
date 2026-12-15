@@ -71,6 +71,7 @@ pub fn render_range(
                 samples_per_tick: spt,
                 loop_start: None,
                 read_ahead: 0.0,
+                tempo_map: false,
             };
             let (l, r) = player.next_frame(&frame);
             if let Some(i) = n.checked_sub(PRE_ROLL) {

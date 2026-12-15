@@ -10,6 +10,13 @@
 //! - A double-click on a MIDI clip opens it in the clip editor.
 //! - The automation lanes of a track are under its clips. The "A" button of
 //!   the track header adds a lane. See [`super::envelope`] for the edits.
+//! - Ctrl+click adds a clip to the selection. A drag, Delete and Ctrl+D act
+//!   on all selected clips.
+//! - The ruler shows the locators and the time signature changes. Its
+//!   context menu adds them. The tempo lane (toolbar "Tempo") shows the tempo
+//!   map: a double-click adds a tempo point, a drag moves it.
+//! - "Mixer lanes" shows the automation rows of the return tracks and the master.
+//! - The tracks of a folded group do not show.
 //!
 //! The view gives actions. The edits apply when the mouse button is released.
 
@@ -21,18 +28,20 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::buffer::AudioBuffer;
-use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TimeSignature};
+use sounder_core::time::{
+    MAX_TEMPO, MIN_TEMPO, MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature,
+};
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AudioTimelineClip, AutomationOwner, ClipId, Quantization, TimelineClip, TimelineContent,
-    TrackModel, WarpMode,
+    AudioTimelineClip, AutomationLane, AutomationOwner, ClipId, GrooveAmounts, Quantization,
+    TimelineClip, TimelineContent, TrackModel, WarpMode,
 };
 
 use super::actions::{Action, EditAction};
-use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
+use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
 use crate::audio_edit::SliceMode;
-use crate::controller::{ClipRef, Controller, Place};
+use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
@@ -140,9 +149,29 @@ pub struct ArrangementUi {
     /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
-    point_drag: Option<PointDrag>,
+    lanes: LaneState,
     /// The timeline area of the last frame.
     timeline: Rect,
+    /// The top of the ruler of the last frame.
+    ruler_top: f32,
+    /// More selected clips: Ctrl+click adds a clip to the selection.
+    extra: Vec<ClipId>,
+    /// Tells if the tempo lane shows under the ruler. `None` shows it when the
+    /// project has tempo or time signature changes.
+    tempo_lane: Option<bool>,
+    /// Tells if the automation rows of the return tracks and the master show.
+    /// `None` shows them when a return track or the master has lanes.
+    channel_lanes: Option<bool>,
+    /// A drag of a tempo point: index, tick and tempo.
+    tempo_drag: Option<(usize, f64, f64)>,
+    /// A drag of a locator: index and tick.
+    locator_drag: Option<(usize, f64)>,
+    /// The name field of the locator menu.
+    locator_name: String,
+    /// The amounts of a groove commit.
+    groove: GrooveAmounts,
+    /// The automation rows of the return tracks and the master of the last frame.
+    channel_rows: Vec<(AutomationOwner, Rect)>,
 }
 
 impl Default for ArrangementUi {
@@ -159,8 +188,17 @@ impl Default for ArrangementUi {
             loop_drag: None,
             peaks: HashMap::new(),
             rows: Vec::new(),
-            point_drag: None,
+            lanes: LaneState::default(),
             timeline: Rect::NOTHING,
+            ruler_top: 0.0,
+            extra: Vec::new(),
+            tempo_lane: None,
+            channel_lanes: None,
+            tempo_drag: None,
+            locator_drag: None,
+            locator_name: String::new(),
+            groove: GrooveAmounts::default(),
+            channel_rows: Vec::new(),
         }
     }
 }
@@ -213,6 +251,52 @@ impl ArrangementUi {
         self.zoom = (self.zoom / 1.5).max(MIN_ZOOM);
     }
 
+    /// Zoom and scroll so that the range from `start` to `end` (ticks) fills the view.
+    fn zoom_to(&mut self, start: f64, end: f64) {
+        let width = f64::from(self.timeline.width().max(100.0)) * 0.95;
+        let span = (end - start).max(f64::from(TICKS_PER_QUARTER));
+        let zoom = (width / span * f64::from(TICKS_PER_QUARTER)) as f32;
+        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.scroll = start.max(0.0);
+        self.follow = false;
+    }
+
+    /// Zoom so that the full arrangement fills the view.
+    pub fn zoom_to_fit(&mut self, controller: &Controller) {
+        let end = controller
+            .project()
+            .arrangement_end(controller.settings().tempo);
+        self.zoom_to(0.0, end.max(f64::from(TICKS_PER_QUARTER) * 16.0));
+    }
+
+    /// Zoom so that the selected clips fill the view. Without a selection, zoom to fit.
+    pub fn zoom_to_selection(&mut self, controller: &Controller) {
+        let tempo = controller.settings().tempo;
+        let clips: Vec<&TimelineClip> = self
+            .selection()
+            .into_iter()
+            .filter_map(|id| controller.project().clip(id).map(|(_, c)| c))
+            .collect();
+        let start = clips.iter().map(|c| c.start()).reduce(f64::min);
+        let end = clips.iter().map(|c| c.end(tempo)).reduce(f64::max);
+        match (start, end) {
+            (Some(start), Some(end)) => self.zoom_to(start, end),
+            _ => self.zoom_to_fit(controller),
+        }
+    }
+
+    /// The selected clips: the main selection and the clips that Ctrl+click added.
+    fn selection(&self) -> Vec<ClipId> {
+        self.selected
+            .into_iter()
+            .chain(self.extra.iter().copied())
+            .collect()
+    }
+
+    fn is_selected(&self, id: ClipId) -> bool {
+        self.selected == Some(id) || self.extra.contains(&id)
+    }
+
     pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
         if !self.timeline.contains(position) {
             return None;
@@ -257,13 +341,27 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     let settings = controller.settings();
-    toolbar(ui, controller, state, actions);
+    let song = controller.project().song();
+    let channel_automation = !song.master_automation.is_empty()
+        || controller
+            .project()
+            .returns()
+            .iter()
+            .any(|r| !r.automation.is_empty());
+    let show_tempo = state.tempo_lane.unwrap_or(song.has_tempo_changes());
+    let show_channels = state.channel_lanes.unwrap_or(channel_automation);
+    toolbar(ui, controller, state, (show_tempo, show_channels), actions);
     ui.separator();
 
     let area = ui.available_rect_before_wrap();
     let response = ui.allocate_rect(area, Sense::click_and_drag());
+    let tempo_height = if show_tempo { TEMPO_HEIGHT } else { 0.0 };
+    state.ruler_top = area.top();
     state.timeline = Rect::from_min_max(
-        Pos2::new(area.left() + HEADER_WIDTH, area.top() + RULER_HEIGHT),
+        Pos2::new(
+            area.left() + HEADER_WIDTH,
+            area.top() + RULER_HEIGHT + tempo_height,
+        ),
         area.max,
     );
     handle_wheel(ui, &response, state);
@@ -275,8 +373,22 @@ pub fn show(
 
     let project = controller.project();
     let tracks = project.tracks();
-    let heights: Vec<f32> = tracks.iter().map(track_height).collect();
-    let rows_height: f32 = heights.iter().sum();
+    let heights: Vec<f32> = tracks
+        .iter()
+        .map(|t| {
+            if project.is_hidden(t.id) {
+                0.0
+            } else {
+                track_height(t)
+            }
+        })
+        .collect();
+    let channels = channel_owners(controller, show_channels);
+    let channels_height: f32 = channels
+        .iter()
+        .map(|owner| channel_height(controller, *owner))
+        .sum();
+    let rows_height: f32 = heights.iter().sum::<f32>() + channels_height;
     let max_scroll = (rows_height - state.timeline.height()).max(0.0);
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
     let mut top = state.timeline.top() - state.track_scroll;
@@ -292,17 +404,32 @@ pub fn show(
             (track.id, rect)
         })
         .collect();
+    state.channel_rows = channels
+        .into_iter()
+        .map(|owner| {
+            let height = channel_height(controller, owner);
+            let rect =
+                Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(area.width(), height));
+            top += height;
+            (owner, rect)
+        })
+        .collect();
     if state.selected.is_some_and(|id| project.clip(id).is_none()) {
         state.selected = None;
     }
+    state.extra.retain(|id| project.clip(*id).is_some());
     state.forget_unused_peaks(tracks);
 
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
-    draw_grid(&painter, state, settings);
+    let timeline = controller.tempo_timeline(48_000.0);
+    draw_grid(&painter, state, settings, &timeline);
 
     // Empty row areas: a click selects the track, a right-click offers a paste.
     for (index, track) in tracks.iter().enumerate() {
+        if project.is_hidden(track.id) {
+            continue;
+        }
         let rect = row_timeline_rect(state, index);
         if !rect.intersects(state.timeline) {
             continue;
@@ -315,6 +442,7 @@ pub fn show(
         if row.clicked() {
             state.selected_track = Some(track.id);
             state.selected = None;
+            state.extra.clear();
             actions.push(Action::SelectTrack(track.id));
         }
         if row.double_clicked()
@@ -344,16 +472,34 @@ pub fn show(
     }
 
     for (index, track) in tracks.iter().enumerate() {
+        if project.is_hidden(track.id) {
+            continue;
+        }
         let color = menus::track_color(track, index);
         for clip in &track.clips {
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
-        automation_lanes(ui, controller, state, track, index, color, actions);
+        let top = state.rows[index].1.top() + ROW_HEIGHT;
+        let owner = AutomationOwner::Track(track.id);
+        automation_lanes(
+            ui,
+            controller,
+            state,
+            owner,
+            &track.automation,
+            top,
+            color,
+            actions,
+        );
         take_lanes(ui, controller, state, track, index, color, actions);
     }
+    channel_lanes(ui, controller, state, actions);
     draw_drag_preview(ui, state, controller);
 
     ruler(ui, controller, state, actions);
+    if show_tempo {
+        tempo_lane(ui, controller, state, actions);
+    }
     track_headers(ui, controller, state, actions);
 
     // The play head over all rows.
@@ -373,10 +519,12 @@ pub fn show(
 }
 
 /// The buttons above the timeline.
+/// `shown` tells if the tempo lane and the mixer lanes show now.
 fn toolbar(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
+    shown: (bool, bool),
     actions: &mut Vec<Action>,
 ) {
     let settings = controller.settings();
@@ -437,6 +585,39 @@ fn toolbar(
         }
         ui.toggle_value(&mut state.follow, "Follow")
             .on_hover_text("Scroll with the play head");
+        if ui
+            .button("Fit")
+            .on_hover_text("Zoom to the full arrangement (Ctrl+0)")
+            .clicked()
+        {
+            state.zoom_to_fit(controller);
+        }
+        if ui
+            .button("Fit selection")
+            .on_hover_text("Zoom to the selected clips (Ctrl+Shift+0)")
+            .clicked()
+        {
+            state.zoom_to_selection(controller);
+        }
+        ui.separator();
+        let (mut tempo, mut channels) = shown;
+        if ui
+            .toggle_value(&mut tempo, "Tempo")
+            .on_hover_text("Show the tempo map under the ruler")
+            .changed()
+        {
+            state.tempo_lane = Some(tempo);
+        }
+        if ui
+            .toggle_value(&mut channels, "Mixer lanes")
+            .on_hover_text("Show the automation of the return tracks and the master")
+            .changed()
+        {
+            state.channel_lanes = Some(channels);
+        }
+        ui.toggle_value(&mut state.lanes.draw, "✏ Draw")
+            .on_hover_text("Draw mode: a drag on an automation lane draws points on the grid");
+        groove_menu(ui, controller, state, actions);
         ui.separator();
         let undo = controller.undo_label();
         if ui
@@ -524,7 +705,7 @@ fn selected_clip_controls(
         if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
         }
-        if audio.needs_render() && !audio.is_rendered(tempo) {
+        if audio.needs_render() && !audio.is_rendered(controller.clip_tempo(clip.start())) {
             ui.spinner()
                 .on_hover_text("The render for the tempo and the settings is in progress");
         }
@@ -695,6 +876,12 @@ fn track_height(track: &TrackModel) -> f32 {
 /// The height of a take lane.
 const TAKE_HEIGHT: f32 = 22.0;
 
+/// The height of the tempo lane.
+const TEMPO_HEIGHT: f32 = 54.0;
+
+/// The height of the name row of a return track or the master.
+const CHANNEL_ROW: f32 = 26.0;
+
 /// Show the take lanes of a track under its automation lanes.
 ///
 /// A click on a take clip copies it to the timeline. A drag over a lane
@@ -797,24 +984,146 @@ fn take_lanes(
     }
 }
 
-/// Give the rectangle of automation lane `lane` of track `index`, from `left` to `right`.
-fn lane_rect(state: &ArrangementUi, index: usize, lane: usize, left: f32, right: f32) -> Rect {
-    let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top())
-        + ROW_HEIGHT
-        + lane as f32 * LANE_HEIGHT;
+/// Give the rectangle of automation lane `lane` of lanes that start at `top`.
+fn lane_rect_at(top: f32, lane: usize, left: f32, right: f32) -> Rect {
+    let top = top + lane as f32 * LANE_HEIGHT;
     Rect::from_min_max(
         Pos2::new(left, top + 1.0),
         Pos2::new(right, top + LANE_HEIGHT - 1.0),
     )
 }
 
-/// Show the automation lanes of a track in the timeline area.
+/// The owners of the automation rows of the return tracks and the master, if they show.
+fn channel_owners(controller: &Controller, show: bool) -> Vec<AutomationOwner> {
+    if !show {
+        return Vec::new();
+    }
+    controller
+        .project()
+        .returns()
+        .iter()
+        .map(|r| AutomationOwner::Return(r.id))
+        .chain(std::iter::once(AutomationOwner::Master))
+        .collect()
+}
+
+/// The height of the automation row of a return track or the master.
+fn channel_height(controller: &Controller, owner: AutomationOwner) -> f32 {
+    let lanes = controller.project().lanes(owner).map_or(0, <[_]>::len);
+    CHANNEL_ROW + lanes as f32 * LANE_HEIGHT
+}
+
+/// Show the automation lanes of the return tracks and the master.
+fn channel_lanes(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    actions: &mut Vec<Action>,
+) {
+    let rows = state.channel_rows.clone();
+    for (owner, rect) in rows {
+        let band = Rect::from_x_y_ranges(
+            state.timeline.x_range(),
+            rect.top()..=rect.top() + CHANNEL_ROW,
+        )
+        .intersect(state.timeline);
+        if band.is_positive() {
+            ui.painter()
+                .rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(90, 140, 255, 12));
+        }
+        let lanes = controller.project().lanes(owner).unwrap_or_default();
+        automation_lanes(
+            ui,
+            controller,
+            state,
+            owner,
+            lanes,
+            rect.top() + CHANNEL_ROW,
+            Color32::from_rgb(120, 160, 230),
+            actions,
+        );
+    }
+}
+
+/// Show the header of the automation row of a return track or the master.
+fn channel_header(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &ArrangementUi,
+    (owner, rect): (AutomationOwner, Rect),
+    column: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let lanes = controller.project().lanes(owner).unwrap_or_default();
+    lane_headers(
+        ui,
+        controller,
+        state,
+        owner,
+        lanes,
+        rect.top() + CHANNEL_ROW,
+        column,
+        actions,
+    );
+    let row = Rect::from_min_size(
+        Pos2::new(column.left(), rect.top()),
+        Vec2::new(HEADER_WIDTH, CHANNEL_ROW),
+    );
+    if row.top() < column.top() || row.bottom() > column.bottom() {
+        return;
+    }
+    ui.painter().rect_filled(row, 0.0, ui.visuals().panel_fill);
+    let name = match owner {
+        AutomationOwner::Return(id) => controller
+            .project()
+            .return_track(id)
+            .map_or_else(|| id.to_string(), |r| format!("{} (return)", r.name)),
+        _ => "Master".to_owned(),
+    };
+    ui.painter().text(
+        row.left_center() + Vec2::new(10.0, 0.0),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(12.0),
+        ui.visuals().strong_text_color(),
+    );
+    let existing: Vec<_> = lanes.iter().map(|l| l.target).collect();
+    let targets = controller.automation_targets(owner.channel());
+    let button = Rect::from_min_size(
+        Pos2::new(row.right() - 34.0, row.top() + 3.0),
+        Vec2::new(28.0, 20.0),
+    );
+    ui.put(button, |ui: &mut Ui| {
+        ui.menu_button("A", |ui| {
+            ui.label(RichText::new("Add an automation lane").strong());
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for info in targets.iter().filter(|t| !existing.contains(&t.target)) {
+                        if ui.button(&info.name).clicked() {
+                            actions.push(Action::AddAutomationLane(owner, info.target));
+                            ui.close();
+                        }
+                    }
+                });
+        })
+        .response
+        .on_hover_text("Add an automation lane")
+    });
+}
+
+/// Show automation lanes that start at `top` in the timeline area.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the view state, the lanes and their place"
+)]
 fn automation_lanes(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
-    track: &TrackModel,
-    index: usize,
+    owner: AutomationOwner,
+    lanes: &[AutomationLane],
+    top: f32,
     color: Color32,
     actions: &mut Vec<Action>,
 ) {
@@ -828,19 +1137,12 @@ fn automation_lanes(
         }
         .max(0.0)
     };
-    let owner = AutomationOwner::Track(track.id);
-    for (number, lane) in track.automation.iter().enumerate() {
-        let rect = lane_rect(
-            state,
-            index,
-            number,
-            snap_state.1.left(),
-            snap_state.1.right(),
-        );
+    for (number, lane) in lanes.iter().enumerate() {
+        let rect = lane_rect_at(top, number, snap_state.1.left(), snap_state.1.right());
         if !rect.intersects(state.timeline) {
             continue;
         }
-        let Some(info) = controller.target_info(track.id, lane.target) else {
+        let Some(info) = controller.target_info(owner.channel(), lane.target) else {
             continue;
         };
         let edit = LaneEdit {
@@ -858,17 +1160,25 @@ fn automation_lanes(
             &axis,
             &edit,
             &snap,
-            &mut state.point_drag,
+            &mut state.lanes,
             actions,
         );
     }
 }
 
 /// Draw the row backgrounds and the bar and beat lines.
-fn draw_grid(painter: &egui::Painter, state: &ArrangementUi, settings: &EngineSettings) {
+fn draw_grid(
+    painter: &egui::Painter,
+    state: &ArrangementUi,
+    settings: &EngineSettings,
+    tempo: &TempoTimeline,
+) {
     let timeline = state.timeline;
     for (index, (_, row)) in state.rows.iter().enumerate() {
         let rect = row.intersect(timeline);
+        if row.height() <= 0.0 {
+            continue;
+        }
         if index % 2 == 1 && rect.is_positive() {
             painter.rect_filled(rect, 0.0, Color32::from_white_alpha(6));
         }
@@ -878,29 +1188,31 @@ fn draw_grid(painter: &egui::Painter, state: &ArrangementUi, settings: &EngineSe
             Stroke::new(1.0, Color32::from_white_alpha(14)),
         );
     }
-    let signature = settings.time_signature;
-    let beat = f64::from(signature.ticks_per_beat());
-    let bar = f64::from(signature.ticks_per_bar());
-    let beat_points = (beat * state.points_per_tick()) as f32;
-    let step = if beat_points >= MIN_LINE_SPACING {
-        beat
-    } else {
-        bar
-    };
     let end = state.tick_of(timeline.right());
-    let mut tick = (state.scroll / step).floor() * step;
-    while tick <= end {
-        let x = state.x_of(tick);
-        let is_bar = (tick / bar).fract().abs() < 1e-9;
-        let alpha = if is_bar { 40 } else { 14 };
-        if x >= timeline.left() {
-            painter.vline(
-                x,
-                timeline.top()..=timeline.bottom(),
-                Stroke::new(1.0, Color32::from_white_alpha(alpha)),
-            );
+    let bars = tempo.bar_lines(state.scroll, end);
+    for (number, &(tick, _)) in bars.iter().enumerate() {
+        let signature = tempo.state_at(tick).signature;
+        let beat = f64::from(signature.ticks_per_beat());
+        let next = bars
+            .get(number + 1)
+            .map_or(tick + f64::from(signature.ticks_per_bar()), |b| b.0);
+        let beat_points = (beat * state.points_per_tick()) as f32;
+        let mut line = tick;
+        while line < next - 1e-6 {
+            let x = state.x_of(line);
+            let alpha = if line == tick { 40 } else { 14 };
+            if x >= timeline.left() {
+                painter.vline(
+                    x,
+                    timeline.top()..=timeline.bottom(),
+                    Stroke::new(1.0, Color32::from_white_alpha(alpha)),
+                );
+            }
+            if beat_points < MIN_LINE_SPACING {
+                break;
+            }
+            line += beat;
         }
-        tick += step;
     }
     if settings.loop_enabled {
         let left = state.x_of(settings.loop_range.start()).max(timeline.left());
@@ -912,7 +1224,9 @@ fn draw_grid(painter: &egui::Painter, state: &ArrangementUi, settings: &EngineSe
     }
 }
 
-/// The ruler: bar numbers and the loop band. A click locates, a drag sets the loop.
+/// The ruler: bar numbers, locators, time signature changes and the loop band.
+/// A click locates, a drag sets the loop. The context menu adds a locator or
+/// a time signature change.
 fn ruler(
     ui: &mut Ui,
     controller: &Controller,
@@ -921,9 +1235,10 @@ fn ruler(
 ) {
     let settings = controller.settings();
     let signature = settings.time_signature;
+    let tempo = controller.tempo_timeline(48_000.0);
     let rect = Rect::from_min_max(
-        Pos2::new(state.timeline.left(), state.timeline.top() - RULER_HEIGHT),
-        Pos2::new(state.timeline.right(), state.timeline.top()),
+        Pos2::new(state.timeline.left(), state.ruler_top),
+        Pos2::new(state.timeline.right(), state.ruler_top + RULER_HEIGHT),
     );
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
@@ -931,22 +1246,32 @@ fn ruler(
     let bar_points = (bar * state.points_per_tick()) as f32;
     // Show every n-th bar number, so the numbers do not touch.
     let every = (40.0 / bar_points).ceil().max(1.0) as u64;
-    let first = (state.scroll / bar).floor() as u64;
-    let last = (state.tick_of(rect.right()) / bar).ceil() as u64;
-    for index in first..=last {
-        let x = state.x_of(index as f64 * bar);
+    for (tick, number) in tempo.bar_lines(state.scroll, state.tick_of(rect.right())) {
+        let x = state.x_of(tick);
         painter.vline(
             x,
             rect.bottom() - 8.0..=rect.bottom(),
             Stroke::new(1.0, Color32::GRAY),
         );
-        if index % every == 0 {
+        if (number - 1) % every == 0 {
             painter.text(
                 Pos2::new(x + 3.0, rect.top() + 2.0),
                 Align2::LEFT_TOP,
-                (index + 1).to_string(),
+                number.to_string(),
                 FontId::proportional(12.0),
                 ui.visuals().text_color(),
+            );
+        }
+    }
+    for change in &controller.project().song().signatures {
+        let x = state.x_of(change.tick);
+        if (rect.left()..=rect.right()).contains(&x) {
+            painter.text(
+                Pos2::new(x + 3.0, rect.top() + 13.0),
+                Align2::LEFT_TOP,
+                format!("{}/{}", change.numerator, change.denominator),
+                FontId::proportional(10.0),
+                Color32::from_rgb(240, 200, 90),
             );
         }
     }
@@ -980,7 +1305,10 @@ fn ruler(
             Id::unique("arrangement ruler"),
             Sense::click_and_drag(),
         )
-        .on_hover_text("Click: go to the position. Drag: set the loop range.");
+        .on_hover_text(
+            "Click: go to the position. Drag: set the loop range. \
+             Right-click: add a locator or a time signature change.",
+        );
     if response.clicked()
         && let Some(position) = response.interact_pointer_pos()
     {
@@ -1002,6 +1330,342 @@ fn ruler(
             actions.push(Action::LoopEnabled(true));
         }
     }
+    let at = response
+        .interact_pointer_pos()
+        .map(|p| state.snapped(state.tick_of(p.x), signature));
+    response.context_menu(|ui| {
+        let at = at.unwrap_or(settings.position);
+        if ui.button("Add locator here").clicked() {
+            actions.push(Action::AddLocator(at));
+            ui.close();
+        }
+        if ui.button("Add tempo point here").clicked() {
+            actions.push(Action::AddTempoPoint(at, tempo.tempo_at(at), false));
+            ui.close();
+        }
+        ui.menu_button("Time signature from this bar", |ui| {
+            for (numerator, denominator) in
+                [(4, 4), (3, 4), (2, 4), (5, 4), (6, 8), (7, 8), (12, 8)]
+            {
+                if let Some(signature) = TimeSignature::new(numerator, denominator)
+                    && ui.button(signature.to_string()).clicked()
+                {
+                    actions.push(Action::AddSignatureChange(at, signature));
+                    ui.close();
+                }
+            }
+        });
+        let changes = &controller.project().song().signatures;
+        if !changes.is_empty() {
+            ui.menu_button("Remove a time signature change", |ui| {
+                for (index, change) in changes.iter().enumerate() {
+                    let label = format!(
+                        "{}/{} at bar {}",
+                        change.numerator,
+                        change.denominator,
+                        tempo.position(change.tick).bar
+                    );
+                    if ui.button(label).clicked() {
+                        actions.push(Action::RemoveSignatureChange(index));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        ui.separator();
+        let learn = [
+            (LearnTarget::NextLocator, "MIDI learn: next locator"),
+            (LearnTarget::PreviousLocator, "MIDI learn: previous locator"),
+        ];
+        for (target, text) in learn {
+            super::session::learn_items(ui, controller, target, text, actions);
+        }
+    });
+    locators(ui, controller, state, rect, actions);
+}
+
+/// Draw the locators in the ruler. A click on a locator goes to it, a drag
+/// moves it, and the context menu renames or removes it.
+fn locators(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let signature = controller.settings().time_signature;
+    let painter = ui.painter_at(rect);
+    for (index, locator) in controller.project().song().locators.iter().enumerate() {
+        let tick = match state.locator_drag {
+            Some((dragged, tick)) if dragged == index => tick,
+            _ => locator.tick,
+        };
+        let x = state.x_of(tick);
+        if x < rect.left() - 100.0 || x > rect.right() {
+            continue;
+        }
+        let flag = Rect::from_min_size(
+            Pos2::new(x, rect.top() + 1.0),
+            Vec2::new(
+                8.0 + 6.0 * locator.name.chars().count().min(14) as f32,
+                12.0,
+            ),
+        );
+        let color = Color32::from_rgb(110, 200, 140);
+        painter.rect_filled(flag, 2.0, color.gamma_multiply(0.85));
+        painter.vline(x, rect.y_range(), Stroke::new(1.5, color));
+        let name: String = locator.name.chars().take(14).collect();
+        painter.text(
+            flag.left_center() + Vec2::new(3.0, 0.0),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(10.0),
+            Color32::BLACK,
+        );
+        let response = ui
+            .interact(
+                flag.intersect(rect),
+                Id::unique(("locator", index)),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(format!(
+                "{}: click to go there, drag to move, right-click to rename or remove",
+                locator.name
+            ));
+        if response.clicked() {
+            actions.push(Action::LocateLocator(index));
+        }
+        if response.drag_started() {
+            state.locator_drag = Some((index, locator.tick));
+        }
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            state.locator_drag = Some((index, state.snapped(state.tick_of(pointer.x), signature)));
+        }
+        if response.drag_stopped()
+            && let Some((dragged, tick)) = state.locator_drag.take()
+        {
+            actions.push(Action::MoveLocator(dragged, tick));
+        }
+        if response.secondary_clicked() {
+            state.locator_name = locator.name.clone();
+        }
+        response.context_menu(|ui| {
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut state.locator_name);
+                if ui.button("Rename").clicked() {
+                    actions.push(Action::RenameLocator(index, state.locator_name.clone()));
+                    ui.close();
+                }
+            });
+            if ui.button("Remove locator").clicked() {
+                actions.push(Action::RemoveLocator(index));
+                ui.close();
+            }
+        });
+    }
+}
+
+/// The tempo lane: the tempo map as a line, with the tempo points.
+///
+/// A double-click adds a point. A drag moves a point. A double-click on a
+/// point removes it. The context menu of a point sets the ramp.
+fn tempo_lane(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    actions: &mut Vec<Action>,
+) {
+    let signature = controller.settings().time_signature;
+    let tempo = controller.tempo_timeline(48_000.0);
+    let points = controller.project().song().tempo.clone();
+    let rect = Rect::from_min_max(
+        Pos2::new(state.timeline.left(), state.ruler_top + RULER_HEIGHT),
+        Pos2::new(state.timeline.right(), state.timeline.top()),
+    );
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+    let values = points
+        .iter()
+        .map(|p| p.tempo)
+        .chain(std::iter::once(tempo.start().tempo));
+    let low = values.clone().fold(f64::INFINITY, f64::min) - 10.0;
+    let high = values.fold(f64::NEG_INFINITY, f64::max) + 10.0;
+    let (low, high) = (low.max(MIN_TEMPO), high.min(MAX_TEMPO).max(low + 1.0));
+    let y_of = |bpm: f64| {
+        rect.bottom() - 4.0 - ((bpm - low) / (high - low)) as f32 * (rect.height() - 8.0)
+    };
+    let bpm_at = |y: f32| {
+        let part = f64::from((rect.bottom() - 4.0 - y) / (rect.height() - 8.0).max(1.0));
+        ((low + part * (high - low)) * 10.0).round() / 10.0
+    };
+    // The line: the constant tempo of each part of the map.
+    let end = state.tick_of(rect.right());
+    let mut line = Vec::new();
+    let start = state.scroll;
+    let mut bpm = tempo.tempo_at(start);
+    line.push(Pos2::new(rect.left(), y_of(bpm)));
+    for change in tempo
+        .changes()
+        .iter()
+        .filter(|c| c.tick > start && c.tick <= end)
+    {
+        let x = state.x_of(change.tick);
+        line.push(Pos2::new(x, y_of(bpm)));
+        bpm = change.state.tempo;
+        line.push(Pos2::new(x, y_of(bpm)));
+    }
+    line.push(Pos2::new(rect.right(), y_of(bpm)));
+    let color = Color32::from_rgb(240, 200, 90);
+    painter.add(egui::Shape::line(line, Stroke::new(1.5, color)));
+
+    let background = ui.interact(rect, Id::unique("tempo lane"), Sense::click());
+    if background.double_clicked()
+        && let Some(pointer) = background.interact_pointer_pos()
+    {
+        actions.push(Action::AddTempoPoint(
+            state.snapped(state.tick_of(pointer.x), signature),
+            bpm_at(pointer.y),
+            false,
+        ));
+    }
+    background.on_hover_text(
+        "Tempo map. Double-click to add a tempo point. Drag a point to move it. \
+         Right-click a point for the ramp.",
+    );
+    for (index, point) in points.iter().enumerate() {
+        let (tick, bpm) = match state.tempo_drag {
+            Some((dragged, tick, bpm)) if dragged == index => (tick, bpm),
+            _ => (point.tick, point.tempo),
+        };
+        let center = Pos2::new(state.x_of(tick), y_of(bpm));
+        if !rect.expand(4.0).contains(center) {
+            continue;
+        }
+        painter.circle_filled(center, 4.0, color);
+        if point.ramp {
+            painter.circle_stroke(center, 6.0, Stroke::new(1.0, color));
+        }
+        let response = ui
+            .interact(
+                Rect::from_center_size(center, Vec2::splat(12.0)),
+                Id::unique(("tempo point", index)),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(format!("{bpm:.1} BPM"));
+        if response.drag_started() {
+            state.tempo_drag = Some((index, point.tick, point.tempo));
+        }
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let tick = state.snapped(state.tick_of(pointer.x), signature);
+            state.tempo_drag = Some((index, tick, bpm_at(pointer.y).clamp(MIN_TEMPO, MAX_TEMPO)));
+        }
+        if response.drag_stopped()
+            && let Some((dragged, tick, bpm)) = state.tempo_drag.take()
+        {
+            actions.push(Action::MoveTempoPoint(dragged, tick, bpm));
+        }
+        if response.double_clicked() {
+            actions.push(Action::RemoveTempoPoint(index));
+        }
+        response.context_menu(|ui| {
+            let mut value = point.tempo;
+            let changed = ui
+                .add(
+                    DragValue::new(&mut value)
+                        .range(MIN_TEMPO..=MAX_TEMPO)
+                        .speed(0.1)
+                        .suffix(" BPM"),
+                )
+                .changed();
+            if changed {
+                actions.push(Action::MoveTempoPoint(index, point.tick, value));
+            }
+            let mut ramp = point.ramp;
+            if ui.checkbox(&mut ramp, "Ramp to the next point").changed() {
+                actions.push(Action::SetTempoRamp(index, ramp));
+            }
+            if ui.button("Remove tempo point").clicked() {
+                actions.push(Action::RemoveTempoPoint(index));
+                ui.close();
+            }
+        });
+    }
+}
+
+/// The Groove menu of the toolbar: the groove pool, extract and commit.
+fn groove_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    actions: &mut Vec<Action>,
+) {
+    let clip = state
+        .selected
+        .filter(|id| {
+            controller
+                .project()
+                .clip(*id)
+                .is_some_and(|(_, c)| matches!(c.content, TimelineContent::Midi(_)))
+        })
+        .map(ClipRef::Timeline);
+    ui.menu_button("Groove", |ui| {
+        ui.label(RichText::new("Groove pool").strong());
+        let grooves = &controller.project().song().grooves;
+        if grooves.is_empty() {
+            ui.weak("Empty. Add a factory groove or extract one from a clip.");
+        }
+        for (index, groove) in grooves.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(&groove.name);
+                if ui
+                    .add_enabled(clip.is_some(), Button::new("Commit"))
+                    .on_hover_text("Write the groove into the notes of the selected MIDI clip")
+                    .clicked()
+                    && let Some(clip) = clip
+                {
+                    actions.push(Action::CommitGroove(index, clip, state.groove));
+                }
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Remove the groove")
+                    .clicked()
+                {
+                    actions.push(Action::RemoveGroove(index));
+                }
+            });
+        }
+        ui.add(egui::Slider::new(&mut state.groove.timing, 0.0..=1.0).text("Timing"));
+        ui.add(egui::Slider::new(&mut state.groove.velocity, 0.0..=1.0).text("Velocity"));
+        ui.add(egui::Slider::new(&mut state.groove.quantize, 0.0..=1.0).text("Quantize"));
+        ui.separator();
+        let sixteenth = f64::from(TICKS_PER_QUARTER) / 4.0;
+        if ui
+            .add_enabled(
+                clip.is_some(),
+                Button::new("Extract from the selected clip"),
+            )
+            .on_hover_text("Make a groove of 16 sixteenth notes from the notes of the clip")
+            .clicked()
+            && let Some(clip) = clip
+        {
+            actions.push(Action::ExtractGroove(clip, sixteenth, 16));
+            ui.close();
+        }
+        ui.menu_button("Add a factory groove", |ui| {
+            for (index, groove) in sounder_model::Groove::factory().iter().enumerate() {
+                if ui.button(&groove.name).clicked() {
+                    actions.push(Action::AddFactoryGroove(index));
+                    ui.close();
+                }
+            }
+        });
+    })
+    .response
+    .on_hover_text("The groove pool: swing and timing patterns for MIDI clips");
 }
 
 /// The track headers: name, arm, mute and solo.
@@ -1017,25 +1681,54 @@ fn track_headers(
         Pos2::new(state.timeline.left(), state.timeline.bottom()),
     );
     let corner = Rect::from_min_max(
-        Pos2::new(column.left(), column.top() - RULER_HEIGHT),
-        Pos2::new(column.right(), column.top()),
+        Pos2::new(column.left(), state.ruler_top),
+        Pos2::new(column.right(), state.ruler_top + RULER_HEIGHT),
     );
     let painter = ui.painter();
     painter.rect_filled(corner, 0.0, ui.visuals().faint_bg_color);
     painter.text(
         corner.left_center() + Vec2::new(6.0, 0.0),
         Align2::LEFT_CENTER,
-        MusicalPosition::from_ticks(
-            controller.settings().position,
-            controller.settings().time_signature,
-        )
-        .to_string(),
+        controller
+            .tempo_timeline(48_000.0)
+            .position(controller.settings().position)
+            .to_string(),
         FontId::monospace(13.0),
         ui.visuals().strong_text_color(),
     );
+    if state.timeline.top() > state.ruler_top + RULER_HEIGHT + 1.0 {
+        let lane = Rect::from_min_max(
+            Pos2::new(column.left(), corner.bottom()),
+            Pos2::new(column.right(), column.top()),
+        );
+        painter.rect_filled(lane, 0.0, ui.visuals().faint_bg_color);
+        painter.text(
+            lane.left_top() + Vec2::new(10.0, 6.0),
+            Align2::LEFT_TOP,
+            format!("Tempo {:.1}", controller.tempo_at_position()),
+            FontId::proportional(12.0),
+            ui.visuals().text_color(),
+        );
+    }
+    for row in state.channel_rows.clone() {
+        channel_header(ui, controller, state, row, column, actions);
+    }
     for (index, track) in project.tracks().iter().enumerate() {
-        lane_headers(ui, controller, state, track, index, column, actions);
+        if project.is_hidden(track.id) {
+            continue;
+        }
         let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
+        let owner = AutomationOwner::Track(track.id);
+        lane_headers(
+            ui,
+            controller,
+            state,
+            owner,
+            &track.automation,
+            top + ROW_HEIGHT,
+            column,
+            actions,
+        );
         let row = Rect::from_min_size(
             Pos2::new(column.left(), top),
             Vec2::new(HEADER_WIDTH, ROW_HEIGHT),
@@ -1085,6 +1778,32 @@ fn track_headers(
             };
             ui.painter()
                 .circle_filled(Pos2::new(row.right() - 10.0, row.top() + 12.0), 3.5, color);
+        }
+        if row.top() + 18.0 > column.top() {
+            let handle = Rect::from_min_size(
+                Pos2::new(row.right() - 40.0, row.top() + 2.0),
+                Vec2::new(14.0, 18.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(handle), |ui| {
+                super::mixer::drag_handle(ui, track.id);
+            });
+            if track.routing.group {
+                let fold = Rect::from_min_size(
+                    Pos2::new(row.right() - 26.0, row.top() + 26.0),
+                    Vec2::new(22.0, 20.0),
+                );
+                let text = if track.routing.folded { "▸" } else { "▾" };
+                if ui
+                    .put(fold, Button::new(text))
+                    .on_hover_text("Fold or unfold the tracks of the group")
+                    .clicked()
+                {
+                    actions.push(Action::Routing(super::actions::RoutingAction::Fold(
+                        track.id,
+                        !track.routing.folded,
+                    )));
+                }
+            }
         }
         let name: String = track.name.chars().take(18).collect();
         if row.top() + 18.0 > column.top() {
@@ -1160,26 +1879,31 @@ fn track_headers(
     }
 }
 
-/// Show the headers of the automation lanes of a track: the name and a remove button.
+/// Show the headers of automation lanes that start at `top`: the name and a remove button.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the view state, the lanes and their place"
+)]
 fn lane_headers(
     ui: &mut Ui,
     controller: &Controller,
     state: &ArrangementUi,
-    track: &TrackModel,
-    index: usize,
+    owner: AutomationOwner,
+    lanes: &[AutomationLane],
+    top: f32,
     column: Rect,
     actions: &mut Vec<Action>,
 ) {
-    let owner = AutomationOwner::Track(track.id);
-    for (number, lane) in track.automation.iter().enumerate() {
-        let rect = lane_rect(state, index, number, column.left(), column.right());
+    let _ = state;
+    for (number, lane) in lanes.iter().enumerate() {
+        let rect = lane_rect_at(top, number, column.left(), column.right());
         if rect.top() < column.top() || rect.bottom() > column.bottom() {
             continue;
         }
         ui.painter()
             .rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
         let name = controller
-            .target_info(track.id, lane.target)
+            .target_info(owner.channel(), lane.target)
             .map_or_else(|| lane.target.to_string(), |info| info.name);
         let short: String = name.chars().take(20).collect();
         let color = if lane.overridden {
@@ -1244,7 +1968,7 @@ fn clip_block(
         return;
     }
     let dragging = state.drag.is_some_and(|d| d.clip == clip.id);
-    let selected = state.selected == Some(clip.id);
+    let selected = state.is_selected(clip.id);
     let painter = ui.painter_at(state.timeline);
     let fill = if dragging {
         color.gamma_multiply(0.35)
@@ -1302,7 +2026,19 @@ fn clip_block(
         ui.ctx().set_cursor_icon(icon);
     }
     if response.clicked() {
-        state.selected = Some(clip.id);
+        if ui.input(|i| i.modifiers.command) && state.selected.is_some() {
+            // Ctrl+click adds the clip to the selection, or removes it.
+            if state.selected == Some(clip.id) {
+                state.selected = state.extra.pop();
+            } else if let Some(at) = state.extra.iter().position(|id| *id == clip.id) {
+                state.extra.remove(at);
+            } else {
+                state.extra.push(clip.id);
+            }
+        } else {
+            state.selected = Some(clip.id);
+            state.extra.clear();
+        }
         state.selected_track = Some(track.id);
     }
     let is_midi = matches!(clip.content, TimelineContent::Midi(_));
@@ -1315,6 +2051,13 @@ fn clip_block(
         && let Some(position) = press.or_else(|| response.interact_pointer_pos())
     {
         let kind = edge_at(position);
+        if !state.is_selected(clip.id) {
+            state.extra.clear();
+        } else if let Some(old) = state.selected.filter(|old| *old != clip.id) {
+            // The dragged clip becomes the main selection; the old one stays selected.
+            state.extra.retain(|id| *id != clip.id);
+            state.extra.push(old);
+        }
         state.selected = Some(clip.id);
         state.selected_track = Some(track.id);
         let value = match kind {
@@ -1361,6 +2104,24 @@ fn clip_block(
         && let Some(drag) = state.drag.take()
     {
         match drag.kind {
+            DragKind::Move if !state.extra.is_empty() => {
+                let row = |id: TrackId| {
+                    controller
+                        .project()
+                        .tracks()
+                        .iter()
+                        .position(|t| t.id == id)
+                        .unwrap_or_default() as isize
+                };
+                let rows = row(drag.track) - row(track.id);
+                if drag.value != drag.start || rows != 0 {
+                    actions.push(Action::MoveClips(
+                        state.selection(),
+                        drag.value - drag.start,
+                        rows,
+                    ));
+                }
+            }
             DragKind::Move => {
                 let other = (drag.track != track.id).then_some(drag.track);
                 if drag.value != drag.start || other.is_some() {
@@ -1638,7 +2399,7 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
 fn keyboard(
     ui: &Ui,
     controller: &Controller,
-    state: &ArrangementUi,
+    state: &mut ArrangementUi,
     keyboard_piano: bool,
     actions: &mut Vec<Action>,
 ) {
@@ -1659,13 +2420,26 @@ fn keyboard(
             command && input.key_pressed(Key::J),
         )
     });
-    if let Some(clip) = state.selected {
+    if delete && state.lanes.has_selection() {
+        actions.extend(state.lanes.take_delete());
+        return;
+    }
+    if !state.extra.is_empty() {
+        if delete {
+            actions.push(Action::DeleteClips(state.selection()));
+        }
+        if duplicate {
+            actions.push(Action::DuplicateClips(state.selection()));
+        }
+    } else if let Some(clip) = state.selected {
         if delete {
             actions.push(Action::DeleteClip(clip));
         }
         if duplicate {
             actions.push(Action::DuplicateClip(clip));
         }
+    }
+    if let Some(clip) = state.selected {
         if copy {
             actions.push(Action::CopyClip(clip));
         }

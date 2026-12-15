@@ -11,7 +11,9 @@ use eframe::egui::{
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, TrackId};
-use sounder_model::{ChannelModel, ReturnModel, TimelineContent, TrackModel};
+use sounder_model::{
+    AutomationOwner, AutomationTarget, ChannelModel, ReturnModel, TimelineContent, TrackModel,
+};
 use sounder_ui::format::{db_text, reduction_text};
 use sounder_ui::widgets::{
     MeterSide, level_slider, pan_slider, reduction_meter, stereo_meter, volume_fader,
@@ -66,6 +68,7 @@ pub fn show(
                                 activity: controller.midi_activity(track.id),
                             };
                             let context = StripContext {
+                                controller,
                                 project,
                                 returns: project.returns(),
                                 signature,
@@ -93,7 +96,7 @@ pub fn show(
                     for ret in project.returns() {
                         let response = ui
                             .push_id(("return", ret.id.0), |ui| {
-                                return_strip(ui, ret, meters, actions);
+                                return_strip(ui, controller, ret, meters, actions);
                             })
                             .response;
                         let response = response.interact(Sense::click());
@@ -128,6 +131,7 @@ pub fn show(
 
 /// The data that all track strips use.
 struct StripContext<'a> {
+    controller: &'a Controller,
     project: &'a sounder_model::Project,
     returns: &'a [ReturnModel],
     signature: TimeSignature,
@@ -189,6 +193,7 @@ fn track_strip(
     actions: &mut Vec<Action>,
 ) {
     let StripContext {
+        controller,
         project,
         returns,
         signature,
@@ -266,7 +271,15 @@ fn track_strip(
                 }
             });
         }
-        channel_controls(ui, target, &track.channel, true, meters, actions);
+        channel_controls(
+            ui,
+            controller,
+            target,
+            &track.channel,
+            true,
+            meters,
+            actions,
+        );
     });
 }
 
@@ -324,14 +337,20 @@ fn midi_controls(
     routing::show(ui, view.track, ports, STRIP_WIDTH, actions);
 }
 
-fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {
+fn return_strip(
+    ui: &mut Ui,
+    controller: &Controller,
+    ret: &ReturnModel,
+    meters: &MeterDisplay,
+    actions: &mut Vec<Action>,
+) {
     let target = ChannelTarget::Return(ret.id);
     strip(ui, |ui| {
         let name = RichText::new(format!("{} {}", ret.id, ret.name)).strong();
         if title(ui, name, "Return track", true) {
             actions.push(Action::RemoveReturn(ret.id));
         }
-        channel_controls(ui, target, &ret.channel, true, meters, actions);
+        channel_controls(ui, controller, target, &ret.channel, true, meters, actions);
     });
 }
 
@@ -345,21 +364,36 @@ fn master_strip(
     let master = controller.project().master();
     strip(ui, |ui| {
         title(ui, RichText::new("Master").strong(), "Master track", false);
-        let mut position = controller.crossfader();
+        let automated =
+            controller.automated_value(AutomationOwner::Master, AutomationTarget::Crossfader);
+        let mut position = automated.unwrap_or_else(|| controller.crossfader());
         ui.horizontal(|ui| {
             ui.label("A");
             let slider = Slider::new(&mut position, -1.0..=1.0).show_value(false);
             let response = ui
                 .add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
-                .on_hover_text("The crossfader. Double-click for the center");
+                .on_hover_text(if automated.is_some() {
+                    "The crossfader. Automation moves it now"
+                } else {
+                    "The crossfader. Double-click for the center. Right-click for MIDI learn"
+                });
             if response.double_clicked() {
                 actions.push(Action::Routing(RoutingAction::Crossfader(0.0)));
             } else if response.changed() {
                 actions.push(Action::Routing(RoutingAction::Crossfader(position)));
             }
+            learn_menu(&response, LearnTarget::Crossfader, actions);
             ui.label("B");
         });
-        channel_controls(ui, ChannelTarget::Master, master, false, meters, actions);
+        channel_controls(
+            ui,
+            controller,
+            ChannelTarget::Master,
+            master,
+            false,
+            meters,
+            actions,
+        );
         ui.horizontal(|ui| {
             reduction_meter(ui, limiter_gain, 40.0);
             ui.label(format!("Limiter {}", reduction_text(limiter_gain)));
@@ -368,15 +402,21 @@ fn master_strip(
 }
 
 /// Show pan, mute, solo, the volume fader and the meter of a channel.
+///
+/// The pan and the volume show the automation value while a lane plays.
 fn channel_controls(
     ui: &mut Ui,
+    controller: &Controller,
     target: ChannelTarget,
     channel: &ChannelModel,
     has_solo: bool,
     meters: &MeterDisplay,
     actions: &mut Vec<Action>,
 ) {
-    let mut pan = channel.pan;
+    let owner = AutomationOwner::of_channel(target);
+    let auto_pan = controller.automated_value(owner, AutomationTarget::Pan);
+    let auto_volume = controller.automated_value(owner, AutomationTarget::Volume);
+    let mut pan = auto_pan.unwrap_or(channel.pan);
     let response = pan_slider(ui, &mut pan, STRIP_WIDTH - 50.0);
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
@@ -401,8 +441,16 @@ fn channel_controls(
         }
     });
     ui.horizontal(|ui| {
-        let mut volume = channel.volume;
+        let mut volume = auto_volume.unwrap_or(channel.volume);
         let response = volume_fader(ui, &mut volume, FADER_HEIGHT);
+        if auto_volume.is_some() {
+            ui.painter().rect_stroke(
+                response.rect,
+                2.0,
+                eframe::egui::Stroke::new(1.0, Color32::from_rgb(230, 80, 80)),
+                eframe::egui::StrokeKind::Outside,
+            );
+        }
         if response.changed() {
             actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
         }
@@ -410,7 +458,7 @@ fn channel_controls(
         let sides = meters.get(&target).copied().unwrap_or_default();
         stereo_meter(ui, &sides, FADER_HEIGHT);
     });
-    ui.label(db_text(channel.volume));
+    ui.label(db_text(auto_volume.unwrap_or(channel.volume)));
 }
 
 /// Add a context menu with MIDI learn to a control.

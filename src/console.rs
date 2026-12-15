@@ -6,14 +6,14 @@ use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::ControlKind;
-use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature, bar_to_ticks};
+use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TICKS_PER_QUARTER, TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ClipId, ExternalInput, FollowAction, FollowKind, Monitor,
-    RackOwner, WarpMode,
+    AutomationOwner, AutomationTarget, ClipId, ExternalInput, FollowAction, FollowKind,
+    GrooveAmounts, Monitor, RackOwner, WarpMode,
 };
 
 use crate::controller::{ChainChange, ClipRef};
@@ -90,6 +90,23 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   countin <BARS>      Set the count-in before a recording from stop: 0, 1, 2 or 4 bars.
   punch in|out on|off Keep only the audio after the loop start (in) or before the loop end (out).
   extin <TRACK> <CH> [mono|stereo]  Set the input channel of an audio track for recordings.
+  loc [<POSITION> [NAME]]  List the locators, or add one at a position (`loc 5 Verse`).
+  locdel <N>          Remove locator N.  `locname <N> <NAME>` renames it.
+  jump <N>|next|prev  Go to locator N, or to the next or previous locator.
+  tempopoint <POSITION> <BPM> [ramp]  Add a tempo change. `ramp` moves the tempo in a line
+                           to the next tempo point.
+  tempodel <N>        Remove tempo point N.
+  sigchange <POSITION> <N>/<D>  Change the time signature from the bar at the position.
+  sigdel <N>          Remove time signature change N.
+  tempomap            Show the tempo points and the time signature changes.
+  capturemidi         Make clips of the notes that the armed tracks played with no recording.
+  grooves             Show the groove pool and the factory grooves.
+  groove add <N>      Add factory groove N to the pool. `groove del <N>` removes groove N.
+  groove extract <CLIP> [GRID] [STEPS]  Make a groove from a MIDI clip (default 1/16, 16 steps).
+  groove commit <N> <CLIP> [TIMING%] [VELOCITY%] [QUANTIZE%]  Write groove N into a MIDI clip.
+  curve <OWNER> <TARGET> <POINT> <CURVE>  Bend the segment after a point (-0.95 to 0.95).
+  dupclips <CLIP>...  Copy clips to the end of their range. `delclips <CLIP>...` removes clips.
+  moveclips <BEATS> <ROWS> <CLIP>...  Move clips by beats and track rows.
   undo                Undo the last edit.
   redo                Do the last undone edit again.
   rec on|off          Start or stop the arrangement recording: the audio input goes to the
@@ -111,8 +128,9 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
   step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
   steps <CLIP>        Show the steps of a clip on a drum track.
-Automation (OWNER is a track like 3, or a slot TRACK:SCENE for clip envelopes;
-TARGET is volume, pan, mute, send:r1, d3:2 (device d3, parameter 2) or inst:4;
+Automation (OWNER is a track like 3, a slot TRACK:SCENE for clip envelopes, a return
+track like r1 or master; TARGET is volume, pan, mute, xfade (master), send:r1, d3:2
+(device d3, parameter 2) or inst:4;
 POS is on the timeline for a track, from the clip start for a slot):
   auto <OWNER>        Show the automation lanes and their points.
   autopoint <OWNER> <TARGET> <POS> <VALUE>  Add a point. A gain can be in dB (`-6db`).
@@ -451,6 +469,8 @@ pub enum ConsoleCommand {
     Warp(ClipId, Option<f64>),
     /// An audio edit, a take or a recording setting.
     Edit(EditCommand),
+    /// A song edit: locators, the tempo map, grooves, curves, clip selections.
+    Song(SongCommand),
     /// Show the notes of a MIDI clip.
     Notes(ClipRef),
     /// Add a note to a MIDI clip.
@@ -1124,6 +1144,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         | "transpose" | "reverse" | "fades" | "seamfade" | "clipxfade" | "consolidate"
         | "slice" | "drums2midi" | "takes" | "comp" | "deltake" | "countin" | "punch"
         | "extin", _) => ConsoleCommand::Edit(parse_edit(name, args)?),
+        ("loc" | "locdel" | "locname" | "jump" | "tempopoint" | "tempodel" | "sigchange"
+        | "sigdel" | "tempomap" | "capturemidi" | "grooves" | "groove" | "curve" | "dupclips"
+        | "delclips" | "moveclips", _) => ConsoleCommand::Song(parse_song(name, args)?),
         ("warp", [clip, "off"]) => ConsoleCommand::Warp(parse_clip(clip)?, None),
         ("warp", [clip, bpm]) => ConsoleCommand::Warp(parse_clip(clip)?, Some(parse_tempo(bpm)?)),
         ("undo", []) => ConsoleCommand::Undo,
@@ -1472,6 +1495,143 @@ pub enum EditCommand {
     PunchIn(bool),
     PunchOut(bool),
     ExternalInput(TrackId, ExternalInput),
+}
+
+/// A song edit of the console.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SongCommand {
+    Locators,
+    AddLocator(BarPosition, String),
+    RemoveLocator(usize),
+    RenameLocator(usize, String),
+    GoTo(LocatorChoice),
+    AddTempo(BarPosition, f64, bool),
+    RemoveTempo(usize),
+    AddSignature(BarPosition, TimeSignature),
+    RemoveSignature(usize),
+    TempoMap,
+    CaptureMidi,
+    Grooves,
+    AddGroove(usize),
+    RemoveGroove(usize),
+    ExtractGroove(ClipId, f64, usize),
+    CommitGroove(usize, ClipId, GrooveAmounts),
+    Curve(AutomationOwner, AutomationTarget, usize, f32),
+    DuplicateClips(Vec<ClipId>),
+    DeleteClips(Vec<ClipId>),
+    MoveClips(f64, isize, Vec<ClipId>),
+}
+
+/// The locator of `jump`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocatorChoice {
+    Index(usize),
+    Next,
+    Previous,
+}
+
+fn parse_song(name: &str, args: &[&str]) -> Result<SongCommand, String> {
+    let wrong = || format!("Incorrect arguments for `{name}`. Type `help` to see the commands.");
+    let index = |value: &str| -> Result<usize, String> {
+        parse_number::<usize>(value)?
+            .checked_sub(1)
+            .ok_or_else(|| "Numbers start at 1.".to_owned())
+    };
+    let clips = |values: &[&str]| -> Result<Vec<ClipId>, String> {
+        if values.is_empty() {
+            return Err("Type one or more clips, for example `c3 c4`.".into());
+        }
+        values.iter().map(|v| parse_clip(v)).collect()
+    };
+    Ok(match (name, args) {
+        ("loc", []) => SongCommand::Locators,
+        ("loc", [position, rest @ ..]) => {
+            SongCommand::AddLocator(parse_bar_position(position)?, rest.join(" "))
+        }
+        ("locdel", [n]) => SongCommand::RemoveLocator(index(n)?),
+        ("locname", [n, rest @ ..]) if !rest.is_empty() => {
+            SongCommand::RenameLocator(index(n)?, rest.join(" "))
+        }
+        ("jump", ["next"]) => SongCommand::GoTo(LocatorChoice::Next),
+        ("jump", ["prev" | "previous"]) => SongCommand::GoTo(LocatorChoice::Previous),
+        ("jump", [n]) => SongCommand::GoTo(LocatorChoice::Index(index(n)?)),
+        ("tempopoint", [position, bpm, rest @ ..]) => SongCommand::AddTempo(
+            parse_bar_position(position)?,
+            parse_tempo(bpm)?,
+            match rest {
+                [] => false,
+                ["ramp"] => true,
+                _ => return Err(wrong()),
+            },
+        ),
+        ("tempodel", [n]) => SongCommand::RemoveTempo(index(n)?),
+        ("sigchange", [position, signature]) => {
+            let (numerator, denominator) = signature.split_once('/').ok_or_else(wrong)?;
+            let signature =
+                TimeSignature::new(parse_number(numerator)?, parse_number(denominator)?)
+                    .ok_or("The time signature is not valid: 1 to 32 over 1, 2, 4, 8, 16 or 32.")?;
+            SongCommand::AddSignature(parse_bar_position(position)?, signature)
+        }
+        ("sigdel", [n]) => SongCommand::RemoveSignature(index(n)?),
+        ("tempomap", []) => SongCommand::TempoMap,
+        ("capturemidi", []) => SongCommand::CaptureMidi,
+        ("grooves", []) => SongCommand::Grooves,
+        ("groove", ["add", n]) => SongCommand::AddGroove(index(n)?),
+        ("groove", ["del", n]) => SongCommand::RemoveGroove(index(n)?),
+        ("groove", ["extract", clip, rest @ ..]) => {
+            let (grid, steps) = match rest {
+                [] => (f64::from(TICKS_PER_QUARTER) / 4.0, 16),
+                [grid] => (parse_grid(grid)?, 16),
+                [grid, steps] => (parse_grid(grid)?, parse_number(steps)?),
+                _ => return Err(wrong()),
+            };
+            SongCommand::ExtractGroove(parse_clip(clip)?, grid, steps)
+        }
+        ("groove", ["commit", n, clip, rest @ ..]) => {
+            let mut amounts = GrooveAmounts::default();
+            let parts = [
+                &mut amounts.timing,
+                &mut amounts.velocity,
+                &mut amounts.quantize,
+            ];
+            if rest.len() > parts.len() {
+                return Err(wrong());
+            }
+            for (value, part) in rest.iter().zip(parts) {
+                *part = parse_percent(value)?;
+            }
+            SongCommand::CommitGroove(index(n)?, parse_clip(clip)?, amounts)
+        }
+        ("curve", [owner, target, point, curve]) => SongCommand::Curve(
+            parse_owner(owner)?,
+            parse_automation_target(target)?,
+            index(point)?,
+            parse_number(curve)?,
+        ),
+        ("dupclips", list) => SongCommand::DuplicateClips(clips(list)?),
+        ("delclips", list) => SongCommand::DeleteClips(clips(list)?),
+        ("moveclips", [beats, rows, list @ ..]) => SongCommand::MoveClips(
+            parse_number::<f64>(beats)? * f64::from(TICKS_PER_QUARTER),
+            parse_number(rows)?,
+            clips(list)?,
+        ),
+        _ => return Err(wrong()),
+    })
+}
+
+/// Read a grid: a note value `1/16`, `1/8`, `1/4` or `1/2`. Give it in ticks.
+fn parse_grid(value: &str) -> Result<f64, String> {
+    let quarter = f64::from(TICKS_PER_QUARTER);
+    match value {
+        "1/32" => Ok(quarter / 8.0),
+        "1/16" => Ok(quarter / 4.0),
+        "1/8" => Ok(quarter / 2.0),
+        "1/4" => Ok(quarter),
+        "1/2" => Ok(quarter * 2.0),
+        _ => Err(format!(
+            "`{value}` is not a grid. Type 1/32, 1/16, 1/8, 1/4 or 1/2."
+        )),
+    }
 }
 
 /// The slice grid of the console: transients or a note value in quarter notes.
@@ -1824,6 +1984,11 @@ fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
             parse_track(track)?,
             parse_scene(scene)?,
         )),
+        None if value == "master" => Ok(AutomationOwner::Master),
+        None if value.starts_with('r') => value[1..]
+            .parse()
+            .map(|id| AutomationOwner::Return(ReturnId(id)))
+            .map_err(|_| format!("`{value}` is not a return track. Type for example `r1`.")),
         None => parse_track(value).map(AutomationOwner::Track),
     }
 }
@@ -1831,7 +1996,7 @@ fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
 fn parse_automation_target(value: &str) -> Result<AutomationTarget, String> {
     AutomationTarget::parse(value).ok_or_else(|| {
         format!(
-            "`{value}` is not an automation target. Type volume, pan, mute, send:r1, d3:2 or inst:4."
+            "`{value}` is not an automation target. Type volume, pan, mute, xfade, send:r1, d3:2 or inst:4."
         )
     })
 }

@@ -12,6 +12,7 @@
 //! from the model in a short ramp.
 
 use sounder_dsp::{ParamInfo, SmoothedValue};
+use sounder_model::automation::shape;
 use sounder_model::{
     AutomationLane, AutomationTarget, DeviceId, InstrumentKind, ReturnModel, TrackModel,
 };
@@ -44,14 +45,16 @@ pub(crate) enum LaneTarget {
     Send(usize),
     Device(DeviceId, usize),
     Instrument(usize),
+    /// The crossfader position (only on the master).
+    Crossfader,
 }
 
 /// An automation lane in the render graph.
 #[derive(Debug, Clone)]
 pub(crate) struct LaneNode {
     pub(crate) target: LaneTarget,
-    /// The points: position in ticks and value.
-    points: Box<[(f64, f32)]>,
+    /// The points: position in ticks, value and the curve of the segment after the point.
+    points: Box<[(f64, f32, f32)]>,
     /// Tells if each value holds until the next point (toggles and stepped parameters).
     hold: bool,
     /// The index of the last point at or before the last read position.
@@ -76,12 +79,12 @@ impl LaneNode {
             cursor -= 1;
         }
         self.cursor = cursor;
-        let (start, value) = points[cursor];
+        let (start, value, curve) = points[cursor];
         if tick <= start || cursor == last || self.hold {
             return value;
         }
-        let (end, next) = points[cursor + 1];
-        value + (next - value) * ((tick - start) / (end - start)) as f32
+        let (end, next, _) = points[cursor + 1];
+        value + (next - value) * shape(((tick - start) / (end - start)) as f32, curve)
     }
 }
 
@@ -103,7 +106,7 @@ pub(crate) fn compile_lanes(
                 .envelope
                 .points()
                 .iter()
-                .map(|p| (p.tick, p.value))
+                .map(|p| (p.tick, p.value, p.curve))
                 .collect();
             Some(LaneNode {
                 target,
@@ -145,7 +148,52 @@ fn resolve(
             let hold = stepped(instrument_model_params(instrument).get(index))?;
             Some((LaneTarget::Instrument(index), hold))
         }
+        AutomationTarget::Crossfader => None,
     }
+}
+
+/// Make the lane nodes of a return track or the master (`master` is true).
+///
+/// The targets are the volume, the pan, the mute, the parameters of the
+/// devices in `devices`, and the crossfader of the master. Other lanes are left out.
+pub(crate) fn compile_channel_lanes(
+    lanes: &[AutomationLane],
+    devices: &[sounder_model::DeviceModel],
+    master: bool,
+) -> Vec<LaneNode> {
+    lanes
+        .iter()
+        .filter(|lane| !lane.overridden && !lane.envelope.is_empty())
+        .filter_map(|lane| {
+            let (target, hold) = match lane.target {
+                AutomationTarget::Volume => (LaneTarget::Volume, false),
+                AutomationTarget::Pan => (LaneTarget::Pan, false),
+                AutomationTarget::Mute => (LaneTarget::Mute, true),
+                AutomationTarget::Crossfader if master => (LaneTarget::Crossfader, false),
+                AutomationTarget::Device(id, index) => {
+                    let device = devices.iter().find(|d| d.id == id)?;
+                    if param_changes_latency(device.kind, index) {
+                        return None;
+                    }
+                    let info = model_params(device).get(index)?;
+                    (LaneTarget::Device(id, index), !info.steps.is_empty())
+                }
+                _ => return None,
+            };
+            Some(LaneNode {
+                target,
+                points: lane
+                    .envelope
+                    .points()
+                    .iter()
+                    .map(|p| (p.tick, p.value, p.curve))
+                    .collect(),
+                hold,
+                cursor: 0,
+                applied: false,
+            })
+        })
+        .collect()
 }
 
 /// A mixer value that automation controls now.
@@ -207,7 +255,10 @@ mod tests {
     fn lane_with(points: &[(f64, f32)], hold: bool) -> LaneNode {
         LaneNode {
             target: LaneTarget::Volume,
-            points: points.into(),
+            points: points
+                .iter()
+                .map(|&(tick, value)| (tick, value, 0.0))
+                .collect(),
             hold,
             cursor: 0,
             applied: false,
@@ -240,10 +291,7 @@ mod tests {
         let mut project = Project::new();
         let id = project.add_track("t");
         let track = project.track_mut(id).unwrap();
-        let point = AutomationPoint {
-            tick: 0.0,
-            value: 0.5,
-        };
+        let point = AutomationPoint::new(0.0, 0.5);
         let full = |target| AutomationLane {
             target,
             envelope: Envelope::new(vec![point]),

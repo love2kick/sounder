@@ -2,10 +2,17 @@
 //!
 //! - A double-click on the lane adds a point.
 //! - A drag on a point moves it. A double-click or the context menu removes it.
+//! - Ctrl+click on a point adds it to the selection or removes it. Shift+drag
+//!   on the lane selects the points in a range. A drag on a selected point
+//!   moves all selected points. The Delete key (in the view) removes them.
+//! - Alt+drag up or down on a segment bends its curve. The context menu of a
+//!   point has the curve of the segment after it.
+//! - In draw mode, a drag on the lane draws points on the grid.
 //! - Positions snap to the grid of the view.
 
-use eframe::egui::{self, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget};
+use eframe::egui::{self, Color32, CursorIcon, Id, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use sounder_model::automation::shape;
+use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, MAX_CURVE};
 
 use super::actions::Action;
 use crate::controller::ValueScale;
@@ -15,6 +22,12 @@ const POINT_RADIUS: f32 = 4.0;
 
 /// The space above and below the curve in points.
 const PADDING: f32 = 4.0;
+
+/// The number of line parts that show a bent segment.
+const CURVE_PARTS: usize = 16;
+
+/// The curve change for one point of vertical drag.
+const CURVE_PER_POINT: f32 = 0.02;
 
 /// The conversion between ticks and x positions of a view.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,14 +52,53 @@ impl TimeAxis {
     }
 }
 
-/// A point drag that is in progress.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PointDrag {
-    owner: AutomationOwner,
-    target: AutomationTarget,
-    index: usize,
-    tick: f64,
-    value: f32,
+/// A drag on a lane that is in progress.
+#[derive(Debug, Clone, PartialEq)]
+enum LaneDrag {
+    /// A move of the selected points (or of one point): the start and the
+    /// current pointer position as tick and value.
+    Points {
+        indexes: Vec<usize>,
+        from: (f64, f32),
+        to: (f64, f32),
+    },
+    /// A range selection from a tick to a tick.
+    Band { from: f64, to: f64 },
+    /// A bend of the segment after point `index`.
+    Curve { index: usize, curve: f32 },
+    /// A drawn stroke: the points on the grid.
+    Draw { points: Vec<(f64, f32)> },
+}
+
+/// The edit state of the lanes of a view: one drag and one point selection.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaneState {
+    /// The lane and the drag in progress.
+    drag: Option<(AutomationOwner, AutomationTarget, LaneDrag)>,
+    /// The lane and the indexes of its selected points.
+    selection: Option<(AutomationOwner, AutomationTarget, Vec<usize>)>,
+    /// Tells if a drag on a lane draws points.
+    pub draw: bool,
+}
+
+impl LaneState {
+    /// Give the remove action of the selected points, and clear the selection.
+    pub fn take_delete(&mut self) -> Option<Action> {
+        let (owner, target, indexes) = self.selection.take()?;
+        (!indexes.is_empty()).then_some(Action::RemoveAutomationPoints(owner, target, indexes))
+    }
+
+    /// Tell if points are selected.
+    pub fn has_selection(&self) -> bool {
+        self.selection.as_ref().is_some_and(|s| !s.2.is_empty())
+    }
+
+    fn selected(&self, owner: AutomationOwner, target: AutomationTarget) -> &[usize] {
+        match &self.selection {
+            Some((o, t, indexes)) if *o == owner && *t == target => indexes,
+            _ => &[],
+        }
+    }
 }
 
 /// One lane to show and edit.
@@ -76,6 +128,41 @@ pub fn value_at_y(rect: Rect, scale: ValueScale, y: f32) -> f32 {
     scale.value_at(position)
 }
 
+/// Give the points of the lane as they show during a drag: (tick, value, curve), sorted.
+fn shown_points(lane: &LaneEdit<'_>, drag: Option<&LaneDrag>) -> Vec<(f64, f32, f32)> {
+    let mut points: Vec<(f64, f32, f32)> = lane
+        .points
+        .iter()
+        .map(|p| (p.tick, p.value, p.curve))
+        .collect();
+    match drag {
+        Some(LaneDrag::Points { indexes, from, to }) => {
+            let (ticks, value) = (to.0 - from.0, to.1 - from.1);
+            for &index in indexes {
+                if let Some(point) = points.get_mut(index) {
+                    point.0 = (point.0 + ticks).max(0.0);
+                    point.1 = lane.scale.clamp(point.1 + value);
+                }
+            }
+        }
+        Some(LaneDrag::Curve { index, curve }) => {
+            if let Some(point) = points.get_mut(*index) {
+                point.2 = *curve;
+            }
+        }
+        Some(LaneDrag::Draw { points: drawn }) => {
+            if let (Some(first), Some(last)) = (drawn.first(), drawn.last()) {
+                let (low, high) = (first.0.min(last.0), first.0.max(last.0));
+                points.retain(|p| p.0 < low || p.0 > high);
+                points.extend(drawn.iter().map(|&(t, v)| (t, v, 0.0)));
+            }
+        }
+        Some(LaneDrag::Band { .. }) | None => {}
+    }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    points
+}
+
 /// Show one lane in `rect`. Only the part in `visible` is drawn and takes input.
 ///
 /// `snap` gives the tick on the grid of the view.
@@ -90,7 +177,7 @@ pub fn show_lane(
     axis: &TimeAxis,
     lane: &LaneEdit<'_>,
     snap: &dyn Fn(f64) -> f64,
-    drag: &mut Option<PointDrag>,
+    state: &mut LaneState,
     actions: &mut Vec<Action>,
 ) {
     let area = rect.intersect(visible);
@@ -100,42 +187,91 @@ pub fn show_lane(
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, ui.visuals().faint_bg_color);
     let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
-    let this_lane = |d: &PointDrag| d.owner == owner && d.target == target;
-
-    // The points with the drag preview, sorted by position.
-    let mut points: Vec<(f64, f32)> = lane.points.iter().map(|p| (p.tick, p.value)).collect();
-    if let Some(d) = drag.filter(this_lane)
-        && let Some(point) = points.get_mut(d.index)
-    {
-        *point = (d.tick, d.value);
-    }
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let drag = match &state.drag {
+        Some((o, t, drag)) if *o == owner && *t == target => Some(drag.clone()),
+        _ => None,
+    };
+    let points = shown_points(lane, drag.as_ref());
 
     let color = if lane.overridden {
         Color32::GRAY
     } else {
         lane.color
     };
-    let to_screen =
-        |(tick, value): (f64, f32)| Pos2::new(axis.x_of(tick), y_of(rect, scale, value));
+    let to_screen = |tick: f64, value: f32| Pos2::new(axis.x_of(tick), y_of(rect, scale, value));
     if let (Some(first), Some(last)) = (points.first(), points.last()) {
-        let mut line = vec![Pos2::new(area.left(), to_screen(*first).y)];
+        let mut line = vec![Pos2::new(area.left(), to_screen(first.0, first.1).y)];
         for pair in points.windows(2) {
-            let (a, b) = (to_screen(pair[0]), to_screen(pair[1]));
-            line.push(a);
+            let ((t0, v0, curve), (t1, v1, _)) = (pair[0], pair[1]);
+            line.push(to_screen(t0, v0));
             if scale.holds() {
-                line.push(Pos2::new(b.x, a.y));
+                line.push(Pos2::new(axis.x_of(t1), to_screen(t0, v0).y));
+            } else if curve != 0.0 {
+                for part in 1..CURVE_PARTS {
+                    let x = part as f32 / CURVE_PARTS as f32;
+                    let tick = t0 + (t1 - t0) * f64::from(x);
+                    line.push(to_screen(tick, v0 + (v1 - v0) * shape(x, curve)));
+                }
             }
         }
-        line.push(to_screen(*last));
-        line.push(Pos2::new(area.right(), to_screen(*last).y));
+        line.push(to_screen(last.0, last.1));
+        line.push(Pos2::new(area.right(), to_screen(last.0, last.1).y));
         painter.add(egui::Shape::line(line, Stroke::new(1.5, color)));
     }
+    if let Some(LaneDrag::Band { from, to }) = &drag {
+        let band = Rect::from_x_y_ranges(
+            axis.x_of(from.min(*to))..=axis.x_of(from.max(*to)),
+            area.y_range(),
+        );
+        painter.rect_filled(band, 0.0, color.gamma_multiply(0.2));
+    }
 
-    // The background: a double-click adds a point.
-    let background = ui.interact(area, Id::unique(("lane", owner, target)), Sense::click());
+    lane_background(ui, area, rect, axis, lane, snap, state, actions);
+
+    let selected = state.selected(owner, target).to_vec();
+    for (index, point) in lane.points.iter().enumerate() {
+        lane_point(
+            ui,
+            area,
+            rect,
+            axis,
+            lane,
+            snap,
+            state,
+            (index, point),
+            &selected,
+            actions,
+            &painter,
+            color,
+        );
+    }
+}
+
+/// Handle the input on the lane background: add, band select, bend and draw.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the lane, its place on the screen and the view state"
+)]
+fn lane_background(
+    ui: &mut Ui,
+    area: Rect,
+    rect: Rect,
+    axis: &TimeAxis,
+    lane: &LaneEdit<'_>,
+    snap: &dyn Fn(f64) -> f64,
+    state: &mut LaneState,
+    actions: &mut Vec<Action>,
+) {
+    let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
+    let background = ui.interact(
+        area,
+        Id::unique(("lane", owner, target)),
+        Sense::click_and_drag(),
+    );
+    let modifiers = ui.input(|i| i.modifiers);
+    let pointer = background.interact_pointer_pos();
     if background.double_clicked()
-        && let Some(pointer) = background.interact_pointer_pos()
+        && let Some(pointer) = pointer
     {
         actions.push(Action::AddAutomationPoint(
             owner,
@@ -144,70 +280,248 @@ pub fn show_lane(
             value_at_y(rect, scale, pointer.y),
         ));
     }
-    background.on_hover_text(format!(
-        "{}Double-click to add a point. Drag a point to move it. Double-click a point to remove it.",
-        if lane.overridden {
-            "Off: a manual change overrides this lane. "
+    if background.clicked() && !modifiers.ctrl {
+        state.selection = None;
+    }
+    if background.drag_started()
+        && let Some(pointer) = pointer
+    {
+        let tick = axis.tick_of(pointer.x);
+        let segment = lane
+            .points
+            .partition_point(|p| p.tick <= tick)
+            .checked_sub(1);
+        let drag = if state.draw {
+            Some(LaneDrag::Draw {
+                points: vec![(snap(tick).max(0.0), value_at_y(rect, scale, pointer.y))],
+            })
+        } else if modifiers.alt
+            && !scale.holds()
+            && let Some(index) = segment.filter(|i| i + 1 < lane.points.len())
+        {
+            Some(LaneDrag::Curve {
+                index,
+                curve: lane.points[index].curve,
+            })
+        } else if modifiers.shift {
+            Some(LaneDrag::Band {
+                from: tick,
+                to: tick,
+            })
         } else {
-            ""
-        }
-    ));
-
-    for (index, point) in lane.points.iter().enumerate() {
-        let shown = match drag.filter(this_lane) {
-            Some(d) if d.index == index => (d.tick, d.value),
-            _ => (point.tick, point.value),
+            None
         };
-        let center = to_screen(shown);
-        if !area.contains(center) {
-            continue;
+        state.drag = drag.map(|d| (owner, target, d));
+    }
+    if background.dragged()
+        && let Some(pointer) = pointer
+        && let Some((_, _, drag)) = state
+            .drag
+            .as_mut()
+            .filter(|(o, t, _)| *o == owner && *t == target)
+    {
+        match drag {
+            LaneDrag::Draw { points } => {
+                let tick = snap(axis.tick_of(pointer.x)).max(0.0);
+                let value = value_at_y(rect, scale, pointer.y);
+                match points.iter_mut().find(|p| p.0 == tick) {
+                    Some(point) => point.1 = value,
+                    None => points.push((tick, value)),
+                }
+            }
+            LaneDrag::Curve { index, curve } => {
+                // Up bends to a fast start for a rising segment.
+                let rising = lane
+                    .points
+                    .get(*index + 1)
+                    .is_some_and(|next| next.value >= lane.points[*index].value);
+                let sign = if rising { 1.0 } else { -1.0 };
+                *curve = (*curve + background.drag_delta().y * CURVE_PER_POINT * sign)
+                    .clamp(-MAX_CURVE, MAX_CURVE);
+            }
+            LaneDrag::Band { to, .. } => *to = axis.tick_of(pointer.x),
+            LaneDrag::Points { .. } => {}
         }
-        painter.circle_filled(center, POINT_RADIUS, color);
-        let hit = Rect::from_center_size(center, Vec2::splat(POINT_RADIUS * 3.0));
-        let response = ui
-            .interact(
-                hit,
-                Id::unique(("lane point", owner, target, index)),
-                Sense::click_and_drag(),
-            )
-            .on_hover_text(scale.format(shown.1));
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    if background.drag_stopped()
+        && let Some((_, _, drag)) = state.drag.take_if(|(o, t, _)| *o == owner && *t == target)
+    {
+        match drag {
+            LaneDrag::Draw { points } => {
+                actions.push(Action::DrawAutomation(owner, target, points));
+            }
+            LaneDrag::Curve { index, curve } => {
+                actions.push(Action::SetAutomationCurve(owner, target, index, curve));
+            }
+            LaneDrag::Band { from, to } => {
+                let (low, high) = (from.min(to), from.max(to));
+                let indexes = lane
+                    .points
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| (low..=high).contains(&p.tick))
+                    .map(|(i, _)| i)
+                    .collect();
+                state.selection = Some((owner, target, indexes));
+            }
+            LaneDrag::Points { .. } => {}
         }
-        if response.drag_started() {
-            *drag = Some(PointDrag {
+    }
+    let help = if state.draw {
+        "Draw mode: drag to draw points on the grid."
+    } else {
+        "Double-click to add a point. Drag a point to move it. Ctrl+click selects points, \
+         Shift+drag selects a range, Alt+drag on a segment bends it."
+    };
+    background.on_hover_text(if lane.overridden {
+        format!("Off: a manual change overrides this lane. {help}")
+    } else {
+        help.to_owned()
+    });
+}
+
+/// Show one point and handle its input: move, select, remove and curve menu.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the lane, its place on the screen and the view state"
+)]
+fn lane_point(
+    ui: &mut Ui,
+    area: Rect,
+    rect: Rect,
+    axis: &TimeAxis,
+    lane: &LaneEdit<'_>,
+    snap: &dyn Fn(f64) -> f64,
+    state: &mut LaneState,
+    (index, point): (usize, &AutomationPoint),
+    selected: &[usize],
+    actions: &mut Vec<Action>,
+    painter: &egui::Painter,
+    color: Color32,
+) {
+    let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
+    let mut shown = (point.tick, point.value);
+    if let Some((o, t, LaneDrag::Points { indexes, from, to })) = &state.drag
+        && *o == owner
+        && *t == target
+        && indexes.contains(&index)
+    {
+        shown = (
+            (shown.0 + to.0 - from.0).max(0.0),
+            scale.clamp(shown.1 + to.1 - from.1),
+        );
+    }
+    let center = Pos2::new(axis.x_of(shown.0), y_of(rect, scale, shown.1));
+    if !area.contains(center) {
+        return;
+    }
+    let is_selected = selected.contains(&index);
+    painter.circle_filled(center, POINT_RADIUS, color);
+    if is_selected {
+        painter.circle_stroke(center, POINT_RADIUS + 2.0, Stroke::new(1.5, Color32::WHITE));
+    }
+    let hit = Rect::from_center_size(center, Vec2::splat(POINT_RADIUS * 3.0));
+    let response = ui
+        .interact(
+            hit,
+            Id::unique(("lane point", owner, target, index)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_text(scale.format(shown.1));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    let modifiers: Modifiers = ui.input(|i| i.modifiers);
+    if response.clicked() && modifiers.ctrl {
+        let mut indexes = selected.to_vec();
+        match indexes.iter().position(|i| *i == index) {
+            Some(at) => {
+                indexes.remove(at);
+            }
+            None => indexes.push(index),
+        }
+        state.selection = Some((owner, target, indexes));
+    }
+    if response.drag_started() {
+        let indexes = if is_selected {
+            selected.to_vec()
+        } else {
+            vec![index]
+        };
+        let at = (point.tick, point.value);
+        state.drag = Some((
+            owner,
+            target,
+            LaneDrag::Points {
+                indexes,
+                from: at,
+                to: at,
+            },
+        ));
+    }
+    if response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+        && let Some((_, _, LaneDrag::Points { to, .. })) = state
+            .drag
+            .as_mut()
+            .filter(|(o, t, _)| *o == owner && *t == target)
+    {
+        *to = (
+            snap(axis.tick_of(pointer.x)).max(0.0),
+            value_at_y(rect, scale, pointer.y),
+        );
+    }
+    if response.drag_stopped()
+        && let Some((_, _, LaneDrag::Points { indexes, from, to })) =
+            state.drag.take_if(|(o, t, d)| {
+                *o == owner && *t == target && matches!(d, LaneDrag::Points { .. })
+            })
+    {
+        if indexes.len() == 1 {
+            actions.push(Action::MoveAutomationPoint(
                 owner,
                 target,
                 index,
-                tick: point.tick,
-                value: point.value,
-            });
-        }
-        if response.dragged()
-            && let Some(pointer) = response.interact_pointer_pos()
-            && let Some(d) = drag.as_mut().filter(|d| this_lane(d) && d.index == index)
-        {
-            d.tick = snap(axis.tick_of(pointer.x)).max(0.0);
-            d.value = value_at_y(rect, scale, pointer.y);
-        }
-        if response.drag_stopped()
-            && let Some(d) = drag.take().filter(|d| this_lane(d) && d.index == index)
-        {
-            actions.push(Action::MoveAutomationPoint(
-                owner, target, index, d.tick, d.value,
+                (point.tick + to.0 - from.0).max(0.0),
+                point.value + to.1 - from.1,
+            ));
+        } else {
+            actions.push(Action::MoveAutomationPoints(
+                owner,
+                target,
+                indexes,
+                to.0 - from.0,
+                to.1 - from.1,
             ));
         }
-        if response.double_clicked() {
-            actions.push(Action::RemoveAutomationPoint(owner, target, index));
-        }
-        response.context_menu(|ui| {
-            ui.label(scale.format(point.value));
-            if ui.button("Delete point").clicked() {
-                actions.push(Action::RemoveAutomationPoint(owner, target, index));
+        state.selection = None;
+    }
+    if response.double_clicked() {
+        actions.push(Action::RemoveAutomationPoint(owner, target, index));
+    }
+    let has_next = index + 1 < lane.points.len() && !scale.holds();
+    response.context_menu(|ui| {
+        ui.label(scale.format(point.value));
+        if has_next {
+            let mut curve = point.curve;
+            let slider = ui.add(
+                egui::Slider::new(&mut curve, -MAX_CURVE..=MAX_CURVE)
+                    .text("Curve")
+                    .fixed_decimals(2),
+            );
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                actions.push(Action::SetAutomationCurve(owner, target, index, curve));
+            }
+            if ui.button("Straight line").clicked() {
+                actions.push(Action::SetAutomationCurve(owner, target, index, 0.0));
                 ui.close();
             }
-        });
-    }
+        }
+        if ui.button("Delete point").clicked() {
+            actions.push(Action::RemoveAutomationPoint(owner, target, index));
+            ui.close();
+        }
+    });
 }
 
 #[cfg(test)]

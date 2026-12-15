@@ -30,6 +30,12 @@ pub enum LearnTarget {
     SceneUp,
     /// A button that selects the scene below.
     SceneDown,
+    /// The crossfader position.
+    Crossfader,
+    /// A button that jumps to the next locator.
+    NextLocator,
+    /// A button that jumps to the locator before the play position.
+    PreviousLocator,
 }
 
 impl LearnTarget {
@@ -41,9 +47,13 @@ impl LearnTarget {
             }
             Self::Instrument(id, _) => id == track.id,
             Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
-            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown => {
-                false
-            }
+            Self::LaunchScene(_)
+            | Self::LaunchSelectedScene
+            | Self::SceneUp
+            | Self::SceneDown
+            | Self::Crossfader
+            | Self::NextLocator
+            | Self::PreviousLocator => false,
         }
     }
 
@@ -51,7 +61,12 @@ impl LearnTarget {
     pub fn is_button(self) -> bool {
         matches!(
             self,
-            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown
+            Self::LaunchScene(_)
+                | Self::LaunchSelectedScene
+                | Self::SceneUp
+                | Self::SceneDown
+                | Self::NextLocator
+                | Self::PreviousLocator
         )
     }
 
@@ -77,6 +92,9 @@ impl fmt::Display for LearnTarget {
             Self::LaunchSelectedScene => write!(f, "launch of the selected scene"),
             Self::SceneUp => write!(f, "scene selection up"),
             Self::SceneDown => write!(f, "scene selection down"),
+            Self::Crossfader => write!(f, "crossfader"),
+            Self::NextLocator => write!(f, "jump to the next locator"),
+            Self::PreviousLocator => write!(f, "jump to the previous locator"),
         }
     }
 }

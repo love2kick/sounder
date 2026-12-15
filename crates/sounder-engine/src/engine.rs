@@ -475,6 +475,7 @@ impl Engine {
                     samples_per_tick: 1.0,
                     loop_start: None,
                     read_ahead: 0.0,
+                    tempo_map: false,
                 };
                 MAX_BLOCK
             ]
@@ -509,6 +510,7 @@ impl Engine {
     /// [`Command::SwapGraph`] there.
     pub fn set_graph(&mut self, graph: Box<RenderGraph>) {
         self.graph = graph;
+        self.transport.set_changes(self.graph.tempo_changes());
     }
 
     /// Process the tracks on the threads of `pool` and on the audio thread,
@@ -588,6 +590,7 @@ impl Engine {
                     samples_per_tick: self.transport.samples_per_tick(),
                     loop_start: self.transport.active_loop_start(),
                     read_ahead: 0.0,
+                    tempo_map: self.transport.has_changes(),
                 };
                 self.block_times[frame] =
                     output_time(now, done + frame, block_frames, self.sample_rate);
@@ -775,6 +778,7 @@ impl Engine {
                         self.place_scope(scope);
                     }
                     self.return_graph(old);
+                    self.transport.set_changes(self.graph.tempo_changes());
                     match self.graph.scene_map() {
                         Some(map) => self.scenes.remap(map),
                         None => self.scenes.limit(self.graph.scenes().len()),

@@ -39,7 +39,7 @@ use sounder_model::{
 
 use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
-use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
+use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use crate::controller::{ClipRef, Controller};
 
 /// The width of the keyboard column in points.
@@ -153,7 +153,7 @@ pub struct ClipEditorUi {
     envelope_target: AutomationTarget,
     /// The clip of the envelope editor, to select an envelope with points for a new clip.
     envelope_clip: Option<ClipRef>,
-    point_drag: Option<PointDrag>,
+    lanes: LaneState,
     /// Tells if the scale rows are lighter, and the root note and the scale.
     scale_on: bool,
     root: u8,
@@ -200,7 +200,7 @@ impl Default for ClipEditorUi {
             preview: None,
             envelope_target: AutomationTarget::Volume,
             envelope_clip: None,
-            point_drag: None,
+            lanes: LaneState::default(),
             scale_on: false,
             root: 0,
             scale: Scale::Major,
@@ -1526,7 +1526,7 @@ fn clip_envelopes(
     rect: Rect,
     actions: &mut Vec<Action>,
 ) {
-    let track = owner.track();
+    let track = owner.channel();
     let targets = controller.automation_targets(track);
     let lanes = controller.project().lanes(owner).unwrap_or_default();
     if state.envelope_clip != state.clip {
@@ -1617,7 +1617,7 @@ fn clip_envelopes(
         &axis,
         &edit,
         &snap,
-        &mut state.point_drag,
+        &mut state.lanes,
         actions,
     );
     // The end of the clip content.

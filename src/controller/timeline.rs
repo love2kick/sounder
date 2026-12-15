@@ -13,9 +13,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{BlockStatus, LaneStatus, TrackId};
 use sounder_io::record::{AudioRecorder, RecordOutput, RecordingResult};
+use sounder_model::automation::lane_or_insert;
 use sounder_model::{
-    AudioTimelineClip, ClipId, ClipModel, ClipSource, MIN_CLIP_TICKS, MidiArrangementClip, Monitor,
-    Project, SlotClip, Stretched, TimelineClip, TimelineContent,
+    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource,
+    MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, Stretched,
+    TimelineClip, TimelineContent, frames_per_tick,
 };
 
 use super::{Controller, NoticeKind};
@@ -468,8 +470,9 @@ impl Controller {
     /// Start the render of each clip with warp or a transpose that has no
     /// audio for its settings and the current tempo.
     pub(super) fn refresh_warp(&mut self) {
-        let tempo = self.settings.tempo;
-        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip)> = self
+        // A warped clip follows the tempo at its start (see the tempo map notes).
+        let timeline = self.tempo_timeline(48_000.0);
+        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip, f64)> = self
             .project
             .tracks()
             .iter()
@@ -481,11 +484,12 @@ impl Controller {
                 let ClipSource::Memory(buffer) = &audio.clip.source else {
                     return None;
                 };
+                let tempo = timeline.tempo_at(clip.start());
                 (audio.needs_render() && !audio.is_rendered(tempo) && buffer.frames() > 0)
-                    .then(|| (clip.id, Arc::clone(buffer), audio.clone()))
+                    .then(|| (clip.id, Arc::clone(buffer), audio.clone(), tempo))
             })
             .collect();
-        for (clip, original, audio) in jobs {
+        for (clip, original, audio, tempo) in jobs {
             let key = (clip, tempo.to_bits(), audio.render_key());
             if self.timeline.warp_pending.contains(&key) {
                 continue;
@@ -538,6 +542,12 @@ impl Controller {
     }
 
     // --- Arrangement recording ---
+
+    /// Give the tempo (BPM) at the start of a clip that starts at `start` (ticks).
+    /// A warped clip plays at this tempo.
+    pub fn clip_tempo(&self, start: f64) -> f64 {
+        self.tempo_timeline(48_000.0).tempo_at(start)
+    }
 
     /// Set the folder for new audio recordings.
     pub fn set_record_dir(&mut self, dir: PathBuf) {
@@ -788,7 +798,49 @@ impl Controller {
                 }
             });
         }
+        self.capture_envelopes(track, &model, since, (start, end));
         self.rebuild_graph();
+    }
+
+    /// Copy the clip envelopes of a session clip into the arrangement lanes of
+    /// its track for the range `(start, end)`. The clip started at `since`. A
+    /// looped clip repeats its envelopes at each pass.
+    fn capture_envelopes(
+        &mut self,
+        track: TrackId,
+        slot: &sounder_model::SlotModel,
+        since: f64,
+        (start, end): (f64, f64),
+    ) {
+        let (length, looped) = match &slot.clip {
+            SlotClip::Midi(clip) => (clip.length(), clip.looped),
+            SlotClip::Audio(clip) => (
+                clip.params.content_frames() as f64
+                    / frames_per_tick(clip.sample_rate, self.settings.tempo),
+                clip.params.looped,
+            ),
+        };
+        let Some(lanes) = self.project.lanes_mut(AutomationOwner::Track(track)) else {
+            return;
+        };
+        for envelope in slot.envelopes.iter().filter(|e| !e.envelope.is_empty()) {
+            let lane = lane_or_insert(lanes, envelope.target);
+            lane.envelope.clear_range(start - POINT_EPSILON, end);
+            let passes = if looped && length > 0.0 {
+                ((end - since) / length).ceil().max(1.0) as u64
+            } else {
+                1
+            };
+            for pass in 0..passes {
+                let offset = since + pass as f64 * length;
+                for point in envelope.envelope.points() {
+                    let tick = point.tick + offset;
+                    if (start..end).contains(&tick) {
+                        lane.envelope.insert(AutomationPoint { tick, ..*point });
+                    }
+                }
+            }
+        }
     }
 
     /// Import a finished audio recording onto the record tracks, at the
@@ -1083,6 +1135,45 @@ mod tests {
                 ("b".to_owned(), 3_840.0, 3_840.0, 3_840.0)
             ]
         );
+    }
+
+    #[test]
+    fn session_record_copies_clip_envelopes_for_each_pass() {
+        use sounder_model::{AutomationLane, AutomationTarget, Envelope, MidiClip, SlotModel};
+
+        let mut controller = super::super::offline_controller();
+        let track = controller
+            .add_track(super::super::NewTrack::Midi(None), None)
+            .unwrap();
+        controller.add_scene("");
+        let clip = Arc::new(MidiClip::new(Vec::new(), 960.0, true));
+        let mut slot = SlotModel::new("a", None, SlotClip::Midi(clip));
+        let mut lane = AutomationLane::new(AutomationTarget::Pan);
+        lane.envelope = Envelope::new(vec![
+            AutomationPoint::new(0.0, -1.0),
+            AutomationPoint::new(480.0, 1.0),
+        ]);
+        slot.envelopes.push(lane);
+        controller.project.set_slot(track, 0, Some(slot)).unwrap();
+        controller.timeline.recording = true;
+        let status = LaneStatus {
+            playing: Some(0),
+            queued: None,
+            arrangement: false,
+            recording: None,
+            since: 3_840.0,
+            changed_at: 3_840.0,
+        };
+        controller.capture_session(track, &status);
+        controller.settings.position = 3_840.0 + 1_920.0;
+        controller.end_arrangement_recording();
+
+        let lanes = controller
+            .project()
+            .lanes(AutomationOwner::Track(track))
+            .unwrap();
+        let ticks: Vec<f64> = lanes[0].envelope.points().iter().map(|p| p.tick).collect();
+        assert_eq!(ticks, [3_840.0, 4_320.0, 4_800.0, 5_280.0]);
     }
 
     #[test]

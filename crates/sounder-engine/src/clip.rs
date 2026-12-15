@@ -48,6 +48,10 @@ pub struct TransportFrame {
     /// listener hears now. It is the latency of the graph for the players
     /// that read ahead, else 0.
     pub read_ahead: f64,
+    /// Tells if the tempo map has changes. The tempo can then change without a
+    /// new generation, so a player that waits for its start follows the tick
+    /// position instead of a count of samples.
+    pub tempo_map: bool,
 }
 
 /// One read position with its own fade.
@@ -184,12 +188,24 @@ impl ClipPlayer {
         self.released = false;
     }
 
+    /// Move the clip start by `shift` ticks without a jump: a player that
+    /// plays continues in the transport generation `generation`.
+    pub(crate) fn shift_start(&mut self, shift: f64, generation: u64) {
+        self.params.start += shift;
+        if self.generation.is_some() {
+            self.generation = Some(generation);
+        }
+    }
+
     /// Give the left and right sample for the current transport sample.
     pub fn next_frame(&mut self, transport: &TransportFrame) -> (f32, f32) {
         let moved =
             self.generation != Some(transport.generation) || self.playing != transport.playing;
         if moved && !self.released {
             self.sync(transport);
+        } else if transport.tempo_map && transport.playing && self.current.frame < 0 {
+            // Before the clip start, the samples to the start depend on the tempo map.
+            self.current.frame = self.frame_at(transport.position, transport.samples_per_tick);
         }
 
         let Self {
@@ -425,6 +441,7 @@ mod tests {
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
             read_ahead: 0.0,
+            tempo_map: false,
         }
     }
 

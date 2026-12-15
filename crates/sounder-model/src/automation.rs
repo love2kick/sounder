@@ -9,16 +9,22 @@
 //! - A clip slot has clip envelopes: the point positions are ticks from the
 //!   launch of the clip. They repeat with the clip.
 //!
+//! - A return track and the master have arrangement lanes too.
+//!
 //! The values are in the units of the parameter: a linear gain for the volume
-//! and the sends, -1 to 1 for the pan, 0 or 1 for the mute, and the parameter
-//! value for devices and instruments.
+//! and the sends, -1 to 1 for the pan, 0 or 1 for the mute, -1 to 1 for the
+//! crossfader, and the parameter value for devices and instruments.
+//!
+//! Each point has a curve for the segment after it: 0 is a straight line,
+//! a positive value bends the line to a slow start, a negative value to a fast
+//! start. See [`shape`].
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceId;
-use crate::project::{ReturnId, TrackId};
+use crate::project::{ChannelTarget, ReturnId, TrackId};
 
 /// Two points closer than this (in ticks) have the same position.
 pub const POINT_EPSILON: f64 = 1e-6;
@@ -38,17 +44,20 @@ pub enum AutomationTarget {
     Device(DeviceId, usize),
     /// A parameter of the instrument of the track (parameter index).
     Instrument(usize),
+    /// The crossfader position (-1 to 1). Only the master has it.
+    Crossfader,
 }
 
 impl AutomationTarget {
-    /// Read a target: `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3,
-    /// parameter 2) or `inst:4` (instrument parameter 4). Parameter numbers
-    /// start at 1.
+    /// Read a target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2`
+    /// (device d3, parameter 2) or `inst:4` (instrument parameter 4).
+    /// Parameter numbers start at 1.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "volume" | "vol" => return Some(Self::Volume),
             "pan" => return Some(Self::Pan),
             "mute" => return Some(Self::Mute),
+            "xfade" | "crossfader" => return Some(Self::Crossfader),
             _ => {}
         }
         let (kind, number) = text.split_once(':')?;
@@ -81,24 +90,48 @@ impl fmt::Display for AutomationTarget {
             Self::Send(id) => write!(f, "send:{id}"),
             Self::Device(id, index) => write!(f, "{id}:{}", index + 1),
             Self::Instrument(index) => write!(f, "inst:{}", index + 1),
+            Self::Crossfader => write!(f, "xfade"),
         }
     }
 }
 
-/// The owner of automation lanes: the arrangement of a track, or a clip slot.
+/// The owner of automation lanes: the arrangement of a channel, or a clip slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutomationOwner {
     /// The arrangement lanes of a track.
     Track(TrackId),
     /// The clip envelopes of a slot (track, scene index).
     Slot(TrackId, usize),
+    /// The arrangement lanes of a return track.
+    Return(ReturnId),
+    /// The arrangement lanes of the master.
+    Master,
 }
 
 impl AutomationOwner {
-    /// The track of the owner.
-    pub fn track(self) -> TrackId {
+    /// The track of the owner, or `None` for a return track and the master.
+    pub fn track(self) -> Option<TrackId> {
         match self {
-            Self::Track(track) | Self::Slot(track, _) => track,
+            Self::Track(track) | Self::Slot(track, _) => Some(track),
+            Self::Return(_) | Self::Master => None,
+        }
+    }
+
+    /// The mixer channel of the owner.
+    pub fn channel(self) -> ChannelTarget {
+        match self {
+            Self::Track(track) | Self::Slot(track, _) => ChannelTarget::Track(track),
+            Self::Return(id) => ChannelTarget::Return(id),
+            Self::Master => ChannelTarget::Master,
+        }
+    }
+
+    /// Give the arrangement owner of a channel.
+    pub fn of_channel(channel: ChannelTarget) -> Self {
+        match channel {
+            ChannelTarget::Track(track) => Self::Track(track),
+            ChannelTarget::Return(id) => Self::Return(id),
+            ChannelTarget::Master => Self::Master,
         }
     }
 }
@@ -108,9 +141,14 @@ impl fmt::Display for AutomationOwner {
         match self {
             Self::Track(track) => write!(f, "track {track}"),
             Self::Slot(track, scene) => write!(f, "slot {track}:{}", scene + 1),
+            Self::Return(id) => write!(f, "return {id}"),
+            Self::Master => write!(f, "master"),
         }
     }
 }
+
+/// The largest curve value of a point. See [`shape`].
+pub const MAX_CURVE: f32 = 0.95;
 
 /// One point of an envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -119,6 +157,41 @@ pub struct AutomationPoint {
     pub tick: f64,
     /// The value in the units of the parameter.
     pub value: f32,
+    /// The curve of the segment after the point, from `-MAX_CURVE` to
+    /// `MAX_CURVE`. 0 is a straight line (version 9 and later).
+    #[serde(default, skip_serializing_if = "is_straight")]
+    pub curve: f32,
+}
+
+impl AutomationPoint {
+    /// Make a point with a straight segment after it.
+    pub fn new(tick: f64, value: f32) -> Self {
+        Self {
+            tick,
+            value,
+            curve: 0.0,
+        }
+    }
+}
+
+fn is_straight(curve: &f32) -> bool {
+    *curve == 0.0
+}
+
+/// Give the part of the way from one value to the next at the part `part`
+/// (0 to 1) of a segment with the curve `curve`.
+///
+/// A curve of 0 gives `part` unchanged. A positive curve starts slow and ends
+/// fast, a negative curve starts fast and ends slow. The shape is a power
+/// curve, so the ends stay at 0 and 1.
+pub fn shape(part: f32, curve: f32) -> f32 {
+    if curve == 0.0 {
+        return part;
+    }
+    let curve = curve.clamp(-MAX_CURVE, MAX_CURVE);
+    // The exponent goes from 1 / 20 to 20: a strong bend at the curve limits.
+    let exponent = 20.0_f32.powf(curve);
+    part.clamp(0.0, 1.0).powf(exponent)
 }
 
 /// Points sorted by position. Between two points, the value moves in a
@@ -179,6 +252,30 @@ impl Envelope {
         self.insert(point)
     }
 
+    /// Change the curve of the segment after the point at `index`. Give `false`
+    /// if the point does not exist.
+    pub fn set_curve(&mut self, index: usize, curve: f32) -> bool {
+        let Some(point) = self.points.get_mut(index) else {
+            return false;
+        };
+        point.curve = if curve.is_finite() {
+            curve.clamp(-MAX_CURVE, MAX_CURVE)
+        } else {
+            0.0
+        };
+        true
+    }
+
+    /// Remove the points at the indexes in `indexes`. Wrong indexes are ignored.
+    pub fn remove_many(&mut self, indexes: &[usize]) {
+        let mut index = 0;
+        self.points.retain(|_| {
+            let keep = !indexes.contains(&index);
+            index += 1;
+            keep
+        });
+    }
+
     /// Remove the points after `start` up to and with `end` (ticks).
     pub fn clear_range(&mut self, start: f64, end: f64) {
         self.points
@@ -204,7 +301,7 @@ impl Envelope {
             return Some(before.value);
         }
         let span = after.tick - before.tick;
-        let part = ((tick - before.tick) / span) as f32;
+        let part = shape(((tick - before.tick) / span) as f32, before.curve);
         Some(before.value + (after.value - before.value) * part)
     }
 }
@@ -271,7 +368,35 @@ mod tests {
     use super::*;
 
     fn point(tick: f64, value: f32) -> AutomationPoint {
-        AutomationPoint { tick, value }
+        AutomationPoint::new(tick, value)
+    }
+
+    #[test]
+    fn curve_bends_the_segment_and_keeps_the_ends() {
+        assert_eq!(shape(0.3, 0.0), 0.3);
+        assert!(shape(0.5, 0.5) < 0.5);
+        assert!(shape(0.5, -0.5) > 0.5);
+        for curve in [-0.95, -0.3, 0.4, 0.95] {
+            assert_eq!(shape(0.0, curve), 0.0);
+            assert_eq!(shape(1.0, curve), 1.0);
+        }
+        let mut envelope = Envelope::new(vec![point(0.0, 0.0), point(100.0, 1.0)]);
+        assert!(envelope.set_curve(0, 0.5));
+        assert!(envelope.value_at(50.0, false).unwrap() < 0.5);
+        assert!(!envelope.set_curve(5, 0.5));
+    }
+
+    #[test]
+    fn remove_many_removes_the_listed_points() {
+        let mut envelope = Envelope::new(
+            [0.0, 100.0, 200.0, 300.0]
+                .into_iter()
+                .map(|t| point(t, 0.0))
+                .collect(),
+        );
+        envelope.remove_many(&[1, 3, 9]);
+        let ticks: Vec<f64> = envelope.points().iter().map(|p| p.tick).collect();
+        assert_eq!(ticks, [0.0, 200.0]);
     }
 
     #[test]
@@ -333,6 +458,7 @@ mod tests {
             AutomationTarget::Send(ReturnId(2)),
             AutomationTarget::Device(DeviceId(3), 1),
             AutomationTarget::Instrument(4),
+            AutomationTarget::Crossfader,
         ] {
             assert_eq!(AutomationTarget::parse(&target.to_string()), Some(target));
         }

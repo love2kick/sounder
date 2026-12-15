@@ -308,19 +308,33 @@ impl Controller {
 
     // --- Automation lanes ---
 
-    /// The name and the value scale of a target of a track, or `None` if the track does not have it.
-    pub fn target_info(&self, track: TrackId, target: AutomationTarget) -> Option<TargetInfo> {
-        let model = self.project.track(track)?;
+    /// The name and the value scale of a target of a channel, or `None` if the channel does not have it.
+    pub fn target_info(
+        &self,
+        channel: impl Into<ChannelTarget>,
+        target: AutomationTarget,
+    ) -> Option<TargetInfo> {
+        let channel = channel.into();
+        let devices = self.project.devices(channel)?;
+        let track = match channel {
+            ChannelTarget::Track(id) => self.project.track(id),
+            _ => None,
+        };
         let (name, scale) = match target {
             AutomationTarget::Volume => ("Volume".to_owned(), ValueScale::Gain),
             AutomationTarget::Pan => ("Pan".to_owned(), ValueScale::Pan),
             AutomationTarget::Mute => ("Mute".to_owned(), ValueScale::Toggle),
+            AutomationTarget::Crossfader if channel == ChannelTarget::Master => {
+                ("Crossfader".to_owned(), ValueScale::Pan)
+            }
+            AutomationTarget::Crossfader => return None,
             AutomationTarget::Send(id) => {
+                track?;
                 let ret = self.project.return_track(id)?;
                 (format!("Send to {}", ret.name), ValueScale::Gain)
             }
             AutomationTarget::Device(id, index) => {
-                let device = model.devices.iter().find(|d| d.id == id)?;
+                let device = devices.iter().find(|d| d.id == id)?;
                 // A latency change needs a new render graph: automation cannot change it.
                 if param_changes_latency(device.kind, index) {
                     return None;
@@ -332,7 +346,7 @@ impl Controller {
                 )
             }
             AutomationTarget::Instrument(index) => {
-                let instrument = model.instrument.as_ref()?;
+                let instrument = track?.instrument.as_ref()?;
                 let info = instrument_model_params(instrument).get(index)?;
                 (
                     format!("{}: {}", instrument.name(), info.name),
@@ -347,9 +361,10 @@ impl Controller {
         })
     }
 
-    /// All targets of a track that automation can change.
-    pub fn automation_targets(&self, track: TrackId) -> Vec<TargetInfo> {
-        let Some(model) = self.project.track(track) else {
+    /// All targets of a channel that automation can change.
+    pub fn automation_targets(&self, channel: impl Into<ChannelTarget>) -> Vec<TargetInfo> {
+        let channel = channel.into();
+        let Some(devices) = self.project.devices(channel) else {
             return Vec::new();
         };
         let mut targets = vec![
@@ -357,23 +372,30 @@ impl Controller {
             AutomationTarget::Pan,
             AutomationTarget::Mute,
         ];
-        targets.extend(
-            self.project
-                .returns()
-                .iter()
-                .map(|r| AutomationTarget::Send(r.id)),
-        );
-        if let Some(instrument) = &model.instrument {
-            let count = instrument_model_params(instrument).len();
-            targets.extend((0..count).map(AutomationTarget::Instrument));
+        if channel == ChannelTarget::Master {
+            targets.push(AutomationTarget::Crossfader);
         }
-        for device in &model.devices {
+        if let ChannelTarget::Track(id) = channel
+            && let Some(model) = self.project.track(id)
+        {
+            targets.extend(
+                self.project
+                    .returns()
+                    .iter()
+                    .map(|r| AutomationTarget::Send(r.id)),
+            );
+            if let Some(instrument) = &model.instrument {
+                let count = instrument_model_params(instrument).len();
+                targets.extend((0..count).map(AutomationTarget::Instrument));
+            }
+        }
+        for device in devices {
             let count = model_params(device).len();
             targets.extend((0..count).map(|index| AutomationTarget::Device(device.id, index)));
         }
         targets
             .into_iter()
-            .filter_map(|target| self.target_info(track, target))
+            .filter_map(|target| self.target_info(channel, target))
             .collect()
     }
 
@@ -436,10 +458,7 @@ impl Controller {
         let info = self.check_target(owner, target)?;
         self.checkpoint("Add automation point", None);
         let lanes = self.lanes_mut(owner)?;
-        let point = AutomationPoint {
-            tick: tick.max(0.0),
-            value: info.scale.clamp(value),
-        };
+        let point = AutomationPoint::new(tick.max(0.0), info.scale.clamp(value));
         let index = lane_or_insert(lanes, target)
             .envelope
             .insert(point)
@@ -465,9 +484,15 @@ impl Controller {
         let lane_index = self.lane_index(owner, target)?;
         self.checkpoint("Move automation point", None);
         let lanes = self.lanes_mut(owner)?;
+        let curve = lanes[lane_index]
+            .envelope
+            .points()
+            .get(index)
+            .map_or(0.0, |p| p.curve);
         let point = AutomationPoint {
             tick: tick.max(0.0),
             value: info.scale.clamp(value),
+            curve,
         };
         let new_index = lanes[lane_index]
             .envelope
@@ -663,14 +688,12 @@ impl Controller {
                 if let Some(old) = lane.envelope.value_at(tick - ANCHOR_TICKS, hold)
                     && tick >= ANCHOR_TICKS
                 {
-                    lane.envelope.insert(AutomationPoint {
-                        tick: tick - ANCHOR_TICKS,
-                        value: old,
-                    });
+                    lane.envelope
+                        .insert(AutomationPoint::new(tick - ANCHOR_TICKS, old));
                 }
             }
         }
-        lane.envelope.insert(AutomationPoint { tick, value });
+        lane.envelope.insert(AutomationPoint::new(tick, value));
         // The user value plays during the touch.
         lane.overridden = true;
         self.automation.touches.retain(|(k, _)| *k != key);
@@ -722,7 +745,7 @@ impl Controller {
         });
     }
 
-    fn lanes_mut(
+    pub(super) fn lanes_mut(
         &mut self,
         owner: AutomationOwner,
     ) -> Result<&mut Vec<sounder_model::AutomationLane>, String> {
@@ -731,7 +754,7 @@ impl Controller {
             .ok_or_else(|| format!("No {owner}."))
     }
 
-    fn lane_index(
+    pub(super) fn lane_index(
         &self,
         owner: AutomationOwner,
         target: AutomationTarget,
@@ -754,8 +777,8 @@ impl Controller {
         self.project
             .lanes(owner)
             .ok_or_else(|| format!("No {owner}."))?;
-        self.target_info(owner.track(), target)
-            .ok_or_else(|| format!("Track {} has no {target}.", owner.track()))
+        self.target_info(owner.channel(), target)
+            .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))
     }
 }
 

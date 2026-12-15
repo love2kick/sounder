@@ -347,6 +347,9 @@ pub struct RecordedEvent {
     /// The slot (scene index) and the content position in ticks of the
     /// session clip that played during an overdub, or `None`.
     pub overdub: Option<(usize, f64)>,
+    /// Tells if the track played the event with no recording on. "Capture
+    /// MIDI" makes a clip of such events.
+    pub captured: bool,
 }
 
 /// Make the notes of a recording from its note events.
@@ -597,6 +600,7 @@ mod tests {
                 MidiEvent::NoteOff { pitch }
             },
             overdub: None,
+            captured: false,
         };
         let events = [
             event(90.0, 50, 100),
@@ -645,12 +649,14 @@ mod tests {
                     velocity: 90,
                 },
                 overdub: None,
+                captured: false,
             },
             // The loop wrapped: the end comes at a lower position.
             RecordedEvent {
                 tick: 100.0,
                 event: MidiEvent::NoteOff { pitch: 60 },
                 overdub: None,
+                captured: false,
             },
         ];
         let notes = notes_from_recording(&events, 0.0, 3_840.0);
@@ -667,6 +673,7 @@ mod tests {
                 value,
             },
             overdub: None,
+            captured: false,
         };
         let events = [control(50.0, 1), control(150.0, 9_000), control(600.0, 3)];
         let controls = controls_from_recording(&events, 100.0, 500.0);

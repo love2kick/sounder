@@ -275,7 +275,9 @@ pub fn memory_project(
     };
     let (loaded, mut warnings) = load_files(&files, &options);
     let mut copy = project.clone();
+    let timeline = project.song().timeline(48_000.0, tempo, Default::default());
     for clip in copy.clips_mut() {
+        let tempo = timeline.tempo_at(clip.start());
         let TimelineContent::Audio(audio) = &mut clip.content else {
             continue;
         };
@@ -447,7 +449,12 @@ pub fn export(
         tail_seconds: request.tail_seconds,
         limiter: true,
     };
-    let seconds = (render_settings.range_frames(settings.tempo) + render_settings.tail_frames())
+    let timeline = project.song().timeline(
+        f64::from(sample_rate),
+        settings.tempo,
+        settings.time_signature,
+    );
+    let seconds = (render_settings.range_frames_in(&timeline) + render_settings.tail_frames())
         as f64
         / f64::from(sample_rate);
 

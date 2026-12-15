@@ -176,6 +176,15 @@ impl SlotPlayer {
         }
     }
 
+    /// Move the launch by `shift` ticks without a jump: the player continues
+    /// in the transport generation `generation`.
+    fn shift_launch(&mut self, shift: f64, generation: u64) {
+        match self {
+            Self::Audio { player, .. } => player.shift_start(shift, generation),
+            Self::Midi(player) => player.shift_start(shift, generation),
+        }
+    }
+
     /// Give the content length in ticks at `samples_per_tick`, and tell if the content repeats.
     fn length(&self, samples_per_tick: f64) -> (f64, bool) {
         match self {
@@ -265,6 +274,8 @@ pub(crate) struct SessionLane {
     changed_at: f64,
     /// The transport position of the last frame, in ticks.
     position: f64,
+    /// The transport generation of the last frame.
+    generation: Option<u64>,
     /// The number of samples in one tick at the last frame.
     samples_per_tick: f64,
     /// The tick of the follow action of the clip that plays, or `None`.
@@ -320,6 +331,7 @@ impl SessionLane {
             since: 0.0,
             changed_at: 0.0,
             position: 0.0,
+            generation: None,
             samples_per_tick: 1.0,
             follow_at: None,
             // Any odd value works. Each track gets its own sequence from its ID.
@@ -689,6 +701,10 @@ impl SessionLane {
         signature: TimeSignature,
         notes: &mut NoteBuffer,
     ) -> (f32, f32) {
+        if let Some(shift) = self.loop_wrap_shift(transport) {
+            self.shift_session(shift, transport.generation);
+        }
+        self.generation = Some(transport.generation);
         self.position = transport.position;
         self.samples_per_tick = transport.samples_per_tick;
         if self.transport_playing && !transport.playing {
@@ -727,6 +743,42 @@ impl SessionLane {
             }
         }
         out
+    }
+
+    /// Give the shift in ticks of a loop wrap of the transport at this frame, or `None`.
+    ///
+    /// Session clips do not follow the arrangement loop: at a wrap they keep
+    /// their time, so the launch positions move back by the loop length.
+    fn loop_wrap_shift(&self, transport: &TransportFrame) -> Option<f64> {
+        let wrapped = self.transport_playing
+            && transport.playing
+            && self.generation.is_some_and(|g| g != transport.generation)
+            && transport.position < self.position
+            && transport
+                .loop_start
+                .is_some_and(|start| (transport.position - start).abs() < 1e-6);
+        let expected = self.position + 1.0 / self.samples_per_tick;
+        wrapped.then_some(transport.position - expected)
+    }
+
+    /// Move the launch positions of the session by `shift` ticks without a jump.
+    fn shift_session(&mut self, shift: f64, generation: u64) {
+        if self.playing.is_none() && self.recording.is_none() {
+            return;
+        }
+        self.since += shift;
+        self.changed_at += shift;
+        if let Some(at) = &mut self.follow_at {
+            *at += shift;
+        }
+        if let Some(recording) = &mut self.recording {
+            recording.start += shift;
+        }
+        for node in self.slots.iter_mut().flatten() {
+            if node.state != VoiceState::Idle {
+                node.player.shift_launch(shift, generation);
+            }
+        }
     }
 
     fn request(&mut self, action: Queued, now: bool) {
@@ -1121,6 +1173,7 @@ mod tests {
             samples_per_tick: t.samples_per_tick(),
             loop_start: t.active_loop_start(),
             read_ahead: 0.0,
+            tempo_map: false,
         }
     }
 
@@ -1179,6 +1232,26 @@ mod tests {
         run(&mut lane, &mut t, BAR, Some(BAR_TICKS));
         assert_eq!(lane.status().playing, None);
         assert_eq!(lane.status().changed_at, BAR_TICKS * 2.0);
+    }
+
+    #[test]
+    fn session_clip_plays_on_over_loop_wrap() {
+        let mut lane = lane(vec![Some(slot(0.5, 1_000, true, LaunchMode::Trigger))]);
+        let mut t = transport();
+        t.set_loop_enabled(true);
+        t.locate(BAR_TICKS);
+        t.play();
+        run(&mut lane, &mut t, 100, Some(BAR_TICKS));
+        lane.press(0, false);
+        // The clip starts at bar 3. The loop (4 bars) wraps after 2 more bars.
+        let out = run(&mut lane, &mut t, BAR * 3, Some(BAR_TICKS));
+        assert!(t.position() < BAR_TICKS * 2.0);
+        assert_eq!(out[out.len() - 1], 0.5);
+        assert_eq!(lane.status().playing, Some(0));
+        let (_, phase) = lane
+            .playing_phase(t.position(), t.samples_per_tick())
+            .unwrap();
+        assert!(phase >= 0.0);
     }
 
     #[test]

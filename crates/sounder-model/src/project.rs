@@ -16,6 +16,7 @@ use crate::rack::{
 };
 use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
+use crate::song::SongModel;
 use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -50,6 +51,12 @@ pub enum ChannelTarget {
     Return(ReturnId),
     /// The master track.
     Master,
+}
+
+impl From<TrackId> for ChannelTarget {
+    fn from(id: TrackId) -> Self {
+        Self::Track(id)
+    }
 }
 
 impl fmt::Display for ChannelTarget {
@@ -231,6 +238,9 @@ pub struct ReturnModel {
     pub channel: ChannelModel,
     /// The effect devices before the channel, in signal order.
     pub devices: Vec<DeviceModel>,
+    /// The arrangement automation of the return track (version 9 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<AutomationLane>,
 }
 
 /// The project: the full editable state of the mix.
@@ -243,6 +253,8 @@ pub struct Project {
     master_devices: Vec<DeviceModel>,
     /// The crossfader position: -1 is side A, 1 is side B.
     crossfader: f32,
+    /// The locators, the tempo map, the groove pool and the master automation.
+    song: SongModel,
     next_track: u32,
     next_return: u32,
     next_device: u32,
@@ -333,6 +345,7 @@ impl Project {
             master: ChannelModel::default(),
             master_devices: Vec::new(),
             crossfader: 0.0,
+            song: SongModel::default(),
             next_track: 1,
             next_return: 1,
             next_device: 1,
@@ -371,6 +384,7 @@ impl Project {
         let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
         Self {
             crossfader: 0.0,
+            song: SongModel::default(),
             next_track: next(&mut tracks.iter().map(|t| t.id.0)),
             next_return: next(&mut returns.iter().map(|r| r.id.0)),
             next_device: next(&mut device_ids.into_iter()),
@@ -1078,6 +1092,7 @@ impl Project {
             name: name.into(),
             channel: ChannelModel::default(),
             devices: Vec::new(),
+            automation: Vec::new(),
         });
         id
     }
@@ -1615,13 +1630,15 @@ impl Project {
         Some(removed)
     }
 
-    /// The automation lanes of an owner, or `None` if the track or the slot does not exist.
+    /// The automation lanes of an owner, or `None` if the owner does not exist.
     pub fn lanes(&self, owner: AutomationOwner) -> Option<&[AutomationLane]> {
         match owner {
             AutomationOwner::Track(track) => self.track(track).map(|t| &t.automation[..]),
             AutomationOwner::Slot(track, scene) => {
                 self.slot(track, scene).map(|s| &s.envelopes[..])
             }
+            AutomationOwner::Return(id) => self.return_track(id).map(|r| &r.automation[..]),
+            AutomationOwner::Master => Some(&self.song.master_automation),
         }
     }
 
@@ -1632,10 +1649,26 @@ impl Project {
             AutomationOwner::Slot(track, scene) => {
                 self.slot_mut(track, scene).map(|s| &mut s.envelopes)
             }
+            AutomationOwner::Return(id) => self
+                .returns
+                .iter_mut()
+                .find(|r| r.id == id)
+                .map(|r| &mut r.automation),
+            AutomationOwner::Master => Some(&mut self.song.master_automation),
         }
     }
 
-    /// Keep only the lanes (of all tracks and slots) with a target that `keep` accepts.
+    /// The song data: locators, tempo map, groove pool and master automation.
+    pub fn song(&self) -> &SongModel {
+        &self.song
+    }
+
+    /// The song data, for a change. The caller keeps the lists sorted (see [`SongModel::sort`]).
+    pub fn song_mut(&mut self) -> &mut SongModel {
+        &mut self.song
+    }
+
+    /// Keep only the lanes (of all channels and slots) with a target that `keep` accepts.
     fn retain_lanes(&mut self, keep: impl Fn(AutomationTarget) -> bool) {
         for track in &mut self.tracks {
             track.automation.retain(|lane| keep(lane.target));
@@ -1643,6 +1676,10 @@ impl Project {
                 slot.envelopes.retain(|lane| keep(lane.target));
             }
         }
+        for ret in &mut self.returns {
+            ret.automation.retain(|lane| keep(lane.target));
+        }
+        self.song.master_automation.retain(|lane| keep(lane.target));
     }
 
     /// Move a device to `position` in its chain. A position after the end moves it to the end.

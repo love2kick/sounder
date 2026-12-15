@@ -673,7 +673,7 @@ fn automation_lane(
 ) -> sounder_model::AutomationLane {
     let points = points
         .iter()
-        .map(|&(tick, value)| sounder_model::AutomationPoint { tick, value })
+        .map(|&(tick, value)| sounder_model::AutomationPoint::new(tick, value))
         .collect();
     sounder_model::AutomationLane {
         target,
@@ -730,6 +730,23 @@ fn automation_and_note_edits_need_no_allocation() {
             &[(0.0, 0.0), (960.0, 1.0)],
         ),
     ];
+    // Lanes of the return track and the master, with a curve and the crossfader.
+    let mut curved = automation_lane(AutomationTarget::Volume, &ramp);
+    curved.envelope.set_curve(0, 0.6);
+    project
+        .lanes_mut(sounder_model::AutomationOwner::Return(ret))
+        .unwrap()
+        .extend([
+            curved.clone(),
+            automation_lane(AutomationTarget::Pan, &[(0.0, -1.0), (3_840.0, 1.0)]),
+        ]);
+    project
+        .lanes_mut(sounder_model::AutomationOwner::Master)
+        .unwrap()
+        .extend([
+            curved,
+            automation_lane(AutomationTarget::Crossfader, &[(0.0, -1.0), (3_840.0, 1.0)]),
+        ]);
     let mut slot = session_slot(LaunchMode::Trigger, true);
     slot.envelopes = vec![
         automation_lane(AutomationTarget::Volume, &ramp),
@@ -757,9 +774,33 @@ fn automation_and_note_edits_need_no_allocation() {
             100 => {
                 // A manual change overrides the volume lane: a new graph without it.
                 project.track_mut(audio).unwrap().automation[0].overridden = true;
-                handle
-                    .send(Command::SwapGraph(compile(&project, 48_000)))
-                    .unwrap();
+                // The new graph also has a tempo map with a ramp and a time signature change.
+                let song = project.song_mut();
+                song.tempo = vec![
+                    sounder_model::TempoPoint {
+                        tick: 0.0,
+                        tempo: 120.0,
+                        ramp: true,
+                    },
+                    sounder_model::TempoPoint {
+                        tick: 1_920.0,
+                        tempo: 140.0,
+                        ramp: false,
+                    },
+                ];
+                song.signatures = vec![sounder_model::SignatureChange {
+                    tick: 3_840.0,
+                    numerator: 3,
+                    denominator: 4,
+                }];
+                let timeline = project.song().timeline(
+                    48_000.0,
+                    120.0,
+                    sounder_core::time::TimeSignature::default(),
+                );
+                let mut graph = compile(&project, 48_000);
+                graph.set_tempo_changes(timeline.changes());
+                handle.send(Command::SwapGraph(graph)).unwrap();
             }
             150 => handle.send(Command::BackToArrangement).unwrap(),
             200 => {

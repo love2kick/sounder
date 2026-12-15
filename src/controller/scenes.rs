@@ -459,6 +459,7 @@ fn envelope_fits(lane: &AutomationLane, track: &TrackModel) -> bool {
         | AutomationTarget::Pan
         | AutomationTarget::Mute
         | AutomationTarget::Send(_) => true,
+        AutomationTarget::Crossfader => false,
     }
 }
 

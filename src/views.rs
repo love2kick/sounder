@@ -347,7 +347,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
         println!("The {owner} has no automation lanes.");
     }
     for lane in lanes {
-        let info = controller.target_info(owner.track(), lane.target);
+        let info = controller.target_info(owner.channel(), lane.target);
         let name = info
             .as_ref()
             .map_or_else(|| lane.target.to_string(), |i| i.name.clone());
@@ -361,8 +361,13 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
             let value = info
                 .as_ref()
                 .map_or_else(|| point.value.to_string(), |i| i.scale.format(point.value));
+            let curve = if point.curve == 0.0 {
+                String::new()
+            } else {
+                format!("  curve {:+.2}", point.curve)
+            };
             println!(
-                "  {:>3}  {}  {value}",
+                "  {:>3}  {}  {value}{curve}",
                 index + 1,
                 MusicalPosition::from_ticks(point.tick, signature)
             );

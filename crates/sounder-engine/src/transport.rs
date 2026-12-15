@@ -6,8 +6,17 @@
 //! wrap. Between two anchors, each beat time comes from the beat number and the
 //! anchor directly. Thus the beat times do not drift: the transport does not
 //! add up rounding errors from block to block.
+//!
+//! The tempo map gives tempo and time signature changes at ticks. The
+//! transport sets a new anchor on the first sample at or after each change.
+//! This anchor is not a jump: the generation does not change, so the clip
+//! players continue. Between two changes the tempo is constant. Without
+//! changes, the transport works as with one tempo.
 
-use sounder_core::time::{TempoMap, TimeSignature};
+use sounder_core::time::{TempoChange, TempoMap, TempoState, TimeSignature};
+
+/// The largest number of tempo map changes. More changes are left out.
+pub const MAX_TEMPO_CHANGES: usize = 8_192;
 
 /// The tolerance in ticks for float errors in beat positions.
 const BEAT_EPSILON: f64 = 1e-9;
@@ -50,8 +59,17 @@ pub struct Beat {
 /// The transport. The audio thread owns it and moves it one sample at a time.
 #[derive(Debug, Clone)]
 pub struct Transport {
+    /// The tempo map at the anchor: the tempo of the current part of the timeline.
     tempo_map: TempoMap,
     signature: TimeSignature,
+    /// The tempo and time signature before the first change.
+    start: TempoState,
+    /// The tick where the bar lines of the current time signature start.
+    bar_origin: f64,
+    /// The changes of the tempo map. The capacity is [`MAX_TEMPO_CHANGES`].
+    changes: Vec<TempoChange>,
+    /// The `elapsed` value and the index of the next change, or `None`.
+    next_change: Option<(u64, usize)>,
     playing: bool,
     /// The tick position at `elapsed == 0`.
     anchor_tick: f64,
@@ -79,6 +97,10 @@ impl Transport {
         let mut transport = Self {
             tempo_map,
             signature,
+            start: TempoState::start(tempo_map.tempo(), signature),
+            bar_origin: 0.0,
+            changes: Vec::with_capacity(MAX_TEMPO_CHANGES),
+            next_change: None,
             playing: false,
             anchor_tick: 0.0,
             elapsed: 0,
@@ -164,16 +186,49 @@ impl Transport {
     }
 
     /// Change the tempo. The tick position does not change.
+    ///
+    /// With a tempo map, the value is the tempo before the first change, and
+    /// it applies until the next change.
     pub fn set_tempo(&mut self, tempo: f64) {
         let position = self.position();
         self.tempo_map.set_tempo(tempo);
-        self.set_anchor(position);
+        self.start.tempo = self.tempo_map.tempo();
+        self.set_anchor_with(position, false);
     }
 
     /// Change the time signature. The tick position does not change.
+    ///
+    /// With a tempo map, the value is the signature before the first change,
+    /// and it applies until the next change.
     pub fn set_signature(&mut self, signature: TimeSignature) {
         self.signature = signature;
+        self.start.signature = signature;
+        self.set_anchor_with(self.position(), false);
+    }
+
+    /// Use the changes of a tempo map. Does not allocate: changes after
+    /// [`MAX_TEMPO_CHANGES`] are left out. The changes are sorted by tick.
+    ///
+    /// The tick position does not change. Without a change, nothing happens,
+    /// so a graph swap does not move the anchor.
+    pub fn set_changes(&mut self, changes: &[TempoChange]) {
+        let changes = &changes[..changes.len().min(MAX_TEMPO_CHANGES)];
+        if self.changes == changes {
+            return;
+        }
+        self.changes.clear();
+        self.changes.extend_from_slice(changes);
         self.set_anchor(self.position());
+    }
+
+    /// Tell if the tempo map has changes.
+    pub fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    /// The tick where the bar lines of the current time signature start.
+    pub fn bar_origin(&self) -> f64 {
+        self.bar_origin
     }
 
     /// Change the loop range.
@@ -211,17 +266,51 @@ impl Transport {
         self.elapsed += 1;
         if self.loop_end.is_some_and(|end| self.elapsed >= end) {
             self.set_anchor(self.loop_range.start);
+        } else if let Some((at, index)) = self.next_change
+            && self.elapsed >= at
+        {
+            // The position moves on without a jump: the players continue,
+            // so the generation stays.
+            let generation = self.generation;
+            self.set_anchor(self.changes[index].tick);
+            self.generation = generation;
         }
         beat
     }
 
-    /// Set a new anchor at `tick` and calculate the next beat and the loop end again.
+    /// Set a new anchor at `tick` with the tempo map state at `tick`.
     fn set_anchor(&mut self, tick: f64) {
+        self.set_anchor_with(tick, true);
+    }
+
+    /// Set a new anchor at `tick` and calculate the next beat, the next
+    /// change and the loop end again. `map` takes the tempo and the time
+    /// signature from the tempo map, else the current values stay (a manual
+    /// change before the next change of the map).
+    fn set_anchor_with(&mut self, tick: f64, map: bool) {
         self.anchor_tick = tick;
         self.elapsed = 0;
         self.generation += 1;
 
+        let next = self.changes.partition_point(|c| c.tick <= tick);
+        if map && !self.changes.is_empty() {
+            let state = next
+                .checked_sub(1)
+                .map_or(self.start, |i| self.changes[i].state);
+            self.tempo_map.set_tempo(state.tempo);
+            self.signature = state.signature;
+            self.bar_origin = state.bar_origin;
+        } else if self.changes.is_empty() {
+            self.bar_origin = 0.0;
+        }
+
         let samples_per_tick = self.tempo_map.samples_per_tick();
+        self.next_change = self.changes.get(next).map(|c| {
+            (
+                ((c.tick - tick) * samples_per_tick).ceil().max(1.0) as u64,
+                next,
+            )
+        });
         let range = self.loop_range;
         self.loop_end = (self.loop_enabled && tick < range.end)
             .then(|| ((range.end - tick) * samples_per_tick).ceil() as u64);
@@ -230,16 +319,17 @@ impl Transport {
         // sample plays the beats in the tick range (tick - one sample, tick].
         // The next beat is the first beat after the start of that range.
         let ticks_per_beat = f64::from(self.signature.ticks_per_beat());
-        let range_start = tick - self.tempo_map.ticks_per_sample() + BEAT_EPSILON;
+        let range_start = tick - self.bar_origin - self.tempo_map.ticks_per_sample() + BEAT_EPSILON;
         let index = ((range_start / ticks_per_beat).floor() + 1.0).max(0.0) as u64;
         self.next_beat = (self.beat_sample(index), index);
     }
 
-    /// Give the `elapsed` value of beat `index`: the first sample at or after the beat.
+    /// Give the `elapsed` value of beat `index` (from the bar origin): the
+    /// first sample at or after the beat.
     ///
     /// A beat before the anchor gives 0.
     fn beat_sample(&self, index: u64) -> u64 {
-        let beat_tick = index as f64 * f64::from(self.signature.ticks_per_beat());
+        let beat_tick = self.bar_origin + index as f64 * f64::from(self.signature.ticks_per_beat());
         let samples = (beat_tick - self.anchor_tick) * self.tempo_map.samples_per_tick();
         samples.ceil().max(0.0) as u64
     }
@@ -402,6 +492,83 @@ mod tests {
         t.play();
         let beats = run(&mut t, 23_999);
         assert!(beats.is_empty());
+    }
+
+    fn timeline(tempos: &[(f64, f64)], signatures: &[(f64, TimeSignature)]) -> Vec<TempoChange> {
+        sounder_core::time::TempoTimeline::new(
+            SAMPLE_RATE,
+            120.0,
+            TimeSignature::default(),
+            tempos,
+            signatures,
+        )
+        .changes()
+        .to_vec()
+    }
+
+    #[test]
+    fn tempo_change_applies_on_its_sample() {
+        let mut t = transport(120.0, 4);
+        t.set_changes(&timeline(&[(3_840.0, 90.0)], &[]));
+        t.play();
+        // One bar at 120 BPM is 96000 samples. Then a beat at 90 BPM is 32000 samples.
+        let beats = run(&mut t, 96_000 + 32_000 * 2);
+        let samples: Vec<u64> = beats.iter().map(|(n, _)| *n).collect();
+        assert_eq!(samples[..5], [0, 24_000, 48_000, 72_000, 96_000]);
+        // A beat plays on the first sample at or after its exact time (float error: +1).
+        assert!((128_000..=128_001).contains(&samples[5]), "{samples:?}");
+        assert_eq!(t.tempo(), 90.0);
+        assert!((t.position() - (3_840.0 + 1_920.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tempo_change_in_play_is_not_a_jump() {
+        let mut t = transport(120.0, 4);
+        t.set_changes(&timeline(&[(3_840.0, 90.0)], &[]));
+        t.play();
+        let generation = t.generation();
+        run(&mut t, 100_000);
+        assert_eq!(t.tempo(), 90.0);
+        assert_eq!(t.generation(), generation);
+    }
+
+    #[test]
+    fn locate_takes_the_tempo_of_the_map() {
+        let mut t = transport(120.0, 4);
+        t.set_changes(&timeline(&[(3_840.0, 90.0)], &[]));
+        t.locate(5_000.0);
+        assert_eq!(t.tempo(), 90.0);
+        t.locate(100.0);
+        assert_eq!(t.tempo(), 120.0);
+    }
+
+    #[test]
+    fn signature_change_moves_the_bar_accents() {
+        let mut t = transport(120.0, 4);
+        let three = TimeSignature::new(3, 4).unwrap();
+        t.set_changes(&timeline(&[], &[(3_840.0, three)]));
+        t.play();
+        let accents: Vec<bool> = run(&mut t, 24_000 * 10)
+            .iter()
+            .map(|(_, b)| b.is_bar_start)
+            .collect();
+        assert_eq!(
+            accents,
+            [
+                true, false, false, false, true, false, false, true, false, false
+            ]
+        );
+        assert_eq!(t.signature(), three);
+    }
+
+    #[test]
+    fn same_changes_do_not_move_the_anchor() {
+        let mut t = transport(120.0, 4);
+        let changes = timeline(&[(3_840.0, 90.0)], &[]);
+        t.set_changes(&changes);
+        let generation = t.generation();
+        t.set_changes(&changes);
+        assert_eq!(t.generation(), generation);
     }
 
     #[test]

@@ -54,7 +54,12 @@ pub(super) struct RecordState {
     /// The overdub content that waits for the next clip update.
     pending: HashMap<(TrackId, usize), OverdubContent>,
     last_update: Instant,
+    /// The events that armed tracks played with no recording on, for "Capture MIDI".
+    captured: HashMap<TrackId, Vec<RecordedEvent>>,
 }
+
+/// The most events that "Capture MIDI" keeps for each track. Older events go away.
+const CAPTURE_EVENTS: usize = 8_192;
 
 impl Default for RecordState {
     fn default() -> Self {
@@ -68,6 +73,7 @@ impl Default for RecordState {
             overdub: false,
             open: HashMap::new(),
             pending: HashMap::new(),
+            captured: HashMap::new(),
             last_update: Instant::now(),
         }
     }
@@ -132,6 +138,21 @@ impl Controller {
 
     /// Keep an event of a recording until the recording ends.
     pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
+        if event.captured {
+            let events = self.record.captured.entry(track).or_default();
+            // A jump back (a loop wrap or a locate) starts a new pass: the old pass goes away.
+            if events
+                .last()
+                .is_some_and(|last| event.tick + 1.0 < last.tick)
+            {
+                events.clear();
+            }
+            if events.len() >= CAPTURE_EVENTS {
+                events.drain(..CAPTURE_EVENTS / 2);
+            }
+            events.push(event);
+            return;
+        }
         if let Some((slot, position)) = event.overdub {
             self.overdub_event(track, slot, position, event.event);
             return;
@@ -420,6 +441,69 @@ impl Controller {
         self.rebuild_graph_with_edits(&edited);
     }
 
+    // --- Capture MIDI ---
+
+    /// Tell if a track has notes for "Capture MIDI".
+    pub fn can_capture(&self) -> bool {
+        self.record.captured.values().any(|events| {
+            events
+                .iter()
+                .any(|e| matches!(e.event, MidiEvent::NoteOn { .. }))
+        })
+    }
+
+    /// Make arrangement clips of the notes that the armed tracks played with
+    /// no recording on ("Capture MIDI"). The clips start and end on bar lines
+    /// of the played range. Give the number of clips.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no track played notes.
+    pub fn capture_midi(&mut self) -> Result<usize, String> {
+        let captured = std::mem::take(&mut self.record.captured);
+        let signature = self.settings.time_signature;
+        let bar = f64::from(signature.ticks_per_bar());
+        let mut made = Vec::new();
+        for (track, events) in captured {
+            if self.project.track(track).is_none_or(|t| !t.is_midi()) {
+                continue;
+            }
+            let notes: Vec<f64> = events
+                .iter()
+                .filter(|e| matches!(e.event, MidiEvent::NoteOn { .. }))
+                .map(|e| e.tick)
+                .collect();
+            let (Some(first), Some(last)) = (notes.first(), events.last()) else {
+                continue;
+            };
+            let start = (first / bar).floor() * bar;
+            let end = ((last.tick + 1.0) / bar).ceil().max(start / bar + 1.0) * bar;
+            if let Some(clip) = self.recorded_clip(&events, start, end, true) {
+                made.push((track, start, end, clip));
+            }
+        }
+        if made.is_empty() {
+            return Err(
+                "No notes to capture: arm a MIDI track and play while the transport runs.".into(),
+            );
+        }
+        self.checkpoint("Capture MIDI", None);
+        let count = made.len();
+        for (track, start, end, clip) in made {
+            self.project
+                .clear_range(track, start, end, self.settings.tempo);
+            let content = TimelineContent::Midi(MidiArrangementClip {
+                clip: Arc::new(clip),
+                start,
+                length: end - start,
+                offset: 0.0,
+            });
+            self.project.add_clip(track, "Capture", None, content);
+        }
+        self.rebuild_graph();
+        Ok(count)
+    }
+
     // --- Timeline ---
 
     /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
@@ -479,6 +563,7 @@ mod tests {
             tick,
             event,
             overdub,
+            captured: false,
         }
     }
 
