@@ -139,6 +139,7 @@ impl Controller {
                 .clone()
                 .ok_or("The project has no file. Give a path.")?,
         };
+        self.store_plugin_states();
         let (file, warnings) = self.document(path.parent());
         let text = file.to_text().map_err(|e| e.to_string())?;
         write_atomic(&path, &text).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
@@ -309,7 +310,10 @@ impl Controller {
             return Err("An export runs already.".into());
         }
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        // The export plugins start from the current plugin states.
+        self.store_plugin_states();
         let project = self.project.clone();
+        let plugins = self.plugins.catalog().clone();
         let settings = self.settings;
         let options = self.importer.options(rate);
         let progress = Arc::new(AtomicU32::new(0));
@@ -320,7 +324,14 @@ impl Controller {
             for warning in &warnings {
                 tracing::warn!(warning, "Export");
             }
-            let result = project_io::export(&project, &settings, &request, rate, &worker_progress);
+            let result = project_io::export(
+                &project,
+                &settings,
+                &request,
+                rate,
+                &plugins,
+                &worker_progress,
+            );
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(result);
         });
@@ -366,6 +377,9 @@ impl Controller {
         if self.settings.playing {
             self.send(Command::Stop);
         }
+        // Device and track IDs of the new project can be the same as in the old
+        // project: the old plugin instances must not continue.
+        self.plugins.retire_all();
         self.project = project;
         self.history.clear();
         self.session.clear();
@@ -482,6 +496,7 @@ impl Controller {
             return;
         }
         self.file.next_autosave = Instant::now() + AUTOSAVE_INTERVAL;
+        self.store_plugin_states();
         let Ok(text) = self.document_text() else {
             return;
         };

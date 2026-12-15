@@ -288,6 +288,7 @@ fn midi_project() -> Project {
             kind: InstrumentKind::Synth,
             params: defaults(&sounder_dsp::synth::PARAMS),
             sample: None,
+            plugin: None,
         },
     );
     let sampler = project.add_midi_track(
@@ -299,6 +300,7 @@ fn midi_project() -> Project {
                 buffer: Arc::new(sample),
                 file: None,
             }),
+            plugin: None,
         },
     );
     for track in [synth, sampler] {

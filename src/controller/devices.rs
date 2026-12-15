@@ -6,7 +6,8 @@
 
 use sounder_dsp::param::defaults;
 use sounder_engine::{
-    ChannelTarget, Command, DeviceId, DeviceKind, device_params, param_changes_latency,
+    ChannelTarget, Command, DeviceId, DeviceKind, device_params, model_params,
+    param_changes_latency,
 };
 
 use sounder_model::AutomationTarget;
@@ -113,9 +114,9 @@ impl Controller {
             .device_mut(id)
             .ok_or_else(|| format!("No device {id}."))?;
         let kind = device.kind;
-        let info = device_params(kind)
+        let info = model_params(device)
             .get(index)
-            .ok_or_else(|| format!("The {} has no parameter {}.", kind.name(), index + 1))?;
+            .ok_or_else(|| format!("The {} has no parameter {}.", device.name(), index + 1))?;
         let value = info.clamp(value);
         if let Some(stored) = device.params.get_mut(index) {
             *stored = value;

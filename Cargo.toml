@@ -17,8 +17,13 @@ sounder-dsp = { path = "crates/sounder-dsp" }
 sounder-io = { path = "crates/sounder-io" }
 sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
+sounder-test-plugins = { path = "crates/sounder-test-plugins" }
 
 anyhow = "1.0.105"
+base64 = "0.23.1"
+clack-extensions = "0.2.0"
+clack-host = "0.2.0"
+clack-plugin = "0.2.0"
 hound = "3.5.1"
 midir = "0.11.2"
 assert_no_alloc = "1.1.2"

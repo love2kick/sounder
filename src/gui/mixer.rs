@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{Button, Frame, Label, Response, RichText, ScrollArea, Ui};
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, InstrumentKind};
+use sounder_engine::{ChannelParam, ChannelTarget, ClipSource};
 use sounder_model::{ChannelModel, Project, ReturnModel, TimelineContent, TrackModel};
 use sounder_ui::format::{db_text, reduction_text};
 use sounder_ui::widgets::{
@@ -108,7 +108,7 @@ fn track_strip(
             actions.push(Action::RemoveTrack(track.id));
         }
         match &track.instrument {
-            Some(instrument) => midi_controls(ui, track, instrument.kind, actions),
+            Some(instrument) => midi_controls(ui, track, instrument.name(), actions),
             None => audio_controls(ui, track, actions),
         }
         ui.weak(clips_text(track, signature));
@@ -178,12 +178,8 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
 }
 
 /// Show the instrument and the arm and MIDI output switches of a MIDI track.
-fn midi_controls(ui: &mut Ui, track: &TrackModel, kind: InstrumentKind, actions: &mut Vec<Action>) {
+fn midi_controls(ui: &mut Ui, track: &TrackModel, name: &str, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        let name = match kind {
-            InstrumentKind::Synth => "Synth",
-            InstrumentKind::Sampler => "Sampler",
-        };
         ui.label(RichText::new(name).italics());
         if ui
             .add(Button::new("● Arm").selected(track.armed))

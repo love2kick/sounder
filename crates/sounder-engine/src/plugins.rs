@@ -1,0 +1,210 @@
+//! External plugins in the render graph.
+//!
+//! The engine does not load plugins itself. A [`PluginProvider`] makes the
+//! processing instance of each plugin device and plugin instrument while the
+//! UI thread compiles a render graph. [`compile`](crate::compile) uses
+//! [`NoPlugins`]: then each plugin is a stand-in that passes the signal
+//! through (an effect) or is silent (an instrument).
+//!
+//! A plugin parameter list comes from the plugin at run time, but
+//! [`ParamInfo`] has static text. Thus [`plugin_params`] makes each list one
+//! time and keeps it for the life of the program.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
+use sounder_model::{DeviceModel, InstrumentModel, PluginRef, TrackId};
+
+use crate::automation::instrument_params;
+use crate::devices::device_params;
+
+/// The largest number of steps that a stepped plugin parameter shows as named steps.
+const MAX_NAMED_STEPS: f32 = 32.0;
+
+/// Makes the processing instances of plugins. The UI thread calls it during a compile.
+pub trait PluginProvider {
+    /// Give the processing instance of the plugin device `device`.
+    fn effect(&mut self, device: &DeviceModel, sample_rate: u32) -> Box<dyn Device>;
+
+    /// Give the processing instance of the plugin instrument of track `track`.
+    fn instrument(
+        &mut self,
+        track: TrackId,
+        instrument: &InstrumentModel,
+        sample_rate: u32,
+    ) -> Box<dyn Instrument>;
+}
+
+/// A provider without plugins: each plugin is a stand-in.
+pub struct NoPlugins;
+
+impl PluginProvider for NoPlugins {
+    fn effect(&mut self, _device: &DeviceModel, _sample_rate: u32) -> Box<dyn Device> {
+        Box::new(MissingPlugin)
+    }
+
+    fn instrument(
+        &mut self,
+        _track: TrackId,
+        _instrument: &InstrumentModel,
+        _sample_rate: u32,
+    ) -> Box<dyn Instrument> {
+        Box::new(MissingPlugin)
+    }
+}
+
+/// The stand-in of a plugin that is not available: it passes the signal
+/// through, and as an instrument it is silent.
+pub struct MissingPlugin;
+
+impl Device for MissingPlugin {
+    fn set_param(&mut self, _index: usize, _value: f32) {}
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        (left, right)
+    }
+}
+
+impl Instrument for MissingPlugin {
+    fn note_on(&mut self, _pitch: u8, _velocity: u8) {}
+
+    fn note_off(&mut self, _pitch: u8) {}
+
+    fn release_all(&mut self) {}
+
+    fn next_frame(&mut self) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+}
+
+/// Give the parameter list of a plugin.
+///
+/// Each different list is made one time and kept until the program stops.
+/// Call this in the UI thread: it can allocate.
+pub fn plugin_params(plugin: &PluginRef) -> &'static [ParamInfo] {
+    static LISTS: OnceLock<Mutex<HashMap<String, &'static [ParamInfo]>>> = OnceLock::new();
+    let key = format!("{}|{:?}", plugin.id, plugin.params);
+    let mut lists = LISTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    lists.entry(key).or_insert_with(|| {
+        let list: Vec<ParamInfo> = plugin.params.iter().map(param_info).collect();
+        Box::leak(list.into_boxed_slice())
+    })
+}
+
+/// Make the description of one plugin parameter. The text leaks on purpose (see [`plugin_params`]).
+fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
+    let name: &'static str = Box::leak(param.name.clone().into_boxed_str());
+    let named_steps = param.stepped && param.min == 0.0 && param.max <= MAX_NAMED_STEPS;
+    let steps: &'static [&'static str] = if named_steps {
+        let names: Vec<&'static str> = (0..=param.max as u32)
+            .map(|n| &*Box::leak(n.to_string().into_boxed_str()))
+            .collect();
+        Box::leak(names.into_boxed_slice())
+    } else {
+        &[]
+    };
+    ParamInfo {
+        name,
+        min: param.min,
+        max: param.max,
+        default: param.default.clamp(param.min, param.max),
+        unit: Unit::None,
+        log: false,
+        steps,
+    }
+}
+
+/// Give the parameter list of a device: the built-in list, or the plugin list.
+pub fn model_params(device: &DeviceModel) -> &'static [ParamInfo] {
+    match &device.plugin {
+        Some(plugin) => plugin_params(plugin),
+        None => device_params(device.kind),
+    }
+}
+
+/// Give the parameter list of an instrument: the built-in list, or the plugin list.
+pub fn instrument_model_params(instrument: &InstrumentModel) -> &'static [ParamInfo] {
+    match &instrument.plugin {
+        Some(plugin) => plugin_params(plugin),
+        None => instrument_params(instrument.kind),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_model::{DeviceId, DeviceKind, PluginParam};
+
+    use super::*;
+
+    fn plugin(stepped_max: f32) -> PluginRef {
+        PluginRef {
+            id: "org.example.test".into(),
+            name: "Test".into(),
+            vendor: String::new(),
+            version: String::new(),
+            params: vec![
+                PluginParam {
+                    id: 3,
+                    name: "Drive".into(),
+                    min: 0.0,
+                    max: 10.0,
+                    default: 20.0,
+                    stepped: false,
+                },
+                PluginParam {
+                    id: 9,
+                    name: "Mode".into(),
+                    min: 0.0,
+                    max: stepped_max,
+                    default: 1.0,
+                    stepped: true,
+                },
+            ],
+            state: None,
+        }
+    }
+
+    #[test]
+    fn plugin_params_follow_the_plugin_list() {
+        let params = plugin_params(&plugin(2.0));
+        assert_eq!(params.len(), 2);
+        assert_eq!(params[0].name, "Drive");
+        assert_eq!(params[0].default, 10.0, "the default is clamped");
+        assert_eq!(params[1].steps, ["0", "1", "2"]);
+        assert!(plugin_params(&plugin(100.0))[1].steps.is_empty());
+    }
+
+    #[test]
+    fn same_list_is_made_one_time() {
+        let a = plugin_params(&plugin(2.0));
+        let b = plugin_params(&plugin(2.0));
+        assert!(std::ptr::eq(a, b));
+    }
+
+    #[test]
+    fn model_params_use_plugin_list_for_plugins() {
+        let mut device = DeviceModel {
+            id: DeviceId(1),
+            kind: DeviceKind::Plugin,
+            params: vec![0.0, 1.0],
+            bypass: false,
+            plugin: Some(plugin(2.0)),
+        };
+        assert_eq!(model_params(&device).len(), 2);
+        device.plugin = None;
+        assert!(model_params(&device).is_empty());
+        device.kind = DeviceKind::Utility;
+        assert_eq!(model_params(&device), device_params(DeviceKind::Utility));
+    }
+
+    #[test]
+    fn missing_plugin_passes_the_signal() {
+        let mut device = MissingPlugin;
+        assert_eq!(device.process(0.25, -0.5), (0.25, -0.5));
+        assert_eq!(device.next_frame(), (0.0, 0.0));
+    }
+}

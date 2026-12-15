@@ -8,7 +8,7 @@ use sounder_core::level::db_to_gain;
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
     ChannelParam, ChannelTarget, Command, DeviceId, FinishedRecording, InstrumentKind, MidiMessage,
-    Quantization, RecordedEvent, TrackId, device_params,
+    Quantization, RecordedEvent, TrackId, instrument_model_params, model_params,
 };
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
@@ -85,6 +85,7 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
         kind,
         params: sounder_dsp::param::defaults(instrument_params(kind)),
         sample: None,
+        plugin: None,
     }
 }
 
@@ -134,9 +135,19 @@ impl Controller {
         let name = match kind {
             InstrumentKind::Synth => format!("Synth {}", count + 1),
             InstrumentKind::Sampler => format!("Sampler {}", count + 1),
+            InstrumentKind::Plugin => format!("Plugin {}", count + 1),
         };
+        self.add_instrument_track(&name, default_instrument(kind))
+    }
+
+    /// Add a MIDI track with the instrument `instrument`. Give its ID.
+    pub(crate) fn add_instrument_track(
+        &mut self,
+        name: &str,
+        instrument: InstrumentModel,
+    ) -> TrackId {
         self.checkpoint("Add MIDI track", None);
-        let id = self.project.add_midi_track(name, default_instrument(kind));
+        let id = self.project.add_midi_track(name, instrument);
         self.rebuild_graph();
         // A new MIDI track is ready to play: it takes the arm from the other tracks.
         let _ = self.set_armed(id, true);
@@ -166,7 +177,7 @@ impl Controller {
             .track_mut(track)
             .and_then(|t| t.instrument.as_mut())
             .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
-        let info = instrument_params(instrument.kind)
+        let info = instrument_model_params(instrument)
             .get(index)
             .ok_or_else(|| format!("No parameter {}.", index + 1))?;
         let value = info.clamp(value);
@@ -553,12 +564,12 @@ impl Controller {
                 self.set_channel(channel, ChannelParam::Solo(value >= 64))
             }
             LearnTarget::Instrument(track, index) => {
-                let kind = self
+                let info = self
                     .project
                     .track(track)
                     .and_then(|t| t.instrument.as_ref())
-                    .map(|i| i.kind);
-                match kind.and_then(|k| instrument_params(k).get(index)) {
+                    .and_then(|i| instrument_model_params(i).get(index));
+                match info {
                     Some(info) => self
                         .set_instrument_param(track, index, learned_value(info, value))
                         .map(|_| ()),
@@ -566,8 +577,11 @@ impl Controller {
                 }
             }
             LearnTarget::Device(device, index) => {
-                let kind = self.project.device(device).map(|d| d.kind);
-                match kind.and_then(|k| device_params(k).get(index)) {
+                let info = self
+                    .project
+                    .device(device)
+                    .and_then(|d| model_params(d).get(index));
+                match info {
                     Some(info) => self
                         .set_device_param(device, index, learned_value(info, value))
                         .map(|_| ()),

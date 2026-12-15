@@ -43,6 +43,14 @@ pub trait Device: Send {
 
     /// Clear the internal state (delay lines, filter memory, envelopes).
     fn reset(&mut self) {}
+
+    /// The ID of the plugin instance behind the device, or 0 for a built-in device.
+    ///
+    /// A graph swap moves a device to the new graph only if the IDs are the
+    /// same. Thus a new plugin instance never gets the state of an old one.
+    fn instance_key(&self) -> u64 {
+        0
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

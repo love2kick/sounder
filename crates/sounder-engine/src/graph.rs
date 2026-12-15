@@ -51,6 +51,7 @@ use crate::devices::DeviceChain;
 use crate::midi::{MidiMessage, NoteBuffer, TimedMidi};
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
+use crate::plugins::{NoPlugins, PluginProvider};
 use crate::session::{FinishedRecording, LaneStatus, SessionLane};
 
 /// The length of a send level ramp in seconds.
@@ -182,27 +183,53 @@ impl std::fmt::Debug for RenderGraph {
 /// rate does not play: its track is silent until the import for this rate is
 /// ready.
 pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
+    compile_with(project, sample_rate, &mut NoPlugins)
+}
+
+/// Make the render graph of a project with plugins from `plugins`.
+///
+/// See [`compile`]. A plugin instrument adds its latency to the latency of
+/// its track, so the track stays in time with the other tracks.
+pub fn compile_with(
+    project: &Project,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> Box<RenderGraph> {
     let rate = sample_rate as f32;
     let send_ramp = SmoothedValue::ramp_samples_for(SEND_RAMP_SECONDS, rate);
     let track_chains: Vec<DeviceChain> = project
         .tracks()
         .iter()
-        .map(|t| DeviceChain::new(&t.devices, sample_rate))
+        .map(|t| DeviceChain::new(&t.devices, sample_rate, plugins))
+        .collect();
+    let instruments: Vec<Option<InstrumentNode>> = project
+        .tracks()
+        .iter()
+        .map(|t| {
+            t.instrument
+                .as_ref()
+                .map(|model| instrument_node(t.id, model, sample_rate, plugins))
+        })
         .collect();
     let return_chains: Vec<DeviceChain> = project
         .returns()
         .iter()
-        .map(|r| DeviceChain::new(&r.devices, sample_rate))
+        .map(|r| DeviceChain::new(&r.devices, sample_rate, plugins))
         .collect();
     let master_devices = DeviceChain::new(
         project.devices(ChannelTarget::Master).unwrap_or_default(),
         sample_rate,
+        plugins,
     );
-    let track_latency = track_chains
+    // The latency of a track: its instrument and its device chain.
+    let track_latencies: Vec<u32> = track_chains
         .iter()
-        .map(DeviceChain::latency)
-        .max()
-        .unwrap_or(0);
+        .zip(&instruments)
+        .map(|(chain, instrument)| {
+            chain.latency() + instrument.as_ref().map_or(0, |i| i.instrument.latency())
+        })
+        .collect();
+    let track_latency = track_latencies.iter().copied().max().unwrap_or(0);
     let return_latency = return_chains
         .iter()
         .map(DeviceChain::latency)
@@ -213,7 +240,9 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
         .tracks()
         .iter()
         .zip(track_chains)
-        .map(|(track, devices)| {
+        .zip(instruments)
+        .zip(track_latencies)
+        .map(|(((track, devices), instrument), latency)| {
             let mut players = Vec::new();
             let mut midi_players = Vec::new();
             for clip in &track.clips {
@@ -252,10 +281,7 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
             TrackNode {
                 id: track.id,
                 players,
-                instrument: track
-                    .instrument
-                    .as_ref()
-                    .map(|model| instrument_node(model, sample_rate)),
+                instrument,
                 midi_players,
                 armed: track.armed,
                 midi_out: track.midi_out,
@@ -271,7 +297,7 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
                         })
                     })
                     .collect(),
-                compensation: DelayLine::new((track_latency - devices.latency()) as usize),
+                compensation: DelayLine::new((track_latency - latency) as usize),
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
                 sends,
@@ -311,7 +337,12 @@ pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
 /// Make the instrument of a MIDI track. A sampler sample with a different
 /// sample rate is not used: the sampler is silent until the import for this
 /// rate is ready.
-fn instrument_node(model: &InstrumentModel, sample_rate: u32) -> InstrumentNode {
+fn instrument_node(
+    track: TrackId,
+    model: &InstrumentModel,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> InstrumentNode {
     let rate = sample_rate as f32;
     let sample = model
         .sample
@@ -322,6 +353,7 @@ fn instrument_node(model: &InstrumentModel, sample_rate: u32) -> InstrumentNode 
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
         InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample.clone())),
+        InstrumentKind::Plugin => plugins.instrument(track, model, sample_rate),
     };
     InstrumentNode {
         kind: model.kind,
@@ -378,6 +410,8 @@ impl RenderGraph {
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
                 && node.kind == old_node.kind
                 && node.sample == old_node.sample
+                && node.instrument.instance_key() == old_node.instrument.instance_key()
+                && node.instrument.latency() == old_node.instrument.latency()
             {
                 std::mem::swap(&mut node.instrument, &mut old_node.instrument);
                 for (index, value) in node.params.iter().enumerate() {
@@ -719,8 +753,10 @@ impl RenderGraph {
         io: &mut FrameIo<'_>,
     ) -> (f32, f32) {
         // The players read ahead by the graph latency. The delays bring them back in time.
+        let read_ahead = f64::from(self.latency) / transport.samples_per_tick;
         let ahead = TransportFrame {
-            position: transport.position + f64::from(self.latency) / transport.samples_per_tick,
+            position: transport.position + read_ahead,
+            read_ahead,
             ..*transport
         };
         if transport.samples_per_tick != self.tempo {
@@ -997,6 +1033,7 @@ mod tests {
                     generation: transport.generation(),
                     samples_per_tick: transport.samples_per_tick(),
                     loop_start: transport.active_loop_start(),
+                    read_ahead: 0.0,
                 };
                 transport.step();
                 let mut io = FrameIo {
@@ -1356,6 +1393,7 @@ mod tests {
             kind: InstrumentKind::Synth,
             params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
             sample: None,
+            plugin: None,
         };
         let track = project.add_midi_track("synth", instrument);
         let mut graph = compile(&project, RATE);

@@ -1,0 +1,634 @@
+//! CLAP test plugins of Sounder.
+//!
+//! The tests and the live checks of the plugin host use these plugins, because
+//! the build machine has no CLAP plugins. One entry has two plugins:
+//!
+//! - [`GAIN_ID`]: a stereo gain effect with a mute switch. It delays the
+//!   signal by [`GAIN_LATENCY`] frames and reports this latency.
+//! - [`SINE_ID`]: a polyphonic sine instrument with a volume and a release time.
+//!
+//! Both plugins save their parameter values with the state extension. Build
+//! the crate (`cargo build -p sounder-test-plugins`) and copy
+//! `libsounder_test_plugins.so` to a folder in `CLAP_PATH` as
+//! `sounder-test.clap`.
+
+use std::ffi::CStr;
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clack_extensions::audio_ports::{
+    AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
+    PluginAudioPortsImpl,
+};
+use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
+use clack_extensions::note_ports::{
+    NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePorts,
+    PluginNotePortsImpl,
+};
+use clack_extensions::params::{
+    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
+    PluginMainThreadParams, PluginParams,
+};
+use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_plugin::entry::prelude::*;
+use clack_plugin::events::event_types::ParamValueEvent;
+use clack_plugin::events::spaces::CoreEventSpace;
+use clack_plugin::prelude::*;
+use clack_plugin::stream::{InputStream, OutputStream};
+use clack_plugin::utils::Cookie;
+
+/// The ID of the gain effect.
+pub const GAIN_ID: &str = "org.sounder.test.gain";
+
+/// The ID of the sine instrument.
+pub const SINE_ID: &str = "org.sounder.test.sine";
+
+/// The latency of the gain effect in frames.
+pub const GAIN_LATENCY: u32 = 16;
+
+/// The parameter IDs of the gain effect: gain in dB and mute (0 or 1).
+pub const GAIN_PARAM_GAIN: u32 = 1;
+/// See [`GAIN_PARAM_GAIN`].
+pub const GAIN_PARAM_MUTE: u32 = 2;
+
+/// The parameter IDs of the sine instrument: volume in dB and release in seconds.
+pub const SINE_PARAM_VOLUME: u32 = 1;
+/// See [`SINE_PARAM_VOLUME`].
+pub const SINE_PARAM_RELEASE: u32 = 2;
+
+/// The number of voices of the sine instrument.
+const SINE_VOICES: usize = 8;
+
+/// The description of one parameter.
+struct ParamSpec {
+    id: u32,
+    name: &'static str,
+    min: f64,
+    max: f64,
+    default: f64,
+    stepped: bool,
+}
+
+const GAIN_PARAMS: [ParamSpec; 2] = [
+    ParamSpec {
+        id: GAIN_PARAM_GAIN,
+        name: "Gain",
+        min: -60.0,
+        max: 12.0,
+        default: 0.0,
+        stepped: false,
+    },
+    ParamSpec {
+        id: GAIN_PARAM_MUTE,
+        name: "Mute",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        stepped: true,
+    },
+];
+
+const SINE_PARAMS: [ParamSpec; 2] = [
+    ParamSpec {
+        id: SINE_PARAM_VOLUME,
+        name: "Volume",
+        min: -48.0,
+        max: 6.0,
+        default: -12.0,
+        stepped: false,
+    },
+    ParamSpec {
+        id: SINE_PARAM_RELEASE,
+        name: "Release",
+        min: 0.005,
+        max: 2.0,
+        default: 0.2,
+        stepped: false,
+    },
+];
+
+/// Parameter values that the main thread and the audio thread share.
+pub struct Params {
+    specs: &'static [ParamSpec],
+    values: Vec<AtomicU64>,
+}
+
+impl Params {
+    fn new(specs: &'static [ParamSpec]) -> Self {
+        Self {
+            specs,
+            values: specs
+                .iter()
+                .map(|s| AtomicU64::new(s.default.to_bits()))
+                .collect(),
+        }
+    }
+
+    fn index(&self, id: u32) -> Option<usize> {
+        self.specs.iter().position(|s| s.id == id)
+    }
+
+    fn get(&self, id: u32) -> Option<f64> {
+        let index = self.index(id)?;
+        Some(f64::from_bits(self.values[index].load(Ordering::Relaxed)))
+    }
+
+    fn set(&self, id: u32, value: f64) {
+        if let Some(index) = self.index(id) {
+            let spec = &self.specs[index];
+            let value = value.clamp(spec.min, spec.max);
+            self.values[index].store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Apply the parameter events of a block.
+    fn apply(&self, events: &InputEvents) {
+        for event in events {
+            if let Some(CoreEventSpace::ParamValue(event)) = event.as_core_event() {
+                self.apply_one(event);
+            }
+        }
+    }
+
+    fn apply_one(&self, event: &ParamValueEvent) {
+        if let Some(id) = event.param_id() {
+            self.set(id.get(), event.value());
+        }
+    }
+
+    fn info(&self, index: u32, writer: &mut ParamInfoWriter) {
+        let Some(spec) = self.specs.get(index as usize) else {
+            return;
+        };
+        let mut flags = ParamInfoFlags::IS_AUTOMATABLE;
+        if spec.stepped {
+            flags |= ParamInfoFlags::IS_STEPPED;
+        }
+        writer.set(&ParamInfo {
+            id: ClapId::new(spec.id),
+            flags,
+            cookie: Cookie::empty(),
+            name: spec.name.as_bytes(),
+            module: b"",
+            min_value: spec.min,
+            max_value: spec.max,
+            default_value: spec.default,
+        });
+    }
+
+    /// Write all values as little-endian `f64`, in the order of the specs.
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        for value in &self.values {
+            let bits = value.load(Ordering::Relaxed);
+            output
+                .write_all(&f64::from_bits(bits).to_le_bytes())
+                .map_err(|_| PluginError::Message("cannot write the state"))?;
+        }
+        Ok(())
+    }
+
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        let mut bytes = Vec::new();
+        input
+            .read_to_end(&mut bytes)
+            .map_err(|_| PluginError::Message("cannot read the state"))?;
+        let (chunks, _) = bytes.as_chunks::<8>();
+        for (spec, chunk) in self.specs.iter().zip(chunks) {
+            self.set(spec.id, f64::from_le_bytes(*chunk));
+        }
+        Ok(())
+    }
+}
+
+impl PluginShared<'_> for Params {}
+
+/// The main thread part of both plugins: it reads and writes the shared values.
+pub struct MainThread<'a> {
+    params: &'a Params,
+    latency: u32,
+    /// Tells if the plugin has an audio input (an effect) or not (an instrument).
+    has_input: bool,
+}
+
+impl<'a> PluginMainThread<'a, Params> for MainThread<'a> {}
+
+impl PluginMainThreadParams for MainThread<'_> {
+    fn count(&self) -> u32 {
+        self.params.specs.len() as u32
+    }
+
+    fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
+        self.params.info(param_index, info);
+    }
+
+    fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        self.params.get(param_id.get())
+    }
+
+    fn value_to_text(
+        &self,
+        _param_id: ClapId,
+        value: f64,
+        writer: &mut ParamDisplayWriter,
+    ) -> std::fmt::Result {
+        write!(writer, "{value:.2}")
+    }
+
+    fn text_to_value(&self, _param_id: ClapId, text: &CStr) -> Option<f64> {
+        text.to_str().ok()?.trim().parse().ok()
+    }
+
+    fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
+        self.params.apply(input);
+    }
+}
+
+impl PluginStateImpl for MainThread<'_> {
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        self.params.save(output)
+    }
+
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        self.params.load(input)
+    }
+}
+
+impl PluginLatencyImpl for MainThread<'_> {
+    fn get(&self) -> u32 {
+        self.latency
+    }
+}
+
+impl PluginAudioPortsImpl for MainThread<'_> {
+    fn count(&self, is_input: bool) -> u32 {
+        u32::from(!is_input || self.has_input)
+    }
+
+    fn get(&self, index: u32, _is_input: bool, writer: &mut AudioPortInfoWriter) {
+        if index == 0 {
+            writer.set(&AudioPortInfo {
+                id: ClapId::new(0),
+                name: b"Main",
+                channel_count: 2,
+                flags: AudioPortFlags::IS_MAIN,
+                port_type: Some(AudioPortType::STEREO),
+                in_place_pair: None,
+            });
+        }
+    }
+}
+
+impl PluginNotePortsImpl for MainThread<'_> {
+    fn count(&self, is_input: bool) -> u32 {
+        u32::from(is_input)
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+        if index == 0 && is_input {
+            writer.set(&NotePortInfo {
+                id: ClapId::new(0),
+                name: b"Notes",
+                supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+                preferred_dialect: Some(NoteDialect::Clap),
+            });
+        }
+    }
+}
+
+/// Give the linear gain for a level in dB.
+fn db_to_gain(db: f64) -> f32 {
+    10.0_f64.powf(db / 20.0) as f32
+}
+
+// --- Gain effect ---
+
+/// The gain effect.
+pub struct GainPlugin;
+
+impl Plugin for GainPlugin {
+    type AudioProcessor<'a> = GainProcessor<'a>;
+    type Shared<'a> = Params;
+    type MainThread<'a> = MainThread<'a>;
+
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&Params>) {
+        builder
+            .register::<PluginAudioPorts>()
+            .register::<PluginParams>()
+            .register::<PluginState>()
+            .register::<PluginLatency>();
+    }
+}
+
+/// The audio processor of the gain effect.
+pub struct GainProcessor<'a> {
+    params: &'a Params,
+    /// The delay lines of both sides, [`GAIN_LATENCY`] frames long.
+    delay: [Vec<f32>; 2],
+    position: usize,
+}
+
+impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for GainProcessor<'a> {
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &MainThread<'a>,
+        shared: &'a Params,
+        _config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        let line = vec![0.0; GAIN_LATENCY as usize];
+        Ok(Self {
+            params: shared,
+            delay: [line.clone(), line],
+            position: 0,
+        })
+    }
+
+    fn process(
+        &mut self,
+        _process: Process,
+        mut audio: Audio,
+        events: Events,
+    ) -> Result<ProcessStatus, PluginError> {
+        self.params.apply(events.input);
+        let mute = self.params.get(GAIN_PARAM_MUTE).unwrap_or(0.0) >= 0.5;
+        let gain = if mute {
+            0.0
+        } else {
+            db_to_gain(self.params.get(GAIN_PARAM_GAIN).unwrap_or(0.0))
+        };
+
+        let mut port = audio
+            .port_pair(0)
+            .ok_or(PluginError::Message("no audio port"))?;
+        let mut channels = port
+            .channels()?
+            .into_f32()
+            .ok_or(PluginError::Message("no 32-bit audio"))?;
+        let start = self.position;
+        for (side, pair) in channels.iter_mut().enumerate().take(2) {
+            let line = &mut self.delay[side];
+            let mut position = start;
+            let mut step = |sample: f32| {
+                let out = line[position];
+                line[position] = sample * gain;
+                position = (position + 1) % line.len();
+                out
+            };
+            match pair {
+                ChannelPair::InputOutput(input, output) => {
+                    for (out, sample) in output.iter_mut().zip(input) {
+                        *out = step(*sample);
+                    }
+                }
+                ChannelPair::InPlace(buffer) => {
+                    for sample in buffer.iter_mut() {
+                        *sample = step(*sample);
+                    }
+                }
+                ChannelPair::OutputOnly(buffer) => buffer.fill(0.0),
+                ChannelPair::InputOnly(_) => {}
+            }
+        }
+        let frames = audio.frames_count() as usize;
+        self.position = (start + frames) % GAIN_LATENCY as usize;
+        Ok(ProcessStatus::Continue)
+    }
+}
+
+impl PluginAudioProcessorParams for GainProcessor<'_> {
+    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+        self.params.apply(input);
+    }
+}
+
+// --- Sine instrument ---
+
+/// The sine instrument.
+pub struct SinePlugin;
+
+impl Plugin for SinePlugin {
+    type AudioProcessor<'a> = SineProcessor<'a>;
+    type Shared<'a> = Params;
+    type MainThread<'a> = MainThread<'a>;
+
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&Params>) {
+        builder
+            .register::<PluginAudioPorts>()
+            .register::<PluginNotePorts>()
+            .register::<PluginParams>()
+            .register::<PluginState>();
+    }
+}
+
+/// One voice of the sine instrument.
+#[derive(Clone, Copy, Default)]
+struct SineVoice {
+    key: Option<u16>,
+    phase: f32,
+    step: f32,
+    level: f32,
+    velocity: f32,
+    releasing: bool,
+}
+
+/// The audio processor of the sine instrument.
+pub struct SineProcessor<'a> {
+    params: &'a Params,
+    sample_rate: f32,
+    voices: [SineVoice; SINE_VOICES],
+}
+
+impl SineProcessor<'_> {
+    fn note_on(&mut self, key: u16, velocity: f64) {
+        let index = self
+            .voices
+            .iter()
+            .position(|v| v.key.is_none() && v.level == 0.0)
+            .unwrap_or(0);
+        let frequency = 440.0 * 2.0_f32.powf((f32::from(key) - 69.0) / 12.0);
+        self.voices[index] = SineVoice {
+            key: Some(key),
+            phase: 0.0,
+            step: frequency / self.sample_rate,
+            level: 0.0,
+            velocity: velocity as f32,
+            releasing: false,
+        };
+    }
+
+    fn note_off(&mut self, key: u16) {
+        for voice in &mut self.voices {
+            if voice.key == Some(key) {
+                voice.releasing = true;
+                voice.key = None;
+            }
+        }
+    }
+
+    fn next_frame(&mut self, attack: f32, release: f32) -> f32 {
+        let mut sum = 0.0;
+        for voice in &mut self.voices {
+            if voice.releasing {
+                voice.level = (voice.level - release).max(0.0);
+            } else if voice.key.is_some() {
+                voice.level = (voice.level + attack).min(1.0);
+            }
+            if voice.level > 0.0 {
+                sum += (voice.phase * std::f32::consts::TAU).sin() * voice.level * voice.velocity;
+                voice.phase = (voice.phase + voice.step).fract();
+            }
+        }
+        sum
+    }
+}
+
+impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for SineProcessor<'a> {
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &MainThread<'a>,
+        shared: &'a Params,
+        config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        Ok(Self {
+            params: shared,
+            sample_rate: config.sample_rate as f32,
+            voices: [SineVoice::default(); SINE_VOICES],
+        })
+    }
+
+    fn process(
+        &mut self,
+        _process: Process,
+        mut audio: Audio,
+        events: Events,
+    ) -> Result<ProcessStatus, PluginError> {
+        let frames = audio.frames_count();
+        let mut port = audio
+            .output_port(0)
+            .ok_or(PluginError::Message("no audio port"))?;
+        let mut channels = port
+            .channels()?
+            .into_f32()
+            .ok_or(PluginError::Message("no 32-bit audio"))?;
+
+        let attack = 1.0 / (0.005 * self.sample_rate);
+        let mut events = events.input.iter().peekable();
+        for frame in 0..frames {
+            while let Some(event) = events.next_if(|e| e.header().time() <= frame) {
+                match event.as_core_event() {
+                    Some(CoreEventSpace::NoteOn(note)) => {
+                        if let Some(key) = note.key().into_specific() {
+                            self.note_on(key, note.velocity());
+                        }
+                    }
+                    Some(CoreEventSpace::NoteOff(note)) => {
+                        if let Some(key) = note.key().into_specific() {
+                            self.note_off(key);
+                        }
+                    }
+                    Some(CoreEventSpace::ParamValue(event)) => self.params.apply_one(event),
+                    _ => {}
+                }
+            }
+            let volume = db_to_gain(self.params.get(SINE_PARAM_VOLUME).unwrap_or(-12.0));
+            let release_seconds = self.params.get(SINE_PARAM_RELEASE).unwrap_or(0.2) as f32;
+            let release = 1.0 / (release_seconds * self.sample_rate);
+            let value = self.next_frame(attack, release) * volume;
+            for channel in channels.iter_mut().take(2) {
+                channel[frame as usize] = value;
+            }
+        }
+        Ok(ProcessStatus::Continue)
+    }
+}
+
+impl PluginAudioProcessorParams for SineProcessor<'_> {
+    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+        self.params.apply(input);
+    }
+}
+
+// --- Entry ---
+
+/// The plugin factory with both test plugins.
+pub struct TestFactory {
+    gain: PluginDescriptor,
+    sine: PluginDescriptor,
+}
+
+impl PluginFactoryImpl for TestFactory {
+    fn plugin_count(&self) -> u32 {
+        2
+    }
+
+    fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
+        match index {
+            0 => Some(&self.gain),
+            1 => Some(&self.sine),
+            _ => None,
+        }
+    }
+
+    fn create_plugin<'a>(
+        &'a self,
+        host_info: HostInfo<'a>,
+        plugin_id: &CStr,
+    ) -> Option<PluginInstance<'a>> {
+        if plugin_id == self.gain.id()? {
+            Some(PluginInstance::new::<GainPlugin>(
+                host_info,
+                &self.gain,
+                |_| Ok(Params::new(&GAIN_PARAMS)),
+                |_, params| {
+                    Ok(MainThread {
+                        params,
+                        latency: GAIN_LATENCY,
+                        has_input: true,
+                    })
+                },
+            ))
+        } else if plugin_id == self.sine.id()? {
+            Some(PluginInstance::new::<SinePlugin>(
+                host_info,
+                &self.sine,
+                |_| Ok(Params::new(&SINE_PARAMS)),
+                |_, params| {
+                    Ok(MainThread {
+                        params,
+                        latency: 0,
+                        has_input: false,
+                    })
+                },
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// The entry of the test plugins.
+pub struct TestEntry {
+    factory: PluginFactoryWrapper<TestFactory>,
+}
+
+impl Entry for TestEntry {
+    fn new(_bundle_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+        let gain = PluginDescriptor::new(GAIN_ID, "Sounder Test Gain")
+            .with_vendor("Sounder")
+            .with_version("1.0.0")
+            .with_features([c"audio-effect", c"stereo"]);
+        let sine = PluginDescriptor::new(SINE_ID, "Sounder Test Sine")
+            .with_vendor("Sounder")
+            .with_version("1.0.0")
+            .with_features([c"instrument", c"synthesizer"]);
+        Ok(Self {
+            factory: PluginFactoryWrapper::new(TestFactory { gain, sine }),
+        })
+    }
+
+    fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
+        builder.register_factory(&self.factory);
+    }
+}
+
+clack_export_entry!(TestEntry);

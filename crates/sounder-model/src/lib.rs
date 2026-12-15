@@ -8,6 +8,7 @@ pub mod clip;
 pub mod device;
 pub mod history;
 pub mod midi;
+pub mod plugin;
 pub mod project;
 pub mod project_file;
 pub mod session;
@@ -23,6 +24,7 @@ pub use midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, RecordedEvent,
     SamplerSample, notes_from_recording, quantize_notes,
 };
+pub use plugin::{PluginParam, PluginRef};
 pub use project::{
     ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
 };

@@ -96,6 +96,12 @@ Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, 
   bypass <DEVICE> on|off   Turn the bypass of a device on or off.
   fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
   learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
+CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
+  plugins             Show the found CLAP plugins.
+  rescan              Search the CLAP folders again (~/.clap, /usr/lib/clap, CLAP_PATH).
+  addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
+  plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
+  window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
 MIDI (a MIDI track has an instrument; the armed track gets the MIDI input):
   miditrack synth|sampler  Add a MIDI track with an instrument and arm it.
   mididevices         Show the MIDI input and output ports with their numbers.
@@ -214,6 +220,18 @@ pub enum ConsoleCommand {
     FxParam(DeviceId, usize, f32),
     /// Connect the next MIDI controller to a device parameter.
     LearnFx(DeviceId, usize),
+    /// Show the found plugins.
+    Plugins,
+    /// Search the plugin folders again.
+    Rescan,
+    /// Add a plugin effect to a channel (plugin number or ID).
+    AddPlugin(ChannelTarget, String),
+    /// Add a MIDI track with a plugin instrument (plugin number or ID).
+    PluginTrack(String),
+    /// Open the window of the plugin of a device.
+    DeviceWindow(DeviceId),
+    /// Open the window of the plugin instrument of a track.
+    InstrumentWindow(TrackId),
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -614,6 +632,16 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("learnfx", [device, index]) => {
             ConsoleCommand::LearnFx(parse_device(device)?, parse_param_index(index)?)
         }
+        ("plugins", []) => ConsoleCommand::Plugins,
+        ("rescan", []) => ConsoleCommand::Rescan,
+        ("addplugin", [target, plugin]) => {
+            ConsoleCommand::AddPlugin(parse_target(target)?, (*plugin).to_owned())
+        }
+        ("plugintrack", [plugin]) => ConsoleCommand::PluginTrack((*plugin).to_owned()),
+        ("window", [owner]) if owner.starts_with('d') => {
+            ConsoleCommand::DeviceWindow(parse_device(owner)?)
+        }
+        ("window", [track]) => ConsoleCommand::InstrumentWindow(parse_track(track)?),
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
         ("clips", []) => ConsoleCommand::Clips,
@@ -783,7 +811,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
-            | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx"
+            | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
+            | "rescan" | "addplugin" | "plugintrack" | "window"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -1511,6 +1540,40 @@ mod tests {
         assert_eq!(parse("help"), Ok(Some(ConsoleCommand::Help)));
         assert_eq!(parse("quit"), Ok(Some(ConsoleCommand::Quit)));
         assert!(parse("quit now").is_err());
+    }
+
+    #[test]
+    fn reads_plugin_commands() {
+        assert_eq!(parse("plugins"), Ok(Some(ConsoleCommand::Plugins)));
+        assert_eq!(parse("rescan"), Ok(Some(ConsoleCommand::Rescan)));
+        assert_eq!(
+            parse("addplugin 2 org.example.verb"),
+            Ok(Some(ConsoleCommand::AddPlugin(
+                ChannelTarget::Track(TrackId(2)),
+                "org.example.verb".into()
+            )))
+        );
+        assert_eq!(
+            parse("addplugin master 3"),
+            Ok(Some(ConsoleCommand::AddPlugin(
+                ChannelTarget::Master,
+                "3".into()
+            )))
+        );
+        assert_eq!(
+            parse("plugintrack 1"),
+            Ok(Some(ConsoleCommand::PluginTrack("1".into())))
+        );
+        assert_eq!(
+            parse("window d4"),
+            Ok(Some(ConsoleCommand::DeviceWindow(DeviceId(4))))
+        );
+        assert_eq!(
+            parse("window 3"),
+            Ok(Some(ConsoleCommand::InstrumentWindow(TrackId(3))))
+        );
+        assert!(parse("addplugin 2").is_err());
+        assert!(parse("window").is_err());
     }
 
     #[test]

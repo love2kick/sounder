@@ -12,6 +12,7 @@ use sounder_engine::{
     Quantization, ReturnId, TrackId,
 };
 use sounder_model::{AutomationOwner, AutomationTarget, ClipId, Note};
+use sounder_plugin::Owner;
 
 use crate::controller::{ClipRef, Controller, LearnTarget};
 
@@ -159,6 +160,14 @@ pub enum Action {
     ForgetLearn(LearnTarget),
     /// Add an effect device at the end of the chain of a channel.
     AddDevice(ChannelTarget, DeviceKind),
+    /// Add a plugin effect (plugin ID) at the end of the chain of a channel.
+    AddPluginDevice(ChannelTarget, String),
+    /// Add a MIDI track with a plugin instrument (plugin ID).
+    AddPluginTrack(String),
+    /// Scan the plugin folders again.
+    RescanPlugins,
+    /// Open the window of a plugin.
+    OpenPluginWindow(Owner),
     /// Remove an effect device.
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
@@ -308,6 +317,14 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::AddDevice(target, kind) => {
             controller.add_device(target, kind)?;
         }
+        Action::AddPluginDevice(target, plugin) => {
+            controller.add_plugin_device(target, &plugin)?;
+        }
+        Action::AddPluginTrack(plugin) => {
+            controller.add_plugin_track(&plugin)?;
+        }
+        Action::RescanPlugins => controller.start_plugin_scan(true),
+        Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,
         Action::DeviceBypass(id, bypass) => controller.set_device_bypass(id, bypass)?,

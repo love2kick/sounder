@@ -8,6 +8,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::plugin::PluginRef;
+
 /// The ID of a device. Device IDs start at 1 and are not used again in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -34,10 +36,12 @@ pub enum DeviceKind {
     Filter,
     /// Gain, pan and stereo width.
     Utility,
+    /// An external plugin. [`DeviceModel::plugin`] names it.
+    Plugin,
 }
 
 impl DeviceKind {
-    /// All kinds, in the order of the menu.
+    /// All built-in kinds, in the order of the menu.
     pub const ALL: [Self; 6] = [
         Self::Eq,
         Self::Compressor,
@@ -56,6 +60,7 @@ impl DeviceKind {
             Self::Reverb => "reverb",
             Self::Filter => "filter",
             Self::Utility => "utility",
+            Self::Plugin => "plugin",
         }
     }
 
@@ -68,6 +73,7 @@ impl DeviceKind {
             Self::Reverb => "Reverb",
             Self::Filter => "Filter",
             Self::Utility => "Utility",
+            Self::Plugin => "Plugin",
         }
     }
 
@@ -88,6 +94,18 @@ pub struct DeviceModel {
     pub params: Vec<f32>,
     /// Tells if the device is off: the signal goes around it.
     pub bypass: bool,
+    /// The external plugin of a [`DeviceKind::Plugin`] device, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginRef>,
+}
+
+impl DeviceModel {
+    /// The name for people: the plugin name or the kind name.
+    pub fn name(&self) -> &str {
+        self.plugin
+            .as_ref()
+            .map_or(self.kind.name(), |p| p.name.as_str())
+    }
 }
 
 #[cfg(test)]

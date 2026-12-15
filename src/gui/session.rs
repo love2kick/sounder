@@ -167,6 +167,11 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         {
             actions.push(Action::AddMidiTrack(InstrumentKind::Sampler));
         }
+        ui.menu_button("+ Plugin", |ui| {
+            super::devices::plugin_menu(ui, controller, true, Action::AddPluginTrack, actions);
+        })
+        .response
+        .on_hover_text("Add a MIDI track with a CLAP instrument");
     });
 }
 

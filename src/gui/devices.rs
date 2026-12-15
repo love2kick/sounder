@@ -8,8 +8,9 @@
 
 use eframe::egui::{ComboBox, Frame, Grid, RichText, ScrollArea, Slider, Ui};
 use sounder_dsp::ParamInfo;
-use sounder_engine::{ChannelTarget, DeviceKind, device_params};
+use sounder_engine::{ChannelTarget, DeviceKind, model_params};
 use sounder_model::{DeviceModel, Project};
+use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
 use super::instrument;
@@ -54,6 +55,14 @@ pub fn show(
                     ui.close();
                 }
             }
+            ui.separator();
+            plugin_menu(
+                ui,
+                controller,
+                false,
+                |id| Action::AddPluginDevice(target, id),
+                actions,
+            );
         });
     });
 
@@ -136,7 +145,10 @@ fn device_box(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} {}", device.id, device.kind.name())).strong());
+        ui.label(RichText::new(format!("{} {}", device.id, device.name())).strong());
+        if device.plugin.is_some() {
+            plugin_status(ui, controller, Owner::Device(device.id), actions);
+        }
         let mut on = !device.bypass;
         if ui
             .toggle_value(&mut on, "On")
@@ -168,7 +180,7 @@ fn device_box(
         .num_columns(3)
         .spacing([6.0, 3.0])
         .show(ui, |ui| {
-            for (index, info) in device_params(device.kind).iter().enumerate() {
+            for (index, info) in model_params(device).iter().enumerate() {
                 let value = device.params.get(index).copied().unwrap_or(info.default);
                 param_control(
                     ui,
@@ -183,6 +195,83 @@ fn device_box(
                 ui.end_row();
             }
         });
+}
+
+/// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.
+///
+/// A click adds the action that `action` makes from the plugin ID.
+pub fn plugin_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    instruments: bool,
+    action: impl Fn(String) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    ui.label(RichText::new("CLAP plugins").weak());
+    let catalog = controller.plugin_catalog();
+    let plugins: Vec<_> = if instruments {
+        catalog.instruments().collect()
+    } else {
+        catalog.effects().collect()
+    };
+    if plugins.is_empty() {
+        ui.weak("No plugins found.");
+    }
+    for plugin in plugins {
+        let button = ui.button(&plugin.name).on_hover_text(format!(
+            "{} {}\n{}",
+            plugin.vendor,
+            plugin.version,
+            plugin.path.display()
+        ));
+        if button.clicked() {
+            actions.push(action(plugin.id.clone()));
+            ui.close();
+        }
+    }
+    ui.separator();
+    let text = if controller.plugin_scan_running() {
+        "Scanning…"
+    } else {
+        "Rescan plugins"
+    };
+    if ui
+        .add_enabled(
+            !controller.plugin_scan_running(),
+            eframe::egui::Button::new(text),
+        )
+        .on_hover_text("Search the CLAP folders again")
+        .clicked()
+    {
+        actions.push(Action::RescanPlugins);
+    }
+}
+
+/// Show the state of a plugin: "missing" with the reason, or a window button.
+pub fn plugin_status(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: Owner,
+    actions: &mut Vec<Action>,
+) {
+    match controller.plugin_status(owner) {
+        Some(PluginStatus::Missing(reason)) => {
+            ui.colored_label(ui.visuals().error_fg_color, "missing")
+                .on_hover_text(format!(
+                    "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
+                ));
+        }
+        Some(PluginStatus::Running)
+            if controller.plugin_has_window(owner)
+                && ui
+                    .button("Window")
+                    .on_hover_text("Open the plugin window")
+                    .clicked() =>
+        {
+            actions.push(Action::OpenPluginWindow(owner));
+        }
+        _ => {}
+    }
 }
 
 /// Show the name, the control and the MIDI learn button of one parameter.

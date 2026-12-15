@@ -16,7 +16,8 @@ use sounder_model::{
     AutomationLane, AutomationTarget, DeviceId, InstrumentKind, ReturnModel, TrackModel,
 };
 
-use crate::devices::{device_params, param_changes_latency};
+use crate::devices::param_changes_latency;
+use crate::plugins::{instrument_model_params, model_params};
 
 /// The number of frames between two automation reads.
 pub(crate) const AUTOMATION_STEP: u32 = 32;
@@ -26,6 +27,8 @@ pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
     match kind {
         InstrumentKind::Synth => &sounder_dsp::synth::PARAMS,
         InstrumentKind::Sampler => &sounder_dsp::sampler::PARAMS,
+        // The plugin has the list: see `crate::instrument_model_params`.
+        InstrumentKind::Plugin => &[],
     }
 }
 
@@ -132,12 +135,12 @@ fn resolve(
             if param_changes_latency(device.kind, index) {
                 return None;
             }
-            let hold = stepped(device_params(device.kind).get(index))?;
+            let hold = stepped(model_params(device).get(index))?;
             Some((LaneTarget::Device(id, index), hold))
         }
         AutomationTarget::Instrument(index) => {
-            let kind = track.instrument.as_ref()?.kind;
-            let hold = stepped(instrument_params(kind).get(index))?;
+            let instrument = track.instrument.as_ref()?;
+            let hold = stepped(instrument_model_params(instrument).get(index))?;
             Some((LaneTarget::Instrument(index), hold))
         }
     }

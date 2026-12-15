@@ -284,6 +284,33 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             println!("Device {id}: {} on {target}.", kind.name());
         }),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
+        ConsoleCommand::Plugins => {
+            views::print_plugins(controller.plugin_catalog());
+            Ok(())
+        }
+        ConsoleCommand::Rescan => {
+            controller.scan_plugins_now(true);
+            views::print_plugins(controller.plugin_catalog());
+            Ok(())
+        }
+        ConsoleCommand::AddPlugin(target, plugin) => {
+            plugin_id(controller, &plugin).and_then(|id| {
+                controller
+                    .add_plugin_device(target, &id)
+                    .map(|device| println!("Device {device}: {id} on {target}."))
+            })
+        }
+        ConsoleCommand::PluginTrack(plugin) => plugin_id(controller, &plugin).and_then(|id| {
+            controller
+                .add_plugin_track(&id)
+                .map(|track| println!("Track {track}: {id} (armed)."))
+        }),
+        ConsoleCommand::DeviceWindow(id) => {
+            controller.open_plugin_window(sounder_plugin::Owner::Device(id))
+        }
+        ConsoleCommand::InstrumentWindow(track) => {
+            controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
+        }
         ConsoleCommand::MoveFx(id, position) => controller.move_device(id, position),
         ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
         ConsoleCommand::FxParam(id, index, value) => {
@@ -291,7 +318,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                 let text = controller
                     .project()
                     .device(id)
-                    .and_then(|d| sounder_engine::device_params(d.kind).get(index))
+                    .and_then(|d| sounder_engine::model_params(d).get(index))
                     .map(|info| format!("{}: {}", info.name, info.format(value)));
                 if let Some(text) = text {
                     println!("{text}");
@@ -299,7 +326,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             })
         }
         ConsoleCommand::LearnFx(id, index) => match controller.project().device(id) {
-            Some(device) if index < sounder_engine::device_params(device.kind).len() => {
+            Some(device) if index < sounder_engine::model_params(device).len() => {
                 controller.start_learn(controller::LearnTarget::Device(id, index));
                 println!("Move a MIDI controller. `learn off` stops the wait.");
                 Ok(())
@@ -322,6 +349,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             let hint = match kind {
                 InstrumentKind::Synth => "",
                 InstrumentKind::Sampler => " Type `sample <TRACK> <PATH>` to load a sample.",
+                InstrumentKind::Plugin => "",
             };
             println!("Track {id}: {} (armed).{hint}", kind.label());
             Ok(())
@@ -353,12 +381,12 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
-                let kind = controller
+                let info = controller
                     .project()
                     .track(track)
                     .and_then(|t| t.instrument.as_ref())
-                    .map(|i| i.kind);
-                if let Some(info) = kind.and_then(|k| controller::instrument_params(k).get(index)) {
+                    .and_then(|i| sounder_engine::instrument_model_params(i).get(index));
+                if let Some(info) = info {
                     println!("{}: {}", info.name, info.format(value));
                 }
             }),
@@ -588,4 +616,20 @@ fn edit_notes(
     let mut notes = midi.notes().to_vec();
     edit(&mut notes)?;
     controller.set_notes(clip, notes, label)
+}
+
+/// Give the plugin ID for a plugin number of the `plugins` list or a plugin ID.
+fn plugin_id(controller: &Controller, text: &str) -> Result<String, String> {
+    let catalog = controller.plugin_catalog();
+    if let Ok(number) = text.parse::<usize>() {
+        return number
+            .checked_sub(1)
+            .and_then(|index| catalog.plugins().get(index))
+            .map(|p| p.id.clone())
+            .ok_or_else(|| format!("No plugin {number}. Type `plugins` to see the list."));
+    }
+    catalog
+        .find(text)
+        .map(|p| p.id.clone())
+        .ok_or_else(|| format!("No plugin `{text}`. Type `plugins` to see the list."))
 }

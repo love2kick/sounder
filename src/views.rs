@@ -3,10 +3,12 @@
 use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_dsp::ParamInfo;
-use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId, device_params};
+use sounder_engine::{
+    ChannelTarget, ClipSource, EngineSettings, TrackId, instrument_model_params, model_params,
+};
 use sounder_model::{AutomationOwner, ChannelModel, MidiClip, Project, SlotState, TimelineContent};
 
-use crate::controller::{Controller, Meters, instrument_params, midi_inputs, midi_outputs};
+use crate::controller::{Controller, Meters, midi_inputs, midi_outputs};
 
 /// The width of a column in the session view, in characters.
 const SESSION_COLUMN: usize = 16;
@@ -334,13 +336,8 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
     }
     for (position, device) in devices.iter().enumerate() {
         let off = if device.bypass { ", bypass" } else { "" };
-        println!(
-            "{}. {} {}{off}",
-            position + 1,
-            device.id,
-            device.kind.name()
-        );
-        print_param_list(device_params(device.kind), &device.params);
+        println!("{}. {} {}{off}", position + 1, device.id, device.name());
+        print_param_list(model_params(device), &device.params);
     }
     Ok(())
 }
@@ -351,9 +348,40 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
         .track(track)
         .and_then(|t| t.instrument.as_ref())
         .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
-    println!("Track {track}: {}", instrument.kind.label());
-    print_param_list(instrument_params(instrument.kind), &instrument.params);
+    println!("Track {track}: {}", instrument.name());
+    print_param_list(instrument_model_params(instrument), &instrument.params);
     Ok(())
+}
+
+/// Show the known plugins with their numbers, and the files that the scan could not read.
+pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
+    if catalog.plugins().is_empty() {
+        println!(
+            "No CLAP plugins found. Put plugins in ~/.clap or set CLAP_PATH, then type `rescan`."
+        );
+    }
+    for (index, plugin) in catalog.plugins().iter().enumerate() {
+        let kind = if plugin.is_instrument() {
+            "instrument"
+        } else {
+            "effect"
+        };
+        println!(
+            "{:>3}  {}  ({kind}, {} {})  {}",
+            index + 1,
+            plugin.name,
+            plugin.vendor,
+            plugin.version,
+            plugin.id
+        );
+    }
+    for error in catalog.errors() {
+        println!(
+            "     not loaded: {} ({})",
+            error.path.display(),
+            error.message
+        );
+    }
 }
 
 /// Show a parameter list with numbers, values and ranges.

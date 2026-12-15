@@ -14,6 +14,8 @@ use sounder_dsp::{
 };
 use sounder_model::{DeviceId, DeviceKind, DeviceModel};
 
+use crate::plugins::PluginProvider;
+
 /// The length of a bypass crossfade in seconds.
 const BYPASS_FADE_SECONDS: f32 = 0.01;
 
@@ -29,6 +31,8 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Reverb => &reverb::PARAMS,
         DeviceKind::Filter => &filter::PARAMS,
         DeviceKind::Utility => &utility::PARAMS,
+        // The plugin has the list: see `crate::model_params`.
+        DeviceKind::Plugin => &[],
     }
 }
 
@@ -46,8 +50,15 @@ pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
 }
 
 /// Make the processing instance of a device. Call this in the UI thread: it allocates.
-fn create_device(kind: DeviceKind, params: &[f32], rate: f32) -> Box<dyn Device> {
-    match kind {
+fn create_device(
+    model: &DeviceModel,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> Box<dyn Device> {
+    let rate = sample_rate as f32;
+    let params = &model.params;
+    match model.kind {
+        DeviceKind::Plugin => plugins.effect(model, sample_rate),
         DeviceKind::Eq => Box::new(Eq::new(rate, params)),
         DeviceKind::Compressor => Box::new(Compressor::new(rate, params)),
         DeviceKind::Delay => Box::new(Echo::new(rate, params)),
@@ -77,13 +88,19 @@ pub(crate) struct DeviceChain {
 
 impl DeviceChain {
     /// Make the chain for the devices `models` at a sample rate in Hz. Call this in the UI thread.
-    pub(crate) fn new(models: &[DeviceModel], sample_rate: u32) -> Self {
+    ///
+    /// `plugins` makes the instances of plugin devices.
+    pub(crate) fn new(
+        models: &[DeviceModel],
+        sample_rate: u32,
+        plugins: &mut dyn PluginProvider,
+    ) -> Self {
         let rate = sample_rate as f32;
         let fade = SmoothedValue::ramp_samples_for(BYPASS_FADE_SECONDS, rate);
         let nodes: Vec<DeviceNode> = models
             .iter()
             .map(|model| {
-                let device = create_device(model.kind, &model.params, rate);
+                let device = create_device(model, sample_rate, plugins);
                 DeviceNode {
                     id: model.id,
                     kind: model.kind,
@@ -134,7 +151,10 @@ impl DeviceChain {
                 continue;
             };
             // A device with a new latency (a new lookahead) starts new.
-            if previous.device.latency() != node.device.latency() {
+            // A new plugin instance must not get the old instance.
+            if previous.device.latency() != node.device.latency()
+                || previous.device.instance_key() != node.device.instance_key()
+            {
                 continue;
             }
             std::mem::swap(&mut node.device, &mut previous.device);
@@ -203,6 +223,7 @@ mod tests {
     use sounder_dsp::param::defaults;
 
     use super::*;
+    use crate::plugins::NoPlugins;
 
     const RATE: u32 = 48_000;
 
@@ -216,6 +237,7 @@ mod tests {
             kind,
             params,
             bypass: false,
+            plugin: None,
         }
     }
 
@@ -223,7 +245,14 @@ mod tests {
     fn all_kinds_make_devices_with_their_parameters() {
         for kind in DeviceKind::ALL {
             let params = defaults(device_params(kind));
-            let mut device = create_device(kind, &params, RATE as f32);
+            let model = DeviceModel {
+                id: DeviceId(1),
+                kind,
+                params: params.clone(),
+                bypass: false,
+                plugin: None,
+            };
+            let mut device = create_device(&model, RATE, &mut NoPlugins);
             let (l, r) = device.process(0.1, 0.1);
             assert!(l.is_finite() && r.is_finite(), "{kind:?}");
             assert_eq!(
@@ -244,6 +273,7 @@ mod tests {
                 model(3, DeviceKind::Compressor, &[lookahead]),
             ],
             RATE,
+            &mut NoPlugins,
         );
         assert_eq!(chain.latency(), 96);
         assert!(param_changes_latency(
@@ -259,6 +289,7 @@ mod tests {
         let mut chain = DeviceChain::new(
             &[model(1, DeviceKind::Utility, &[(utility::GAIN, -6.0206)])],
             RATE,
+            &mut NoPlugins,
         );
         for _ in 0..2_000 {
             chain.process(1.0, 1.0);
@@ -284,7 +315,7 @@ mod tests {
             &[lookahead, (compressor::THRESHOLD, 0.0)],
         );
         params.bypass = true;
-        let mut chain = DeviceChain::new(&[params], RATE);
+        let mut chain = DeviceChain::new(&[params], RATE, &mut NoPlugins);
         let out: Vec<f32> = (0..49).map(|_| chain.process(0.25, 0.25).0).collect();
         assert_eq!(out[47], 0.0);
         assert_eq!(out[48], 0.25);
@@ -293,12 +324,12 @@ mod tests {
     #[test]
     fn swap_moves_device_state_and_new_params() {
         let reverb = model(5, DeviceKind::Reverb, &[(reverb::MIX, 1.0)]);
-        let mut old = DeviceChain::new(std::slice::from_ref(&reverb), RATE);
+        let mut old = DeviceChain::new(std::slice::from_ref(&reverb), RATE, &mut NoPlugins);
         old.process(1.0, 1.0);
         for _ in 0..4_800 {
             old.process(0.0, 0.0);
         }
-        let mut new = DeviceChain::new(&[reverb], RATE);
+        let mut new = DeviceChain::new(&[reverb], RATE, &mut NoPlugins);
         new.take_state_from(&mut old);
         // The tail continues in the new chain.
         let tail: f32 = (0..4_800).map(|_| new.process(0.0, 0.0).0.abs()).sum();
@@ -307,7 +338,8 @@ mod tests {
 
     #[test]
     fn set_param_reaches_device() {
-        let mut chain = DeviceChain::new(&[model(2, DeviceKind::Utility, &[])], RATE);
+        let mut chain =
+            DeviceChain::new(&[model(2, DeviceKind::Utility, &[])], RATE, &mut NoPlugins);
         assert!(chain.set_param(DeviceId(2), utility::GAIN, -6.0206));
         for _ in 0..2_000 {
             chain.process(1.0, 1.0);

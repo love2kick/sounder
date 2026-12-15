@@ -2,7 +2,8 @@
 //! and the export of the mix and the stems.
 //!
 //! The export renders a copy of the project with all audio in memory (see
-//! [`memory_project`]) through its own engine ([`sounder_engine::render`]).
+//! [`memory_project`]) through its own engine ([`sounder_engine::render_with`]),
+//! with its own plugin instances.
 //! It runs in a worker thread, never in the audio thread.
 //!
 //! Stems: one file for each track. A stem is a render of the project with
@@ -20,10 +21,11 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use sounder_core::buffer::AudioBuffer;
-use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render};
+use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
 use sounder_io::export::{WavExport, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
 use sounder_model::{ClipModel, PROJECT_EXTENSION, Project, SlotClip, Stretched, TimelineContent};
+use sounder_plugin::{Catalog, PluginHost};
 
 /// The file name extension of an autosave file, after the project extension.
 const AUTOSAVE_SUFFIX: &str = ".autosave";
@@ -421,6 +423,7 @@ pub fn export(
     settings: &EngineSettings,
     request: &ExportRequest,
     sample_rate: u32,
+    plugins: &Catalog,
     progress: &AtomicU32,
 ) -> Result<ExportSummary, String> {
     let started = Instant::now();
@@ -467,10 +470,13 @@ pub fn export(
     for (index, (path, job)) in jobs.iter().enumerate() {
         let mut wav = WavExport::create(path, request.format, sample_rate, EXPORT_CHANNELS)
             .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-        render(
+        // The export has its own plugin instances: the live engine keeps its instances.
+        let mut host = PluginHost::new(plugins.clone());
+        render_with(
             job,
             settings,
             &render_settings,
+            &mut host,
             |block| wav.write(block),
             |done| {
                 let total = (index as f32 + done) / count;

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, Command, TrackId, device_params, instrument_params, param_changes_latency,
+    ChannelTarget, Command, TrackId, instrument_model_params, model_params, param_changes_latency,
 };
 use sounder_model::automation::{lane, lane_or_insert};
 use sounder_model::{
@@ -269,21 +269,17 @@ impl Controller {
                 if param_changes_latency(device.kind, index) {
                     return None;
                 }
-                let info = device_params(device.kind).get(index)?;
+                let info = model_params(device).get(index)?;
                 (
-                    format!("{id} {}: {}", device.kind.name(), info.name),
+                    format!("{id} {}: {}", device.name(), info.name),
                     ValueScale::Param(info),
                 )
             }
             AutomationTarget::Instrument(index) => {
-                let kind = model.instrument.as_ref()?.kind;
-                let info = instrument_params(kind).get(index)?;
-                let instrument = match kind {
-                    sounder_engine::InstrumentKind::Synth => "Synth",
-                    sounder_engine::InstrumentKind::Sampler => "Sampler",
-                };
+                let instrument = model.instrument.as_ref()?;
+                let info = instrument_model_params(instrument).get(index)?;
                 (
-                    format!("{instrument}: {}", info.name),
+                    format!("{}: {}", instrument.name(), info.name),
                     ValueScale::Param(info),
                 )
             }
@@ -312,11 +308,11 @@ impl Controller {
                 .map(|r| AutomationTarget::Send(r.id)),
         );
         if let Some(instrument) = &model.instrument {
-            let count = instrument_params(instrument.kind).len();
+            let count = instrument_model_params(instrument).len();
             targets.extend((0..count).map(AutomationTarget::Instrument));
         }
         for device in &model.devices {
-            let count = device_params(device.kind).len();
+            let count = model_params(device).len();
             targets.extend((0..count).map(|index| AutomationTarget::Device(device.id, index)));
         }
         targets

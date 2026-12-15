@@ -273,6 +273,55 @@ The device panel at the bottom of the window:
   delay on all tracks, return tracks and the master. A change of the
   lookahead makes a new render graph.
 
+### CLAP plugins
+
+Sounder hosts CLAP plugins: effects in a device chain and instruments on
+MIDI tracks.
+
+- At the start, Sounder searches these folders and their sub-folders for
+  `.clap` files: the folders in `CLAP_PATH`, then `~/.clap`,
+  `/usr/lib/clap` and `/usr/local/lib/clap` (Linux). On macOS:
+  `~/Library/Audio/Plug-Ins/CLAP` and `/Library/Audio/Plug-Ins/CLAP`. On
+  Windows: `%COMMONPROGRAMFILES%\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
+- Each file loads in a separate process during the search. A plugin that
+  crashes or hangs (10 s) at load time does not stop Sounder: the file goes
+  into the scan errors (`plugins` in the console, a log warning).
+- The search keeps its results in `clap-scan.ron` in the cache folder. A file
+  with the same size and modification time is not loaded again. "Rescan
+  plugins" (or `rescan`) reads all files again.
+
+In the window:
+
+| Control                      | Function                                              |
+|------------------------------|-------------------------------------------------------|
+| + Add effect → CLAP plugins  | Add a plugin effect at the end of the chain.          |
+| + Plugin (Session toolbar)   | Add a MIDI track with a plugin instrument. The new track is armed. |
+| Rescan plugins               | Search the plugin folders again (in both menus).      |
+| Window                       | Open the plugin window (only for plugins with a window). |
+| missing (red)                | The plugin is not installed or did not load. Point to it for the reason. |
+
+- The device panel shows the parameters of a plugin like the parameters of
+  a built-in device. Automation and MIDI learn work in the same way.
+- The project file keeps the plugin ID, the parameter list and the plugin
+  state (CLAP state extension, as Base64 text). A save, an autosave and an
+  export take the current state from the plugin.
+- A project with a missing plugin opens. The plugin passes the signal
+  through (an effect) or is silent (an instrument). A save keeps its state,
+  so nothing is lost when the plugin comes back.
+- A plugin adds 64 frames of latency (see "Plugin host"). The engine
+  compensates it like the compressor lookahead.
+- A change of the sample rate or a restart of the audio device starts all
+  plugins again with their saved state.
+
+Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
+frames of latency and a sine instrument). To try them:
+
+```sh
+cargo build -p sounder-test-plugins
+mkdir -p /tmp/clap && cp target/debug/libsounder_test_plugins.so /tmp/clap/sounder-test.clap
+CLAP_PATH=/tmp/clap cargo run --release
+```
+
 ### Window
 
 The window has three parts:
@@ -631,6 +680,11 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 | `bypass <DEVICE> on`, `off`      | Turn the bypass of a device on or off.             |
 | `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24`.   |
 | `learnfx <DEVICE> <N>`           | Connect the next MIDI controller to parameter N.   |
+| `plugins`                        | Show the found CLAP plugins with their numbers and the files that did not load. |
+| `rescan`                         | Search the plugin folders again.                   |
+| `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
+| `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
+| `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
 
 MIDI:
 
@@ -805,6 +859,8 @@ cargo test --workspace
 | Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
 | MIDI input thread | The driver thread of `midir`. Adds a timestamp to each note and puts it into the MIDI input queue. Sends the controller messages (CC) to the UI thread. |
 | MIDI output thread | Sends the note messages of the engine to the MIDI output device at their times. |
+| Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. |
+| Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file, writes its plugin list and stops. |
 
 ### Data flow
 
@@ -829,7 +885,8 @@ cargo test --workspace
 | `sounder-engine` | Real-time engine: render graph, transport, playback, mixer.   |
 | `sounder-dsp`    | Built-in devices: instruments and effects.                    |
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
-| `sounder-plugin` | Plugin host. CLAP is the first format.                        |
+| `sounder-plugin` | CLAP plugin host: plugin scan and catalog, plugin instances, the audio-thread processor. |
+| `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -950,6 +1007,43 @@ general device interface.
 - `sounder_engine::device_params` gives the parameter list of a device kind.
   The window and the console make their controls from this list.
 - Run the benchmarks with `cargo bench -p sounder-dsp` (devices and the warp stretch).
+- `Device::instance_key` identifies a plugin instance (0 for built-in
+  devices). A graph swap moves a device to the new graph only if the keys
+  are the same.
+
+### Plugin host
+
+The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
+
+1. The UI thread owns each plugin instance (the CLAP main thread). The
+   render graph owns its `PluginProcessor`. `PluginHost` is a
+   `sounder_engine::PluginProvider`: `compile_with` asks it for the
+   processor of each plugin device and plugin instrument.
+2. For a plugin that runs in the current graph, the provider gives a
+   stand-in with the same instance key and latency. The graph swap moves
+   the running processor into the new graph. Thus a structural change does
+   not start a plugin again, and the plugin keeps its state.
+3. The engine processes one frame at a time, but a plugin processes blocks.
+   The processor collects 64 frames, calls the plugin for one block, and
+   gives the result frame by frame during the next block. The latency of a
+   plugin device is 64 frames plus the latency of the plugin. The latency of
+   a plugin instrument is part of the latency of its track.
+4. Notes and parameter changes become CLAP events with their frame position
+   in the block. The event buffers and audio buffers are made before the
+   processor goes to the audio thread. The process path does not allocate.
+5. A processor that is dropped sets a flag. Then `PluginHost::collect`
+   deactivates the instance and frees it in the UI thread.
+6. Parameter changes that the plugin makes itself (for example in its
+   window) go to the UI thread through a queue and change the project model.
+7. A plugin that is not in the catalog, or does not load, becomes a
+   `MissingPlugin` stand-in: an effect passes the signal through, an
+   instrument is silent.
+8. The export makes its own `PluginHost` with new instances of the plugins.
+
+Crash protection: the scan runs each new file in a child process. A
+running plugin is in the Sounder process: a crash of a plugin during play
+stops Sounder. The design for a full protection is in `dev_plan.md` (phase 12
+notes): a plugin host process with shared-memory audio.
 
 ### Audio clips
 
@@ -1099,7 +1193,9 @@ for the engine without an audio device.
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
+| `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `crates/`             | Library crates of the workspace               |
+| `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI configuration                              |
 | `rustfmt.toml`        | Format rules                                  |
 | `clippy.toml`         | Clippy configuration                          |
@@ -1167,6 +1263,10 @@ The documentation uses these terms. Each term has one meaning.
 | Automation recording | The write of manual changes into lanes while the transport plays. |
 | Touch      | A series of changes of one parameter during automation recording.       |
 | UI thread  | The thread that shows the interface and reads user input.               |
+| CLAP       | An open plugin format for audio effects and instruments (`.clap` files). |
+| Plugin     | An external device in a `.clap` file. A device or an instrument can be a plugin. |
+| Plugin state | The data that a plugin saves about itself (CLAP state extension). The project file keeps it. |
+| Stand-in   | A device in place of a plugin: a running plugin during a graph swap, or a missing plugin. |
 
 ## Development rules
 

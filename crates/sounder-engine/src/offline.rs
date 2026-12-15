@@ -14,7 +14,8 @@ use sounder_core::time::TempoMap;
 use sounder_model::Project;
 
 use crate::engine::{Command, Engine, EngineSettings, ToneParams};
-use crate::graph::compile;
+use crate::graph::compile_with;
+use crate::plugins::{NoPlugins, PluginProvider};
 
 /// The number of frames for each engine call.
 const BLOCK_FRAMES: usize = 1024;
@@ -65,6 +66,25 @@ pub fn render<E>(
     project: &Project,
     settings: &EngineSettings,
     render: &RenderSettings,
+    sink: impl FnMut(&[f32]) -> Result<(), E>,
+    progress: impl FnMut(f32),
+) -> Result<u64, E> {
+    render_with(project, settings, render, &mut NoPlugins, sink, progress)
+}
+
+/// Render a project like [`render`], with plugins from `plugins`.
+///
+/// Use a provider with its own plugin instances: the instances of the live
+/// engine stay in the live engine.
+///
+/// # Errors
+///
+/// Gives the first error of `sink`.
+pub fn render_with<E>(
+    project: &Project,
+    settings: &EngineSettings,
+    render: &RenderSettings,
+    plugins: &mut dyn PluginProvider,
     mut sink: impl FnMut(&[f32]) -> Result<(), E>,
     mut progress: impl FnMut(f32),
 ) -> Result<u64, E> {
@@ -81,7 +101,7 @@ pub fn render<E>(
     };
     let (mut engine, mut handle) = Engine::new(render.sample_rate as f32, &engine_settings);
     engine.set_limiter_enabled(render.limiter);
-    engine.set_graph(compile(project, render.sample_rate));
+    engine.set_graph(compile_with(project, render.sample_rate, plugins));
 
     let range = render.range_frames(settings.tempo);
     let total = range + render.tail_frames();

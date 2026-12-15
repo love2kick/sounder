@@ -423,6 +423,7 @@ impl Engine {
                 generation: self.transport.generation(),
                 samples_per_tick: self.transport.samples_per_tick(),
                 loop_start: self.transport.active_loop_start(),
+                read_ahead: 0.0,
             };
             while let Some(input) = self.scheduled[..scheduled]
                 .get(next_input)
@@ -1047,6 +1048,7 @@ mod tests {
                 kind: InstrumentKind::Synth,
                 params: sounder_dsp::param::defaults(&sounder_dsp::synth::PARAMS),
                 sample: None,
+                plugin: None,
             },
         );
         project.track_mut(track).unwrap().armed = true;

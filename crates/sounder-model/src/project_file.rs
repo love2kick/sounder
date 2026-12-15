@@ -26,6 +26,7 @@ use crate::automation::AutomationLane;
 use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::DeviceModel;
 use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
+use crate::plugin::PluginRef;
 use crate::project::{ChannelModel, Project, ReturnModel, SendModel, TrackId, TrackModel};
 use crate::session::{LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
@@ -157,6 +158,9 @@ pub struct InstrumentFile {
     /// The sample file of a sampler: relative to the project folder, or absolute.
     #[serde(default)]
     pub sample: Option<PathBuf>,
+    /// The external plugin of a plugin instrument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginRef>,
 }
 
 /// A track in a project file.
@@ -322,6 +326,7 @@ impl ProjectFile {
                             .as_ref()
                             .and_then(|s| s.file.as_deref())
                             .map(|file| relative_path(file, base)),
+                        plugin: instrument.plugin.clone(),
                     }),
                     armed: track.armed,
                     midi_out: track.midi_out,
@@ -472,6 +477,7 @@ impl ProjectFile {
                         kind: instrument.kind,
                         params: instrument.params,
                         sample,
+                        plugin: instrument.plugin,
                     }
                 });
                 TrackModel {
@@ -677,6 +683,7 @@ mod tests {
                     buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 10]])),
                     file: Some(base.join("samples/hit.wav")),
                 }),
+                plugin: None,
             },
         );
         let id = project.new_clip_id();
@@ -750,6 +757,63 @@ mod tests {
         assert_eq!(project.new_clip_id(), crate::timeline::ClipId(3));
         let device = project.add_device(ChannelTarget::Master, DeviceKind::Filter, vec![]);
         assert_eq!(device, Some(DeviceId(4)));
+    }
+
+    #[test]
+    fn plugin_devices_and_instruments_keep_reference_and_state() {
+        let plugin = PluginRef {
+            id: "org.example.verb".into(),
+            name: "Verb".into(),
+            vendor: "Example".into(),
+            version: "2.1".into(),
+            params: vec![crate::PluginParam {
+                id: 12,
+                name: "Size".into(),
+                min: 0.0,
+                max: 1.0,
+                default: 0.5,
+                stepped: false,
+            }],
+            state: Some(vec![9, 8, 7, 0, 255]),
+        };
+        let mut project = Project::new();
+        let track = project.add_midi_track(
+            "Plugin synth",
+            InstrumentModel {
+                kind: InstrumentKind::Plugin,
+                params: vec![0.25],
+                sample: None,
+                plugin: Some(plugin.clone()),
+            },
+        );
+        let device = project
+            .add_plugin_device(ChannelTarget::Track(track), plugin.clone(), vec![0.75])
+            .unwrap();
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        // The state is Base64 text in the file.
+        assert!(text.contains("CQgHAP8="), "{text}");
+
+        let loaded = ProjectFile::from_text(&text)
+            .unwrap()
+            .into_project(None)
+            .project;
+        let read = loaded.device(device).unwrap();
+        assert_eq!(read.kind, DeviceKind::Plugin);
+        assert_eq!(read.plugin.as_ref(), Some(&plugin));
+        assert_eq!(read.params, [0.75]);
+        let instrument = loaded.track(track).unwrap().instrument.as_ref().unwrap();
+        assert_eq!(instrument.kind, InstrumentKind::Plugin);
+        assert_eq!(instrument.plugin.as_ref(), Some(&plugin));
+        assert_eq!(instrument.name(), "Verb");
+    }
+
+    #[test]
+    fn built_in_devices_write_no_plugin_field() {
+        let mut project = Project::new();
+        project.add_device(ChannelTarget::Master, DeviceKind::Eq, vec![0.0]);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        assert!(!file.to_text().unwrap().contains("plugin"));
     }
 
     #[test]

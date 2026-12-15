@@ -39,6 +39,11 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 
 fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
+    if let Some(file) = &cli.clap_scan {
+        // A child process of the plugin scan: the output is the result only, without logs.
+        println!("{}", sounder_plugin::catalog::scan_output(file));
+        return Ok(());
+    }
     init_logging();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Sounder starts");
 
@@ -68,9 +73,10 @@ fn main() -> anyhow::Result<()> {
         device_id: cli.device,
         block_size: cli.block_size,
     };
-    let importer =
-        Importer::new(cache_dir, cli.stream_threshold).context("cannot start the disk thread")?;
-    let mut controller = Controller::new(request, importer);
+    let importer = Importer::new(cache_dir.clone(), cli.stream_threshold)
+        .context("cannot start the disk thread")?;
+    let mut controller = Controller::new(request, importer, Some(cache_dir));
+    controller.scan_plugins_now(false);
     if let Some(dir) = cli.record_dir {
         controller.set_record_dir(dir);
     }
@@ -122,7 +128,7 @@ fn export_headless(
     let settings = controller::engine_settings(&loaded.transport);
     let options = ImportOptions {
         sample_rate: cli.export_rate,
-        cache_dir,
+        cache_dir: cache_dir.clone(),
         stream_threshold: u64::MAX,
     };
     let (memory, warnings) =
@@ -137,11 +143,13 @@ fn export_headless(
         tail_seconds: cli.tail,
         stems: cli.stems,
     };
+    let plugins = controller::scan_catalog(Some(&controller::scan_cache_file(&cache_dir)), false);
     let summary = project_io::export(
         &memory,
         &settings,
         &request,
         cli.export_rate,
+        &plugins,
         &AtomicU32::new(0),
     )
     .map_err(anyhow::Error::msg)?;

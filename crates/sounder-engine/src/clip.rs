@@ -44,6 +44,10 @@ pub struct TransportFrame {
     pub samples_per_tick: f64,
     /// The loop start in ticks if the loop is on.
     pub loop_start: Option<f64>,
+    /// The distance in ticks between `position` and the position that the
+    /// listener hears now. It is the latency of the graph for the players
+    /// that read ahead, else 0.
+    pub read_ahead: f64,
 }
 
 /// One read position with its own fade.
@@ -378,6 +382,7 @@ mod tests {
             generation: transport.generation(),
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
+            read_ahead: 0.0,
         }
     }
 

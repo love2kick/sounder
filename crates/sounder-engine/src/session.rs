@@ -818,6 +818,7 @@ mod tests {
             generation: t.generation(),
             samples_per_tick: t.samples_per_tick(),
             loop_start: t.active_loop_start(),
+            read_ahead: 0.0,
         }
     }
 

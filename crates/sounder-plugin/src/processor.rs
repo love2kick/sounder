@@ -1,0 +1,348 @@
+//! The audio thread side of a plugin: a [`Device`] and an [`Instrument`].
+//!
+//! The engine processes one frame at a time, but a CLAP plugin processes
+//! blocks. Thus the processor collects [`BLOCK_FRAMES`] input frames, then
+//! calls the plugin for one block, and gives the block result frame by frame
+//! during the next block. This adds [`BLOCK_FRAMES`] frames of latency, which
+//! the latency compensation of the engine removes. Note events and parameter
+//! changes keep their frame position inside the block.
+//!
+//! All buffers are made before the processor goes to the audio thread. The
+//! process path does not allocate.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::spaces::CoreEventSpace;
+use clack_host::events::{Match, Pckn};
+use clack_host::prelude::*;
+use rtrb::Producer;
+use sounder_dsp::{Device, Instrument};
+
+use crate::host::SounderHost;
+
+/// The number of frames in one plugin block.
+pub const BLOCK_FRAMES: usize = 64;
+
+/// The number of input events that one block can hold. More events in one block are lost.
+const EVENT_CAPACITY: usize = 512;
+
+/// The number of MIDI keys.
+const KEYS: usize = 128;
+
+/// A parameter change that the plugin made itself, for example in its window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParamChange {
+    /// The parameter index in the device.
+    pub index: usize,
+    /// The new value.
+    pub value: f32,
+}
+
+/// The use of a plugin in the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// An effect in a device chain: it changes its input.
+    Effect,
+    /// An instrument of a MIDI track: notes play it.
+    Instrument,
+}
+
+/// The audio buffers and the plugin of a running processor.
+pub(crate) struct Running {
+    pub(crate) processor: PluginAudioProcessor<SounderHost>,
+    /// The parameter ID for each parameter index.
+    pub(crate) param_ids: Vec<ClapId>,
+    /// The number of input channels (0, 1 or 2) and output channels (1 or 2).
+    pub(crate) channels: (usize, usize),
+    pub(crate) changes: Producer<ParamChange>,
+}
+
+/// The plugin state of a running processor.
+struct Active {
+    running: Running,
+    input: [Vec<f32>; 2],
+    output: [Vec<f32>; 2],
+    in_ports: AudioPorts,
+    out_ports: AudioPorts,
+    events: EventBuffer,
+    event_count: usize,
+    out_events: EventBuffer,
+    held: [bool; KEYS],
+    steady_time: u64,
+    /// Tells if the plugin failed. Then the output is silent.
+    failed: bool,
+}
+
+/// The audio thread side of one plugin instance.
+///
+/// A processor without a plugin is a stand-in: an effect passes the signal
+/// through, an instrument is silent. A graph swap moves the real processor to
+/// the new graph (see [`Device::instance_key`]).
+pub struct PluginProcessor {
+    key: u64,
+    role: Role,
+    latency: u32,
+    position: usize,
+    active: Option<Box<Active>>,
+    /// Set to `false` when the processor is dropped. The host then frees the instance.
+    alive: Option<Arc<AtomicBool>>,
+}
+
+impl PluginProcessor {
+    /// Make a processor for a running plugin. Call this in the UI thread: it allocates.
+    ///
+    /// `plugin_latency` is the latency that the plugin reports.
+    pub(crate) fn new(
+        key: u64,
+        role: Role,
+        running: Running,
+        plugin_latency: u32,
+        alive: Arc<AtomicBool>,
+    ) -> Self {
+        let (inputs, outputs) = running.channels;
+        let active = Active {
+            input: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
+            output: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
+            in_ports: AudioPorts::with_capacity(inputs.max(1), 1),
+            out_ports: AudioPorts::with_capacity(outputs.max(1), 1),
+            events: EventBuffer::with_capacity(EVENT_CAPACITY),
+            event_count: 0,
+            out_events: EventBuffer::with_capacity(EVENT_CAPACITY),
+            held: [false; KEYS],
+            steady_time: 0,
+            failed: false,
+            running,
+        };
+        Self {
+            key,
+            role,
+            latency: BLOCK_FRAMES as u32 + plugin_latency,
+            position: 0,
+            active: Some(Box::new(active)),
+            alive: Some(alive),
+        }
+    }
+
+    /// Make a stand-in. A graph swap gives it the real processor with the same `key`.
+    pub fn stand_in(key: u64, role: Role, latency: u32) -> Self {
+        Self {
+            key,
+            role,
+            latency,
+            position: 0,
+            active: None,
+            alive: None,
+        }
+    }
+
+    /// Tell if the processor has a plugin.
+    pub fn is_running(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Process one frame: give the output of the frame one block ago.
+    fn step(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let Some(active) = &mut self.active else {
+            return match self.role {
+                Role::Effect => (left, right),
+                Role::Instrument => (0.0, 0.0),
+            };
+        };
+        let position = self.position;
+        active.input[0][position] = left;
+        active.input[1][position] = right;
+        let out = (active.output[0][position], active.output[1][position]);
+        self.position += 1;
+        if self.position == BLOCK_FRAMES {
+            self.position = 0;
+            active.run_block();
+        }
+        out
+    }
+
+    fn push_event<E: AsRef<UnknownEvent>>(&mut self, event: &E) {
+        if let Some(active) = &mut self.active
+            && active.event_count < EVENT_CAPACITY
+        {
+            active.events.push(event);
+            active.event_count += 1;
+        }
+    }
+
+    fn time(&self) -> u32 {
+        self.position as u32
+    }
+}
+
+impl Active {
+    /// Run the plugin for one block: input buffers in, output buffers out.
+    fn run_block(&mut self) {
+        let (inputs, outputs) = self.running.channels;
+        if inputs == 1 {
+            let [left, right] = &mut self.input;
+            for (left, right) in left.iter_mut().zip(right.iter()) {
+                *left = 0.5 * (*left + *right);
+            }
+        }
+        let result = {
+            let input_events = InputEvents::from_buffer(&self.events);
+            let mut output_events = OutputEvents::from_buffer(&mut self.out_events);
+            let input_audio = self.in_ports.with_input_buffers((inputs > 0).then(|| {
+                AudioPortBuffer {
+                    latency: 0,
+                    channels: AudioPortBufferType::f32_input_only(
+                        self.input
+                            .iter_mut()
+                            .take(inputs)
+                            .map(|b| InputChannel::variable(b.as_mut_slice())),
+                    ),
+                }
+            }));
+            let mut output_audio = self.out_ports.with_output_buffers([AudioPortBuffer {
+                latency: 0,
+                channels: AudioPortBufferType::f32_output_only(
+                    self.output
+                        .iter_mut()
+                        .take(outputs)
+                        .map(|b| b.as_mut_slice()),
+                ),
+            }]);
+            match self.running.processor.ensure_processing_started() {
+                Ok(started) => started
+                    .process(
+                        &input_audio,
+                        &mut output_audio,
+                        &input_events,
+                        &mut output_events,
+                        Some(self.steady_time),
+                        None,
+                    )
+                    .is_ok(),
+                Err(_) => false,
+            }
+        };
+        if !result {
+            self.failed = true;
+        }
+        if self.failed {
+            for channel in &mut self.output {
+                channel.fill(0.0);
+            }
+        } else if outputs == 1 {
+            let (left, right) = self.output.split_at_mut(1);
+            right[0].copy_from_slice(&left[0]);
+        }
+        self.read_output_events();
+        self.events.clear();
+        self.event_count = 0;
+        self.steady_time += BLOCK_FRAMES as u64;
+    }
+
+    /// Send the parameter changes of the plugin to the UI thread.
+    fn read_output_events(&mut self) {
+        for event in &self.out_events {
+            let Some(CoreEventSpace::ParamValue(change)) = event.as_core_event() else {
+                continue;
+            };
+            let Some(id) = change.param_id() else {
+                continue;
+            };
+            if let Some(index) = self.running.param_ids.iter().position(|p| *p == id) {
+                // A full queue drops the change: the UI thread reads it late.
+                let _ = self.running.changes.push(ParamChange {
+                    index,
+                    value: change.value() as f32,
+                });
+            }
+        }
+        self.out_events.clear();
+    }
+}
+
+impl Device for PluginProcessor {
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(id) = self
+            .active
+            .as_ref()
+            .and_then(|a| a.running.param_ids.get(index).copied())
+        else {
+            return;
+        };
+        let event = ParamValueEvent::new(self.time(), id, Pckn::match_all(), f64::from(value));
+        self.push_event(&event);
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        match self.role {
+            Role::Effect => self.step(left, right),
+            Role::Instrument => {
+                let (l, r) = self.step(0.0, 0.0);
+                (left + l, right + r)
+            }
+        }
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn reset(&mut self) {
+        if let Some(active) = &mut self.active {
+            active.running.processor.reset();
+        }
+    }
+
+    fn instance_key(&self) -> u64 {
+        self.key
+    }
+}
+
+impl Instrument for PluginProcessor {
+    fn note_on(&mut self, pitch: u8, velocity: u8) {
+        let key = usize::from(pitch.min(127));
+        if let Some(active) = &mut self.active {
+            active.held[key] = true;
+        }
+        let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
+        let event = NoteOnEvent::new(self.time(), pckn, f64::from(velocity) / 127.0);
+        self.push_event(&event);
+    }
+
+    fn note_off(&mut self, pitch: u8) {
+        let key = usize::from(pitch.min(127));
+        if let Some(active) = &mut self.active {
+            active.held[key] = false;
+        }
+        let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
+        let event = NoteOffEvent::new(self.time(), pckn, 0.0);
+        self.push_event(&event);
+    }
+
+    fn release_all(&mut self) {
+        for key in 0..KEYS as u8 {
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.held[usize::from(key)])
+            {
+                self.note_off(key);
+            }
+        }
+    }
+
+    fn next_frame(&mut self) -> (f32, f32) {
+        self.step(0.0, 0.0)
+    }
+}
+
+impl Drop for PluginProcessor {
+    fn drop(&mut self) {
+        // Free the plugin processor first: then the host can deactivate the instance.
+        drop(self.active.take());
+        if let Some(alive) = &self.alive {
+            alive.store(false, Ordering::Release);
+        }
+    }
+}

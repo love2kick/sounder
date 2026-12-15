@@ -2,12 +2,13 @@
 //! instrument of a MIDI track, and the sample of a sampler.
 
 use eframe::egui::{Grid, RichText, Ui};
-use sounder_engine::InstrumentKind;
+use sounder_engine::{InstrumentKind, instrument_model_params};
 use sounder_model::TrackModel;
+use sounder_plugin::Owner;
 
 use super::actions::Action;
-use super::devices::param_control;
-use crate::controller::{Controller, LearnTarget, instrument_params};
+use super::devices::{param_control, plugin_status};
+use crate::controller::{Controller, LearnTarget};
 
 /// The number of parameter columns.
 const COLUMNS: usize = 3;
@@ -19,11 +20,10 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
     };
 
     ui.horizontal(|ui| {
-        let kind = match instrument.kind {
-            InstrumentKind::Synth => "Synth",
-            InstrumentKind::Sampler => "Sampler",
-        };
-        ui.label(RichText::new(kind).strong());
+        ui.label(RichText::new(instrument.name()).strong());
+        if instrument.plugin.is_some() {
+            plugin_status(ui, controller, Owner::Instrument(track.id), actions);
+        }
         if instrument.kind == InstrumentKind::Sampler {
             ui.separator();
             let sample = instrument
@@ -47,7 +47,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
         .num_columns(COLUMNS * 3)
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
-            for (index, info) in instrument_params(instrument.kind).iter().enumerate() {
+            for (index, info) in instrument_model_params(instrument).iter().enumerate() {
                 let value = instrument
                     .params
                     .get(index)

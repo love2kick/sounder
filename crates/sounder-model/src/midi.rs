@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::plugin::PluginRef;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 
@@ -223,10 +224,12 @@ pub enum InstrumentKind {
     Synth,
     /// The built-in sampler.
     Sampler,
+    /// An external plugin. [`InstrumentModel::plugin`] names it.
+    Plugin,
 }
 
 impl InstrumentKind {
-    /// All kinds, in the order of the menu.
+    /// All built-in kinds, in the order of the menu.
     pub const ALL: [Self; 2] = [Self::Synth, Self::Sampler];
 
     /// The lower-case name.
@@ -234,6 +237,7 @@ impl InstrumentKind {
         match self {
             Self::Synth => "synth",
             Self::Sampler => "sampler",
+            Self::Plugin => "plugin",
         }
     }
 
@@ -261,6 +265,20 @@ pub struct InstrumentModel {
     pub params: Vec<f32>,
     /// The sample of a sampler, or `None`.
     pub sample: Option<SamplerSample>,
+    /// The external plugin of an [`InstrumentKind::Plugin`] instrument, or `None`.
+    pub plugin: Option<PluginRef>,
+}
+
+impl InstrumentModel {
+    /// The name for people: the plugin name or the kind name.
+    pub fn name(&self) -> &str {
+        match (&self.plugin, self.kind) {
+            (Some(plugin), _) => &plugin.name,
+            (None, InstrumentKind::Synth) => "Synth",
+            (None, InstrumentKind::Sampler) => "Sampler",
+            (None, InstrumentKind::Plugin) => "Plugin",
+        }
+    }
 }
 
 #[cfg(test)]

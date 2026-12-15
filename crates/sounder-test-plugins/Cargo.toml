@@ -1,0 +1,26 @@
+[package]
+name = "sounder-test-plugins"
+description = "CLAP test plugins of Sounder: a gain effect and a sine instrument."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# `cdylib` makes the `.clap` file. `rlib` lets the tests load the plugins without a file.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+clack-extensions = { workspace = true, features = [
+    "audio-ports",
+    "clack-plugin",
+    "latency",
+    "note-ports",
+    "params",
+    "state",
+] }
+clack-plugin.workspace = true
+
+[lints]
+workspace = true

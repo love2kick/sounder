@@ -25,6 +25,7 @@ mod midi;
 mod midi_player;
 mod mixer;
 mod offline;
+mod plugins;
 mod session;
 mod transport;
 
@@ -35,10 +36,13 @@ pub use engine::{
     BlockStatus, Command, Engine, EngineHandle, EngineSettings, MAX_FREQUENCY, MIN_FREQUENCY,
     Status, ToneParams,
 };
-pub use graph::{RenderGraph, compile};
+pub use graph::{RenderGraph, compile, compile_with};
 pub use midi::{MidiClock, MidiMessage, TimedMidi};
 pub use mixer::{ChannelParam, MeterLevels};
-pub use offline::{RenderSettings, render};
+pub use offline::{RenderSettings, render, render_with};
+pub use plugins::{
+    MissingPlugin, NoPlugins, PluginProvider, instrument_model_params, model_params, plugin_params,
+};
 pub use session::{FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{
     ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,

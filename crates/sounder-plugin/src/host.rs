@@ -1,0 +1,781 @@
+//! The plugin host: plugin instances on the UI thread and their callbacks.
+//!
+//! The UI thread owns each plugin instance (the CLAP "main thread"). The
+//! render graph owns the [`PluginProcessor`] of the instance. An instance is
+//! freed only after its processor is dropped: the processor sets its "alive"
+//! flag to `false`, and [`PluginHost::collect`] then deactivates and frees the
+//! instance.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
+use clack_extensions::gui::{
+    GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui,
+};
+use clack_extensions::latency::{HostLatency, HostLatencyImpl, PluginLatency};
+use clack_extensions::params::{
+    HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer,
+    ParamInfoFlags, ParamRescanFlags, PluginParams,
+};
+use clack_extensions::state::{HostState, HostStateImpl, PluginState};
+use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
+use clack_host::prelude::*;
+use sounder_dsp::{Device, Instrument};
+use sounder_engine::{MissingPlugin, PluginProvider};
+use sounder_model::{DeviceId, DeviceModel, InstrumentModel, PluginParam, PluginRef, TrackId};
+
+use crate::catalog::{Catalog, PluginInfo};
+use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role, Running};
+use crate::{PluginError, load_entry};
+
+/// The number of parameter changes from one plugin that wait for the UI thread.
+const CHANGE_QUEUE_CAPACITY: usize = 1024;
+
+/// The shortest timer period that a plugin gets, in milliseconds.
+const MIN_TIMER_MS: u32 = 10;
+
+/// The host type of Sounder for `clack-host`.
+pub struct SounderHost;
+
+impl HostHandlers for SounderHost {
+    type Shared<'a> = SharedState;
+    type MainThread<'a> = MainState<'a>;
+    type AudioProcessor<'a> = ();
+
+    fn declare_extensions(builder: &mut HostExtensions<Self>, _shared: &SharedState) {
+        builder
+            .register::<HostParams>()
+            .register::<HostState>()
+            .register::<HostLatency>()
+            .register::<HostTimer>()
+            .register::<HostGui>();
+    }
+}
+
+/// The plugin extensions that Sounder uses.
+#[derive(Clone, Copy)]
+pub(crate) struct Extensions {
+    params: Option<PluginParams>,
+    state: Option<PluginState>,
+    latency: Option<PluginLatency>,
+    audio_ports: Option<PluginAudioPorts>,
+    gui: Option<PluginGui>,
+    timer: Option<PluginTimer>,
+}
+
+/// The host data that all threads of a plugin share.
+pub struct SharedState {
+    callback: AtomicBool,
+    restart: AtomicBool,
+    gui_closed: AtomicBool,
+    extensions: OnceLock<Extensions>,
+}
+
+impl SharedState {
+    fn new() -> Self {
+        Self {
+            callback: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
+            gui_closed: AtomicBool::new(false),
+            extensions: OnceLock::new(),
+        }
+    }
+
+    fn extensions(&self) -> Option<Extensions> {
+        self.extensions.get().copied()
+    }
+}
+
+impl<'a> SharedHandler<'a> for SharedState {
+    fn initializing(&self, instance: InitializingPluginHandle<'a>) {
+        let _ = self.extensions.set(Extensions {
+            params: instance.get_extension(),
+            state: instance.get_extension(),
+            latency: instance.get_extension(),
+            audio_ports: instance.get_extension(),
+            gui: instance.get_extension(),
+            timer: instance.get_extension(),
+        });
+    }
+
+    fn request_restart(&self) {
+        self.restart.store(true, Ordering::Release);
+    }
+
+    fn request_process(&self) {}
+
+    fn request_callback(&self) {
+        self.callback.store(true, Ordering::Release);
+    }
+}
+
+impl HostParamsImplShared for SharedState {
+    fn request_flush(&self) {}
+}
+
+impl HostGuiImpl for SharedState {
+    fn resize_hints_changed(&self) {}
+
+    fn request_resize(&self, _new_size: GuiSize) -> Result<(), HostError> {
+        // A floating window resizes itself.
+        Ok(())
+    }
+
+    fn request_show(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+
+    fn request_hide(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+
+    fn closed(&self, _was_destroyed: bool) {
+        self.gui_closed.store(true, Ordering::Release);
+    }
+}
+
+/// A timer that a plugin registered.
+struct Timer {
+    id: TimerId,
+    period: Duration,
+    next: Instant,
+}
+
+/// The host data of the main (UI) thread of a plugin.
+pub struct MainState<'a> {
+    shared: &'a SharedState,
+    timers: RefCell<Vec<Timer>>,
+    next_timer: Cell<u32>,
+}
+
+impl<'a> MainThreadHandler<'a> for MainState<'a> {}
+
+impl HostParamsImplMainThread for MainState<'_> {
+    fn rescan(&self, _flags: ParamRescanFlags) {}
+
+    fn clear(&self, _param_id: ClapId, _flags: ParamClearFlags) {}
+}
+
+impl HostStateImpl for MainState<'_> {
+    fn mark_dirty(&self) {}
+}
+
+impl HostLatencyImpl for MainState<'_> {
+    fn changed(&self) {
+        // A new latency needs a new render graph: the host restarts the plugin.
+        self.shared.restart.store(true, Ordering::Release);
+    }
+}
+
+impl HostTimerImpl for MainState<'_> {
+    fn register_timer(&self, period_ms: u32) -> Result<TimerId, HostError> {
+        let id = TimerId(self.next_timer.get());
+        self.next_timer.set(id.0 + 1);
+        let period = Duration::from_millis(u64::from(period_ms.max(MIN_TIMER_MS)));
+        self.timers.borrow_mut().push(Timer {
+            id,
+            period,
+            next: Instant::now() + period,
+        });
+        Ok(id)
+    }
+
+    fn unregister_timer(&self, timer_id: TimerId) -> Result<(), HostError> {
+        self.timers.borrow_mut().retain(|t| t.id != timer_id);
+        Ok(())
+    }
+}
+
+/// The owner of a plugin instance in the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Owner {
+    /// A plugin device in a device chain.
+    Device(DeviceId),
+    /// The plugin instrument of a MIDI track.
+    Instrument(TrackId),
+}
+
+/// The state of a plugin in the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginStatus {
+    /// The plugin runs.
+    Running,
+    /// The plugin is not installed or did not load. The text tells why.
+    Missing(String),
+}
+
+/// One plugin instance on the UI thread.
+struct Record {
+    key: u64,
+    plugin_id: String,
+    sample_rate: u32,
+    /// The total latency of the processor (block and plugin latency).
+    latency: u32,
+    instance: PluginInstance<SounderHost>,
+    alive: Arc<AtomicBool>,
+    changes: rtrb::Consumer<ParamChange>,
+    /// Tells if the plugin has a floating window for this system.
+    window: bool,
+    gui_open: bool,
+}
+
+/// The plugin host. It lives on the UI thread.
+pub struct PluginHost {
+    catalog: Catalog,
+    entries: HashMap<PathBuf, PluginEntry>,
+    records: HashMap<Owner, Record>,
+    /// Instances without an owner that wait until their processor is dropped.
+    retired: Vec<Record>,
+    missing: HashMap<Owner, String>,
+    next_key: u64,
+    host_info: HostInfo,
+    messages: Vec<String>,
+}
+
+/// A parameter change that a plugin made itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnerChange {
+    /// The owner of the plugin.
+    pub owner: Owner,
+    /// The change.
+    pub change: ParamChange,
+}
+
+impl PluginHost {
+    /// Make a host for the plugins of `catalog`.
+    pub fn new(catalog: Catalog) -> Self {
+        let host_info = HostInfo::new("Sounder", "Sounder", "", env!("CARGO_PKG_VERSION"))
+            .expect("the host information has no zero byte");
+        Self {
+            catalog,
+            entries: HashMap::new(),
+            records: HashMap::new(),
+            retired: Vec::new(),
+            missing: HashMap::new(),
+            next_key: 1,
+            host_info,
+            messages: Vec::new(),
+        }
+    }
+
+    /// The known plugins.
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// Replace the known plugins after a scan.
+    ///
+    /// The plugins that were missing get a new try at the next compile.
+    pub fn set_catalog(&mut self, catalog: Catalog) {
+        self.catalog = catalog;
+        self.missing.clear();
+    }
+
+    /// Tell if a plugin of the project did not run at the last compile.
+    pub fn has_missing(&self) -> bool {
+        !self.missing.is_empty()
+    }
+
+    /// Use `entry` for the plugin file `path` instead of a load from disk. For tests.
+    pub fn insert_entry(&mut self, path: &Path, entry: PluginEntry) {
+        self.entries.insert(path.to_owned(), entry);
+    }
+
+    /// The state of the plugin of `owner`, or `None` if `owner` has no plugin.
+    pub fn status(&self, owner: Owner) -> Option<PluginStatus> {
+        if let Some(reason) = self.missing.get(&owner) {
+            return Some(PluginStatus::Missing(reason.clone()));
+        }
+        self.records.get(&owner).map(|_| PluginStatus::Running)
+    }
+
+    /// Give the messages for the user since the last call.
+    pub fn take_messages(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.messages)
+    }
+
+    /// Load a plugin of the catalog for a short time and describe it: name,
+    /// parameters with their current values and the start state.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin is not in the catalog or does not load.
+    pub fn describe(&mut self, plugin_id: &str) -> Result<(PluginRef, Vec<f32>), PluginError> {
+        let info = self
+            .catalog
+            .find(plugin_id)
+            .cloned()
+            .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
+        let mut instance = self.instantiate(&info)?;
+        let params = read_params(&mut instance);
+        let values = params
+            .iter()
+            .map(|p| param_value(&mut instance, p.id).unwrap_or(p.default))
+            .collect();
+        let state = save_state(&mut instance);
+        let plugin = PluginRef {
+            id: info.id.clone(),
+            name: info.name.clone(),
+            vendor: info.vendor.clone(),
+            version: info.version.clone(),
+            params,
+            state,
+        };
+        Ok((plugin, values))
+    }
+
+    /// Save the current state of each running plugin into its project model.
+    ///
+    /// Call this before a save, an export and an engine restart.
+    pub fn store_states(
+        &mut self,
+        devices: &mut [&mut DeviceModel],
+        instruments: &mut [(TrackId, &mut InstrumentModel)],
+    ) {
+        for device in devices.iter_mut() {
+            if let (Some(record), Some(plugin)) = (
+                self.records.get_mut(&Owner::Device(device.id)),
+                device.plugin.as_mut(),
+            ) && let Some(state) = save_state(&mut record.instance)
+            {
+                plugin.state = Some(state);
+            }
+        }
+        for (track, instrument) in instruments.iter_mut() {
+            if let (Some(record), Some(plugin)) = (
+                self.records.get_mut(&Owner::Instrument(*track)),
+                instrument.plugin.as_mut(),
+            ) && let Some(state) = save_state(&mut record.instance)
+            {
+                plugin.state = Some(state);
+            }
+        }
+    }
+
+    /// Do the regular work of the UI thread: plugin callbacks, timers and window
+    /// state. Give the parameter changes that the plugins made, and the owners
+    /// of plugins that asked for a restart.
+    pub fn poll(&mut self) -> (Vec<OwnerChange>, Vec<Owner>) {
+        let mut changes = Vec::new();
+        let mut restarts = Vec::new();
+        let now = Instant::now();
+        for (owner, record) in &mut self.records {
+            let shared = record.instance.access_shared_handler(|s| {
+                (
+                    s.callback.swap(false, Ordering::AcqRel),
+                    s.restart.swap(false, Ordering::AcqRel),
+                    s.gui_closed.swap(false, Ordering::AcqRel),
+                )
+            });
+            let (callback, restart, gui_closed) = shared;
+            if callback {
+                record.instance.call_on_main_thread_callback();
+            }
+            if restart {
+                restarts.push(*owner);
+            }
+            if gui_closed {
+                record.gui_open = false;
+            }
+            run_timers(&mut record.instance, now);
+            while let Ok(change) = record.changes.pop() {
+                changes.push(OwnerChange {
+                    owner: *owner,
+                    change,
+                });
+            }
+        }
+        (changes, restarts)
+    }
+
+    /// Stop using the instance of `owner`. A new graph gets a new instance.
+    pub fn retire(&mut self, owner: Owner) {
+        if let Some(mut record) = self.records.remove(&owner) {
+            close_gui(&mut record);
+            self.retired.push(record);
+        }
+        self.missing.remove(&owner);
+    }
+
+    /// Stop using all instances, for example before the engine restarts.
+    pub fn retire_all(&mut self) {
+        let owners: Vec<Owner> = self.records.keys().copied().collect();
+        for owner in owners {
+            self.retire(owner);
+        }
+        self.missing.clear();
+    }
+
+    /// Free the instances whose processors are dropped, and forget the owners
+    /// that are not in `in_use`.
+    pub fn collect(&mut self, in_use: &[Owner]) {
+        let unused: Vec<Owner> = self
+            .records
+            .keys()
+            .filter(|owner| !in_use.contains(owner))
+            .copied()
+            .collect();
+        for owner in unused {
+            self.retire(owner);
+        }
+        self.missing.retain(|owner, _| in_use.contains(owner));
+        self.retired.retain_mut(|record| {
+            if record.alive.load(Ordering::Acquire) {
+                return true;
+            }
+            // The processor is gone: now the instance can deactivate and go.
+            record.instance.try_deactivate().is_err() && record.instance.is_active()
+        });
+    }
+
+    /// Open the window of the plugin of `owner`.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin has no window or cannot open it.
+    pub fn open_window(&mut self, owner: Owner, title: &str) -> Result<(), PluginError> {
+        let record = self
+            .records
+            .get_mut(&owner)
+            .ok_or_else(|| PluginError::NotFound("the plugin does not run".into()))?;
+        if record.gui_open {
+            return Ok(());
+        }
+        let gui = extensions(&record.instance)
+            .and_then(|e| e.gui)
+            .ok_or(PluginError::NoWindow)?;
+        let config = GuiConfiguration {
+            api_type: GuiApiType::default_for_current_platform().ok_or(PluginError::NoWindow)?,
+            is_floating: true,
+        };
+        let handle = record.instance.plugin_handle();
+        if !gui.is_api_supported(&handle, config) {
+            return Err(PluginError::NoWindow);
+        }
+        gui.create(&handle, config)
+            .map_err(|e| PluginError::Load(e.to_string()))?;
+        if let Ok(title) = CString::new(title) {
+            gui.suggest_title(&handle, &title);
+        }
+        gui.show(&handle)
+            .map_err(|e| PluginError::Load(e.to_string()))?;
+        record.gui_open = true;
+        Ok(())
+    }
+
+    /// Tell if the plugin of `owner` has a window.
+    pub fn has_window(&self, owner: Owner) -> bool {
+        self.records.get(&owner).is_some_and(|r| r.window)
+    }
+
+    fn entry(&mut self, path: &Path) -> Result<&PluginEntry, PluginError> {
+        if !self.entries.contains_key(path) {
+            let entry = load_entry(path)?;
+            self.entries.insert(path.to_owned(), entry);
+        }
+        Ok(&self.entries[path])
+    }
+
+    fn instantiate(
+        &mut self,
+        info: &PluginInfo,
+    ) -> Result<PluginInstance<SounderHost>, PluginError> {
+        let id = CString::new(info.id.as_str()).map_err(|e| PluginError::Load(e.to_string()))?;
+        let host_info = self.host_info.clone();
+        let entry = self.entry(&info.path)?;
+        PluginInstance::<SounderHost>::new(
+            |_| SharedState::new(),
+            |shared| MainState {
+                shared,
+                timers: RefCell::new(Vec::new()),
+                next_timer: Cell::new(1),
+            },
+            entry,
+            &id,
+            &host_info,
+        )
+        .map_err(|e| PluginError::Load(e.to_string()))
+    }
+
+    /// Make and start a new instance of `plugin` with the values `params`.
+    fn start(
+        &mut self,
+        owner: Owner,
+        plugin: &PluginRef,
+        params: &[f32],
+        sample_rate: u32,
+        role: Role,
+    ) -> Result<PluginProcessor, PluginError> {
+        let info = self
+            .catalog
+            .find(&plugin.id)
+            .cloned()
+            .ok_or_else(|| PluginError::NotFound(plugin.id.clone()))?;
+        let mut instance = self.instantiate(&info)?;
+        if let Some(state) = &plugin.state {
+            load_state(&mut instance, state);
+        }
+        // The values of the project win over the state: automation and MIDI learn change them.
+        let param_ids: Vec<ClapId> = plugin
+            .params
+            .iter()
+            .filter_map(|p| ClapId::from_raw(p.id))
+            .collect();
+        let channels = audio_channels(&mut instance, role);
+        let plugin_latency = extensions(&instance)
+            .and_then(|e| e.latency)
+            .map_or(0, |latency| latency.get(&instance.plugin_handle()));
+
+        let config = PluginAudioConfiguration {
+            sample_rate: f64::from(sample_rate),
+            min_frames_count: BLOCK_FRAMES as u32,
+            max_frames_count: BLOCK_FRAMES as u32,
+        };
+        let window = supports_window(&mut instance);
+        let processor = instance
+            .activate(|_, _| (), config)
+            .map_err(|e| PluginError::Load(e.to_string()))?;
+        let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
+        let alive = Arc::new(AtomicBool::new(true));
+        let key = self.next_key;
+        self.next_key += 1;
+        let mut processor = PluginProcessor::new(
+            key,
+            role,
+            Running {
+                processor: processor.into(),
+                param_ids,
+                channels,
+                changes: producer,
+            },
+            plugin_latency,
+            Arc::clone(&alive),
+        );
+        for (index, value) in params.iter().enumerate() {
+            processor.set_param(index, *value);
+        }
+        self.records.insert(
+            owner,
+            Record {
+                key,
+                plugin_id: plugin.id.clone(),
+                sample_rate,
+                latency: processor.latency(),
+                instance,
+                alive,
+                changes: consumer,
+                window,
+                gui_open: false,
+            },
+        );
+        self.missing.remove(&owner);
+        Ok(processor)
+    }
+
+    /// Give the processor of `owner`: a stand-in if the instance runs in the
+    /// graph now, or a new instance.
+    fn provide(
+        &mut self,
+        owner: Owner,
+        plugin: Option<&PluginRef>,
+        params: &[f32],
+        sample_rate: u32,
+        role: Role,
+    ) -> Option<PluginProcessor> {
+        let plugin = plugin?;
+        if let Some(record) = self.records.get(&owner) {
+            let same = record.plugin_id == plugin.id && record.sample_rate == sample_rate;
+            if same && record.alive.load(Ordering::Acquire) {
+                // The swap moves the running processor into the new graph.
+                return Some(PluginProcessor::stand_in(record.key, role, record.latency));
+            }
+            self.retire(owner);
+        }
+        match self.start(owner, plugin, params, sample_rate, role) {
+            Ok(processor) => Some(processor),
+            Err(error) => {
+                let reason = error.to_string();
+                if self.missing.insert(owner, reason.clone()).is_none() {
+                    self.messages
+                        .push(format!("Plugin {} does not run: {reason}", plugin.name));
+                }
+                None
+            }
+        }
+    }
+}
+
+impl PluginProvider for PluginHost {
+    fn effect(&mut self, device: &DeviceModel, sample_rate: u32) -> Box<dyn Device> {
+        match self.provide(
+            Owner::Device(device.id),
+            device.plugin.as_ref(),
+            &device.params,
+            sample_rate,
+            Role::Effect,
+        ) {
+            Some(processor) => Box::new(processor),
+            None => Box::new(MissingPlugin),
+        }
+    }
+
+    fn instrument(
+        &mut self,
+        track: TrackId,
+        instrument: &InstrumentModel,
+        sample_rate: u32,
+    ) -> Box<dyn Instrument> {
+        match self.provide(
+            Owner::Instrument(track),
+            instrument.plugin.as_ref(),
+            &instrument.params,
+            sample_rate,
+            Role::Instrument,
+        ) {
+            Some(processor) => Box::new(processor),
+            None => Box::new(MissingPlugin),
+        }
+    }
+}
+
+impl Drop for PluginHost {
+    fn drop(&mut self) {
+        for record in self.records.values_mut() {
+            close_gui(record);
+        }
+    }
+}
+
+fn extensions(instance: &PluginInstance<SounderHost>) -> Option<Extensions> {
+    instance.access_shared_handler(SharedState::extensions)
+}
+
+/// Read the parameter list of a plugin.
+fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<PluginParam> {
+    let Some(params) = extensions(instance).and_then(|e| e.params) else {
+        return Vec::new();
+    };
+    let handle = instance.plugin_handle();
+    let mut buffer = ParamInfoBuffer::new();
+    (0..params.count(&handle))
+        .filter_map(|index| {
+            let info = params.get_info(&handle, index, &mut buffer)?;
+            if info.flags.contains(ParamInfoFlags::IS_HIDDEN) {
+                return None;
+            }
+            Some(PluginParam {
+                id: info.id.get(),
+                name: String::from_utf8_lossy(info.name)
+                    .trim_end_matches('\0')
+                    .to_owned(),
+                min: info.min_value as f32,
+                max: info.max_value as f32,
+                default: info.default_value as f32,
+                stepped: info.flags.contains(ParamInfoFlags::IS_STEPPED),
+            })
+        })
+        .collect()
+}
+
+fn param_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f32> {
+    let params = extensions(instance)?.params?;
+    let id = ClapId::from_raw(id)?;
+    params
+        .get_value(&instance.plugin_handle(), id)
+        .map(|v| v as f32)
+}
+
+fn save_state(instance: &mut PluginInstance<SounderHost>) -> Option<Vec<u8>> {
+    let state = extensions(instance)?.state?;
+    let mut bytes = Vec::new();
+    state.save(&instance.plugin_handle(), &mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn load_state(instance: &mut PluginInstance<SounderHost>, bytes: &[u8]) {
+    if let Some(state) = extensions(instance).and_then(|e| e.state) {
+        let mut reader = Cursor::new(bytes);
+        if let Err(error) = state.load(&instance.plugin_handle(), &mut reader) {
+            tracing::warn!(%error, "A plugin did not load its saved state");
+        }
+    }
+}
+
+/// Give the channel counts of the main audio ports: (input, output).
+fn audio_channels(instance: &mut PluginInstance<SounderHost>, role: Role) -> (usize, usize) {
+    let default = match role {
+        Role::Effect => (2, 2),
+        Role::Instrument => (0, 2),
+    };
+    let Some(ports) = extensions(instance).and_then(|e| e.audio_ports) else {
+        return default;
+    };
+    let handle = instance.plugin_handle();
+    let mut buffer = AudioPortInfoBuffer::default();
+    let mut channels = |is_input: bool| {
+        if ports.count(&handle, is_input) == 0 {
+            return 0;
+        }
+        ports
+            .get(&handle, 0, is_input, &mut buffer)
+            .map_or(2, |info| (info.channel_count as usize).clamp(1, 2))
+    };
+    let inputs = channels(true);
+    let outputs = channels(false).max(1);
+    match role {
+        Role::Effect => (inputs, outputs),
+        Role::Instrument => (0, outputs),
+    }
+}
+
+fn run_timers(instance: &mut PluginInstance<SounderHost>, now: Instant) {
+    let Some(timer) = extensions(instance).and_then(|e| e.timer) else {
+        return;
+    };
+    let due: Vec<TimerId> = instance.access_handler(|main: &MainState| {
+        let mut timers = main.timers.borrow_mut();
+        timers
+            .iter_mut()
+            .filter(|t| t.next <= now)
+            .map(|t| {
+                t.next = now + t.period;
+                t.id
+            })
+            .collect()
+    });
+    for id in due {
+        timer.on_timer(&instance.plugin_handle(), id);
+    }
+}
+
+/// Tell if the plugin has a floating window for this system.
+fn supports_window(instance: &mut PluginInstance<SounderHost>) -> bool {
+    let Some(gui) = extensions(instance).and_then(|e| e.gui) else {
+        return false;
+    };
+    let Some(api_type) = GuiApiType::default_for_current_platform() else {
+        return false;
+    };
+    let config = GuiConfiguration {
+        api_type,
+        is_floating: true,
+    };
+    gui.is_api_supported(&instance.plugin_handle(), config)
+}
+
+fn close_gui(record: &mut Record) {
+    if !record.gui_open {
+        return;
+    }
+    if let Some(gui) = extensions(&record.instance).and_then(|e| e.gui) {
+        gui.destroy(&record.instance.plugin_handle());
+    }
+    record.gui_open = false;
+}

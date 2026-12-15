@@ -1,0 +1,223 @@
+//! Tests of the plugin host with the test plugins of `sounder-test-plugins`.
+
+mod common;
+
+use sounder_engine::PluginProvider;
+use sounder_model::{DeviceId, DeviceKind, DeviceModel, PluginRef, TrackId};
+use sounder_plugin::{BLOCK_FRAMES, Owner, PluginStatus};
+use sounder_test_plugins::{GAIN_ID, GAIN_LATENCY, SINE_ID};
+
+use common::{RATE, device, host, instrument};
+
+/// The parameter index of the gain in the test gain plugin.
+const GAIN: usize = 0;
+/// The parameter index of the mute switch in the test gain plugin.
+const MUTE: usize = 1;
+
+#[test]
+fn catalog_lists_both_test_plugins() {
+    let host = host();
+    let catalog = host.catalog();
+    assert_eq!(catalog.plugins().len(), 2);
+    assert!(catalog.find(SINE_ID).unwrap().is_instrument());
+    assert!(!catalog.find(GAIN_ID).unwrap().is_instrument());
+    assert_eq!(catalog.effects().count(), 1);
+    assert_eq!(catalog.instruments().count(), 1);
+}
+
+#[test]
+fn describe_gives_parameters_values_and_state() {
+    let mut host = host();
+    let (plugin, values) = host.describe(GAIN_ID).unwrap();
+    assert_eq!(plugin.name, "Sounder Test Gain");
+    let names: Vec<&str> = plugin.params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Gain", "Mute"]);
+    assert!(plugin.params[MUTE].stepped);
+    assert_eq!(values, [0.0, 0.0]);
+    assert!(plugin.state.is_some());
+    assert!(host.describe("org.example.none").is_err());
+}
+
+#[test]
+fn effect_reports_block_and_plugin_latency() {
+    let mut host = host();
+    let model = device(&mut host, 1, GAIN_ID);
+    let mut effect = host.effect(&model, RATE);
+    let latency = BLOCK_FRAMES + GAIN_LATENCY as usize;
+    assert_eq!(effect.latency() as usize, latency);
+
+    // An impulse comes out after exactly the latency.
+    let out: Vec<f32> = (0..latency + 10)
+        .map(|n| effect.process(if n == 0 { 1.0 } else { 0.0 }, 0.0).0)
+        .collect();
+    let first = out.iter().position(|s| *s != 0.0);
+    assert_eq!(first, Some(latency));
+    assert!((out[latency] - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn parameter_change_reaches_the_plugin() {
+    let mut host = host();
+    let model = device(&mut host, 1, GAIN_ID);
+    let mut effect = host.effect(&model, RATE);
+    effect.set_param(GAIN, -6.0206);
+    let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
+        .map(|_| effect.process(1.0, 1.0).0)
+        .collect();
+    assert!(
+        (out[BLOCK_FRAMES * 3] - 0.5).abs() < 1e-3,
+        "{}",
+        out[BLOCK_FRAMES * 3]
+    );
+    effect.set_param(MUTE, 1.0);
+    let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
+        .map(|_| effect.process(1.0, 1.0).0)
+        .collect();
+    assert_eq!(out[BLOCK_FRAMES * 3], 0.0);
+}
+
+#[test]
+fn instrument_plays_notes_in_time() {
+    let mut host = host();
+    let model = instrument(&mut host, SINE_ID);
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    assert_eq!(synth.latency() as usize, BLOCK_FRAMES);
+    for _ in 0..10 {
+        synth.next_frame();
+    }
+    synth.note_on(69, 100);
+    let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
+        .map(|_| synth.next_frame().0)
+        .collect();
+    // The note starts at frame 10 of the first block: one block later at the output.
+    let first = out.iter().position(|s| *s != 0.0).unwrap();
+    assert!(
+        (BLOCK_FRAMES..BLOCK_FRAMES + 12).contains(&first),
+        "first sound at {first}"
+    );
+    assert!(out.iter().any(|s| s.abs() > 0.01));
+
+    synth.release_all();
+    let tail: Vec<f32> = (0..RATE as usize).map(|_| synth.next_frame().0).collect();
+    assert!(
+        tail[tail.len() - 1].abs() < 1e-6,
+        "the note ends after the release"
+    );
+}
+
+#[test]
+fn second_compile_gets_a_stand_in_with_the_same_key() {
+    let mut host = host();
+    let model = device(&mut host, 4, GAIN_ID);
+    let first = host.effect(&model, RATE);
+    let second = host.effect(&model, RATE);
+    assert_eq!(first.instance_key(), second.instance_key());
+    assert_eq!(first.latency(), second.latency());
+    assert_eq!(
+        host.status(Owner::Device(DeviceId(4))),
+        Some(PluginStatus::Running)
+    );
+
+    // The real processor is gone: the next compile makes a new instance.
+    drop(first);
+    let third = host.effect(&model, RATE);
+    assert_ne!(third.instance_key(), second.instance_key());
+}
+
+#[test]
+fn new_sample_rate_makes_a_new_instance() {
+    let mut host = host();
+    let model = device(&mut host, 2, GAIN_ID);
+    let first = host.effect(&model, RATE);
+    let other = host.effect(&model, 44_100);
+    assert_ne!(first.instance_key(), other.instance_key());
+}
+
+#[test]
+fn state_survives_a_new_instance() {
+    let mut host = host();
+    let mut model = device(&mut host, 1, GAIN_ID);
+    let mut effect = host.effect(&model, RATE);
+    effect.set_param(GAIN, -12.0);
+    for _ in 0..BLOCK_FRAMES * 2 {
+        effect.process(0.0, 0.0);
+    }
+    host.store_states(&mut [&mut model], &mut []);
+    let state = model.plugin.as_ref().unwrap().state.clone().unwrap();
+    assert_eq!(state.len(), 16, "two f64 values");
+    let gain = f64::from_le_bytes(state[..8].try_into().unwrap());
+    assert!((gain + 12.0).abs() < 1e-9);
+
+    // A new host loads the state: the plugin starts at -12 dB without a parameter command.
+    let mut other = common::host();
+    model.params.clear();
+    let mut restored = other.effect(&model, RATE);
+    let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
+        .map(|_| restored.process(1.0, 1.0).0)
+        .collect();
+    assert!(
+        (out[BLOCK_FRAMES * 3] - 0.2512).abs() < 1e-3,
+        "{}",
+        out[BLOCK_FRAMES * 3]
+    );
+}
+
+#[test]
+fn missing_plugin_passes_signal_and_keeps_its_state() {
+    let mut host = host();
+    let model = DeviceModel {
+        id: DeviceId(9),
+        kind: DeviceKind::Plugin,
+        params: Vec::new(),
+        bypass: false,
+        plugin: Some(unknown_plugin()),
+    };
+    let mut effect = host.effect(&model, RATE);
+    assert_eq!(effect.process(0.3, -0.2), (0.3, -0.2));
+    assert!(matches!(
+        host.status(Owner::Device(DeviceId(9))),
+        Some(PluginStatus::Missing(_))
+    ));
+    assert_eq!(host.take_messages().len(), 1);
+    // A second compile gives no second message.
+    host.effect(&model, RATE);
+    assert!(host.take_messages().is_empty());
+    assert_eq!(model.plugin.unwrap().state, Some(vec![1, 2, 3]));
+}
+
+#[test]
+fn collect_frees_retired_instances() {
+    let mut host = host();
+    let model = device(&mut host, 1, GAIN_ID);
+    let effect = host.effect(&model, RATE);
+    host.collect(&[]);
+    assert_eq!(host.status(Owner::Device(DeviceId(1))), None);
+    drop(effect);
+    host.collect(&[]);
+    // The next use makes a new instance.
+    let again = host.effect(&model, RATE);
+    assert!(again.instance_key() > 0);
+}
+
+#[test]
+fn test_plugins_have_no_window() {
+    let mut host = host();
+    let model = device(&mut host, 1, GAIN_ID);
+    let _effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(1));
+    assert!(!host.has_window(owner));
+    assert!(!host.has_window(Owner::Device(DeviceId(77))));
+    assert!(host.open_window(owner, "Gain").is_err());
+}
+
+/// A plugin reference to a plugin that is not installed.
+fn unknown_plugin() -> PluginRef {
+    PluginRef {
+        id: "org.example.missing".into(),
+        name: "Missing".into(),
+        vendor: String::new(),
+        version: String::new(),
+        params: Vec::new(),
+        state: Some(vec![1, 2, 3]),
+    }
+}

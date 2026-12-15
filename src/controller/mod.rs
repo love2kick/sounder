@@ -17,7 +17,7 @@ use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
     EngineSettings, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization, Queued,
-    RecordedEvent, ReturnId, Status, TrackId, compile,
+    RecordedEvent, ReturnId, Status, TrackId, compile_with,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
@@ -25,6 +25,7 @@ use sounder_model::{
     AudioTimelineClip, AutomationTarget, ClipModel, History, Project, SlotClip, SlotModel,
     SlotState, TimelineClip, TimelineContent,
 };
+use sounder_plugin::{Catalog, PluginHost};
 
 use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
@@ -32,11 +33,13 @@ use crate::midi_io::MidiIo;
 mod automation;
 mod devices;
 mod midi;
+mod plugins;
 mod project;
 mod timeline;
 
 pub use automation::{ClipRef, ValueScale};
-pub use midi::{LearnTarget, instrument_params, midi_inputs, midi_outputs};
+pub use midi::{LearnTarget, midi_inputs, midi_outputs};
+pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
 
 /// The time between two tries to open the output again after a device loss.
@@ -137,11 +140,16 @@ pub struct Controller {
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
     file: project::ProjectState,
+    /// The plugin instances of the project.
+    plugins: PluginHost,
+    plugin_scan: plugins::PluginScan,
 }
 
 impl Controller {
     /// Make a controller. Call [`Controller::start_audio`] to start the output.
-    pub fn new(request: OutputRequest, importer: Importer) -> Self {
+    ///
+    /// `plugin_cache` is the folder for the plugin scan cache, or `None` for no cache.
+    pub fn new(request: OutputRequest, importer: Importer, plugin_cache: Option<PathBuf>) -> Self {
         Self {
             request,
             settings: EngineSettings::default(),
@@ -165,6 +173,8 @@ impl Controller {
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
             file: project::ProjectState::default(),
+            plugins: PluginHost::new(Catalog::default()),
+            plugin_scan: plugins::PluginScan::new(plugin_cache),
         }
     }
 
@@ -179,7 +189,10 @@ impl Controller {
         let (mut engine, mut handle) = Engine::new(rate as f32, &self.settings);
         engine.set_midi_clock(self.midi.clock());
         self.midi.connect_engine(&mut handle);
-        engine.set_graph(compile(&self.project, rate));
+        // The processors of the old engine are gone: all plugins start new, with their saved state.
+        self.plugins.retire_all();
+        self.plugins.collect(&[]);
+        engine.set_graph(compile_with(&self.project, rate, &mut self.plugins));
 
         // Clips with a different sample rate need a new import. They play when it is ready.
         let wrong_rate = |clip: &ClipModel| clip.sample_rate != rate;
@@ -242,6 +255,7 @@ impl Controller {
     /// finished imports, restart a lost output and follow the default device.
     pub fn tick(&mut self) {
         self.read_engine_status();
+        self.handle_plugins();
         self.handle_controls();
         self.handle_stream_events();
         while let Some(done) = self.importer.poll() {
@@ -788,6 +802,8 @@ impl Controller {
 
     /// Stop the output now and start it again on the next tick.
     fn restart_audio(&mut self) {
+        // The plugins of the next engine start from the current state.
+        self.store_plugin_states();
         self.audio = None;
         self.restart_at = Some(Instant::now());
     }
@@ -797,7 +813,8 @@ impl Controller {
     /// Use this for structural changes: tracks, return tracks and latency.
     fn rebuild_graph(&mut self) {
         if let Some(rate) = self.sample_rate() {
-            self.send(Command::SwapGraph(compile(&self.project, rate)));
+            let graph = compile_with(&self.project, rate, &mut self.plugins);
+            self.send(Command::SwapGraph(graph));
         }
     }
 
@@ -839,8 +856,14 @@ impl Controller {
             }
         }
         // Free the old graphs here: the audio thread never frees memory.
+        let mut freed = false;
         while let Some(graph) = audio.engine.pop_returned() {
             drop(graph);
+            freed = true;
+        }
+        if freed {
+            // The old graphs held plugin processors: their instances can go now.
+            self.collect_plugins();
         }
         for (track, event) in recorded {
             self.add_recorded(track, event);

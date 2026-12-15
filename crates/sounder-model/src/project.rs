@@ -9,6 +9,7 @@ use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
 use crate::midi::InstrumentModel;
+use crate::plugin::PluginRef;
 use crate::session::{SceneModel, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -568,6 +569,50 @@ impl Project {
         kind: DeviceKind,
         params: Vec<f32>,
     ) -> Option<DeviceId> {
+        self.push_device(target, kind, params, None)
+    }
+
+    /// Give all plugin devices and all plugin instruments, for a change of their saved state.
+    pub fn plugin_models_mut(
+        &mut self,
+    ) -> (Vec<&mut DeviceModel>, Vec<(TrackId, &mut InstrumentModel)>) {
+        let mut devices = Vec::new();
+        let mut instruments = Vec::new();
+        for track in &mut self.tracks {
+            devices.extend(track.devices.iter_mut().filter(|d| d.plugin.is_some()));
+            if let Some(instrument) = track.instrument.as_mut().filter(|i| i.plugin.is_some()) {
+                instruments.push((track.id, instrument));
+            }
+        }
+        for ret in &mut self.returns {
+            devices.extend(ret.devices.iter_mut().filter(|d| d.plugin.is_some()));
+        }
+        devices.extend(
+            self.master_devices
+                .iter_mut()
+                .filter(|d| d.plugin.is_some()),
+        );
+        (devices, instruments)
+    }
+
+    /// Add a plugin device at the end of the chain of a channel. Give its ID,
+    /// or `None` if the channel does not exist.
+    pub fn add_plugin_device(
+        &mut self,
+        target: ChannelTarget,
+        plugin: PluginRef,
+        params: Vec<f32>,
+    ) -> Option<DeviceId> {
+        self.push_device(target, DeviceKind::Plugin, params, Some(plugin))
+    }
+
+    fn push_device(
+        &mut self,
+        target: ChannelTarget,
+        kind: DeviceKind,
+        params: Vec<f32>,
+        plugin: Option<PluginRef>,
+    ) -> Option<DeviceId> {
         let id = DeviceId(self.next_device);
         let chain = self.devices_mut(target)?;
         chain.push(DeviceModel {
@@ -575,6 +620,7 @@ impl Project {
             kind,
             params,
             bypass: false,
+            plugin,
         });
         self.next_device += 1;
         Some(id)
@@ -828,6 +874,7 @@ mod tests {
                 kind: crate::InstrumentKind::Synth,
                 params: vec![0.0; 3],
                 sample: None,
+                plugin: None,
             },
         );
         assert!(!project.track(audio).unwrap().is_midi());

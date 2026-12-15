@@ -1,0 +1,351 @@
+//! The search for CLAP plugins and the plugin catalog.
+//!
+//! A scan finds the `.clap` files in the standard folders and reads the
+//! plugin descriptions of each file. A plugin can crash when it loads, so
+//! [`Scanner::Isolated`] reads each file in a child process: a crash stops
+//! only the child, and the file goes into the scan errors. A cache file keeps
+//! the results: a file with the same size and modification time is not read
+//! again.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use clack_host::prelude::PluginEntry;
+use serde::{Deserialize, Serialize};
+
+use crate::{PluginError, load_entry};
+
+/// The command line flag that makes the program scan one file and stop.
+pub const SCAN_FLAG: &str = "--clap-scan";
+
+/// The time between two checks of a child process.
+const CHILD_POLL: Duration = Duration::from_millis(10);
+
+/// The description of one plugin in a plugin file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInfo {
+    /// The plugin ID.
+    pub id: String,
+    /// The name for people.
+    pub name: String,
+    /// The vendor name.
+    pub vendor: String,
+    /// The plugin version.
+    pub version: String,
+    /// The plugin file.
+    pub path: PathBuf,
+    /// The CLAP feature words, for example `instrument` or `audio-effect`.
+    pub features: Vec<String>,
+}
+
+impl PluginInfo {
+    /// Tell if the plugin is an instrument.
+    pub fn is_instrument(&self) -> bool {
+        self.features.iter().any(|f| f == "instrument")
+    }
+}
+
+/// A plugin file that the scan could not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanError {
+    /// The plugin file.
+    pub path: PathBuf,
+    /// The reason.
+    pub message: String,
+}
+
+/// The known plugins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Catalog {
+    plugins: Vec<PluginInfo>,
+    errors: Vec<ScanError>,
+}
+
+impl Catalog {
+    /// Make a catalog from a list of plugins.
+    pub fn from_plugins(plugins: Vec<PluginInfo>) -> Self {
+        Self {
+            plugins,
+            errors: Vec::new(),
+        }
+    }
+
+    /// All plugins, sorted by name.
+    pub fn plugins(&self) -> &[PluginInfo] {
+        &self.plugins
+    }
+
+    /// The files that the scan could not read.
+    pub fn errors(&self) -> &[ScanError] {
+        &self.errors
+    }
+
+    /// Find a plugin by its ID.
+    pub fn find(&self, id: &str) -> Option<&PluginInfo> {
+        self.plugins.iter().find(|p| p.id == id)
+    }
+
+    /// The plugins that are not instruments.
+    pub fn effects(&self) -> impl Iterator<Item = &PluginInfo> {
+        self.plugins.iter().filter(|p| !p.is_instrument())
+    }
+
+    /// The instruments.
+    pub fn instruments(&self) -> impl Iterator<Item = &PluginInfo> {
+        self.plugins.iter().filter(|p| p.is_instrument())
+    }
+}
+
+/// How a scan reads a plugin file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scanner {
+    /// In this process. A crash of the plugin stops Sounder: use it for tests only.
+    InProcess,
+    /// In a child process: `program --clap-scan <file>`.
+    Isolated {
+        /// The program to start, normally the Sounder program itself.
+        program: PathBuf,
+        /// The longest time for one file.
+        timeout: Duration,
+    },
+}
+
+/// Give the standard CLAP folders of this system, then the folders in `CLAP_PATH`.
+pub fn standard_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(paths) = std::env::var_os("CLAP_PATH") {
+        folders.extend(std::env::split_paths(&paths));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        if let Some(home) = &home {
+            folders.push(home.join("Library/Audio/Plug-Ins/CLAP"));
+        }
+        folders.push(PathBuf::from("/Library/Audio/Plug-Ins/CLAP"));
+    } else if cfg!(windows) {
+        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
+            folders.push(PathBuf::from(common).join("CLAP"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            folders.push(PathBuf::from(local).join("Programs/Common/CLAP"));
+        }
+    } else {
+        if let Some(home) = &home {
+            folders.push(home.join(".clap"));
+        }
+        folders.push(PathBuf::from("/usr/lib/clap"));
+        folders.push(PathBuf::from("/usr/local/lib/clap"));
+    }
+    folders
+}
+
+/// Find all `.clap` files (and macOS bundles) in `folders` and their sub-folders.
+pub fn find_files(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut stack: Vec<PathBuf> = folders.to_vec();
+    while let Some(folder) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_clap = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("clap"));
+            if is_clap {
+                files.push(path);
+            } else if path.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Read the plugin descriptions of one file in this process.
+///
+/// # Errors
+///
+/// Gives an error if the file does not load or has no plugin factory.
+pub fn scan_file(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
+    describe_entry(&load_entry(path)?, path)
+}
+
+/// Read the plugin descriptions of a loaded entry. `path` is the file of the entry.
+///
+/// # Errors
+///
+/// Gives an error if the entry has no plugin factory.
+pub fn describe_entry(entry: &PluginEntry, path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
+    let factory = entry
+        .get_plugin_factory()
+        .ok_or_else(|| PluginError::Load("the file has no plugin factory".into()))?;
+    let text = |value: Option<&std::ffi::CStr>| {
+        value.map_or_else(String::new, |v| v.to_string_lossy().into_owned())
+    };
+    let plugins = factory
+        .plugin_descriptors()
+        .filter_map(|descriptor| {
+            let id = descriptor.id()?.to_string_lossy().into_owned();
+            Some(PluginInfo {
+                name: text(descriptor.name()).trim().to_owned(),
+                vendor: text(descriptor.vendor()),
+                version: text(descriptor.version()),
+                features: descriptor
+                    .features()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .collect(),
+                path: path.to_owned(),
+                id,
+            })
+        })
+        .collect();
+    Ok(plugins)
+}
+
+/// Scan one file and give the result as text for the parent process.
+///
+/// The program calls this for [`SCAN_FLAG`] and writes the text to its output.
+pub fn scan_output(path: &Path) -> String {
+    let result = scan_file(path).map_err(|e| e.to_string());
+    ron::to_string(&result).unwrap_or_else(|e| format!("Err(\"{e}\")"))
+}
+
+/// One file in the scan cache.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CacheEntry {
+    path: PathBuf,
+    /// The modification time in nanoseconds since 1970.
+    modified: u64,
+    size: u64,
+    result: Result<Vec<PluginInfo>, String>,
+}
+
+/// Scan `folders`.
+///
+/// With `cache`, a file with the same size and modification time as in the
+/// cache is not read again. `rescan` ignores the cache. The cache file gets
+/// the new results.
+pub fn scan(folders: &[PathBuf], scanner: &Scanner, cache: Option<&Path>, rescan: bool) -> Catalog {
+    let old: Vec<CacheEntry> = cache
+        .filter(|_| !rescan)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| ron::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut entries = Vec::new();
+    for path in find_files(folders) {
+        let (modified, size) = file_stamp(&path);
+        let cached = old
+            .iter()
+            .find(|e| e.path == path && e.modified == modified && e.size == size);
+        let result = match cached {
+            Some(entry) => entry.result.clone(),
+            None => match scanner {
+                Scanner::InProcess => scan_file(&path).map_err(|e| e.to_string()),
+                Scanner::Isolated { program, timeout } => scan_isolated(program, &path, *timeout),
+            },
+        };
+        entries.push(CacheEntry {
+            path,
+            modified,
+            size,
+            result,
+        });
+    }
+    if let Some(path) = cache {
+        write_cache(path, &entries);
+    }
+
+    let mut catalog = Catalog::default();
+    for entry in entries {
+        match entry.result {
+            Ok(plugins) => catalog.plugins.extend(plugins),
+            Err(message) => catalog.errors.push(ScanError {
+                path: entry.path,
+                message,
+            }),
+        }
+    }
+    catalog.plugins.sort_by_key(|p| p.name.to_lowercase());
+    // Two files with the same plugin: the first file wins.
+    let mut seen = Vec::new();
+    catalog.plugins.retain(|p| {
+        let new = !seen.contains(&p.id);
+        seen.push(p.id.clone());
+        new
+    });
+    catalog
+}
+
+fn write_cache(path: &Path, entries: &[CacheEntry]) {
+    let Ok(text) = ron::to_string(entries) else {
+        return;
+    };
+    if let Some(folder) = path.parent() {
+        let _ = fs::create_dir_all(folder);
+    }
+    if let Err(error) = fs::write(path, text) {
+        tracing::warn!(%error, "Cannot write the plugin scan cache");
+    }
+}
+
+fn file_stamp(path: &Path) -> (u64, u64) {
+    let Ok(metadata) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_nanos() as u64);
+    (modified, metadata.len())
+}
+
+/// Scan one file in a child process. A crash or a timeout gives an error.
+fn scan_isolated(
+    program: &Path,
+    path: &Path,
+    timeout: Duration,
+) -> Result<Vec<PluginInfo>, String> {
+    let mut child = Command::new(program)
+        .arg(SCAN_FLAG)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start the scan process: {e}"))?;
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < timeout => thread::sleep(CHILD_POLL),
+            Ok(None) => {
+                // Stop only our own child process.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "the plugin did not answer in {} s",
+                    timeout.as_secs()
+                ));
+            }
+            Err(error) => return Err(format!("cannot check the scan process: {error}")),
+        }
+    };
+    let mut output = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut output);
+    }
+    if !status.success() {
+        return Err(format!("the plugin stopped the scan process ({status})"));
+    }
+    let line = output.lines().last().unwrap_or_default();
+    ron::from_str::<Result<Vec<PluginInfo>, String>>(line)
+        .map_err(|e| format!("the scan process gave no result: {e}"))?
+}

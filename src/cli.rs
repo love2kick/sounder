@@ -19,6 +19,11 @@ pub struct Cli {
     #[arg(long, value_name = "FRAMES", value_parser = clap::value_parser!(u32).range(16..=8192))]
     pub block_size: Option<u32>,
 
+    /// Read the plugin descriptions of one CLAP file and stop. The plugin scan
+    /// starts Sounder with this flag in a child process.
+    #[arg(long = "clap-scan", value_name = "FILE", hide = true)]
+    pub clap_scan: Option<PathBuf>,
+
     /// Show the output devices and stop.
     #[arg(long)]
     pub list_devices: bool,

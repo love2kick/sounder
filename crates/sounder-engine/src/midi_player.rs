@@ -174,15 +174,18 @@ impl MidiPlayer {
 
         if self.generation != Some(transport.generation) || !self.playing {
             // A jump: end the notes and continue at the new position without
-            // the notes that started before it.
+            // the notes that started before it. The notes in the read-ahead
+            // window are not heard yet: they start now, a bit late, instead
+            // of not at all (for example a note at the play start).
             self.end_all(out);
             self.generation = Some(transport.generation);
             self.playing = true;
             self.pass = pass;
+            let first = (position - transport.read_ahead).max(0.0);
             self.cursor = self
                 .clip
                 .notes()
-                .partition_point(|n| n.start < position - EPSILON);
+                .partition_point(|n| n.start < first - EPSILON);
         } else if pass != self.pass {
             // The loop wraps: the notes end at the loop end.
             self.end_all(out);
@@ -259,6 +262,7 @@ mod tests {
             generation: transport.generation(),
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
+            read_ahead: 0.0,
         }
     }
 
@@ -319,6 +323,33 @@ mod tests {
                 (1_600, off(64))
             ]
         );
+    }
+
+    #[test]
+    fn read_ahead_keeps_note_at_play_start() {
+        // The graph reads 4 ticks ahead (100 samples of latency): the note at
+        // tick 0 is in the read-ahead window at the play start, so it plays.
+        let mut player = MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), 0.0, 960.0);
+        let mut t = transport();
+        t.play();
+        let mut buffer = NoteBuffer::default();
+        let ahead = TransportFrame {
+            position: t.position() + 4.0,
+            read_ahead: 4.0,
+            ..frame_of(&t)
+        };
+        player.next_frame(&ahead, &mut buffer);
+        assert_eq!(buffer.events(), [on(60, 100)]);
+
+        // Without the read-ahead window, a jump to tick 4 skips the note.
+        let mut player = MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), 0.0, 960.0);
+        let mut buffer = NoteBuffer::default();
+        let jump = TransportFrame {
+            position: 4.0,
+            ..frame_of(&t)
+        };
+        player.next_frame(&jump, &mut buffer);
+        assert!(buffer.events().is_empty());
     }
 
     #[test]
