@@ -5,12 +5,13 @@
 use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
+use sounder_core::midi::ControlKind;
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
 };
-use sounder_model::{AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind};
+use sounder_model::{AutomationOwner, AutomationTarget, ClipId, FollowAction, FollowKind, Monitor};
 
 use crate::controller::ClipRef;
 use crate::project_io::{ExportRange, ExportRequest};
@@ -58,8 +59,13 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   notes <CLIP>        Show the notes of a MIDI clip with their numbers.
   addnote <CLIP> <POS> <TICKS> <PITCH> [VEL]  Add a note. 960 ticks are one quarter note.
   delnote <CLIP> <N>  Remove note N.
-  quantize <CLIP> <Q> [STRENGTH] [ends]  Move the notes to the grid Q (1/16, 1/8, 1/4, 1, 2, 4).
-                      STRENGTH is 0 to 100 % (default 100). `ends` also moves the note ends.
+  quantize <CLIP> <Q> [STRENGTH] [ends] [swing=S]  Move the notes to the grid Q (1/16, 1/8,
+                      1/4, 1, 2, 4). STRENGTH is 0 to 100 % (default 100). `ends` also moves the
+                      note ends. `swing=S` moves each second grid step later (0 to 100 %).
+  legato <CLIP>       Make each note end at the start of the next note.
+  humanize <CLIP> <TICKS> <VEL>  Move the notes by at most TICKS and change the velocities
+                      by at most VEL, by chance.
+  exportmidi <CLIP> <PATH>  Write the clip as a standard MIDI file (.mid).
 Automation (OWNER is a track like 3, or a slot TRACK:SCENE for clip envelopes;
 TARGET is volume, pan, mute, send:r1, d3:2 (device d3, parameter 2) or inst:4;
 POS is on the timeline for a track, from the clip start for a slot):
@@ -130,16 +136,24 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
-MIDI (the armed MIDI track gets the MIDI input):
+MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
   miditrack synth|sampler|none  Add a MIDI track with an instrument (or none) and arm it.
   instrument <TRACK> synth|sampler|none  Replace or remove the instrument of a MIDI track.
-  mididevices         Show the MIDI input and output ports with their numbers.
-  midiin <N>|off      Use MIDI input port N, or close the input.
-  midiout <N>|off     Use MIDI output port N, or close the output.
-  arm <TRACK> on|off  Arm a track for recording. A MIDI track takes the arm from the other MIDI tracks.
-  sendout <TRACK> on|off   Also send the notes of a track to the MIDI output.
-  note <PITCH> [VEL]  Start a note on the armed track, for example `note 60 100`.
-  noteoff <PITCH>     End a note on the armed track.
+  mididevices         Show the MIDI ports with their numbers and the open ports.
+  midiin <N> [off]    Open MIDI input port N, or close it. `midiin off` closes all inputs.
+  midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
+  arm <TRACK> on|off  Arm a track for recording. More than one track can be armed.
+  monitor <TRACK> in|auto|off  Play the MIDI input always, when armed, or never.
+  midiroute <TRACK> in all|keyboard|<N> [CH|all]   Set the MIDI input port and channel.
+  midiroute <TRACK> out off|all|<N> [CH]           Set the MIDI output port and channel.
+  sendout <TRACK> on|off   Send the MIDI events of a track to all output ports on channel 1.
+  clock <N> on|off    Send the MIDI clock to output port N.
+  follow <N>|off      Follow the MIDI clock of input port N: tempo, start, stop, position.
+  note <PITCH> [VEL]  Start a note on the computer keyboard input, for example `note 60 100`.
+  noteoff <PITCH>     End a note on the computer keyboard input.
+  bend <VALUE>        Send a pitch bend from -8192 to 8191 on the computer keyboard input.
+  cc <N> <VALUE>      Send controller N (for example 1: mod wheel, 64: sustain) with a value.
+  overdub on|off      Record the MIDI input of the armed tracks into the session clips that play.
   record <TRACK> <SCENE>   Record MIDI into an empty slot. `launch` on the slot ends it.
   recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
   params <TRACK>      Show the instrument parameters of a MIDI track.
@@ -311,8 +325,8 @@ pub enum ConsoleCommand {
     },
     /// Remove a note (index from 0) of a MIDI clip.
     DeleteNote(ClipRef, usize),
-    /// Quantize the notes of a MIDI clip: grid, strength from 0 to 1, note ends too.
-    Quantize(ClipRef, Quantization, f32, bool),
+    /// Quantize the notes of a MIDI clip: grid, strength from 0 to 1, swing from 0 to 1, note ends too.
+    Quantize(ClipRef, Quantization, f32, f32, bool),
     /// Show the automation lanes of a track or a slot.
     Automation(AutomationOwner),
     /// Add an automation point.
@@ -399,14 +413,34 @@ pub enum ConsoleCommand {
     Instrument(TrackId, Option<InstrumentKind>),
     /// Show the MIDI ports.
     MidiDevices,
-    /// Open MIDI input port N (from 1), or close the input (`None`).
-    MidiIn(Option<usize>),
-    /// Open MIDI output port N (from 1), or close the output (`None`).
-    MidiOut(Option<usize>),
-    /// Arm or disarm a MIDI track.
+    /// Open (`true`) or close MIDI input port N (from 0). `None` closes all inputs.
+    MidiIn(Option<usize>, bool),
+    /// Open (`true`) or close MIDI output port N (from 0). `None` closes all outputs.
+    MidiOut(Option<usize>, bool),
+    /// Arm or disarm a track.
     Arm(TrackId, bool),
-    /// Send the notes of a track to the MIDI output, or stop it.
+    /// Set when a MIDI track plays its MIDI input.
+    Monitor(TrackId, Monitor),
+    /// Set the MIDI input of a track: the port and the channel (from 0, `None` for all).
+    InputRoute(TrackId, PortChoice, Option<u8>),
+    /// Set the MIDI output of a track: the port (`None` for off) and the channel (from 0).
+    OutputRoute(TrackId, Option<PortChoice>, u8),
+    /// Send the MIDI events of a track to all output ports on channel 1, or stop it.
     SendOut(TrackId, bool),
+    /// Send the MIDI clock to output port N (from 0), or stop it.
+    Clock(usize, bool),
+    /// Follow the MIDI clock of input port N (from 0), or stop the follow.
+    Follow(Option<usize>),
+    /// Send a controller value on the computer keyboard input.
+    Control(ControlKind, u16),
+    /// Turn the overdub on or off.
+    Overdub(bool),
+    /// Make each note of a MIDI clip end at the next note.
+    Legato(ClipRef),
+    /// Move the notes of a MIDI clip by chance: at most the ticks, at most the velocity.
+    Humanize(ClipRef, f64, u8),
+    /// Write a MIDI clip as a MIDI file.
+    ExportMidi(ClipRef, PathBuf),
     /// Start a note on the armed track (pitch, velocity).
     Note(u8, u8),
     /// End a note on the armed track.
@@ -822,9 +856,16 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("delnote", [clip, number]) => {
             ConsoleCommand::DeleteNote(parse_clip_ref(clip)?, parse_position(number)?)
         }
-        ("quantize", [clip, grid, rest @ ..]) if rest.len() <= 2 => {
+        ("quantize", [clip, grid, rest @ ..]) if rest.len() <= 3 => {
             let ends = rest.contains(&"ends");
-            let strength = match rest.iter().find(|word| **word != "ends") {
+            let swing = match rest.iter().find_map(|word| word.strip_prefix("swing=")) {
+                Some(value) => parse_percent(value)?,
+                None => 0.0,
+            };
+            let strength = match rest
+                .iter()
+                .find(|word| **word != "ends" && !word.starts_with("swing="))
+            {
                 Some(value) => parse_percent(value)?,
                 None => 1.0,
             };
@@ -832,8 +873,18 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
                 parse_clip_ref(clip)?,
                 parse_quantization(grid)?,
                 strength,
+                swing,
                 ends,
             )
+        }
+        ("legato", [clip]) => ConsoleCommand::Legato(parse_clip_ref(clip)?),
+        ("humanize", [clip, ticks, velocity]) => ConsoleCommand::Humanize(
+            parse_clip_ref(clip)?,
+            parse_ticks(ticks)?,
+            parse_midi_value(velocity)?,
+        ),
+        ("exportmidi", [clip, path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::ExportMidi(parse_clip_ref(clip)?, PathBuf::from(path.join(" ")))
         }
         ("auto", [owner]) => ConsoleCommand::Automation(parse_owner(owner)?),
         ("autopoint", [owner, target, position, value]) => ConsoleCommand::AutoPoint(
@@ -948,14 +999,55 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::Instrument(parse_track(track)?, parse_instrument(kind)?)
         }
         ("mididevices", []) => ConsoleCommand::MidiDevices,
-        ("midiin", ["off"]) => ConsoleCommand::MidiIn(None),
-        ("midiin", [port]) => ConsoleCommand::MidiIn(Some(parse_port(port)?)),
-        ("midiout", ["off"]) => ConsoleCommand::MidiOut(None),
-        ("midiout", [port]) => ConsoleCommand::MidiOut(Some(parse_port(port)?)),
+        ("midiin", ["off"]) => ConsoleCommand::MidiIn(None, false),
+        ("midiin", [port]) => ConsoleCommand::MidiIn(Some(parse_port(port)?), true),
+        ("midiin", [port, "off"]) => ConsoleCommand::MidiIn(Some(parse_port(port)?), false),
+        ("midiout", ["off"]) => ConsoleCommand::MidiOut(None, false),
+        ("midiout", [port]) => ConsoleCommand::MidiOut(Some(parse_port(port)?), true),
+        ("midiout", [port, "off"]) => ConsoleCommand::MidiOut(Some(parse_port(port)?), false),
         ("arm", [track, state]) => ConsoleCommand::Arm(parse_track(track)?, parse_on_off(state)?),
+        ("monitor", [track, mode]) => ConsoleCommand::Monitor(
+            parse_track(track)?,
+            Monitor::parse(mode).ok_or("The monitor setting is in, auto or off.")?,
+        ),
+        ("midiroute", [track, "in", port, rest @ ..]) if rest.len() <= 1 => {
+            let channel = match rest {
+                [] | ["all"] => None,
+                [channel] => Some(parse_channel(channel)?),
+                _ => None,
+            };
+            ConsoleCommand::InputRoute(parse_track(track)?, parse_port_choice(port)?, channel)
+        }
+        ("midiroute", [track, "out", "off"]) => {
+            ConsoleCommand::OutputRoute(parse_track(track)?, None, 0)
+        }
+        ("midiroute", [track, "out", port, rest @ ..]) if rest.len() <= 1 => {
+            let channel = rest.first().map(|c| parse_channel(c)).transpose()?;
+            let port = parse_port_choice(port)?;
+            if port == PortChoice::Keyboard {
+                return Err("The computer keyboard is an input.".into());
+            }
+            ConsoleCommand::OutputRoute(parse_track(track)?, Some(port), channel.unwrap_or(0))
+        }
         ("sendout", [track, state]) => {
             ConsoleCommand::SendOut(parse_track(track)?, parse_on_off(state)?)
         }
+        ("clock", [port, state]) => ConsoleCommand::Clock(parse_port(port)?, parse_on_off(state)?),
+        ("follow", ["off"]) => ConsoleCommand::Follow(None),
+        ("follow", [port]) => ConsoleCommand::Follow(Some(parse_port(port)?)),
+        ("bend", [value]) => {
+            let value: i32 = value
+                .parse()
+                .ok()
+                .filter(|v| (-8192..=8191).contains(v))
+                .ok_or("The pitch bend is from -8192 to 8191.")?;
+            ConsoleCommand::Control(ControlKind::PitchBend, (value + 8192) as u16)
+        }
+        ("cc", [number, value]) => ConsoleCommand::Control(
+            ControlKind::Cc(parse_midi_value(number)?),
+            u16::from(parse_midi_value(value)?),
+        ),
+        ("overdub", [state]) => ConsoleCommand::Overdub(parse_on_off(state)?),
         ("note", [pitch]) => ConsoleCommand::Note(parse_midi_value(pitch)?, 100),
         ("note", [pitch, velocity]) => {
             ConsoleCommand::Note(parse_midi_value(pitch)?, parse_velocity(velocity)?)
@@ -1012,6 +1104,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
+            | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
+            | "humanize" | "exportmidi"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
             | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
@@ -1077,6 +1171,35 @@ fn parse_repeats(value: &str) -> Result<u32, String> {
         return Err("The number of times must be 1 to 256.".into());
     }
     Ok(times)
+}
+
+/// A MIDI port in a route command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortChoice {
+    /// All open ports.
+    All,
+    /// The computer keyboard input.
+    Keyboard,
+    /// Port N (from 0) of the system port list.
+    Port(usize),
+}
+
+fn parse_port_choice(value: &str) -> Result<PortChoice, String> {
+    match value {
+        "all" => Ok(PortChoice::All),
+        "keyboard" => Ok(PortChoice::Keyboard),
+        _ => parse_port(value).map(PortChoice::Port),
+    }
+}
+
+/// Read a MIDI channel from 1 to 16. Give it from 0.
+fn parse_channel(value: &str) -> Result<u8, String> {
+    value
+        .parse::<u8>()
+        .ok()
+        .filter(|c| (1..=16).contains(c))
+        .map(|c| c - 1)
+        .ok_or_else(|| format!("`{value}` is not a MIDI channel from 1 to 16."))
 }
 
 fn parse_on_off(value: &str) -> Result<bool, String> {
@@ -1883,10 +2006,62 @@ mod tests {
             )))
         );
         assert!(parse("instrument 4 plugin").is_err());
-        assert_eq!(parse("midiin 2"), Ok(Some(ConsoleCommand::MidiIn(Some(1)))));
+        assert_eq!(
+            parse("midiin 2"),
+            Ok(Some(ConsoleCommand::MidiIn(Some(1), true)))
+        );
+        assert_eq!(
+            parse("midiin 2 off"),
+            Ok(Some(ConsoleCommand::MidiIn(Some(1), false)))
+        );
         assert_eq!(
             parse("midiout off"),
-            Ok(Some(ConsoleCommand::MidiOut(None)))
+            Ok(Some(ConsoleCommand::MidiOut(None, false)))
+        );
+        assert_eq!(
+            parse("monitor 3 in"),
+            Ok(Some(ConsoleCommand::Monitor(TrackId(3), Monitor::In)))
+        );
+        assert_eq!(
+            parse("midiroute 3 in 2 10"),
+            Ok(Some(ConsoleCommand::InputRoute(
+                TrackId(3),
+                PortChoice::Port(1),
+                Some(9)
+            )))
+        );
+        assert_eq!(
+            parse("midiroute 3 in keyboard"),
+            Ok(Some(ConsoleCommand::InputRoute(
+                TrackId(3),
+                PortChoice::Keyboard,
+                None
+            )))
+        );
+        assert_eq!(
+            parse("midiroute 3 out all 16"),
+            Ok(Some(ConsoleCommand::OutputRoute(
+                TrackId(3),
+                Some(PortChoice::All),
+                15
+            )))
+        );
+        assert!(parse("midiroute 3 out keyboard").is_err());
+        assert!(parse("midiroute 3 in all 17").is_err());
+        assert_eq!(
+            parse("bend -8192"),
+            Ok(Some(ConsoleCommand::Control(ControlKind::PitchBend, 0)))
+        );
+        assert_eq!(
+            parse("cc 64 127"),
+            Ok(Some(ConsoleCommand::Control(ControlKind::Cc(64), 127)))
+        );
+        assert!(parse("bend 9000").is_err());
+        assert_eq!(parse("overdub on"), Ok(Some(ConsoleCommand::Overdub(true))));
+        assert_eq!(parse("follow off"), Ok(Some(ConsoleCommand::Follow(None))));
+        assert_eq!(
+            parse("clock 1 on"),
+            Ok(Some(ConsoleCommand::Clock(0, true)))
         );
         assert!(parse("midiin 0").is_err());
         assert_eq!(
@@ -2064,11 +2239,12 @@ mod tests {
             )))
         );
         assert_eq!(
-            parse("quantize c4 1/16 50 ends"),
+            parse("quantize c4 1/16 50 ends swing=40"),
             Ok(Some(ConsoleCommand::Quantize(
                 ClipRef::Timeline(ClipId(4)),
                 Quantization::Sixteenth,
                 0.5,
+                0.4,
                 true
             )))
         );
@@ -2078,7 +2254,16 @@ mod tests {
                 ClipRef::Slot(TrackId(3), 0),
                 Quantization::Eighth,
                 1.0,
+                0.0,
                 false
+            )))
+        );
+        assert_eq!(
+            parse("humanize c4 10 20"),
+            Ok(Some(ConsoleCommand::Humanize(
+                ClipRef::Timeline(ClipId(4)),
+                10.0,
+                20
             )))
         );
         assert!(parse("quantize c4 1/16 150").is_err());

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::plugin::PluginRef;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
+use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
 
 /// One note of a MIDI clip.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -20,11 +21,13 @@ pub struct Note {
     pub velocity: u8,
 }
 
-/// A MIDI clip: notes in a range of ticks.
+/// A MIDI clip: notes and controller values in a range of ticks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MidiClipData", into = "MidiClipData")]
 pub struct MidiClip {
     notes: Vec<Note>,
+    /// The controller values, sorted by tick.
+    controls: Vec<ControlPoint>,
     /// The clip length in ticks.
     length: f64,
     /// Tells if the content repeats.
@@ -47,6 +50,7 @@ impl MidiClip {
         notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
         Self {
             notes,
+            controls: Vec::new(),
             length,
             looped,
         }
@@ -57,14 +61,46 @@ impl MidiClip {
         &self.notes
     }
 
+    /// The controller values, sorted by tick.
+    pub fn controls(&self) -> &[ControlPoint] {
+        &self.controls
+    }
+
+    /// Give a copy with other controller values. The values outside the
+    /// clip are removed, the others are sorted by tick and limited to the
+    /// range of their kind.
+    pub fn with_controls(&self, mut controls: Vec<ControlPoint>) -> Self {
+        controls.retain(|c| c.tick >= 0.0 && c.tick < self.length);
+        for control in &mut controls {
+            control.value = control.value.min(control.kind.max());
+        }
+        // A stable sort keeps the order of values at the same tick.
+        controls.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+        Self {
+            controls,
+            ..self.clone()
+        }
+    }
+
+    /// The kinds of controller that the clip has, each one time, sorted.
+    pub fn control_kinds(&self) -> Vec<ControlKind> {
+        let mut kinds: Vec<ControlKind> = self.controls.iter().map(|c| c.kind).collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
     /// The clip length in ticks.
     pub fn length(&self) -> f64 {
         self.length
     }
 
-    /// Give a copy with other notes. The length and the loop do not change.
+    /// Give a copy with other notes. The length, the loop and the controller values do not change.
     pub fn with_notes(&self, notes: Vec<Note>) -> Self {
-        Self::new(notes, self.length, self.looped)
+        Self {
+            controls: self.controls.clone(),
+            ..Self::new(notes, self.length, self.looped)
+        }
     }
 
     /// Give a copy with the note starts moved to the nearest step of `step` ticks.
@@ -86,7 +122,7 @@ impl MidiClip {
                 }
             })
             .collect();
-        Self::new(notes, self.length, self.looped)
+        self.with_notes(notes)
     }
 }
 
@@ -97,13 +133,15 @@ impl MidiClip {
 #[derive(Clone, Serialize, Deserialize)]
 struct MidiClipData {
     notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    controls: Vec<ControlPoint>,
     length: f64,
     looped: bool,
 }
 
 impl From<MidiClipData> for MidiClip {
     fn from(data: MidiClipData) -> Self {
-        Self::new(data.notes, data.length, data.looped)
+        Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
     }
 }
 
@@ -111,6 +149,7 @@ impl From<MidiClip> for MidiClipData {
     fn from(clip: MidiClip) -> Self {
         Self {
             notes: clip.notes,
+            controls: clip.controls,
             length: clip.length,
             looped: clip.looped,
         }
@@ -120,14 +159,16 @@ impl From<MidiClip> for MidiClipData {
 /// Move notes toward the nearest steps of a grid.
 ///
 /// `step` is the grid step in ticks. `strength` is the part of the way to the
-/// grid step, from 0 to 1 (1 puts the notes on the grid). With `ends`, the
-/// note ends also move. A note end that comes at or before its start gets one
-/// step of length. A start that comes at or after `length` (the clip end)
+/// grid step, from 0 to 1 (1 puts the notes on the grid). `swing` moves each
+/// second grid step later by a part of half a step, from 0 to 1. With `ends`,
+/// the note ends also move. A note end that comes at or before its start gets
+/// one step of length. A start that comes at or after `length` (the clip end)
 /// goes to 0: the next loop of the clip.
 pub fn quantize_notes(
     notes: &[Note],
     step: f64,
     strength: f32,
+    swing: f32,
     ends: bool,
     length: f64,
 ) -> Vec<Note> {
@@ -135,7 +176,17 @@ pub fn quantize_notes(
         return notes.to_vec();
     }
     let strength = f64::from(strength.clamp(0.0, 1.0));
-    let toward_grid = |tick: f64| tick + ((tick / step).round() * step - tick) * strength;
+    let swing = f64::from(swing.clamp(0.0, 1.0)) * step * 0.5;
+    let grid = |tick: f64| {
+        let index = (tick / step).round();
+        index * step
+            + if index.rem_euclid(2.0) == 1.0 {
+                swing
+            } else {
+                0.0
+            }
+    };
+    let toward_grid = |tick: f64| tick + (grid(tick) - tick) * strength;
     notes
         .iter()
         .map(|note| {
@@ -157,6 +208,76 @@ pub fn quantize_notes(
         .collect()
 }
 
+/// Make each note end at the start of the next later note. The last notes end at `length`.
+///
+/// Notes that start at the same tick (a chord) end at the same tick.
+pub fn legato_notes(notes: &[Note], length: f64) -> Vec<Note> {
+    notes
+        .iter()
+        .map(|note| {
+            let next = notes
+                .iter()
+                .map(|n| n.start)
+                .filter(|&start| start > note.start + 1e-6)
+                .fold(length, f64::min);
+            Note {
+                length: (next - note.start).max(1.0),
+                ..*note
+            }
+        })
+        .collect()
+}
+
+/// Move the notes and change their velocities by random amounts.
+///
+/// Each start moves by at most `timing` ticks to each side and each velocity
+/// changes by at most `velocity` to each side. The same `seed` gives the same
+/// result. The notes stay in the clip of `length` ticks.
+pub fn humanize_notes(
+    notes: &[Note],
+    timing: f64,
+    velocity: u8,
+    seed: u64,
+    length: f64,
+) -> Vec<Note> {
+    let mut random = Random::new(seed);
+    notes
+        .iter()
+        .map(|note| {
+            let shift = (random.next_f64() * 2.0 - 1.0) * timing;
+            let start = (note.start + shift).clamp(0.0, (length - 1.0).max(0.0));
+            let change = ((random.next_f64() * 2.0 - 1.0) * f64::from(velocity)).round() as i32;
+            Note {
+                start,
+                length: note.length.min(length - start).max(1.0),
+                velocity: (i32::from(note.velocity) + change).clamp(1, 127) as u8,
+                ..*note
+            }
+        })
+        .collect()
+}
+
+/// A small random number generator (xorshift64*): the same seed gives the same numbers.
+#[derive(Debug, Clone, Copy)]
+pub struct Random(u64);
+
+impl Random {
+    /// Make a generator. A seed of 0 is changed to 1: xorshift cannot use 0.
+    pub fn new(seed: u64) -> Self {
+        Self(seed.max(1))
+    }
+
+    /// Give the next number from 0 (included) to 1 (excluded).
+    pub fn next_f64(&mut self) -> f64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        (x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
 /// A MIDI clip on the timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MidiArrangementClip {
@@ -173,48 +294,74 @@ pub struct MidiArrangementClip {
     pub offset: f64,
 }
 
-/// A note event that the engine recorded.
+/// A MIDI event that the engine recorded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecordedEvent {
     /// The transport position of the event in ticks.
     pub tick: f64,
-    /// The MIDI note number.
-    pub pitch: u8,
-    /// The velocity from 1 to 127, or 0 for a note end.
-    pub velocity: u8,
+    /// The event.
+    pub event: MidiEvent,
+    /// The slot (scene index) and the content position in ticks of the
+    /// session clip that played during an overdub, or `None`.
+    pub overdub: Option<(usize, f64)>,
 }
 
 /// Make the notes of a recording from its note events.
 ///
 /// `start` and `end` are the transport positions of the recording in ticks.
 /// The note starts are from `start`. A note without an end ends at `end`.
-/// Events outside the range are ignored. A note end without a start is ignored.
+/// Events outside the range are ignored. A note end without a start is
+/// ignored. A note end before its start (after a loop wrap) ends the note at `end`.
 pub fn notes_from_recording(events: &[RecordedEvent], start: f64, end: f64) -> Vec<Note> {
     let mut open: Vec<(u8, f64, u8)> = Vec::new();
     let mut notes = Vec::new();
+    let close = |pitch: u8, on: f64, off: f64, velocity: u8| Note {
+        start: on - start,
+        length: if off >= on { off - on } else { end - on },
+        pitch,
+        velocity,
+    };
     for event in events.iter().filter(|e| e.tick >= start && e.tick < end) {
-        if let Some(index) = open.iter().position(|(pitch, ..)| *pitch == event.pitch) {
+        let (pitch, velocity) = match event.event {
+            MidiEvent::NoteOn { pitch, velocity } => (pitch, velocity),
+            MidiEvent::NoteOff { pitch } => (pitch, 0),
+            MidiEvent::Control { .. } => continue,
+        };
+        if let Some(index) = open.iter().position(|(p, ..)| *p == pitch) {
             let (pitch, on, velocity) = open.remove(index);
-            notes.push(Note {
-                start: on - start,
-                length: event.tick - on,
-                pitch,
-                velocity,
-            });
+            notes.push(close(pitch, on, event.tick, velocity));
         }
-        if event.velocity > 0 {
-            open.push((event.pitch, event.tick, event.velocity));
+        if velocity > 0 {
+            open.push((pitch, event.tick, velocity));
         }
     }
     for (pitch, on, velocity) in open {
-        notes.push(Note {
-            start: on - start,
-            length: end - on,
-            pitch,
-            velocity,
-        });
+        notes.push(close(pitch, on, end, velocity));
     }
     notes
+}
+
+/// Make the controller values of a recording from its events.
+///
+/// `start` and `end` are the transport positions of the recording in ticks.
+/// The value positions are from `start`. Events outside the range are ignored.
+pub fn controls_from_recording(
+    events: &[RecordedEvent],
+    start: f64,
+    end: f64,
+) -> Vec<ControlPoint> {
+    events
+        .iter()
+        .filter(|e| e.tick >= start && e.tick < end)
+        .filter_map(|e| match e.event {
+            MidiEvent::Control { kind, value } => Some(ControlPoint {
+                tick: e.tick - start,
+                kind,
+                value,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The kind of instrument on a MIDI track.
@@ -334,8 +481,12 @@ mod tests {
     fn recording_pairs_note_starts_and_ends() {
         let event = |tick: f64, pitch: u8, velocity: u8| RecordedEvent {
             tick,
-            pitch,
-            velocity,
+            event: if velocity > 0 {
+                MidiEvent::NoteOn { pitch, velocity }
+            } else {
+                MidiEvent::NoteOff { pitch }
+            },
+            overdub: None,
         };
         let events = [
             event(90.0, 50, 100),
@@ -372,6 +523,76 @@ mod tests {
     }
 
     #[test]
+    fn note_end_after_loop_wrap_ends_at_range_end() {
+        let events = [
+            RecordedEvent {
+                tick: 3_000.0,
+                event: MidiEvent::NoteOn {
+                    pitch: 60,
+                    velocity: 90,
+                },
+                overdub: None,
+            },
+            // The loop wrapped: the end comes at a lower position.
+            RecordedEvent {
+                tick: 100.0,
+                event: MidiEvent::NoteOff { pitch: 60 },
+                overdub: None,
+            },
+        ];
+        let notes = notes_from_recording(&events, 0.0, 3_840.0);
+        assert_eq!(notes.len(), 1);
+        assert_eq!((notes[0].start, notes[0].length), (3_000.0, 840.0));
+    }
+
+    #[test]
+    fn recording_keeps_controller_values() {
+        let control = |tick: f64, value: u16| RecordedEvent {
+            tick,
+            event: MidiEvent::Control {
+                kind: ControlKind::PitchBend,
+                value,
+            },
+            overdub: None,
+        };
+        let events = [control(50.0, 1), control(150.0, 9_000), control(600.0, 3)];
+        let controls = controls_from_recording(&events, 100.0, 500.0);
+        assert_eq!(
+            controls,
+            [ControlPoint {
+                tick: 50.0,
+                kind: ControlKind::PitchBend,
+                value: 9_000
+            }]
+        );
+    }
+
+    #[test]
+    fn controls_stay_in_clip_and_in_range() {
+        let point = |tick: f64, kind: ControlKind, value: u16| ControlPoint { tick, kind, value };
+        let clip = MidiClip::new(vec![note(0.0, 10.0, 60)], 1_000.0, true).with_controls(vec![
+            point(500.0, ControlKind::Cc(1), 300),
+            point(0.0, ControlKind::PitchBend, 20_000),
+            point(1_000.0, ControlKind::Cc(1), 5),
+        ]);
+        assert_eq!(
+            clip.controls(),
+            [
+                point(0.0, ControlKind::PitchBend, 16_383),
+                point(500.0, ControlKind::Cc(1), 127)
+            ]
+        );
+        assert_eq!(
+            clip.control_kinds(),
+            [ControlKind::PitchBend, ControlKind::Cc(1)]
+        );
+        // Note edits keep the controller values.
+        assert_eq!(clip.with_notes(Vec::new()).controls().len(), 2);
+        let text = ron::to_string(&clip).unwrap();
+        assert_eq!(ron::from_str::<MidiClip>(&text).unwrap(), clip);
+    }
+
+    #[test]
     fn instrument_kind_labels_round_trip() {
         for kind in InstrumentKind::ALL {
             assert_eq!(InstrumentKind::parse(kind.label()), Some(kind));
@@ -381,11 +602,11 @@ mod tests {
     #[test]
     fn quantize_moves_starts_by_strength() {
         let notes = [note(100.0, 200.0, 60), note(1_000.0, 100.0, 62)];
-        let full = quantize_notes(&notes, 240.0, 1.0, false, 3_840.0);
+        let full = quantize_notes(&notes, 240.0, 1.0, 0.0, false, 3_840.0);
         assert_eq!(full[0].start, 0.0);
         assert_eq!(full[0].length, 300.0, "the end stays in place");
         assert_eq!(full[1].start, 960.0);
-        let half = quantize_notes(&notes, 240.0, 0.5, false, 3_840.0);
+        let half = quantize_notes(&notes, 240.0, 0.5, 0.0, false, 3_840.0);
         assert_eq!(half[0].start, 50.0);
         assert_eq!(half[1].start, 980.0);
     }
@@ -393,15 +614,50 @@ mod tests {
     #[test]
     fn quantize_ends_gives_at_least_one_step() {
         let notes = [note(10.0, 50.0, 60), note(230.0, 260.0, 61)];
-        let out = quantize_notes(&notes, 240.0, 1.0, true, 3_840.0);
+        let out = quantize_notes(&notes, 240.0, 1.0, 0.0, true, 3_840.0);
         assert_eq!((out[0].start, out[0].length), (0.0, 240.0));
         assert_eq!((out[1].start, out[1].length), (240.0, 240.0));
     }
 
     #[test]
+    fn swing_moves_second_steps_later() {
+        let notes = [note(10.0, 50.0, 60), note(250.0, 50.0, 62)];
+        let out = quantize_notes(&notes, 240.0, 1.0, 0.5, false, 3_840.0);
+        assert_eq!(out[0].start, 0.0);
+        assert_eq!(out[1].start, 300.0, "a quarter of a step later");
+    }
+
+    #[test]
+    fn legato_ends_notes_at_next_start() {
+        let notes = [
+            note(0.0, 10.0, 60),
+            note(0.0, 20.0, 64),
+            note(480.0, 10.0, 62),
+        ];
+        let out = legato_notes(&notes, 960.0);
+        let lengths: Vec<f64> = out.iter().map(|n| n.length).collect();
+        assert_eq!(lengths, [480.0, 480.0, 480.0]);
+    }
+
+    #[test]
+    fn humanize_stays_in_limits_and_repeats() {
+        let notes: Vec<Note> = (0..50)
+            .map(|i| note(f64::from(i) * 20.0, 10.0, 60))
+            .collect();
+        let a = humanize_notes(&notes, 10.0, 20, 7, 1_000.0);
+        assert_eq!(a, humanize_notes(&notes, 10.0, 20, 7, 1_000.0));
+        assert_ne!(a, notes);
+        for (new, old) in a.iter().zip(&notes) {
+            assert!((new.start - old.start).abs() <= 10.0 + 1e-9);
+            assert!((i32::from(new.velocity) - 100).abs() <= 20);
+            assert!(new.start >= 0.0 && new.start < 1_000.0);
+        }
+    }
+
+    #[test]
     fn quantize_wraps_start_at_clip_end() {
         let notes = [note(3_830.0, 5.0, 60)];
-        let out = quantize_notes(&notes, 240.0, 1.0, false, 3_840.0);
+        let out = quantize_notes(&notes, 240.0, 1.0, 0.0, false, 3_840.0);
         assert_eq!(out[0].start, 0.0);
     }
 

@@ -879,13 +879,13 @@ fn track_headers(
         if ui
             .put(button(10.0), Button::new("●").selected(track.armed))
             .on_hover_text(if track.is_midi() {
-                "Arm: the track gets the MIDI input"
+                "Arm: the track records its MIDI input. Ctrl+click arms more than one track."
             } else {
                 "Arm: the arrangement recording records the audio input here"
             })
             .clicked()
         {
-            actions.push(Action::Arm(track.id, !track.armed));
+            actions.push(super::routing::arm_action(ui, track));
         }
         let target = ChannelTarget::Track(track.id);
         if ui

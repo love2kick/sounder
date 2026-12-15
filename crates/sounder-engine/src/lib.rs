@@ -10,7 +10,7 @@
 //! 2. The status queue sends [`Status`] values from the engine to the UI thread.
 //! 3. The return queue sends old render graphs back to the UI thread, which frees them.
 //! 4. The MIDI input queue sends timed MIDI messages from the input threads to
-//!    the engine, and the MIDI output queue sends note messages to the output thread.
+//!    the engine, and the MIDI output queue sends MIDI messages to the output thread.
 //!
 //! [`Engine::new`] makes the engine and the [`EngineHandle`] with the other
 //! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
@@ -22,6 +22,8 @@ mod engine;
 mod graph;
 mod metronome;
 mod midi;
+mod midi_clock;
+mod midi_fx;
 mod midi_player;
 mod mixer;
 mod offline;
@@ -39,7 +41,9 @@ pub use engine::{
     Status, ToneParams,
 };
 pub use graph::{RenderGraph, compile, compile_with};
-pub use midi::{MidiClock, MidiMessage, TimedMidi};
+pub use midi::{ALL_PORTS, MidiBytes, MidiClock, MidiMessage, NO_PORT, TimedMidi};
+pub use midi_clock::ClockSettings;
+pub use midi_fx::midi_effect_params;
 pub use mixer::{ChannelParam, MeterLevels};
 pub use offline::{RenderSettings, render, render_with};
 pub use plugins::{

@@ -15,6 +15,7 @@
 mod actions;
 mod arrangement;
 mod clip_editor;
+mod control_lane;
 mod devices;
 mod envelope;
 mod file;
@@ -23,6 +24,7 @@ mod keyboard;
 mod menus;
 mod midi;
 mod mixer;
+mod routing;
 mod session;
 mod settings;
 mod shortcuts;
@@ -39,7 +41,9 @@ use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_engine::{ChannelTarget, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
-use crate::controller::{Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent};
+use crate::controller::{
+    ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent,
+};
 use crate::project_io::ExportRequest;
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
@@ -147,6 +151,8 @@ enum DialogTarget {
     Export(ExportRequest),
     /// A new file for a missing file.
     Relink(PathBuf),
+    /// A MIDI file for the export of a MIDI clip.
+    MidiExport(ClipRef),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -266,14 +272,20 @@ impl SounderApp {
                     .pick_file()
                     .map(|file| vec![file]),
                 DialogTarget::Slot(..) => dialog
-                    .set_title("Load an audio file into the clip slot")
+                    .set_title("Load an audio file or a MIDI file into the clip slot")
                     .pick_file()
                     .map(|file| vec![file]),
                 DialogTarget::Sample(_) => dialog
                     .set_title("Load a sample for the sampler")
                     .pick_file()
                     .map(|file| vec![file]),
-                DialogTarget::Tracks => dialog.set_title("Load audio files").pick_files(),
+                DialogTarget::Tracks => dialog.set_title("Load audio and MIDI files").pick_files(),
+                DialogTarget::MidiExport(_) => rfd::FileDialog::new()
+                    .add_filter("MIDI file", &crate::midi_file::EXTENSIONS)
+                    .set_title("Export the clip as a MIDI file")
+                    .set_file_name("clip.mid")
+                    .save_file()
+                    .map(|file| vec![file]),
             };
             // The receiver is gone only when the window closed.
             let _ = tx.send((files, target));
@@ -349,6 +361,7 @@ impl SounderApp {
                 controller.start_export(ExportRequest { path, ..request })
             }
             DialogTarget::Relink(old) => controller.relink(&old, first),
+            DialogTarget::MidiExport(clip) => controller.export_midi_clip(clip, &first).map(|_| ()),
         };
         if let Err(text) = result {
             self.add_notice(Notice {
@@ -849,9 +862,10 @@ impl eframe::App for SounderApp {
             if let Some(request) = file::menu(ui, &mut self.file) {
                 file_request = Some(request);
             }
-            let automation = transport::AutomationButtons {
+            let automation = transport::RecordButtons {
                 write: controller.automation_write(),
                 overrides: controller.has_automation_overrides(),
+                overdub: controller.overdub(),
             };
             transport::show(ui, controller.settings(), automation, &mut actions);
             ui.add_space(4.0);
@@ -905,22 +919,25 @@ impl eframe::App for SounderApp {
             }
         });
 
-        // A file dropped on a clip slot goes into the slot, a file dropped on an
-        // audio track of the timeline makes a clip there. Other files make new tracks.
+        // A file dropped on a clip slot goes into the slot. An audio file dropped
+        // on an audio track of the timeline, or a MIDI file dropped on a MIDI
+        // track, makes a clip there. Other files make new tracks.
         let signature = controller.settings().time_signature;
         let timeline_drop = drop_position
             .filter(|_| self.view == View::Arrangement)
             .and_then(|position| self.arrangement.drop_target(position, signature))
-            .filter(|(track, _)| {
-                controller
-                    .project()
-                    .track(*track)
-                    .is_some_and(|t| !t.is_midi())
+            .and_then(|(track, at)| {
+                let midi = controller.project().track(track)?.is_midi();
+                Some((track, at, midi))
             });
-        if let Some((track, at)) = timeline_drop {
-            for path in dropped.drain(..) {
+        if let Some((track, at, midi)) = timeline_drop {
+            let (fits, rest): (Vec<PathBuf>, Vec<PathBuf>) = dropped
+                .drain(..)
+                .partition(|path| crate::midi_file::is_midi_file(path) == midi);
+            for path in fits {
                 actions.push(Action::AddClipFromFile(track, path, at));
             }
+            dropped = rest;
         }
         if !dropped.is_empty() {
             let slot = drop_position
@@ -982,6 +999,10 @@ impl eframe::App for SounderApp {
                 Action::OpenEditor(clip) => {
                     self.editor.open(clip);
                     self.view = View::Clip;
+                    continue;
+                }
+                Action::OpenMidiExportDialog(clip) => {
+                    self.open_file_dialog(&ctx, DialogTarget::MidiExport(clip));
                     continue;
                 }
                 Action::SelectTrack(track) => {

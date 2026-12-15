@@ -7,6 +7,7 @@ pub mod automation;
 pub mod clip;
 pub mod device;
 pub mod history;
+pub mod mapping;
 pub mod midi;
 pub mod plugin;
 pub mod project;
@@ -20,13 +21,16 @@ pub use automation::{
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
+pub use mapping::{LearnTarget, MidiMapping};
 pub use midi::{
-    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, RecordedEvent,
-    SamplerSample, notes_from_recording, quantize_notes,
+    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note, Random, RecordedEvent,
+    SamplerSample, controls_from_recording, humanize_notes, legato_notes, notes_from_recording,
+    quantize_notes,
 };
 pub use plugin::{PluginParam, PluginRef};
 pub use project::{
-    ChannelModel, ChannelTarget, Project, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
+    ChannelModel, ChannelTarget, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnId,
+    ReturnModel, SendModel, TrackId, TrackModel,
 };
 pub use project_file::{
     FORMAT_VERSION, LoadedProject, PROJECT_EXTENSION, ProjectFile, ProjectFileError, TransportFile,

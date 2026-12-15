@@ -1,4 +1,4 @@
-//! MIDI in the engine: messages, the clock for timestamps, and the input schedule.
+//! MIDI in the engine: messages, ports, the clock for timestamps, and the input schedule.
 //!
 //! MIDI input comes from other threads (a MIDI device, the computer keyboard)
 //! through a lock-free queue. Each message has a timestamp from the
@@ -7,6 +7,8 @@
 //! sample and has no jitter. The cost is a fixed latency of one block.
 
 use std::time::Instant;
+
+use sounder_core::midi::{BEND_MAX, ControlKind, MidiEvent};
 
 /// The largest number of note events for one track in one frame.
 const NOTE_BUFFER_CAPACITY: usize = 64;
@@ -17,7 +19,7 @@ pub(crate) const INPUT_CAPACITY: usize = 256;
 /// The number of nanoseconds in one second.
 const NANOS: f64 = 1.0e9;
 
-/// A MIDI channel message that Sounder uses. Channels are 0 to 15.
+/// A MIDI message that Sounder uses. Channels are 0 to 15.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MidiMessage {
     /// A note starts. A velocity of 0 is a note end.
@@ -45,6 +47,53 @@ pub enum MidiMessage {
         /// The value from 0 to 127.
         value: u8,
     },
+    /// The pitch bend changes.
+    PitchBend {
+        /// The channel.
+        channel: u8,
+        /// The value from 0 to 16383. 8192 is the center.
+        value: u16,
+    },
+    /// The pressure of all keys of a channel changes (channel aftertouch).
+    ChannelPressure {
+        /// The channel.
+        channel: u8,
+        /// The value from 0 to 127.
+        value: u8,
+    },
+    /// The pressure of one key changes (polyphonic aftertouch).
+    PolyPressure {
+        /// The channel.
+        channel: u8,
+        /// The note number.
+        pitch: u8,
+        /// The value from 0 to 127.
+        value: u8,
+    },
+    /// A MIDI clock pulse: 24 pulses for each quarter note.
+    Clock,
+    /// The transport starts from the song start.
+    Start,
+    /// The transport continues from the song position.
+    Continue,
+    /// The transport stops.
+    Stop,
+    /// The song position in sixteenth notes from the song start.
+    SongPosition(u16),
+}
+
+/// The raw bytes of one MIDI message: one to three bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MidiBytes {
+    data: [u8; 3],
+    len: usize,
+}
+
+impl MidiBytes {
+    /// The bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.data[..self.len]
+    }
 }
 
 impl MidiMessage {
@@ -53,6 +102,18 @@ impl MidiMessage {
     /// A note start with velocity 0 gives a note end.
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let (&status, data) = bytes.split_first()?;
+        match status {
+            0xf8 => return Some(Self::Clock),
+            0xfa => return Some(Self::Start),
+            0xfb => return Some(Self::Continue),
+            0xfc => return Some(Self::Stop),
+            0xf2 => {
+                let low = u16::from(*data.first()? & 0x7f);
+                let high = u16::from(*data.get(1)? & 0x7f);
+                return Some(Self::SongPosition(high << 7 | low));
+            }
+            _ => {}
+        }
         let channel = status & 0x0f;
         let data1 = *data.first()? & 0x7f;
         let data2 = data.get(1).map(|d| d & 0x7f);
@@ -70,40 +131,170 @@ impl MidiMessage {
                 pitch: data1,
                 velocity: data2?,
             }),
+            0xa0 => Some(Self::PolyPressure {
+                channel,
+                pitch: data1,
+                value: data2?,
+            }),
             0xb0 => Some(Self::ControlChange {
                 channel,
                 controller: data1,
                 value: data2?,
+            }),
+            0xd0 => Some(Self::ChannelPressure {
+                channel,
+                value: data1,
+            }),
+            0xe0 => Some(Self::PitchBend {
+                channel,
+                value: u16::from(data2?) << 7 | u16::from(data1),
             }),
             _ => None,
         }
     }
 
     /// Give the raw MIDI bytes of the message.
-    pub fn to_bytes(self) -> [u8; 3] {
+    pub fn to_bytes(self) -> MidiBytes {
+        let three = |status: u8, channel: u8, a: u8, b: u8| MidiBytes {
+            data: [status | (channel & 0x0f), a & 0x7f, b & 0x7f],
+            len: 3,
+        };
+        let one = |status: u8| MidiBytes {
+            data: [status, 0, 0],
+            len: 1,
+        };
         match self {
             Self::NoteOn {
                 channel,
                 pitch,
                 velocity,
-            } => [0x90 | (channel & 0x0f), pitch & 0x7f, velocity & 0x7f],
-            Self::NoteOff { channel, pitch } => [0x80 | (channel & 0x0f), pitch & 0x7f, 0],
+            } => three(0x90, channel, pitch, velocity),
+            Self::NoteOff { channel, pitch } => three(0x80, channel, pitch, 0),
             Self::ControlChange {
                 channel,
                 controller,
                 value,
-            } => [0xb0 | (channel & 0x0f), controller & 0x7f, value & 0x7f],
+            } => three(0xb0, channel, controller, value),
+            Self::PitchBend { channel, value } => {
+                three(0xe0, channel, (value & 0x7f) as u8, (value >> 7) as u8)
+            }
+            Self::ChannelPressure { channel, value } => MidiBytes {
+                data: [0xd0 | (channel & 0x0f), value & 0x7f, 0],
+                len: 2,
+            },
+            Self::PolyPressure {
+                channel,
+                pitch,
+                value,
+            } => three(0xa0, channel, pitch, value),
+            Self::Clock => one(0xf8),
+            Self::Start => one(0xfa),
+            Self::Continue => one(0xfb),
+            Self::Stop => one(0xfc),
+            Self::SongPosition(position) => MidiBytes {
+                data: [0xf2, (position & 0x7f) as u8, (position >> 7 & 0x7f) as u8],
+                len: 3,
+            },
+        }
+    }
+
+    /// The channel of a channel message, or `None` for a system message.
+    pub fn channel(self) -> Option<u8> {
+        match self {
+            Self::NoteOn { channel, .. }
+            | Self::NoteOff { channel, .. }
+            | Self::ControlChange { channel, .. }
+            | Self::PitchBend { channel, .. }
+            | Self::ChannelPressure { channel, .. }
+            | Self::PolyPressure { channel, .. } => Some(channel),
+            Self::Clock | Self::Start | Self::Continue | Self::Stop | Self::SongPosition(_) => None,
+        }
+    }
+
+    /// The track event of a channel message, or `None` for a system message.
+    pub fn event(self) -> Option<MidiEvent> {
+        Some(match self {
+            Self::NoteOn {
+                pitch, velocity, ..
+            } => MidiEvent::NoteOn { pitch, velocity },
+            Self::NoteOff { pitch, .. } => MidiEvent::NoteOff { pitch },
+            Self::ControlChange {
+                controller, value, ..
+            } => MidiEvent::Control {
+                kind: ControlKind::Cc(controller),
+                value: u16::from(value),
+            },
+            Self::PitchBend { value, .. } => MidiEvent::Control {
+                kind: ControlKind::PitchBend,
+                value,
+            },
+            Self::ChannelPressure { value, .. } => MidiEvent::Control {
+                kind: ControlKind::ChannelPressure,
+                value: u16::from(value),
+            },
+            Self::PolyPressure { pitch, value, .. } => MidiEvent::Control {
+                kind: ControlKind::PolyPressure(pitch),
+                value: u16::from(value),
+            },
+            Self::Clock | Self::Start | Self::Continue | Self::Stop | Self::SongPosition(_) => {
+                return None;
+            }
+        })
+    }
+
+    /// Make the channel message of a track event.
+    pub fn from_event(channel: u8, event: MidiEvent) -> Self {
+        let channel = channel & 0x0f;
+        // The values are in range: the clip model and the parser limit them.
+        let byte = |value: u16| value.min(127) as u8;
+        match event {
+            MidiEvent::NoteOn { pitch, velocity } => Self::NoteOn {
+                channel,
+                pitch,
+                velocity,
+            },
+            MidiEvent::NoteOff { pitch } => Self::NoteOff { channel, pitch },
+            MidiEvent::Control { kind, value } => match kind {
+                ControlKind::PitchBend => Self::PitchBend {
+                    channel,
+                    value: value.min(BEND_MAX),
+                },
+                ControlKind::Cc(controller) => Self::ControlChange {
+                    channel,
+                    controller,
+                    value: byte(value),
+                },
+                ControlKind::ChannelPressure => Self::ChannelPressure {
+                    channel,
+                    value: byte(value),
+                },
+                ControlKind::PolyPressure(pitch) => Self::PolyPressure {
+                    channel,
+                    pitch,
+                    value: byte(value),
+                },
+            },
         }
     }
 }
 
-/// A MIDI message with its time in nanoseconds of a [`MidiClock`].
+/// The port index of a message for all open output ports.
+pub const ALL_PORTS: u8 = u8::MAX;
+
+/// The port index of a route to a port that is not open: no message goes there.
+pub const NO_PORT: u8 = u8::MAX - 1;
+
+/// A MIDI message with its time in nanoseconds of a [`MidiClock`] and its port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimedMidi {
     /// The time in nanoseconds from the clock start.
     pub time: u64,
     /// The message.
     pub message: MidiMessage,
+    /// The port: for an input message the index of the input port that
+    /// received it, for an output message the index of the output port, or
+    /// [`ALL_PORTS`].
+    pub port: u8,
 }
 
 /// The clock for MIDI timestamps. All threads must use copies of the same clock.
@@ -137,24 +328,17 @@ impl MidiClock {
     }
 }
 
-/// A note event inside the engine. A velocity of 0 is a note end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct NoteEvent {
-    pub pitch: u8,
-    pub velocity: u8,
-}
-
-/// The note events of one track for one frame, with a fixed capacity.
+/// The MIDI events of one track for one frame, with a fixed capacity.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NoteBuffer {
-    events: [NoteEvent; NOTE_BUFFER_CAPACITY],
+    events: [MidiEvent; NOTE_BUFFER_CAPACITY],
     len: usize,
 }
 
 impl Default for NoteBuffer {
     fn default() -> Self {
         Self {
-            events: [NoteEvent::default(); NOTE_BUFFER_CAPACITY],
+            events: [MidiEvent::default(); NOTE_BUFFER_CAPACITY],
             len: 0,
         }
     }
@@ -164,7 +348,7 @@ impl NoteBuffer {
     /// Add a note start. A full buffer drops the event: this only happens with
     /// more than 64 events in one frame.
     pub(crate) fn note_on(&mut self, pitch: u8, velocity: u8) {
-        self.push(NoteEvent {
+        self.push(MidiEvent::NoteOn {
             pitch,
             velocity: velocity.max(1),
         });
@@ -172,10 +356,15 @@ impl NoteBuffer {
 
     /// Add a note end.
     pub(crate) fn note_off(&mut self, pitch: u8) {
-        self.push(NoteEvent { pitch, velocity: 0 });
+        self.push(MidiEvent::NoteOff { pitch });
     }
 
-    fn push(&mut self, event: NoteEvent) {
+    /// Add an event. A note start with velocity 0 becomes a note end.
+    pub(crate) fn push(&mut self, event: MidiEvent) {
+        let event = match event {
+            MidiEvent::NoteOn { pitch, velocity: 0 } => MidiEvent::NoteOff { pitch },
+            other => other,
+        };
         if self.len < NOTE_BUFFER_CAPACITY {
             self.events[self.len] = event;
             self.len += 1;
@@ -183,16 +372,21 @@ impl NoteBuffer {
     }
 
     /// The events in the order of arrival.
-    pub(crate) fn events(&self) -> &[NoteEvent] {
+    pub(crate) fn events(&self) -> &[MidiEvent] {
         &self.events[..self.len]
+    }
+
+    /// Tell if the buffer has no events.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// Multiply the velocities of the note starts from event `first` by `gain`.
     /// A note start keeps at least velocity 1.
     pub(crate) fn scale_velocities(&mut self, first: usize, gain: f32) {
         for event in self.events[first.min(self.len)..self.len].iter_mut() {
-            if event.velocity > 0 {
-                event.velocity = ((f32::from(event.velocity) * gain).round() as u8).max(1);
+            if let MidiEvent::NoteOn { velocity, .. } = event {
+                *velocity = ((f32::from(*velocity) * gain).round() as u8).max(1);
             }
         }
     }
@@ -208,6 +402,8 @@ impl NoteBuffer {
 pub(crate) struct ScheduledMidi {
     pub frame: usize,
     pub message: MidiMessage,
+    /// The index of the input port.
+    pub port: u8,
 }
 
 /// Give the frame in a block of `frames` frames for a message at `time`.
@@ -263,7 +459,22 @@ mod tests {
                 value: 90
             })
         );
-        assert_eq!(MidiMessage::parse(&[0xf8]), None);
+        assert_eq!(MidiMessage::parse(&[0xf8]), Some(MidiMessage::Clock));
+        assert_eq!(
+            MidiMessage::parse(&[0xe0, 0x00, 0x40]),
+            Some(MidiMessage::PitchBend {
+                channel: 0,
+                value: 8192
+            })
+        );
+        assert_eq!(
+            MidiMessage::parse(&[0xd3, 77]),
+            Some(MidiMessage::ChannelPressure {
+                channel: 3,
+                value: 77
+            })
+        );
+        assert_eq!(MidiMessage::parse(&[0xf0, 1, 2]), None);
         assert_eq!(MidiMessage::parse(&[0x90, 60]), None);
         assert_eq!(MidiMessage::parse(&[]), None);
     }
@@ -285,8 +496,37 @@ mod tests {
                 controller: 74,
                 value: 127,
             },
+            MidiMessage::PitchBend {
+                channel: 2,
+                value: 16_383,
+            },
+            MidiMessage::PitchBend {
+                channel: 2,
+                value: 1,
+            },
+            MidiMessage::ChannelPressure {
+                channel: 9,
+                value: 5,
+            },
+            MidiMessage::PolyPressure {
+                channel: 1,
+                pitch: 60,
+                value: 99,
+            },
+            MidiMessage::Clock,
+            MidiMessage::Start,
+            MidiMessage::Continue,
+            MidiMessage::Stop,
+            MidiMessage::SongPosition(1_000),
         ] {
-            assert_eq!(MidiMessage::parse(&message.to_bytes()), Some(message));
+            assert_eq!(
+                MidiMessage::parse(message.to_bytes().as_slice()),
+                Some(message)
+            );
+            if let Some(event) = message.event() {
+                let channel = message.channel().unwrap();
+                assert_eq!(MidiMessage::from_event(channel, event), message);
+            }
         }
     }
 
@@ -310,7 +550,13 @@ mod tests {
             buffer.note_on(pitch, 0);
         }
         assert_eq!(buffer.events().len(), NOTE_BUFFER_CAPACITY);
-        assert_eq!(buffer.events()[0].velocity, 1);
+        assert_eq!(
+            buffer.events()[0],
+            MidiEvent::NoteOn {
+                pitch: 0,
+                velocity: 1
+            }
+        );
         buffer.clear();
         assert!(buffer.events().is_empty());
     }

@@ -94,8 +94,8 @@ cargo test --workspace
 | Disk thread  | Reads chunks of cache files into the stream caches.         |
 | Import threads | Decode and convert audio files. One thread for each file. |
 | Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
-| MIDI input thread | The driver thread of `midir`. Adds a timestamp to each note and puts it into the MIDI input queue. Sends the controller messages (CC) to the UI thread. |
-| MIDI output thread | Sends the note messages of the engine to the MIDI output device at their times. |
+| MIDI input thread | The driver thread of `midir` (one for each open input port). Adds a timestamp and the port index to each message and puts it into the MIDI input queue. Sends the controller messages (CC) and the clock messages to the UI thread. |
+| MIDI output thread | Sends the MIDI messages of the engine to the open output ports at their times. |
 | Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. |
 | Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file, writes its plugin list and stops. |
 
@@ -190,32 +190,22 @@ cargo test --workspace
 
 ### MIDI in the engine
 
-1. All notes for the engine (MIDI device, computer keyboard, console) go
-   into one MIDI input queue. Each note has a time from the MIDI clock
-   (nanoseconds from the program start). The threads share the producer of
-   the queue behind a mutex. The audio thread reads the consumer without a lock.
-2. At the start of a block, the engine moves the notes up to "now" into a
-   schedule. It plays them one block later, at the same distances in time.
-   Thus the timing in the block is exact to the sample and has no jitter.
-   The cost is a fixed latency of one block.
-3. The notes go to the armed MIDI tracks. A track that records also sends
-   each note with its tick position to the UI thread (status queue).
-4. The MIDI clip players (timeline and session) give note events at the
-   first sample at or after each note tick. A jump, a stop or a loop wrap
-   ends all notes, so no note hangs.
-5. The note events of a frame go to the instrument. A track with "MIDI out"
-   also sends them to the MIDI output queue, with the output time of the frame.
-6. A graph swap moves the instrument (with its voices) to the new graph if
-   the kind and the sample are the same. Then a structural change does not
-   cut the sound. If a clip that played notes is gone, the instrument ends
-   its notes.
-7. The UI thread makes the clip of a recording from the recorded notes
-   (`notes_from_recording`), quantizes it and puts it into the slot. The
-   engine plays it from the recording end ("play slot from").
-
-The instrument interface (`sounder_dsp::Instrument`) is small: note on, note
-off, release all, set parameter, next frame. Phase 8 puts it into the
-general device interface.
+1. All MIDI input for the engine (MIDI ports, computer keyboard, console)
+   goes into one MIDI input queue. Each message has a time from the MIDI
+   clock and the index of its input port. The computer keyboard is port 32.
+2. The engine plays the messages of a block one block later, at the same
+   time distances.
+3. Each MIDI track takes the messages of its input route (port, channel).
+   It plays them if its monitor setting allows it (In, or Auto and armed).
+   An armed track records them for a slot, for the arrangement recording or
+   for an overdub.
+4. The MIDI clip players (timeline and session) give notes and controller
+   values at the read-ahead position.
+5. The MIDI effects of the track change the events, then the events go to
+   the instrument (`Instrument::control` for controller values) and to the
+   output route (port, channel) with the output time of the frame. The MIDI
+   clock messages join the output in time order.
+6. Controllers with a MIDI learn connection go only to the UI thread.
 
 ### Time model
 
@@ -470,7 +460,10 @@ notes): a plugin host process with shared-memory audio.
   instrument. Version 2 also adds the optional track `color`. Version 3
   (phase 15) adds the scene settings (color, tempo, time signature, follow
   action) and the slot `launch` settings. They have defaults, so the
-  migration of version 2 changes nothing.
+  migration of version 2 changes nothing. Version 4 (phase 16) adds the
+  MIDI input and output routes and the monitor setting of a track, the
+  controller values of MIDI clips and the MIDI learn connections. The
+  migration changes the old `midi_out` flag into an output route to all ports.
 
 ### Offline render and export
 

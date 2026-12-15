@@ -15,20 +15,22 @@ const MAX_LOOP_BARS: u64 = 1_000;
 /// The highest bar that the loop start field accepts.
 const MAX_BAR: u64 = 9_999;
 
-/// The automation state for the transport bar.
+/// The recording state for the transport bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AutomationButtons {
+pub struct RecordButtons {
     /// Tells if manual changes write automation while the transport plays.
     pub write: bool,
     /// Tells if a manual change turned off a lane.
     pub overrides: bool,
+    /// Tells if the overdub into the session clips is on.
+    pub overdub: bool,
 }
 
 /// Show the transport bar. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
     settings: &EngineSettings,
-    automation: AutomationButtons,
+    automation: RecordButtons,
     actions: &mut Vec<Action>,
 ) {
     // A narrow window puts the last controls on a second line.
@@ -85,6 +87,17 @@ pub fn show(
         loop_controls(ui, settings, actions);
 
         ui.separator();
+        let mut overdub = automation.overdub;
+        if ui
+            .toggle_value(&mut overdub, "● Overdub")
+            .on_hover_text(
+                "MIDI overdub: the armed MIDI tracks record their MIDI input into the \
+                 session clips that play",
+            )
+            .changed()
+        {
+            actions.push(Action::Overdub(overdub));
+        }
         let mut write = automation.write;
         if ui
             .toggle_value(&mut write, "● Automation")

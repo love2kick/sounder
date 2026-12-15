@@ -1,0 +1,577 @@
+//! MIDI recording: into empty slots, into the arrangement, and overdub into session clips.
+//!
+//! The engine reports the recorded events of the armed tracks
+//! ([`sounder_engine::Status::Recorded`]). The controller keeps them:
+//!
+//! - A slot recording makes a new looped clip when it ends.
+//! - The arrangement recording makes a timeline clip on each armed MIDI
+//!   track when it ends. If the transport loop wrapped during the recording,
+//!   the clip covers the loop range and has the notes of all passes (loop record).
+//! - An overdub adds the notes and controller values to the session clip that
+//!   plays, a few times each second. The clip continues to play.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sounder_core::midi::{ControlPoint, MidiEvent};
+use sounder_engine::{Command, FinishedRecording, Quantization, RecordedEvent, TrackId};
+use sounder_model::{
+    MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, SlotClip, SlotModel, TimelineContent,
+    controls_from_recording, notes_from_recording,
+};
+
+use super::{Controller, NoticeKind};
+
+/// The time between two updates of the clips of an overdub.
+const OVERDUB_INTERVAL: Duration = Duration::from_millis(200);
+
+/// The new notes and controller values of an overdub for one slot clip.
+type OverdubContent = (Vec<Note>, Vec<ControlPoint>);
+
+/// A note of the overdub that did not end yet: slot, clip position and velocity.
+type OpenNote = (usize, f64, u8);
+
+/// The MIDI recording state of the controller.
+#[derive(Debug)]
+pub(super) struct RecordState {
+    /// The grid for the note starts of a recording.
+    quantization: Quantization,
+    /// The events of the slot recordings in progress, for each track.
+    slots: HashMap<TrackId, Vec<RecordedEvent>>,
+    /// The events of the arrangement recording, for each track.
+    takes: HashMap<TrackId, Vec<RecordedEvent>>,
+    /// The transport position at the start of the arrangement recording.
+    take_start: f64,
+    /// Tells if the transport loop wrapped during the arrangement recording.
+    wrapped: bool,
+    /// The last known transport position during the arrangement recording.
+    last_position: f64,
+    /// Tells if the overdub is on.
+    overdub: bool,
+    /// The notes of the overdub that did not end yet, by track and pitch.
+    open: HashMap<(TrackId, u8), OpenNote>,
+    /// The overdub content that waits for the next clip update.
+    pending: HashMap<(TrackId, usize), OverdubContent>,
+    last_update: Instant,
+}
+
+impl Default for RecordState {
+    fn default() -> Self {
+        Self {
+            quantization: Quantization::Sixteenth,
+            slots: HashMap::new(),
+            takes: HashMap::new(),
+            take_start: 0.0,
+            wrapped: false,
+            last_position: 0.0,
+            overdub: false,
+            open: HashMap::new(),
+            pending: HashMap::new(),
+            last_update: Instant::now(),
+        }
+    }
+}
+
+impl RecordState {
+    /// Forget all recordings in progress: a new project is open.
+    pub(super) fn clear(&mut self) {
+        self.slots.clear();
+        self.takes.clear();
+        self.open.clear();
+        self.pending.clear();
+    }
+}
+
+impl Controller {
+    // --- Settings ---
+
+    /// The grid for the note starts of a recording.
+    pub fn record_quantization(&self) -> Quantization {
+        self.record.quantization
+    }
+
+    /// Set the grid for the note starts of a recording. `None` keeps the played timing.
+    pub fn set_record_quantization(&mut self, quantization: Quantization) {
+        self.record.quantization = quantization;
+    }
+
+    /// Give the grid step of the recording quantization in ticks, or `None`.
+    fn record_step(&self) -> Option<f64> {
+        self.record.quantization.ticks(self.settings.time_signature)
+    }
+
+    // --- Slot recording ---
+
+    /// Record MIDI into an empty clip slot from the next grid step. The track gets the arm.
+    ///
+    /// A press on the slot ends the recording at the next grid step. Then the
+    /// new clip plays in a loop.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track or the slot is not empty.
+    pub fn record_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        if self.project.slot(track, scene).is_some() {
+            return Err(format!(
+                "The slot of track {track} in scene {} is not empty.",
+                scene + 1
+            ));
+        }
+        if !self.project.track(track).is_some_and(|t| t.armed) {
+            self.set_armed(track, true)?;
+        }
+        self.record.slots.remove(&track);
+        self.send(Command::RecordSlot(track, scene));
+        Ok(())
+    }
+
+    /// Keep an event of a recording until the recording ends.
+    pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
+        if let Some((slot, position)) = event.overdub {
+            self.overdub_event(track, slot, position, event.event);
+            return;
+        }
+        let slot_recording = self
+            .session
+            .get(&track)
+            .is_some_and(|lane| lane.recording.is_some());
+        let events = if self.timeline.recording && !slot_recording {
+            &mut self.record.takes
+        } else {
+            &mut self.record.slots
+        };
+        events.entry(track).or_default().push(event);
+    }
+
+    /// Make the clip of a slot recording that ended, put it into its slot and play it.
+    pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
+        let events = self.record.slots.remove(&track).unwrap_or_default();
+        let length = finished.end - finished.start;
+        let Some(clip) = self.recorded_clip(&events, finished.start, finished.end, true) else {
+            self.notice(
+                NoticeKind::Info,
+                format!("Track {track}: no notes recorded."),
+            );
+            return;
+        };
+        if length < 1.0 {
+            return;
+        }
+        let count = clip.notes().len();
+        let slot = SlotModel::new(
+            format!("Rec {}", finished.slot + 1),
+            None,
+            SlotClip::Midi(Arc::new(clip)),
+        );
+        if self.project.slot(track, finished.slot).is_none() {
+            self.checkpoint("Record MIDI", None);
+        }
+        if self.project.slot(track, finished.slot).is_some()
+            || self
+                .project
+                .set_slot(track, finished.slot, Some(slot))
+                .is_none()
+        {
+            self.notice(
+                NoticeKind::Error,
+                format!("Track {track}: the slot of the recording is not free."),
+            );
+            return;
+        }
+        self.notice(
+            NoticeKind::Info,
+            format!("Track {track}: recorded {count} notes."),
+        );
+        self.rebuild_graph();
+        if self.settings.playing {
+            // The clip continues at the recording end: its loop starts there.
+            self.send(Command::PlaySlotFrom(track, finished.slot, finished.end));
+        }
+    }
+
+    /// Make a clip from recorded events from `start` to `end` ticks, with the
+    /// recording quantization. Give `None` if the range has no notes and no controller values.
+    fn recorded_clip(
+        &self,
+        events: &[RecordedEvent],
+        start: f64,
+        end: f64,
+        looped: bool,
+    ) -> Option<MidiClip> {
+        let notes = notes_from_recording(events, start, end);
+        let controls = controls_from_recording(events, start, end);
+        if notes.is_empty() && controls.is_empty() {
+            return None;
+        }
+        let mut clip = MidiClip::new(notes, end - start, looped).with_controls(controls);
+        if let Some(step) = self.record_step() {
+            clip = clip.quantized(step);
+        }
+        Some(clip)
+    }
+
+    // --- Arrangement recording ---
+
+    /// Start to record the MIDI input of the armed MIDI tracks for the arrangement.
+    pub(super) fn start_midi_take(&mut self) {
+        self.record.takes.clear();
+        self.record.take_start = self.settings.position;
+        self.record.last_position = self.settings.position;
+        self.record.wrapped = false;
+        self.send(Command::SetRecordMidi(true));
+    }
+
+    /// Follow the transport position during the arrangement recording: find a loop wrap.
+    pub(super) fn follow_take_position(&mut self, position: f64) {
+        if !self.timeline.recording {
+            return;
+        }
+        if position + 1e-6 < self.record.last_position {
+            self.record.wrapped = true;
+        }
+        self.record.last_position = position;
+    }
+
+    /// End the MIDI part of the arrangement recording: put a clip on each track with events.
+    ///
+    /// `end` is the transport position at the end. After a loop wrap, the
+    /// clips cover the loop range: the notes of all passes come together.
+    pub(super) fn end_midi_take(&mut self, end: f64) {
+        self.send(Command::SetRecordMidi(false));
+        let takes = std::mem::take(&mut self.record.takes);
+        let (start, end) = if self.record.wrapped && self.settings.loop_enabled {
+            let range = self.settings.loop_range;
+            (range.start(), range.end())
+        } else {
+            (self.record.take_start, end)
+        };
+        if end - start < MIN_CLIP_TICKS {
+            return;
+        }
+        let tempo = self.settings.tempo;
+        let mut ids: Vec<TrackId> = takes.keys().copied().collect();
+        ids.sort();
+        for track in ids {
+            let Some(clip) = self.recorded_clip(&takes[&track], start, end, false) else {
+                continue;
+            };
+            let count = clip.notes().len();
+            self.checkpoint("Record MIDI", None);
+            self.project.clear_range(track, start, end, tempo);
+            let content = TimelineContent::Midi(MidiArrangementClip {
+                clip: Arc::new(clip),
+                start,
+                length: end - start,
+                offset: 0.0,
+            });
+            self.project.add_clip(track, "Rec", None, content);
+            self.notice(
+                NoticeKind::Info,
+                format!("Track {track}: recorded {count} notes in the arrangement."),
+            );
+        }
+        self.rebuild_graph();
+    }
+
+    // --- Overdub ---
+
+    /// Tell if the overdub is on.
+    pub fn overdub(&self) -> bool {
+        self.record.overdub
+    }
+
+    /// Record the MIDI input of the armed tracks into the session clips that play, or stop it.
+    pub fn set_overdub(&mut self, on: bool) {
+        self.record.overdub = on;
+        self.send(Command::SetOverdub(on));
+        if !on {
+            // Notes that did not end get one grid step, or one sixteenth note.
+            let length = self.record_step().unwrap_or(240.0);
+            let open: Vec<((TrackId, u8), OpenNote)> = self.record.open.drain().collect();
+            for ((track, pitch), (slot, start, velocity)) in open {
+                let note = Note {
+                    start,
+                    length,
+                    pitch,
+                    velocity,
+                };
+                self.record
+                    .pending
+                    .entry((track, slot))
+                    .or_default()
+                    .0
+                    .push(note);
+            }
+            self.apply_overdub();
+        }
+    }
+
+    /// Keep an event of the overdub: a note goes to the clip when it ends.
+    fn overdub_event(&mut self, track: TrackId, slot: usize, position: f64, event: MidiEvent) {
+        let Some(length) = self
+            .project
+            .slot(track, slot)
+            .and_then(|s| s.clip.midi())
+            .map(|clip| clip.length())
+        else {
+            return;
+        };
+        match event {
+            MidiEvent::NoteOn { pitch, velocity } => {
+                self.record
+                    .open
+                    .insert((track, pitch), (slot, position, velocity));
+            }
+            MidiEvent::NoteOff { pitch } => {
+                let Some((slot, start, velocity)) = self.record.open.remove(&(track, pitch)) else {
+                    return;
+                };
+                // A note over the loop end of the clip: the clip keeps it up to its end.
+                let mut end = position;
+                if end < start {
+                    end += length;
+                }
+                let note = Note {
+                    start,
+                    length: (end - start).max(1.0),
+                    pitch,
+                    velocity,
+                };
+                self.record
+                    .pending
+                    .entry((track, slot))
+                    .or_default()
+                    .0
+                    .push(note);
+            }
+            MidiEvent::Control { kind, value } => {
+                let point = ControlPoint {
+                    tick: position,
+                    kind,
+                    value,
+                };
+                self.record
+                    .pending
+                    .entry((track, slot))
+                    .or_default()
+                    .1
+                    .push(point);
+            }
+        }
+    }
+
+    /// Put the overdub content into the clips some times each second.
+    pub(super) fn overdub_tick(&mut self) {
+        if !self.record.pending.is_empty() && self.record.last_update.elapsed() >= OVERDUB_INTERVAL
+        {
+            self.apply_overdub();
+        }
+    }
+
+    /// Put the waiting overdub content into the slot clips. The clips continue to play.
+    fn apply_overdub(&mut self) {
+        self.record.last_update = Instant::now();
+        let pending: Vec<((TrackId, usize), OverdubContent)> =
+            self.record.pending.drain().collect();
+        if pending.is_empty() {
+            return;
+        }
+        self.checkpoint("Overdub", Some("overdub"));
+        let step = self.record_step();
+        let mut edited = Vec::new();
+        for ((track, slot), (notes, controls)) in pending {
+            let Some(old) = self.project.slot(track, slot).and_then(|s| s.clip.midi()) else {
+                continue;
+            };
+            let length = old.length();
+            let added = notes.into_iter().map(|note| {
+                let start = match step {
+                    Some(step) => (note.start / step).round() * step,
+                    None => note.start,
+                };
+                Note {
+                    start: start % length,
+                    ..note
+                }
+            });
+            let mut all_notes = old.notes().to_vec();
+            all_notes.extend(added);
+            let mut all_controls = old.controls().to_vec();
+            all_controls.extend(controls);
+            let clip = old.with_notes(all_notes).with_controls(all_controls);
+            if let Some(model) = self.project.slot_mut(track, slot) {
+                model.clip = SlotClip::Midi(Arc::new(clip));
+                edited.push((track, slot));
+            }
+        }
+        self.rebuild_graph_with_edits(&edited);
+    }
+
+    // --- Timeline ---
+
+    /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
+    ///
+    /// The timeline clip plays the content `repeats` times.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no MIDI clip.
+    pub fn put_on_timeline(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        bar: u64,
+        repeats: u32,
+    ) -> Result<(), String> {
+        let clip = self
+            .project
+            .slot(track, scene)
+            .and_then(|slot| slot.clip.midi())
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "The slot of track {track} in scene {} has no MIDI clip.",
+                    scene + 1
+                )
+            })?;
+        let start = sounder_core::time::bar_to_ticks(bar, self.settings.time_signature);
+        let length = clip.length() * f64::from(repeats.max(1));
+        let name = self
+            .project
+            .slot(track, scene)
+            .map_or_else(String::new, |slot| slot.name.clone());
+        self.checkpoint("Put on timeline", None);
+        let content = TimelineContent::Midi(MidiArrangementClip {
+            clip,
+            start,
+            length,
+            offset: 0.0,
+        });
+        self.project.add_clip(track, name, None, content);
+        self.rebuild_graph();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::{LoopRange, Quantization};
+    use sounder_model::{Note, SlotClip, SlotModel};
+
+    use super::*;
+    use crate::controller::{NewTrack, offline_controller};
+
+    fn event(tick: f64, event: MidiEvent, overdub: Option<(usize, f64)>) -> RecordedEvent {
+        RecordedEvent {
+            tick,
+            event,
+            overdub,
+        }
+    }
+
+    fn on(pitch: u8) -> MidiEvent {
+        MidiEvent::NoteOn {
+            pitch,
+            velocity: 90,
+        }
+    }
+
+    fn off(pitch: u8) -> MidiEvent {
+        MidiEvent::NoteOff { pitch }
+    }
+
+    #[test]
+    fn overdub_adds_notes_to_the_slot_clip() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.add_scene("one");
+        let clip = MidiClip::new(Vec::new(), 1_920.0, true);
+        let slot = SlotModel::new("loop", None, SlotClip::Midi(Arc::new(clip)));
+        controller.project.set_slot(track, 0, Some(slot)).unwrap();
+        controller.set_record_quantization(Quantization::None);
+        controller.set_overdub(true);
+        // A note over the loop end: it starts at clip tick 1800, ends after the
+        // wrap at 100, and the clip keeps it up to its end.
+        controller.add_recorded(track, event(5_000.0, on(60), Some((0, 1_800.0))));
+        controller.add_recorded(track, event(5_220.0, off(60), Some((0, 100.0))));
+        // A note that does not end before the overdub stops gets one sixteenth note.
+        controller.add_recorded(track, event(5_300.0, on(64), Some((0, 500.0))));
+        controller.set_overdub(false);
+        let clip = controller
+            .project
+            .slot(track, 0)
+            .unwrap()
+            .clip
+            .midi()
+            .unwrap();
+        let notes: Vec<(f64, f64, u8)> = clip
+            .notes()
+            .iter()
+            .map(|n| (n.start, n.length, n.pitch))
+            .collect();
+        assert_eq!(notes, [(500.0, 240.0, 64), (1_800.0, 120.0, 60)]);
+        assert_eq!(controller.undo().unwrap(), "Overdub");
+    }
+
+    #[test]
+    fn arrangement_take_makes_a_timeline_clip() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.set_record_quantization(Quantization::None);
+        controller.settings.position = 960.0;
+        controller.timeline.recording = true;
+        controller.start_midi_take();
+        controller.add_recorded(track, event(1_000.0, on(60), None));
+        controller.add_recorded(track, event(1_500.0, off(60), None));
+        controller.follow_take_position(2_000.0);
+        controller.timeline.recording = false;
+        controller.end_midi_take(2_880.0);
+        let model = controller.project.track(track).unwrap();
+        let TimelineContent::Midi(clip) = &model.clips[0].content else {
+            panic!("a MIDI clip");
+        };
+        assert_eq!((clip.start, clip.length), (960.0, 1_920.0));
+        assert_eq!(
+            clip.clip.notes(),
+            [Note {
+                start: 40.0,
+                length: 500.0,
+                pitch: 60,
+                velocity: 90
+            }]
+        );
+    }
+
+    #[test]
+    fn loop_record_puts_all_passes_in_the_loop_range() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.set_record_quantization(Quantization::None);
+        controller.settings.loop_enabled = true;
+        controller.settings.loop_range = LoopRange::new(0.0, 3_840.0).unwrap();
+        controller.settings.position = 0.0;
+        controller.timeline.recording = true;
+        controller.start_midi_take();
+        controller.add_recorded(track, event(100.0, on(60), None));
+        controller.add_recorded(track, event(200.0, off(60), None));
+        controller.follow_take_position(3_800.0);
+        // The loop wraps: the second pass adds a note.
+        controller.follow_take_position(40.0);
+        controller.add_recorded(track, event(1_000.0, on(62), None));
+        controller.add_recorded(track, event(1_100.0, off(62), None));
+        controller.timeline.recording = false;
+        controller.end_midi_take(1_200.0);
+        let model = controller.project.track(track).unwrap();
+        let TimelineContent::Midi(clip) = &model.clips[0].content else {
+            panic!("a MIDI clip");
+        };
+        assert_eq!((clip.start, clip.length), (0.0, 3_840.0));
+        let pitches: Vec<u8> = clip.clip.notes().iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [60, 62]);
+    }
+}

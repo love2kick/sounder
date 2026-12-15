@@ -569,10 +569,12 @@ fn header_contents(
         });
         if ui
             .selectable_label(track.armed, arm)
-            .on_hover_text("Arm: the track gets the MIDI input and records into an empty slot")
+            .on_hover_text(
+                "Arm: the track records its MIDI input. Ctrl+click arms more than one track.",
+            )
             .clicked()
         {
-            actions.push(Action::Arm(track.id, !track.armed));
+            actions.push(super::routing::arm_action(ui, track));
         }
     }
     // A selectable label takes the clicks: the header background must get them.

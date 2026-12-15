@@ -1,22 +1,19 @@
-//! MIDI tracks, instruments, recording, MIDI devices and MIDI learn.
+//! MIDI instruments, the notes of the computer keyboard and MIDI learn.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use sounder_core::level::db_to_gain;
+use sounder_core::midi::{ControlKind, MidiEvent};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelParam, ChannelTarget, Command, DeviceId, FinishedRecording, InstrumentKind, MidiMessage,
-    Quantization, RecordedEvent, TrackId, instrument_model_params, model_params,
+    ChannelParam, Command, InstrumentKind, MidiMessage, TrackId, instrument_model_params,
+    model_params,
 };
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
-use sounder_model::{
-    AutomationTarget, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample, SlotClip,
-    SlotModel, TimelineContent, TrackModel, notes_from_recording,
-};
+pub use sounder_model::LearnTarget;
+use sounder_model::{AutomationTarget, InstrumentModel, MidiMapping, SamplerSample};
 
 use super::{Controller, NoticeKind, file_name};
 use crate::importer::ImportKind;
@@ -29,80 +26,6 @@ const BUTTON_THRESHOLD: u8 = 64;
 
 /// The highest level of a learned volume control in dB.
 const LEARN_VOLUME_MAX_DB: f32 = 6.0;
-
-/// A value that MIDI learn can connect to a MIDI controller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LearnTarget {
-    /// The volume of a mixer channel.
-    Volume(ChannelTarget),
-    /// The pan of a mixer channel.
-    Pan(ChannelTarget),
-    /// The mute of a mixer channel. Values from 64 mute.
-    Mute(ChannelTarget),
-    /// The solo of a mixer channel. Values from 64 solo.
-    Solo(ChannelTarget),
-    /// A parameter of the instrument of a track (track, parameter index).
-    Instrument(TrackId, usize),
-    /// A parameter of an effect device (device, parameter index).
-    Device(DeviceId, usize),
-    /// A button that launches a scene (scene index). The controller value is the launch velocity.
-    LaunchScene(usize),
-    /// A button that launches the selected scene.
-    LaunchSelectedScene,
-    /// A button that selects the scene above.
-    SceneUp,
-    /// A button that selects the scene below.
-    SceneDown,
-}
-
-impl LearnTarget {
-    /// Tell if the target is a part of a track: its channel, its instrument or one of its devices.
-    pub fn belongs_to(self, track: &TrackModel) -> bool {
-        match self {
-            Self::Volume(target) | Self::Pan(target) | Self::Mute(target) | Self::Solo(target) => {
-                target == ChannelTarget::Track(track.id)
-            }
-            Self::Instrument(id, _) => id == track.id,
-            Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
-            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown => {
-                false
-            }
-        }
-    }
-
-    /// Tell if the target is a button: it acts when the value goes from below 64 to 64 or more.
-    pub fn is_button(self) -> bool {
-        matches!(
-            self,
-            Self::LaunchScene(_) | Self::LaunchSelectedScene | Self::SceneUp | Self::SceneDown
-        )
-    }
-
-    /// The effect device of the target, or `None`.
-    pub fn device(self) -> Option<DeviceId> {
-        match self {
-            Self::Device(id, _) => Some(id),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for LearnTarget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Volume(target) => write!(f, "volume of {target}"),
-            Self::Pan(target) => write!(f, "pan of {target}"),
-            Self::Mute(target) => write!(f, "mute of {target}"),
-            Self::Solo(target) => write!(f, "solo of {target}"),
-            Self::Instrument(track, index) => write!(f, "parameter {} of track {track}", index + 1),
-            Self::Device(device, index) => write!(f, "parameter {} of device {device}", index + 1),
-            Self::LaunchScene(scene) => write!(f, "launch of scene {}", scene + 1),
-            Self::LaunchSelectedScene => write!(f, "launch of the selected scene"),
-            Self::SceneUp => write!(f, "scene selection up"),
-            Self::SceneDown => write!(f, "scene selection down"),
-        }
-    }
-}
 
 /// The MIDI learn state: the target that waits for a controller, and the connections.
 #[derive(Debug, Default)]
@@ -253,236 +176,9 @@ impl Controller {
         }
     }
 
-    /// Arm a track for the recording, or disarm it.
-    ///
-    /// An armed MIDI track gets the MIDI input and takes the arm from all
-    /// other MIDI tracks. An armed audio track records the audio input in the
-    /// arrangement recording. More than one audio track can be armed.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track does not exist.
-    pub fn set_armed(&mut self, track: TrackId, armed: bool) -> Result<(), String> {
-        let is_midi = self
-            .project
-            .track(track)
-            .ok_or_else(|| format!("No track {track}."))?
-            .is_midi();
-        if !is_midi {
-            if let Some(model) = self.project.track_mut(track) {
-                model.armed = armed;
-            }
-            return Ok(());
-        }
-        let others: Vec<TrackId> = self
-            .project
-            .tracks()
-            .iter()
-            .filter(|t| t.armed && t.id != track && t.is_midi())
-            .map(|t| t.id)
-            .collect();
-        if armed {
-            for other in others {
-                if let Some(model) = self.project.track_mut(other) {
-                    model.armed = false;
-                }
-                self.send(Command::SetArmed(other, false));
-            }
-        }
-        if let Some(model) = self.project.track_mut(track) {
-            model.armed = armed;
-        }
-        self.send(Command::SetArmed(track, armed));
-        Ok(())
-    }
+    // --- Notes ---
 
-    /// The armed track, or `None`.
-    pub fn armed_track(&self) -> Option<TrackId> {
-        self.project.tracks().iter().find(|t| t.armed).map(|t| t.id)
-    }
-
-    /// Send the notes of a track to the MIDI output device, or stop it.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track is not a MIDI track.
-    pub fn set_midi_out(&mut self, track: TrackId, enabled: bool) -> Result<(), String> {
-        let model = self
-            .project
-            .track_mut(track)
-            .filter(|t| t.is_midi())
-            .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
-        model.midi_out = enabled;
-        self.send(Command::SetMidiOut(track, enabled));
-        Ok(())
-    }
-
-    // --- Recording ---
-
-    /// Record MIDI notes into an empty clip slot from the next grid step. The track gets the arm.
-    ///
-    /// A press on the slot ends the recording at the next grid step. Then the
-    /// new clip plays in a loop.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the track is not a MIDI track or the slot is not empty.
-    pub fn record_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
-        self.check_slot(track, scene)?;
-        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
-            return Err(format!("Track {track} is not a MIDI track."));
-        }
-        if self.project.slot(track, scene).is_some() {
-            return Err(format!(
-                "The slot of track {track} in scene {} is not empty.",
-                scene + 1
-            ));
-        }
-        if self.armed_track() != Some(track) {
-            self.set_armed(track, true)?;
-        }
-        self.recorded.remove(&track);
-        self.send(Command::RecordSlot(track, scene));
-        Ok(())
-    }
-
-    /// The grid for the note starts of a recording.
-    pub fn record_quantization(&self) -> Quantization {
-        self.record_quantization
-    }
-
-    /// Set the grid for the note starts of a recording. `None` keeps the played timing.
-    pub fn set_record_quantization(&mut self, quantization: Quantization) {
-        self.record_quantization = quantization;
-    }
-
-    /// Keep a note event of a recording until the recording ends.
-    pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
-        self.recorded.entry(track).or_default().push(event);
-    }
-
-    /// Make the clip of a recording that ended, put it into its slot and play it.
-    pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
-        let events = self.recorded.remove(&track).unwrap_or_default();
-        let length = finished.end - finished.start;
-        let notes = notes_from_recording(&events, finished.start, finished.end);
-        if notes.is_empty() || length < 1.0 {
-            self.notice(
-                NoticeKind::Info,
-                format!("Track {track}: no notes recorded."),
-            );
-            return;
-        }
-        let mut clip = MidiClip::new(notes, length, true);
-        if let Some(step) = self.record_quantization.ticks(self.settings.time_signature) {
-            clip = clip.quantized(step);
-        }
-        let count = clip.notes().len();
-        let slot = SlotModel::new(
-            format!("Rec {}", finished.slot + 1),
-            None,
-            SlotClip::Midi(Arc::new(clip)),
-        );
-        if self.project.slot(track, finished.slot).is_none() {
-            self.checkpoint("Record MIDI", None);
-        }
-        if self.project.slot(track, finished.slot).is_some()
-            || self
-                .project
-                .set_slot(track, finished.slot, Some(slot))
-                .is_none()
-        {
-            self.notice(
-                NoticeKind::Error,
-                format!("Track {track}: the slot of the recording is not free."),
-            );
-            return;
-        }
-        self.notice(
-            NoticeKind::Info,
-            format!("Track {track}: recorded {count} notes."),
-        );
-        self.rebuild_graph();
-        if self.settings.playing {
-            // The clip continues at the recording end: its loop starts there.
-            self.send(Command::PlaySlotFrom(track, finished.slot, finished.end));
-        }
-    }
-
-    /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
-    ///
-    /// The timeline clip plays the content `repeats` times.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the slot has no MIDI clip.
-    pub fn put_on_timeline(
-        &mut self,
-        track: TrackId,
-        scene: usize,
-        bar: u64,
-        repeats: u32,
-    ) -> Result<(), String> {
-        let clip = self
-            .project
-            .slot(track, scene)
-            .and_then(|slot| slot.clip.midi())
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "The slot of track {track} in scene {} has no MIDI clip.",
-                    scene + 1
-                )
-            })?;
-        let start = sounder_core::time::bar_to_ticks(bar, self.settings.time_signature);
-        let length = clip.length() * f64::from(repeats.max(1));
-        let name = self
-            .project
-            .slot(track, scene)
-            .map_or_else(String::new, |slot| slot.name.clone());
-        self.checkpoint("Put on timeline", None);
-        let content = TimelineContent::Midi(MidiArrangementClip {
-            clip,
-            start,
-            length,
-            offset: 0.0,
-        });
-        self.project.add_clip(track, name, None, content);
-        self.rebuild_graph();
-        Ok(())
-    }
-
-    // --- MIDI devices and notes ---
-
-    /// Open a MIDI input port by its ID, or close the input (`None`).
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the port cannot be opened.
-    pub fn open_midi_input(&mut self, id: Option<&str>) -> Result<(), String> {
-        self.midi.open_input(id)
-    }
-
-    /// Open a MIDI output port by its ID, or close the output (`None`).
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the port cannot be opened.
-    pub fn open_midi_output(&mut self, id: Option<&str>) -> Result<(), String> {
-        self.midi.open_output(id)
-    }
-
-    /// The open MIDI input port, or `None`.
-    pub fn midi_input_port(&self) -> Option<&MidiPort> {
-        self.midi.input_port()
-    }
-
-    /// The open MIDI output port, or `None`.
-    pub fn midi_output_port(&self) -> Option<MidiPort> {
-        self.midi.output_port()
-    }
-
-    /// Start a note on the armed track, as if it came from a MIDI device.
+    /// Start a note on the tracks that play the computer keyboard input, as if it came from a MIDI device.
     pub fn play_note(&mut self, pitch: u8, velocity: u8) {
         self.midi.send_input(MidiMessage::NoteOn {
             channel: 0,
@@ -491,7 +187,14 @@ impl Controller {
         });
     }
 
-    /// End a note on the armed track.
+    /// Send a controller value on the computer keyboard input, as if it came
+    /// from a MIDI device: pitch bend, a control change or a pressure.
+    pub fn send_control(&mut self, kind: ControlKind, value: u16) {
+        let event = MidiEvent::Control { kind, value };
+        self.midi.send_input(MidiMessage::from_event(0, event));
+    }
+
+    /// End a note of [`Controller::play_note`].
     pub fn release_note(&mut self, pitch: u8) {
         self.midi.send_input(MidiMessage::NoteOff {
             channel: 0,
@@ -526,11 +229,39 @@ impl Controller {
         self.learn.map.retain(|(_, t)| *t != target);
     }
 
+    /// The MIDI learn connections for the project file.
+    pub(super) fn midi_map(&self) -> Vec<MidiMapping> {
+        self.learn
+            .map
+            .iter()
+            .map(|&((channel, controller), target)| MidiMapping {
+                channel,
+                controller,
+                target,
+            })
+            .collect()
+    }
+
+    /// Use the MIDI learn connections of a project file.
+    pub(super) fn set_midi_map(&mut self, map: &[MidiMapping]) {
+        self.learn.waiting = None;
+        self.learn.values.clear();
+        self.learn.map = map
+            .iter()
+            .map(|m| ((m.channel & 0x0f, m.controller & 0x7f), m.target))
+            .collect();
+    }
+
     /// Use the controller messages from the MIDI input: connect a waiting
-    /// target, or change the connected values.
+    /// target, or change the connected values. Then tell the MIDI input
+    /// which controllers go only to MIDI learn.
     pub(super) fn handle_controls(&mut self) {
         let controls = self.midi.take_controls();
         self.apply_controls(controls);
+        self.midi.set_learned(
+            self.learn.map.iter().map(|(key, _)| *key),
+            self.learn.waiting.is_some(),
+        );
     }
 
     /// Use controller messages (channel, controller number, value): connect a
@@ -626,6 +357,8 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
+    use sounder_engine::{ChannelTarget, DeviceId};
+
     use super::*;
 
     #[test]
@@ -695,5 +428,29 @@ mod tests {
         assert!(LearnTarget::SceneUp.is_button());
         assert!(!LearnTarget::Volume(ChannelTarget::Master).is_button());
         assert_eq!(LearnTarget::LaunchScene(1).to_string(), "launch of scene 2");
+    }
+
+    #[test]
+    fn learn_connections_go_into_the_project_file() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-learn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("learn.sounder");
+        let mut controller = crate::controller::offline_controller();
+        controller.add_scene("one");
+        controller.learn.map = vec![
+            ((0, 20), LearnTarget::LaunchScene(0)),
+            ((2, 7), LearnTarget::Volume(ChannelTarget::Master)),
+        ];
+        controller.save_project(Some(path.clone())).unwrap();
+        controller.new_project();
+        assert!(controller.learned().is_empty());
+        controller.open_project(&path).unwrap();
+        assert_eq!(
+            controller.learned(),
+            [
+                ((0, 20), LearnTarget::LaunchScene(0)),
+                ((2, 7), LearnTarget::Volume(ChannelTarget::Master))
+            ]
+        );
     }
 }

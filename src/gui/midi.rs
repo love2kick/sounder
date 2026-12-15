@@ -1,5 +1,5 @@
-//! The MIDI window: input and output devices, the computer keyboard, the
-//! recording grid and the MIDI learn connections.
+//! The MIDI window: input and output ports, the MIDI clock, the computer
+//! keyboard, the recording grid and the MIDI learn connections.
 
 use eframe::egui::{self, ComboBox, Grid, RichText, Ui};
 use sounder_engine::Quantization;
@@ -51,10 +51,11 @@ pub fn window(
             ui.separator();
             ui.checkbox(
                 &mut keyboard.enabled,
-                "Computer keyboard plays the armed track",
+                "Computer keyboard plays the MIDI tracks",
             )
             .on_hover_text(
-                "Keys A to L: white keys. W E T Y U O P: black keys. Z X: octave. C V: velocity.",
+                "Keys A to L: white keys. W E T Y U O P: black keys. Z X: octave. C V: velocity. \
+                 A track gets the notes if its MIDI input is \"All ports\" or \"Computer keyboard\".",
             );
             ui.label(format!(
                 "Octave of the A key: C{} · velocity {}",
@@ -72,47 +73,66 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
     if let Some(error) = &ports.error {
         ui.colored_label(egui::Color32::LIGHT_RED, error);
     }
+    let open_inputs = controller.midi_input_ports();
+    let open_outputs = controller.midi_output_ports();
+    let follow = controller.clock_follow();
     Grid::new("midi_devices").num_columns(2).show(ui, |ui| {
-        ui.label("Input");
-        let current = controller.midi_input_port().cloned();
-        port_menu(ui, "midi_in", current.as_ref(), &ports.inputs, |id| {
-            actions.push(Action::MidiInput(id));
+        ui.label("Inputs");
+        ui.vertical(|ui| {
+            if ports.inputs.is_empty() {
+                ui.weak("No MIDI input ports.");
+            }
+            for port in &ports.inputs {
+                ui.horizontal(|ui| {
+                    let open = open_inputs.iter().any(|p| p.id == port.id);
+                    if ui.selectable_label(open, &port.name).clicked() {
+                        actions.push(Action::MidiInput(port.id.clone(), !open));
+                    }
+                    let following = follow == Some(port.name.as_str());
+                    if ui
+                        .selectable_label(following, "Follow clock")
+                        .on_hover_text(
+                            "Follow the tempo, start, stop and song position of this port",
+                        )
+                        .clicked()
+                    {
+                        let port = (!following).then(|| port.name.clone());
+                        actions.push(Action::ClockFollow(port));
+                    }
+                });
+            }
         });
         ui.end_row();
-        ui.label("Output");
-        let current = controller.midi_output_port();
-        port_menu(ui, "midi_out", current.as_ref(), &ports.outputs, |id| {
-            actions.push(Action::MidiOutput(id));
+        ui.label("Outputs");
+        ui.vertical(|ui| {
+            if ports.outputs.is_empty() {
+                ui.weak("No MIDI output ports.");
+            }
+            for port in &ports.outputs {
+                ui.horizontal(|ui| {
+                    let open = open_outputs.iter().any(|p| p.id == port.id);
+                    if ui.selectable_label(open, &port.name).clicked() {
+                        actions.push(Action::MidiOutput(port.id.clone(), !open));
+                    }
+                    let clock = controller.clock_outputs().contains(&port.name);
+                    if ui
+                        .selectable_label(clock, "Clock")
+                        .on_hover_text("Send the MIDI clock, start, stop and the song position")
+                        .clicked()
+                    {
+                        actions.push(Action::ClockOutput(port.name.clone(), !clock));
+                    }
+                });
+            }
         });
         ui.end_row();
     });
-    if ui.button("Refresh").clicked() {
-        *ports = MidiPorts::read();
-    }
-}
-
-/// Show a menu of ports with a "None" entry. `select` gets the ID of the selected port.
-fn port_menu(
-    ui: &mut Ui,
-    id: &str,
-    current: Option<&MidiPort>,
-    ports: &[MidiPort],
-    mut select: impl FnMut(Option<String>),
-) {
-    ComboBox::from_id_salt(id)
-        .width(300.0)
-        .selected_text(current.map_or("None", |p| p.name.as_str()))
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_none(), "None").clicked() {
-                select(None);
-            }
-            for port in ports {
-                let selected = current.is_some_and(|c| c.id == port.id);
-                if ui.selectable_label(selected, &port.name).clicked() {
-                    select(Some(port.id.clone()));
-                }
-            }
-        });
+    ui.horizontal(|ui| {
+        if ui.button("Refresh").clicked() {
+            *ports = MidiPorts::read();
+        }
+        ui.weak("Click a port to open or close it. Settings saves the ports for the next start.");
+    });
 }
 
 fn record_grid(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {

@@ -7,11 +7,12 @@
 use crate::device::Device;
 use crate::envelope::Adsr;
 use crate::filter::Svf;
-use crate::instrument::{self, Instrument, NoteState, Voice};
+use crate::instrument::{self, Expression, Instrument, NoteState, Voice};
 use crate::oscillator::{WaveOscillator, Waveform};
 use crate::param::{ParamInfo, Unit, note_frequency};
 use crate::smoothed::SmoothedValue;
 use sounder_core::level::db_to_gain;
+use sounder_core::midi::ControlKind;
 
 /// The number of voices.
 pub const VOICES: usize = 16;
@@ -106,6 +107,7 @@ pub struct Synth {
     resonance: SmoothedValue,
     osc2_mix: SmoothedValue,
     volume: SmoothedValue,
+    expression: Expression,
 }
 
 impl Synth {
@@ -146,6 +148,7 @@ impl Synth {
             resonance: SmoothedValue::new(params[RESONANCE], ramp),
             osc2_mix: SmoothedValue::new(params[OSC2_MIX], ramp),
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
+            expression: Expression::new(sample_rate),
             params,
         }
     }
@@ -186,15 +189,27 @@ impl Instrument for Synth {
     }
 
     fn note_off(&mut self, pitch: u8) {
-        instrument::note_off(&mut self.voices, pitch);
+        instrument::note_off(&mut self.voices, pitch, self.expression.sustain);
         for voice in &mut self.voices {
-            if !voice.state.held && voice.state.note == pitch {
+            if !voice.state.held && !voice.state.sustained && voice.state.note == pitch {
                 voice.filter_env.gate_off();
             }
         }
     }
 
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        if self.expression.control(kind, value) {
+            let ended = instrument::release_sustained(&mut self.voices);
+            for (index, voice) in self.voices.iter_mut().enumerate() {
+                if ended & (1 << index) != 0 {
+                    voice.filter_env.gate_off();
+                }
+            }
+        }
+    }
+
     fn release_all(&mut self) {
+        self.expression.sustain = false;
         instrument::release_all(&mut self.voices);
         for voice in &mut self.voices {
             voice.filter_env.gate_off();
@@ -210,6 +225,7 @@ impl Instrument for Synth {
         let detune = 2.0_f32.powf(self.params[DETUNE] / 1200.0);
         let env_octaves = self.params[FILTER_ENV];
         let rate = self.sample_rate;
+        let bend = self.expression.next_semitones();
 
         let mut sum = 0.0;
         for voice in &mut self.voices {
@@ -217,7 +233,7 @@ impl Instrument for Synth {
             if voice.state.amp.is_idle() {
                 continue;
             }
-            let increment = (note_frequency(f32::from(voice.state.note)) / rate).min(0.45);
+            let increment = (note_frequency(f32::from(voice.state.note) + bend) / rate).min(0.45);
             let osc = voice.osc1.next_sample(waveform, increment) * (1.0 - mix)
                 + voice
                     .osc2
@@ -277,6 +293,46 @@ mod tests {
 
     fn peak(samples: &[f32]) -> f32 {
         samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+    }
+
+    /// Count the rising zero crossings: the frequency for one second of samples.
+    fn crossings(samples: &[f32]) -> usize {
+        samples
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count()
+    }
+
+    #[test]
+    fn pitch_bend_raises_two_semitones() {
+        let mut values = defaults(&PARAMS);
+        values[WAVEFORM] = 3.0;
+        values[CUTOFF] = 18_000.0;
+        values[FILTER_ENV] = 0.0;
+        values[DETUNE] = 0.0;
+        let mut synth = Synth::new(RATE, &values);
+        synth.note_on(69, 100);
+        render(&mut synth, 4_800);
+        let plain = crossings(&render(&mut synth, RATE as usize));
+        synth.control(ControlKind::PitchBend, sounder_core::midi::BEND_MAX);
+        render(&mut synth, 4_800);
+        let bent = crossings(&render(&mut synth, RATE as usize));
+        assert!((439..=441).contains(&plain), "{plain}");
+        assert!((492..=495).contains(&bent), "{bent}");
+    }
+
+    #[test]
+    fn sustain_pedal_keeps_note_after_key_release() {
+        let mut synth = synth();
+        synth.control(ControlKind::Cc(64), 127);
+        synth.note_on(60, 100);
+        render(&mut synth, 4_800);
+        synth.note_off(60);
+        render(&mut synth, 48_000);
+        assert_eq!(synth.active_voices(), 1, "the pedal holds the note");
+        synth.control(ControlKind::Cc(64), 0);
+        render(&mut synth, 96_000);
+        assert_eq!(synth.active_voices(), 0);
     }
 
     #[test]

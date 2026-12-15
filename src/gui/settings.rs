@@ -73,8 +73,18 @@ impl SettingsUi {
         self.midi_outputs = midi_outputs().unwrap_or_default();
         self.draft = self.saved.clone();
         // The MIDI window can change the ports: show the ports that are open now.
-        self.draft.midi_input = controller.midi_input_port().map(|port| port.id.clone());
-        self.draft.midi_output = controller.midi_output_port().map(|port| port.id);
+        self.draft.midi_inputs = controller
+            .midi_input_ports()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        self.draft.midi_outputs = controller
+            .midi_output_ports()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        self.draft.clock_outputs = controller.clock_outputs().to_vec();
+        self.draft.clock_follow = controller.clock_follow().map(str::to_owned);
         self.cache_text = self
             .draft
             .cache_dir
@@ -158,17 +168,52 @@ impl SettingsUi {
 
     fn midi_section(&mut self, ui: &mut Ui) {
         ui.strong("MIDI");
+        let draft = &mut self.draft;
         Grid::new("settings-midi").num_columns(2).show(ui, |ui| {
-            ui.label("MIDI input");
-            port_combo(ui, "midi-in", &self.midi_inputs, &mut self.draft.midi_input);
+            ui.label("MIDI inputs");
+            ui.vertical(|ui| {
+                if self.midi_inputs.is_empty() {
+                    ui.weak("No MIDI input ports.");
+                }
+                for port in &self.midi_inputs {
+                    toggle_id(ui, &mut draft.midi_inputs, &port.id, &port.name);
+                }
+            });
             ui.end_row();
-            ui.label("MIDI output");
-            port_combo(
-                ui,
-                "midi-out",
-                &self.midi_outputs,
-                &mut self.draft.midi_output,
-            );
+            ui.label("MIDI outputs");
+            ui.vertical(|ui| {
+                if self.midi_outputs.is_empty() {
+                    ui.weak("No MIDI output ports.");
+                }
+                for port in &self.midi_outputs {
+                    ui.horizontal(|ui| {
+                        toggle_id(ui, &mut draft.midi_outputs, &port.id, &port.name);
+                        toggle_id(ui, &mut draft.clock_outputs, &port.name, "Clock").on_hover_text(
+                            "Send the MIDI clock, start, stop and the song position",
+                        );
+                    });
+                }
+            });
+            ui.end_row();
+            ui.label("Follow the clock of");
+            ComboBox::from_id_salt("clock-follow")
+                .width(280.0)
+                .selected_text(
+                    draft
+                        .clock_follow
+                        .as_deref()
+                        .unwrap_or("None (internal clock)"),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut draft.clock_follow, None, "None (internal clock)");
+                    for port in &self.midi_inputs {
+                        ui.selectable_value(
+                            &mut draft.clock_follow,
+                            Some(port.name.clone()),
+                            &port.name,
+                        );
+                    }
+                });
             ui.end_row();
         });
     }
@@ -230,16 +275,7 @@ impl SettingsUi {
             sample_rate: draft.sample_rate,
         });
         controller.set_input_device(draft.input_device.clone());
-        if draft.midi_input != controller.midi_input_port().map(|p| p.id.clone())
-            && let Err(error) = controller.open_midi_input(draft.midi_input.as_deref())
-        {
-            errors.push(error);
-        }
-        if draft.midi_output != controller.midi_output_port().map(|p| p.id)
-            && let Err(error) = controller.open_midi_output(draft.midi_output.as_deref())
-        {
-            errors.push(error);
-        }
+        errors.extend(apply_midi(controller, &draft));
         if let Err(error) = controller.set_threads(draft.threads) {
             errors.push(error);
         }
@@ -296,26 +332,46 @@ fn device_combo(ui: &mut Ui, id: &str, devices: &[DeviceInfo], value: &mut Optio
         });
 }
 
-/// A choice of a MIDI port. `None` is no port.
-fn port_combo(ui: &mut Ui, id: &str, ports: &[MidiPort], value: &mut Option<String>) {
-    let text = value.as_ref().map_or_else(
-        || "None".to_owned(),
-        |selected| {
-            ports
-                .iter()
-                .find(|p| &p.id == selected)
-                .map_or_else(|| selected.clone(), |p| p.name.clone())
-        },
-    );
-    ComboBox::from_id_salt(id)
-        .selected_text(text)
-        .width(280.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(value, None, "None");
-            for port in ports {
-                ui.selectable_value(value, Some(port.id.clone()), &port.name);
-            }
-        });
+/// A check box for a value in a list: on adds it, off removes it.
+fn toggle_id(ui: &mut Ui, list: &mut Vec<String>, value: &str, label: &str) -> egui::Response {
+    let mut on = list.iter().any(|v| v == value);
+    let response = ui.checkbox(&mut on, label);
+    if response.changed() {
+        list.retain(|v| v != value);
+        if on {
+            list.push(value.to_owned());
+        }
+    }
+    response
+}
+
+/// Open and close the MIDI ports and set the MIDI clock as in `settings`. Give the errors.
+fn apply_midi(controller: &mut Controller, settings: &Settings) -> Vec<String> {
+    let mut errors = Vec::new();
+    for port in controller.midi_input_ports() {
+        if !settings.midi_inputs.contains(&port.id) {
+            controller.close_midi_input(&port.id);
+        }
+    }
+    for port in controller.midi_output_ports() {
+        if !settings.midi_outputs.contains(&port.id) {
+            controller.close_midi_output(&port.id);
+        }
+    }
+    for id in &settings.midi_inputs {
+        errors.extend(controller.open_midi_input(id).err());
+    }
+    for id in &settings.midi_outputs {
+        errors.extend(controller.open_midi_output(id).err());
+    }
+    for port in controller.clock_outputs().to_vec() {
+        controller.set_clock_output(&port, false);
+    }
+    for port in &settings.clock_outputs {
+        controller.set_clock_output(port, true);
+    }
+    controller.set_clock_follow(settings.clock_follow.clone());
+    errors
 }
 
 /// A choice of a number from `values` or `None` (the default).

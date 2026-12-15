@@ -190,6 +190,7 @@ impl Controller {
             transport,
             files: Vec::new(),
             samples: Vec::new(),
+            midi_map: Vec::new(),
         });
         self.remove_autosave();
         self.set_project_file(None);
@@ -344,7 +345,10 @@ impl Controller {
 
     /// Give the file data of the project for the project folder `base`.
     pub(super) fn document(&self, base: Option<&Path>) -> (ProjectFile, Vec<String>) {
-        ProjectFile::new(&self.project, transport_file(&self.settings), base)
+        let (mut file, warnings) =
+            ProjectFile::new(&self.project, transport_file(&self.settings), base);
+        file.midi_map = self.midi_map();
+        (file, warnings)
     }
 
     /// Give the project file text with the paths for the current project file.
@@ -373,6 +377,7 @@ impl Controller {
             transport,
             files,
             samples,
+            midi_map,
         } = loaded;
         if self.settings.playing {
             self.send(Command::Stop);
@@ -383,13 +388,14 @@ impl Controller {
         self.project = project;
         self.history.clear();
         self.session.clear();
-        self.recorded.clear();
-        self.learn.waiting = None;
+        self.record.clear();
+        self.set_midi_map(&midi_map);
         self.automation.touches.clear();
         self.file.missing.clear();
         self.file.waiting.clear();
         self.apply_transport(&transport);
         self.rebuild_graph();
+        self.check_route_ports();
         let imports = files
             .into_iter()
             .map(|file| (file, ImportKind::Open))

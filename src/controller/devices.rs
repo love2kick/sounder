@@ -40,6 +40,7 @@ impl Controller {
             return Err(format!("No channel {target}."));
         }
         let (kind, params, plugin) = self.device_model(choice)?;
+        self.check_midi_effect(target, kind)?;
         self.checkpoint("Add device", None);
         let id = self
             .project
@@ -66,6 +67,7 @@ impl Controller {
             .device_location(id)
             .ok_or_else(|| format!("No device {id}."))?;
         let (kind, params, plugin) = self.device_model(choice)?;
+        self.check_midi_effect(target, kind)?;
         // Undo gives back the old plugin with its current state.
         self.store_plugin_states();
         self.checkpoint("Replace device", None);
@@ -95,6 +97,21 @@ impl Controller {
             .ok_or_else(|| format!("No device {id}."))?;
         self.forget_device_learn(id);
         self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Give an error for a MIDI effect on a channel that is not a MIDI track.
+    fn check_midi_effect(&self, target: ChannelTarget, kind: DeviceKind) -> Result<(), String> {
+        let midi_track = match target {
+            ChannelTarget::Track(id) => self.project.track(id).is_some_and(|t| t.is_midi()),
+            _ => false,
+        };
+        if kind.is_midi() && !midi_track {
+            return Err(format!(
+                "{} is a MIDI effect: only a MIDI track can have it.",
+                kind.name()
+            ));
+        }
         Ok(())
     }
 
@@ -262,5 +279,56 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn midi_effects_need_a_midi_track() {
+        let mut controller = offline_controller();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        let midi = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let eq = controller
+            .insert_device(
+                ChannelTarget::Track(audio),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Eq),
+            )
+            .unwrap();
+        let undo = controller.undo_label().map(str::to_owned);
+        let arp = DeviceChoice::Builtin(DeviceKind::Arpeggiator);
+        assert!(
+            controller
+                .insert_device(ChannelTarget::Track(audio), None, &arp)
+                .is_err()
+        );
+        assert!(
+            controller
+                .insert_device(ChannelTarget::Master, None, &arp)
+                .is_err()
+        );
+        assert!(controller.replace_device(eq, &arp).is_err());
+        assert!(
+            controller.project().device(eq).is_some(),
+            "a failed replace keeps the device"
+        );
+        assert_eq!(
+            controller.undo_label().map(str::to_owned),
+            undo,
+            "no new undo step"
+        );
+        let target = ChannelTarget::Track(midi);
+        let filter = controller
+            .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Filter))
+            .unwrap();
+        let chord = controller
+            .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Chord))
+            .unwrap();
+        let order: Vec<_> = controller
+            .project()
+            .devices(target)
+            .unwrap()
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(order, [chord, filter], "the MIDI effect goes first");
     }
 }

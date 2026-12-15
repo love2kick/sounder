@@ -436,6 +436,8 @@ pub struct SineProcessor<'a> {
     params: &'a Params,
     sample_rate: f32,
     voices: [SineVoice; SINE_VOICES],
+    /// The frequency factor of the MIDI pitch bend (two semitones to each side).
+    bend: f32,
 }
 
 impl SineProcessor<'_> {
@@ -475,7 +477,7 @@ impl SineProcessor<'_> {
             }
             if voice.level > 0.0 {
                 sum += (voice.phase * std::f32::consts::TAU).sin() * voice.level * voice.velocity;
-                voice.phase = (voice.phase + voice.step).fract();
+                voice.phase = (voice.phase + voice.step * self.bend).fract();
             }
         }
         sum
@@ -493,6 +495,7 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for SineProcessor<'a> 
             params: shared,
             sample_rate: config.sample_rate as f32,
             voices: [SineVoice::default(); SINE_VOICES],
+            bend: 1.0,
         })
     }
 
@@ -527,6 +530,14 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for SineProcessor<'a> 
                         }
                     }
                     Some(CoreEventSpace::ParamValue(event)) => self.params.apply_one(event),
+                    Some(CoreEventSpace::Midi(event)) => {
+                        let [status, low, high] = event.data();
+                        if status & 0xf0 == 0xe0 {
+                            let value = f32::from(u16::from(high) << 7 | u16::from(low));
+                            let semitones = (value / 8192.0 - 1.0) * 2.0;
+                            self.bend = 2.0_f32.powf(semitones / 12.0);
+                        }
+                    }
                     _ => {}
                 }
             }

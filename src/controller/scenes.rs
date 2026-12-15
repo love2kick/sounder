@@ -5,7 +5,7 @@
 //! undo step.
 
 use sounder_core::time::TimeSignature;
-use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId, compile_with};
+use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
     AutomationLane, AutomationTarget, ClipLaunch, FollowAction, SceneModel, SlotModel, TrackModel,
 };
@@ -418,7 +418,7 @@ impl Controller {
         status.playing = status.playing.and_then(new);
         status.queued = status.queued.and_then(new);
         if let Some(rate) = self.sample_rate() {
-            let mut graph = compile_with(&self.project, rate, &mut self.plugins);
+            let mut graph = self.compile_graph(rate);
             graph.set_scene_map(map);
             self.send(Command::SwapGraph(graph));
         }

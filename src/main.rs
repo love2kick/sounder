@@ -7,6 +7,7 @@ mod controller;
 mod demo;
 mod gui;
 mod importer;
+mod midi_file;
 mod midi_io;
 mod project_io;
 mod settings;
@@ -155,18 +156,22 @@ fn with_flags(saved: &Settings, cli: &cli::Cli) -> Settings {
     settings
 }
 
-/// Open the MIDI ports of the settings. A missing port is a warning, not an error.
+/// Open the MIDI ports and the MIDI clock settings. A missing port is a warning, not an error.
 fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
-    if let Some(port) = &settings.midi_input
-        && let Err(message) = controller.open_midi_input(Some(port))
-    {
-        tracing::warn!(message, "Cannot open the MIDI input of the settings");
+    for port in &settings.midi_inputs {
+        if let Err(message) = controller.open_midi_input(port) {
+            tracing::warn!(message, "Cannot open a MIDI input of the settings");
+        }
     }
-    if let Some(port) = &settings.midi_output
-        && let Err(message) = controller.open_midi_output(Some(port))
-    {
-        tracing::warn!(message, "Cannot open the MIDI output of the settings");
+    for port in &settings.midi_outputs {
+        if let Err(message) = controller.open_midi_output(port) {
+            tracing::warn!(message, "Cannot open a MIDI output of the settings");
+        }
     }
+    for port in &settings.clock_outputs {
+        controller.set_clock_output(port, true);
+    }
+    controller.set_clock_follow(settings.clock_follow.clone());
 }
 
 /// Render a project to WAV without an audio device and stop. Without a

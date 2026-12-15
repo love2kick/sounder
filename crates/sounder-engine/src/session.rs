@@ -221,7 +221,14 @@ impl SlotPlayer {
                 player.take_play_state_from(old);
                 true
             }
-            (Self::Midi(player), Self::Midi(old)) => player.take_full_state_from(old),
+            (Self::Midi(player), Self::Midi(old)) if player.same_clip(old) => {
+                player.take_full_state_from(old)
+            }
+            (Self::Midi(player), Self::Midi(old)) => {
+                // Only an edited slot matches with other data: continue the edited clip.
+                player.take_edited_state_from(old);
+                true
+            }
             (_, Self::Midi(old)) => old.is_quiet(),
             _ => true,
         }
@@ -396,12 +403,15 @@ impl SessionLane {
     /// `scene_map` gives the new index of each old slot (see
     /// [`crate::RenderGraph::set_scene_map`]). Without it, the slots match by
     /// their clip data, so a new or removed scene does not stop a clip that
-    /// plays. Give `false` if `old` played MIDI notes that this lane cannot
-    /// continue: then the caller must end the notes in the instrument.
+    /// plays. The slots in `edited` have a new version of their MIDI clip:
+    /// they match the slot at the same index. Give `false` if `old` played
+    /// MIDI notes that this lane cannot continue: then the caller must end
+    /// the notes in the instrument.
     pub(crate) fn take_state_from(
         &mut self,
         old: &SessionLane,
         scene_map: Option<&[Option<usize>]>,
+        edited: impl Iterator<Item = usize> + Clone,
     ) -> bool {
         self.arrangement = old.arrangement;
         self.arrangement_level = continued(
@@ -417,7 +427,9 @@ impl SessionLane {
         self.random = old.random;
         self.dirty = true;
 
-        let map = |index: Option<usize>| index.and_then(|i| self.matching_slot(old, i, scene_map));
+        let map = |index: Option<usize>| {
+            index.and_then(|i| self.matching_slot(old, i, scene_map, edited.clone()))
+        };
         let playing = map(old.playing);
         let repeat = map(old.repeat);
         let pending = old.pending.and_then(|p| match p.action {
@@ -441,7 +453,7 @@ impl SessionLane {
                 continue;
             };
             match self
-                .matching_slot(old, index, scene_map)
+                .matching_slot(old, index, scene_map, edited.clone())
                 .and_then(|j| self.slots[j].as_mut())
             {
                 Some(node) => {
@@ -483,8 +495,21 @@ impl SessionLane {
         old: &SessionLane,
         index: usize,
         scene_map: Option<&[Option<usize>]>,
+        mut edited: impl Iterator<Item = usize>,
     ) -> Option<usize> {
         let player = &old.slots.get(index)?.as_ref()?.player;
+        if edited.any(|slot| slot == index)
+            && matches!(player, SlotPlayer::Midi(_))
+            && matches!(
+                self.slots
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|n| &n.player),
+                Some(SlotPlayer::Midi(_))
+            )
+        {
+            return Some(index);
+        }
         if let Some(map) = scene_map {
             let new = map.get(index).copied().flatten()?;
             let node = self.slots.get(new)?.as_ref()?;
@@ -1043,6 +1068,8 @@ mod tests {
         }
     }
 
+    use sounder_core::midi::MidiEvent;
+
     /// Run `samples` samples. Give the note events with their sample numbers.
     fn run_notes(
         lane: &mut SessionLane,
@@ -1054,7 +1081,11 @@ mod tests {
         for n in 0..samples {
             let mut notes = NoteBuffer::default();
             lane.process(&frame_of(t), grid, TimeSignature::default(), &mut notes);
-            events.extend(notes.events().iter().map(|e| (n, e.pitch, e.velocity)));
+            events.extend(notes.events().iter().filter_map(|e| match *e {
+                MidiEvent::NoteOn { pitch, velocity } => Some((n, pitch, velocity)),
+                MidiEvent::NoteOff { pitch } => Some((n, pitch, 0)),
+                MidiEvent::Control { .. } => None,
+            }));
             t.step();
         }
         events
@@ -1373,7 +1404,7 @@ mod tests {
 
         // A new scene at the top moves the clip to slot 1.
         let mut new = lane(vec![None, Some(clip)]);
-        new.take_state_from(&old, None);
+        new.take_state_from(&old, None, std::iter::empty());
         assert_eq!(new.status().playing, Some(1));
         assert!(!new.status().arrangement);
         let out = run(&mut new, &mut t, 10, None);
@@ -1392,14 +1423,14 @@ mod tests {
         run(&mut old, &mut t, 1_000, None);
 
         let mut new = lane(vec![Some(clip.clone()), Some(clip.clone()), Some(clip)]);
-        new.take_state_from(&old, Some(&[Some(1), Some(2)]));
+        new.take_state_from(&old, Some(&[Some(1), Some(2)]), std::iter::empty());
         assert_eq!(new.status().playing, Some(1));
         let out = run(&mut new, &mut t, 10, None);
         assert!(out.iter().all(|&s| s == 0.5));
 
         // A removed scene stops its clip.
         let mut removed = lane(vec![Some(slot(0.5, 100, true, LaunchMode::Trigger))]);
-        removed.take_state_from(&old, Some(&[None, Some(0)]));
+        removed.take_state_from(&old, Some(&[None, Some(0)]), std::iter::empty());
         assert_eq!(removed.status().playing, None);
     }
 

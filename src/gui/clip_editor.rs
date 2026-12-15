@@ -9,8 +9,14 @@
 //! - A drag on a note moves the selected notes in time and in pitch. A drag
 //!   at the right end of a note changes the length of the selected notes.
 //! - The keys on the left and a click on a note play the note.
-//! - The velocity lane below the notes: a drag on a bar sets the velocity
-//!   of the note (and of the other selected notes).
+//! - The lane below the notes shows the velocities or the values of one
+//!   controller (see [`super::control_lane`]). In the velocity lane, a drag
+//!   on a bar sets the velocity of the note (and of the other selected notes).
+//! - Draw mode: a click on an empty place adds a note, a drag paints notes
+//!   on the grid, a click on a note removes it.
+//! - Scale: the rows of the scale notes are lighter. Fold shows only the
+//!   rows with notes, or only the rows of the scale.
+//! - "Other clips" shows the notes of the other clips of the track in grey.
 //! - Keys: Delete removes, Ctrl+A selects all, Ctrl+C copies, Ctrl+V pastes
 //!   at the insert position (the last click), Ctrl+D puts a copy after the
 //!   selection, Up and Down move the selection by a semitone (Shift: an octave).
@@ -21,16 +27,18 @@ use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CursorIcon, FontId, Id, Key, Pos2, Rect, RichText,
     Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
 };
+use sounder_core::midi::{ControlKind, NOTE_NAMES, Scale};
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TimeSignature};
 use sounder_dsp::param::note_name;
 use sounder_engine::TrackId;
 use sounder_model::automation::lane;
 use sounder_model::{
-    AutomationOwner, AutomationTarget, MidiClip, Note, Quantization, SlotClip, frames_per_tick,
-    quantize_notes,
+    AutomationOwner, AutomationTarget, MidiArrangementClip, MidiClip, Note, Quantization, SlotClip,
+    TimelineContent, frames_per_tick, quantize_notes,
 };
 
 use super::actions::Action;
+use super::control_lane::{self, ControlDrag};
 use super::envelope::{self, LaneEdit, PointDrag, TimeAxis};
 use crate::controller::{ClipRef, Controller};
 
@@ -62,6 +70,37 @@ const DEFAULT_PITCH: u8 = 60;
 
 /// The color of the notes.
 const NOTE_COLOR: Color32 = Color32::from_rgb(120, 180, 240);
+
+/// The color of the notes of the other clips of the track.
+const GHOST_COLOR: Color32 = Color32::from_gray(110);
+
+/// The lane kinds that the lane menu always offers.
+const LANE_KINDS: [ControlKind; 4] = [
+    ControlKind::PitchBend,
+    ControlKind::Cc(1),
+    ControlKind::Cc(64),
+    ControlKind::ChannelPressure,
+];
+
+/// Which rows the piano roll shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    /// All 128 pitches.
+    All,
+    /// The pitches that have notes in the clip.
+    Notes,
+    /// The pitches of the scale.
+    Scale,
+}
+
+/// The lane below the notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// The note velocities.
+    Velocity,
+    /// The values of one controller.
+    Control(ControlKind),
+}
 
 /// What a drag on a note changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +154,25 @@ pub struct ClipEditorUi {
     /// The clip of the envelope editor, to select an envelope with points for a new clip.
     envelope_clip: Option<ClipRef>,
     point_drag: Option<PointDrag>,
+    /// Tells if the scale rows are lighter, and the root note and the scale.
+    scale_on: bool,
+    root: u8,
+    scale: Scale,
+    fold: Fold,
+    /// The quantization swing from 0 to 1.
+    swing: f32,
+    /// Tells if a click adds a note and a drag paints notes.
+    draw: bool,
+    /// The notes of a paint drag in draw mode.
+    painted: Vec<Note>,
+    /// Tells if the notes of the other clips of the track show.
+    ghosts: bool,
+    lane: Lane,
+    /// The controller number of the "CC" lane choice.
+    cc: u8,
+    control_drag: Option<ControlDrag>,
+    /// The largest change of a humanize: ticks and velocity.
+    humanize: (f64, u8),
 }
 
 impl Default for ClipEditorUi {
@@ -139,6 +197,18 @@ impl Default for ClipEditorUi {
             envelope_target: AutomationTarget::Volume,
             envelope_clip: None,
             point_drag: None,
+            scale_on: false,
+            root: 0,
+            scale: Scale::Major,
+            fold: Fold::All,
+            swing: 0.0,
+            draw: false,
+            painted: Vec::new(),
+            ghosts: true,
+            lane: Lane::Velocity,
+            cc: 74,
+            control_drag: None,
+            humanize: (20.0, 10),
         }
     }
 }
@@ -165,16 +235,76 @@ impl ClipEditorUi {
 
     /// Give `tick` on the grid (the nearest step) if the snap is on.
     fn snapped(&self, tick: f64, signature: TimeSignature) -> f64 {
-        match self.step(signature).filter(|_| self.snap) {
-            Some(step) => (tick / step).round() * step,
-            None => tick.round(),
-        }
+        snap_tick(tick, self.step(signature).filter(|_| self.snap))
     }
 
     /// The length of a new note: one grid step, or a sixteenth note without a grid.
     fn new_length(&self, signature: TimeSignature) -> f64 {
         self.step(signature)
             .unwrap_or(f64::from(TICKS_PER_QUARTER) / 4.0)
+    }
+
+    /// The rows of the fold setting.
+    fn rows(&self, midi: &MidiClip) -> Rows {
+        match self.fold {
+            Fold::All => Rows::new(|_| true),
+            Fold::Notes => Rows::new(|p| midi.notes().iter().any(|n| n.pitch == p)),
+            Fold::Scale => Rows::new(|p| self.scale.contains(self.root, p)),
+        }
+    }
+
+    /// Tell if a pitch is in the scale, or `None` without the scale highlight.
+    fn in_scale(&self, pitch: u8) -> Option<bool> {
+        self.scale_on.then(|| self.scale.contains(self.root, pitch))
+    }
+}
+
+/// Give `tick` at the nearest step of `step` ticks, or at the nearest tick without a step.
+fn snap_tick(tick: f64, step: Option<f64>) -> f64 {
+    match step {
+        Some(step) => (tick / step).round() * step,
+        None => tick.round(),
+    }
+}
+
+/// The pitches that the piano roll shows, one row each, from the top.
+struct Rows {
+    pitches: Vec<u8>,
+    /// The row of each pitch, or `None` for a pitch that the fold hides.
+    index: [Option<usize>; 128],
+}
+
+impl Rows {
+    /// Make the rows of the pitches that `visible` accepts, high pitches at the top.
+    /// Without a visible pitch, all pitches get a row.
+    fn new(visible: impl Fn(u8) -> bool) -> Self {
+        let mut pitches: Vec<u8> = (0..=127).rev().filter(|p| visible(*p)).collect();
+        if pitches.is_empty() {
+            pitches = (0..=127).rev().collect();
+        }
+        let mut index = [None; 128];
+        for (row, pitch) in pitches.iter().enumerate() {
+            index[usize::from(*pitch)] = Some(row);
+        }
+        Self { pitches, index }
+    }
+
+    /// The height of all rows in points.
+    fn height(&self) -> f32 {
+        self.pitches.len() as f32 * ROW
+    }
+
+    /// The row of the visible pitch nearest to `pitch`.
+    fn nearest(&self, pitch: u8) -> usize {
+        (0..=127u8)
+            .flat_map(|distance| {
+                [
+                    pitch.saturating_add(distance),
+                    pitch.saturating_sub(distance),
+                ]
+            })
+            .find_map(|p| self.index[usize::from(p.min(127))])
+            .unwrap_or(0)
     }
 }
 
@@ -183,26 +313,35 @@ struct Grid {
     rect: Rect,
     axis: TimeAxis,
     pitch_scroll: f32,
+    rows: Rows,
 }
 
 impl Grid {
-    fn y_of(&self, pitch: u8) -> f32 {
-        self.rect.top() + f32::from(127 - pitch) * ROW - self.pitch_scroll
+    /// The top of the row of a row index.
+    fn row_y(&self, row: usize) -> f32 {
+        self.rect.top() + row as f32 * ROW - self.pitch_scroll
+    }
+
+    /// The top of the row of a pitch, or `None` if the fold hides the pitch.
+    fn y_of(&self, pitch: u8) -> Option<f32> {
+        self.rows.index[usize::from(pitch.min(127))].map(|row| self.row_y(row))
     }
 
     fn pitch_at(&self, y: f32) -> u8 {
         let row = ((y - self.rect.top() + self.pitch_scroll) / ROW).floor();
-        (127.0 - row).clamp(0.0, 127.0) as u8
+        let last = self.rows.pitches.len() - 1;
+        self.rows.pitches[(row.max(0.0) as usize).min(last)]
     }
 
-    fn note_rect(&self, note: &Note) -> Rect {
+    /// The rectangle of a note, or `None` if the fold hides its pitch.
+    fn note_rect(&self, note: &Note) -> Option<Rect> {
         let left = self.axis.x_of(note.start);
         let right = self.axis.x_of(note.start + note.length).max(left + 3.0);
-        let top = self.y_of(note.pitch);
-        Rect::from_min_max(
+        let top = self.y_of(note.pitch)?;
+        Some(Rect::from_min_max(
             Pos2::new(left, top + 1.0),
             Pos2::new(right, top + ROW - 1.0),
-        )
+        ))
     }
 }
 
@@ -257,12 +396,13 @@ pub fn show(
                 Pos2::new(area.left() + KEY_WIDTH, area.top()),
                 Pos2::new(area.right(), notes_bottom - VELOCITY_HEIGHT - 4.0),
             );
-            let velocity_rect = Rect::from_min_max(
+            let lane_rect = Rect::from_min_max(
                 Pos2::new(grid_rect.left(), grid_rect.bottom() + 4.0),
                 Pos2::new(area.right(), notes_bottom),
             );
+            let rows = state.rows(midi);
             if state.shown != Some(clip) {
-                center_view(state, midi, grid_rect);
+                center_view(state, midi, &rows, grid_rect);
                 state.shown = Some(clip);
             }
             state.selection.retain(|n| midi.notes().contains(n));
@@ -270,7 +410,7 @@ pub fn show(
                 Rect::from_min_max(area.min, Pos2::new(area.right(), notes_bottom)),
                 Sense::hover(),
             );
-            handle_wheel(ui, &response, state, grid_rect);
+            handle_wheel(ui, &response, state, grid_rect, rows.height());
             let grid = Grid {
                 rect: grid_rect,
                 axis: TimeAxis {
@@ -279,12 +419,19 @@ pub fn show(
                     points_per_tick: f64::from(state.zoom) / f64::from(TICKS_PER_QUARTER),
                 },
                 pitch_scroll: state.pitch_scroll,
+                rows,
+            };
+            let ghosts = if state.ghosts {
+                ghost_notes(controller, clip, midi)
+            } else {
+                Vec::new()
             };
             let mut pressed = None;
             note_area(
                 ui,
                 &grid,
                 midi,
+                &ghosts,
                 signature,
                 state,
                 clip,
@@ -292,7 +439,25 @@ pub fn show(
                 actions,
             );
             keys(ui, &grid, &mut pressed);
-            velocity_lane(ui, velocity_rect, &grid, midi, state, clip, actions);
+            match state.lane {
+                Lane::Velocity => velocity_lane(ui, lane_rect, &grid, midi, state, clip, actions),
+                Lane::Control(kind) => {
+                    let step = state.step(signature).filter(|_| state.snap);
+                    let snap = move |tick: f64| snap_tick(tick, step);
+                    control_lane::show(
+                        ui,
+                        lane_rect,
+                        &grid.axis,
+                        midi,
+                        kind,
+                        &snap,
+                        step,
+                        &mut state.control_drag,
+                        clip,
+                        actions,
+                    );
+                }
+            }
             update_preview(state, track, pressed, actions);
             shortcuts(ui, state, clip, midi, signature, actions);
         }
@@ -386,12 +551,25 @@ fn toolbar(
                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
                 .text("strength"),
         );
+        ui.add(
+            Slider::new(&mut state.swing, 0.0..=1.0)
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                .text("swing"),
+        )
+        .on_hover_text("Move each second grid step later, up to half a step");
         ui.checkbox(&mut state.ends, "ends")
             .on_hover_text("Also move the note ends to the grid");
         if quantize.clicked()
             && let Some(step) = state.step(signature)
         {
-            let moved = quantize_notes(&targets, step, state.strength, state.ends, midi.length());
+            let moved = quantize_notes(
+                &targets,
+                step,
+                state.strength,
+                state.swing,
+                state.ends,
+                midi.length(),
+            );
             let notes = replace_notes(midi.notes(), &targets, &moved);
             state.selection = if state.selection.is_empty() {
                 Vec::new()
@@ -408,16 +586,276 @@ fn toolbar(
             midi.length() / f64::from(signature.ticks_per_bar())
         ));
     });
+    if let Some(midi) = midi {
+        second_toolbar(ui, state, clip, midi, actions);
+    }
+}
+
+/// The second row of buttons: draw mode, scale, fold, other clips, lane, legato, humanize, export.
+fn second_toolbar(
+    ui: &mut Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.toggle_value(&mut state.draw, "✏ Draw").on_hover_text(
+            "A click adds a note, a drag paints notes, a click on a note removes it",
+        );
+        ui.separator();
+        ui.checkbox(&mut state.scale_on, "Scale")
+            .on_hover_text("Show the notes of the scale lighter");
+        ComboBox::from_id_salt("editor root")
+            .width(44.0)
+            .selected_text(NOTE_NAMES[usize::from(state.root % 12)])
+            .show_ui(ui, |ui| {
+                for (root, name) in NOTE_NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut state.root, root as u8, *name);
+                }
+            });
+        ComboBox::from_id_salt("editor scale")
+            .selected_text(state.scale.name())
+            .show_ui(ui, |ui| {
+                for scale in Scale::ALL {
+                    ui.selectable_value(&mut state.scale, scale, scale.name());
+                }
+            });
+        ComboBox::from_id_salt("editor fold")
+            .selected_text(match state.fold {
+                Fold::All => "All rows",
+                Fold::Notes => "Fold: notes",
+                Fold::Scale => "Fold: scale",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut state.fold, Fold::All, "All rows");
+                ui.selectable_value(&mut state.fold, Fold::Notes, "Fold: rows with notes");
+                ui.selectable_value(&mut state.fold, Fold::Scale, "Fold: rows of the scale");
+            });
+        ui.checkbox(&mut state.ghosts, "Other clips")
+            .on_hover_text("Show the notes of the other clips of the track in grey");
+        ui.separator();
+        lane_menu(ui, state, midi);
+        ui.separator();
+        if ui
+            .button("Legato")
+            .on_hover_text("Make each note end at the start of the next note")
+            .clicked()
+        {
+            let notes = sounder_model::legato_notes(midi.notes(), midi.length());
+            actions.push(Action::SetNotes(clip, notes, "Legato".into()));
+        }
+        if ui
+            .button("Humanize")
+            .on_hover_text("Move the notes and change their velocities by chance")
+            .clicked()
+        {
+            let seed = ui.input(|i| i.time.to_bits());
+            let (timing, velocity) = state.humanize;
+            let notes =
+                sounder_model::humanize_notes(midi.notes(), timing, velocity, seed, midi.length());
+            actions.push(Action::SetNotes(clip, notes, "Humanize".into()));
+        }
+        ui.add(
+            egui::DragValue::new(&mut state.humanize.0)
+                .range(0.0..=240.0)
+                .suffix(" ticks"),
+        )
+        .on_hover_text("The largest time change of a humanize (960 ticks are a quarter note)");
+        ui.add(
+            egui::DragValue::new(&mut state.humanize.1)
+                .range(0..=64)
+                .prefix("vel ±"),
+        )
+        .on_hover_text("The largest velocity change of a humanize");
+        ui.separator();
+        if ui
+            .button("Export MIDI…")
+            .on_hover_text("Save the clip as a standard MIDI file (.mid)")
+            .clicked()
+        {
+            actions.push(Action::OpenMidiExportDialog(clip));
+        }
+    });
+}
+
+/// The menu of the lane below the notes: velocity or a controller.
+fn lane_menu(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiClip) {
+    let text = match state.lane {
+        Lane::Velocity => "Lane: velocity".to_owned(),
+        Lane::Control(kind) => format!("Lane: {}", kind.name()),
+    };
+    ComboBox::from_id_salt("editor lane")
+        .selected_text(text)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut state.lane, Lane::Velocity, "Velocity");
+            let mut kinds: Vec<ControlKind> = LANE_KINDS.to_vec();
+            for kind in midi.control_kinds() {
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+            for kind in kinds {
+                let mark = if midi.controls().iter().any(|c| c.kind == kind) {
+                    "● "
+                } else {
+                    ""
+                };
+                ui.selectable_value(
+                    &mut state.lane,
+                    Lane::Control(kind),
+                    format!("{mark}{}", kind.name()),
+                );
+            }
+        });
+    ui.add(
+        egui::DragValue::new(&mut state.cc)
+            .range(0..=127)
+            .prefix("CC "),
+    );
+    if ui
+        .small_button("Show")
+        .on_hover_text("Show the lane of this controller number")
+        .clicked()
+    {
+        state.lane = Lane::Control(ControlKind::Cc(state.cc));
+    }
+}
+
+/// Draw mode: a click adds a note of one grid step, a drag paints notes on
+/// the grid along the row of the drag start.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the view state and the clip context"
+)]
+fn paint_notes(
+    ui: &Ui,
+    background: &egui::Response,
+    painter: &egui::Painter,
+    grid: &Grid,
+    midi: &MidiClip,
+    signature: TimeSignature,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    actions: &mut Vec<Action>,
+) {
+    let length = state.new_length(signature);
+    let note_at = |state: &ClipEditorUi, pointer: Pos2, pitch: u8| {
+        let tick = grid.axis.tick_of(pointer.x);
+        let start = match state.step(signature) {
+            Some(step) => (tick / step).floor() * step,
+            None => tick.round(),
+        };
+        Note {
+            start: start.clamp(0.0, midi.length() - 1.0),
+            length,
+            pitch,
+            velocity: NEW_VELOCITY,
+        }
+    };
+    if (background.clicked() || background.drag_started())
+        && let Some(pointer) = ui
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| background.interact_pointer_pos())
+    {
+        state.painted = vec![note_at(state, pointer, grid.pitch_at(pointer.y))];
+    }
+    if background.dragged()
+        && let (Some(pointer), Some(first)) =
+            (background.interact_pointer_pos(), state.painted.first())
+    {
+        let note = note_at(state, pointer, first.pitch);
+        if !state.painted.iter().any(|n| n.start == note.start) {
+            state.painted.push(note);
+        }
+    }
+    for note in &state.painted {
+        if let Some(rect) = grid.note_rect(note) {
+            painter.rect_stroke(rect, 2.0, Stroke::new(1.5, NOTE_COLOR), StrokeKind::Inside);
+        }
+    }
+    if (background.clicked() || background.drag_stopped()) && !state.painted.is_empty() {
+        let painted = std::mem::take(&mut state.painted);
+        let mut notes = midi.notes().to_vec();
+        notes.extend(painted.iter().copied());
+        state.selection = painted;
+        actions.push(Action::SetNotes(clip, notes, "Draw notes".into()));
+    }
+}
+
+/// Add the notes of the timeline clip `other` that `this` overlaps to `out`,
+/// at their places in the content of `this` (from 0 to `length` ticks).
+fn place_ghosts(
+    this: &MidiArrangementClip,
+    other: &MidiArrangementClip,
+    length: f64,
+    out: &mut Vec<Note>,
+) {
+    let content = other.clip.length().max(1.0);
+    let repeats = ((other.length + other.offset) / content).ceil().max(1.0) as usize;
+    for repeat in 0..repeats {
+        for note in other.clip.notes() {
+            let in_other = note.start + repeat as f64 * content - other.offset;
+            if in_other < 0.0 || in_other >= other.length {
+                continue;
+            }
+            let start = other.start + in_other - this.start + this.offset;
+            if (0.0..length).contains(&start) {
+                out.push(Note { start, ..*note });
+            }
+        }
+    }
+}
+
+/// Give the notes of the other MIDI clips of the track, at their places in
+/// the content of `clip`. A timeline clip gets the notes of the other
+/// timeline clips that it overlaps. A slot clip gets the notes of the other
+/// slots of its track.
+fn ghost_notes(controller: &Controller, clip: ClipRef, midi: &MidiClip) -> Vec<Note> {
+    let project = controller.project();
+    let mut ghosts = Vec::new();
+    match clip {
+        ClipRef::Timeline(id) => {
+            let Some((track, this)) = project.clip(id) else {
+                return ghosts;
+            };
+            let TimelineContent::Midi(this) = &this.content else {
+                return ghosts;
+            };
+            let Some(model) = project.track(track) else {
+                return ghosts;
+            };
+            for other in model.clips.iter().filter(|c| c.id != id) {
+                if let TimelineContent::Midi(other) = &other.content {
+                    place_ghosts(this, other, midi.length(), &mut ghosts);
+                }
+            }
+        }
+        ClipRef::Slot(track, scene) => {
+            let Some(model) = project.track(track) else {
+                return ghosts;
+            };
+            for (index, slot) in model.slots.iter().enumerate() {
+                if index == scene {
+                    continue;
+                }
+                if let Some(other) = slot.as_ref().and_then(|s| s.clip.midi()) {
+                    ghosts.extend(other.notes().iter().filter(|n| n.start < midi.length()));
+                }
+            }
+        }
+    }
+    ghosts
 }
 
 /// Center the view on the notes of a new clip.
-fn center_view(state: &mut ClipEditorUi, midi: &MidiClip, rect: Rect) {
+fn center_view(state: &mut ClipEditorUi, midi: &MidiClip, rows: &Rows, rect: Rect) {
     let sum: u32 = midi.notes().iter().map(|n| u32::from(n.pitch)).sum();
     let count = midi.notes().len() as u32;
     let center = sum
         .checked_div(count)
         .map_or(DEFAULT_PITCH, |pitch| pitch as u8);
-    state.pitch_scroll = (f32::from(127 - center) * ROW - rect.height() / 2.0).max(0.0);
+    state.pitch_scroll = (rows.nearest(center) as f32 * ROW - rect.height() / 2.0).max(0.0);
     state.scroll = 0.0;
     // Show the full clip if it fits at a usable zoom.
     let quarters = (midi.length() / f64::from(TICKS_PER_QUARTER)).max(1.0) as f32;
@@ -425,7 +863,13 @@ fn center_view(state: &mut ClipEditorUi, midi: &MidiClip, rect: Rect) {
 }
 
 /// The mouse wheel: scroll the pitches, Shift scrolls the time, Ctrl zooms.
-fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ClipEditorUi, rect: Rect) {
+fn handle_wheel(
+    ui: &Ui,
+    response: &egui::Response,
+    state: &mut ClipEditorUi,
+    rect: Rect,
+    rows_height: f32,
+) {
     if !response.hovered() {
         return;
     }
@@ -449,7 +893,7 @@ fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ClipEditorUi, re
             f64::from(delta.y + delta.x) * f64::from(TICKS_PER_QUARTER) / f64::from(state.zoom);
         state.scroll = (state.scroll - ticks).max(0.0);
     } else {
-        let max = (128.0 * ROW - rect.height()).max(0.0);
+        let max = (rows_height - rect.height()).max(0.0);
         state.pitch_scroll = (state.pitch_scroll - delta.y).clamp(0.0, max);
     }
 }
@@ -463,6 +907,7 @@ fn note_area(
     ui: &mut Ui,
     grid: &Grid,
     midi: &MidiClip,
+    ghosts: &[Note],
     signature: TimeSignature,
     state: &mut ClipEditorUi,
     clip: ClipRef,
@@ -472,18 +917,28 @@ fn note_area(
     let rect = grid.rect;
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
-    // The rows of the black keys are darker.
-    for pitch in 0..=127_u8 {
-        let y = grid.y_of(pitch);
+    // The rows of the black keys are darker. With the scale, the rows of
+    // the scale notes are lighter and the rows of the root are lighter still.
+    for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
+        let y = grid.row_y(row);
         if y + ROW < rect.top() || y > rect.bottom() {
             continue;
         }
-        if is_black(pitch) {
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), ROW)),
-                0.0,
-                Color32::from_black_alpha(40),
-            );
+        let row_rect = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), ROW));
+        match state.in_scale(pitch) {
+            Some(true) if pitch % 12 == state.root % 12 => {
+                painter.rect_filled(row_rect, 0.0, Color32::from_white_alpha(22));
+            }
+            Some(true) => {
+                painter.rect_filled(row_rect, 0.0, Color32::from_white_alpha(10));
+            }
+            Some(false) => {
+                painter.rect_filled(row_rect, 0.0, Color32::from_black_alpha(60));
+            }
+            None if is_black(pitch) => {
+                painter.rect_filled(row_rect, 0.0, Color32::from_black_alpha(40));
+            }
+            None => {}
         }
         if pitch % 12 == 0 {
             painter.hline(
@@ -494,11 +949,28 @@ fn note_area(
         }
     }
     draw_beats(&painter, grid, signature, midi.length());
+    for ghost in ghosts {
+        if let Some(ghost_rect) = grid.note_rect(ghost).filter(|r| r.intersects(rect)) {
+            painter.rect_filled(ghost_rect, 2.0, GHOST_COLOR.gamma_multiply(0.5));
+        }
+    }
 
     // The background: clicks, double-clicks and box selection.
     let background = ui.interact(rect, Id::unique("piano roll"), Sense::click_and_drag());
     let shift = ui.input(|i| i.modifiers.shift);
-    if background.clicked()
+    if state.draw {
+        paint_notes(
+            ui,
+            &background,
+            &painter,
+            grid,
+            midi,
+            signature,
+            state,
+            clip,
+            actions,
+        );
+    } else if background.clicked()
         && let Some(pointer) = background.interact_pointer_pos()
     {
         if !shift {
@@ -508,7 +980,8 @@ fn note_area(
             .snapped(grid.axis.tick_of(pointer.x), signature)
             .max(0.0);
     }
-    if background.double_clicked()
+    if !state.draw
+        && background.double_clicked()
         && let Some(pointer) = background.interact_pointer_pos()
     {
         let start = state
@@ -525,7 +998,7 @@ fn note_area(
         state.selection = vec![note];
         actions.push(Action::SetNotes(clip, notes, "Add note".into()));
     }
-    if background.drag_started() {
+    if !state.draw && background.drag_started() {
         state.area_select = ui.input(|i| i.pointer.press_origin());
     }
     if let (Some(start), Some(pointer)) = (state.area_select, background.interact_pointer_pos()) {
@@ -541,7 +1014,9 @@ fn note_area(
                 state.selection.clear();
             }
             for note in midi.notes() {
-                if grid.note_rect(note).intersects(area) && !state.selection.contains(note) {
+                if grid.note_rect(note).is_some_and(|r| r.intersects(area))
+                    && !state.selection.contains(note)
+                {
                     state.selection.push(*note);
                 }
             }
@@ -574,7 +1049,9 @@ fn note_area(
             }
             _ => *note,
         };
-        let note_rect = grid.note_rect(&shown);
+        let (Some(note_rect), Some(hit)) = (grid.note_rect(&shown), grid.note_rect(note)) else {
+            continue;
+        };
         if !note_rect.intersects(rect) {
             continue;
         }
@@ -587,7 +1064,7 @@ fn note_area(
         };
         painter.rect_stroke(note_rect, 2.0, stroke, StrokeKind::Inside);
 
-        let hit = grid.note_rect(note).intersect(rect);
+        let hit = hit.intersect(rect);
         let response = ui
             .interact(hit, Id::unique(("note", index)), Sense::click_and_drag())
             .on_hover_text(format!(
@@ -609,7 +1086,16 @@ fn note_area(
         if response.is_pointer_button_down_on() {
             *pressed = Some(note.pitch);
         }
-        if response.clicked() {
+        if state.draw && response.clicked() {
+            let notes: Vec<Note> = midi
+                .notes()
+                .iter()
+                .filter(|n| *n != note)
+                .copied()
+                .collect();
+            state.selection.retain(|n| n != note);
+            actions.push(Action::SetNotes(clip, notes, "Delete note".into()));
+        } else if response.clicked() {
             state.insert = note.start;
             if shift {
                 if selected {
@@ -659,7 +1145,9 @@ fn note_area(
                 None => raw.round(),
             };
             let pitch = match drag.kind {
-                NoteDragKind::Move => (-(pointer.y - drag.origin.y) / ROW).round() as i32,
+                NoteDragKind::Move => {
+                    i32::from(grid.pitch_at(pointer.y)) - i32::from(grid.pitch_at(drag.origin.y))
+                }
                 NoteDragKind::Length => 0,
             };
             state.drag = Some(NoteDrag {
@@ -740,8 +1228,8 @@ fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) {
         Pos2::new(grid.rect.left(), grid.rect.bottom()),
     );
     let painter = ui.painter_at(column);
-    for pitch in 0..=127_u8 {
-        let y = grid.y_of(pitch);
+    for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
+        let y = grid.row_y(row);
         if y + ROW < column.top() || y > column.bottom() {
             continue;
         }
@@ -1205,12 +1693,42 @@ mod tests {
                 points_per_tick: 0.1,
             },
             pitch_scroll: 600.0,
+            rows: Rows::new(|_| true),
         };
-        let y = grid.y_of(60);
+        let y = grid.y_of(60).unwrap();
         assert_eq!(grid.pitch_at(y + 1.0), 60);
         assert_eq!(grid.pitch_at(y + ROW - 1.0), 60);
         assert_eq!(grid.pitch_at(y - 1.0), 61);
         assert!(is_black(61) && !is_black(60));
+    }
+
+    #[test]
+    fn folded_rows_hide_other_pitches() {
+        let rows = Rows::new(|p| Scale::MajorPentatonic.contains(0, p) && (60..72).contains(&p));
+        assert_eq!(rows.pitches, [69, 67, 64, 62, 60]);
+        assert_eq!(rows.index[64], Some(2));
+        assert_eq!(rows.index[65], None);
+        assert_eq!(rows.nearest(65), 2, "the nearest visible row is E (64)");
+        let all = Rows::new(|_| false);
+        assert_eq!(all.pitches.len(), 128, "an empty fold shows all rows");
+    }
+
+    #[test]
+    fn ghost_notes_keep_their_timeline_places() {
+        let clip = |notes: Vec<Note>, start: f64, length: f64, offset: f64| MidiArrangementClip {
+            clip: std::sync::Arc::new(MidiClip::new(notes, 1_920.0, true)),
+            start,
+            length,
+            offset,
+        };
+        // This clip starts at tick 3840 and shows its content from 0.
+        let this = clip(Vec::new(), 3_840.0, 3_840.0, 0.0);
+        // The other clip loops 1920 ticks of content from tick 0 for 3 bars.
+        let other = clip(vec![note(160.0, 100.0, 60)], 0.0, 11_520.0, 0.0);
+        let mut ghosts = Vec::new();
+        place_ghosts(&this, &other, 1_920.0, &mut ghosts);
+        // Repeats at 3840 + 160 = 4000: content tick 160 of this clip.
+        assert_eq!(ghosts, [note(160.0, 100.0, 60)]);
     }
 
     #[test]

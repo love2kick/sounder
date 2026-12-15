@@ -2321,6 +2321,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "midly"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "207d755f4cb882d20c4da58d707ca9130a0c9bc5061f657a4f299b8e36362b7a"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3817,6 +3823,7 @@ dependencies = [
  "assert_no_alloc",
  "clap",
  "eframe",
+ "midly",
  "rfd",
  "ron",
  "rtrb",
@@ -3835,6 +3842,9 @@ dependencies = [
 [[package]]
 name = "sounder-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "sounder-dsp"
@@ -3893,6 +3903,7 @@ dependencies = [
  "ron",
  "rtrb",
  "serde",
+ "sounder-core",
  "sounder-dsp",
  "sounder-engine",
  "sounder-model",

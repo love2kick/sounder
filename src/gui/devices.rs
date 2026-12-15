@@ -25,6 +25,27 @@ const SLIDER_WIDTH: f32 = 110.0;
 /// The largest height of the device chain as a part of the window height.
 const MAX_HEIGHT_PART: f32 = 0.45;
 
+/// Show the instrument box of a MIDI track. Other channels show nothing.
+fn instrument_box(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: ChannelTarget,
+    actions: &mut Vec<Action>,
+) {
+    let ChannelTarget::Track(id) = target else {
+        return;
+    };
+    let Some(track) = controller.project().track(id).filter(|t| t.is_midi()) else {
+        return;
+    };
+    let response = device_frame(ui, ("instrument box", id.0), |ui| {
+        instrument::show(ui, controller, track, actions);
+    });
+    response.context_menu(|ui| {
+        menus::instrument_menu(ui, controller, track, actions);
+    });
+}
+
 /// Show the panel for the channel `selected`. Change `selected` when the user picks another channel.
 ///
 /// `None`, or a channel that does not exist, selects the armed track (or the
@@ -55,6 +76,7 @@ pub fn show(
             menus::effect_items(
                 ui,
                 controller,
+                menus::is_midi_track(controller, target),
                 |choice| Action::InsertDevice(target, None, choice),
                 actions,
             );
@@ -70,18 +92,13 @@ pub fn show(
         .max_height(max_height)
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                if let ChannelTarget::Track(id) = target
-                    && let Some(track) = project.track(id).filter(|t| t.is_midi())
-                {
-                    let response = device_frame(ui, ("instrument box", id.0), |ui| {
-                        instrument::show(ui, controller, track, actions);
-                    });
-                    response.context_menu(|ui| {
-                        menus::instrument_menu(ui, controller, track, actions);
-                    });
-                }
                 let devices = project.devices(target).unwrap_or_default();
+                // The MIDI effects come first, then the instrument, then the audio effects.
+                let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
                 for (position, device) in devices.iter().enumerate() {
+                    if position == midi_count {
+                        instrument_box(ui, controller, target, actions);
+                    }
                     let response = device_frame(ui, ("device box", device.id.0), |ui| {
                         device_box(ui, controller, device, position, devices.len(), actions);
                     });
@@ -97,6 +114,9 @@ pub fn show(
                         );
                     });
                 }
+                if midi_count == devices.len() {
+                    instrument_box(ui, controller, target, actions);
+                }
                 let hint = if devices.is_empty() {
                     "No effects. Right-click here or use \"+ Add effect\"."
                 } else {
@@ -111,6 +131,7 @@ pub fn show(
                     menus::effect_items(
                         ui,
                         controller,
+                        menus::is_midi_track(controller, target),
                         |choice| Action::InsertDevice(target, None, choice),
                         actions,
                     );

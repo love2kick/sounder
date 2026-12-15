@@ -6,10 +6,10 @@ use std::thread;
 use std::time::Duration;
 
 use sounder_core::level::gain_to_db;
-use sounder_engine::ChannelParam;
-use sounder_model::InstrumentKind;
+use sounder_engine::{ChannelParam, TrackId};
+use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
 
-use crate::console::{self, ConsoleCommand, SceneChoice};
+use crate::console::{self, ConsoleCommand, PortChoice, SceneChoice};
 use crate::controller::{
     self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, percent,
 };
@@ -308,9 +308,16 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                 Ok(())
             })
         }
-        ConsoleCommand::Quantize(clip, grid, strength, ends) => {
-            controller.quantize_clip(clip, grid, strength, ends)
+        ConsoleCommand::Quantize(clip, grid, strength, swing, ends) => {
+            controller.quantize_clip(clip, grid, strength, swing, ends)
         }
+        ConsoleCommand::Legato(clip) => controller.legato_clip(clip),
+        ConsoleCommand::Humanize(clip, ticks, velocity) => {
+            controller.humanize_clip(clip, ticks, velocity)
+        }
+        ConsoleCommand::ExportMidi(clip, path) => controller
+            .export_midi_clip(clip, &path)
+            .map(|path| println!("Saved {}.", path.display())),
         ConsoleCommand::Automation(owner) => views::print_automation(controller, owner),
         ConsoleCommand::AutoPoint(owner, target, position, value) => {
             let tick = position.ticks(controller.settings().time_signature);
@@ -441,10 +448,34 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                 println!("Track {id}: {label} (armed).{hint}");
             }),
         ConsoleCommand::MidiDevices => views::print_midi_ports(controller),
-        ConsoleCommand::MidiIn(port) => open_port(controller, port, true),
-        ConsoleCommand::MidiOut(port) => open_port(controller, port, false),
+        ConsoleCommand::MidiIn(port, open) => open_port(controller, port, open, true),
+        ConsoleCommand::MidiOut(port, open) => open_port(controller, port, open, false),
         ConsoleCommand::Arm(track, armed) => controller.set_armed(track, armed),
-        ConsoleCommand::SendOut(track, enabled) => controller.set_midi_out(track, enabled),
+        ConsoleCommand::Monitor(track, monitor) => controller.set_monitor(track, monitor),
+        ConsoleCommand::InputRoute(track, port, channel) => {
+            input_route(controller, track, port, channel)
+        }
+        ConsoleCommand::OutputRoute(track, port, channel) => {
+            output_route(controller, track, port, channel)
+        }
+        ConsoleCommand::SendOut(track, enabled) => {
+            controller.set_midi_output(track, enabled.then(MidiOutputRoute::default))
+        }
+        ConsoleCommand::Clock(index, on) => {
+            port_name(index, false).map(|name| controller.set_clock_output(&name, on))
+        }
+        ConsoleCommand::Follow(index) => index
+            .map(|i| port_name(i, true))
+            .transpose()
+            .map(|name| controller.set_clock_follow(name)),
+        ConsoleCommand::Control(kind, value) => {
+            controller.send_control(kind, value);
+            Ok(())
+        }
+        ConsoleCommand::Overdub(on) => {
+            controller.set_overdub(on);
+            Ok(())
+        }
         ConsoleCommand::Note(pitch, velocity) => {
             controller.play_note(pitch, velocity);
             Ok(())
@@ -676,32 +707,99 @@ fn spawn_console_reader() -> Receiver<String> {
     rx
 }
 
-/// Open MIDI port number `port` (from 0) of the input or output list, or close it (`None`).
-fn open_port(controller: &mut Controller, port: Option<usize>, input: bool) -> Result<(), String> {
-    let id = match port {
-        Some(index) => {
-            let ports = if input {
-                controller::midi_inputs()?
-            } else {
-                controller::midi_outputs()?
-            };
-            let port = ports
-                .get(index)
-                .ok_or_else(|| format!("No port {}. Type `mididevices`.", index + 1))?;
-            println!(
-                "MIDI {}: {}.",
-                if input { "input" } else { "output" },
-                port.name
-            );
-            Some(port.id.clone())
-        }
-        None => None,
+/// Set the MIDI input route of a track.
+fn input_route(
+    controller: &mut Controller,
+    track: TrackId,
+    port: PortChoice,
+    channel: Option<u8>,
+) -> Result<(), String> {
+    let port = match port {
+        PortChoice::All => None,
+        PortChoice::Keyboard => Some(controller::KEYBOARD_PORT_NAME.to_owned()),
+        PortChoice::Port(index) => Some(port_name(index, true)?),
     };
-    if input {
-        controller.open_midi_input(id.as_deref())
+    controller.set_midi_input(track, MidiInputRoute { port, channel })
+}
+
+/// Set the MIDI output route of a track. `None` stops the MIDI output.
+fn output_route(
+    controller: &mut Controller,
+    track: TrackId,
+    port: Option<PortChoice>,
+    channel: u8,
+) -> Result<(), String> {
+    let route = match port {
+        None => None,
+        Some(PortChoice::Port(index)) => Some(MidiOutputRoute {
+            port: Some(port_name(index, false)?),
+            channel,
+        }),
+        Some(_) => Some(MidiOutputRoute {
+            port: None,
+            channel,
+        }),
+    };
+    controller.set_midi_output(track, route)
+}
+
+/// Give the name of port number `index` (from 0) of the system input or output list.
+fn port_name(index: usize, input: bool) -> Result<String, String> {
+    let ports = if input {
+        controller::midi_inputs()?
     } else {
-        controller.open_midi_output(id.as_deref())
+        controller::midi_outputs()?
+    };
+    ports
+        .get(index)
+        .map(|p| p.name.clone())
+        .ok_or_else(|| format!("No port {}. Type `mididevices`.", index + 1))
+}
+
+/// Open or close MIDI port number `port` (from 0) of the input or output
+/// list. `None` closes all ports of the list.
+fn open_port(
+    controller: &mut Controller,
+    port: Option<usize>,
+    open: bool,
+    input: bool,
+) -> Result<(), String> {
+    let Some(index) = port else {
+        let open = if input {
+            controller.midi_input_ports()
+        } else {
+            controller.midi_output_ports()
+        };
+        for port in open {
+            if input {
+                controller.close_midi_input(&port.id);
+            } else {
+                controller.close_midi_output(&port.id);
+            }
+        }
+        return Ok(());
+    };
+    let ports = if input {
+        controller::midi_inputs()?
+    } else {
+        controller::midi_outputs()?
+    };
+    let port = ports
+        .get(index)
+        .ok_or_else(|| format!("No port {}. Type `mididevices`.", index + 1))?;
+    match (input, open) {
+        (true, true) => controller.open_midi_input(&port.id)?,
+        (true, false) => controller.close_midi_input(&port.id),
+        (false, true) => controller.open_midi_output(&port.id)?,
+        (false, false) => controller.close_midi_output(&port.id),
     }
+    println!(
+        "MIDI {} {}: {}.",
+        if input { "input" } else { "output" },
+        if open { "open" } else { "closed" },
+        port.name
+    );
+    Ok(())
 }
 
 /// Show the notes of a MIDI clip.

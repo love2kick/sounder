@@ -13,11 +13,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::spaces::CoreEventSpace;
 use clack_host::events::{Match, Pckn};
 use clack_host::prelude::*;
 use rtrb::Producer;
+use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument};
 
 use crate::host::SounderHost;
@@ -334,6 +335,20 @@ impl Instrument for PluginProcessor {
 
     fn next_frame(&mut self) -> (f32, f32) {
         self.step(0.0, 0.0)
+    }
+
+    /// Send the value as a MIDI 1.0 message on channel 1. A plugin that
+    /// does not take MIDI on its note port ignores it.
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        let byte = |value: u16| value.min(127) as u8;
+        let data = match kind {
+            ControlKind::PitchBend => [0xe0, (value & 0x7f) as u8, (value >> 7 & 0x7f) as u8],
+            ControlKind::Cc(controller) => [0xb0, controller & 0x7f, byte(value)],
+            ControlKind::ChannelPressure => [0xd0, byte(value), 0],
+            ControlKind::PolyPressure(pitch) => [0xa0, pitch & 0x7f, byte(value)],
+        };
+        let event = MidiEvent::new(self.time(), 0, data);
+        self.push_event(&event);
     }
 }
 

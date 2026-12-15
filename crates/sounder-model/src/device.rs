@@ -3,6 +3,10 @@
 //! A device is plain data here: its kind, its parameter values and its bypass
 //! state. That is also the saved state of a device. The engine makes the
 //! processing instance from it.
+//!
+//! A MIDI effect ([`DeviceKind::is_midi`]) changes the MIDI events of a MIDI
+//! track before its instrument. In the device list of a track, the MIDI
+//! effects come first.
 
 use std::fmt;
 
@@ -38,10 +42,22 @@ pub enum DeviceKind {
     Utility,
     /// An external plugin. [`DeviceModel::plugin`] names it.
     Plugin,
+    /// A MIDI effect: plays the held notes one after the other.
+    Arpeggiator,
+    /// A MIDI effect: adds notes at fixed intervals to each note.
+    Chord,
+    /// A MIDI effect: moves each note to the nearest note of a scale.
+    Scale,
+    /// A MIDI effect: gives each note a fixed length.
+    NoteLength,
+    /// A MIDI effect: changes the note velocities.
+    Velocity,
+    /// A MIDI effect: changes the note pitches by chance.
+    Random,
 }
 
 impl DeviceKind {
-    /// All built-in kinds, in the order of the menu.
+    /// All built-in audio effects, in the order of the menu.
     pub const ALL: [Self; 6] = [
         Self::Eq,
         Self::Compressor,
@@ -50,6 +66,21 @@ impl DeviceKind {
         Self::Filter,
         Self::Utility,
     ];
+
+    /// All built-in MIDI effects, in the order of the menu.
+    pub const MIDI_EFFECTS: [Self; 6] = [
+        Self::Arpeggiator,
+        Self::Chord,
+        Self::Scale,
+        Self::NoteLength,
+        Self::Velocity,
+        Self::Random,
+    ];
+
+    /// Tell if the kind is a MIDI effect.
+    pub fn is_midi(self) -> bool {
+        Self::MIDI_EFFECTS.contains(&self)
+    }
 
     /// The lower-case name for commands.
     pub fn label(self) -> &'static str {
@@ -61,6 +92,12 @@ impl DeviceKind {
             Self::Filter => "filter",
             Self::Utility => "utility",
             Self::Plugin => "plugin",
+            Self::Arpeggiator => "arp",
+            Self::Chord => "chord",
+            Self::Scale => "scale",
+            Self::NoteLength => "length",
+            Self::Velocity => "velocity",
+            Self::Random => "random",
         }
     }
 
@@ -74,12 +111,21 @@ impl DeviceKind {
             Self::Filter => "Filter",
             Self::Utility => "Utility",
             Self::Plugin => "Plugin",
+            Self::Arpeggiator => "Arpeggiator",
+            Self::Chord => "Chord",
+            Self::Scale => "Scale",
+            Self::NoteLength => "Note length",
+            Self::Velocity => "Velocity",
+            Self::Random => "Random",
         }
     }
 
     /// Read a lower-case name (see [`DeviceKind::label`]).
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.label() == text)
+        Self::ALL
+            .into_iter()
+            .chain(Self::MIDI_EFFECTS)
+            .find(|k| k.label() == text)
     }
 }
 
@@ -114,8 +160,9 @@ mod tests {
 
     #[test]
     fn kinds_parse_their_labels() {
-        for kind in DeviceKind::ALL {
+        for kind in DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS) {
             assert_eq!(DeviceKind::parse(kind.label()), Some(kind));
+            assert_eq!(kind.is_midi(), DeviceKind::MIDI_EFFECTS.contains(&kind));
         }
         assert_eq!(DeviceKind::parse("chorus"), None);
         assert_eq!(DeviceId(3).to_string(), "d3");

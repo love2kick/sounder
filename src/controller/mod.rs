@@ -18,7 +18,7 @@ use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
     EngineSettings, FULL_VELOCITY, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization,
-    Queued, RecordedEvent, ReturnId, Status, TrackId, WorkerPool, compile_with,
+    Queued, ReturnId, Status, TrackId, WorkerPool,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
@@ -35,8 +35,11 @@ mod automation;
 mod devices;
 mod load;
 mod midi;
+mod midi_files;
+mod midi_record;
 mod plugins;
 mod project;
+mod routing;
 mod scenes;
 mod timeline;
 mod tracks;
@@ -47,6 +50,7 @@ pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use plugins::{scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
+pub use routing::KEYBOARD_PORT_NAME;
 pub use tracks::{InstrumentChoice, NewTrack};
 
 /// The time between two tries to open the output again after a device loss.
@@ -137,9 +141,10 @@ pub struct Controller {
     importer: Importer,
     notices: Vec<Notice>,
     midi: MidiIo,
-    /// The note events of the recordings in progress, for each track.
-    recorded: HashMap<TrackId, Vec<RecordedEvent>>,
-    record_quantization: Quantization,
+    /// The MIDI recordings in progress and the overdub.
+    record: midi_record::RecordState,
+    /// The MIDI clock output and the clock follow.
+    clock: routing::ClockState,
     learn: midi::Learn,
     /// The undo and redo history of the project.
     history: History,
@@ -177,8 +182,8 @@ impl Controller {
             importer,
             notices: Vec::new(),
             midi: MidiIo::new(),
-            recorded: HashMap::new(),
-            record_quantization: Quantization::Sixteenth,
+            record: midi_record::RecordState::default(),
+            clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
             history: History::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
@@ -206,7 +211,7 @@ impl Controller {
         // The processors of the old engine are gone: all plugins start new, with their saved state.
         self.plugins.retire_all();
         self.plugins.collect(&[]);
-        engine.set_graph(compile_with(&self.project, rate, &mut self.plugins));
+        engine.set_graph(self.compile_graph(rate));
         engine.set_worker_pool(self.pool.clone());
 
         // Clips with a different sample rate need a new import. They play when it is ready.
@@ -263,6 +268,12 @@ impl Controller {
             engine: handle,
         });
         self.restart_at = None;
+        // The new engine starts without the MIDI states that are not in the project.
+        self.send_clock_settings();
+        self.send(Command::SetOverdub(self.overdub()));
+        if self.timeline.recording {
+            self.send(Command::SetRecordMidi(true));
+        }
         Ok(())
     }
 
@@ -272,6 +283,8 @@ impl Controller {
         self.read_engine_status();
         self.handle_plugins();
         self.handle_controls();
+        self.handle_sync();
+        self.overdub_tick();
         self.handle_stream_events();
         while let Some(done) = self.importer.poll() {
             self.handle_import(done);
@@ -499,12 +512,16 @@ impl Controller {
 
     // --- Tracks and clips ---
 
-    /// Start the import of an audio file into a new track.
+    /// Start the import of an audio file into a new track. A MIDI file makes
+    /// a new MIDI track at once (see [`Controller::load_midi_track`]).
     ///
     /// # Errors
     ///
-    /// Gives a message if the audio output does not run.
+    /// Gives a message if the audio output does not run or a MIDI file cannot be read.
     pub fn load(&mut self, path: PathBuf) -> Result<(), String> {
+        if crate::midi_file::is_midi_file(&path) {
+            return self.load_midi_track(&path).map(|_| ());
+        }
         let rate = self
             .sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
@@ -738,6 +755,9 @@ impl Controller {
         scene: usize,
         looped: bool,
     ) -> Result<(), String> {
+        if crate::midi_file::is_midi_file(&path) {
+            return self.load_midi_into_slot(&path, track, scene);
+        }
         self.check_slot(track, scene)?;
         let rate = self
             .sample_rate()
@@ -891,8 +911,17 @@ impl Controller {
     ///
     /// Use this for structural changes: tracks, return tracks and latency.
     fn rebuild_graph(&mut self) {
+        self.rebuild_graph_with_edits(&[]);
+    }
+
+    /// Compile the project and send the new render graph to the engine. The
+    /// MIDI clips of the slots in `edited` changed: they continue to play.
+    fn rebuild_graph_with_edits(&mut self, edited: &[(TrackId, usize)]) {
         if let Some(rate) = self.sample_rate() {
-            let graph = compile_with(&self.project, rate, &mut self.plugins);
+            let mut graph = self.compile_graph(rate);
+            for &(track, slot) in edited {
+                graph.set_edited_slot(track, slot);
+            }
             self.send(Command::SwapGraph(graph));
         }
     }
@@ -963,6 +992,7 @@ impl Controller {
         }
         for block in timings {
             self.keep_timing(block);
+            self.follow_take_position(block.position);
         }
         for (track, lane) in sessions {
             self.capture_session(track, &lane);

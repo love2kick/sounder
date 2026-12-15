@@ -1,10 +1,25 @@
 //! The instrument interface and the voice allocation of polyphonic instruments.
 //!
-//! An instrument is a [`Device`] that also gets note events. Its
-//! [`Device::process`] adds the instrument signal to the input.
+//! An instrument is a [`Device`] that also gets note events and controller
+//! values. Its [`Device::process`] adds the instrument signal to the input.
+
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind};
 
 use crate::device::Device;
 use crate::envelope::Adsr;
+use crate::smoothed::SmoothedValue;
+
+/// The pitch bend range of the built-in instruments in semitones to each side.
+pub const BEND_RANGE: f32 = 2.0;
+
+/// The vibrato rate of the mod wheel in Hz.
+const VIBRATO_RATE: f32 = 5.5;
+
+/// The vibrato depth at the top of the mod wheel in semitones to each side.
+const VIBRATO_DEPTH: f32 = 0.5;
+
+/// The glide time of a pitch bend change in seconds. It removes the steps of the 14-bit values.
+const BEND_GLIDE_SECONDS: f32 = 0.005;
 
 /// A sound source that notes play.
 ///
@@ -21,6 +36,67 @@ pub trait Instrument: Device {
 
     /// Give the next left and right sample.
     fn next_frame(&mut self) -> (f32, f32);
+
+    /// Change a controller value: pitch bend, a control change or a pressure.
+    /// See [`ControlKind`] for the value ranges. The default ignores it.
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        let _ = (kind, value);
+    }
+}
+
+/// The controller state of a built-in instrument: pitch bend, mod wheel and sustain pedal.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Expression {
+    bend: SmoothedValue,
+    modulation: f32,
+    phase: f32,
+    increment: f32,
+    /// Tells if the sustain pedal is down.
+    pub sustain: bool,
+}
+
+impl Expression {
+    pub(crate) fn new(sample_rate: f32) -> Self {
+        Self {
+            bend: SmoothedValue::new(
+                0.0,
+                SmoothedValue::ramp_samples_for(BEND_GLIDE_SECONDS, sample_rate),
+            ),
+            modulation: 0.0,
+            phase: 0.0,
+            increment: VIBRATO_RATE / sample_rate,
+            sustain: false,
+        }
+    }
+
+    /// Use a controller value. Give `true` if the sustain pedal went up: then
+    /// the caller ends the sustained notes.
+    pub(crate) fn control(&mut self, kind: ControlKind, value: u16) -> bool {
+        match kind {
+            ControlKind::PitchBend => self
+                .bend
+                .set_target((kind.normalized(value) * 2.0 - 1.0) * BEND_RANGE),
+            ControlKind::Cc(CC_MODULATION) => self.modulation = kind.normalized(value),
+            ControlKind::Cc(CC_SUSTAIN) => {
+                let down = value >= 64;
+                let released = self.sustain && !down;
+                self.sustain = down;
+                return released;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// Give the pitch change of the next frame in semitones: the bend and the vibrato.
+    pub(crate) fn next_semitones(&mut self) -> f32 {
+        let bend = self.bend.next_value();
+        if self.modulation <= 0.0 {
+            return bend;
+        }
+        self.phase = (self.phase + self.increment).fract();
+        bend + (self.phase * std::f32::consts::TAU).sin() * self.modulation * VIBRATO_DEPTH
+    }
 }
 
 /// The note state of one voice.
@@ -32,6 +108,8 @@ pub(crate) struct NoteState {
     pub velocity: f32,
     /// Tells if the key is down.
     pub held: bool,
+    /// Tells if the key is up but the sustain pedal holds the note.
+    pub sustained: bool,
     /// The start order: a higher value is a newer note.
     pub age: u64,
     /// A note that waits for the fast release of a stolen voice: pitch, velocity, held.
@@ -46,6 +124,7 @@ impl NoteState {
             note: 0,
             velocity: 0.0,
             held: false,
+            sustained: false,
             age: 0,
             pending: None,
             amp,
@@ -98,33 +177,57 @@ pub(crate) fn note_on<V: Voice>(voices: &mut [V], clock: &mut u64, pitch: u8, ve
         start(voice, pitch, velocity, *clock);
         return;
     }
-    // Steal: a released voice before a held voice, then the oldest.
+    // Steal: a released voice before a held or sustained voice, then the oldest.
     let Some(voice) = voices
         .iter_mut()
-        .min_by_key(|v| (v.state().held, v.state().age))
+        .min_by_key(|v| (v.state().held || v.state().sustained, v.state().age))
     else {
         return;
     };
     let state = voice.state_mut();
     state.amp.kill();
     state.held = false;
+    state.sustained = false;
     state.age = *clock;
     state.pending = Some((pitch, velocity, true));
 }
 
 /// End a note in all voices that hold it, also in a voice that waits for it.
-pub(crate) fn note_off<V: Voice>(voices: &mut [V], pitch: u8) {
+///
+/// With `sustain` (the pedal is down), the note continues until [`release_sustained`].
+pub(crate) fn note_off<V: Voice>(voices: &mut [V], pitch: u8, sustain: bool) {
     for voice in voices {
         let state = voice.state_mut();
         if let Some((note, _, held)) = &mut state.pending
             && *note == pitch
         {
             *held = false;
+            state.sustained = sustain;
         } else if state.held && state.note == pitch {
             state.held = false;
-            state.amp.gate_off();
+            if sustain {
+                state.sustained = true;
+            } else {
+                state.amp.gate_off();
+            }
         }
     }
+}
+
+/// End the notes that the sustain pedal holds. Give a bit for each voice that ends (bit 0 is voice 0).
+pub(crate) fn release_sustained<V: Voice>(voices: &mut [V]) -> u64 {
+    let mut ended = 0;
+    for (index, voice) in voices.iter_mut().enumerate() {
+        let state = voice.state_mut();
+        if state.sustained {
+            state.sustained = false;
+            if state.pending.is_none() {
+                state.amp.gate_off();
+            }
+            ended |= 1 << index;
+        }
+    }
+    ended
 }
 
 /// Start the release of all voices and drop the notes that wait.
@@ -133,6 +236,7 @@ pub(crate) fn release_all<V: Voice>(voices: &mut [V]) {
         let state = voice.state_mut();
         state.pending = None;
         state.held = false;
+        state.sustained = false;
         state.amp.gate_off();
     }
 }
@@ -146,14 +250,17 @@ pub(crate) fn start_pending<V: Voice>(voice: &mut V) {
     if !state.amp.is_idle() {
         return;
     }
-    let age = state.age;
+    let (age, sustained) = (state.age, state.sustained);
     voice.state_mut().pending = None;
     voice.reset();
     start(voice, pitch, velocity, age);
     if !held {
         let state = voice.state_mut();
         state.held = false;
-        state.amp.gate_off();
+        state.sustained = sustained;
+        if !sustained {
+            state.amp.gate_off();
+        }
     }
 }
 
@@ -162,6 +269,7 @@ fn start<V: Voice>(voice: &mut V, pitch: u8, velocity: u8, age: u64) {
     state.note = pitch;
     state.velocity = velocity_gain(velocity);
     state.held = true;
+    state.sustained = false;
     state.age = age;
     state.amp.gate_on();
 }
@@ -255,7 +363,7 @@ mod tests {
         note_on(&mut v, &mut clock, 60, 100);
         note_on(&mut v, &mut clock, 62, 100);
         run(&mut v, 100);
-        note_off(&mut v, 62);
+        note_off(&mut v, 62, false);
         note_on(&mut v, &mut clock, 64, 100);
         assert_eq!(v[1].state.pending.map(|p| p.0), Some(64));
     }
@@ -267,7 +375,7 @@ mod tests {
         note_on(&mut v, &mut clock, 60, 100);
         run(&mut v, 100);
         note_on(&mut v, &mut clock, 64, 100);
-        note_off(&mut v, 64);
+        note_off(&mut v, 64, false);
         run(&mut v, 480);
         assert_eq!(v[0].state.note, 64);
         assert!(!v[0].state.held);
@@ -283,6 +391,43 @@ mod tests {
         release_all(&mut v);
         run(&mut v, 48_000);
         assert!(v.iter().all(|v| v.state.is_free()));
+    }
+
+    #[test]
+    fn sustain_holds_notes_until_pedal_release() {
+        let mut v = voices(2);
+        let mut clock = 0;
+        note_on(&mut v, &mut clock, 60, 100);
+        note_off(&mut v, 60, true);
+        run(&mut v, 4_800);
+        assert!(v[0].state.sustained && !v[0].state.held);
+        assert!(!v[0].state.amp.is_idle(), "the pedal holds the note");
+        assert_eq!(release_sustained(&mut v), 1);
+        run(&mut v, 48_000);
+        assert!(v[0].state.is_free());
+    }
+
+    #[test]
+    fn expression_gives_bend_and_pedal_release() {
+        let mut expression = Expression::new(48_000.0);
+        expression.control(ControlKind::PitchBend, sounder_core::midi::BEND_MAX);
+        let mut last = 0.0;
+        for _ in 0..1_000 {
+            last = expression.next_semitones();
+        }
+        assert!((last - BEND_RANGE).abs() < 1e-3);
+        assert!(!expression.control(ControlKind::Cc(CC_SUSTAIN), 127));
+        assert!(expression.sustain);
+        assert!(expression.control(ControlKind::Cc(CC_SUSTAIN), 0));
+        expression.control(ControlKind::PitchBend, sounder_core::midi::BEND_CENTER);
+        for _ in 0..1_000 {
+            expression.next_semitones();
+        }
+        expression.control(ControlKind::Cc(CC_MODULATION), 127);
+        let peak = (0..48_000)
+            .map(|_| expression.next_semitones().abs())
+            .fold(0.0, f32::max);
+        assert!((peak - VIBRATO_DEPTH).abs() < 0.01, "{peak}");
     }
 
     #[test]

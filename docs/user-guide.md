@@ -471,7 +471,16 @@ Toolbar:
 | Snap             | Positions and lengths snap to the grid.                        |
 | Quantize         | Move the selected notes (or all notes, if none is selected) toward the grid. |
 | strength         | The part of the way to the grid: 100 % puts the notes on the grid. |
+| swing            | Move each second grid step later, up to half a step.           |
 | ends             | Also move the note ends to the grid.                           |
+| ✏ Draw           | Draw mode: a click adds a note, a drag paints notes on the grid, a click on a note removes it. |
+| Scale, root, scale | The rows of the scale notes are lighter, the root rows lighter still. |
+| Fold             | Show all rows, only the rows with notes, or only the rows of the scale. |
+| Other clips      | Show the notes of the other clips of the track in grey.        |
+| Lane             | The lane below the notes: the velocity or one controller (pitch bend, mod wheel, sustain, channel pressure, "CC n"). |
+| Legato           | Make each note end at the start of the next note.              |
+| Humanize         | Move the notes and change their velocities by chance, up to the two values next to it. |
+| Export MIDI…     | Save the clip as a standard MIDI file.                         |
 
 Mouse:
 
@@ -484,6 +493,9 @@ Mouse:
 - Click a key on the left, or a note, to hear it on the instrument of the track.
 - Velocity lane (below the notes): drag a bar up or down to set the velocity
   of its note and of the other selected notes.
+- Controller lane: a value holds until the next value. Double-click an empty
+  place to add a value. Double-click or right-click a point to remove it.
+  Drag a point to move it. Drag an empty place to draw values on the grid.
 - Mouse wheel: scroll the pitches. Shift and the wheel: scroll the time. Ctrl
   and the wheel: zoom.
 
@@ -502,7 +514,11 @@ Keys (when no text field has the focus):
 
 Sounder records in two ways:
 
-- MIDI notes into a clip slot of the armed MIDI track (see below).
+- MIDI into a clip slot of an armed MIDI track, or into the session clip
+  that plays ("Overdub"), see below.
+- MIDI onto the timeline of the armed MIDI tracks during the arrangement
+  recording. If the transport loop wraps, the clip covers the loop range and
+  keeps the notes of all passes (loop record).
 - Audio from an input device onto the armed audio tracks of the timeline,
   and the session clips that you launch (see
   [Arrangement view](#5-arrangement-view), "Arrangement recording").
@@ -511,19 +527,40 @@ Select the input device for audio recordings in the
 [Settings](#12-settings).
 
 A MIDI track has an instrument (the synth, the sampler or a CLAP
-instrument), or no instrument. MIDI clips give notes to the instrument. The
-armed track also gets the notes from the MIDI input and from the computer
-keyboard. A track without an instrument sends its notes only to the MIDI
+instrument), or no instrument. MIDI clips give notes and controller values
+(pitch bend, CC, pressure) to the MIDI effects of the track, then to the
+instrument. A track without an instrument sends its MIDI only to the MIDI
 output.
+
+Each MIDI track has these MIDI settings (mixer strip):
+
+- ● Arm: the track records its MIDI input. A click arms only this MIDI
+  track. Ctrl+click arms more than one track.
+- Monitor In / Auto / Off: the track plays its MIDI input always, only when
+  it is armed (default), or never.
+- In: the input port ("All ports", "Computer keyboard" or one open port) and
+  the channel ("All ch." or 1 to 16).
+- Out: the output port ("None", "All ports" or one open port) and the
+  channel. The track sends its notes and controller values there.
+
+Open more than one MIDI port in the MIDI window or in the Settings. A click
+on a port name opens or closes it. "Clock" sends the MIDI clock, start, stop
+and the song position to an output port. "Follow clock" makes Sounder follow
+the tempo, start, stop and song position of one input port.
+
+A controller (CC) with a MIDI learn connection changes only the learned
+value: it does not go to the tracks. The project file keeps the MIDI learn
+connections.
 
 | Control (window)        | Function                                                   |
 |-------------------------|------------------------------------------------------------|
 | + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The new track is armed. A right-click on a track header inserts it after that track. |
-| ● (track header), ● Arm (mixer) | Arm the track. Only one track is armed: it takes the arm from the other tracks. |
+| ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
+| In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
+| ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a slider sets the default value. |
 | Load sample… (sampler)  | Load the sample of the sampler. The root note (default C4) plays it at the original speed. |
-| MIDI out (mixer)        | Also send the notes of the track to the MIDI output device. |
-| MIDI… (transport bar)   | The MIDI window: input and output devices, computer keyboard, record quantization, MIDI learn connections. |
+| MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, record quantization, MIDI learn connections. |
 | L (device panel)        | MIDI learn for this parameter: click, then move a controller. Right-click to remove the connection. |
 | Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
 
@@ -559,6 +596,16 @@ Recording into a clip slot:
   127 is +6 dB), pan, mute and solo (from value 64 on), and the instrument
   parameters on their scale.
 
+MIDI files (`.mid`): drop a file on a clip slot of a MIDI track, on the
+timeline of a MIDI track, or load it with "Load files…" (a new synth track).
+All tracks and channels of the file go into one clip. "Export MIDI…" in the
+clip editor saves a clip as a MIDI file.
+
+The synth and the sampler: the pitch bend changes the pitch by up to two
+semitones, the mod wheel (CC 1) adds vibrato, the sustain pedal (CC 64)
+holds the notes. They ignore the aftertouch. CLAP instruments get all
+controller values as MIDI on channel 1.
+
 Synth parameters: Wave (saw, square, triangle, sine), Detune and level of the
 second oscillator, Cutoff, Resonance, Filter env (in octaves), Filter decay,
 Filter sustain, Attack, Decay, Sustain, Release, Volume. The synth has 16
@@ -573,7 +620,19 @@ stream threshold is not accepted.
 
 Each track, each return track and the master track has a device chain. The
 signal goes through the devices from left to right, before the channel
-(volume, pan, mute, solo). On a MIDI track, the instrument comes first.
+(volume, pan, mute, solo). On a MIDI track, the MIDI effects come first,
+then the instrument, then the audio effects.
+
+MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
+
+| Effect      | Function |
+|-------------|----------|
+| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate. On the beat grid while the transport plays. |
+| Chord       | Adds up to three notes at fixed intervals (−24 to +24 semitones, 0 adds no note). |
+| Scale       | Moves each note to the nearest note of a scale (root and scale). |
+| Note length | Gives each note a fixed length (1/32 to 1 bar). |
+| Velocity    | Maps the velocities into a range (low, high) with a random part. |
+| Random      | Changes the pitch by chance: chance, range in semitones, direction. |
 
 | Device     | Parameters                                                              |
 |------------|-------------------------------------------------------------------------|
@@ -1019,12 +1078,20 @@ MIDI:
 | `miditrack synth\|sampler\|none` | Add a MIDI track with an instrument (or none) and arm it. |
 | `instrument <TRACK> synth\|sampler\|none` | Replace or remove the instrument of a MIDI track. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
-| `midiin <N>\|off`                | Use MIDI input port N, or close the input.                |
-| `midiout <N>\|off`               | Use MIDI output port N, or close the output.              |
-| `arm <TRACK> on\|off`            | Arm a track for recording. A MIDI track takes the arm from the other MIDI tracks. |
-| `sendout <TRACK> on\|off`        | Also send the notes of a track to the MIDI output.        |
-| `note <PITCH> [VEL]`             | Start a note on the armed track, for example `note 60 100`. |
-| `noteoff <PITCH>`                | End a note on the armed track.                            |
+| `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |
+| `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |
+| `arm <TRACK> on\|off`            | Arm a track for recording. More than one track can be armed. |
+| `monitor <TRACK> in\|auto\|off`  | Play the MIDI input always, when armed, or never.        |
+| `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all]` | Set the MIDI input port and channel of a track. |
+| `midiroute <TRACK> out off\|all\|<N> [CH]` | Set the MIDI output port and channel of a track. |
+| `sendout <TRACK> on\|off`        | Send the MIDI of a track to all output ports on channel 1, or stop it. |
+| `clock <N> on\|off`              | Send the MIDI clock to output port N.                     |
+| `follow <N>\|off`                | Follow the MIDI clock of input port N.                    |
+| `note <PITCH> [VEL]`             | Start a note on the computer keyboard input, for example `note 60 100`. |
+| `noteoff <PITCH>`                | End a note on the computer keyboard input.                |
+| `bend <VALUE>`                   | Send a pitch bend from −8192 to 8191.                     |
+| `cc <N> <VALUE>`                 | Send controller N with a value (1: mod wheel, 64: sustain). |
+| `overdub on\|off`                | Record the MIDI input of the armed tracks into the session clips that play. |
 | `record <TRACK> <SCENE>`         | Record into an empty slot from the next grid step. `launch <TRACK> <SCENE>` ends the recording. |
 | `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
 | `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
@@ -1042,7 +1109,10 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `notes <CLIP>`                       | Show the notes of a MIDI clip with their numbers. |
 | `addnote <CLIP> <POS> <TICKS> <PITCH> [VEL]` | Add a note. 960 ticks are one quarter note. |
 | `delnote <CLIP> <N>`                 | Remove note N.                                   |
-| `quantize <CLIP> <Q> [STRENGTH] [ends]` | Move the notes toward the grid Q. STRENGTH is 0 to 100 % (default 100). `ends` also moves the note ends. |
+| `quantize <CLIP> <Q> [STRENGTH] [ends] [swing=S]` | Move the notes toward the grid Q. STRENGTH is 0 to 100 % (default 100). `ends` also moves the note ends. `swing=S` moves each second step later (0 to 100 %). |
+| `legato <CLIP>`                  | Make each note end at the start of the next note.         |
+| `humanize <CLIP> <TICKS> <VEL>`  | Move the notes and change the velocities by chance.       |
+| `exportmidi <CLIP> <PATH>`       | Write the clip as a standard MIDI file.                   |
 
 Automation (OWNER is a track such as `3`, or a slot `TRACK:SCENE` for clip envelopes.
 TARGET is `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3, parameter 2) or `inst:4`

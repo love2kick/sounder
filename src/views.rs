@@ -210,7 +210,11 @@ pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize
             track.id,
             track.name,
             if track.armed { ", armed" } else { "" },
-            if track.midi_out { ", MIDI out" } else { "" },
+            if track.is_midi() {
+                midi_route_text(track)
+            } else {
+                String::new()
+            },
         );
     }
     if project.tracks().is_empty() {
@@ -521,13 +525,46 @@ pub fn print_midi_ports(controller: &Controller) -> Result<(), String> {
     for (index, port) in outputs.iter().enumerate() {
         println!("{:>3}  {}", index + 1, port.name);
     }
-    let open = |port: Option<String>| port.unwrap_or_else(|| "none".to_owned());
+    let names = |ports: Vec<sounder_io::midi::MidiPort>| {
+        let names: Vec<String> = ports.into_iter().map(|p| p.name).collect();
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
     println!(
-        "Open input: {}. Open output: {}.",
-        open(controller.midi_input_port().map(|p| p.name.clone())),
-        open(controller.midi_output_port().map(|p| p.name)),
+        "Open inputs: {}. Open outputs: {}.",
+        names(controller.midi_input_ports()),
+        names(controller.midi_output_ports()),
     );
+    if !controller.clock_outputs().is_empty() {
+        println!("MIDI clock to: {}.", controller.clock_outputs().join(", "));
+    }
+    if let Some(port) = controller.clock_follow() {
+        println!("Follows the MIDI clock of: {port}.");
+    }
     Ok(())
+}
+
+/// Give the monitor setting and the MIDI routes of a MIDI track, for the track list.
+fn midi_route_text(track: &sounder_model::TrackModel) -> String {
+    let channel = |c: Option<u8>| c.map_or_else(|| "all".to_owned(), |c| (c + 1).to_string());
+    let input = format!(
+        ", monitor {}, in {} ch {}",
+        track.monitor.label(),
+        track.midi_input.port.as_deref().unwrap_or("all"),
+        channel(track.midi_input.channel)
+    );
+    let output = match &track.midi_output {
+        Some(route) => format!(
+            ", out {} ch {}",
+            route.port.as_deref().unwrap_or("all"),
+            route.channel + 1
+        ),
+        None => String::new(),
+    };
+    input + &output
 }
 
 #[cfg(test)]

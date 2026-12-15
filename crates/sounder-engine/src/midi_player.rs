@@ -1,11 +1,17 @@
-//! The MIDI clip player: gives note events in time with the transport.
+//! The MIDI clip player: gives note events and controller values in time with the transport.
 //!
 //! A note starts at the first frame at or after its tick, and ends at the
 //! first frame at or after its end. A transport jump, a stop or a loop wrap
 //! ends all notes that play. Thus no note hangs.
+//!
+//! A controller value plays at the first frame at or after its tick. After a
+//! jump, the player sends the last value of each controller before the new
+//! position ("chase"). When the player stops, the pitch bend, the mod wheel
+//! and the sustain pedal go back to their rest values if the clip uses them.
 
 use std::sync::Arc;
 
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent};
 use sounder_model::MidiClip;
 
 use crate::clip::TransportFrame;
@@ -16,6 +22,16 @@ const MAX_ACTIVE: usize = 64;
 
 /// The tolerance in ticks for float errors in note positions.
 const EPSILON: f64 = 1e-6;
+
+/// The largest number of different controllers that a chase sends.
+const MAX_CHASE: usize = 32;
+
+/// The controllers that go back to their rest values when the player stops.
+const REST_KINDS: [ControlKind; 3] = [
+    ControlKind::PitchBend,
+    ControlKind::Cc(CC_MODULATION),
+    ControlKind::Cc(CC_SUSTAIN),
+];
 
 /// Plays one MIDI clip.
 pub(crate) struct MidiPlayer {
@@ -38,12 +54,25 @@ pub(crate) struct MidiPlayer {
     /// The notes that play: pitch and end tick in the clip.
     active: [(u8, f64); MAX_ACTIVE],
     active_len: usize,
+    /// The index of the next controller value to send.
+    control_cursor: usize,
+    /// Tells for each of [`REST_KINDS`] if the clip uses it.
+    rest: [bool; REST_KINDS.len()],
+    /// Tells if the player sent a controller value since its last stop.
+    controls_sent: bool,
+    /// The content position of the last frame in ticks.
+    content_position: f64,
 }
 
 impl MidiPlayer {
     /// Make a player for `clip` at `start` ticks on the timeline, for `region` ticks.
     pub(crate) fn new(clip: Arc<MidiClip>, start: f64, region: f64) -> Self {
+        let rest = REST_KINDS.map(|kind| clip.controls().iter().any(|c| c.kind == kind));
         Self {
+            rest,
+            control_cursor: 0,
+            controls_sent: false,
+            content_position: 0.0,
             clip,
             start,
             region,
@@ -74,6 +103,14 @@ impl MidiPlayer {
         Arc::ptr_eq(&self.clip, &other.clip)
     }
 
+    /// Tell if `other` plays other clip data at the same place: the clip was edited.
+    pub(crate) fn same_place(&self, other: &MidiPlayer) -> bool {
+        !self.same_clip(other)
+            && self.start == other.start
+            && self.region == other.region
+            && self.offset == other.offset
+    }
+
     /// Continue the play state of `old` after a graph swap. Does not allocate.
     ///
     /// Give `false` if `old` played notes that this player cannot continue:
@@ -93,7 +130,33 @@ impl MidiPlayer {
         self.pass = old.pass;
         self.active = old.active;
         self.active_len = old.active_len;
+        self.control_cursor = old.control_cursor;
+        self.controls_sent = old.controls_sent;
+        self.content_position = old.content_position;
         true
+    }
+
+    /// Continue the full play state of `old`, which played an older version
+    /// of this clip (an edit or an overdub). Does not allocate.
+    ///
+    /// The launch position and the notes that play continue. The next notes
+    /// and values come from the new clip, from the position of `old`.
+    pub(crate) fn take_edited_state_from(&mut self, old: &MidiPlayer) {
+        self.start = old.start;
+        self.region = old.region;
+        self.offset = old.offset;
+        self.generation = old.generation;
+        self.playing = old.playing;
+        self.silent = old.silent;
+        self.pass = old.pass;
+        self.active = old.active;
+        self.active_len = old.active_len;
+        self.controls_sent = old.controls_sent;
+        self.content_position = old.content_position;
+        // The notes and values at the last position already played.
+        let position = old.content_position + EPSILON;
+        self.cursor = self.clip.notes().partition_point(|n| n.start <= position);
+        self.control_cursor = self.clip.controls().partition_point(|c| c.tick <= position);
     }
 
     /// Continue the full play state of `old`, with its launch position.
@@ -186,11 +249,31 @@ impl MidiPlayer {
                 .clip
                 .notes()
                 .partition_point(|n| n.start < first - EPSILON);
+            self.control_cursor = self
+                .clip
+                .controls()
+                .partition_point(|c| c.tick < first - EPSILON);
+            self.chase(out);
         } else if pass != self.pass {
             // The loop wraps: the notes end at the loop end.
-            self.end_all(out);
+            self.end_notes(out);
             self.pass = pass;
             self.cursor = 0;
+            self.control_cursor = 0;
+        }
+        self.content_position = position;
+
+        let controls = self.clip.controls();
+        while let Some(control) = controls.get(self.control_cursor) {
+            if control.tick > position + EPSILON {
+                break;
+            }
+            self.control_cursor += 1;
+            out.push(MidiEvent::Control {
+                kind: control.kind,
+                value: control.value,
+            });
+            self.controls_sent = true;
         }
 
         let mut index = 0;
@@ -228,11 +311,48 @@ impl MidiPlayer {
         }
     }
 
+    /// End the notes, and put the pitch bend, the mod wheel and the sustain back to rest.
     fn end_all(&mut self, out: &mut NoteBuffer) {
+        self.end_notes(out);
+        if self.controls_sent {
+            self.controls_sent = false;
+            for (kind, used) in REST_KINDS.into_iter().zip(self.rest) {
+                if used {
+                    out.push(MidiEvent::Control {
+                        kind,
+                        value: kind.rest(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn end_notes(&mut self, out: &mut NoteBuffer) {
         for &(pitch, _) in &self.active[..self.active_len] {
             out.note_off(pitch);
         }
         self.active_len = 0;
+    }
+
+    /// Send the last value before the control cursor of each controller.
+    fn chase(&mut self, out: &mut NoteBuffer) {
+        let mut sent = [ControlKind::PitchBend; MAX_CHASE];
+        let mut count = 0;
+        for control in self.clip.controls()[..self.control_cursor].iter().rev() {
+            if count == MAX_CHASE {
+                break;
+            }
+            if sent[..count].contains(&control.kind) {
+                continue;
+            }
+            sent[count] = control.kind;
+            count += 1;
+            out.push(MidiEvent::Control {
+                kind: control.kind,
+                value: control.value,
+            });
+            self.controls_sent = true;
+        }
     }
 }
 
@@ -241,8 +361,9 @@ mod tests {
     use sounder_core::time::{TempoMap, TimeSignature};
     use sounder_model::Note;
 
+    use sounder_core::midi::ControlPoint;
+
     use super::*;
-    use crate::midi::NoteEvent;
     use crate::transport::{LoopRange, Transport};
 
     /// At 48 kHz and 120 BPM, one tick is 25 samples.
@@ -271,7 +392,7 @@ mod tests {
         player: &mut MidiPlayer,
         transport: &mut Transport,
         samples: usize,
-    ) -> Vec<(usize, NoteEvent)> {
+    ) -> Vec<(usize, MidiEvent)> {
         let mut events = Vec::new();
         for n in 0..samples {
             let mut buffer = NoteBuffer::default();
@@ -282,12 +403,19 @@ mod tests {
         events
     }
 
-    fn on(pitch: u8, velocity: u8) -> NoteEvent {
-        NoteEvent { pitch, velocity }
+    fn on(pitch: u8, velocity: u8) -> MidiEvent {
+        MidiEvent::NoteOn { pitch, velocity }
     }
 
-    fn off(pitch: u8) -> NoteEvent {
-        NoteEvent { pitch, velocity: 0 }
+    fn off(pitch: u8) -> MidiEvent {
+        MidiEvent::NoteOff { pitch }
+    }
+
+    fn bend(value: u16) -> MidiEvent {
+        MidiEvent::Control {
+            kind: ControlKind::PitchBend,
+            value,
+        }
     }
 
     fn clip(notes: &[(f64, f64, u8)], length: f64, looped: bool) -> Arc<MidiClip> {
@@ -391,7 +519,7 @@ mod tests {
         let events = run(&mut player, &mut t, 3_000);
         let starts: Vec<usize> = events
             .iter()
-            .filter(|(_, e)| e.velocity > 0 && e.pitch == 60)
+            .filter(|(_, e)| *e == on(60, 100))
             .map(|(n, _)| *n)
             .collect();
         // Content of 40 ticks (1000 samples), region of 100 ticks: starts at 0, 1000, 2000.
@@ -400,7 +528,8 @@ mod tests {
         assert!(events.contains(&(1_000, off(62))));
         assert!(events.contains(&(2_000, off(62))));
         // The third pass ends at tick 100 (sample 2500), before the note 62 at tick 110.
-        assert_eq!(events.iter().filter(|(_, e)| e.pitch == 62).count(), 4);
+        let is_62 = |e: &MidiEvent| *e == on(62, 100) || *e == off(62);
+        assert_eq!(events.iter().filter(|(_, e)| is_62(e)).count(), 4);
         assert!(player.is_quiet());
     }
 
@@ -459,6 +588,65 @@ mod tests {
         assert_eq!(
             events[..3],
             [(0, on(60, 100)), (250, off(60)), (250, on(60, 100))]
+        );
+    }
+
+    #[test]
+    fn controls_play_chase_and_rest() {
+        let point = |tick: f64, value: u16| ControlPoint {
+            tick,
+            kind: ControlKind::PitchBend,
+            value,
+        };
+        let data = Arc::new(
+            MidiClip::new(Vec::new(), 960.0, false)
+                .with_controls(vec![point(10.0, 9_000), point(20.0, 10_000)]),
+        );
+        let mut player = MidiPlayer::new(Arc::clone(&data), 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 600);
+        assert_eq!(events, [(250, bend(9_000)), (500, bend(10_000))]);
+        // A stop puts the bend back to the center.
+        t.stop();
+        assert_eq!(run(&mut player, &mut t, 10), [(0, bend(8_192))]);
+        // A jump between the values sends the last value before the position.
+        t.locate(15.0);
+        t.play();
+        assert_eq!(run(&mut player, &mut t, 10), [(0, bend(9_000))]);
+    }
+
+    #[test]
+    fn edited_clip_continues_from_old_position() {
+        let mut old = MidiPlayer::new(
+            clip(&[(0.0, 100.0, 60), (10.0, 10.0, 62)], 960.0, true),
+            0.0,
+            f64::INFINITY,
+        );
+        let mut t = transport();
+        t.play();
+        run(&mut old, &mut t, 300);
+        let mut new = MidiPlayer::new(
+            clip(
+                &[(0.0, 100.0, 60), (5.0, 10.0, 64), (20.0, 10.0, 65)],
+                960.0,
+                true,
+            ),
+            100.0,
+            f64::INFINITY,
+        );
+        new.take_edited_state_from(&old);
+        let events = run(&mut new, &mut t, 2_500);
+        // Note 64 at tick 5 is in the past: only note 65 starts. The notes
+        // of the old clip continue and end at their old ends.
+        assert_eq!(
+            events,
+            [
+                (200, off(62)),
+                (200, on(65, 100)),
+                (450, off(65)),
+                (2_200, off(60))
+            ]
         );
     }
 

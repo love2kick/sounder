@@ -22,6 +22,12 @@ pub enum Unit {
     Octaves,
     /// A MIDI note number, shown as a note name.
     Note,
+    /// Semitones, shown with a sign.
+    Semitones,
+    /// A whole number, for example a MIDI velocity.
+    Integer,
+    /// A part from 0 to 1, shown in percent.
+    Percent,
 }
 
 /// The description of one parameter.
@@ -129,6 +135,9 @@ impl ParamInfo {
             Unit::Cents => format!("{value:.0} ct"),
             Unit::Octaves => format!("{value:.1} oct"),
             Unit::Note => note_name(value.round() as u8),
+            Unit::Semitones => format!("{:+.0} st", value.round()),
+            Unit::Integer => format!("{:.0}", value.round()),
+            Unit::Percent => format!("{:.0} %", value * 100.0),
         }
     }
 }

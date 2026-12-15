@@ -14,8 +14,8 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{BlockStatus, LaneStatus, TrackId};
 use sounder_io::record::{AudioRecorder, RecordingResult};
 use sounder_model::{
-    AudioTimelineClip, ClipId, ClipModel, ClipSource, MIN_CLIP_TICKS, MidiArrangementClip, Project,
-    SlotClip, Stretched, TimelineClip, TimelineContent,
+    AudioTimelineClip, ClipId, ClipModel, ClipSource, MIN_CLIP_TICKS, MidiArrangementClip, Monitor,
+    Project, SlotClip, Stretched, TimelineClip, TimelineContent,
 };
 
 use super::{Controller, NoticeKind};
@@ -140,20 +140,20 @@ impl Controller {
         self.history.redo_label()
     }
 
-    /// The arm and MIDI output flags of each track. Undo does not change them.
-    fn track_flags(&self) -> Vec<(TrackId, bool, bool)> {
+    /// The arm and monitor settings of each track. Undo does not change them.
+    fn track_flags(&self) -> Vec<(TrackId, bool, Monitor)> {
         self.project
             .tracks()
             .iter()
-            .map(|t| (t.id, t.armed, t.midi_out))
+            .map(|t| (t.id, t.armed, t.monitor))
             .collect()
     }
 
-    fn after_history_change(&mut self, flags: &[(TrackId, bool, bool)]) {
-        for &(id, armed, midi_out) in flags {
+    fn after_history_change(&mut self, flags: &[(TrackId, bool, Monitor)]) {
+        for &(id, armed, monitor) in flags {
             if let Some(track) = self.project.track_mut(id) {
                 track.armed = armed;
-                track.midi_out = midi_out;
+                track.monitor = monitor;
             }
         }
         self.limit_scene_selection();
@@ -394,6 +394,9 @@ impl Controller {
         path: PathBuf,
         start: f64,
     ) -> Result<(), String> {
+        if crate::midi_file::is_midi_file(&path) {
+            return self.add_midi_clip_from_file(track, &path, start);
+        }
         let rate = self
             .sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
@@ -542,9 +545,10 @@ impl Controller {
 
     /// Start or stop the arrangement recording.
     ///
-    /// The recording puts two things on the timeline:
+    /// The recording puts three things on the timeline:
     ///
     /// - The audio input, on each armed audio track.
+    /// - The MIDI input, on each armed MIDI track (see [`super::midi_record`]).
     /// - The session clips that play, as timeline clips on their tracks.
     ///
     /// A start with the transport stopped starts the transport. A transport
@@ -594,6 +598,9 @@ impl Controller {
         }
         self.timeline.record_tracks = tracks;
         self.timeline.recording = true;
+        if self.project.tracks().iter().any(|t| t.armed && t.is_midi()) {
+            self.start_midi_take();
+        }
         self.timeline.capture.clear();
         let position = self.settings.position;
         let playing: Vec<(TrackId, Capture)> = self
@@ -680,6 +687,7 @@ impl Controller {
         for (track, capture) in open {
             self.capture_clip(track, capture, end);
         }
+        self.end_midi_take(end);
         let Some(recorder) = self.timeline.recorder.take() else {
             return;
         };

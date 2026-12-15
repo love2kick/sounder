@@ -165,13 +165,30 @@ fn instrument_items(
     );
 }
 
-/// Show the effects as items: the built-in ones and the CLAP effects.
+/// Show the effects as items: the MIDI effects (with `midi`), the built-in
+/// audio effects and the CLAP effects.
 pub fn effect_items(
     ui: &mut Ui,
     controller: &Controller,
+    midi: bool,
     action: impl Fn(DeviceChoice) -> Action,
     actions: &mut Vec<Action>,
 ) {
+    if midi {
+        ui.menu_button("MIDI effects", |ui| {
+            for kind in DeviceKind::MIDI_EFFECTS {
+                if ui
+                    .button(kind.name())
+                    .on_hover_text("A MIDI effect changes the notes before the instrument")
+                    .clicked()
+                {
+                    actions.push(action(DeviceChoice::Builtin(kind)));
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+    }
     for kind in DeviceKind::ALL {
         if ui.button(kind.name()).clicked() {
             actions.push(action(DeviceChoice::Builtin(kind)));
@@ -263,11 +280,13 @@ pub fn device_menu(
     actions: &mut Vec<Action>,
 ) {
     let id = device.id;
+    let midi = is_midi_track(controller, target);
     ui.label(RichText::new(format!("{id} {}", device.name())).strong());
     ui.menu_button("Insert before", |ui| {
         effect_items(
             ui,
             controller,
+            midi,
             |choice| Action::InsertDevice(target, Some(position), choice),
             actions,
         );
@@ -276,6 +295,7 @@ pub fn device_menu(
         effect_items(
             ui,
             controller,
+            midi,
             |choice| Action::InsertDevice(target, Some(position + 1), choice),
             actions,
         );
@@ -284,6 +304,7 @@ pub fn device_menu(
         effect_items(
             ui,
             controller,
+            midi,
             |choice| Action::ReplaceDevice(id, choice),
             actions,
         );
@@ -313,6 +334,14 @@ pub fn device_menu(
     if ui.button("Remove").clicked() {
         actions.push(Action::RemoveDevice(id));
         ui.close();
+    }
+}
+
+/// Tell if a channel is a MIDI track: its chain can have MIDI effects.
+pub fn is_midi_track(controller: &Controller, target: ChannelTarget) -> bool {
+    match target {
+        ChannelTarget::Track(id) => controller.project().track(id).is_some_and(|t| t.is_midi()),
+        _ => false,
     }
 }
 

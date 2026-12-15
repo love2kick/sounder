@@ -26,6 +26,7 @@ clack-host = "0.2.0"
 clack-plugin = "0.2.0"
 hound = "3.5.1"
 midir = "0.11.2"
+midly = { version = "0.5.3", default-features = false, features = ["std"] }
 assert_no_alloc = "1.1.2"
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
@@ -75,6 +76,7 @@ rtrb.workspace = true
 assert_no_alloc.workspace = true
 clap.workspace = true
 eframe.workspace = true
+midly.workspace = true
 rfd.workspace = true
 ron.workspace = true
 serde.workspace = true

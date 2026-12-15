@@ -7,9 +7,10 @@
 //! 1. Each track: (arrangement clips + session clips) → device chain → latency
 //!    compensation → channel. A session clip that plays mutes the arrangement
 //!    clips of its track (see [`crate::session`]). On a MIDI track, the MIDI
-//!    clips and the MIDI input (if the track is armed) give note events to the
-//!    instrument, and the instrument output joins the track signal before the
-//!    device chain.
+//!    clips and the MIDI input (see [`sounder_model::Monitor`]) give MIDI
+//!    events to the MIDI effects ([`crate::midi_fx`]), then to the
+//!    instrument and to the MIDI output. The instrument output joins the
+//!    track signal before the device chain.
 //! 2. Each track send adds the signal before the channel (pre-fader) or after
 //!    it (post-fader) to the input of a return track.
 //! 3. Each return track: input → device chain → latency compensation → channel.
@@ -47,11 +48,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rtrb::Producer;
+use sounder_core::midi::MidiEvent;
 use sounder_core::time::TimeSignature;
 use sounder_dsp::{DelayLine, Instrument, Sampler, SmoothedValue, Synth};
 use sounder_model::{
-    ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, Project,
-    RecordedEvent, ReturnId, TimelineContent, TrackId,
+    ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, MidiInputRoute,
+    MidiOutputRoute, Monitor, Project, RecordedEvent, ReturnId, TimelineContent, TrackId,
 };
 
 use crate::automation::{
@@ -59,7 +61,8 @@ use crate::automation::{
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::DeviceChain;
-use crate::midi::{MidiMessage, NoteBuffer, ScheduledMidi, TimedMidi};
+use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, ScheduledMidi, TimedMidi};
+use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::plugins::{NoPlugins, PluginProvider};
@@ -73,7 +76,7 @@ pub(crate) const MAX_BLOCK: usize = 256;
 /// The number of MIDI output events of one track that one block can hold.
 const TRACK_MIDI_OUT_CAPACITY: usize = 256;
 
-/// The number of recorded note events of one track that one block can hold.
+/// The number of recorded MIDI events of one track that one block can hold.
 const TRACK_RECORD_CAPACITY: usize = 256;
 
 /// The length of a send level ramp in seconds.
@@ -139,6 +142,10 @@ pub(crate) struct BlockInput<'a> {
     /// The MIDI input messages of the engine block, in time order. Their
     /// frames count from the start of the engine block.
     pub midi_in: &'a [ScheduledMidi],
+    /// The MIDI clock messages of this block and their frames, in time order.
+    pub clock: &'a [(usize, MidiMessage)],
+    /// The output ports of the clock messages, one bit for each port index.
+    pub clock_ports: u32,
     /// The index of the first frame of this graph block in the engine block.
     pub frame_offset: usize,
 }
@@ -154,6 +161,10 @@ struct TrackContext<'a> {
     track_solo: bool,
     /// The number of return tracks: the stride of the send outputs.
     returns: usize,
+    /// Tells if the armed MIDI tracks record for the arrangement.
+    record_midi: bool,
+    /// Tells if the armed MIDI tracks record into the session clips that play.
+    overdub: bool,
 }
 
 impl TrackContext<'_> {
@@ -207,11 +218,21 @@ struct TrackNode {
     midi_players: Vec<(ClipId, MidiPlayer)>,
     /// Tells if the track is a MIDI track.
     midi: bool,
-    /// Tells if the track gets the MIDI input.
+    /// Tells if the track records the MIDI input.
     armed: bool,
-    /// Tells if the notes of the track also go to the MIDI output.
-    midi_out: bool,
-    /// The note events of the current frame.
+    /// When the track plays the MIDI input.
+    monitor: Monitor,
+    /// The MIDI input route of the model. [`RenderGraph::set_midi_ports`] finds its port.
+    input_route: MidiInputRoute,
+    /// The index of the input port, [`NO_PORT`], or `None` for all ports.
+    input_port: Option<u8>,
+    /// The MIDI output route of the model, or `None`.
+    output_route: Option<MidiOutputRoute>,
+    /// The output port index ([`ALL_PORTS`], [`NO_PORT`]) and the channel, or `None`.
+    output: Option<(u8, u8)>,
+    /// The MIDI effects before the instrument.
+    midi_fx: MidiChain,
+    /// The MIDI events of the current frame.
     notes: NoteBuffer,
     session: SessionLane,
     /// The arrangement automation lanes.
@@ -229,11 +250,11 @@ struct TrackNode {
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
     send_out: Box<[(f32, f32)]>,
-    /// The MIDI output of the block: the frame and the message.
-    midi_events: Vec<(usize, MidiMessage)>,
+    /// The MIDI output of the block: the frame, the port and the message.
+    midi_events: Vec<(usize, u8, MidiMessage)>,
     /// The next MIDI output event to send.
     midi_cursor: usize,
-    /// The note events that the track recorded in the block.
+    /// The MIDI events that the track recorded in the block.
     recorded: Vec<RecordedEvent>,
     /// The processing time since the last load report, in nanoseconds.
     busy_nanos: u64,
@@ -274,6 +295,12 @@ pub struct RenderGraph {
     /// The new scene index of each scene of the graph before, or `None` if
     /// the change of the scenes is not known (then the slots match by data).
     scene_map: Option<Box<[Option<usize>]>>,
+    /// The slots with an edited MIDI clip: they continue to play after a swap.
+    edited_slots: Vec<(TrackId, usize)>,
+    /// Tells if the armed MIDI tracks record for the arrangement.
+    record_midi: bool,
+    /// Tells if the armed MIDI tracks record into the session clips that play.
+    overdub: bool,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -398,7 +425,19 @@ pub fn compile_with(
                 midi_players,
                 midi: track.is_midi(),
                 armed: track.armed,
-                midi_out: track.midi_out,
+                monitor: track.monitor,
+                input_port: track.midi_input.port.as_ref().map(|_| NO_PORT),
+                input_route: track.midi_input.clone(),
+                output: track.midi_output.as_ref().map(|route| {
+                    let port = if route.port.is_some() {
+                        NO_PORT
+                    } else {
+                        ALL_PORTS
+                    };
+                    (port, route.channel)
+                }),
+                output_route: track.midi_output.clone(),
+                midi_fx: MidiChain::new(&track.devices),
                 notes: NoteBuffer::default(),
                 session: SessionLane::new(track, sample_rate),
                 automation: compile_lanes(&track.automation, track, project.returns()),
@@ -456,6 +495,9 @@ pub fn compile_with(
         serial: serial.into_boxed_slice(),
         scenes: project.scenes().iter().map(SceneNode::new).collect(),
         scene_map: None,
+        edited_slots: Vec::new(),
+        record_midi: false,
+        overdub: false,
     });
     graph.update_solo();
     graph
@@ -549,13 +591,25 @@ impl RenderGraph {
             let mut kept_notes = true;
             for (old_id, old_player) in &previous.midi_players {
                 kept_notes &= match track.midi_players.iter_mut().find(|(id, _)| id == old_id) {
+                    Some((_, player)) if player.same_place(old_player) => {
+                        player.take_edited_state_from(old_player);
+                        true
+                    }
                     Some((_, player)) => player.take_state_from(old_player),
                     None => old_player.is_quiet(),
                 };
             }
-            kept_notes &= track
-                .session
-                .take_state_from(&previous.session, self.scene_map.as_deref());
+            let id = track.id;
+            let edited = self
+                .edited_slots
+                .iter()
+                .filter(|(track, _)| *track == id)
+                .map(|(_, slot)| *slot);
+            kept_notes &=
+                track
+                    .session
+                    .take_state_from(&previous.session, self.scene_map.as_deref(), edited);
+            kept_notes &= track.midi_fx.take_state_from(&previous.midi_fx);
             if moved
                 && !kept_notes
                 && let Some(node) = &mut track.instrument
@@ -585,6 +639,8 @@ impl RenderGraph {
         }
         self.master_devices.take_state_from(&mut old.master_devices);
         self.master.take_state_from(&old.master);
+        self.record_midi = old.record_midi;
+        self.overdub = old.overdub;
         // Tell the devices the tempo at the next frame.
         self.tempo = 0.0;
         // Read the automation at the next frame.
@@ -664,19 +720,29 @@ impl RenderGraph {
 
     /// Change a device parameter. Give `false` if the device is not in the graph.
     pub(crate) fn set_device_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
-        self.chains_mut()
-            .any(|chain| chain.set_param(device, index, value))
+        self.tracks
+            .iter_mut()
+            .any(|t| t.midi_fx.set_param(device, index, value))
+            || self
+                .chains_mut()
+                .any(|chain| chain.set_param(device, index, value))
     }
 
     /// Turn the bypass of a device on or off. Give `false` if the device is not in the graph.
     pub(crate) fn set_device_bypass(&mut self, device: DeviceId, bypass: bool) -> bool {
-        self.chains_mut()
-            .any(|chain| chain.set_bypass(device, bypass))
+        self.tracks
+            .iter_mut()
+            .any(|t| t.midi_fx.set_bypass(device, bypass))
+            || self
+                .chains_mut()
+                .any(|chain| chain.set_bypass(device, bypass))
     }
 
     /// Tell if the graph has the device.
     pub fn has_device(&self, device: DeviceId) -> bool {
-        self.tracks.iter().any(|t| t.devices.has_device(device))
+        self.tracks
+            .iter()
+            .any(|t| t.devices.has_device(device) || t.midi_fx.has_device(device))
             || self.returns.iter().any(|r| r.devices.has_device(device))
             || self.master_devices.has_device(device)
     }
@@ -695,24 +761,62 @@ impl RenderGraph {
         }
     }
 
-    /// Arm a track for the MIDI input, or disarm it. A disarmed track ends its input notes.
+    /// Arm a track for the MIDI recording, or disarm it. A track that stops
+    /// to play its input ends the notes of its instrument.
     pub(crate) fn set_armed(&mut self, track: TrackId, armed: bool) {
         if let Some(node) = self.track_mut(track) {
-            if node.armed
-                && !armed
-                && let Some(instrument) = &mut node.instrument
-            {
-                instrument.instrument.release_all();
-            }
-            node.armed = armed;
+            let monitor = node.monitor;
+            node.set_input_state(armed, monitor);
         }
     }
 
-    /// Send the notes of a track to the MIDI output, or stop it.
-    pub(crate) fn set_midi_out(&mut self, track: TrackId, enabled: bool) {
+    /// Change when a track plays its MIDI input.
+    pub(crate) fn set_monitor(&mut self, track: TrackId, monitor: Monitor) {
         if let Some(node) = self.track_mut(track) {
-            node.midi_out = enabled;
+            let armed = node.armed;
+            node.set_input_state(armed, monitor);
         }
+    }
+
+    /// Record the MIDI input of the armed tracks for the arrangement, or stop it.
+    pub(crate) fn set_record_midi(&mut self, on: bool) {
+        self.record_midi = on;
+    }
+
+    /// Record the MIDI input of the armed tracks into the session clips that play, or stop it.
+    pub(crate) fn set_overdub(&mut self, on: bool) {
+        self.overdub = on;
+    }
+
+    /// Find the port indices of the MIDI routes of the tracks. `inputs` and
+    /// `outputs` are the names of the open ports in index order. A route to a
+    /// port that is not open gets no messages. Call this before the graph goes
+    /// to the engine.
+    pub fn set_midi_ports(&mut self, inputs: &[String], outputs: &[String]) {
+        let index = |ports: &[String], name: &str| {
+            ports
+                .iter()
+                .position(|p| p == name)
+                .and_then(|i| u8::try_from(i).ok())
+                .filter(|i| *i < NO_PORT)
+                .unwrap_or(NO_PORT)
+        };
+        for track in &mut self.tracks {
+            track.input_port = track.input_route.port.as_deref().map(|p| index(inputs, p));
+            track.output = track.output_route.as_ref().map(|route| {
+                let port = route
+                    .port
+                    .as_deref()
+                    .map_or(ALL_PORTS, |p| index(outputs, p));
+                (port, route.channel)
+            });
+        }
+    }
+
+    /// Tell the graph that the MIDI clip of a slot changed (an edit or an
+    /// overdub): the clip continues to play after the swap.
+    pub fn set_edited_slot(&mut self, track: TrackId, slot: usize) {
+        self.edited_slots.push((track, slot));
     }
 
     /// Start to record into a slot of a track at the next grid step.
@@ -912,6 +1016,8 @@ impl RenderGraph {
             automation_start: self.automation_countdown as usize,
             track_solo: self.tracks.iter().any(|t| t.strip.is_solo()),
             returns: self.returns.len(),
+            record_midi: self.record_midi,
+            overdub: self.overdub,
         };
         for _ in 0..frames {
             if self.automation_countdown == 0 {
@@ -984,18 +1090,31 @@ impl RenderGraph {
         frames: usize,
         midi_out: &mut Producer<TimedMidi>,
     ) {
-        if self.tracks.iter().all(|t| t.midi_events.is_empty()) {
+        if input.clock.is_empty() && self.tracks.iter().all(|t| t.midi_events.is_empty()) {
             return;
         }
+        let mut clock = input.clock.iter().peekable();
         for frame in 0..frames {
-            for track in &mut self.tracks {
-                while let Some(&(event_frame, message)) = track.midi_events.get(track.midi_cursor)
-                    && event_frame == frame
-                {
+            let time = input.times[frame];
+            while let Some(&(_, message)) = clock.next_if(|(at, _)| *at == frame) {
+                for port in (0..32u8).filter(|p| input.clock_ports & (1 << p) != 0) {
                     // A full queue drops the message: the output thread is slow.
                     let _ = midi_out.push(TimedMidi {
-                        time: input.times[frame],
+                        time,
                         message,
+                        port,
+                    });
+                }
+            }
+            for track in &mut self.tracks {
+                while let Some(&(event_frame, port, message)) =
+                    track.midi_events.get(track.midi_cursor)
+                    && event_frame == frame
+                {
+                    let _ = midi_out.push(TimedMidi {
+                        time,
+                        message,
+                        port,
                     });
                     track.midi_cursor += 1;
                 }
@@ -1024,7 +1143,7 @@ impl TrackNode {
             let transport = input.transports[frame];
             let index = input.frame_offset + frame;
             while let Some(message) = input.midi_in.get(next_input).filter(|m| m.frame <= index) {
-                self.midi_input(message.message, transport.position);
+                self.midi_input(message, &transport, context);
                 next_input += 1;
             }
             let ahead = TransportFrame {
@@ -1053,28 +1172,25 @@ impl TrackNode {
             let (session_left, session_right) =
                 self.session
                     .process(&ahead, input.grid, input.signature, &mut self.notes);
-            for event in self.notes.events() {
+            if !self.midi_fx.is_empty() {
+                self.midi_fx.process(&mut self.notes, &ahead);
+            }
+            for &event in self.notes.events() {
                 if let Some(node) = &mut self.instrument {
-                    if event.velocity > 0 {
-                        node.instrument.note_on(event.pitch, event.velocity);
-                    } else {
-                        node.instrument.note_off(event.pitch);
+                    match event {
+                        MidiEvent::NoteOn { pitch, velocity } => {
+                            node.instrument.note_on(pitch, velocity);
+                        }
+                        MidiEvent::NoteOff { pitch } => node.instrument.note_off(pitch),
+                        MidiEvent::Control { kind, value } => node.instrument.control(kind, value),
                     }
                 }
-                if self.midi_out && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY {
-                    let message = if event.velocity > 0 {
-                        MidiMessage::NoteOn {
-                            channel: 0,
-                            pitch: event.pitch,
-                            velocity: event.velocity,
-                        }
-                    } else {
-                        MidiMessage::NoteOff {
-                            channel: 0,
-                            pitch: event.pitch,
-                        }
-                    };
-                    self.midi_events.push((frame, message));
+                if let Some((port, channel)) = self.output
+                    && port != NO_PORT
+                    && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY
+                {
+                    let message = MidiMessage::from_event(channel, event);
+                    self.midi_events.push((frame, port, message));
                 }
             }
             let (inst_left, inst_right) = self
@@ -1098,31 +1214,65 @@ impl TrackNode {
         self.busy_nanos += started.elapsed().as_nanos() as u64;
     }
 
-    /// Give a MIDI input message to the track if it is armed. A track that
-    /// records keeps the note event. `position` is the transport position in ticks.
-    fn midi_input(&mut self, message: MidiMessage, position: f64) {
-        if !self.armed || !self.midi {
+    /// Give a MIDI input message to the track if its input route accepts it.
+    ///
+    /// The track plays the event if its monitor setting allows it. An armed
+    /// track records the event while it records a slot or the arrangement,
+    /// and during an overdub of the session clip that plays.
+    fn midi_input(
+        &mut self,
+        input: &ScheduledMidi,
+        transport: &TransportFrame,
+        context: &TrackContext<'_>,
+    ) {
+        if !self.midi {
             return;
         }
-        let (pitch, velocity) = match message {
-            MidiMessage::NoteOn {
-                pitch, velocity, ..
-            } => (pitch, velocity),
-            MidiMessage::NoteOff { pitch, .. } => (pitch, 0),
-            MidiMessage::ControlChange { .. } => return,
+        let (Some(channel), Some(event)) = (input.message.channel(), input.message.event()) else {
+            return;
         };
-        if velocity > 0 {
-            self.notes.note_on(pitch, velocity);
+        if self.input_port.is_some_and(|port| port != input.port)
+            || self.input_route.channel.is_some_and(|c| c != channel)
+        {
+            return;
+        }
+        if self.monitor.plays(self.armed) {
+            self.notes.push(event);
+        }
+        if !self.armed || self.recorded.len() >= TRACK_RECORD_CAPACITY {
+            return;
+        }
+        let overdub = if self.session.recording_slot().is_some() || context.record_midi {
+            None
+        } else if context.overdub {
+            match self
+                .session
+                .playing_phase(transport.position, transport.samples_per_tick)
+            {
+                Some(phase) => Some(phase),
+                None => return,
+            }
         } else {
-            self.notes.note_off(pitch);
+            return;
+        };
+        self.recorded.push(RecordedEvent {
+            tick: transport.position,
+            event,
+            overdub,
+        });
+    }
+
+    /// Change the arm and the monitor setting. A track that stops to play its
+    /// input ends the notes of its instrument.
+    fn set_input_state(&mut self, armed: bool, monitor: Monitor) {
+        if self.monitor.plays(self.armed)
+            && !monitor.plays(armed)
+            && let Some(instrument) = &mut self.instrument
+        {
+            instrument.instrument.release_all();
         }
-        if self.session.recording_slot().is_some() && self.recorded.len() < TRACK_RECORD_CAPACITY {
-            self.recorded.push(RecordedEvent {
-                tick: position,
-                pitch,
-                velocity,
-            });
-        }
+        self.armed = armed;
+        self.monitor = monitor;
     }
 
     /// Read the automation at `position` (ticks) and set the parameters.
@@ -1326,6 +1476,8 @@ mod tests {
                 grid: None,
                 signature: transport.signature(),
                 midi_in: &[],
+                clock: &[],
+                clock_ports: 0,
                 frame_offset: 0,
             };
             let mut mix = vec![(0.0, 0.0); count];

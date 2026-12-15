@@ -6,11 +6,15 @@
 
 use std::path::PathBuf;
 
+use sounder_core::midi::ControlPoint;
 use sounder_core::time::TimeSignature;
 use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
-use sounder_model::{AutomationOwner, AutomationTarget, ClipId, ClipLaunch, FollowAction, Note};
+use sounder_model::{
+    AutomationOwner, AutomationTarget, ClipId, ClipLaunch, FollowAction, MidiInputRoute,
+    MidiOutputRoute, Monitor, Note,
+};
 use sounder_plugin::Owner;
 
 use crate::controller::{
@@ -19,7 +23,8 @@ use crate::controller::{
 
 /// The file name extensions for the file dialog.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "wav", "wave", "aif", "aiff", "flac", "mp3", "ogg", "oga", "m4a", "mp4", "aac", "caf",
+    "wav", "wave", "aif", "aiff", "flac", "mp3", "ogg", "oga", "m4a", "mp4", "aac", "caf", "mid",
+    "midi",
 ];
 
 /// A change that the user asks for in the window.
@@ -183,10 +188,18 @@ pub enum Action {
     OpenSampleDialog(TrackId),
     /// Load a sample into the sampler of a track.
     LoadSample(PathBuf, TrackId),
-    /// Arm a track for the MIDI input, or disarm it.
+    /// Arm a track for the recording, or disarm it.
     Arm(TrackId, bool),
-    /// Send the notes of a track to the MIDI output, or stop it.
-    MidiOut(TrackId, bool),
+    /// Arm a MIDI track and disarm the other MIDI tracks.
+    ArmOnly(TrackId),
+    /// Set when a MIDI track plays its MIDI input.
+    Monitor(TrackId, Monitor),
+    /// Set the MIDI input route of a MIDI track.
+    MidiInputRoute(TrackId, MidiInputRoute),
+    /// Set the MIDI output route of a MIDI track, or stop its MIDI output.
+    MidiOutputRoute(TrackId, Option<MidiOutputRoute>),
+    /// Turn the overdub into the session clips that play on or off.
+    Overdub(bool),
     /// Record into an empty clip slot (track, scene index).
     RecordSlot(TrackId, usize),
     /// Set the grid for the note starts of a recording.
@@ -197,10 +210,16 @@ pub enum Action {
     NoteOn(u8, u8),
     /// End a note on the armed track.
     NoteOff(u8),
-    /// Open a MIDI input port by its ID, or close the input.
-    MidiInput(Option<String>),
-    /// Open a MIDI output port by its ID, or close the output.
-    MidiOutput(Option<String>),
+    /// Open (`true`) or close a MIDI input port by its ID.
+    MidiInput(String, bool),
+    /// Open (`true`) or close a MIDI output port by its ID.
+    MidiOutput(String, bool),
+    /// Send the MIDI clock to an output port (by name), or stop it.
+    ClockOutput(String, bool),
+    /// Follow the MIDI clock of an input port (by name), or stop the follow.
+    ClockFollow(Option<String>),
+    /// Open the file dialog to export a MIDI clip as a MIDI file.
+    OpenMidiExportDialog(ClipRef),
     /// Wait for a MIDI controller for a target.
     Learn(LearnTarget),
     /// Stop the wait of MIDI learn.
@@ -227,6 +246,8 @@ pub enum Action {
     OpenEditor(ClipRef),
     /// Replace the notes of a MIDI clip. The text names the undo step.
     SetNotes(ClipRef, Vec<Note>, String),
+    /// Replace the controller values of a MIDI clip. The text names the undo step.
+    SetControls(ClipRef, Vec<ControlPoint>, String),
     /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
     PreviewNote(TrackId, u8, u8),
     /// Add an empty automation lane.
@@ -276,6 +297,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(_)
         | Action::OpenEditor(_)
+        | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_) => {}
@@ -384,7 +406,11 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::LoadSample(path, track) => controller.load_sample(track, path)?,
         Action::Arm(track, armed) => controller.set_armed(track, armed)?,
-        Action::MidiOut(track, enabled) => controller.set_midi_out(track, enabled)?,
+        Action::ArmOnly(track) => controller.arm_only(track)?,
+        Action::Monitor(track, monitor) => controller.set_monitor(track, monitor)?,
+        Action::MidiInputRoute(track, route) => controller.set_midi_input(track, route)?,
+        Action::MidiOutputRoute(track, route) => controller.set_midi_output(track, route)?,
+        Action::Overdub(on) => controller.set_overdub(on),
         Action::RecordSlot(track, scene) => controller.record_slot(track, scene)?,
         Action::RecordQuantization(quantization) => {
             controller.set_record_quantization(quantization);
@@ -394,8 +420,12 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::NoteOn(pitch, velocity) => controller.play_note(pitch, velocity),
         Action::NoteOff(pitch) => controller.release_note(pitch),
-        Action::MidiInput(id) => controller.open_midi_input(id.as_deref())?,
-        Action::MidiOutput(id) => controller.open_midi_output(id.as_deref())?,
+        Action::MidiInput(id, true) => controller.open_midi_input(&id)?,
+        Action::MidiInput(id, false) => controller.close_midi_input(&id),
+        Action::MidiOutput(id, true) => controller.open_midi_output(&id)?,
+        Action::MidiOutput(id, false) => controller.close_midi_output(&id),
+        Action::ClockOutput(port, on) => controller.set_clock_output(&port, on),
+        Action::ClockFollow(port) => controller.set_clock_follow(port),
         Action::Learn(target) => controller.start_learn(target),
         Action::CancelLearn => controller.cancel_learn(),
         Action::ForgetLearn(target) => controller.forget_learn(target),
@@ -414,6 +444,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.set_device_param(id, index, value)?;
         }
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
+        Action::SetControls(clip, controls, label) => {
+            controller.set_controls(clip, controls, &label)?;
+        }
         Action::PreviewNote(track, pitch, velocity) => {
             controller.preview_note(track, pitch, velocity);
         }

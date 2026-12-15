@@ -106,6 +106,27 @@ fn instrument_plays_notes_in_time() {
 }
 
 #[test]
+fn pitch_bend_reaches_the_plugin_as_midi() {
+    let mut host = host();
+    let model = instrument(&mut host, SINE_ID);
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    synth.note_on(69, 100);
+    let rising = |synth: &mut Box<dyn sounder_dsp::Instrument>| {
+        let samples: Vec<f32> = (0..RATE as usize).map(|_| synth.next_frame().0).collect();
+        samples
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count()
+    };
+    rising(&mut synth);
+    assert!((439..=441).contains(&rising(&mut synth)));
+    synth.control(sounder_core::midi::ControlKind::PitchBend, 16_383);
+    rising(&mut synth);
+    let bent = rising(&mut synth);
+    assert!((492..=495).contains(&bent), "{bent}");
+}
+
+#[test]
 fn second_compile_gets_a_stand_in_with_the_same_key() {
     let mut host = host();
     let model = device(&mut host, 4, GAIN_ID);

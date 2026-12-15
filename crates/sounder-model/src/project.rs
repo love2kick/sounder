@@ -36,7 +36,7 @@ impl fmt::Display for ReturnId {
 }
 
 /// A mixer channel: a track, a return track or the master track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChannelTarget {
     /// An audio track.
     Track(TrackId),
@@ -110,8 +110,13 @@ pub struct TrackModel {
     /// Tells if the track records: a MIDI track gets the MIDI input and records
     /// into its slots, an audio track records the audio input on the timeline.
     pub armed: bool,
-    /// Tells if the notes of the track also go to the MIDI output device.
-    pub midi_out: bool,
+    /// The MIDI input of a MIDI track: the port and the channel.
+    pub midi_input: MidiInputRoute,
+    /// When a MIDI track plays its MIDI input.
+    pub monitor: Monitor,
+    /// The MIDI output of the track, or `None`: the MIDI events of the track
+    /// also go to this port and channel.
+    pub midi_output: Option<MidiOutputRoute>,
     /// The clip slots of the Session view: one for each scene.
     pub slots: Vec<Option<SlotModel>>,
     /// The mixer channel.
@@ -122,6 +127,71 @@ pub struct TrackModel {
     pub devices: Vec<DeviceModel>,
     /// The automation lanes of the arrangement. The point positions are ticks on the timeline.
     pub automation: Vec<AutomationLane>,
+}
+
+/// The MIDI input of a track: the port and the channel that it plays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MidiInputRoute {
+    /// The port name, or `None` for all open input ports.
+    pub port: Option<String>,
+    /// The channel from 0 to 15, or `None` for all channels.
+    pub channel: Option<u8>,
+}
+
+impl MidiInputRoute {
+    /// Tell if a message from the port `port` on the channel `channel` goes to the track.
+    pub fn accepts(&self, port: &str, channel: u8) -> bool {
+        self.port.as_deref().is_none_or(|p| p == port) && self.channel.is_none_or(|c| c == channel)
+    }
+}
+
+/// The MIDI output of a track: the port and the channel of its MIDI events.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MidiOutputRoute {
+    /// The port name, or `None` for all open output ports.
+    pub port: Option<String>,
+    /// The channel from 0 to 15.
+    pub channel: u8,
+}
+
+/// When a MIDI track plays its MIDI input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Monitor {
+    /// Always: the track plays the input also when it is not armed.
+    In,
+    /// Only when the track is armed.
+    #[default]
+    Auto,
+    /// Never. An armed track records the input but does not play it.
+    Off,
+}
+
+impl Monitor {
+    /// All values, in the order of the buttons.
+    pub const ALL: [Self; 3] = [Self::In, Self::Auto, Self::Off];
+
+    /// The lower-case name for commands.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::In => "in",
+            Self::Auto => "auto",
+            Self::Off => "off",
+        }
+    }
+
+    /// Read a lower-case name (see [`Monitor::label`]).
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.label() == text)
+    }
+
+    /// Tell if a track with this setting plays its input. `armed` is the arm of the track.
+    pub fn plays(self, armed: bool) -> bool {
+        match self {
+            Self::In => true,
+            Self::Auto => armed,
+            Self::Off => false,
+        }
+    }
 }
 
 impl TrackModel {
@@ -165,6 +235,11 @@ pub struct Project {
     next_return: u32,
     next_device: u32,
     next_clip: u32,
+}
+
+/// Give the number of MIDI effects at the start of a device chain.
+fn midi_effect_count(chain: &[DeviceModel]) -> usize {
+    chain.iter().take_while(|d| d.kind.is_midi()).count()
 }
 
 impl Default for Project {
@@ -353,7 +428,9 @@ impl Project {
             midi: false,
             instrument: None,
             armed: false,
-            midi_out: false,
+            midi_input: MidiInputRoute::default(),
+            monitor: Monitor::default(),
+            midi_output: None,
             slots: vec![None; self.scenes.len()],
             channel: ChannelModel::default(),
             sends: Vec::new(),
@@ -692,7 +769,9 @@ impl Project {
 
     /// Add a device at the end of the chain of a channel. Give its ID.
     ///
-    /// Gives `None` if the channel does not exist.
+    /// A MIDI effect goes after the last MIDI effect of the chain. Gives
+    /// `None` if the channel does not exist, or for a MIDI effect on a
+    /// channel that is not a MIDI track.
     pub fn add_device(
         &mut self,
         target: ChannelTarget,
@@ -744,14 +823,26 @@ impl Project {
         plugin: Option<PluginRef>,
     ) -> Option<DeviceId> {
         let id = DeviceId(self.next_device);
+        if kind.is_midi() {
+            let ChannelTarget::Track(track) = target else {
+                return None;
+            };
+            self.track(track).filter(|t| t.midi)?;
+        }
         let chain = self.devices_mut(target)?;
-        chain.push(DeviceModel {
+        let device = DeviceModel {
             id,
             kind,
             params,
             bypass: false,
             plugin,
-        });
+        };
+        let position = if kind.is_midi() {
+            midi_effect_count(chain)
+        } else {
+            chain.len()
+        };
+        chain.insert(position, device);
         self.next_device += 1;
         Some(id)
     }
@@ -859,7 +950,13 @@ impl Project {
                 return false;
             };
             let device = chain.remove(index);
-            let position = position.min(chain.len());
+            // The MIDI effects stay before the audio effects.
+            let midi = midi_effect_count(chain);
+            let position = if device.kind.is_midi() {
+                position.min(midi)
+            } else {
+                position.clamp(midi, chain.len())
+            };
             chain.insert(position, device);
             true
         })
@@ -903,6 +1000,45 @@ mod tests {
         let c = project.add_track("c");
         assert_eq!((a, b, c), (TrackId(1), TrackId(2), TrackId(3)));
         assert_eq!(project.add_return("A"), ReturnId(1));
+    }
+
+    #[test]
+    fn midi_effects_stay_before_audio_effects() {
+        let mut project = Project::new();
+        let audio = project.add_track("audio");
+        let midi = project.add_midi_track("keys", None);
+        let target = ChannelTarget::Track(midi);
+        let eq = project
+            .add_device(target, DeviceKind::Eq, Vec::new())
+            .unwrap();
+        let arp = project
+            .add_device(target, DeviceKind::Arpeggiator, Vec::new())
+            .unwrap();
+        let chord = project
+            .add_device(target, DeviceKind::Chord, Vec::new())
+            .unwrap();
+        let order = |project: &Project| -> Vec<DeviceId> {
+            project
+                .devices(target)
+                .unwrap()
+                .iter()
+                .map(|d| d.id)
+                .collect()
+        };
+        assert_eq!(order(&project), [arp, chord, eq]);
+        project.move_device(eq, 0);
+        project.move_device(arp, 5);
+        assert_eq!(order(&project), [chord, arp, eq]);
+        assert!(
+            project
+                .add_device(ChannelTarget::Track(audio), DeviceKind::Chord, Vec::new())
+                .is_none()
+        );
+        assert!(
+            project
+                .add_device(ChannelTarget::Master, DeviceKind::Scale, Vec::new())
+                .is_none()
+        );
     }
 
     fn slot(name: &str) -> SlotModel {

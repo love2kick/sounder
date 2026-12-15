@@ -326,7 +326,16 @@ fn midi_project() -> Project {
             .set_slot(track, 0, Some(slot))
             .expect("the slot exists");
     }
-    project.track_mut(synth).expect("the track exists").midi_out = true;
+    let model = project.track_mut(synth).expect("the track exists");
+    model.midi_output = Some(sounder_model::MidiOutputRoute::default());
+    // MIDI effects before the synth: an arpeggiator and a chord.
+    for kind in [DeviceKind::Chord, DeviceKind::Arpeggiator] {
+        project.add_device(
+            ChannelTarget::Track(synth),
+            kind,
+            defaults(device_params(kind)),
+        );
+    }
     project
 }
 
@@ -364,6 +373,29 @@ fn midi_instruments_and_recording_need_no_allocation() {
             let _ = input.push(TimedMidi {
                 time: now - 10 * ms + offset * ms,
                 message,
+                port: 0,
+            });
+        }
+        // Controller data: pitch bend, sustain pedal and pressure.
+        for message in [
+            MidiMessage::PitchBend {
+                channel: 0,
+                value: (i * 40 % 16_384) as u16,
+            },
+            MidiMessage::ControlChange {
+                channel: 0,
+                controller: 64,
+                value: if i % 8 < 4 { 127 } else { 0 },
+            },
+            MidiMessage::ChannelPressure {
+                channel: 0,
+                value: (i % 128) as u8,
+            },
+        ] {
+            let _ = input.push(TimedMidi {
+                time: now - 5 * ms,
+                message,
+                port: 0,
             });
         }
         match i {
@@ -386,7 +418,17 @@ fn midi_instruments_and_recording_need_no_allocation() {
             }
             120 => handle.send(Command::PlaySlotFrom(sampler, 0, 0.0)).unwrap(),
             150 => handle.send(Command::SetArmed(synth, false)).unwrap(),
-            160 => handle.send(Command::SetMidiOut(synth, false)).unwrap(),
+            130 => handle.send(Command::SetOverdub(true)).unwrap(),
+            140 => handle
+                .send(Command::SetClock(sounder_engine::ClockSettings {
+                    ports: 0b11,
+                }))
+                .unwrap(),
+            160 => handle
+                .send(Command::SetMonitor(synth, sounder_model::Monitor::In))
+                .unwrap(),
+            170 => handle.send(Command::SetRecordMidi(true)).unwrap(),
+            180 => handle.send(Command::SetOverdub(false)).unwrap(),
             200 => handle.send(Command::StopClips(None)).unwrap(),
             250 => handle.send(Command::BackToArrangement).unwrap(),
             300 => handle.send(Command::Stop).unwrap(),

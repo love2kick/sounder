@@ -72,8 +72,8 @@ impl Controller {
         }
         self.rebuild_graph();
         if midi {
-            // A new MIDI track is ready to play.
-            let _ = self.set_armed(id, true);
+            // A new MIDI track is ready to play the MIDI input.
+            let _ = self.arm_only(id);
         }
         Ok(id)
     }

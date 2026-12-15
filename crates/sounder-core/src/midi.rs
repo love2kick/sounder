@@ -1,0 +1,261 @@
+//! MIDI events inside Sounder: notes and controller data.
+//!
+//! Clips, the engine, the instruments and the MIDI effects use these types.
+//! The values keep the MIDI resolution: 7 bits for controllers and pressure,
+//! 14 bits for the pitch bend. Thus a MIDI file or a recording keeps its exact values.
+
+use serde::{Deserialize, Serialize};
+
+/// The pitch bend value of the center position (no bend).
+pub const BEND_CENTER: u16 = 8192;
+
+/// The highest pitch bend value.
+pub const BEND_MAX: u16 = 16_383;
+
+/// The controller number of the modulation wheel.
+pub const CC_MODULATION: u8 = 1;
+
+/// The controller number of the sustain pedal.
+pub const CC_SUSTAIN: u8 = 64;
+
+/// A kind of controller data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ControlKind {
+    /// The pitch bend: 0 to [`BEND_MAX`], center [`BEND_CENTER`].
+    PitchBend,
+    /// A control change with its controller number (0 to 127): value 0 to 127.
+    Cc(u8),
+    /// The channel pressure (channel aftertouch): value 0 to 127.
+    ChannelPressure,
+    /// The pressure of one key (polyphonic aftertouch) with its note number: value 0 to 127.
+    PolyPressure(u8),
+}
+
+impl ControlKind {
+    /// The highest value of the kind.
+    pub fn max(self) -> u16 {
+        match self {
+            Self::PitchBend => BEND_MAX,
+            _ => 127,
+        }
+    }
+
+    /// The value of the rest position: the bend center, else 0.
+    pub fn rest(self) -> u16 {
+        match self {
+            Self::PitchBend => BEND_CENTER,
+            _ => 0,
+        }
+    }
+
+    /// The name for people.
+    pub fn name(self) -> String {
+        match self {
+            Self::PitchBend => "Pitch bend".into(),
+            Self::Cc(CC_MODULATION) => "Mod wheel (CC 1)".into(),
+            Self::Cc(CC_SUSTAIN) => "Sustain (CC 64)".into(),
+            Self::Cc(number) => format!("CC {number}"),
+            Self::ChannelPressure => "Channel pressure".into(),
+            Self::PolyPressure(pitch) => format!("Key pressure {pitch}"),
+        }
+    }
+
+    /// Give the value as a part of the range: 0 to 1.
+    pub fn normalized(self, value: u16) -> f32 {
+        f32::from(value.min(self.max())) / f32::from(self.max())
+    }
+
+    /// Give the value for a part of the range from 0 to 1.
+    pub fn from_normalized(self, part: f32) -> u16 {
+        (part.clamp(0.0, 1.0) * f32::from(self.max())).round() as u16
+    }
+}
+
+/// A MIDI event of one track, without the channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidiEvent {
+    /// A note starts. The velocity is from 1 to 127.
+    NoteOn {
+        /// The note number.
+        pitch: u8,
+        /// The velocity.
+        velocity: u8,
+    },
+    /// A note ends.
+    NoteOff {
+        /// The note number.
+        pitch: u8,
+    },
+    /// A controller value changes.
+    Control {
+        /// The kind of controller.
+        kind: ControlKind,
+        /// The value (see [`ControlKind`]).
+        value: u16,
+    },
+}
+
+impl Default for MidiEvent {
+    fn default() -> Self {
+        Self::NoteOff { pitch: 0 }
+    }
+}
+
+/// A controller value at a position of a MIDI clip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ControlPoint {
+    /// The position in ticks from the clip start.
+    pub tick: f64,
+    /// The kind of controller.
+    pub kind: ControlKind,
+    /// The value (see [`ControlKind`]).
+    pub value: u16,
+}
+
+/// A musical scale: the notes of an octave from a root note.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Scale {
+    /// The major scale (Ionian).
+    #[default]
+    Major,
+    /// The natural minor scale (Aeolian).
+    Minor,
+    /// The Dorian mode.
+    Dorian,
+    /// The Phrygian mode.
+    Phrygian,
+    /// The Lydian mode.
+    Lydian,
+    /// The Mixolydian mode.
+    Mixolydian,
+    /// The Locrian mode.
+    Locrian,
+    /// The harmonic minor scale.
+    HarmonicMinor,
+    /// The melodic minor scale (ascending).
+    MelodicMinor,
+    /// The major pentatonic scale.
+    MajorPentatonic,
+    /// The minor pentatonic scale.
+    MinorPentatonic,
+    /// The blues scale.
+    Blues,
+    /// All twelve notes.
+    Chromatic,
+}
+
+/// The names of the twelve notes from C, for people.
+pub const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+impl Scale {
+    /// All scales, in the order of the menus.
+    pub const ALL: [Self; 13] = [
+        Self::Major,
+        Self::Minor,
+        Self::Dorian,
+        Self::Phrygian,
+        Self::Lydian,
+        Self::Mixolydian,
+        Self::Locrian,
+        Self::HarmonicMinor,
+        Self::MelodicMinor,
+        Self::MajorPentatonic,
+        Self::MinorPentatonic,
+        Self::Blues,
+        Self::Chromatic,
+    ];
+
+    /// The name for people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Major => "Major",
+            Self::Minor => "Minor",
+            Self::Dorian => "Dorian",
+            Self::Phrygian => "Phrygian",
+            Self::Lydian => "Lydian",
+            Self::Mixolydian => "Mixolydian",
+            Self::Locrian => "Locrian",
+            Self::HarmonicMinor => "Harmonic minor",
+            Self::MelodicMinor => "Melodic minor",
+            Self::MajorPentatonic => "Major pentatonic",
+            Self::MinorPentatonic => "Minor pentatonic",
+            Self::Blues => "Blues",
+            Self::Chromatic => "Chromatic",
+        }
+    }
+
+    /// The notes of the scale as semitones from the root, in a 12-bit mask (bit 0 is the root).
+    pub fn mask(self) -> u16 {
+        let steps: &[u8] = match self {
+            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
+            Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
+            Self::Dorian => &[0, 2, 3, 5, 7, 9, 10],
+            Self::Phrygian => &[0, 1, 3, 5, 7, 8, 10],
+            Self::Lydian => &[0, 2, 4, 6, 7, 9, 11],
+            Self::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
+            Self::Locrian => &[0, 1, 3, 5, 6, 8, 10],
+            Self::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
+            Self::MelodicMinor => &[0, 2, 3, 5, 7, 9, 11],
+            Self::MajorPentatonic => &[0, 2, 4, 7, 9],
+            Self::MinorPentatonic => &[0, 3, 5, 7, 10],
+            Self::Blues => &[0, 3, 5, 6, 7, 10],
+            Self::Chromatic => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        };
+        steps.iter().fold(0, |mask, step| mask | (1 << step))
+    }
+
+    /// Tell if the note `pitch` is in the scale with the root note `root` (0 is C).
+    pub fn contains(self, root: u8, pitch: u8) -> bool {
+        let degree = (i32::from(pitch) - i32::from(root)).rem_euclid(12);
+        self.mask() & (1 << degree) != 0
+    }
+
+    /// Give the nearest note of the scale. At the same distance, the lower note wins.
+    pub fn snap(self, root: u8, pitch: u8) -> u8 {
+        (0..12i16)
+            .flat_map(|distance| [-distance, distance])
+            .map(|offset| i16::from(pitch) + offset)
+            .filter(|p| (0..=127).contains(p))
+            .find(|&p| self.contains(root, p as u8))
+            .map_or(pitch, |p| p as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalized_values_round_trip() {
+        for kind in [ControlKind::PitchBend, ControlKind::Cc(7)] {
+            for value in [0, 1, kind.rest(), kind.max()] {
+                assert_eq!(kind.from_normalized(kind.normalized(value)), value);
+            }
+        }
+        assert_eq!(ControlKind::PitchBend.rest(), BEND_CENTER);
+        assert_eq!(ControlKind::ChannelPressure.from_normalized(2.0), 127);
+    }
+
+    #[test]
+    fn scales_contain_and_snap_notes() {
+        // D minor: D E F G A A# C.
+        let root = 2;
+        assert!(Scale::Minor.contains(root, 62));
+        assert!(Scale::Minor.contains(root, 70));
+        assert!(!Scale::Minor.contains(root, 66));
+        assert_eq!(Scale::Minor.snap(root, 66), 65, "F# goes down to F");
+        assert_eq!(Scale::Major.snap(0, 61), 60, "the lower note wins");
+        assert_eq!(Scale::Chromatic.snap(0, 61), 61);
+        for scale in Scale::ALL {
+            assert!(scale.contains(5, 5 + 12), "{} has its root", scale.name());
+        }
+    }
+
+    #[test]
+    fn kinds_have_names() {
+        assert_eq!(ControlKind::Cc(1).name(), "Mod wheel (CC 1)");
+        assert_eq!(ControlKind::Cc(74).name(), "CC 74");
+    }
+}

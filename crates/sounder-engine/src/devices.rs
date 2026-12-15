@@ -33,6 +33,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Utility => &utility::PARAMS,
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
+        _ => crate::midi_fx::midi_effect_params(kind).unwrap_or_default(),
     }
 }
 
@@ -65,6 +66,8 @@ fn create_device(
         DeviceKind::Reverb => Box::new(Reverb::new(rate, params)),
         DeviceKind::Filter => Box::new(FilterEffect::new(rate, params)),
         DeviceKind::Utility => Box::new(Utility::new(rate, params)),
+        // `DeviceChain::new` leaves the MIDI effects out: `MidiChain` has them.
+        kind => unreachable!("{kind:?} is a MIDI effect"),
     }
 }
 
@@ -89,7 +92,7 @@ pub(crate) struct DeviceChain {
 impl DeviceChain {
     /// Make the chain for the devices `models` at a sample rate in Hz. Call this in the UI thread.
     ///
-    /// `plugins` makes the instances of plugin devices.
+    /// `plugins` makes the instances of plugin devices. The MIDI effects are not in the chain.
     pub(crate) fn new(
         models: &[DeviceModel],
         sample_rate: u32,
@@ -99,6 +102,7 @@ impl DeviceChain {
         let fade = SmoothedValue::ramp_samples_for(BYPASS_FADE_SECONDS, rate);
         let nodes: Vec<DeviceNode> = models
             .iter()
+            .filter(|model| !model.kind.is_midi())
             .map(|model| {
                 let device = create_device(model, sample_rate, plugins);
                 DeviceNode {

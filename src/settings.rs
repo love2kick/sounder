@@ -48,10 +48,20 @@ pub struct Settings {
     pub sample_rate: Option<u32>,
     /// The input device ID for audio recordings, or `None` for the default device.
     pub input_device: Option<String>,
-    /// The MIDI input port ID, or `None` for no input.
-    pub midi_input: Option<String>,
-    /// The MIDI output port ID, or `None` for no output.
-    pub midi_output: Option<String>,
+    /// The IDs of the MIDI input ports to open.
+    pub midi_inputs: Vec<String>,
+    /// The IDs of the MIDI output ports to open.
+    pub midi_outputs: Vec<String>,
+    /// The names of the MIDI output ports that get the MIDI clock.
+    pub clock_outputs: Vec<String>,
+    /// The name of the MIDI input port with the external clock to follow, or `None`.
+    pub clock_follow: Option<String>,
+    /// The MIDI input port ID of older settings files. [`Settings::load`] moves it to `midi_inputs`.
+    #[serde(skip_serializing)]
+    midi_input: Option<String>,
+    /// The MIDI output port ID of older settings files. [`Settings::load`] moves it to `midi_outputs`.
+    #[serde(skip_serializing)]
+    midi_output: Option<String>,
     /// The color theme.
     pub theme: Theme,
     /// The number of worker threads for the tracks. 0 processes all tracks on the audio thread.
@@ -69,6 +79,10 @@ impl Default for Settings {
             block_size: None,
             sample_rate: None,
             input_device: None,
+            midi_inputs: Vec::new(),
+            midi_outputs: Vec::new(),
+            clock_outputs: Vec::new(),
+            clock_follow: None,
             midi_input: None,
             midi_output: None,
             theme: Theme::Dark,
@@ -94,6 +108,8 @@ impl Settings {
         let mut settings: Self = ron::from_str(&text)
             .map_err(|error| format!("error in {}: {error}", path.display()))?;
         settings.threads = settings.threads.min(MAX_THREADS);
+        settings.midi_inputs.extend(settings.midi_input.take());
+        settings.midi_outputs.extend(settings.midi_output.take());
         if !settings.stream_threshold.is_finite() || settings.stream_threshold < 0.0 {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
@@ -201,12 +217,15 @@ mod tests {
             block_size: Some(256),
             sample_rate: Some(44_100),
             input_device: Some("alsa:hw:1".into()),
-            midi_input: Some("in-1".into()),
-            midi_output: None,
+            midi_inputs: vec!["in-1".into(), "in-2".into()],
+            midi_outputs: vec!["out-1".into()],
+            clock_outputs: vec!["Synth".into()],
+            clock_follow: Some("Drum machine".into()),
             theme: Theme::Light,
             threads: 3,
             stream_threshold: 30.0,
             cache_dir: Some("/tmp/cache".into()),
+            ..Settings::default()
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), Ok(settings));
@@ -226,6 +245,21 @@ mod tests {
         assert_eq!(settings.threads, MAX_THREADS);
         assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
         assert_eq!(settings.output_device, None);
+    }
+
+    #[test]
+    fn old_single_ports_move_to_the_lists() {
+        let path = temp_file("old-ports.ron");
+        fs::write(
+            &path,
+            "(midi_input: Some(\"in-1\"), midi_output: Some(\"out-1\"))",
+        )
+        .unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.midi_inputs, ["in-1"]);
+        assert_eq!(settings.midi_outputs, ["out-1"]);
+        let text = ron::to_string(&settings).unwrap();
+        assert!(!text.contains("midi_input:"), "{text}");
     }
 
     #[test]

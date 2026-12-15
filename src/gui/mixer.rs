@@ -18,6 +18,7 @@ use sounder_ui::widgets::{
 
 use super::actions::Action;
 use super::menus;
+use super::routing::{self, PortNames};
 use crate::controller::{Controller, CpuLoad, LearnTarget, percent};
 
 /// The width of a channel strip in points.
@@ -44,6 +45,7 @@ pub fn show(
     let project = controller.project();
     let signature = controller.settings().time_signature;
     let load = controller.cpu_load();
+    let ports = PortNames::of(controller);
     ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -58,15 +60,14 @@ pub fn show(
                                 color: menus::track_color(track, index),
                                 selected: selected == Some(track.id),
                             };
-                            track_strip(
-                                ui,
-                                &view,
-                                project.returns(),
+                            let context = StripContext {
+                                returns: project.returns(),
                                 signature,
                                 meters,
                                 load,
-                                actions,
-                            );
+                                ports: &ports,
+                            };
+                            track_strip(ui, &view, &context, actions);
                         });
                         if strip.clicked() {
                             actions.push(Action::SelectTrack(track.id));
@@ -86,6 +87,15 @@ pub fn show(
             });
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
+}
+
+/// The data that all track strips use.
+struct StripContext<'a> {
+    returns: &'a [ReturnModel],
+    signature: TimeSignature,
+    meters: &'a MeterDisplay,
+    load: &'a CpuLoad,
+    ports: &'a PortNames,
 }
 
 /// A track strip with its display state.
@@ -135,12 +145,16 @@ fn title(ui: &mut Ui, name: RichText, hover: &str, removable: bool) -> bool {
 fn track_strip(
     ui: &mut Ui,
     view: &TrackView<'_>,
-    returns: &[ReturnModel],
-    signature: TimeSignature,
-    meters: &MeterDisplay,
-    load: &CpuLoad,
+    context: &StripContext<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let StripContext {
+        returns,
+        signature,
+        meters,
+        load,
+        ports,
+    } = *context;
     let track = view.track;
     let target = ChannelTarget::Track(track.id);
     strip(ui, |ui| {
@@ -157,8 +171,8 @@ fn track_strip(
             actions.push(Action::RemoveTrack(track.id));
         }
         match (&track.instrument, track.is_midi()) {
-            (Some(instrument), _) => midi_controls(ui, track, instrument.name(), actions),
-            (None, true) => midi_controls(ui, track, "No instrument", actions),
+            (Some(instrument), _) => midi_controls(ui, track, instrument.name(), ports, actions),
+            (None, true) => midi_controls(ui, track, "No instrument", ports, actions),
             (None, false) => audio_controls(ui, track, actions),
         }
         ui.weak(clips_text(track, signature));
@@ -229,27 +243,16 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
     }
 }
 
-/// Show the instrument and the arm and MIDI output switches of a MIDI track.
-fn midi_controls(ui: &mut Ui, track: &TrackModel, name: &str, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(name).italics());
-        if ui
-            .add(Button::new("● Arm").selected(track.armed))
-            .on_hover_text("The track gets the MIDI input and records into an empty slot")
-            .clicked()
-        {
-            actions.push(Action::Arm(track.id, !track.armed));
-        }
-    });
-    ui.horizontal(|ui| {
-        if ui
-            .add(Button::new("MIDI out").selected(track.midi_out))
-            .on_hover_text("Also send the notes to the MIDI output device")
-            .clicked()
-        {
-            actions.push(Action::MidiOut(track.id, !track.midi_out));
-        }
-    });
+/// Show the instrument name, the arm, the monitor and the MIDI routes of a MIDI track.
+fn midi_controls(
+    ui: &mut Ui,
+    track: &TrackModel,
+    name: &str,
+    ports: &PortNames,
+    actions: &mut Vec<Action>,
+) {
+    ui.label(RichText::new(name).italics());
+    routing::show(ui, track, ports, STRIP_WIDTH, actions);
 }
 
 fn return_strip(ui: &mut Ui, ret: &ReturnModel, meters: &MeterDisplay, actions: &mut Vec<Action>) {

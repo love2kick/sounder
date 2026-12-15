@@ -22,6 +22,10 @@
 //! 3. Scenes have an optional color, tempo, time signature and follow action.
 //!    Clip slots have launch settings (`launch`): launch grid, legato,
 //!    velocity and follow action. All new fields have defaults.
+//! 4. Tracks have a MIDI input route (`midi_input`), a monitor setting
+//!    (`monitor`) and a MIDI output route (`midi_output`) instead of the
+//!    `midi_out` flag. MIDI clips have controller values (`controls`). The
+//!    file has the MIDI learn connections (`midi_map`).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -34,9 +38,13 @@ use sounder_core::buffer::AudioBuffer;
 use crate::automation::AutomationLane;
 use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::DeviceModel;
+use crate::mapping::MidiMapping;
 use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
 use crate::plugin::PluginRef;
-use crate::project::{ChannelModel, Project, ReturnModel, SendModel, TrackId, TrackModel};
+use crate::project::{
+    ChannelModel, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnModel, SendModel,
+    TrackId, TrackModel,
+};
 use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
@@ -47,7 +55,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -194,9 +202,19 @@ pub struct TrackFile {
     /// Tells if the track records.
     #[serde(default)]
     pub armed: bool,
-    /// Tells if the notes also go to the MIDI output.
-    #[serde(default)]
+    /// Tells if the notes also go to the MIDI output (versions 1 to 3).
+    /// [`migrate`] changes it to `midi_output`.
+    #[serde(default, skip_serializing)]
     pub midi_out: bool,
+    /// The MIDI input route (version 4 and later).
+    #[serde(default, skip_serializing_if = "is_default_input")]
+    pub midi_input: MidiInputRoute,
+    /// The monitor setting (version 4 and later).
+    #[serde(default, skip_serializing_if = "is_default_monitor")]
+    pub monitor: Monitor,
+    /// The MIDI output route (version 4 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_output: Option<MidiOutputRoute>,
     /// The mixer channel.
     pub channel: ChannelModel,
     /// The sends.
@@ -239,6 +257,17 @@ pub struct ProjectFile {
     /// The tracks.
     #[serde(default)]
     pub tracks: Vec<TrackFile>,
+    /// The MIDI learn connections (version 4 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_map: Vec<MidiMapping>,
+}
+
+fn is_default_input(route: &MidiInputRoute) -> bool {
+    *route == MidiInputRoute::default()
+}
+
+fn is_default_monitor(monitor: &Monitor) -> bool {
+    *monitor == Monitor::default()
 }
 
 /// The format name and the version: the first fields of each project file.
@@ -259,6 +288,8 @@ pub struct LoadedProject {
     pub files: Vec<PathBuf>,
     /// The sample files of the samplers.
     pub samples: Vec<(TrackId, PathBuf)>,
+    /// The MIDI learn connections.
+    pub midi_map: Vec<MidiMapping>,
 }
 
 impl ProjectFile {
@@ -350,7 +381,10 @@ impl ProjectFile {
                         plugin: instrument.plugin.clone(),
                     }),
                     armed: track.armed,
-                    midi_out: track.midi_out,
+                    midi_out: false,
+                    midi_input: track.midi_input.clone(),
+                    monitor: track.monitor,
+                    midi_output: track.midi_output.clone(),
                     channel: track.channel,
                     sends: track.sends.clone(),
                     devices: track.devices.clone(),
@@ -372,6 +406,7 @@ impl ProjectFile {
             returns: project.returns().to_vec(),
             scenes: project.scenes().to_vec(),
             tracks,
+            midi_map: Vec::new(),
         };
         (file, warnings)
     }
@@ -509,7 +544,9 @@ impl ProjectFile {
                     midi: track.midi,
                     instrument,
                     armed: track.armed,
-                    midi_out: track.midi_out,
+                    midi_input: track.midi_input,
+                    monitor: track.monitor,
+                    midi_output: track.midi_output,
                     slots,
                     channel: track.channel,
                     sends: track.sends,
@@ -530,6 +567,7 @@ impl ProjectFile {
             transport: self.transport,
             files,
             samples,
+            midi_map: self.midi_map,
         }
     }
 }
@@ -552,6 +590,13 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     if file.version == 1 {
         for track in &mut file.tracks {
             track.midi = track.instrument.is_some();
+        }
+    }
+    if file.version < 4 {
+        for track in &mut file.tracks {
+            if std::mem::take(&mut track.midi_out) {
+                track.midi_output = Some(MidiOutputRoute::default());
+            }
         }
     }
     file.version = FORMAT_VERSION;
@@ -959,6 +1004,60 @@ mod tests {
         assert_eq!(loaded.transport.tempo, 90.0);
         assert_eq!(loaded.project.tracks()[0].id, TrackId(5));
         assert!(loaded.files.is_empty());
+    }
+
+    #[test]
+    fn version_3_midi_out_becomes_output_route() {
+        let text = format!(
+            r#"(format: "{FORMAT_NAME}", version: 3,
+                transport: (tempo: 120.0, numerator: 4, denominator: 4, loop_start: 0.0,
+                    loop_end: 3840.0, loop_enabled: false, metronome: false, launch_quantization: Bar),
+                master: (volume: 1.0, pan: 0.0, mute: false, solo: false),
+                tracks: [
+                    (id: 1, name: "out", midi: true, midi_out: true,
+                        channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                    (id: 2, name: "quiet", midi: true,
+                        channel: (volume: 1.0, pan: 0.0, mute: false, solo: false)),
+                ])"#
+        );
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let project = loaded.project;
+        assert_eq!(
+            project.track(TrackId(1)).unwrap().midi_output,
+            Some(MidiOutputRoute::default())
+        );
+        assert_eq!(project.track(TrackId(2)).unwrap().midi_output, None);
+        assert_eq!(project.track(TrackId(2)).unwrap().monitor, Monitor::Auto);
+        assert!(loaded.midi_map.is_empty());
+    }
+
+    #[test]
+    fn routes_and_midi_map_round_trip() {
+        let mut project = Project::new();
+        let id = project.add_midi_track("keys", None);
+        let track = project.track_mut(id).unwrap();
+        track.midi_input = MidiInputRoute {
+            port: Some("Keyboard".into()),
+            channel: Some(9),
+        };
+        track.monitor = Monitor::In;
+        track.midi_output = Some(MidiOutputRoute {
+            port: Some("Synth".into()),
+            channel: 3,
+        });
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::LaunchScene(2),
+        }];
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let track = loaded.project.track(id).unwrap();
+        assert_eq!(track.midi_input.channel, Some(9));
+        assert_eq!(track.monitor, Monitor::In);
+        assert_eq!(track.midi_output.as_ref().unwrap().channel, 3);
+        assert_eq!(loaded.midi_map, file.midi_map);
     }
 
     #[test]

@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::db_to_gain;
+use sounder_core::midi::ControlKind;
 
 use crate::device::Device;
 use crate::envelope::Adsr;
-use crate::instrument::{self, Instrument, NoteState, Voice};
+use crate::instrument::{self, Expression, Instrument, NoteState, Voice};
 use crate::param::{ParamInfo, Unit};
 use crate::smoothed::SmoothedValue;
 
@@ -82,6 +83,7 @@ pub struct Sampler {
     clock: u64,
     volume: SmoothedValue,
     end_fade: f64,
+    expression: Expression,
 }
 
 impl Sampler {
@@ -110,6 +112,7 @@ impl Sampler {
             clock: 0,
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
             end_fade: f64::from(END_FADE_SECONDS * sample_rate).max(1.0),
+            expression: Expression::new(sample_rate),
             params,
         }
     }
@@ -133,11 +136,18 @@ impl Instrument for Sampler {
     }
 
     fn note_off(&mut self, pitch: u8) {
-        instrument::note_off(&mut self.voices, pitch);
+        instrument::note_off(&mut self.voices, pitch, self.expression.sustain);
     }
 
     fn release_all(&mut self) {
+        self.expression.sustain = false;
         instrument::release_all(&mut self.voices);
+    }
+
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        if self.expression.control(kind, value) {
+            instrument::release_sustained(&mut self.voices);
+        }
     }
 
     fn next_frame(&mut self) -> (f32, f32) {
@@ -147,6 +157,7 @@ impl Instrument for Sampler {
         };
         let frames = sample.frames() as f64;
         let root = f64::from(self.params[ROOT]) - f64::from(self.params[TUNE]) / 100.0;
+        let bend = f64::from(self.expression.next_semitones());
 
         let mut out = (0.0, 0.0);
         for voice in &mut self.voices {
@@ -169,7 +180,7 @@ impl Instrument for Sampler {
             let gain = voice.state.amp.next_level() * voice.state.velocity * end_gain;
             out.0 += (l0 + (l1 - l0) * fraction) * gain;
             out.1 += (r0 + (r1 - r0) * fraction) * gain;
-            let semitones = f64::from(voice.state.note) - root;
+            let semitones = f64::from(voice.state.note) - root + bend;
             voice.position += 2.0_f64.powf(semitones / 12.0);
         }
         (out.0 * volume, out.1 * volume)
