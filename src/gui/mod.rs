@@ -25,6 +25,7 @@ mod keyboard;
 mod menus;
 mod midi;
 mod mixer;
+mod params;
 mod routing;
 mod session;
 mod settings;
@@ -72,6 +73,12 @@ const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 /// The engine load (peak of one block) from which the status bar shows a warning.
 const HIGH_LOAD: f32 = 0.8;
 
+/// The smallest height of the device panel in points.
+const MIN_PANEL_HEIGHT: f32 = 120.0;
+
+/// The largest height of the device panel as a part of the window height.
+const MAX_PANEL_PART: f32 = 0.8;
+
 /// Open the window and run it until the user closes it.
 ///
 /// `saved` are the settings of the settings file at `settings_path`. The
@@ -89,7 +96,7 @@ pub fn run(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Sounder")
-            .with_inner_size([1180.0, 640.0])
+            .with_inner_size([1400.0, 860.0])
             .with_min_inner_size([640.0, 420.0])
             .with_drag_and_drop(true),
         ..Default::default()
@@ -196,6 +203,8 @@ struct SounderApp {
     device_channel: Option<ChannelTarget>,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
+    /// Tells if the user changes the height of the device panel with the mouse now.
+    panel_resized: bool,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
     file: FileUi,
@@ -222,11 +231,21 @@ impl SounderApp {
             midi_ports: MidiPorts::default(),
             device_channel: None,
             selected_track: None,
+            panel_resized: false,
             rename: None,
             file: FileUi::default(),
             settings,
             show_help: false,
         }
+    }
+
+    /// Select a track: the Delete key and the device panel use it, and the Session view scrolls to it.
+    fn select_track(&mut self, track: TrackId) {
+        if self.selected_track != Some(track) {
+            self.session.scroll_to(track);
+        }
+        self.selected_track = Some(track);
+        self.device_channel = Some(ChannelTarget::Track(track));
     }
 
     fn add_notice(&mut self, notice: Notice) {
@@ -805,6 +824,27 @@ impl SounderApp {
                 ui.label(format!("Export {:.0} %", progress * 100.0));
             }
             ui.separator();
+            let target = controller
+                .armed_track()
+                .and_then(|id| controller.project().track(id))
+                .map(|t| format!("{} {}", t.id, t.name));
+            let text = keys_text(
+                self.keyboard.enabled,
+                self.keyboard.octave(),
+                self.keyboard.velocity(),
+                target.as_deref(),
+            );
+            if ui
+                .selectable_label(self.keyboard.enabled, text)
+                .on_hover_text(
+                    "The computer keyboard plays the armed track: A to K are the notes, \
+                     Z and X change the octave, C and V the velocity. Click to turn it on or off.",
+                )
+                .clicked()
+            {
+                self.keyboard.enabled = !self.keyboard.enabled;
+            }
+            ui.separator();
             if ui.button("Messages").clicked() {
                 self.show_log = !self.show_log;
             }
@@ -918,11 +958,34 @@ impl eframe::App for SounderApp {
         egui::Panel::bottom("status").show(ui, |ui| {
             self.status_bar(ui, &controller);
         });
-        egui::Panel::bottom("devices").show(ui, |ui| {
-            ui.add_space(4.0);
-            devices::show(ui, &controller, &mut self.device_channel, &mut actions);
-            ui.add_space(4.0);
-        });
+        let panel = egui::Panel::bottom("devices")
+            .resizable(true)
+            .default_size(self.settings.device_panel_height())
+            .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                devices::show(
+                    ui,
+                    &controller,
+                    &mut self.device_channel,
+                    self.keyboard.enabled,
+                    &mut actions,
+                );
+            });
+        // Keep the height that the user dragged, after the drag ends.
+        let height = panel.response.rect.height();
+        let changed = (height - self.settings.device_panel_height()).abs() > 1.0;
+        if ctx.input(|i| i.pointer.any_down()) {
+            self.panel_resized |= changed;
+        } else if std::mem::take(&mut self.panel_resized)
+            && changed
+            && let Err(error) = self.settings.set_device_panel_height(height)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text: error,
+            });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.view, View::Session, "Session")
@@ -984,11 +1047,17 @@ impl eframe::App for SounderApp {
             }
             dropped = rest;
         }
-        // A file dropped on a drum pad goes into the pad.
+        // A file dropped on a drum pad goes into the pad, on the sampler into the sampler.
         if let Some((track, pad)) = drop_position.and_then(|position| drums::pad_at(&ctx, position))
             && !dropped.is_empty()
         {
             actions.push(Action::LoadSample(dropped.remove(0), track, pad));
+        }
+        if let Some(track) =
+            drop_position.and_then(|position| instrument::sampler_at(&ctx, position))
+            && !dropped.is_empty()
+        {
+            actions.push(Action::LoadSample(dropped.remove(0), track, 0));
         }
         if !dropped.is_empty() {
             let slot = drop_position
@@ -1065,10 +1134,11 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 Action::SelectTrack(track) => {
-                    self.selected_track = Some(track);
-                    self.device_channel = Some(ChannelTarget::Track(track));
+                    self.select_track(track);
                     continue;
                 }
+                // The armed track gets the keys: the device panel shows it.
+                Action::Arm(track, true) | Action::ArmOnly(track) => self.select_track(track),
                 Action::OpenRename(track) => {
                     if let Some(model) = controller.project().track(track) {
                         self.rename = Some((RenameTarget::Track(track), model.name.clone()));
@@ -1123,6 +1193,16 @@ impl eframe::App for SounderApp {
     }
 }
 
+/// Give the text of the computer keyboard in the status bar, for example
+/// `Keys: C3 · vel 100 → 12 Lead`. `target` is the armed track.
+fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> String {
+    if !enabled {
+        return "Keys: off".to_owned();
+    }
+    let target = target.unwrap_or("no armed track");
+    format!("Keys: C{octave} · vel {velocity} → {target}")
+}
+
 /// Give a message as colored text: errors are red.
 fn notice_text(notice: &Notice) -> RichText {
     match notice.kind {
@@ -1152,6 +1232,19 @@ fn drop_overlay(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_text_shows_octave_velocity_and_target() {
+        assert_eq!(
+            keys_text(true, 3, 100, Some("12 Lead")),
+            "Keys: C3 · vel 100 → 12 Lead"
+        );
+        assert_eq!(
+            keys_text(true, 4, 64, None),
+            "Keys: C4 · vel 64 → no armed track"
+        );
+        assert_eq!(keys_text(false, 3, 100, Some("1 Bass")), "Keys: off");
+    }
 
     #[test]
     fn notice_text_marks_errors() {

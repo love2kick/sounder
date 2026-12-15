@@ -175,6 +175,7 @@ fn track_strip(
             (None, true) => midi_controls(ui, track, "No instrument", ports, actions),
             (None, false) => audio_controls(ui, track, actions),
         }
+        device_list(ui, track, actions);
         ui.weak(clips_text(track, signature));
         ui.weak(format!("CPU {}", percent(load.track(track.id))))
             .on_hover_text("The processing time of the track as a part of the audio time");
@@ -341,4 +342,31 @@ fn learn_menu(response: &Response, target: LearnTarget, actions: &mut Vec<Action
             ui.close();
         }
     });
+}
+
+/// Show the effects of a track as short lines with an on or off mark. A click
+/// shows the track in the device panel.
+fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    if track.devices.is_empty() {
+        ui.weak("No effects");
+        return;
+    }
+    for device in &track.devices {
+        let mark = if device.bypass { "○" } else { "●" };
+        let mut text = RichText::new(format!("{mark} {}", device.name())).small();
+        if device.bypass {
+            text = text.weak();
+        }
+        if ui
+            .add(
+                eframe::egui::Label::new(text)
+                    .truncate()
+                    .sense(Sense::click()),
+            )
+            .on_hover_text("Click to show the track in the device panel")
+            .clicked()
+        {
+            actions.push(Action::SelectTrack(track.id));
+        }
+    }
 }

@@ -349,3 +349,8 @@ fn factory_preset_files_match_the_code() {
     let files = std::fs::read_dir(&folder).map(Iterator::count).unwrap_or(0);
     assert_eq!(files, presets.len());
 }
+
+#[test]
+fn parameter_sections_cover_the_list() {
+    sounder_synths::testing::assert_groups::<Workstation>();
+}

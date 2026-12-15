@@ -23,6 +23,10 @@ pub trait SynthDef: 'static {
     const PARAMS: &'static [ParamSpec];
     /// The number of extra state values (see [`SynthEngine::extra_state`]). 0 for none.
     const EXTRA_STATE: usize = 0;
+    /// The sections of [`SynthDef::PARAMS`] for the host panel: the index of
+    /// the first parameter of each section and its name, in the order of the
+    /// list. A section goes to the start of the next one. Empty for no sections.
+    const GROUPS: &'static [(usize, &'static str)] = &[];
 
     /// The sound engine.
     type Engine: SynthEngine;
@@ -85,5 +89,31 @@ pub trait SynthEngine: Send + 'static {
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {
         false
+    }
+}
+
+/// Give the section of parameter `index` in `groups` (see [`SynthDef::GROUPS`]).
+/// Empty if `index` comes before the first section.
+pub fn group_of(groups: &[(usize, &'static str)], index: usize) -> &'static str {
+    groups
+        .iter()
+        .take_while(|(first, _)| *first <= index)
+        .last()
+        .map_or("", |(_, name)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_goes_to_the_next_section() {
+        let groups = [(0, "Osc"), (3, "Filter"), (5, "Amp")];
+        assert_eq!(group_of(&groups, 0), "Osc");
+        assert_eq!(group_of(&groups, 2), "Osc");
+        assert_eq!(group_of(&groups, 3), "Filter");
+        assert_eq!(group_of(&groups, 99), "Amp");
+        assert_eq!(group_of(&[(2, "Late")], 1), "");
+        assert_eq!(group_of(&[], 4), "");
     }
 }

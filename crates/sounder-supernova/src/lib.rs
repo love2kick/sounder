@@ -795,6 +795,21 @@ impl SynthDef for Supernova {
     const VERSION: &'static str = "1.0.0";
     const DESCRIPTION: &'static str = "A virtual analog synth with a supersaw.";
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const GROUPS: &'static [(usize, &'static str)] = &[
+        (0, "Oscillators"),
+        (10, "Pitch envelope"),
+        (14, "Filter"),
+        (20, "Filter envelope"),
+        (24, "Amp envelope"),
+        (30, "LFO 1"),
+        (37, "LFO 2"),
+        (43, "Voices"),
+        (49, "Layers"),
+        (57, "Arpeggiator"),
+        (62, "Motion"),
+        (68, "Effects"),
+        (76, "Output"),
+    ];
     const EXTRA_STATE: usize = EXTRA_STATE;
     type Engine = SupernovaEngine;
 

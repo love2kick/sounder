@@ -116,10 +116,21 @@ The window has four parts:
    - The mixer: one channel strip for each track, then the return tracks,
      then the master track. Scroll to the side if the strips do not fit.
 3. The device panel above the status bar: the devices of one channel (see
-   [Effects and plugins](#9-effects-and-plugins)).
+   [Effects and plugins](#9-effects-and-plugins)). Drag its top edge to make
+   it higher or lower. Sounder keeps the height in the settings.
 4. The status bar at the bottom: the audio device, the CPU load, the
-   underruns, the files in progress, the last message, and the buttons
-   "Messages", "Settings" and "Help".
+   underruns, the files in progress, the computer keyboard item, the buttons
+   "Messages", "Settings" and "Help", and the last message.
+
+The computer keyboard item in the status bar, for example
+`Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
+and the armed track that the keys play. Click it to turn the computer keyboard
+on or off.
+
+The selected track has a frame in its track color in the Session view. A
+click on a track header, a click on a mixer strip or the arm of a track
+selects the track. The device panel then shows the selected track, and the
+Session view scrolls to it.
 
 Transport bar, from left to right:
 
@@ -564,10 +575,10 @@ connections.
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
 | ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. |
-| Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a slider sets the default value. |
-| Load sample… (sampler)  | Load the sample of the sampler. The root note (default C4) plays it at the original speed. |
+| Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
+| Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
 | MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, record quantization, MIDI learn connections. |
-| L (device panel)        | MIDI learn for this parameter: click, then move a controller. Right-click to remove the connection. |
+| Right-click on a control (device panel) | "MIDI learn": then move a controller. "Remove MIDI connection" removes it. A connected control shows `CC <number>`. |
 | Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
 
 The computer keyboard (on by default, see the MIDI window):
@@ -726,14 +737,23 @@ The device panel at the bottom of the window:
 
 | Control            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
-| Devices (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. |
-| + Add effect       | Add a device at the end of the chain. A right-click on the empty part of the chain does the same. |
+| Channel (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. |
+| + Add effect       | Add a device at the end of the chain. The large "+" at the end of the chain does the same. |
+| Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
 | Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
-| On                 | Turn the device on or off. Off (bypass) lets the signal go around the device. |
+| ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
 | ◀ ▶                | Move the device in the chain.                                   |
 | ✕                  | Remove the device.                                              |
-| Slider, menu       | Change a parameter. A double click on a slider sets the default value. |
-| L                  | MIDI learn for the parameter.                                   |
+| Bar                | Drag to change a parameter. Shift + drag changes it in fine steps. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). |
+| Menu               | Select a step of a stepped parameter.                           |
+| Right-click on a bar or a menu | Type a value, set the default value, MIDI learn, remove the MIDI connection. |
+
+- A value that you type can have a unit: `1.5k` or `1.5 kHz` is 1500 Hz,
+  `250 ms` is 0.25 s, `40` is 40 % for a percent parameter.
+- A gray parameter has no effect with the current settings. Examples: the
+  delay time while "Sync" is not "Off", an LFO rate while the LFO sync is not
+  "Free", a unison detune with one unison voice, the arpeggiator parameters
+  while "Arp mode" is "Off", "Osc 2" parameters with one oscillator.
 
 - A parameter change moves to the new value in 20 ms, so it has no zipper
   noise. A delay time change glides in 100 ms.
@@ -770,7 +790,7 @@ In the window:
 | + Add effect → CLAP plugins  | Add a plugin effect at the end of the chain.          |
 | + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The new track is armed. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
-| Window                       | Open the plugin window (only for plugins with a window). |
+| Open window                  | Open the plugin window (only for plugins with a window). |
 | Presets menu                 | Load a preset. The menu shows the factory presets, then your presets. |
 | ◀ and ▶                      | Load the previous or the next preset of the list.     |
 | Save…                        | Save the current plugin state as your preset. A preset with the same name is replaced. |
@@ -778,6 +798,14 @@ In the window:
 
 - The device panel shows the parameters of a plugin like the parameters of
   a built-in device. Automation and MIDI learn work in the same way.
+- The values show the unit of the plugin (for example `Hz`, `ms`, `dB`). A
+  parameter whose range has a factor of 100 or more between its lowest and
+  highest value (for example a cutoff from 20 Hz to 20 kHz) moves on a log scale.
+- A plugin that gives sections (CLAP modules) shows each section with a
+  header. Click the header to close or open the section. The Sounder synths
+  give sections, for example "Oscillators", "Filter" and "LFO 1".
+- A project that an older Sounder saved gets the units and the sections when
+  the plugin starts.
 - The project file keeps the plugin ID, the parameter list and the plugin
   state (CLAP state extension, as Base64 text). A save, an autosave and an
   export take the current state from the plugin.

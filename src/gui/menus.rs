@@ -5,7 +5,9 @@
 //! Each item gives an [`Action`]. All track, instrument and device changes are
 //! undo steps in the controller.
 
-use eframe::egui::{AsIdSalt, Button, Color32, Response, RichText, Sense, Ui, UiBuilder, vec2};
+use eframe::egui::{
+    AsIdSalt, Button, Color32, Response, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
+};
 use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
 use sounder_plugin::{Owner, PluginStatus};
@@ -135,6 +137,7 @@ fn instrument_items(
     action: impl Fn(Option<InstrumentChoice>) -> Action,
     actions: &mut Vec<Action>,
 ) {
+    let filter = filter_field(ui);
     for kind in InstrumentKind::ALL {
         let name = match kind {
             InstrumentKind::Synth => "Synth",
@@ -142,12 +145,13 @@ fn instrument_items(
             InstrumentKind::Drums => "Drum machine",
             InstrumentKind::Plugin => continue,
         };
-        if ui.button(name).clicked() {
+        if matches(&filter, name) && ui.button(name).clicked() {
             actions.push(action(Some(InstrumentChoice::Builtin(kind))));
             ui.close();
         }
     }
     if with_none
+        && filter.is_empty()
         && ui
             .button("No instrument")
             .on_hover_text("The notes go only to the MIDI output")
@@ -161,6 +165,7 @@ fn instrument_items(
         ui,
         controller,
         true,
+        &filter,
         |id| action(Some(InstrumentChoice::Plugin(id))),
         actions,
     );
@@ -175,7 +180,8 @@ pub fn effect_items(
     action: impl Fn(DeviceChoice) -> Action,
     actions: &mut Vec<Action>,
 ) {
-    if midi {
+    let filter = filter_field(ui);
+    if midi && filter.is_empty() {
         ui.menu_button("MIDI effects", |ui| {
             for kind in DeviceKind::MIDI_EFFECTS {
                 if ui
@@ -190,9 +196,15 @@ pub fn effect_items(
         });
         ui.separator();
     }
-    for kind in DeviceKind::ALL {
-        if ui.button(kind.name()).clicked() {
-            actions.push(action(DeviceChoice::Builtin(kind)));
+    // With a search text, the MIDI effects show in the same list.
+    let midi_kinds = if midi && !filter.is_empty() {
+        &DeviceKind::MIDI_EFFECTS[..]
+    } else {
+        &[]
+    };
+    for kind in midi_kinds.iter().chain(DeviceKind::ALL.iter()) {
+        if matches(&filter, kind.name()) && ui.button(kind.name()).clicked() {
+            actions.push(action(DeviceChoice::Builtin(*kind)));
             ui.close();
         }
     }
@@ -201,9 +213,39 @@ pub fn effect_items(
         ui,
         controller,
         false,
+        &filter,
         |id| action(DeviceChoice::Plugin(id)),
         actions,
     );
+}
+
+/// Show a search field at the top of a menu and give its text. The field has
+/// the keyboard focus and starts empty each time the menu opens.
+fn filter_field(ui: &mut Ui) -> String {
+    let id = ui.scope_id().with("menu filter");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let (mut text, last_pass) = ui
+        .data(|d| d.get_temp::<(String, u64)>(id))
+        .unwrap_or_default();
+    let opened = last_pass + 1 < pass;
+    if opened {
+        text.clear();
+    }
+    let response = ui.add(
+        TextEdit::singleline(&mut text)
+            .hint_text("Search…")
+            .desired_width(160.0),
+    );
+    if opened {
+        response.request_focus();
+    }
+    ui.data_mut(|d| d.insert_temp(id, (text.clone(), pass)));
+    text
+}
+
+/// Tell if `name` contains `filter`, without case. An empty filter matches all names.
+pub fn matches(filter: &str, name: &str) -> bool {
+    name.to_lowercase().contains(&filter.trim().to_lowercase())
 }
 
 /// Show the color swatches of a track and the item for the color of the position.

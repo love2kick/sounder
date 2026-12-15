@@ -1,21 +1,53 @@
 //! The instrument section of the device panel: the parameters of the
 //! instrument of a MIDI track, and the sample of a sampler.
 
-use eframe::egui::{Grid, RichText, Ui};
-use sounder_engine::{InstrumentKind, instrument_model_params};
+use eframe::egui::{self, Pos2, Rect, RichText, Sense, Ui, vec2};
+use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
 use sounder_model::TrackModel;
 use sounder_plugin::Owner;
 
 use super::actions::Action;
-use super::devices::{param_control, plugin_status};
+use super::devices::plugin_status;
 use super::menus;
+use super::params::{self, ParamTarget};
 use crate::controller::{Controller, LearnTarget};
 
 /// The number of parameter columns.
 const COLUMNS: usize = 3;
 
+/// The size of the sample drop zone of the sampler in points.
+const DROP_SIZE: [f32; 2] = [260.0, 36.0];
+
+/// The drop zone of the sampler in the last frame, with the pass number of that frame.
+#[derive(Clone, Copy)]
+struct SamplerZone {
+    pass: u64,
+    rect: Rect,
+    track: TrackId,
+}
+
+fn zone_id() -> egui::Id {
+    egui::Id::unique("sampler drop zone")
+}
+
+/// Give the track of the sampler whose drop zone is at `position` in the last frame.
+pub fn sampler_at(ctx: &egui::Context, position: Pos2) -> Option<TrackId> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<SamplerZone>(zone_id()))
+        .filter(|zone| zone.pass + 1 >= pass && zone.rect.contains(position))
+        .map(|zone| zone.track)
+}
+
 /// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
-pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &mut Vec<Action>) {
+///
+/// `keys` tells if the computer keyboard plays notes: an armed track then shows how to play.
+pub fn show(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    keys: bool,
+    actions: &mut Vec<Action>,
+) {
     let Some(instrument) = &track.instrument else {
         ui.label(RichText::new("No instrument").strong());
         ui.weak("The notes go only to the MIDI output.");
@@ -29,88 +61,94 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: &TrackModel, actions: &
         return;
     }
 
+    let owner = Owner::Instrument(track.id);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(instrument.name()).strong());
-        if instrument.plugin.is_some() {
-            plugin_status(ui, controller, Owner::Instrument(track.id), actions);
+        let mut title = instrument.name().to_owned();
+        if let Some(preset) = controller.plugin_preset_name(owner) {
+            title = format!("{title} · {preset}");
         }
-        if instrument.kind == InstrumentKind::Sampler {
-            ui.separator();
-            let sample = instrument
-                .sample(0)
-                .and_then(|s| s.file.as_ref())
-                .and_then(|f| f.file_name())
-                .map_or_else(
-                    || "no sample".to_owned(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-            ui.label(format!("Sample: {sample}"));
-            if ui.button("Load sample…").clicked() {
-                actions.push(Action::OpenSampleDialog(track.id, 0));
-            }
+        ui.label(RichText::new(title).strong());
+        if instrument.plugin.is_some() {
+            plugin_status(ui, controller, owner, actions);
+        }
+        if track.armed && keys {
+            ui.weak("Press A to K to play (Z and X: octave).");
         }
     });
+    if instrument.kind == InstrumentKind::Sampler {
+        sample_zone(
+            ui,
+            track,
+            instrument.sample(0).and_then(|s| s.file.as_ref()),
+            actions,
+        );
+    }
 
     let id = track.id;
-    Grid::new(("instrument", id.0))
-        .num_columns(COLUMNS * 3)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            for (index, info) in instrument_model_params(instrument).iter().enumerate() {
-                let value = instrument
-                    .params
-                    .get(index)
-                    .copied()
-                    .unwrap_or(info.default);
-                param_control(
-                    ui,
-                    controller,
-                    ("param", id.0, index),
-                    info,
-                    value,
-                    LearnTarget::Instrument(id, index),
-                    |value| Action::InstrumentParam(id, index, value),
-                    actions,
-                );
-                if (index + 1) % COLUMNS == 0 {
-                    ui.end_row();
-                }
-            }
-        });
+    params::show_list(
+        ui,
+        controller,
+        ("instrument", id.0),
+        instrument_model_params(instrument),
+        &instrument.params,
+        &ParamTarget {
+            columns: COLUMNS,
+            learn: |index| LearnTarget::Instrument(id, index),
+            action: |index, value| Action::InstrumentParam(id, index, value),
+        },
+        actions,
+    );
 }
 
-/// Show a small MIDI learn button for a target: it shows the controller number when connected.
-pub fn learn_button(
+/// Show the sample of the sampler in a zone that takes a dropped file and opens the file dialog on a click.
+fn sample_zone(
     ui: &mut Ui,
-    controller: &Controller,
-    target: LearnTarget,
+    track: &TrackModel,
+    file: Option<&std::path::PathBuf>,
     actions: &mut Vec<Action>,
 ) {
-    let waiting = controller.learn_waiting() == Some(target);
-    let learned = controller
-        .learned()
-        .iter()
-        .find(|(_, t)| *t == target)
-        .map(|((_, cc), _)| *cc);
-    let text = match (waiting, learned) {
-        (true, _) => "…".to_owned(),
-        (false, Some(cc)) => format!("CC{cc}"),
-        (false, None) => "L".to_owned(),
+    let (rect, response) = ui.allocate_exact_size(vec2(DROP_SIZE[0], DROP_SIZE[1]), Sense::click());
+    let hovered_files = ui.input(|i| !i.raw.hovered_files.is_empty());
+    let visuals = ui.visuals();
+    let stroke_color = if hovered_files || response.hovered() {
+        visuals.selection.stroke.color
+    } else {
+        visuals.widgets.noninteractive.bg_stroke.color
     };
-    let response = ui
-        .selectable_label(waiting, text)
-        .on_hover_text("MIDI learn: click, then move a controller. Right-click to remove.");
-    if response.clicked() {
-        actions.push(if waiting {
-            Action::CancelLearn
-        } else {
-            Action::Learn(target)
-        });
-    }
-    response.context_menu(|ui| {
-        if ui.button("Remove MIDI connection").clicked() {
-            actions.push(Action::ForgetLearn(target));
-            ui.close();
-        }
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, stroke_color),
+        egui::StrokeKind::Inside,
+    );
+    let text = match file.and_then(|f| f.file_name()) {
+        Some(name) => format!("Sample: {}", name.to_string_lossy()),
+        None => "Drop a sample here, or click to load".to_owned(),
+    };
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(13.0),
+        visuals.text_color(),
+    );
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|d| {
+        d.insert_temp(
+            zone_id(),
+            SamplerZone {
+                pass,
+                rect,
+                track: track.id,
+            },
+        );
     });
+    if response
+        .on_hover_text("Click to load a sample, or drop an audio file here")
+        .clicked()
+    {
+        actions.push(Action::OpenSampleDialog(track.id, 0));
+    }
 }

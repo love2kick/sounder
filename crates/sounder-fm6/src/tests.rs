@@ -535,3 +535,8 @@ fn factory_files_match_the_code() {
     let decoded = decode(&bank).unwrap();
     assert_eq!(decoded.voices, voices.to_vec());
 }
+
+#[test]
+fn parameter_sections_cover_the_list() {
+    sounder_synths::testing::assert_groups::<Fm6>();
+}

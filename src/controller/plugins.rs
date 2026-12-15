@@ -230,6 +230,20 @@ impl Controller {
                 *value = change.change.value;
             }
         }
+        for (owner, params) in self.plugins.take_param_updates() {
+            let plugin = match owner {
+                Owner::Device(id) => self.project.device_mut(id).and_then(|d| d.plugin.as_mut()),
+                Owner::Instrument(track) => self
+                    .project
+                    .track_mut(track)
+                    .and_then(|t| t.instrument.as_mut())
+                    .and_then(|i| i.plugin.as_mut()),
+            };
+            // Only the descriptions change (units, sections, step names): the IDs are the same.
+            if let Some(plugin) = plugin {
+                plugin.params = params;
+            }
+        }
         if !restarts.is_empty() {
             self.store_plugin_states();
             for owner in restarts {

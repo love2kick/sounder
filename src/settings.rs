@@ -70,7 +70,12 @@ pub struct Settings {
     pub stream_threshold: f64,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
+    /// The height of the device panel in points.
+    pub device_panel_height: f32,
 }
+
+/// The default height of the device panel in points.
+pub const DEFAULT_PANEL_HEIGHT: f32 = 320.0;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -89,6 +94,7 @@ impl Default for Settings {
             threads: 0,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             cache_dir: None,
+            device_panel_height: DEFAULT_PANEL_HEIGHT,
         }
     }
 }

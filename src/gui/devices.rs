@@ -1,35 +1,39 @@
 //! The device panel: the instrument and the effect chain of one channel.
 //!
-//! A menu selects the channel: a track, a return track or the master. A MIDI
-//! track shows its instrument first. Each effect device is a box with its
-//! name, an "On" switch (bypass), move buttons, a remove button and one
-//! control for each parameter. The controls come from the parameter list of
-//! the device, so all devices use the same panel code.
+//! A menu selects the channel: a track, a return track or the master. The
+//! title shows the channel color, the instrument and the number of effects.
+//! A MIDI track shows its instrument first. Each effect device is a box with
+//! a power switch (bypass), its name, move buttons, a remove button and one
+//! control for each parameter (see [`super::params`]). The controls come from
+//! the parameter list of the device, so all devices use the same panel code.
 //!
-//! A right-click on a box opens its menu (see [`super::menus`]). A right-click
-//! on the empty part of the chain adds an effect at the end.
+//! A right-click on a box opens its menu (see [`super::menus`]). The "+" at
+//! the end of the chain adds an effect.
 
-use eframe::egui::{ComboBox, Frame, Grid, Response, RichText, ScrollArea, Slider, Ui};
-use sounder_dsp::ParamInfo;
+use eframe::egui::{
+    Button, ComboBox, Frame, Popup, Response, RichText, ScrollArea, Sense, Ui, vec2,
+};
 use sounder_engine::{ChannelTarget, model_params};
 use sounder_model::{DeviceModel, Project};
 use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
+use super::params::{self, ParamTarget};
 use super::{instrument, menus};
 use crate::controller::{Controller, LearnTarget};
 
-/// The width of a parameter slider in points.
-const SLIDER_WIDTH: f32 = 110.0;
+/// The size of the "+" button at the end of the chain in points.
+const ADD_SIZE: [f32; 2] = [56.0, 56.0];
 
-/// The largest height of the device chain as a part of the window height.
-const MAX_HEIGHT_PART: f32 = 0.45;
+/// The parameter count above which an effect box uses two columns.
+const LONG_LIST: usize = 12;
 
 /// Show the instrument box of a MIDI track. Other channels show nothing.
 fn instrument_box(
     ui: &mut Ui,
     controller: &Controller,
     target: ChannelTarget,
+    keys: bool,
     actions: &mut Vec<Action>,
 ) {
     let ChannelTarget::Track(id) = target else {
@@ -39,7 +43,7 @@ fn instrument_box(
         return;
     };
     let response = device_frame(ui, ("instrument box", id.0), |ui| {
-        instrument::show(ui, controller, track, actions);
+        instrument::show(ui, controller, track, keys, actions);
     });
     response.context_menu(|ui| {
         menus::instrument_menu(ui, controller, track, actions);
@@ -49,11 +53,12 @@ fn instrument_box(
 /// Show the panel for the channel `selected`. Change `selected` when the user picks another channel.
 ///
 /// `None`, or a channel that does not exist, selects the armed track (or the
-/// first track, or the master).
+/// first track, or the master). `keys` tells if the computer keyboard plays notes.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     selected: &mut Option<ChannelTarget>,
+    keys: bool,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
@@ -63,14 +68,19 @@ pub fn show(
     };
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Devices").strong());
+        let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+        ui.painter()
+            .rect_filled(bar, 1.0, channel_color(project, *selected));
         ComboBox::from_id_salt("device_channel")
-            .selected_text(channel_name(project, *selected))
+            .selected_text(RichText::new(channel_name(project, *selected)).strong())
             .show_ui(ui, |ui| {
                 for target in channels(project) {
                     ui.selectable_value(selected, target, channel_name(project, target));
                 }
-            });
+            })
+            .response
+            .on_hover_text("The channel that the device panel shows");
+        ui.label(channel_summary(controller, *selected));
         let target = *selected;
         ui.menu_button("+ Add effect", |ui| {
             menus::effect_items(
@@ -84,12 +94,11 @@ pub fn show(
     });
 
     let target = *selected;
-    // The panel takes at most a part of the window: the Session view stays visible.
-    let max_height = ui.ctx().content_rect().height() * MAX_HEIGHT_PART;
+    // The chain scrolls inside the panel: the panel keeps the height that the user set.
     ScrollArea::both()
         .id_salt("device_chain")
-        .auto_shrink([false, true])
-        .max_height(max_height)
+        .auto_shrink([false, false])
+        .max_height(ui.available_height())
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let devices = project.devices(target).unwrap_or_default();
@@ -97,7 +106,7 @@ pub fn show(
                 let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
                 for (position, device) in devices.iter().enumerate() {
                     if position == midi_count {
-                        instrument_box(ui, controller, target, actions);
+                        instrument_box(ui, controller, target, keys, actions);
                     }
                     let response = device_frame(ui, ("device box", device.id.0), |ui| {
                         device_box(ui, controller, device, position, devices.len(), actions);
@@ -115,29 +124,82 @@ pub fn show(
                     });
                 }
                 if midi_count == devices.len() {
-                    instrument_box(ui, controller, target, actions);
+                    instrument_box(ui, controller, target, keys, actions);
                 }
-                let hint = if devices.is_empty() {
-                    "No effects. Right-click here or use \"+ Add effect\"."
-                } else {
-                    "Right-click here to add an effect."
-                };
-                let empty = menus::clickable(ui, ("empty chain", target), |ui| {
-                    ui.set_min_size(eframe::egui::vec2(ui.available_width().max(160.0), 40.0));
-                    ui.weak(hint);
-                });
-                empty.context_menu(|ui| {
-                    ui.label(RichText::new("Add an effect").strong());
-                    menus::effect_items(
-                        ui,
-                        controller,
-                        menus::is_midi_track(controller, target),
-                        |choice| Action::InsertDevice(target, None, choice),
-                        actions,
-                    );
-                });
+                add_target(ui, controller, target, devices.is_empty(), actions);
             });
         });
+}
+
+/// Show the large "+" at the end of the chain: a click or a right-click opens the effect menu.
+fn add_target(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: ChannelTarget,
+    empty: bool,
+    actions: &mut Vec<Action>,
+) {
+    ui.vertical(|ui| {
+        let button = ui
+            .add_sized(ADD_SIZE, Button::new(RichText::new("+").size(26.0)))
+            .on_hover_text("Add an effect at the end of the chain");
+        if empty {
+            ui.weak("No effects yet.");
+        }
+        let items = |ui: &mut Ui, actions: &mut Vec<Action>| {
+            ui.label(RichText::new("Add an effect").strong());
+            menus::effect_items(
+                ui,
+                controller,
+                menus::is_midi_track(controller, target),
+                |choice| Action::InsertDevice(target, None, choice),
+                actions,
+            );
+        };
+        Popup::menu(&button).show(|ui| items(ui, actions));
+        button.context_menu(|ui| items(ui, actions));
+    });
+}
+
+/// Give the color of a channel: the track color, or the color of the text for others.
+fn channel_color(project: &Project, target: ChannelTarget) -> eframe::egui::Color32 {
+    match target {
+        ChannelTarget::Track(id) => project
+            .tracks()
+            .iter()
+            .position(|t| t.id == id)
+            .map_or(eframe::egui::Color32::GRAY, |index| {
+                menus::track_color(&project.tracks()[index], index)
+            }),
+        _ => eframe::egui::Color32::GRAY,
+    }
+}
+
+/// Give the short description of a channel: the instrument (with the preset) and the effect count.
+fn channel_summary(controller: &Controller, target: ChannelTarget) -> String {
+    let project = controller.project();
+    let effects = project.devices(target).map_or(0, |d| d.len());
+    let effects = match effects {
+        0 => "no effects".to_owned(),
+        1 => "1 effect".to_owned(),
+        n => format!("{n} effects"),
+    };
+    let instrument = match target {
+        ChannelTarget::Track(id) => project.track(id).filter(|t| t.is_midi()).map(|t| {
+            t.instrument.as_ref().map_or_else(
+                || "no instrument".to_owned(),
+                |i| match controller.plugin_preset_name(Owner::Instrument(id)) {
+                    Some(preset) => format!("{} ({preset})", i.name()),
+                    None => i.name().to_owned(),
+                },
+            )
+        }),
+        _ => None,
+    };
+    match instrument {
+        Some(instrument) => format!("· {instrument} · {effects}"),
+        None => format!("· {effects}"),
+    }
 }
 
 /// Give the channel to show when the selected channel is gone: the armed
@@ -166,14 +228,19 @@ fn channels(project: &Project) -> Vec<ChannelTarget> {
         .collect()
 }
 
-/// Give the name of a channel for the menu, for example `3 Bass` or `r1 FX`.
+/// Give the name of a channel for the menu, for example `3 Bass` or `FX (return)`.
 fn channel_name(project: &Project, target: ChannelTarget) -> String {
-    let name = match target {
-        ChannelTarget::Track(id) => project.track(id).map(|t| t.name.as_str()),
-        ChannelTarget::Return(id) => project.return_track(id).map(|r| r.name.as_str()),
-        ChannelTarget::Master => return "Master".to_owned(),
-    };
-    format!("{target} {}", name.unwrap_or_default())
+    match target {
+        ChannelTarget::Track(id) => {
+            let name = project.track(id).map_or("", |t| t.name.as_str());
+            format!("{id} {name}")
+        }
+        ChannelTarget::Return(id) => {
+            let name = project.return_track(id).map_or("", |r| r.name.as_str());
+            format!("{name} (return)")
+        }
+        ChannelTarget::Master => "Master".to_owned(),
+    }
 }
 
 /// Show a device box. Give the response of its background for the right-click menu.
@@ -199,27 +266,41 @@ fn device_box(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} {}", device.id, device.name())).strong());
+        let on = !device.bypass;
+        let power = RichText::new("⏻").color(if on {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().weak_text_color()
+        });
+        if ui
+            .selectable_label(on, power)
+            .on_hover_text(if on {
+                "The device is on. Click to turn it off (bypass)."
+            } else {
+                "The device is off (bypass). Click to turn it on."
+            })
+            .clicked()
+        {
+            actions.push(Action::DeviceBypass(device.id, on));
+        }
+        let mut title = RichText::new(device.name()).strong();
+        if device.bypass {
+            title = title.weak();
+        }
+        ui.label(title)
+            .on_hover_text(format!("Device {}. Right-click for more.", device.id));
         if device.plugin.is_some() {
             plugin_status(ui, controller, Owner::Device(device.id), actions);
         }
-        let mut on = !device.bypass;
         if ui
-            .toggle_value(&mut on, "On")
-            .on_hover_text("Turn the device on or off (bypass)")
-            .changed()
-        {
-            actions.push(Action::DeviceBypass(device.id, !on));
-        }
-        if ui
-            .add_enabled(position > 0, eframe::egui::Button::new("◀"))
+            .add_enabled(position > 0, Button::new("◀"))
             .on_hover_text("Move to the left")
             .clicked()
         {
             actions.push(Action::MoveDevice(device.id, position - 1));
         }
         if ui
-            .add_enabled(position + 1 < count, eframe::egui::Button::new("▶"))
+            .add_enabled(position + 1 < count, Button::new("▶"))
             .on_hover_text("Move to the right")
             .clicked()
         {
@@ -230,34 +311,33 @@ fn device_box(
         }
     });
     let id = device.id;
-    Grid::new(("device", id.0))
-        .num_columns(3)
-        .spacing([6.0, 3.0])
-        .show(ui, |ui| {
-            for (index, info) in model_params(device).iter().enumerate() {
-                let value = device.params.get(index).copied().unwrap_or(info.default);
-                param_control(
-                    ui,
-                    controller,
-                    ("device", id.0, index),
-                    info,
-                    value,
-                    LearnTarget::Device(id, index),
-                    |value| Action::DeviceParam(id, index, value),
-                    actions,
-                );
-                ui.end_row();
-            }
-        });
+    let infos = model_params(device);
+    // Plugins with many parameters use two columns: the box stays short.
+    let columns = if infos.len() > LONG_LIST { 2 } else { 1 };
+    params::show_list(
+        ui,
+        controller,
+        ("device", id.0),
+        infos,
+        &device.params,
+        &ParamTarget {
+            columns,
+            learn: |index| LearnTarget::Device(id, index),
+            action: |index, value| Action::DeviceParam(id, index, value),
+        },
+        actions,
+    );
 }
 
 /// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.
 ///
-/// A click adds the action that `action` makes from the plugin ID.
+/// Only plugins whose name or vendor contains `filter` show. A click adds the
+/// action that `action` makes from the plugin ID.
 pub fn plugin_menu(
     ui: &mut Ui,
     controller: &Controller,
     instruments: bool,
+    filter: &str,
     action: impl Fn(String) -> Action,
     actions: &mut Vec<Action>,
 ) {
@@ -268,6 +348,10 @@ pub fn plugin_menu(
     } else {
         catalog.effects().collect()
     };
+    let plugins: Vec<_> = plugins
+        .into_iter()
+        .filter(|p| menus::matches(filter, &p.name) || menus::matches(filter, &p.vendor))
+        .collect();
     if plugins.is_empty() {
         ui.weak("No plugins found.");
     }
@@ -318,8 +402,8 @@ pub fn plugin_status(
         Some(PluginStatus::Running) => {
             if controller.plugin_has_window(owner)
                 && ui
-                    .button("Window")
-                    .on_hover_text("Open the plugin window")
+                    .button("Open window")
+                    .on_hover_text("Open the window of the plugin")
                     .clicked()
             {
                 actions.push(Action::OpenPluginWindow(owner));
@@ -387,55 +471,6 @@ fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut 
     }
 }
 
-/// Show the name, the control and the MIDI learn button of one parameter.
-///
-/// A continuous parameter gets a slider on the scale of the parameter (log
-/// for times and frequencies). A double click sets the default value. A
-/// stepped parameter gets a menu.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one control needs the parameter, its value, its learn target and its action"
-)]
-pub fn param_control(
-    ui: &mut Ui,
-    controller: &Controller,
-    id_salt: impl eframe::egui::AsIdSalt,
-    info: &ParamInfo,
-    value: f32,
-    learn: LearnTarget,
-    action: impl Fn(f32) -> Action,
-    actions: &mut Vec<Action>,
-) {
-    ui.label(info.name);
-    if info.steps.is_empty() {
-        let mut position = info.to_normalized(value);
-        let response = ui.add_sized(
-            [SLIDER_WIDTH, 18.0],
-            Slider::new(&mut position, 0.0..=1.0)
-                .show_value(false)
-                .text(info.format(value)),
-        );
-        if response.double_clicked() {
-            actions.push(action(info.default));
-        } else if response.changed() {
-            actions.push(action(info.from_normalized(position)));
-        }
-    } else {
-        let mut step = value as usize;
-        ComboBox::from_id_salt(id_salt)
-            .width(SLIDER_WIDTH)
-            .selected_text(info.format(value))
-            .show_ui(ui, |ui| {
-                for (n, name) in info.steps.iter().enumerate() {
-                    if ui.selectable_value(&mut step, n, *name).changed() {
-                        actions.push(action(n as f32));
-                    }
-                }
-            });
-    }
-    instrument::learn_button(ui, controller, learn, actions);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,7 +492,10 @@ mod tests {
             channel_name(&project, ChannelTarget::Track(track)),
             "1 Drums"
         );
-        assert_eq!(channel_name(&project, ChannelTarget::Return(ret)), "r1 FX");
+        assert_eq!(
+            channel_name(&project, ChannelTarget::Return(ret)),
+            "FX (return)"
+        );
         assert_eq!(channel_name(&project, ChannelTarget::Master), "Master");
     }
 }

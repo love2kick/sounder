@@ -64,14 +64,17 @@ pub struct SynthShared {
     extra: Vec<AtomicU32>,
     /// Goes up at each state load: the audio thread then gives the new extra state to the engine.
     extra_generation: AtomicU32,
+    /// The sections of the parameter list ([`SynthDef::GROUPS`]).
+    groups: &'static [(usize, &'static str)],
 }
 
 impl SynthShared {
-    fn new(params: Params, extra: usize) -> Self {
+    fn new(params: Params, extra: usize, groups: &'static [(usize, &'static str)]) -> Self {
         Self {
             params,
             extra: (0..extra).map(|_| AtomicU32::new(0)).collect(),
             extra_generation: AtomicU32::new(0),
+            groups,
         }
     }
 
@@ -110,7 +113,7 @@ impl PluginMainThreadParams for SynthMainThread<'_> {
             flags,
             cookie: Cookie::empty(),
             name: spec.name.as_bytes(),
-            module: b"",
+            module: crate::engine::group_of(self.shared.groups, param_index as usize).as_bytes(),
             min_value: spec.min,
             max_value: spec.max,
             default_value: spec.default,
@@ -491,7 +494,13 @@ impl<D: SynthDef> PluginFactoryImpl for SynthFactory<D> {
             PluginInstance::new::<SynthPlugin<D>>(
                 host_info,
                 &self.descriptor,
-                |_| Ok(SynthShared::new(Params::new(D::PARAMS), D::EXTRA_STATE)),
+                |_| {
+                    Ok(SynthShared::new(
+                        Params::new(D::PARAMS),
+                        D::EXTRA_STATE,
+                        D::GROUPS,
+                    ))
+                },
                 |_, shared| Ok(SynthMainThread { shared }),
             )
         })

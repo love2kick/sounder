@@ -117,9 +117,30 @@ fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
         min: param.min,
         max: param.max,
         default: param.default.clamp(param.min, param.max),
-        unit: Unit::None,
-        log: false,
+        unit: plugin_unit(&param.unit),
+        log: !param.stepped && param.min > 0.0 && param.max / param.min >= LOG_RATIO,
         steps,
+        group: if param.module.is_empty() {
+            ""
+        } else {
+            Box::leak(param.module.clone().into_boxed_str())
+        },
+    }
+}
+
+/// The smallest ratio of `max / min` that gives a log scale to a plugin
+/// parameter: frequencies and times span 2 or more decades.
+const LOG_RATIO: f32 = 100.0;
+
+/// Give the display unit for the unit text of a plugin. `Hz`, `s` and `dB`
+/// use the Sounder formats, other text stays as the plugin wrote it.
+fn plugin_unit(text: &str) -> Unit {
+    match text {
+        "" => Unit::None,
+        "Hz" => Unit::Hertz,
+        "s" => Unit::Seconds,
+        "dB" => Unit::Decibels,
+        other => Unit::Suffix(Box::leak(other.to_owned().into_boxed_str())),
     }
 }
 
@@ -160,6 +181,8 @@ mod tests {
                     default: 20.0,
                     stepped: false,
                     steps: Vec::new(),
+                    unit: "Hz".into(),
+                    module: "Tone".into(),
                 },
                 PluginParam {
                     id: 9,
@@ -169,6 +192,8 @@ mod tests {
                     default: 1.0,
                     stepped: true,
                     steps: Vec::new(),
+                    unit: String::new(),
+                    module: String::new(),
                 },
             ],
             state: None,
@@ -182,7 +207,23 @@ mod tests {
         assert_eq!(params[0].name, "Drive");
         assert_eq!(params[0].default, 10.0, "the default is clamped");
         assert_eq!(params[1].steps, ["0", "1", "2"]);
+        assert_eq!(params[0].unit, Unit::Hertz);
+        assert_eq!(params[0].group, "Tone");
+        assert!(!params[0].log, "0 to 10 is not a log range");
+        assert_eq!(params[1].group, "");
         assert!(plugin_params(&plugin(100.0))[1].steps.is_empty());
+    }
+
+    #[test]
+    fn wide_ranges_get_a_log_scale_and_other_units_stay_text() {
+        let mut plugin = plugin(2.0);
+        plugin.params[0].min = 20.0;
+        plugin.params[0].max = 20_000.0;
+        plugin.params[0].unit = "ms".into();
+        let params = plugin_params(&plugin);
+        assert!(params[0].log);
+        assert_eq!(params[0].unit, Unit::Suffix("ms"));
+        assert_eq!(params[0].format(250.0), "250 ms");
     }
 
     #[test]

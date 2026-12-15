@@ -540,6 +540,18 @@ impl SynthDef for Mono {
     const FEATURES: &'static [&'static std::ffi::CStr] =
         &[c"instrument", c"synthesizer", c"mono", c"stereo"];
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const GROUPS: &'static [(usize, &'static str)] = &[
+        (0, "Oscillator"),
+        (11, "Filter"),
+        (19, "Filter envelope"),
+        (23, "Amp envelope"),
+        (28, "LFO 1"),
+        (36, "LFO 2"),
+        (41, "Modulation"),
+        (43, "Voice"),
+        (47, "Arpeggiator"),
+        (52, "Output"),
+    ];
     type Engine = MonoEngine;
 
     fn engine(sample_rate: f32) -> MonoEngine {

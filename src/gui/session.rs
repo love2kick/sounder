@@ -68,6 +68,8 @@ pub struct SessionUi {
     scene_window: Option<usize>,
     /// The slot of the open clip launch window.
     launch_window: Option<Cell>,
+    /// The track whose header the grid scrolls into view in the next frame.
+    scroll_to: Option<TrackId>,
 }
 
 impl SessionUi {
@@ -77,6 +79,11 @@ impl SessionUi {
             .iter()
             .find(|(rect, ..)| rect.contains(position))
             .map(|&(_, track, scene)| (track, scene))
+    }
+
+    /// Scroll the grid so that the header of `track` is visible in the next frame.
+    pub fn scroll_to(&mut self, track: TrackId) {
+        self.scroll_to = Some(track);
     }
 
     /// Tell if a slot is selected: then the Delete key clears it, not the track.
@@ -152,7 +159,11 @@ fn grid(
             ui.label(RichText::new("Scenes").strong());
             for (index, track) in project.tracks().iter().enumerate() {
                 let is_selected = selected == Some(track.id);
-                track_header(ui, controller, track, index, is_selected, actions);
+                let header = track_header(ui, controller, track, index, is_selected, actions);
+                if state.scroll_to == Some(track.id) {
+                    header.scroll_to_me(None);
+                    state.scroll_to = None;
+                }
             }
             ui.end_row();
 
@@ -515,6 +526,7 @@ fn scene_menu(
 }
 
 /// Show the header of a track: the color, the arm button and the name, with the track menu.
+/// A selected header has the track color as its background. Give the response of the header.
 fn track_header(
     ui: &mut Ui,
     controller: &Controller,
@@ -522,7 +534,7 @@ fn track_header(
     index: usize,
     selected: bool,
     actions: &mut Vec<Action>,
-) {
+) -> Response {
     let off = controller
         .lane_status(track.id)
         .is_some_and(|lane| !lane.arrangement);
@@ -530,27 +542,35 @@ fn track_header(
     if off {
         text = text.color(Color32::from_rgb(255, 170, 60));
     }
-    if selected {
-        text = text.background_color(ui.visuals().selection.bg_fill);
-    }
+    let color = menus::track_color(track, index);
     let hover = if off {
         "A session clip took this track. The arrangement clip does not play."
     } else {
         "The track plays its arrangement clip."
     };
     let response = menus::clickable(ui, ("session header", track.id.0), |ui| {
-        ui.horizontal(|ui| {
-            ui.set_width(CELL_WIDTH);
-            let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
-            ui.painter()
-                .rect_filled(bar, 0.0, menus::track_color(track, index));
-            header_contents(ui, track, text, hover, actions);
+        let frame = if selected {
+            egui::Frame::new()
+                .fill(color.gamma_multiply(0.45))
+                .stroke(egui::Stroke::new(1.5, color))
+                .corner_radius(3.0)
+        } else {
+            egui::Frame::new()
+        };
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_width(CELL_WIDTH - 2.0);
+                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
+                ui.painter().rect_filled(bar, 0.0, color);
+                header_contents(ui, track, text, hover, actions);
+            });
         });
     });
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+    response
 }
 
 /// Show the arm button of a MIDI track and the name of a track.

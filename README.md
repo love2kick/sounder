@@ -185,6 +185,10 @@ cargo test --workspace
 - `sounder-ui` has the widgets (fader, pan slider, meters) and the display
   logic (scales, meter ballistics, text formats). It depends only on `egui`
   and `sounder-core`. It has no engine types.
+- `src/gui/params.rs` has the parameter controls of the device panel: a bar
+  with drag, fine drag (Shift), typed values and a right-click menu (MIDI
+  learn), collapsible sections from `ParamInfo::group`, and the name rules
+  that make a parameter gray when it has no effect (`params::inactive`).
 - `src/gui/menus.rs` has the right-click menus for tracks, instruments and
   effects. The Session view, the Arrangement view, the mixer and the device
   panel use them. A background area that takes the right-click is a
@@ -400,7 +404,17 @@ The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
    The engine tells the devices the transport at the start of each graph
    block and after each jump (`Device::set_transport`). The plugin
    processor moves the position forward to the start of each plugin block.
-10. Plugin presets are files (`<plugin ID>/<name>.sounderpreset`, RON) with
+10. Plugin parameters keep the unit and the section of the plugin
+    (`PluginParam::unit` and `module`). The host reads the unit from the
+    text of the default value (`440 Hz` gives `Hz`) and the section from the
+    CLAP module path. `plugin_params` maps `Hz`, `s` and `dB` to the Sounder
+    units, other text to `Unit::Suffix`, and gives a log scale to a range
+    with `max / min >= 100`. When a plugin starts with a parameter list
+    that has the same IDs but other descriptions (a project of an older
+    Sounder), the controller takes the new descriptions
+    (`PluginHost::take_param_updates`). The Sounder synths give their
+    sections in `SynthDef::GROUPS`.
+11. Plugin presets are files (`<plugin ID>/<name>.sounderpreset`, RON) with
     the plugin state. Factory presets are in `presets/` (next to the program
     or in the source tree), user presets in `presets/` in the data folder.
 

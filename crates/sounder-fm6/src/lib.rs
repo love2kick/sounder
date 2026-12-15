@@ -368,6 +368,19 @@ impl SynthDef for Fm6 {
     const VERSION: &'static str = "1.0.0";
     const DESCRIPTION: &'static str = "A six-operator FM synth.";
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const GROUPS: &'static [(usize, &'static str)] = &[
+        (0, "Operator 1"),
+        (21, "Operator 2"),
+        (42, "Operator 3"),
+        (63, "Operator 4"),
+        (84, "Operator 5"),
+        (105, "Operator 6"),
+        (126, "Pitch envelope"),
+        (134, "Algorithm"),
+        (137, "LFO"),
+        (144, "Voice"),
+        (150, "Output"),
+    ];
     const EXTRA_STATE: usize = NAME_LENGTH;
     type Engine = Fm6Engine;
 

@@ -11,7 +11,7 @@ use sounder_dsp::drums::{self, PAD_PARAMS, PADS, VOICE, VOICE_NAMES, Voice, pad_
 use sounder_model::{InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Step, StepSettings, TrackId};
 
 use super::actions::Action;
-use super::devices::param_control;
+use super::params::param_control;
 use crate::controller::{ClipRef, Controller, LearnTarget};
 
 /// The size of a pad button.
@@ -112,6 +112,7 @@ pub fn show(
             ("drum-volume", track.0),
             &infos[drums::VOLUME],
             volume.unwrap_or(infos[drums::VOLUME].default),
+            true,
             LearnTarget::Instrument(track, drums::VOLUME),
             |value| Action::InstrumentParam(track, drums::VOLUME, value),
             actions,
@@ -286,6 +287,7 @@ fn pad_params(
                     ("drum-param", track.0, index),
                     &short,
                     value,
+                    true,
                     LearnTarget::Instrument(track, index),
                     |value| Action::InstrumentParam(track, index, value),
                     actions,

@@ -54,6 +54,32 @@ fn mono_is_an_instrument_with_all_parameters() {
 }
 
 #[test]
+fn host_reads_units_and_sections_of_the_parameters() {
+    let mut host = host();
+    let model = instrument(&mut host);
+    let params = &model.plugin.as_ref().expect("a plugin reference").params;
+    let cutoff = &params[index::CUTOFF];
+    assert_eq!(
+        (cutoff.unit.as_str(), cutoff.module.as_str()),
+        ("Hz", "Filter")
+    );
+    let volume = &params[index::VOLUME];
+    assert_eq!(
+        (volume.unit.as_str(), volume.module.as_str()),
+        ("dB", "Output")
+    );
+    assert_eq!(params[index::SAW].unit, "", "a level has no unit");
+    assert_eq!(
+        params[index::FILTER_MODE].unit,
+        "",
+        "a stepped parameter has no unit"
+    );
+    let infos = sounder_engine::plugin_params(model.plugin.as_ref().unwrap());
+    assert!(infos[index::CUTOFF].log);
+    assert_eq!(infos[index::CUTOFF].group, "Filter");
+}
+
+#[test]
 fn mono_plays_the_arpeggiator_on_the_host_transport_without_allocation() {
     let mut host = host();
     let model = instrument(&mut host);

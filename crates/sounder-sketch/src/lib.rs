@@ -153,6 +153,14 @@ impl SynthDef for Sketch {
     const VERSION: &'static str = "1.0.0";
     const DESCRIPTION: &'static str = "A small subtractive synth.";
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const GROUPS: &'static [(usize, &'static str)] = &[
+        (0, "Oscillator"),
+        (1, "Filter"),
+        (5, "Envelope"),
+        (9, "LFO"),
+        (14, "Voices"),
+        (19, "Output"),
+    ];
     type Engine = SketchEngine;
 
     fn engine(sample_rate: f32) -> SketchEngine {

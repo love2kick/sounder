@@ -21,6 +21,32 @@ pub fn engine_with<D: SynthDef>(sample_rate: f32, values: &[f64]) -> D::Engine {
     engine
 }
 
+/// Check the sections of `D` ([`SynthDef::GROUPS`]): the first starts at
+/// parameter 0, the starts go up, each start is a parameter, and each name is
+/// not empty.
+///
+/// # Panics
+///
+/// Panics with the bad section if a check fails.
+pub fn assert_groups<D: SynthDef>() {
+    let groups = D::GROUPS;
+    assert_eq!(
+        groups.first().map(|g| g.0),
+        Some(0),
+        "the first section starts at 0"
+    );
+    for pair in groups.windows(2) {
+        assert!(pair[0].0 < pair[1].0, "sections out of order: {pair:?}");
+    }
+    for (start, name) in groups {
+        assert!(
+            *start < D::PARAMS.len(),
+            "section {name} starts after the last parameter"
+        );
+        assert!(!name.is_empty(), "section at {start} has no name");
+    }
+}
+
 /// Render `frames` frames in blocks of [`BLOCK`] with a stopped transport. Give left and right.
 pub fn render<E: SynthEngine>(engine: &mut E, frames: usize) -> (Vec<f32>, Vec<f32>) {
     let mut left = vec![0.0; frames];

@@ -400,3 +400,8 @@ fn preset_changes_are_in_range_and_names_are_unique() {
         assert_eq!(PRESETS.iter().filter(|(n, _)| n == &name).count(), 1);
     }
 }
+
+#[test]
+fn parameter_sections_cover_the_list() {
+    sounder_synths::testing::assert_groups::<Supernova>();
+}

@@ -240,6 +240,8 @@ pub struct PluginHost {
     next_key: u64,
     host_info: HostInfo,
     messages: Vec<String>,
+    /// New descriptions of parameter lists that the project has in an older form.
+    param_updates: Vec<(Owner, Vec<PluginParam>)>,
 }
 
 /// A parameter change that a plugin made itself.
@@ -265,6 +267,7 @@ impl PluginHost {
             next_key: 1,
             host_info,
             messages: Vec::new(),
+            param_updates: Vec::new(),
         }
     }
 
@@ -297,6 +300,13 @@ impl PluginHost {
             return Some(PluginStatus::Missing(reason.clone()));
         }
         self.records.get(&owner).map(|_| PluginStatus::Running)
+    }
+
+    /// Give the parameter lists that the running plugins describe in a new way
+    /// since the last call: other units, sections or step names, with the same
+    /// IDs. A project saved by an older Sounder gets the new descriptions.
+    pub fn take_param_updates(&mut self) -> Vec<(Owner, Vec<PluginParam>)> {
+        std::mem::take(&mut self.param_updates)
     }
 
     /// Give the messages for the user since the last call.
@@ -557,6 +567,10 @@ impl PluginHost {
         if let Some(state) = &plugin.state {
             load_state(&mut instance, state);
         }
+        let fresh = read_params(&mut instance);
+        if fresh != plugin.params && same_ids(&fresh, &plugin.params) {
+            self.param_updates.push((owner, fresh));
+        }
         // The values of the project win over the state: automation and MIDI learn change them.
         let param_ids: Vec<ClapId> = plugin
             .params
@@ -725,19 +739,54 @@ fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<PluginParam> {
             } else {
                 Vec::new()
             };
+            // The unit is the text after the number of the default value.
+            let unit = if stepped {
+                String::new()
+            } else {
+                params
+                    .value_to_text(&handle, info.id, info.default_value, &mut text)
+                    .map(|bytes| unit_of(&String::from_utf8_lossy(bytes)))
+                    .unwrap_or_default()
+            };
             Some(PluginParam {
                 id: info.id.get(),
-                name: String::from_utf8_lossy(info.name)
-                    .trim_end_matches('\0')
-                    .to_owned(),
+                name: c_text(info.name),
                 min: info.min_value as f32,
                 max: info.max_value as f32,
                 default: info.default_value as f32,
                 stepped,
                 steps,
+                unit,
+                module: c_text(info.module),
             })
         })
         .collect()
+}
+
+/// Tell if two parameter lists have the same IDs in the same order.
+fn same_ids(a: &[PluginParam], b: &[PluginParam]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.id == b.id)
+}
+
+/// Give the text of a C string buffer without the zero bytes at the end.
+fn c_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches('\0')
+        .to_owned()
+}
+
+/// Give the unit in the display text of a value: the text after the number,
+/// for example `Hz` in `440 Hz` or `ms` in `12.5ms`. Empty if there is no number
+/// at the start or no text after it.
+fn unit_of(text: &str) -> String {
+    let text = text.trim_end_matches('\0').trim();
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | ',')))
+        .unwrap_or(text.len());
+    if end == 0 {
+        return String::new();
+    }
+    text[end..].trim().to_owned()
 }
 
 fn param_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f32> {
@@ -834,4 +883,36 @@ fn close_gui(record: &mut Record) {
         gui.destroy(&record.instance.plugin_handle());
     }
     record.gui_open = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_is_the_text_after_the_number() {
+        assert_eq!(unit_of("440 Hz"), "Hz");
+        assert_eq!(unit_of("12.5ms\0\0"), "ms");
+        assert_eq!(unit_of("-6.0 dB"), "dB");
+        assert_eq!(unit_of("0.25"), "");
+        assert_eq!(unit_of("Saw"), "", "no number at the start");
+    }
+
+    #[test]
+    fn same_ids_ignores_descriptions() {
+        let param = |id, unit: &str| PluginParam {
+            id,
+            name: "P".into(),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            stepped: false,
+            steps: Vec::new(),
+            unit: unit.into(),
+            module: String::new(),
+        };
+        assert!(same_ids(&[param(1, "Hz")], &[param(1, "")]));
+        assert!(!same_ids(&[param(1, "")], &[param(2, "")]));
+        assert!(!same_ids(&[param(1, "")], &[]));
+    }
 }

@@ -28,6 +28,9 @@ pub enum Unit {
     Integer,
     /// A part from 0 to 1, shown in percent.
     Percent,
+    /// A unit that a plugin gives as text, for example `ms` or `%`. The value
+    /// is shown as it is, with the text after it.
+    Suffix(&'static str),
 }
 
 /// The description of one parameter.
@@ -48,6 +51,9 @@ pub struct ParamInfo {
     /// The names of the steps for a parameter with discrete values, or empty.
     /// Value `n` is step `n`.
     pub steps: &'static [&'static str],
+    /// The section of the device that has the parameter, for example `Filter`.
+    /// Empty if the device has no sections.
+    pub group: &'static str,
 }
 
 impl ParamInfo {
@@ -61,7 +67,13 @@ impl ParamInfo {
             unit,
             log: false,
             steps: &[],
+            group: "",
         }
+    }
+
+    /// Give the same parameter in the section `group`.
+    pub const fn in_group(self, group: &'static str) -> Self {
+        Self { group, ..self }
     }
 
     /// Make a continuous parameter on a log scale. `min` must be more than 0.
@@ -82,6 +94,7 @@ impl ParamInfo {
             unit: Unit::None,
             log: false,
             steps,
+            group: "",
         }
     }
 
@@ -138,7 +151,42 @@ impl ParamInfo {
             Unit::Semitones => format!("{:+.0} st", value.round()),
             Unit::Integer => format!("{:.0}", value.round()),
             Unit::Percent => format!("{:.0} %", value * 100.0),
+            Unit::Suffix(suffix) => format!("{} {suffix}", plain_number(value)),
         }
+    }
+
+    /// Read a value that people typed, in the unit of the display.
+    ///
+    /// A step name selects its step. A number can have a unit after it:
+    /// `1.5k` and `1.5 kHz` are 1500 Hz, `250 ms` is 0.25 s, `50` is 50 % for a
+    /// percent parameter. Gives `None` if the text has no number. The value is
+    /// clamped to the range.
+    pub fn parse(&self, text: &str) -> Option<f32> {
+        let text = text.trim();
+        if let Some(step) = self.steps.iter().position(|s| s.eq_ignore_ascii_case(text)) {
+            return Some(step as f32);
+        }
+        let end = text
+            .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
+            .unwrap_or(text.len());
+        let number: f32 = text[..end].parse().ok()?;
+        let rest = text[end..].trim().to_ascii_lowercase();
+        let value = match self.unit {
+            Unit::Hertz if rest.starts_with('k') => number * 1000.0,
+            Unit::Seconds if rest.starts_with("ms") => number / 1000.0,
+            Unit::Percent => number / 100.0,
+            _ => number,
+        };
+        Some(self.clamp(value))
+    }
+}
+
+/// Give a number with fewer decimals for larger values: `1200`, `12.5`, `0.25`.
+fn plain_number(value: f32) -> String {
+    match value.abs() {
+        v if v >= 100.0 => format!("{value:.0}"),
+        v if v >= 10.0 => format!("{value:.1}"),
+        _ => format!("{value:.2}"),
     }
 }
 
@@ -203,6 +251,30 @@ mod tests {
         assert_eq!(attack.format(0.25), "250 ms");
         let root = ParamInfo::linear("Root", 0.0, 127.0, 60.0, Unit::Note);
         assert_eq!(root.format(60.0), "C4");
+    }
+
+    #[test]
+    fn suffix_unit_shows_plugin_text() {
+        let time = ParamInfo::linear("Time", 0.0, 2000.0, 250.0, Unit::Suffix("ms"));
+        assert_eq!(time.format(250.0), "250 ms");
+        assert_eq!(time.format(12.5), "12.5 ms");
+        assert_eq!(MIX.in_group("Out").group, "Out");
+    }
+
+    #[test]
+    fn parse_reads_numbers_units_and_steps() {
+        assert_eq!(CUTOFF.parse("1.5k"), Some(1500.0));
+        assert_eq!(CUTOFF.parse("1.5 kHz"), Some(1500.0));
+        assert_eq!(CUTOFF.parse("440 Hz"), Some(440.0));
+        assert_eq!(CUTOFF.parse("5"), Some(20.0), "clamped to the range");
+        let attack = ParamInfo::log("Attack", 0.001, 5.0, 0.01, Unit::Seconds);
+        assert_eq!(attack.parse("250 ms"), Some(0.25));
+        assert_eq!(attack.parse("2"), Some(2.0));
+        let amount = ParamInfo::linear("Amount", 0.0, 1.0, 0.5, Unit::Percent);
+        assert_eq!(amount.parse("40 %"), Some(0.4));
+        assert_eq!(WAVE.parse("square"), Some(1.0));
+        assert_eq!(MIX.parse("-0.5"), Some(0.0));
+        assert_eq!(MIX.parse("abc"), None);
     }
 
     #[test]

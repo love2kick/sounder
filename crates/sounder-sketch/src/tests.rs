@@ -170,3 +170,8 @@ fn preset_volume_applies_to_the_first_note() {
     let ratio = first_peak(-12.0) / first_peak(-24.0);
     assert!((ratio - 3.98).abs() < 0.1, "{ratio}");
 }
+
+#[test]
+fn parameter_sections_cover_the_list() {
+    sounder_synths::testing::assert_groups::<Sketch>();
+}

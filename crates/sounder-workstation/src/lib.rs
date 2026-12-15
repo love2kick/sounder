@@ -324,6 +324,25 @@ impl SynthDef for Workstation {
     const VERSION: &'static str = "1.0.0";
     const DESCRIPTION: &'static str = "A sample-based synth with programs of one or two oscillators, two effects and combis of 8 timbres.";
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const GROUPS: &'static [(usize, &'static str)] = &[
+        (0, "Oscillators"),
+        (10, "Pitch envelope"),
+        (14, "Filter"),
+        (20, "Filter envelope"),
+        (24, "Amp envelope"),
+        (30, "LFO"),
+        (35, "Performance"),
+        (40, "Effects"),
+        (49, "Mode"),
+        (51, "Timbre 1"),
+        (60, "Timbre 2"),
+        (69, "Timbre 3"),
+        (78, "Timbre 4"),
+        (87, "Timbre 5"),
+        (96, "Timbre 6"),
+        (105, "Timbre 7"),
+        (114, "Timbre 8"),
+    ];
 
     type Engine = Engine;
 

@@ -26,6 +26,14 @@ pub struct PluginParam {
     /// shows them. Empty if the plugin gives no names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
+    /// The unit that the plugin shows after a value, for example `Hz` or `ms`.
+    /// Empty if the value has no unit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// The section of the plugin that has the parameter (the CLAP module path),
+    /// for example `Filter`. Empty if the plugin gives none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub module: String,
 }
 
 /// A reference to a plugin and its saved state.
@@ -138,6 +146,8 @@ mod tests {
                 default: 0.0,
                 stepped: false,
                 steps: Vec::new(),
+                unit: String::new(),
+                module: String::new(),
             }],
             state: Some(vec![0, 1, 2, 250, 255]),
         }
@@ -157,6 +167,21 @@ mod tests {
         assert_eq!(back.state, None);
         assert!(back.params.is_empty());
         assert_eq!(plugin().default_values(), [0.0]);
+    }
+
+    #[test]
+    fn parameter_without_unit_and_module_reads_and_writes_without_them() {
+        let old = r#"(id: 7, name: "Gain", min: -60.0, max: 12.0, default: 0.0, stepped: false)"#;
+        let param: PluginParam = ron::from_str(old).unwrap();
+        assert_eq!(param, plugin().params[0]);
+        assert!(!ron::to_string(&param).unwrap().contains("unit"));
+        let new = PluginParam {
+            unit: "dB".into(),
+            module: "Out".into(),
+            ..param
+        };
+        let back: PluginParam = ron::from_str(&ron::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back, new);
     }
 
     #[test]
