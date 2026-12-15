@@ -1,0 +1,5 @@
+(
+    plugin_id: "org.sounder.sketch",
+    name: "Round bass",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMQoyIDMwMAozIDAuMzUKNCAyLjUKNSAwLjUKNiAwLjAwNQo3IDAuMjUKOCAwLjIKOSAwLjA4CjEwIDAKMTEgNQoxMiAwCjEzIDAKMTQgMC4zCjE1IDEKMTYgMAoxNyAxMAoxOCAwCjE5IDIKMjAgMAoyMSAtMTIK"),
+)

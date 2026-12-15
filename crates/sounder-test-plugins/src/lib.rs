@@ -6,6 +6,8 @@
 //! - [`GAIN_ID`]: a stereo gain effect with a mute switch. It delays the
 //!   signal by [`GAIN_LATENCY`] frames and reports this latency.
 //! - [`SINE_ID`]: a polyphonic sine instrument with a volume and a release time.
+//!   For the transport tests, the parameter [`SINE_PARAM_TEMPO_PITCH`] plays
+//!   all notes at a pitch in Hz that is the tempo of the host transport.
 //!
 //! Both plugins save their parameter values with the state extension. Build
 //! the crate (`cargo build -p sounder-test-plugins`) and copy
@@ -56,6 +58,8 @@ pub const GAIN_PARAM_MUTE: u32 = 2;
 pub const SINE_PARAM_VOLUME: u32 = 1;
 /// See [`SINE_PARAM_VOLUME`].
 pub const SINE_PARAM_RELEASE: u32 = 2;
+/// The parameter ID of the "tempo as pitch" switch of the sine instrument (0 or 1).
+pub const SINE_PARAM_TEMPO_PITCH: u32 = 3;
 
 /// The number of voices of the sine instrument.
 const SINE_VOICES: usize = 8;
@@ -89,7 +93,7 @@ const GAIN_PARAMS: [ParamSpec; 2] = [
     },
 ];
 
-const SINE_PARAMS: [ParamSpec; 2] = [
+const SINE_PARAMS: [ParamSpec; 3] = [
     ParamSpec {
         id: SINE_PARAM_VOLUME,
         name: "Volume",
@@ -105,6 +109,14 @@ const SINE_PARAMS: [ParamSpec; 2] = [
         max: 2.0,
         default: 0.2,
         stepped: false,
+    },
+    ParamSpec {
+        id: SINE_PARAM_TEMPO_PITCH,
+        name: "Tempo as pitch",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        stepped: true,
     },
 ];
 
@@ -438,6 +450,8 @@ pub struct SineProcessor<'a> {
     voices: [SineVoice; SINE_VOICES],
     /// The frequency factor of the MIDI pitch bend (two semitones to each side).
     bend: f32,
+    /// The tempo of the host transport in the current block, if the host gives it.
+    tempo: Option<f64>,
 }
 
 impl SineProcessor<'_> {
@@ -468,6 +482,10 @@ impl SineProcessor<'_> {
     }
 
     fn next_frame(&mut self, attack: f32, release: f32) -> f32 {
+        let tempo_step = self
+            .tempo
+            .filter(|_| self.params.get(SINE_PARAM_TEMPO_PITCH).unwrap_or(0.0) >= 0.5)
+            .map(|tempo| tempo as f32 / self.sample_rate);
         let mut sum = 0.0;
         for voice in &mut self.voices {
             if voice.releasing {
@@ -477,7 +495,8 @@ impl SineProcessor<'_> {
             }
             if voice.level > 0.0 {
                 sum += (voice.phase * std::f32::consts::TAU).sin() * voice.level * voice.velocity;
-                voice.phase = (voice.phase + voice.step * self.bend).fract();
+                let step = tempo_step.unwrap_or(voice.step * self.bend);
+                voice.phase = (voice.phase + step).fract();
             }
         }
         sum
@@ -496,15 +515,17 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for SineProcessor<'a> 
             sample_rate: config.sample_rate as f32,
             voices: [SineVoice::default(); SINE_VOICES],
             bend: 1.0,
+            tempo: None,
         })
     }
 
     fn process(
         &mut self,
-        _process: Process,
+        process: Process,
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        self.tempo = process.transport.map(|t| t.tempo);
         let frames = audio.frames_count();
         let mut port = audio
             .output_port(0)

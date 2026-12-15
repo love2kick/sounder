@@ -10,6 +10,8 @@
 //! stereo frame. [`Device::process_block`] processes a block with the same
 //! result, for benchmarks and for a later block engine.
 
+use crate::transport::TransportInfo;
+
 /// A unit that changes or makes a stereo signal.
 ///
 /// All methods run in the audio thread: they must not allocate, lock or do I/O.
@@ -40,6 +42,12 @@ pub trait Device: Send {
 
     /// Tell the device the tempo in quarter notes per minute. Tempo-synced devices use it.
     fn set_tempo(&mut self, _bpm: f64) {}
+
+    /// Tell the device the transport at the first frame of the next frames.
+    ///
+    /// The engine calls it at the start of each graph block and after each
+    /// jump. Plugins and devices that follow the song position use it.
+    fn set_transport(&mut self, _transport: &TransportInfo) {}
 
     /// Clear the internal state (delay lines, filter memory, envelopes).
     fn reset(&mut self) {}

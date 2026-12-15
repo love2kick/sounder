@@ -5,7 +5,8 @@
 //! calls the plugin for one block, and gives the block result frame by frame
 //! during the next block. This adds [`BLOCK_FRAMES`] frames of latency, which
 //! the latency compensation of the engine removes. Note events and parameter
-//! changes keep their frame position inside the block.
+//! changes keep their frame position inside the block. Each block gives the
+//! plugin the transport (tempo, song position, time signature) at its first frame.
 //!
 //! All buffers are made before the processor goes to the audio thread. The
 //! process path does not allocate.
@@ -13,13 +14,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{
+    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+};
 use clack_host::events::spaces::CoreEventSpace;
-use clack_host::events::{Match, Pckn};
+use clack_host::events::{EventFlags, EventHeader, Match, Pckn};
 use clack_host::prelude::*;
+use clack_host::utils::BeatTime;
 use rtrb::Producer;
 use sounder_core::midi::ControlKind;
-use sounder_dsp::{Device, Instrument};
+use sounder_dsp::{Device, Instrument, TransportInfo};
 
 use crate::host::SounderHost;
 
@@ -72,6 +76,8 @@ struct Active {
     out_events: EventBuffer,
     held: [bool; KEYS],
     steady_time: u64,
+    /// The transport at the first frame of the block, or `None` before the engine tells it.
+    transport: Option<TransportEvent>,
     /// Tells if the plugin failed. Then the output is silent.
     failed: bool,
 }
@@ -87,6 +93,8 @@ pub struct PluginProcessor {
     latency: u32,
     position: usize,
     active: Option<Box<Active>>,
+    /// The last transport from the engine and the number of frames since then.
+    transport: Option<(TransportInfo, u32)>,
     /// Set to `false` when the processor is dropped. The host then frees the instance.
     alive: Option<Arc<AtomicBool>>,
 }
@@ -113,6 +121,7 @@ impl PluginProcessor {
             out_events: EventBuffer::with_capacity(EVENT_CAPACITY),
             held: [false; KEYS],
             steady_time: 0,
+            transport: None,
             failed: false,
             running,
         };
@@ -122,6 +131,7 @@ impl PluginProcessor {
             latency: BLOCK_FRAMES as u32 + plugin_latency,
             position: 0,
             active: Some(Box::new(active)),
+            transport: None,
             alive: Some(alive),
         }
     }
@@ -134,6 +144,7 @@ impl PluginProcessor {
             latency,
             position: 0,
             active: None,
+            transport: None,
             alive: None,
         }
     }
@@ -152,6 +163,12 @@ impl PluginProcessor {
             };
         };
         let position = self.position;
+        if let Some((info, since)) = &mut self.transport {
+            if position == 0 {
+                active.transport = Some(clap_transport(&info.advanced(*since)));
+            }
+            *since += 1;
+        }
         active.input[0][position] = left;
         active.input[1][position] = right;
         let out = (active.output[0][position], active.output[1][position]);
@@ -218,7 +235,7 @@ impl Active {
                         &input_events,
                         &mut output_events,
                         Some(self.steady_time),
-                        None,
+                        self.transport.as_ref(),
                     )
                     .is_ok(),
                 Err(_) => false,
@@ -262,6 +279,32 @@ impl Active {
     }
 }
 
+/// Give the CLAP transport event for the transport `info`.
+fn clap_transport(info: &TransportInfo) -> TransportEvent {
+    let mut flags = TransportFlags::HAS_TEMPO
+        | TransportFlags::HAS_BEATS_TIMELINE
+        | TransportFlags::HAS_TIME_SIGNATURE;
+    if info.playing {
+        flags |= TransportFlags::IS_PLAYING;
+    }
+    TransportEvent {
+        header: EventHeader::new_core(0, EventFlags::empty()),
+        flags,
+        song_pos_beats: BeatTime::from_float(info.beats),
+        song_pos_seconds: BeatTime::from_int(0),
+        tempo: info.tempo,
+        tempo_inc: 0.0,
+        loop_start_beats: BeatTime::from_int(0),
+        loop_end_beats: BeatTime::from_int(0),
+        loop_start_seconds: BeatTime::from_int(0),
+        loop_end_seconds: BeatTime::from_int(0),
+        bar_start: BeatTime::from_float(info.bar_start()),
+        bar_number: info.bar_number(),
+        time_signature_numerator: info.numerator,
+        time_signature_denominator: info.denominator,
+    }
+}
+
 impl Device for PluginProcessor {
     fn set_param(&mut self, index: usize, value: f32) {
         let Some(id) = self
@@ -287,6 +330,10 @@ impl Device for PluginProcessor {
 
     fn latency(&self) -> u32 {
         self.latency
+    }
+
+    fn set_transport(&mut self, transport: &TransportInfo) {
+        self.transport = Some((*transport, 0));
     }
 
     fn reset(&mut self) {

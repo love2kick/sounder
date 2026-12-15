@@ -407,6 +407,29 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::DeviceWindow(id) => {
             controller.open_plugin_window(sounder_plugin::Owner::Device(id))
         }
+        ConsoleCommand::Presets(owner) => {
+            let list = controller.plugin_presets(owner);
+            if list.is_empty() {
+                println!("The plugin has no presets.");
+            }
+            for (number, entry) in list.iter().enumerate() {
+                let kind = if entry.factory { "factory" } else { "user" };
+                println!("{:>3}  {} ({kind})", number + 1, entry.name);
+            }
+            Ok(())
+        }
+        ConsoleCommand::Preset(owner, number) => {
+            let list = controller.plugin_presets(owner);
+            match list.get(number - 1) {
+                Some(entry) => controller
+                    .load_plugin_preset(owner, &entry.path)
+                    .map(|()| println!("Loaded the preset {}.", entry.name)),
+                None => Err(format!("The plugin has {} presets.", list.len())),
+            }
+        }
+        ConsoleCommand::SavePreset(owner, name) => controller
+            .save_plugin_preset(owner, &name)
+            .map(|path| println!("Saved {}.", path.display())),
         ConsoleCommand::InstrumentWindow(track) => {
             controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
         }

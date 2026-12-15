@@ -41,6 +41,9 @@ const CHANGE_QUEUE_CAPACITY: usize = 1024;
 /// The shortest timer period that a plugin gets, in milliseconds.
 const MIN_TIMER_MS: u32 = 10;
 
+/// The largest number of steps of a parameter whose step names the host reads.
+const MAX_STEP_NAMES: f64 = 32.0;
+
 /// The host type of Sounder for `clack-host`.
 pub struct SounderHost;
 
@@ -359,6 +362,38 @@ impl PluginHost {
         }
     }
 
+    /// Give the current state of the running plugin of `owner`, for a preset.
+    pub fn current_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
+        save_state(&mut self.records.get_mut(&owner)?.instance)
+    }
+
+    /// Load a state (a preset) into the running plugin of `owner`. Give the
+    /// parameter values after the load, in the index order of the device.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin does not run or has no state extension.
+    pub fn load_preset_state(
+        &mut self,
+        owner: Owner,
+        state: &[u8],
+    ) -> Result<Vec<f32>, PluginError> {
+        let record = self
+            .records
+            .get_mut(&owner)
+            .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
+        let instance = &mut record.instance;
+        if extensions(instance).and_then(|e| e.state).is_none() {
+            return Err(PluginError::Load("the plugin cannot load a state".into()));
+        }
+        load_state(instance, state);
+        let params = read_params(instance);
+        Ok(params
+            .iter()
+            .map(|p| param_value(instance, p.id).unwrap_or(p.default))
+            .collect())
+    }
+
     /// Do the regular work of the UI thread: plugin callbacks, timers and window
     /// state. Give the parameter changes that the plugins made, and the owners
     /// of plugins that asked for a restart.
@@ -664,12 +699,32 @@ fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<PluginParam> {
     };
     let handle = instance.plugin_handle();
     let mut buffer = ParamInfoBuffer::new();
+    let mut text = [0_u8; 64];
     (0..params.count(&handle))
         .filter_map(|index| {
             let info = params.get_info(&handle, index, &mut buffer)?;
             if info.flags.contains(ParamInfoFlags::IS_HIDDEN) {
                 return None;
             }
+            let stepped = info.flags.contains(ParamInfoFlags::IS_STEPPED);
+            // The step names of a short stepped list, for the menus of the device panel.
+            let steps = if stepped && info.min_value == 0.0 && info.max_value <= MAX_STEP_NAMES {
+                (0..=info.max_value as u32)
+                    .map(|step| {
+                        params
+                            .value_to_text(&handle, info.id, f64::from(step), &mut text)
+                            .ok()
+                            .map(|bytes| {
+                                String::from_utf8_lossy(bytes)
+                                    .trim_end_matches('\0')
+                                    .to_owned()
+                            })
+                    })
+                    .collect::<Option<Vec<String>>>()
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             Some(PluginParam {
                 id: info.id.get(),
                 name: String::from_utf8_lossy(info.name)
@@ -678,7 +733,8 @@ fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<PluginParam> {
                 min: info.min_value as f32,
                 max: info.max_value as f32,
                 default: info.default_value as f32,
-                stepped: info.flags.contains(ParamInfoFlags::IS_STEPPED),
+                stepped,
+                steps,
             })
         })
         .collect()

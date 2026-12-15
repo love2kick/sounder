@@ -1,0 +1,5 @@
+(
+    plugin_id: "org.sounder.sketch",
+    name: "Soft pad",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMAoyIDEyMDAKMyAwLjIKNCAxCjUgMC41CjYgMC44CjcgMS41CjggMC44CjkgMS41CjEwIDAKMTEgNQoxMiA3CjEzIDAuNQoxNCAwLjMKMTUgMAoxNiAyCjE3IDE0CjE4IDAKMTkgMgoyMCAwLjUKMjEgLTEyCg=="),
+)

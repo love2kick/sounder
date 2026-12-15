@@ -38,7 +38,8 @@ impl PluginScan {
     }
 }
 
-/// Scan the standard plugin folders. Each file loads in a child process of this program.
+/// Scan the standard plugin folders and the folder of the plugins that come
+/// with Sounder. Each file loads in a child process of this program.
 ///
 /// `cache` is the scan cache file. `rescan` ignores the cache.
 pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
@@ -52,7 +53,17 @@ pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
             return Catalog::default();
         }
     };
-    catalog::scan(&catalog::standard_folders(), &scanner, cache, rescan)
+    let mut folders = catalog::standard_folders();
+    folders.extend(bundled_folder());
+    catalog::scan(&folders, &scanner, cache, rescan)
+}
+
+/// Give the folder of the plugins that come with Sounder: `plugins` next to
+/// the program. `scripts/build-plugins.sh` fills it in the build folder, and
+/// the package has it next to the program.
+fn bundled_folder() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    Some(program.parent()?.join("plugins"))
 }
 
 /// Give the scan cache file in the cache folder `cache_dir`.

@@ -34,8 +34,9 @@ tells developers how Sounder works inside.
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`.
 
-The folder has the program, the `demo` folder and this guide. Keep the
-`demo` folder next to the program: Sounder finds the demo project there.
+The folder has the program, the `demo`, `plugins` and `presets` folders and
+this guide. Keep these folders next to the program: Sounder finds the demo
+project, its synth plugins and their factory presets there.
 
 The program needs these system libraries. Most desktops have them:
 
@@ -49,6 +50,9 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
+4. To use the synth plugins of Sounder (for example Sketch), build them
+   first: `scripts/build-plugins.sh release`. The script puts them into
+   `target/release/plugins`, and Sounder finds them there.
 
 To make a package like the release package, run `scripts/package.sh`. The
 package is in `target/package`.
@@ -745,7 +749,8 @@ Sounder hosts CLAP plugins: effects in a device chain and instruments on
 MIDI tracks.
 
 - At the start, Sounder searches these folders and their sub-folders for
-  `.clap` files: the folders in `CLAP_PATH`, then `~/.clap`,
+  `.clap` files: the `plugins` folder next to the program (the synth plugins
+  of Sounder), the folders in `CLAP_PATH`, then `~/.clap`,
   `/usr/lib/clap` and `/usr/local/lib/clap` (Linux). On macOS:
   `~/Library/Audio/Plug-Ins/CLAP` and `/Library/Audio/Plug-Ins/CLAP`. On
   Windows: `%COMMONPROGRAMFILES%\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
@@ -764,6 +769,9 @@ In the window:
 | + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The new track is armed. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
 | Window                       | Open the plugin window (only for plugins with a window). |
+| Presets menu                 | Load a preset. The menu shows the factory presets, then your presets. |
+| ◀ and ▶                      | Load the previous or the next preset of the list.     |
+| Save…                        | Save the current plugin state as your preset. A preset with the same name is replaced. |
 | missing (red)                | The plugin is not installed or did not load. Point to it for the reason. |
 
 - The device panel shows the parameters of a plugin like the parameters of
@@ -778,6 +786,26 @@ In the window:
   compensates it like the compressor lookahead.
 - A change of the sample rate or a restart of the audio device starts all
   plugins again with their saved state.
+- Each plugin gets the tempo, the song position, the time signature and the
+  play state of the transport. Tempo-synced LFOs and arpeggiators use them.
+
+Presets:
+
+- A preset is a file with the plugin state. Presets work for all plugins
+  that save a state.
+- Your presets are in `presets/<plugin ID>/` in the data folder
+  (`~/.local/share/sounder` on Linux). Factory presets are in the `presets`
+  folder next to the program.
+- A preset load is one undo step. The preset name shows in the menu until
+  Sounder stops.
+
+Synth plugins of Sounder:
+
+| Plugin | Sound |
+|--------|-------|
+| Sketch | A small subtractive synth: one oscillator (saw, square, triangle, sine), a resonant low-pass filter, one envelope for the level and the filter, an LFO with tempo sync, poly, mono and legato play, unison (up to 4 voices for each note), glide and a chorus. 16 voices. The mod wheel adds vibrato. Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range". |
+
+More synth plugins come in the next versions (see the plan).
 
 Test plugins: the workspace has two CLAP test plugins (a gain effect with 16
 frames of latency and a sine instrument). To try them:
@@ -1143,6 +1171,9 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
 | `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
+| `presets <DEVICE>`, `presets <TRACK>` | Show the presets of a plugin effect or of a plugin instrument, with numbers. |
+| `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
+| `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the plugin state as your preset NAME. |
 
 MIDI:
 

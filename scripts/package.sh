@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Build the release package of Sounder: the program, the demo project and the docs.
+# Build the release package of Sounder: the program, the synth plugins, the
+# factory presets, the demo project and the docs.
 #
 # Usage: scripts/package.sh [OUTPUT_DIR]
 #
 # The result is target/package/sounder-<version>-<os>-<arch>.tar.gz (or OUTPUT_DIR).
 # Extract it and start ./sounder in the extracted folder: the program finds
-# the demo folder next to itself.
+# the demo, plugins and presets folders next to itself.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,12 +25,15 @@ exe=""
 [ "$os" = windows ] && exe=".exe"
 
 cargo build --locked --profile dist --bin sounder
+scripts/build-plugins.sh dist
 
 name="sounder-$version-$os-$arch"
 stage="$out/$name"
 rm -rf "$stage"
 mkdir -p "$stage/docs"
 cp "target/dist/sounder$exe" "$stage/"
+cp -R target/dist/plugins "$stage/plugins"
+cp -R presets "$stage/presets"
 cp -R demo "$stage/demo"
 cp README.md "$stage/"
 cp docs/user-guide.md "$stage/docs/"

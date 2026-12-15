@@ -315,16 +315,59 @@ pub fn plugin_status(
                     "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
                 ));
         }
-        Some(PluginStatus::Running)
+        Some(PluginStatus::Running) => {
             if controller.plugin_has_window(owner)
                 && ui
                     .button("Window")
                     .on_hover_text("Open the plugin window")
-                    .clicked() =>
-        {
-            actions.push(Action::OpenPluginWindow(owner));
+                    .clicked()
+            {
+                actions.push(Action::OpenPluginWindow(owner));
+            }
+            preset_bar(ui, controller, owner, actions);
         }
-        _ => {}
+        None => {}
+    }
+}
+
+/// Show the preset menu of a running plugin, the previous and next buttons and "Save".
+fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
+    let current = controller.plugin_preset_name(owner).unwrap_or("Presets");
+    ui.menu_button(current, |ui| {
+        let list = controller.plugin_presets(owner);
+        if list.is_empty() {
+            ui.weak("No presets");
+        }
+        let mut user = false;
+        for entry in list {
+            if !entry.factory && !user {
+                ui.separator();
+                user = true;
+            }
+            if ui.button(&entry.name).clicked() {
+                actions.push(Action::LoadPreset(owner, entry.path));
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Load a preset of the plugin");
+    if ui
+        .small_button("◀")
+        .on_hover_text("Previous preset")
+        .clicked()
+    {
+        actions.push(Action::StepPreset(owner, -1));
+    }
+    if ui.small_button("▶").on_hover_text("Next preset").clicked() {
+        actions.push(Action::StepPreset(owner, 1));
+    }
+    if ui
+        .small_button("Save…")
+        .on_hover_text("Save the plugin state as a user preset")
+        .clicked()
+    {
+        actions.push(Action::OpenSavePreset(owner));
     }
 }
 

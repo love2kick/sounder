@@ -166,6 +166,8 @@ type DialogResult = (Option<Vec<PathBuf>>, DialogTarget);
 enum RenameTarget {
     Track(TrackId),
     Scene(usize),
+    /// The name of a new user preset of a plugin.
+    Preset(sounder_plugin::Owner),
 }
 
 /// The state of the window.
@@ -622,6 +624,7 @@ impl SounderApp {
             ui.heading(match target {
                 RenameTarget::Track(track) => format!("Rename track {track}"),
                 RenameTarget::Scene(scene) => format!("Rename scene {}", *scene + 1),
+                RenameTarget::Preset(_) => "Save preset".to_owned(),
             });
             let field = ui.text_edit_singleline(name);
             field.request_focus();
@@ -636,6 +639,7 @@ impl SounderApp {
             actions.push(match *target {
                 RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
                 RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
+                RenameTarget::Preset(owner) => Action::SavePreset(owner, name.clone()),
             });
         }
         if apply || done {
@@ -1047,6 +1051,14 @@ impl eframe::App for SounderApp {
                     if let Some(model) = controller.project().track(track) {
                         self.rename = Some((RenameTarget::Track(track), model.name.clone()));
                     }
+                    continue;
+                }
+                Action::OpenSavePreset(owner) => {
+                    let name = controller
+                        .plugin_preset_name(owner)
+                        .unwrap_or("New preset")
+                        .to_owned();
+                    self.rename = Some((RenameTarget::Preset(owner), name));
                     continue;
                 }
                 Action::OpenSceneRename(scene) => {

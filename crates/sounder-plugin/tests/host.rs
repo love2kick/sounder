@@ -7,6 +7,9 @@ use sounder_model::{DeviceId, DeviceKind, DeviceModel, PluginRef, TrackId};
 use sounder_plugin::{BLOCK_FRAMES, Owner, PluginStatus};
 use sounder_test_plugins::{GAIN_ID, GAIN_LATENCY, SINE_ID};
 
+/// The parameter index of the "tempo as pitch" switch in the test sine plugin.
+const TEMPO_PITCH: usize = 2;
+
 use common::{RATE, device, host, instrument};
 
 /// The parameter index of the gain in the test gain plugin.
@@ -124,6 +127,61 @@ fn pitch_bend_reaches_the_plugin_as_midi() {
     rising(&mut synth);
     let bent = rising(&mut synth);
     assert!((492..=495).contains(&bent), "{bent}");
+}
+
+#[test]
+fn transport_tempo_reaches_the_plugin() {
+    let mut host = host();
+    let model = instrument(&mut host, SINE_ID);
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    synth.set_param(TEMPO_PITCH, 1.0);
+    synth.set_transport(&sounder_dsp::TransportInfo {
+        playing: true,
+        tempo: 300.0,
+        beats_per_frame: 300.0 / 60.0 / f64::from(RATE),
+        ..sounder_dsp::TransportInfo::default()
+    });
+    synth.note_on(60, 100);
+    let samples: Vec<f32> = (0..RATE as usize * 2)
+        .map(|_| synth.next_frame().0)
+        .collect();
+    let rising = samples[RATE as usize..]
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count();
+    // The plugin plays the tempo (300 BPM) as 300 Hz.
+    assert!((299..=301).contains(&rising), "{rising}");
+}
+
+#[test]
+fn engine_tells_the_plugin_the_tempo() {
+    use sounder_engine::{Command, Engine, EngineSettings, compile_with};
+
+    let mut host = host();
+    let mut project = sounder_model::Project::new();
+    let mut model = instrument(&mut host, SINE_ID);
+    model.params[TEMPO_PITCH] = 1.0;
+    let track = project.add_midi_track("Sine", Some(model));
+    let (mut engine, mut handle) = Engine::new(RATE as f32, &EngineSettings::default());
+    engine.set_graph(compile_with(&project, RATE, &mut host));
+    handle.send(Command::SetMetronome(false)).unwrap();
+    handle.send(Command::SetTempo(240.0)).unwrap();
+    handle.send(Command::Play).unwrap();
+    handle.send(Command::TrackNote(track, 60, 100)).unwrap();
+    let mut left: Vec<f32> = Vec::new();
+    let mut block = vec![0.0_f32; 512 * 2];
+    for _ in 0..RATE as usize * 2 / 512 {
+        engine.process(&mut block, 2);
+        while handle.pop_status().is_some() {}
+        left.extend(block.iter().step_by(2));
+    }
+    let second = &left[RATE as usize..];
+    let rising = second
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count();
+    // The plugin plays the transport tempo (240 BPM) as 240 Hz.
+    assert!((238..=242).contains(&rising), "{rising}");
 }
 
 #[test]

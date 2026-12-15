@@ -250,6 +250,14 @@ pub enum Action {
     RescanPlugins,
     /// Open the window of a plugin.
     OpenPluginWindow(Owner),
+    /// Load a preset file into a plugin.
+    LoadPreset(Owner, std::path::PathBuf),
+    /// Load the next (1) or the previous (-1) preset of a plugin.
+    StepPreset(Owner, isize),
+    /// Open the window that saves the state of a plugin as a user preset.
+    OpenSavePreset(Owner),
+    /// Save the state of a plugin as a user preset with this name.
+    SavePreset(Owner, String),
     /// Remove an effect device.
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
@@ -316,6 +324,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenEditor(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
+        | Action::OpenSavePreset(_)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_) => {}
         Action::Load(paths) => {
@@ -463,6 +472,11 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RescanPlugins => controller.start_plugin_scan(true),
         Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,
+        Action::LoadPreset(owner, path) => controller.load_plugin_preset(owner, &path)?,
+        Action::StepPreset(owner, step) => controller.step_plugin_preset(owner, step)?,
+        Action::SavePreset(owner, name) => {
+            controller.save_plugin_preset(owner, &name)?;
+        }
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,
         Action::DeviceBypass(id, bypass) => controller.set_device_bypass(id, bypass)?,

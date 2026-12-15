@@ -3907,9 +3907,31 @@ dependencies = [
  "sounder-dsp",
  "sounder-engine",
  "sounder-model",
+ "sounder-sketch",
+ "sounder-synths",
  "sounder-test-plugins",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "sounder-sketch"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "ron",
+ "sounder-dsp",
+ "sounder-model",
+ "sounder-synths",
+]
+
+[[package]]
+name = "sounder-synths"
+version = "0.1.0"
+dependencies = [
+ "clack-extensions",
+ "clack-plugin",
+ "sounder-dsp",
 ]
 
 [[package]]

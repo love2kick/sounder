@@ -1,0 +1,237 @@
+//! A low-frequency oscillator (LFO) with a free rate or a rate in note values.
+
+use std::f32::consts::TAU;
+
+use crate::transport::TransportInfo;
+
+/// The wave shape of an [`Lfo`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LfoShape {
+    /// A sine.
+    Sine,
+    /// A triangle.
+    Triangle,
+    /// A rising ramp.
+    SawUp,
+    /// A falling ramp.
+    SawDown,
+    /// A square.
+    Square,
+    /// A new random value at the start of each cycle (sample and hold).
+    SampleHold,
+    /// A random value that glides to the next random value during each cycle.
+    Random,
+}
+
+impl LfoShape {
+    /// All shapes, in the order of the parameter steps.
+    pub const ALL: [Self; 7] = [
+        Self::Sine,
+        Self::Triangle,
+        Self::SawUp,
+        Self::SawDown,
+        Self::Square,
+        Self::SampleHold,
+        Self::Random,
+    ];
+
+    /// The names of the shapes for a stepped parameter.
+    pub const NAMES: [&str; 7] = [
+        "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Random",
+    ];
+
+    /// Give the shape for a parameter step. A step out of range gives a sine.
+    pub fn from_step(step: f32) -> Self {
+        Self::ALL
+            .get(step.max(0.0).round() as usize)
+            .copied()
+            .unwrap_or(Self::Sine)
+    }
+}
+
+/// The note values of a synced LFO, as names for a stepped parameter.
+pub const SYNC_NAMES: [&str; 10] = [
+    "Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/32",
+];
+
+/// The cycle length in quarter notes for each step of [`SYNC_NAMES`]. Step 0 is free.
+const SYNC_BEATS: [f64; 10] = [0.0, 16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 0.125];
+
+/// Give the cycle length in quarter notes for a sync step, or `None` for a free rate.
+pub fn sync_beats(step: f32) -> Option<f64> {
+    let index = step.max(0.0).round() as usize;
+    SYNC_BEATS.get(index).copied().filter(|beats| *beats > 0.0)
+}
+
+/// A low-frequency oscillator. The output goes from -1 to 1.
+///
+/// With a synced rate and a playing transport, the phase follows the song
+/// position: the LFO stays in time after a jump. Otherwise it runs free.
+#[derive(Debug, Clone, Copy)]
+pub struct Lfo {
+    /// The phase in cycles, from 0 to 1.
+    phase: f64,
+    /// The random value at the start and at the end of the current cycle.
+    random: (f32, f32),
+    seed: u32,
+}
+
+impl Lfo {
+    /// Make an LFO at phase `phase` (in cycles). `seed` starts the random shapes.
+    pub fn new(phase: f32, seed: u32) -> Self {
+        let mut lfo = Self {
+            phase: f64::from(phase.rem_euclid(1.0)),
+            random: (0.0, 0.0),
+            seed: seed.max(1),
+        };
+        lfo.random = (lfo.next_random(), lfo.next_random());
+        lfo
+    }
+
+    /// Set the phase in cycles, for example at a note start (key sync).
+    pub fn reset(&mut self, phase: f32) {
+        self.phase = f64::from(phase.rem_euclid(1.0));
+    }
+
+    /// Give the next value and move the phase by one frame.
+    ///
+    /// `rate` is the rate in Hz for a free LFO. `sync` is the cycle length in
+    /// quarter notes for a synced LFO (see [`sync_beats`]): then `rate` is
+    /// not used, and the rate comes from the tempo.
+    pub fn next_value(
+        &mut self,
+        shape: LfoShape,
+        rate: f32,
+        sync: Option<f64>,
+        transport: &TransportInfo,
+        sample_rate: f32,
+    ) -> f32 {
+        let value = self.value(shape);
+        let increment = match sync {
+            Some(beats) if transport.playing => {
+                let phase = (transport.beats / beats).rem_euclid(1.0);
+                self.move_to(phase);
+                transport.beats_per_frame / beats
+            }
+            Some(beats) => transport.tempo / 60.0 / beats / f64::from(sample_rate),
+            None => f64::from(rate) / f64::from(sample_rate),
+        };
+        self.move_to(self.phase + increment);
+        value
+    }
+
+    /// Give the value at the current phase.
+    fn value(&self, shape: LfoShape) -> f32 {
+        let t = self.phase as f32;
+        match shape {
+            LfoShape::Sine => (t * TAU).sin(),
+            LfoShape::Triangle => 1.0 - 4.0 * ((t + 0.25).rem_euclid(1.0) - 0.5).abs(),
+            LfoShape::SawUp => 2.0 * t - 1.0,
+            LfoShape::SawDown => 1.0 - 2.0 * t,
+            LfoShape::Square => {
+                if t < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            LfoShape::SampleHold => self.random.0,
+            LfoShape::Random => {
+                // A smooth (cosine) glide from one random value to the next.
+                let x = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
+                self.random.0 + (self.random.1 - self.random.0) * x
+            }
+        }
+    }
+
+    /// Move the phase. A wrap starts a new random cycle.
+    fn move_to(&mut self, phase: f64) {
+        let wrapped = phase >= 1.0 || phase < self.phase - 0.5;
+        self.phase = phase.rem_euclid(1.0);
+        if wrapped {
+            self.random = (self.random.1, self.next_random());
+        }
+    }
+
+    /// Give a random value from -1 to 1 (xorshift).
+    fn next_random(&mut self) -> f32 {
+        let mut x = self.seed;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.seed = x;
+        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 1_000.0;
+
+    fn run(lfo: &mut Lfo, shape: LfoShape, rate: f32, frames: usize) -> Vec<f32> {
+        let transport = TransportInfo::default();
+        (0..frames)
+            .map(|_| lfo.next_value(shape, rate, None, &transport, RATE))
+            .collect()
+    }
+
+    #[test]
+    fn all_shapes_stay_in_range() {
+        for shape in LfoShape::ALL {
+            let mut lfo = Lfo::new(0.0, 7);
+            for value in run(&mut lfo, shape, 3.0, 2_000) {
+                assert!((-1.0..=1.0).contains(&value), "{shape:?}: {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn free_rate_gives_cycles_per_second() {
+        let mut lfo = Lfo::new(0.0, 1);
+        let values = run(&mut lfo, LfoShape::Square, 5.0, 1_000);
+        let rises = values
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] > 0.0)
+            .count();
+        assert_eq!(rises, 4, "5 cycles in one second, the first starts high");
+    }
+
+    #[test]
+    fn triangle_has_peaks_at_quarter_and_three_quarters() {
+        let mut lfo = Lfo::new(0.25, 1);
+        assert!((lfo.value(LfoShape::Triangle) - 1.0).abs() < 1e-6);
+        lfo.reset(0.75);
+        assert!((lfo.value(LfoShape::Triangle) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn synced_lfo_follows_song_position() {
+        let mut lfo = Lfo::new(0.9, 1);
+        let transport = TransportInfo {
+            playing: true,
+            beats: 2.5,
+            beats_per_frame: 0.0,
+            ..TransportInfo::default()
+        };
+        // A cycle of one bar (4 quarters): beat 2.5 is phase 0.625.
+        lfo.next_value(LfoShape::SawUp, 0.0, sync_beats(3.0), &transport, RATE);
+        assert!((lfo.phase - 0.625).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sync_steps() {
+        assert_eq!(sync_beats(0.0), None);
+        assert_eq!(sync_beats(5.0), Some(1.0));
+        assert_eq!(sync_beats(99.0), None);
+    }
+
+    #[test]
+    fn sample_and_hold_changes_once_per_cycle() {
+        let mut lfo = Lfo::new(0.0, 3);
+        let values = run(&mut lfo, LfoShape::SampleHold, 10.0, 1_000);
+        let changes = values.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(changes, 9);
+    }
+}

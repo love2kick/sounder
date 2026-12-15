@@ -39,6 +39,7 @@ mod midi;
 mod midi_files;
 mod midi_record;
 mod plugins;
+mod presets;
 mod project;
 mod routing;
 mod scenes;
@@ -149,6 +150,8 @@ pub struct Controller {
     learn: midi::Learn,
     /// The undo and redo history of the project.
     history: History,
+    /// The name of the last preset that each plugin loaded or saved.
+    preset_names: HashMap<sounder_plugin::Owner, String>,
     timeline: timeline::TimelineState,
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
@@ -187,6 +190,7 @@ impl Controller {
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
             history: History::new(),
+            preset_names: HashMap::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
             file: project::ProjectState::default(),

@@ -49,8 +49,10 @@ use std::time::Instant;
 
 use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
-use sounder_core::time::TimeSignature;
-use sounder_dsp::{DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth};
+use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_dsp::{
+    DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, TransportInfo,
+};
 use sounder_model::{
     ChannelTarget, ClipId, DeviceId, InstrumentKind, InstrumentModel, LaunchMode, MidiInputRoute,
     MidiOutputRoute, Monitor, Project, RecordedEvent, ReturnId, TimelineContent, TrackId,
@@ -165,6 +167,8 @@ struct TrackContext<'a> {
     record_midi: bool,
     /// Tells if the armed MIDI tracks record into the session clips that play.
     overdub: bool,
+    /// The sample rate in Hz.
+    sample_rate: f64,
 }
 
 impl TrackContext<'_> {
@@ -263,6 +267,8 @@ struct TrackNode {
     recorded: Vec<RecordedEvent>,
     /// The processing time since the last load report, in nanoseconds.
     busy_nanos: u64,
+    /// The transport generation of the last transport report to the devices.
+    transport_generation: u64,
     /// Tells if the track must run on the audio thread: it has a plugin.
     audio_thread_only: bool,
 }
@@ -476,6 +482,7 @@ pub fn compile_with(
                 midi_cursor: 0,
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
                 busy_nanos: 0,
+                transport_generation: u64::MAX,
                 audio_thread_only,
             }
         })
@@ -1042,7 +1049,17 @@ impl RenderGraph {
             returns: self.returns.len(),
             record_midi: self.record_midi,
             overdub: self.overdub,
+            sample_rate: f64::from(self.sample_rate),
         };
+        let info = transport_info(first, input.signature, f64::from(self.sample_rate));
+        for chain in self
+            .returns
+            .iter_mut()
+            .map(|r| &mut r.devices)
+            .chain(std::iter::once(&mut self.master_devices))
+        {
+            chain.set_transport(&info);
+        }
         for _ in 0..frames {
             if self.automation_countdown == 0 {
                 self.automation_countdown = AUTOMATION_STEP;
@@ -1151,6 +1168,24 @@ impl RenderGraph {
     }
 }
 
+/// Give the transport of `frame` for the devices.
+fn transport_info(
+    frame: &TransportFrame,
+    signature: TimeSignature,
+    sample_rate: f64,
+) -> TransportInfo {
+    let ticks_per_quarter = f64::from(TICKS_PER_QUARTER);
+    let beats_per_frame = 1.0 / (frame.samples_per_tick * ticks_per_quarter);
+    TransportInfo {
+        playing: frame.playing,
+        tempo: sample_rate * 60.0 * beats_per_frame,
+        beats: frame.position / ticks_per_quarter,
+        beats_per_frame,
+        numerator: u16::from(signature.numerator()),
+        denominator: u16::from(signature.denominator()),
+    }
+}
+
 impl TrackNode {
     /// Process one block into the direct output and the send outputs of the track.
     ///
@@ -1175,6 +1210,14 @@ impl TrackNode {
                 read_ahead: context.read_ahead,
                 ..transport
             };
+            if frame == 0 || ahead.generation != self.transport_generation {
+                self.transport_generation = ahead.generation;
+                let info = transport_info(&ahead, input.signature, context.sample_rate);
+                self.devices.set_transport(&info);
+                if let Some(node) = &mut self.instrument {
+                    node.instrument.set_transport(&info);
+                }
+            }
             if context.reads_automation(frame)
                 && self.read_automation(ahead.position, ahead.samples_per_tick)
             {

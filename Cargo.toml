@@ -18,6 +18,8 @@ sounder-io = { path = "crates/sounder-io" }
 sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
 sounder-test-plugins = { path = "crates/sounder-test-plugins" }
+sounder-synths = { path = "crates/sounder-synths" }
+sounder-sketch = { path = "crates/sounder-sketch" }
 
 anyhow = "1.0.105"
 base64 = "0.23.1"

@@ -100,8 +100,13 @@ fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
     let name: &'static str = Box::leak(param.name.clone().into_boxed_str());
     let named_steps = param.stepped && param.min == 0.0 && param.max <= MAX_NAMED_STEPS;
     let steps: &'static [&'static str] = if named_steps {
-        let names: Vec<&'static str> = (0..=param.max as u32)
-            .map(|n| &*Box::leak(n.to_string().into_boxed_str()))
+        // The names of the plugin, else the step numbers.
+        let count = param.max as usize + 1;
+        let names: Vec<&'static str> = (0..count)
+            .map(|n| {
+                let name = param.steps.get(n).cloned().unwrap_or_else(|| n.to_string());
+                &*Box::leak(name.into_boxed_str())
+            })
             .collect();
         Box::leak(names.into_boxed_slice())
     } else {
@@ -154,6 +159,7 @@ mod tests {
                     max: 10.0,
                     default: 20.0,
                     stepped: false,
+                    steps: Vec::new(),
                 },
                 PluginParam {
                     id: 9,
@@ -162,6 +168,7 @@ mod tests {
                     max: stepped_max,
                     default: 1.0,
                     stepped: true,
+                    steps: Vec::new(),
                 },
             ],
             state: None,

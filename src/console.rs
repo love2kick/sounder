@@ -16,6 +16,7 @@ use sounder_model::{AutomationOwner, AutomationTarget, ClipId, FollowAction, Fol
 use crate::controller::ClipRef;
 use crate::project_io::{ExportRange, ExportRequest};
 use sounder_io::export::WavFormat;
+pub use sounder_plugin::Owner as PluginOwner;
 
 /// The help text for the console commands.
 pub const HELP: &str = "\
@@ -141,6 +142,9 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
+  presets <DEVICE>|<TRACK>  Show the presets of a plugin effect or of a plugin instrument.
+  preset <DEVICE>|<TRACK> <N>  Load preset N of the list.
+  savepreset <DEVICE>|<TRACK> <NAME>  Save the plugin state as a user preset.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
   miditrack synth|sampler|drums|none  Add a MIDI track with an instrument (or none) and arm it.
   instrument <TRACK> synth|sampler|drums|none  Replace or remove the instrument of a MIDI track.
@@ -288,6 +292,12 @@ pub enum ConsoleCommand {
     DeviceWindow(DeviceId),
     /// Open the window of the plugin instrument of a track.
     InstrumentWindow(TrackId),
+    /// Show the presets of a plugin.
+    Presets(PluginOwner),
+    /// Load a preset (a number from 1 in the preset list) into a plugin.
+    Preset(PluginOwner, usize),
+    /// Save the state of a plugin as a user preset with a name.
+    SavePreset(PluginOwner, String),
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -822,6 +832,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::DeviceWindow(parse_device(owner)?)
         }
         ("window", [track]) => ConsoleCommand::InstrumentWindow(parse_track(track)?),
+        ("presets", [owner]) => ConsoleCommand::Presets(parse_plugin_owner(owner)?),
+        ("preset", [owner, number]) => {
+            ConsoleCommand::Preset(parse_plugin_owner(owner)?, parse_list_number(number)?)
+        }
+        ("savepreset", [owner, name @ ..]) if !name.is_empty() => {
+            ConsoleCommand::SavePreset(parse_plugin_owner(owner)?, name.join(" "))
+        }
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
         ("clips", []) => ConsoleCommand::Clips,
@@ -1135,7 +1152,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "audiotrack" | "duptrack" | "rename" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "bypass" | "fxparam" | "learnfx" | "plugins"
-            | "rescan" | "addplugin" | "plugintrack" | "window"
+            | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -1277,6 +1294,23 @@ fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
             .ok_or_else(|| {
                 format!("`{value}` is not an instrument. Type synth, sampler, drums or none.")
             }),
+    }
+}
+
+/// Read a plugin owner: `d<N>` is a device, a track number is the instrument of the track.
+fn parse_plugin_owner(text: &str) -> Result<PluginOwner, String> {
+    if text.starts_with('d') {
+        parse_device(text).map(PluginOwner::Device)
+    } else {
+        parse_track(text).map(PluginOwner::Instrument)
+    }
+}
+
+/// Read a list number from 1.
+fn parse_list_number(text: &str) -> Result<usize, String> {
+    match text.parse::<usize>() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(format!("{text} is not a number from 1.")),
     }
 }
 
@@ -2013,6 +2047,28 @@ mod tests {
         );
         assert!(parse("addplugin 2").is_err());
         assert!(parse("window").is_err());
+        assert_eq!(
+            parse("presets d4"),
+            Ok(Some(ConsoleCommand::Presets(PluginOwner::Device(
+                DeviceId(4)
+            ))))
+        );
+        assert_eq!(
+            parse("preset 2 3"),
+            Ok(Some(ConsoleCommand::Preset(
+                PluginOwner::Instrument(TrackId(2)),
+                3
+            )))
+        );
+        assert_eq!(
+            parse("savepreset 2 Warm pad"),
+            Ok(Some(ConsoleCommand::SavePreset(
+                PluginOwner::Instrument(TrackId(2)),
+                "Warm pad".into()
+            )))
+        );
+        assert!(parse("savepreset 2").is_err());
+        assert!(parse("preset 2 0").is_err());
     }
 
     #[test]

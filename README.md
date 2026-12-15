@@ -61,6 +61,33 @@ Quick start:
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.
 
+### Synth plugins
+
+The synth plugins of Sounder are CLAP plugins in the workspace. Each synth is
+a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
+
+1. Write the parameter list (`ParamSpec`, stable IDs) and the sound
+   (`SynthEngine`: `note_on`, `note_off`, `set_param`, `render`).
+2. Describe the plugin (`SynthDef`) and call `export_synth!`.
+3. The shared code does the CLAP part: parameters and their text, the state
+   (UTF-8 text, `sounder-synth 1` and one `ID value` line for each
+   parameter), events at the exact frame, the sustain pedal, the transport.
+4. Test the engine with `sounder_synths::testing` (offline render, pitch,
+   aliasing, bad samples) and through the CLAP host (`sounder-plugin`
+   tests). Add a `criterion` benchmark.
+
+Build the plugins and put them where Sounder finds them:
+
+```sh
+scripts/build-plugins.sh release    # target/release/plugins/<Name>.clap
+cargo run --release                 # scans target/release/plugins
+```
+
+Sounder scans the `plugins` folder next to the program in addition to the
+standard CLAP folders. The factory presets are files in `presets/<plugin ID>/`.
+A test of each synth compares them with the presets in the code. Run
+`SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again.
+
 ### Release package
 
 ```sh
@@ -68,7 +95,8 @@ scripts/package.sh          # target/package/sounder-<version>-<os>-<arch>.tar.g
 ```
 
 The package has the program (built with the `dist` profile: thin LTO, one
-codegen unit, no symbols), the `demo` folder, `README.md` and the user guide.
+codegen unit, no symbols), the synth plugins (`plugins/`), the factory
+presets (`presets/`), the `demo` folder, `README.md` and the user guide.
 Extract it and start `./sounder` in the extracted folder.
 
 The workflow `.github/workflows/release.yml` builds the packages for Linux,
@@ -125,6 +153,8 @@ cargo test --workspace
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
 | `sounder-plugin` | CLAP plugin host: plugin scan and catalog, plugin instances, the audio-thread processor. |
 | `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
+| `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, test harness. |
+| `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -355,6 +385,15 @@ The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
    instrument is silent.
 8. The export makes its own `PluginHost` with new instances of the plugins.
 
+9. Each plugin block gets the transport at its first frame: tempo, song
+   position in quarter notes, bar start, time signature and play state.
+   The engine tells the devices the transport at the start of each graph
+   block and after each jump (`Device::set_transport`). The plugin
+   processor moves the position forward to the start of each plugin block.
+10. Plugin presets are files (`<plugin ID>/<name>.sounderpreset`, RON) with
+    the plugin state. Factory presets are in `presets/` (next to the program
+    or in the source tree), user presets in `presets/` in the data folder.
+
 Crash protection: the scan runs each new file in a child process. A
 running plugin is in the Sounder process: a crash of a plugin during play
 stops Sounder. The design for a full protection is in `dev_plan.md` (phase 12
@@ -525,12 +564,18 @@ for the engine without an audio device.
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/settings.rs`     | User settings file and platform folders       |
+| `src/presets.rs`      | Plugin preset files: list, read, save         |
+| `src/controller/presets.rs` | Load, step and save the presets of a plugin |
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool |
 | `docs/user-guide.md`  | The user guide                                |
-| `scripts/package.sh`  | Release package (program, demo, docs)         |
+| `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
+| `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
+| `presets/`            | Factory presets of the synth plugins          |
+| `crates/sounder-synths/` | Shared code of the synth plugins           |
+| `crates/sounder-sketch/` | The Sketch synth plugin                    |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |

@@ -22,6 +22,10 @@ pub struct PluginParam {
     pub default: f32,
     /// Tells if the parameter has whole-number steps only.
     pub stepped: bool,
+    /// The names of the steps of a stepped parameter from 0, as the plugin
+    /// shows them. Empty if the plugin gives no names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
 }
 
 /// A reference to a plugin and its saved state.
@@ -49,6 +53,44 @@ impl PluginRef {
     /// Give the default values of all parameters, in index order.
     pub fn default_values(&self) -> Vec<f32> {
         self.params.iter().map(|p| p.default).collect()
+    }
+}
+
+/// The file extension of a plugin preset file.
+pub const PRESET_EXTENSION: &str = "sounderpreset";
+
+/// A preset of a plugin: a name and a plugin state, saved as a RON file.
+///
+/// A preset file is in a folder that has the name of the plugin ID, so the
+/// preset list of a plugin is one folder read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPreset {
+    /// The plugin ID.
+    pub plugin_id: String,
+    /// The preset name for people.
+    pub name: String,
+    /// The plugin state from the CLAP state extension, as Base64 text in the file.
+    #[serde(with = "base64_state")]
+    pub state: Option<Vec<u8>>,
+}
+
+impl PluginPreset {
+    /// Give the RON text of the preset.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the serialization fails.
+    pub fn to_ron(&self) -> Result<String, ron::Error> {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+    }
+
+    /// Read a preset from RON text.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the text is not a preset.
+    pub fn from_ron(text: &str) -> Result<Self, ron::error::SpannedError> {
+        ron::from_str(text)
     }
 }
 
@@ -95,6 +137,7 @@ mod tests {
                 max: 12.0,
                 default: 0.0,
                 stepped: false,
+                steps: Vec::new(),
             }],
             state: Some(vec![0, 1, 2, 250, 255]),
         }
@@ -114,5 +157,18 @@ mod tests {
         assert_eq!(back.state, None);
         assert!(back.params.is_empty());
         assert_eq!(plugin().default_values(), [0.0]);
+    }
+
+    #[test]
+    fn preset_round_trips() {
+        let preset = PluginPreset {
+            plugin_id: "org.example.gain".into(),
+            name: "Loud".into(),
+            state: Some(b"state".to_vec()),
+        };
+        let text = preset.to_ron().unwrap();
+        assert!(text.contains("c3RhdGU="), "{text}");
+        assert_eq!(PluginPreset::from_ron(&text).unwrap(), preset);
+        assert!(PluginPreset::from_ron("(name: 1)").is_err());
     }
 }

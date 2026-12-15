@@ -921,6 +921,7 @@ mod tests {
                 max: 1.0,
                 default: 0.5,
                 stepped: false,
+                steps: Vec::new(),
             }],
             state: Some(vec![9, 8, 7, 0, 255]),
         };

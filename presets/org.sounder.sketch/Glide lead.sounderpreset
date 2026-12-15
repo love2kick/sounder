@@ -1,0 +1,5 @@
+(
+    plugin_id: "org.sounder.sketch",
+    name: "Glide lead",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMAoyIDE4MDAKMyAwLjQ1CjQgMS41CjUgMC41CjYgMC4wMDUKNyAwLjMKOCAwLjcKOSAwLjMKMTAgMAoxMSA1CjEyIDAKMTMgMAoxNCAwLjMKMTUgMgoxNiAxCjE3IDgKMTggMC4xMgoxOSAyCjIwIDAKMjEgLTEyCg=="),
+)

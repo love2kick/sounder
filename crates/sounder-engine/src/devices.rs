@@ -10,7 +10,7 @@
 use sounder_dsp::effects::{compressor, echo, eq, filter, reverb, utility};
 use sounder_dsp::{
     Compressor, DelayLine, Device, Echo, Eq, FilterEffect, ParamInfo, Reverb, SmoothedValue,
-    Utility,
+    TransportInfo, Utility,
 };
 use sounder_model::{DeviceId, DeviceKind, DeviceModel};
 
@@ -220,6 +220,13 @@ impl DeviceChain {
         let bpm = sample_rate * 60.0 / (samples_per_tick * TICKS_PER_QUARTER);
         for node in &mut self.nodes {
             node.device.set_tempo(bpm);
+        }
+    }
+
+    /// Tell all devices the transport.
+    pub(crate) fn set_transport(&mut self, transport: &TransportInfo) {
+        for node in &mut self.nodes {
+            node.device.set_transport(transport);
         }
     }
 

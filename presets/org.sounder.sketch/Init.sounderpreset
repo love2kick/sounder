@@ -1,0 +1,5 @@
+(
+    plugin_id: "org.sounder.sketch",
+    name: "Init",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMAoyIDI1MDAKMyAwLjIKNCAyCjUgMC41CjYgMC4wMDUKNyAwLjMKOCAwLjcKOSAwLjMKMTAgMAoxMSA1CjEyIDAKMTMgMAoxNCAwLjMKMTUgMAoxNiAwCjE3IDEwCjE4IDAKMTkgMgoyMCAwCjIxIC0xMgo="),
+)

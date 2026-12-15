@@ -10,6 +10,7 @@ mod importer;
 mod kit;
 mod midi_file;
 mod midi_io;
+mod presets;
 mod project_io;
 mod settings;
 mod views;
