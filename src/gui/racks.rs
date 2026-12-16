@@ -13,7 +13,7 @@ use sounder_model::{
 use super::actions::Action;
 use super::params::{self, MacroSource, ParamTarget};
 use super::{layouts, menus};
-use crate::controller::{ChainChange, Controller};
+use crate::controller::{ChainChange, Controller, Place};
 use crate::gui::info::Hint;
 
 /// Show the chains of a rack under the rack knobs. `midi` tells if the rack is a MIDI rack.
@@ -501,9 +501,9 @@ pub fn chain_devices(
 }
 
 /// Accept a device that the user drags from any chain (also from outside the
-/// rack) and drops on `response`: it moves to `position` of `chain` (`None`:
-/// the end). Ctrl at the drop makes a copy.
-fn accept_chain_drop(
+/// rack) or a browser item, dropped on `response`: it goes to `position` of
+/// `chain` (`None`: the end). Ctrl at the drop makes a copy of a device.
+pub fn accept_chain_drop(
     ui: &Ui,
     response: &egui::Response,
     chain: ChainRef,
@@ -521,7 +521,7 @@ fn accept_chain_drop(
             egui::StrokeKind::Inside,
         );
     }
-    if let Some(drag) = response.dnd_release_payload::<super::devices::DeviceDrag>() {
+    if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(response) {
         actions.push(Action::MoveDeviceToChain {
             device: drag.0,
             chain,
@@ -529,6 +529,7 @@ fn accept_chain_drop(
             copy: ui.input(|i| i.modifiers.command),
         });
     }
+    super::browser::accept_drop(ui, response, Place::RackChain(chain, position), actions);
 }
 
 /// Show the effects that a chain takes: MIDI effects in a MIDI rack, else audio effects.

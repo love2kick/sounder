@@ -99,6 +99,12 @@ impl DevicePanelUi {
         }
     }
 
+    /// Tell if a device or the instrument is selected: then the Delete key
+    /// and the copy keys act on it.
+    pub fn has_selection(&self) -> bool {
+        self.selected.is_some()
+    }
+
     /// Clear the device selection: the Delete key and the copy keys go to the views again.
     pub fn deselect(&mut self) {
         self.selected = None;
@@ -373,7 +379,7 @@ pub fn accept_device_drop(
             eframe::egui::StrokeKind::Inside,
         );
     }
-    if let Some(drag) = response.dnd_release_payload::<DeviceDrag>() {
+    if let Some(drag) = super::dnd::take::<DeviceDrag>(response) {
         actions.push(Action::MoveDeviceTo {
             device: drag.0,
             target,
@@ -418,7 +424,7 @@ fn drop_target(
             ui.visuals().selection.stroke.color,
         );
     }
-    if let Some(drag) = response.dnd_release_payload::<DeviceDrag>() {
+    if let Some(drag) = super::dnd::take::<DeviceDrag>(response) {
         actions.push(Action::MoveDeviceTo {
             device: drag.0,
             target,
@@ -426,7 +432,7 @@ fn drop_target(
             copy: ui.input(|i| i.modifiers.command),
         });
     }
-    if let Some(drag) = response.dnd_release_payload::<BrowserDrag>() {
+    if let Some(drag) = super::dnd::take::<BrowserDrag>(response) {
         actions.push(Action::UseItem(
             drag.0.clone(),
             Place::Chain(target, Some(position + usize::from(after))),

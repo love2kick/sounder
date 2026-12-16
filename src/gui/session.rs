@@ -473,7 +473,7 @@ fn scene_cell(
     }
     name.dnd_set_drag_payload(SceneDrag(scene));
     let whole = launch.union(name);
-    if let Some(from) = whole.dnd_release_payload::<SceneDrag>() {
+    if let Some(from) = super::dnd::take::<SceneDrag>(&whole) {
         actions.push(Action::MoveScene(from.0, scene));
     }
     if whole.dnd_hover_payload::<SceneDrag>().is_some() {
@@ -795,7 +795,7 @@ fn slot_cell(
         }
         name.dnd_set_drag_payload(cell);
     }
-    if let Some(from) = whole.dnd_release_payload::<Cell>() {
+    if let Some(from) = super::dnd::take::<Cell>(&whole) {
         let copy = ui.input(|input| input.modifiers.command);
         actions.push(Action::MoveSlot(*from, cell, copy));
         state.selected_slot = Some(cell);

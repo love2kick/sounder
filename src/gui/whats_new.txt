@@ -15,3 +15,6 @@ VST3 plugins get MPE note expressions, a side-chain input, sections from their u
 A crashed plugin can start again with its default values ("Restart with defaults").
 The audio thread and the worker threads get real-time priority (Settings → "Real-time priority", Linux).
 The export window has a "Cancel" button. The status bar keeps its buttons in a narrow window.
+Drops of effects on instruments, knobs, pads and rack chains work. A drop with no target tells where items go.
+Ctrl+V in the Arrangement view pastes after the selected clip and selects the copy. The Edit menu and "Edit keys" in the status bar show where the keys go.
+Sounder uses much less CPU while nothing changes.

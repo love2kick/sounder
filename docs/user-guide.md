@@ -141,6 +141,16 @@ The window has six parts:
    "Help" are on the right. In a narrow window, the texts on the left are cut
    and the buttons stay.
 
+The status bar also shows "Edit keys: …": the place that gets Delete,
+Ctrl+C, Ctrl+V and Ctrl+D. This is the place of the last click: the
+Session, Arrangement or Mixer view, the clip editor, a selected device, or a
+text field. A double-click on a clip opens the editor, but the keys stay
+with the view until you click in the editor. Esc leaves a text field.
+
+The Edit menu next to the File menu has Undo, Redo, Copy, Paste, Duplicate,
+Select all and Delete. Each item does the same as its key, for the place in
+"Edit keys".
+
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
 and the armed track that the keys play. Click it, or press Ctrl+Shift+K, to
@@ -390,12 +400,15 @@ Use an item:
   |-----------------------------|-------------------------------------------------|
   | A track header or a mixer strip | The same as a double-click with this track. |
   | A device box (left or right half) | An effect goes before or after the box.   |
-  | The instrument box          | An instrument replaces it. A preset, a kit or a sample loads into it. |
+  | The instrument box          | An instrument replaces it. A preset, a kit or a sample loads into it. An effect goes into the chain at the drop line. |
   | The "+" at the end of the chain | An effect goes to the end of the chain.     |
   | A clip slot                 | A sample loads into the slot.                   |
-  | A drum pad                  | A sample loads into the pad.                    |
+  | A drum pad                  | A sample loads into the pad. An effect goes into the chain of the pad. |
+  | A rack chain or a pad chain | An effect goes into the chain (on a device: before it). An instrument or a sample goes into a chain of an instrument rack. |
   | The empty area of a view    | A new track with the item.                      |
 
+  A drop where nothing takes the item shows a message with the places that
+  take it. A drop back on the browser does nothing.
 - Right-click: add to the selected track, add to a new track, preview, add
   to or remove from the favorites.
 - Preview of presets: turn on "Preview" and select a track. A click on a
@@ -641,7 +654,7 @@ Keys (when no text field has the focus):
 |-----------------|----------------------------------------------------------------|
 | Delete, Backspace | Remove the selected clip.                                    |
 | Ctrl+D          | Put a copy of the selected clip directly after it.             |
-| Ctrl+C, Ctrl+V  | Copy the selected clip. Paste it on the selected track at the play position. |
+| Ctrl+C, Ctrl+V  | Copy the selected clip. Paste it at the insert position: after the last clicked clip, or at the last click on an empty part of a track (a thin line shows it). Without a click, at the play position. The copy is selected, and the next paste goes after it. |
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
 
@@ -1597,6 +1610,8 @@ Move and copy devices with the mouse:
 - Drag the name of a device to another box. The line in the box shows the
   new place: before the box (left half) or after it (right half).
 - Drop it on the "+" at the end of the chain to move it to the end.
+- Drop it on the instrument box to move it to the chain at the drop line, or
+  on a drum pad to move it into the chain of the pad.
 - Drop it on a track header in the Session view or the Arrangement view, or
   on a mixer strip (also of a return track or the master), to move it to the
   end of the chain of that channel.

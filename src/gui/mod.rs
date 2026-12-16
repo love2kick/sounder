@@ -23,6 +23,7 @@ mod commands;
 mod control_lane;
 mod curves;
 mod devices;
+mod dnd;
 mod drums;
 mod envelope;
 mod file;
@@ -81,7 +82,7 @@ use shortcuts::Shortcut;
 const ACTIVE_FRAME: Duration = Duration::from_millis(16);
 
 /// The frame time when nothing moves. The controller still checks the device and the imports.
-const IDLE_FRAME: Duration = Duration::from_millis(100);
+const IDLE_FRAME: Duration = Duration::from_millis(250);
 
 /// The largest number of messages in the message window.
 const MAX_LOG: usize = 200;
@@ -264,6 +265,9 @@ impl Toast {
 struct SounderApp {
     /// The controller. `None` after the window closed.
     controller: Option<Controller>,
+    /// The key presses of an Edit menu item for the next frame: the place
+    /// that has the edit keys handles them as if the user pressed them.
+    menu_keys: Vec<egui::Event>,
     meters: MeterDisplay,
     /// The limiter gain that the display shows.
     limiter_gain: f32,
@@ -351,6 +355,7 @@ impl SounderApp {
             midi_ports: MidiPorts::default(),
             devices: devices::DevicePanelUi::default(),
             editor_rect: None,
+            menu_keys: Vec::new(),
             startup: screenshot::Startup::from_env(),
             selected_track: None,
             panel_resized: false,
@@ -379,7 +384,11 @@ impl SounderApp {
         if self.settings.saved().detail_tab != tab {
             self.update_settings(move |s| s.detail_tab = tab);
         }
-        self.editor.set_focus(tab == DetailTab::Clip);
+        // The editor gets the keys only after a click in it (or Ctrl+4). A
+        // double-click on a clip in a view leaves the keys to the view.
+        if tab == DetailTab::Devices {
+            self.editor.set_focus(false);
+        }
     }
 
     /// Show the detail area: the tabs, then the devices or the clip editor,
@@ -1152,7 +1161,10 @@ impl SounderApp {
             Shortcut::Session => self.view = View::Session,
             Shortcut::Arrangement => self.view = View::Arrangement,
             Shortcut::Mixer => self.view = View::Mixer,
-            Shortcut::ClipEditor => self.show_detail(DetailTab::Clip),
+            Shortcut::ClipEditor => {
+                self.show_detail(DetailTab::Clip);
+                self.editor.set_focus(true);
+            }
             Shortcut::DevicesTab => self.show_detail(DetailTab::Devices),
             Shortcut::NextDetailTab => {
                 let next = match self.settings.saved().detail_tab {
@@ -1295,6 +1307,17 @@ impl SounderApp {
         {
             self.keyboard.enabled = !self.keyboard.enabled;
         }
+        let owner = key_owner(
+            ctx_wants_text(ui),
+            self.editor.takes_keys(),
+            self.devices.has_selection(),
+            self.view,
+        );
+        ui.separator();
+        ui.label(format!("Edit keys: {owner}")).hint(
+            "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
+             the clip editor or the device panel gives the keys to it. Esc leaves a text field.",
+        );
         let tool = if controller.learn_waiting().is_some() {
             Some("MIDI learn: move a controller")
         } else if controller.key_learn_waiting().is_some() {
@@ -1474,6 +1497,10 @@ impl SounderApp {
 }
 
 impl eframe::App for SounderApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.append(&mut self.menu_keys);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let Some(mut controller) = self.controller.take() else {
@@ -1570,9 +1597,13 @@ impl eframe::App for SounderApp {
 
         let transport_rect = egui::Panel::top("transport")
             .show(ui, |ui| {
-                if let Some(request) = file::menu(ui, &mut self.file) {
+                let mut menu_keys = Vec::new();
+                if let Some(request) =
+                    file::menu(ui, &mut self.file, |ui| menu_keys = edit_menu(ui))
+                {
                     file_request = Some(request);
                 }
+                self.menu_keys.extend(menu_keys);
                 let automation = transport::RecordButtons {
                     arrangement: controller.is_arrangement_recording(),
                     write: controller.automation_write(),
@@ -1740,6 +1771,21 @@ impl eframe::App for SounderApp {
             }
         });
 
+        // A browser item or a device that no target took: say where it can go.
+        // A drop back on the browser cancels the drag without a message.
+        let over_browser = ctx
+            .pointer_interact_pos()
+            .is_some_and(|position| browser_rect.is_some_and(|rect| rect.contains(position)));
+        if !over_browser && dnd::dropped_nowhere::<browser::BrowserDrag, devices::DeviceDrag>(&ctx)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Info,
+                text: "Nothing takes the drop here. Drop the item on a track, a device chain, \
+                       a slot or a pad."
+                    .into(),
+            });
+        }
+
         // A file dropped on a clip slot goes into the slot. An audio file dropped
         // on an audio track of the timeline, or a MIDI file dropped on a MIDI
         // track, makes a clip there. Other files make new tracks.
@@ -1898,6 +1944,49 @@ impl eframe::App for SounderApp {
                     self.editor.open(clip);
                     continue;
                 }
+                Action::CopyClip(id) => {
+                    let name = controller
+                        .project()
+                        .clip(id)
+                        .map(|(_, clip)| clip.name.clone())
+                        .unwrap_or_default();
+                    match controller.copy_clip(id) {
+                        Ok(()) => self.add_notice(Notice {
+                            kind: NoticeKind::Info,
+                            text: format!(
+                                "Copied clip {name}. Ctrl+V pastes it after the selection."
+                            ),
+                        }),
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                Action::PasteClip(track, at) => {
+                    match controller.paste_clip(track, at) {
+                        Ok(id) => {
+                            let tempo = controller.settings().tempo;
+                            if let Some((_, clip)) = controller.project().clip(id) {
+                                let (start, end) = (clip.start(), clip.end(tempo));
+                                self.arrangement.select_pasted(track, id, start, end);
+                            }
+                            self.editor.open(ClipRef::Timeline(id));
+                            let bar = sounder_core::time::MusicalPosition::from_ticks(
+                                at,
+                                controller.settings().time_signature,
+                            )
+                            .bar;
+                            self.show_toast(format!("Pasted at bar {bar}"), ClipRef::Timeline(id));
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
                 Action::ShowDetail(tab) => {
                     self.show_detail(tab);
                     continue;
@@ -2048,6 +2137,78 @@ impl eframe::App for SounderApp {
 }
 
 /// Give the text of the computer keyboard in the status bar, for example
+/// Show the Edit menu. Give the key presses of the chosen item: the place
+/// that has the edit keys (see the status bar) handles them in the next frame.
+fn edit_menu(ui: &mut Ui) -> Vec<egui::Event> {
+    const ITEMS: [(&str, &str, Key, bool); 7] = [
+        ("Undo", "Ctrl+Z", Key::Z, false),
+        ("Redo", "Ctrl+Shift+Z", Key::Z, true),
+        ("Copy", "Ctrl+C", Key::C, false),
+        ("Paste", "Ctrl+V", Key::V, false),
+        ("Duplicate", "Ctrl+D", Key::D, false),
+        ("Select all", "Ctrl+A", Key::A, false),
+        ("Delete", "Delete", Key::Delete, false),
+    ];
+    let mut events = Vec::new();
+    ui.menu_button("Edit", |ui| {
+        for (name, keys, key, shift) in ITEMS {
+            if ui
+                .add(egui::Button::new(name).shortcut_text(keys))
+                .clicked()
+            {
+                events = key_events(key, key != Key::Delete, shift);
+                ui.close();
+            }
+        }
+    })
+    .response
+    .hint("Undo, copy and paste. They act on the place that has the edit keys (status bar).");
+    events
+}
+
+/// The press and the release of `key` with Ctrl (`command`) and Shift.
+fn key_events(key: Key, command: bool, shift: bool) -> Vec<egui::Event> {
+    let modifiers = egui::Modifiers {
+        command,
+        ctrl: command,
+        shift,
+        ..Default::default()
+    };
+    [true, false]
+        .into_iter()
+        .map(|pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        })
+        .collect()
+}
+
+/// Tell if a text field has the keys.
+fn ctx_wants_text(ui: &Ui) -> bool {
+    ui.ctx().egui_wants_keyboard_input()
+}
+
+/// The name of the place that gets the edit keys (Delete, Ctrl+C, Ctrl+V):
+/// a text field, the clip editor, the device panel, or the view.
+fn key_owner(text: bool, editor: bool, device: bool, view: View) -> &'static str {
+    if text {
+        "text field"
+    } else if editor {
+        "clip editor"
+    } else if device {
+        "device"
+    } else {
+        match view {
+            View::Session => "Session",
+            View::Arrangement => "Arrangement",
+            View::Mixer => "Mixer",
+        }
+    }
+}
+
 /// `Keys: C3 · vel 100 → 12 Lead`. `target` is the armed track.
 fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> String {
     if !enabled {
@@ -2251,6 +2412,17 @@ mod tests {
         assert_eq!(toast(NoticeKind::Error, None).seconds(), TOAST_SECONDS);
         let clip = Some(ClipRef::Slot(TrackId(1), 0));
         assert_eq!(toast(NoticeKind::Info, clip).seconds(), TOAST_SECONDS);
+    }
+
+    #[test]
+    fn edit_keys_go_to_the_place_of_the_last_click() {
+        assert_eq!(key_owner(true, true, true, View::Session), "text field");
+        assert_eq!(key_owner(false, true, true, View::Session), "clip editor");
+        assert_eq!(key_owner(false, false, true, View::Session), "device");
+        assert_eq!(
+            key_owner(false, false, false, View::Arrangement),
+            "Arrangement"
+        );
     }
 
     #[test]

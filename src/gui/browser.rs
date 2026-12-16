@@ -469,6 +469,7 @@ fn add_text(place: Place) -> String {
         Place::Chain(ChannelTarget::Return(id), _) => format!("Add to return {id}"),
         Place::Chain(ChannelTarget::Master, _) => "Add to the master".to_owned(),
         Place::Slot(track, scene) => format!("Load into slot {} of track {track}", scene + 1),
+        Place::RackChain(..) => "Add to the chain".to_owned(),
         Place::NewTrack => "Add to a new track".to_owned(),
     }
 }
@@ -515,7 +516,7 @@ pub fn accept_drop(ui: &Ui, response: &Response, place: Place, actions: &mut Vec
             egui::StrokeKind::Inside,
         );
     }
-    match response.dnd_release_payload::<BrowserDrag>() {
+    match super::dnd::take::<BrowserDrag>(response) {
         Some(drag) => {
             actions.push(Action::UseItem(drag.0.clone(), place));
             true

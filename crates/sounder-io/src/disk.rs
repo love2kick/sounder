@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -34,6 +34,10 @@ pub const STREAM_SLOTS: usize = (READ_AHEAD_CHUNKS + 2 * EDGE_CHUNKS) as usize +
 
 /// The sleep time of the thread when no chunk is to load.
 const IDLE_SLEEP: Duration = Duration::from_millis(5);
+
+/// The longest wait for a new stream while the thread has none. It is also
+/// the longest time until the thread sees the stop flag.
+const NO_STREAM_WAIT: Duration = Duration::from_millis(100);
 
 /// The size of one sample in a cache file.
 const SAMPLE_BYTES: usize = 4;
@@ -178,6 +182,14 @@ fn wanted_chunks(cache: &StreamCache) -> Vec<u64> {
 fn run(receiver: &Receiver<Stream>, stop: &AtomicBool) {
     let mut streams: Vec<Stream> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
+        if streams.is_empty() {
+            // Nothing to load: wait for a stream instead of a wake-up each 5 ms.
+            match receiver.recv_timeout(NO_STREAM_WAIT) {
+                Ok(stream) => streams.push(stream),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
         streams.extend(receiver.try_iter());
         // The thread has the only reference: no player reads this cache now.
         streams.retain(|stream| Arc::strong_count(&stream.cache) > 1);

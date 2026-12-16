@@ -205,8 +205,8 @@ fn pads(
                     ink,
                 );
                 let hover = format!(
-                    "Pad {} · {note}: {name}. Click to play and select. Drop a sample here. \
-                     Right-click for the menu.",
+                    "Pad {} · {note}: {name}. Click to play and select. Drop a sample, an effect or a device \
+                     here. Right-click for the menu.",
                     pad + 1
                 );
                 let down =
@@ -220,6 +220,14 @@ fn pads(
                     actions.push(Action::PreviewPad(track, pad, 0));
                 }
                 super::browser::accept_drop(ui, &response, Place::Pad(track, pad), actions);
+                if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(&response) {
+                    actions.push(Action::MoveDeviceToChain {
+                        device: drag.0,
+                        chain: sounder_model::ChainRef::Pad(track, pad),
+                        position: None,
+                        copy: ui.input(|i| i.modifiers.command),
+                    });
+                }
                 response.hint(hover).context_menu(|ui| {
                     pad_menu(ui, track, instrument, pad, clipboard, clipboard_id, actions);
                 });

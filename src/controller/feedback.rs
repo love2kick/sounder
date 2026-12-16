@@ -27,6 +27,9 @@ const SPECTRUM_INTERVAL: Duration = Duration::from_millis(30);
 /// The number of the newest instrument samples that the controller keeps for the scope.
 pub const WAVE_SAMPLES: usize = 4096;
 
+/// The level under which the scope sees silence (about -90 dB).
+const SILENCE: f32 = 3.2e-5;
+
 /// The feedback state of the controller. See the module documentation.
 pub(crate) struct Feedback {
     devices: HashMap<DeviceId, DeviceStatus>,
@@ -47,6 +50,9 @@ pub(crate) struct Feedback {
     instrument_spectrum: Spectrum,
     /// The newest samples of the instrument, at most [`WAVE_SAMPLES`].
     wave: Vec<f32>,
+    /// Tells if the last samples of the instrument had sound: the scope
+    /// picture changes and the window must draw it again.
+    wave_live: bool,
     /// The instrument samples since the last analysis.
     instrument_samples: Vec<f32>,
 }
@@ -65,12 +71,25 @@ impl Default for Feedback {
             instrument_scope: None,
             instrument_spectrum: Spectrum::default(),
             wave: Vec::new(),
+            wave_live: false,
             instrument_samples: Vec::new(),
         }
     }
 }
 
 impl Feedback {
+    /// Add the instrument samples from index `start` of `instrument_samples`
+    /// to the scope wave. The wave is live while the new samples have sound.
+    fn push_wave(&mut self, start: usize) {
+        let new = &self.instrument_samples[start..];
+        if !new.is_empty() {
+            self.wave_live = new.iter().any(|s| s.abs() > SILENCE);
+        }
+        self.wave.extend_from_slice(new);
+        let excess = self.wave.len().saturating_sub(WAVE_SAMPLES);
+        self.wave.drain(..excess);
+    }
+
     /// Keep the meter values of an effect device.
     pub(crate) fn device(&mut self, id: DeviceId, status: DeviceStatus) {
         self.devices.insert(id, status);
@@ -155,6 +174,12 @@ impl Controller {
         (self.feedback.instrument_scope == Some(track)).then_some(self.feedback.wave.as_slice())
     }
 
+    /// Tell if the scope of the instrument of `track` changes: the last
+    /// samples had sound. A silent instrument needs no new picture.
+    pub fn instrument_wave_live(&self, track: TrackId) -> bool {
+        self.feedback.instrument_scope == Some(track) && self.feedback.wave_live
+    }
+
     /// The spectrum of the instrument of `track`, if the scope shows it.
     pub fn instrument_spectrum(&self, track: TrackId) -> Option<&Spectrum> {
         (self.feedback.instrument_scope == Some(track))
@@ -182,11 +207,7 @@ impl Controller {
         audio
             .engine
             .read_instrument_scope(&mut feedback.instrument_samples);
-        feedback
-            .wave
-            .extend_from_slice(&feedback.instrument_samples[start..]);
-        let excess = feedback.wave.len().saturating_sub(WAVE_SAMPLES);
-        feedback.wave.drain(..excess);
+        feedback.push_wave(start);
         let elapsed = feedback.last_analysis.elapsed();
         if elapsed < SPECTRUM_INTERVAL {
             return;
@@ -221,6 +242,23 @@ mod tests {
     use sounder_engine::{DeviceId, InstrumentStatus, TrackId};
 
     use crate::controller::offline_controller;
+
+    #[test]
+    fn silent_instrument_does_not_keep_the_scope_live() {
+        let mut feedback = super::Feedback::default();
+        // Ten blocks of zeros, as the engine sends while nothing plays.
+        for _ in 0..10 {
+            let start = feedback.instrument_samples.len();
+            feedback.instrument_samples.extend([0.0; 256]);
+            feedback.push_wave(start);
+        }
+        assert!(!feedback.wave.is_empty());
+        assert!(!feedback.wave_live);
+        let start = feedback.instrument_samples.len();
+        feedback.instrument_samples.extend([0.0, 0.3, -0.2]);
+        feedback.push_wave(start);
+        assert!(feedback.wave_live);
+    }
 
     #[test]
     fn note_starts_light_the_activity_mark() {

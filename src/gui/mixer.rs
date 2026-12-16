@@ -543,7 +543,7 @@ pub fn accept_track_drop(ui: &Ui, response: &Response, index: usize, actions: &m
         ui.painter()
             .vline(x, rect.y_range(), ui.visuals().selection.stroke);
     }
-    if response.dnd_release_payload::<TrackDrag>().is_some() {
+    if super::dnd::take::<TrackDrag>(response).is_some() {
         let index = if after { index + 1 } else { index };
         actions.push(Action::Routing(RoutingAction::MoveTrack(payload.0, index)));
     }

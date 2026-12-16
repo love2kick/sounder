@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{ChannelTarget, Command, DeviceKind, InstrumentKind, TrackId};
+use sounder_model::ChainRef;
 use sounder_plugin::Owner;
 
 use super::{Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind};
@@ -24,6 +25,8 @@ pub enum Place {
     Track(TrackId),
     /// A position in the device chain of a channel, or its end (`None`).
     Chain(ChannelTarget, Option<usize>),
+    /// A position in a rack chain or a pad chain, or its end (`None`).
+    RackChain(ChainRef, Option<usize>),
     /// A clip slot (track, scene index).
     Slot(TrackId, usize),
     /// A drum pad (track, pad).
@@ -74,6 +77,21 @@ impl Controller {
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _) => Some(track),
+            Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
+                match choice {
+                    InstrumentChoice::Builtin(kind) => {
+                        self.set_chain_instrument(track, chain, Some(*kind))?;
+                    }
+                    InstrumentChoice::Plugin(id) => self.set_chain_plugin(track, chain, id)?,
+                }
+                return Ok(Owner::Instrument(track));
+            }
+            Place::RackChain(..) => {
+                return Err(
+                    "Drop an instrument on an instrument, a track or an instrument rack chain."
+                        .into(),
+                );
+            }
             Place::Chain(..) | Place::NewTrack => None,
         };
         match track {
@@ -100,9 +118,17 @@ impl Controller {
                 return Err("Drop an effect on a track or a device chain.".into());
             }
             Place::Chain(target, position) => (target, position),
-            Place::Track(track) | Place::Slot(track, _) | Place::Pad(track, _) => {
-                (ChannelTarget::Track(track), None)
+            Place::RackChain(chain, position) => {
+                return self
+                    .insert_chain_device(chain, position, choice)
+                    .map(Owner::Device);
             }
+            Place::Pad(track, pad) => {
+                return self
+                    .insert_chain_device(ChainRef::Pad(track, pad), None, choice)
+                    .map(Owner::Device);
+            }
+            Place::Track(track) | Place::Slot(track, _) => (ChannelTarget::Track(track), None),
             Place::NewTrack => {
                 let midi_effect = matches!(choice, DeviceChoice::Builtin(kind) if kind.is_midi());
                 let new = if midi_effect {
@@ -160,6 +186,7 @@ impl Controller {
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _)
+            | Place::RackChain(ChainRef::Pad(track, _), _)
             | Place::Replace(Owner::Instrument(track)) => Some(track),
             _ => None,
         };
@@ -184,7 +211,12 @@ impl Controller {
             Place::Track(track)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Replace(Owner::Instrument(track)) => track,
-            Place::Chain(..) | Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
+            Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
+                return self.load_chain_sample(track, chain, path);
+            }
+            Place::Chain(..)
+            | Place::RackChain(..)
+            | Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
                 return Err("Drop a sample on a track, a slot or a pad.".into());
             }
         };
@@ -339,6 +371,42 @@ mod tests {
         assert!(c.project().tracks()[1].is_midi());
         // A MIDI effect does not go on an audio track.
         assert!(c.use_item(&arp, Place::Track(audio)).is_err());
+    }
+
+    #[test]
+    fn effects_go_into_rack_chains_and_pad_chains() {
+        let mut c = controller();
+        let audio = c.add_track(NewTrack::Audio, None).unwrap();
+        let rack = c
+            .insert_device(
+                ChannelTarget::Track(audio),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::AudioRack),
+            )
+            .unwrap();
+        c.add_rack_chain(sounder_model::RackOwner::Device(rack))
+            .unwrap();
+        let eq = BrowserItem::Effect(DeviceChoice::Builtin(DeviceKind::Eq));
+        c.use_item(&eq, Place::RackChain(ChainRef::Rack(rack, 0), None))
+            .unwrap();
+        let chain = c.project().chain(ChainRef::Rack(rack, 0)).unwrap();
+        assert_eq!(chain[0].kind, DeviceKind::Eq);
+        // An effect on a pad goes into the chain of the pad.
+        let drums = c
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Drums))),
+                None,
+            )
+            .unwrap();
+        c.use_item(&eq, Place::Pad(drums, 3)).unwrap();
+        let pad = c.project().chain(ChainRef::Pad(drums, 3)).unwrap();
+        assert_eq!(pad[0].kind, DeviceKind::Eq);
+        // A sample has no place in an effect rack chain.
+        let sample = BrowserItem::Sample("kick.wav".into());
+        assert!(
+            c.use_item(&sample, Place::RackChain(ChainRef::Rack(rack, 0), None))
+                .is_err()
+        );
     }
 
     #[test]

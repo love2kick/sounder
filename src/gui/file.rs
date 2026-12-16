@@ -159,8 +159,9 @@ pub fn title(name: &str, dirty: bool) -> String {
     format!("{name}{mark} — Sounder")
 }
 
-/// Show the File menu. Gives the request of a clicked item.
-pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
+/// Show the File menu, then the menus of `more` in the same menu bar. Gives
+/// the request of a clicked File item.
+pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Option<FileRequest> {
     let mut request = None;
     egui::MenuBar::new().ui(ui, |ui| {
         let response = ui.menu_button("File", |ui| {
@@ -221,6 +222,7 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
             file.recent = crate::project_io::recent_projects();
             file.templates = crate::project_io::templates();
         }
+        more(ui);
     });
     request
 }

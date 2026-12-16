@@ -312,7 +312,7 @@ where
                 StrokeKind::Inside,
             );
         }
-        if let Some(source) = response.dnd_release_payload::<ModSource>() {
+        if let Some(source) = super::dnd::take::<ModSource>(&response) {
             actions.extend(add_slot(self.track, self.values, source.0, index));
         }
     }
@@ -651,7 +651,9 @@ pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
         }
     };
     graphs::cycle(ui, vec2(SCOPE_SIZE[0], SCOPE_SIZE[1]), &points, None).hint(hint);
-    if controller.settings().playing || !wave.is_empty() {
+    // Draw again only while the synth sounds: zeros from a silent synth do
+    // not change the picture.
+    if controller.instrument_wave_live(track) {
         ui.ctx().request_repaint();
     }
 }

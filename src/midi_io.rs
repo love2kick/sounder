@@ -29,6 +29,9 @@ use sounder_io::midi::{MidiInputDevice, MidiOutputDevice, MidiPort};
 /// The sleep time of the output thread between two checks of the queue.
 const OUTPUT_POLL: Duration = Duration::from_millis(1);
 
+/// The sleep time of the output thread while no output port is open.
+const IDLE_OUTPUT_POLL: Duration = Duration::from_millis(20);
+
 /// The largest number of open input ports and of open output ports.
 pub const MAX_PORTS: usize = 32;
 
@@ -378,8 +381,18 @@ fn run_output(
                 }
             }
         }
-        thread::sleep(OUTPUT_POLL);
+        thread::sleep(output_poll(outputs));
     }
+}
+
+/// Give the sleep time of the output thread: short while a port is open,
+/// long while no port is open (the messages go nowhere then).
+fn output_poll(outputs: &Mutex<Vec<Option<MidiOutputDevice>>>) -> Duration {
+    let open = outputs
+        .lock()
+        .map(|outputs| outputs.iter().any(Option::is_some))
+        .unwrap_or(false);
+    if open { OUTPUT_POLL } else { IDLE_OUTPUT_POLL }
 }
 
 #[cfg(test)]

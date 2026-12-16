@@ -71,6 +71,12 @@ const CHILD_POLL: Duration = Duration::from_micros(50);
 /// The number of spins of the child before it sleeps.
 const CHILD_SPINS: u32 = 2_000;
 
+/// The number of short sleeps (about 10 ms) before the child sleeps longer.
+const CHILD_SHORT_SLEEPS: u32 = 200;
+
+/// The sleep of the child when no block came for a while (the audio stopped).
+const CHILD_IDLE_POLL: Duration = Duration::from_millis(1);
+
 /// The block states.
 const IDLE: u32 = 0;
 const REQUEST: u32 = 1;
@@ -935,15 +941,14 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
     let mut input = [[0.0f32; BLOCK_FRAMES]; 2];
     let mut output = [[0.0f32; BLOCK_FRAMES]; 2];
     let mut next = 0u64;
-    let mut spins = 0;
+    let mut spins: u32 = 0;
     while block.quit.load(Ordering::Acquire) == 0 {
         let slot = &block.slots[(next % SLOTS as u64) as usize];
         if slot.state.load(Ordering::Acquire) != REQUEST {
-            spins += 1;
-            if spins < CHILD_SPINS {
-                std::hint::spin_loop();
-            } else {
-                thread::sleep(CHILD_POLL);
+            spins = spins.saturating_add(1);
+            match child_pause(spins) {
+                Some(pause) => thread::sleep(pause),
+                None => std::hint::spin_loop(),
             }
             continue;
         }
@@ -996,9 +1001,33 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
     }
 }
 
+/// Give the pause of the child after `spins` checks without a new block:
+/// none (a spin) at first, then short sleeps, then long sleeps when the audio
+/// stopped. A wake-up each 50 µs costs CPU while nothing plays.
+fn child_pause(spins: u32) -> Option<Duration> {
+    if spins < CHILD_SPINS {
+        None
+    } else if spins < CHILD_SPINS + CHILD_SHORT_SLEEPS {
+        Some(CHILD_POLL)
+    } else {
+        Some(CHILD_IDLE_POLL)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_sleeps_longer_when_no_block_comes() {
+        assert_eq!(child_pause(1), None);
+        assert_eq!(child_pause(CHILD_SPINS), Some(CHILD_POLL));
+        assert_eq!(
+            child_pause(CHILD_SPINS + CHILD_SHORT_SLEEPS),
+            Some(CHILD_IDLE_POLL)
+        );
+        assert_eq!(child_pause(u32::MAX), Some(CHILD_IDLE_POLL));
+    }
 
     #[test]
     fn lag_covers_one_callback_and_one_block() {

@@ -77,16 +77,23 @@ Result: date ____ · pass / fail · note ____
 
 ### W-003 Browser
 
-Source: phases 26, 40.
+Source: phases 26, 40, 54.
 
 1. Show the browser (Ctrl+Alt+B). Press Ctrl+F and type `reverb`.
 2. Double-click an effect: it goes to the selected track.
-3. Drag items to a track header, to a device chain, to an empty slot and to a drum pad.
-4. Drag an instrument onto an instrument box (hot-swap).
-5. Turn on "Preview". Click an audio file, then a synth preset of "Synth · Pad".
+3. Drag items to a track header, to a mixer strip, to a device chain, to an empty slot, to a
+   drum pad, to a rack chain and to the "+ Effect" button of a pad chain.
+4. Drag an effect from the browser onto the instrument box and onto a knob of the synth.
+5. Drag a device from the chain onto the instrument box and onto a drum pad.
+6. Drag an instrument onto an instrument box (hot-swap).
+7. Drag an effect and drop it on an empty place of the browser, then on the transport bar.
+8. Turn on "Preview". Click an audio file, then a synth preset of "Synth · Pad".
 
-Expected: each drop puts the item at the drop place, the hot-swap keeps the track, and the
-preview plays the file and the preset (a chord for pad presets).
+Expected: each drop puts the item at the drop place. An effect on the instrument or on a
+knob goes into the chain at the drop line. A device or an effect on a pad goes into the pad
+chain. A drop on the browser does nothing. A drop on the transport bar shows the message
+"Nothing takes the drop here". The hot-swap keeps the track, and the preview plays the file
+and the preset (a chord for pad presets).
 
 Result: date ____ · pass / fail · note ____
 
@@ -283,16 +290,20 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48.
+Source: phases 30, 48, 54.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
 3. In an automation lane, draw points (draw mode), select points with a box, bend a curve.
 4. Ctrl+click two clips and change both.
 5. Open the groove menu of a MIDI clip and select a groove of the pool.
+6. Put the transport at bar 1. Click a clip at bar 1. Press Ctrl+C, then Ctrl+V twice.
+7. Click an empty place of a row at bar 9. Press Ctrl+V. Use Edit → Paste in the menu bar.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
-clip plays with the groove while the notes in the editor do not change.
+clip plays with the groove while the notes in the editor do not change. Each paste puts a
+copy after the selected clip or at the clicked place, selects it, and shows "Pasted at bar
+N". A thin line in the row shows the place of the next paste.
 
 Result: date ____ · pass / fail · note ____
 
@@ -394,15 +405,19 @@ Result: date ____ · pass / fail · note ____
 
 ### K-003 Clip editor keys
 
-Source: phases 34, 35, 36.
+Source: phases 34, 35, 36, 54.
 
-1. Click in the piano roll. Select a note.
-2. Use Up, Down, Left, Right, Shift+Left, Shift+Right, Alt+Left and Alt+Right.
-3. Use Tab, Shift+Tab, 1 to 9, 0, B and Esc.
-4. Use Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+D, Delete, Ctrl+U, Ctrl+Shift+U, Ctrl+E and Ctrl+L.
+1. Double-click a timeline clip. Press Ctrl+C and Ctrl+V. Look at "Edit keys" in the status
+   bar.
+2. Click in the piano roll. Select a note.
+3. Use Up, Down, Left, Right, Shift+Left, Shift+Right, Alt+Left and Alt+Right.
+4. Use Tab, Shift+Tab, 1 to 9, 0, B and Esc.
+5. Use Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+D, Delete, Ctrl+U, Ctrl+Shift+U, Ctrl+E and Ctrl+L.
 
-Expected: each key does the edit of the user guide (section 7), and the Session and
-Arrangement views do not get the keys while the editor has the focus.
+Expected: in step 1 the clip is copied (not the notes) and "Edit keys: Arrangement" shows.
+After the click in step 2 it shows "Edit keys: clip editor". Each key does the edit of the
+user guide (section 7), and the Session and Arrangement views do not get the keys while the
+editor has the focus.
 
 Result: date ____ · pass / fail · note ____
 
@@ -615,16 +630,20 @@ Result: date ____ · pass / fail · note ____
 
 ### A-001 Real-time priority and worker threads
 
-Source: phases 13, 52.
+Source: phases 13, 52, 54.
 
 1. Start Sounder on a real audio device. Type `info` in the console (`--console`) or in the
    palette (`> info`).
 2. Play a project with many tracks while another program uses the CPU.
 3. Set Settings → Worker threads to 3. Play again.
 4. Start with `SOUNDER_FRAME_STATS=5` and look at the frame times in the log.
+5. Stop the transport. Select a MIDI track with the synth, so its panel shows. Do nothing
+   for 10 s and look at Sounder in `top`.
 
 Expected: `info` shows "Real-time: on". No dropout in steps 2 and 3. Write which worker
-setting gives fewer dropouts. The frame time stays under 16 ms.
+setting gives fewer dropouts. The frame time stays under 16 ms. In step 5 the log shows
+about 4 frames per second, and Sounder uses less than 3 % of a core plus the audio thread
+(the "CPU" figure of the status bar).
 
 Result: date ____ · pass / fail · note ____
 

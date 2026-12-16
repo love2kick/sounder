@@ -147,6 +147,10 @@ pub struct ArrangementUi {
     selected: Option<ClipId>,
     /// The selected track: the target of a paste.
     selected_track: Option<TrackId>,
+    /// The insert position of a paste in ticks: the last click on an empty
+    /// place of a row, or the end of the last clicked clip. `None` uses the
+    /// play position.
+    insert: Option<f64>,
     drag: Option<ClipDrag>,
     /// The start of a loop drag on the ruler, in ticks.
     loop_drag: Option<f64>,
@@ -210,6 +214,7 @@ impl Default for ArrangementUi {
             snap: Quantization::Quarter,
             follow: true,
             selected: None,
+            insert: None,
             selected_track: None,
             drag: None,
             loop_drag: None,
@@ -282,6 +287,25 @@ impl ArrangementUi {
     }
 
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
+    /// Select a pasted clip from `start` to `end` on `track`, put the insert
+    /// position at its end (the next paste goes after it), and scroll to it if
+    /// it is out of view.
+    pub fn select_pasted(&mut self, track: TrackId, clip: ClipId, start: f64, end: f64) {
+        self.selected = Some(clip);
+        self.extra.clear();
+        self.selected_track = Some(track);
+        self.insert = Some(end);
+        let visible = f64::from(self.timeline.width()) / self.points_per_tick();
+        if visible > 0.0 && (start < self.scroll || end > self.scroll + visible) {
+            self.scroll = (start - visible / 8.0).max(0.0);
+        }
+    }
+
+    /// The position of the next paste: the insert position, else `play`.
+    fn paste_position(&self, play: f64) -> f64 {
+        self.insert.unwrap_or(play)
+    }
+
     /// Tell if a clip is selected.
     pub fn has_selected_clip(&self) -> bool {
         self.selected.is_some()
@@ -518,6 +542,7 @@ pub fn show(
             state.selected_track = Some(track.id);
             state.selected = None;
             state.extra.clear();
+            state.insert = pointer_tick;
             actions.push(Action::SelectTrack(track.id));
         }
         // A double-click on a MIDI track makes a clip, on an audio track it moves the play position.
@@ -535,6 +560,19 @@ pub fn show(
             draw_new_clip(ui, state, &row, track.id, pointer_tick, signature, actions);
         }
         super::browser::accept_drop(ui, &row, Place::Track(track.id), actions);
+        // The insert position of a paste: a thin line in the selected row.
+        if state.selected_track == Some(track.id)
+            && let Some(insert) = state.insert
+        {
+            let x = state.x_of(insert);
+            if state.timeline.x_range().contains(x) {
+                ui.painter().vline(
+                    x,
+                    rect.y_range(),
+                    Stroke::new(1.0, ui.visuals().selection.stroke.color),
+                );
+            }
+        }
         // The menu keeps the place of the right-click: the pointer moves to the menu.
         if row.secondary_clicked()
             && let Some(position) = row.interact_pointer_pos()
@@ -2131,6 +2169,8 @@ fn clip_block(
             actions.push(Action::SelectClip(ClipRef::Timeline(clip.id)));
         }
         state.selected_track = Some(track.id);
+        // A paste goes after the clicked clip, as a copy of it would.
+        state.insert = Some(clip.end(settings.tempo));
     }
     let is_midi = matches!(clip.content, TimelineContent::Midi(_));
     if response.double_clicked() {
@@ -2600,13 +2640,30 @@ fn keyboard(
         }
     }
     if paste && let Some(track) = state.selected_track {
-        actions.push(Action::PasteClip(track, settings.position));
+        actions.push(Action::PasteClip(
+            track,
+            state.paste_position(settings.position),
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_goes_to_the_insert_position_and_moves_it() {
+        let mut state = ArrangementUi::default();
+        // Without a click the paste uses the play position.
+        assert_eq!(state.paste_position(0.0), 0.0);
+        // A click on a clip from 0 to 1920 puts the insert position at its end.
+        state.insert = Some(1920.0);
+        assert_eq!(state.paste_position(0.0), 1920.0);
+        // The pasted clip is selected, and the next paste goes after it.
+        state.select_pasted(TrackId(1), ClipId(7), 1920.0, 3840.0);
+        assert_eq!(state.selected, Some(ClipId(7)));
+        assert_eq!(state.paste_position(0.0), 3840.0);
+    }
 
     #[test]
     fn new_clips_follow_the_snap() {
