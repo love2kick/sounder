@@ -33,6 +33,8 @@ pub struct Call {
     pub tool: String,
     /// The tool input.
     pub args: Map<String, Value>,
+    /// The name of the agent program from the MCP handshake, or `None`.
+    pub client: Option<String>,
     /// The channel for the answer. A dropped sender gives the agent an error.
     pub reply: oneshot::Sender<Answer>,
 }

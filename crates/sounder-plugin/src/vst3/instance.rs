@@ -204,6 +204,25 @@ impl Vst3Instance {
             .collect()
     }
 
+    /// Give the controller the new value of `param` (a plain value of the
+    /// device) that Sounder sent to the processor, so that the controller
+    /// and a plugin window show it.
+    pub(crate) fn set_controller_value(&self, param: &PluginParam, value: f32) {
+        let Some(controller) = &self.controller else {
+            return;
+        };
+        let range = param.max - param.min;
+        let normalized = if range > 0.0 {
+            f64::from(((value - param.min) / range).clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        // SAFETY: valid controller. The call is on the UI thread, like all controller calls.
+        unsafe {
+            controller.setParamNormalized(param.id, normalized);
+        }
+    }
+
     /// Give the parameter edits of the controller since the last call (as
     /// parameter ID and normalized value) and the restart flags.
     pub(crate) fn poll(&self) -> (Vec<(ParamID, f64)>, i32) {

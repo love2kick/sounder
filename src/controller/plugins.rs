@@ -26,7 +26,9 @@ const SCAN_CACHE_NAME: &str = "clap-scan.ron";
 pub(crate) struct PluginScan {
     /// The folder of the scan cache, or `None` for no cache.
     cache_dir: Option<PathBuf>,
-    running: Option<Receiver<Catalog>>,
+    running: Option<Receiver<ScanMessage>>,
+    /// The file that the running scan reads now.
+    progress: Option<ScanState>,
 }
 
 impl PluginScan {
@@ -34,8 +36,37 @@ impl PluginScan {
         Self {
             cache_dir,
             running: None,
+            progress: None,
         }
     }
+}
+
+/// The progress of a running plugin scan, for the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanState {
+    /// The number of files that the scan read.
+    pub done: usize,
+    /// The number of plugin files in the folders.
+    pub total: usize,
+    /// The name of the file that the scan reads now.
+    pub file: String,
+}
+
+/// A message of the scan thread.
+enum ScanMessage {
+    Progress(ScanState),
+    Done(Catalog),
+}
+
+/// Which files a scan reads again instead of taking the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rescan {
+    /// Take the cache for files that did not change.
+    Changed,
+    /// Read all files again.
+    All,
+    /// Read this file again, take the cache for the other files.
+    File(PathBuf),
 }
 
 /// Scan the standard plugin folders and the folder of the plugins that come
@@ -43,6 +74,16 @@ impl PluginScan {
 ///
 /// `cache` is the scan cache file. `rescan` ignores the cache.
 pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
+    let rescan = if rescan { Rescan::All } else { Rescan::Changed };
+    scan_catalog_with(cache, &rescan, &mut |_| {})
+}
+
+/// Scan like [`scan_catalog`], with the files of `rescan` and a `progress` callback.
+fn scan_catalog_with(
+    cache: Option<&std::path::Path>,
+    rescan: &Rescan,
+    progress: &mut dyn FnMut(catalog::ScanProgress<'_>),
+) -> Catalog {
     let scanner = match std::env::current_exe() {
         Ok(program) => Scanner::Isolated {
             program,
@@ -55,7 +96,12 @@ pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
     };
     let mut folders = catalog::standard_folders();
     folders.extend(bundled_folder());
-    catalog::scan(&folders, &scanner, cache, rescan)
+    let again = |path: &std::path::Path| match rescan {
+        Rescan::Changed => false,
+        Rescan::All => true,
+        Rescan::File(file) => file == path,
+    };
+    catalog::scan_with(&folders, &scanner, cache, &again, progress)
 }
 
 /// Give the folder of the plugins that come with Sounder: `plugins` next to
@@ -77,6 +123,12 @@ impl Controller {
     /// `rescan` reads all files again and ignores the scan cache. The result
     /// comes as a notice.
     pub fn start_plugin_scan(&mut self, rescan: bool) {
+        self.start_scan(if rescan { Rescan::All } else { Rescan::Changed });
+    }
+
+    /// Start a scan in a worker thread that reads the files of `rescan` again.
+    /// Nothing happens while a scan runs.
+    pub fn start_scan(&mut self, rescan: Rescan) {
         if self.plugin_scan.running.is_some() {
             return;
         }
@@ -87,10 +139,30 @@ impl Controller {
             .map(|dir| dir.join(SCAN_CACHE_NAME));
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
+            let progress_tx = tx.clone();
+            let catalog = scan_catalog_with(cache.as_deref(), &rescan, &mut |p| {
+                let file = p.path.file_name().map_or_else(
+                    || p.path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                // The receiver is gone only when Sounder stops.
+                let _ = progress_tx.send(ScanMessage::Progress(ScanState {
+                    done: p.done,
+                    total: p.total,
+                    file,
+                }));
+            });
             // The receiver is gone only when Sounder stops.
-            let _ = tx.send(scan_catalog(cache.as_deref(), rescan));
+            let _ = tx.send(ScanMessage::Done(catalog));
         });
         self.plugin_scan.running = Some(rx);
+        self.plugin_scan.progress = None;
+    }
+
+    /// The progress of the running plugin scan, or `None` if no scan runs or
+    /// the scan has not found the files yet.
+    pub fn plugin_scan_progress(&self) -> Option<&ScanState> {
+        self.plugin_scan.progress.as_ref()
     }
 
     /// Scan the plugin folders now and wait for the result.
@@ -137,6 +209,12 @@ impl Controller {
     /// in time, or `None` for a plugin in the Sounder process.
     pub fn plugin_dropouts(&self, owner: Owner) -> Option<u64> {
         self.plugins.dropouts(owner)
+    }
+
+    /// The number of crashes and hangs of the plugin process of `owner`
+    /// since Sounder started.
+    pub fn plugin_crashes(&self, owner: Owner) -> u32 {
+        self.plugins.crash_count(owner)
     }
 
     /// Run the plugin of `owner` in its own process (`on`) or in the Sounder
@@ -248,10 +326,18 @@ impl Controller {
     /// Do the plugin work of [`Controller::tick`]: the scan result, the plugin
     /// callbacks, the parameter changes from plugin windows and restarts.
     pub(crate) fn handle_plugins(&mut self) {
-        if let Some(rx) = &self.plugin_scan.running
-            && let Ok(catalog) = rx.try_recv()
-        {
+        let mut finished = None;
+        if let Some(rx) = &self.plugin_scan.running {
+            for message in rx.try_iter() {
+                match message {
+                    ScanMessage::Progress(state) => self.plugin_scan.progress = Some(state),
+                    ScanMessage::Done(catalog) => finished = Some(catalog),
+                }
+            }
+        }
+        if let Some(catalog) = finished {
             self.plugin_scan.running = None;
+            self.plugin_scan.progress = None;
             let text = format!(
                 "Plugin scan: {} plugins, {} files with errors.",
                 catalog.plugins().len(),

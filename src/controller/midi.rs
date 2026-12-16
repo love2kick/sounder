@@ -174,6 +174,10 @@ impl Controller {
         if let Some(stored) = instrument.params.get_mut(index) {
             *stored = value;
         }
+        if instrument.plugin.is_some() {
+            self.plugins
+                .sync_param(sounder_plugin::Owner::Instrument(track), index, value);
+        }
         if instrument.kind == InstrumentKind::Rack {
             self.apply_macro(sounder_model::RackOwner::Instrument(track), index, value);
         }

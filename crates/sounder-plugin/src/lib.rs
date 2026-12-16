@@ -24,7 +24,7 @@ use std::path::Path;
 
 use clack_host::prelude::PluginEntry;
 
-pub use catalog::{Catalog, PluginInfo, SCAN_FLAG, ScanError, Scanner};
+pub use catalog::{Catalog, PluginInfo, SCAN_FLAG, ScanError, ScanProgress, Scanner};
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, SounderHost};
 pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
 pub use processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};

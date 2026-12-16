@@ -143,6 +143,9 @@ pub fn show(
             ui.spinner();
         }
     });
+    if controller.plugin_scan_running() {
+        scan_line(ui, controller.plugin_scan_progress());
+    }
     ui.horizontal(|ui| {
         let search = ui.add(
             TextEdit::singleline(&mut state.search)
@@ -544,6 +547,34 @@ pub fn hot_swap_button(ui: &mut Ui, place: Place, name: &str, actions: &mut Vec<
     {
         actions.push(Action::HotSwap(place, name.to_owned()));
     }
+}
+
+/// Show the progress of the plugin scan: "Plugin scan: 34 of 120 · Surge XT.clap".
+pub fn scan_line(ui: &mut Ui, progress: Option<&crate::controller::ScanState>) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        match progress {
+            Some(p) => {
+                ui.add(
+                    egui::ProgressBar::new(p.done as f32 / p.total.max(1) as f32)
+                        .desired_width(60.0),
+                );
+                ui.weak(format!(
+                    "Plugin scan: {} of {} · {}",
+                    p.done + 1,
+                    p.total,
+                    p.file
+                ))
+                .on_hover_text(
+                    "Each plugin file loads in its own process. A file that crashes or \
+                         takes more than 10 s goes to Settings → Plugins.",
+                );
+            }
+            None => {
+                ui.weak("Plugin scan: finding the files…");
+            }
+        }
+    });
 }
 
 #[cfg(test)]

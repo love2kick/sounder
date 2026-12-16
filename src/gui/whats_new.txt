@@ -7,3 +7,5 @@ The drum step view has pads, a velocity lane, row and pattern menus and note rep
 The new built-in synth: 3 oscillators, 2 filters, a modulation matrix and 60 presets. Old projects keep "Synth (classic)".
 Ctrl+Shift+P finds and runs any command. Toasts at the bottom right tell the result of an action.
 F1 opens the help with tabs and a search field.
+AI agents can use Sounder through MCP (Settings → Agents). Ctrl+Shift+G shows what the agent does, with "Pause agent" and "Undo to here".
+VST3 plugins load like CLAP plugins. Settings → Plugins lists the plugin files that failed, with "Scan again".

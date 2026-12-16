@@ -1,19 +1,22 @@
-//! The window side of the MCP server: start and stop, the agent log and screenshots.
+//! The window side of the MCP server: start and stop, the agent panel and screenshots.
 //!
 //! Settings → Agents turns the server on. Each frame [`AgentsUi::poll`] runs
 //! the tool calls on the UI thread, which owns the controller. The status bar
-//! shows "Agent" while an agent works, and a click opens the log of its last
-//! actions.
+//! shows the agent and its number of actions, and a click opens the agent
+//! panel (Ctrl+Shift+G): the connection, "Pause agent" and the last actions
+//! with "Undo to here".
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Ui};
 
 use super::View;
+use super::actions::Action;
 use super::info::Hint;
 use crate::controller::{Controller, Notice};
-use crate::mcp::agent::Agent;
+use crate::mcp::agent::{Agent, LogLine};
 use crate::mcp::paths::Roots;
 use crate::mcp::server::{HttpServer, SounderServer};
 use crate::mcp::tools::ScreenshotArgs;
@@ -41,8 +44,8 @@ pub struct AgentsUi {
     running: Option<Running>,
     /// The settings and the error of the last failed start, or `None`.
     failed: Option<(ServerKey, String)>,
-    /// Tells if the agent log window is open.
-    pub show_log: bool,
+    /// Tells if the agent panel is open.
+    pub show_panel: bool,
 }
 
 /// What the window must do after the calls of one frame.
@@ -66,7 +69,7 @@ impl AgentsUi {
             ),
             running: None,
             failed: None,
-            show_log: false,
+            show_panel: false,
         }
     }
 
@@ -135,49 +138,151 @@ impl AgentsUi {
         polled
     }
 
-    /// Show "Agent" in the status bar while an agent works. A click opens the log.
+    /// Show the agent in the status bar while the server runs: "● Agent · 3
+    /// calls". The text is bright for a second after each call. A click opens
+    /// the agent panel.
     pub fn status(&mut self, ui: &mut Ui) {
         if self.running.is_none() {
             return;
         }
         ui.separator();
-        let (text, color) = if self.agent.connected() {
-            ("● Agent", Color32::LIGHT_GREEN)
+        let calls = self.agent.log().count();
+        let since = self.agent.last_call().map(|at| at.elapsed());
+        let text = if self.agent.paused() {
+            "Agent: paused".to_owned()
+        } else if self.agent.connected() {
+            // The client name is in the panel: the status bar has little room.
+            format!(
+                "● Agent · {calls} {}",
+                if calls == 1 { "call" } else { "calls" }
+            )
         } else {
-            ("Agent: waiting", ui.visuals().weak_text_color())
+            "Agent: waiting".to_owned()
+        };
+        let color = match since {
+            _ if self.agent.paused() => Color32::from_rgb(230, 180, 60),
+            Some(since) if since < BLINK => {
+                ui.ctx().request_repaint_after(BLINK - since);
+                Color32::WHITE
+            }
+            _ if self.agent.connected() => Color32::LIGHT_GREEN,
+            _ => ui.visuals().weak_text_color(),
         };
         if ui
-            .selectable_label(self.show_log, egui::RichText::new(text).color(color))
-            .hint("An AI agent uses Sounder through the MCP server. Click to see its last actions.")
+            .selectable_label(self.show_panel, egui::RichText::new(text).color(color))
+            .hint("An AI agent uses Sounder through the MCP server. Click to see its last actions (Ctrl+Shift+G).")
             .clicked()
         {
-            self.show_log = !self.show_log;
+            self.show_panel = !self.show_panel;
         }
     }
 
-    /// Show the window with the last actions of the agent.
-    pub fn log_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_log;
-        egui::Window::new("Agent")
-            .open(&mut open)
-            .default_width(360.0)
-            .show(ctx, |ui| {
-                ui.weak("The last 20 tool calls, the newest last. Each change is one undo step \"Agent: …\".");
+    /// Show the agent panel at the right side if it is open.
+    pub fn panel(&mut self, ui: &mut Ui, history_depth: usize, actions: &mut Vec<Action>) {
+        if !self.show_panel {
+            return;
+        }
+        egui::Panel::right("agent")
+            .resizable(true)
+            .default_size(300.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Agent");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("✕").hint("Close (Ctrl+Shift+G)").clicked() {
+                            self.show_panel = false;
+                        }
+                    });
+                });
+                ui.label(self.connection_text());
+                let mut paused = self.agent.paused();
+                if ui
+                    .checkbox(&mut paused, "Pause agent")
+                    .hint("Block new tool calls. The agent gets a message that you paused it.")
+                    .changed()
+                {
+                    self.agent.set_paused(paused);
+                }
                 ui.separator();
-                let mut empty = true;
-                for line in self.agent.log() {
-                    empty = false;
-                    if line.failed {
-                        ui.colored_label(ui.visuals().error_fg_color, format!("{}: {}", line.tool, line.result));
-                    } else {
-                        ui.label(&line.tool);
+                ui.weak("The last 20 tool calls, the newest first. \"Undo to here\" puts back the project before the call.");
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut empty = true;
+                    for line in self.agent.log().collect::<Vec<_>>().into_iter().rev() {
+                        empty = false;
+                        log_line(ui, line, history_depth, actions);
                     }
-                }
-                if empty {
-                    ui.weak("No calls yet.");
-                }
+                    if empty {
+                        ui.weak("No calls yet.");
+                    }
+                });
             });
-        self.show_log = open;
+        if self.show_panel {
+            // The times in the panel count up.
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    /// The connection line of the panel.
+    fn connection_text(&self) -> String {
+        if self.running.is_none() {
+            return "The server is off. Turn it on in Settings → Agents.".into();
+        }
+        let client = self.agent.client().unwrap_or("An agent");
+        match self.agent.last_call() {
+            Some(at) if self.agent.connected() => {
+                format!("{client} is connected. Last call {}.", ago(at))
+            }
+            Some(at) => format!(
+                "{client} made no call for {}.",
+                ago(at).trim_end_matches(" ago")
+            ),
+            None => "Waiting for an agent.".into(),
+        }
+    }
+}
+
+/// The time that the status text stays bright after a call.
+const BLINK: Duration = Duration::from_secs(1);
+
+/// Show one line of the agent log with its "Undo to here" button.
+fn log_line(ui: &mut Ui, line: &LogLine, history_depth: usize, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.weak(ago(line.at));
+        if line.failed {
+            ui.colored_label(ui.visuals().error_fg_color, &line.tool)
+                .hint(&line.result);
+        } else {
+            ui.label(&line.tool);
+        }
+        if let Some(depth) = line.undo_depth {
+            let steps = history_depth.saturating_sub(depth);
+            if ui
+                .add_enabled(steps > 0, egui::Button::new("Undo to here").small())
+                .hint(undo_hint(steps))
+                .clicked()
+            {
+                actions.push(Action::StepHistory(-(steps as i32)));
+            }
+        }
+    });
+}
+
+/// The hint of "Undo to here" for `steps` undo steps.
+fn undo_hint(steps: usize) -> String {
+    match steps {
+        0 => "The project is already before this call.".into(),
+        1 => "Undo this call.".into(),
+        n => format!("Undo this call and the {} steps after it.", n - 1),
+    }
+}
+
+/// Give the time since `at` for people: "5 s ago", "3 min ago".
+fn ago(at: Instant) -> String {
+    let seconds = at.elapsed().as_secs();
+    if seconds < 60 {
+        format!("{seconds} s ago")
+    } else {
+        format!("{} min ago", seconds / 60)
     }
 }
 

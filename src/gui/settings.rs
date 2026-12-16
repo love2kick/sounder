@@ -11,9 +11,10 @@ use eframe::egui::{self, ComboBox, DragValue, Grid, RichText, Ui};
 use sounder_io::audio::{self, DeviceInfo, OutputRequest};
 use sounder_io::midi::MidiPort;
 
-use crate::controller::{Controller, midi_inputs, midi_outputs};
+use crate::controller::{Controller, Rescan, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 use crate::settings::{MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, Theme, suggested_threads};
+use sounder_model::PluginFormat;
 
 /// The block sizes that the window offers, in frames.
 const BLOCK_SIZES: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
@@ -43,6 +44,8 @@ pub struct SettingsUi {
     folder_text: String,
     /// The result of an open folder dialog.
     folder_dialog: Option<Receiver<Option<PathBuf>>>,
+    /// The text for a new folder that agents can use.
+    agent_folder_text: String,
 }
 
 impl SettingsUi {
@@ -61,6 +64,7 @@ impl SettingsUi {
             message: None,
             folder_text: String::new(),
             folder_dialog: None,
+            agent_folder_text: String::new(),
         }
     }
 
@@ -158,6 +162,8 @@ impl SettingsUi {
                 self.other_section(ui);
                 ui.separator();
                 self.folder_section(ui);
+                ui.separator();
+                plugin_section(ui, controller);
                 ui.separator();
                 self.agent_section(ui, agent_state);
                 ui.separator();
@@ -480,33 +486,77 @@ impl SettingsUi {
                 self.report(result);
             }
         });
-        ui.weak(format!(
-            "Agents can use files in the project folder, the Sounder data folder{}.",
-            if self.saved.agent_paths.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " and {}",
-                    self.saved
-                        .agent_paths
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-        ));
+        if ui
+            .button("Test connection")
+            .hint("Send a test request with the token to the server, like an agent does")
+            .clicked()
+        {
+            self.message = Some(
+                match crate::mcp::server::test_connection(
+                    self.saved.agent_port,
+                    &self.saved.agent_token,
+                ) {
+                    Ok(text) => (false, text),
+                    Err(text) if !self.saved.agent_server => (
+                        true,
+                        format!("{text} Turn on \"Allow MCP connections\" first."),
+                    ),
+                    Err(text) => (true, text),
+                },
+            );
+        }
+        ui.weak("Agents can use files in the project folder, the Sounder data folder and these folders:");
+        let mut remove = None;
+        for (index, folder) in self.saved.agent_paths.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("✕")
+                    .hint("Agents cannot use this folder")
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+                ui.monospace(folder.display().to_string());
+            });
+        }
+        if let Some(index) = remove {
+            let result = self.update(|s| {
+                s.agent_paths.remove(index);
+            });
+            self.report(result);
+        }
         ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.agent_folder_text)
+                    .hint_text("Folder path for agents")
+                    .desired_width(220.0),
+            );
+            if ui.button("Allow").clicked() && !self.agent_folder_text.trim().is_empty() {
+                let path = PathBuf::from(self.agent_folder_text.trim());
+                if path.is_dir() {
+                    self.agent_folder_text.clear();
+                    let result = self.update(|s| {
+                        if !s.agent_paths.contains(&path) {
+                            s.agent_paths.push(path.clone());
+                        }
+                    });
+                    self.report(result);
+                } else {
+                    self.message = Some((true, format!("{} is not a folder.", path.display())));
+                }
+            }
             if ui
                 .button("Allow the browser folders")
                 .hint("Agents can also use the browser folders above.")
                 .clicked()
             {
-                let result = self.update(|s| s.agent_paths.clone_from(&s.user_folders));
-                self.report(result);
-            }
-            if !self.saved.agent_paths.is_empty() && ui.button("Allow no other folders").clicked() {
-                let result = self.update(|s| s.agent_paths.clear());
+                let result = self.update(|s| {
+                    for folder in &s.user_folders {
+                        if !s.agent_paths.contains(folder) {
+                            s.agent_paths.push(folder.clone());
+                        }
+                    }
+                });
                 self.report(result);
             }
         });
@@ -661,6 +711,64 @@ fn option_combo(
             ui.selectable_value(value, None, default);
             for &option in values {
                 ui.selectable_value(value, Some(option), label(option));
+            }
+        });
+}
+
+/// Show the plugin scan: the progress, "Scan all again" and the files that
+/// failed with the reason and "Scan again".
+fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
+    ui.strong("Plugins");
+    let running = controller.plugin_scan_running();
+    let catalog = controller.plugin_catalog();
+    let (clap, vst3) = catalog
+        .plugins()
+        .iter()
+        .fold((0, 0), |(c, v), p| match p.format {
+            PluginFormat::Clap => (c + 1, v),
+            PluginFormat::Vst3 => (c, v + 1),
+        });
+    let failed = catalog.errors().to_vec();
+    ui.horizontal(|ui| {
+        ui.label(format!("{clap} CLAP and {vst3} VST3 plugins."));
+        if ui
+            .add_enabled(!running, egui::Button::new("Scan all again"))
+            .on_hover_text("Read all plugin files again, also the files that did not change")
+            .clicked()
+        {
+            controller.start_scan(Rescan::All);
+        }
+    });
+    if running {
+        super::browser::scan_line(ui, controller.plugin_scan_progress());
+    }
+    if failed.is_empty() {
+        ui.weak("No plugin file failed.");
+        return;
+    }
+    ui.label(format!("Plugins that failed ({}):", failed.len()));
+    egui::ScrollArea::vertical()
+        .id_salt("failed plugins")
+        .max_height(120.0)
+        .show(ui, |ui| {
+            for error in failed {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Scan again").small())
+                        .on_hover_text("Read this file again, for example after an update")
+                        .clicked()
+                    {
+                        controller.start_scan(Rescan::File(error.path.clone()));
+                    }
+                    let name = error.path.file_name().map_or_else(
+                        || error.path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    ui.label(RichText::new(name).color(ui.visuals().error_fg_color))
+                        .on_hover_text(error.path.display().to_string());
+                    ui.add(egui::Label::new(RichText::new(&error.message).weak()).truncate())
+                        .on_hover_text(&error.message);
+                });
             }
         });
 }

@@ -54,7 +54,16 @@ pub struct LogLine {
     pub result: String,
     /// Tells if the call failed.
     pub failed: bool,
+    /// The time of the call.
+    pub at: Instant,
+    /// The number of undo steps before the call, if the call made an undo
+    /// step. Undo to this depth puts back the project before the call.
+    pub undo_depth: Option<usize>,
 }
+
+/// The message to an agent while the user pauses it.
+pub const PAUSED: &str = "The user paused the agent in Sounder. Do not call more tools. \
+Wait until the user tells you to go on.";
 
 /// What [`Agent::handle`] did with a call.
 #[derive(Debug)]
@@ -79,6 +88,10 @@ pub struct Agent {
     last_call: Option<Instant>,
     catalog: Option<Catalog>,
     renders: usize,
+    /// The agent program from the last call, or `None`.
+    client: Option<String>,
+    /// Tells if the user blocks new tool calls.
+    paused: bool,
 }
 
 impl Agent {
@@ -93,6 +106,8 @@ impl Agent {
             last_call: None,
             catalog: None,
             renders: 0,
+            client: None,
+            paused: false,
         }
     }
 
@@ -107,6 +122,27 @@ impl Agent {
         self.log.iter()
     }
 
+    /// The name of the agent program from the MCP handshake, or `None`.
+    pub fn client(&self) -> Option<&str> {
+        self.client.as_deref()
+    }
+
+    /// Tell if the user blocks new tool calls.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Block new tool calls (`true`) or allow them again. A blocked call gets
+    /// the answer [`PAUSED`].
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// The time of the last tool call, or `None`.
+    pub fn last_call(&self) -> Option<Instant> {
+        self.last_call
+    }
+
     /// Tell if an agent called a tool in the last two minutes.
     pub fn connected(&self) -> bool {
         self.last_call
@@ -116,15 +152,29 @@ impl Agent {
     /// Run one tool call and send its answer, or give it back for the window.
     pub fn handle(&mut self, controller: &mut Controller, call: Call) -> Handled {
         self.last_call = Some(Instant::now());
+        if call.client.is_some() {
+            self.client.clone_from(&call.client);
+        }
+        if self.paused {
+            self.add_log(&call.tool, Err("paused".into()), None);
+            // The agent is gone if the receiver is gone: no answer is needed.
+            let _ = call.reply.send(Answer::Error(PAUSED.into()));
+            return Handled {
+                notices: Vec::new(),
+                window_call: None,
+            };
+        }
         if call.tool == "screenshot" {
-            self.add_log(&call.tool, Ok(()));
+            self.add_log(&call.tool, Ok(()), None);
             return Handled {
                 notices: Vec::new(),
                 window_call: Some(call),
             };
         }
         let depth = controller.history_depth();
-        let Call { tool, args, reply } = call;
+        let Call {
+            tool, args, reply, ..
+        } = call;
         let result = if tool == "render" {
             // The render answers from its worker thread.
             match self.render(controller, args) {
@@ -133,7 +183,7 @@ impl Agent {
                         // The agent is gone if the receiver is gone: no answer is needed.
                         let _ = reply.send(Answer::of(task()));
                     });
-                    self.add_log(&tool, Ok(()));
+                    self.add_log(&tool, Ok(()), None);
                     return Handled {
                         notices: controller.take_notices(),
                         window_call: None,
@@ -146,7 +196,12 @@ impl Agent {
         };
         controller.squash_history(depth, &format!("Agent: {tool}"));
         let notices = controller.take_notices();
-        self.add_log(&tool, result.as_ref().map(|_| ()).map_err(Clone::clone));
+        let changed = (controller.history_depth() > depth).then_some(depth);
+        self.add_log(
+            &tool,
+            result.as_ref().map(|_| ()).map_err(Clone::clone),
+            changed,
+        );
         let answer = match result {
             Ok(value) if notices.is_empty() => Answer::Json(value),
             Ok(value) => Answer::Json(json!({ "result": value, "messages": messages(&notices) })),
@@ -160,7 +215,7 @@ impl Agent {
         }
     }
 
-    fn add_log(&mut self, tool: &str, result: Result<(), String>) {
+    fn add_log(&mut self, tool: &str, result: Result<(), String>, undo_depth: Option<usize>) {
         if self.log.len() == LOG_LINES {
             self.log.pop_front();
         }
@@ -168,6 +223,8 @@ impl Agent {
             tool: tool.to_owned(),
             failed: result.is_err(),
             result: result.err().unwrap_or_else(|| "done".into()),
+            at: Instant::now(),
+            undo_depth,
         });
     }
 
@@ -1132,6 +1189,50 @@ mod tests {
     use sounder_model::InstrumentKind;
 
     use super::*;
+
+    /// Run one tool call and give its answer.
+    fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let Value::Object(args) = args else {
+            panic!("the input is an object");
+        };
+        agent.handle(
+            c,
+            Call {
+                tool: tool.into(),
+                args,
+                client: Some("Test agent".into()),
+                reply,
+            },
+        );
+        answer.blocking_recv().expect("an answer")
+    }
+
+    #[test]
+    fn log_keeps_the_undo_depth_and_pause_blocks_calls() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default(), None);
+        let start = c.history_depth();
+        let answer = call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        call(&mut agent, &mut c, "project_info", json!({}));
+        let lines: Vec<_> = agent.log().collect();
+        assert_eq!(lines[0].undo_depth, Some(start));
+        // A call that reads only makes no undo step.
+        assert_eq!(lines[1].undo_depth, None);
+        assert_eq!(agent.client(), Some("Test agent"));
+
+        agent.set_paused(true);
+        let answer = call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
+        assert_eq!(answer, Answer::Error(PAUSED.into()));
+        assert_eq!(c.history_depth(), start + 1);
+        assert!(agent.log().last().unwrap().failed);
+        agent.set_paused(false);
+        assert!(matches!(
+            call(&mut agent, &mut c, "project_info", json!({})),
+            Answer::Json(_)
+        ));
+    }
 
     #[test]
     fn clip_refs_need_one_form() {

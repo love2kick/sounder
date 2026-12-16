@@ -139,6 +139,30 @@ fn child_result_is_read_and_cached() {
     assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
 
     // A rescan ignores the cache.
-    catalog::scan(&[plugins], &scanner, Some(&cache), true);
+    catalog::scan(std::slice::from_ref(&plugins), &scanner, Some(&cache), true);
     assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+
+    // A rescan of one file reads only that file, and the progress names each file.
+    let other = plugins.join("other.clap");
+    fs::write(&other, "x").unwrap();
+    catalog::scan(
+        std::slice::from_ref(&plugins),
+        &scanner,
+        Some(&cache),
+        false,
+    );
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 3);
+    let mut seen = Vec::new();
+    catalog::scan_with(
+        &[plugins],
+        &scanner,
+        Some(&cache),
+        &|path| path == file,
+        &mut |p| seen.push((p.done, p.total, p.path.to_owned())),
+    );
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 4);
+    seen.sort();
+    assert_eq!(seen.len(), 2);
+    assert_eq!((seen[0].0, seen[0].1, seen[1].0), (0, 2, 1));
+    assert!(seen.iter().any(|(_, _, path)| *path == file));
 }

@@ -280,6 +280,9 @@ current state. Edits in gray and italics are redo steps.
 - Click an entry to go back or forward to the state after that edit. Sounder
   does the undo or redo steps one after the other.
 - Click "Start" to go back to the state of the opened project.
+- Two or more agent calls in a row show as one line "Agent: N calls (last:
+  <tool>)". Click the arrow ⏵ to see each call (see
+  [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)).
 - The history has at most 200 steps. Opening a project clears it.
 
 ### Mappings: MIDI learn and key map
@@ -1631,7 +1634,13 @@ MIDI tracks.
   Windows: `%COMMONPROGRAMFILES%\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
 - Each file loads in a separate process during the search. A plugin that
   crashes or hangs (10 s) at load time does not stop Sounder: the file goes
-  into the scan errors (`plugins` in the console, a log warning).
+  into the scan errors.
+- During a scan, the browser shows a line with the progress and the file that
+  Sounder reads now, for example "Plugin scan: 34 of 120 · Surge XT.clap".
+- Settings → Plugins shows the number of CLAP and VST3 plugins and the list
+  "Plugins that failed" with the reason for each file. "Scan again" reads
+  one file again (for example after an update). "Scan all again" reads all
+  files again. The console command `plugins` also lists the scan errors.
 - The search keeps its results in `clap-scan.ron` in the cache folder. A file
   with the same size and modification time is not loaded again. "Rescan
   plugins" (or `rescan`) reads all files again.
@@ -1651,6 +1660,9 @@ In the window:
 | Right-click → Run in own process | Run the plugin in a separate process. A crash or a hang of the plugin then does not stop Sounder. |
 | own process · N dropouts     | The plugin runs in its own process. A dropout is a block that came too late. |
 | crashed (red) and Restart    | The plugin process stopped. Click "Restart" to start it again with its last state. |
+| CLAP or VST3 (gray)          | The format of the plugin, in the title row of the box. |
+| ⚠ N (yellow)                 | The plugin process stopped N times since Sounder started. |
+| Parameters…                  | Only for plugins with more than 64 parameters: a window with all parameters and a search field. |
 
 - The device panel shows the parameters of a plugin like the parameters of
   a built-in device. Automation and MIDI learn work in the same way.
@@ -1686,9 +1698,13 @@ process".
   the CLAP version comes first.
 - The console command `plugins` shows the format of each plugin. The plugin ID
   of a VST3 plugin is its class ID (32 hexadecimal digits).
-- `.vstpreset` files: type `vstpreset <DEVICE>|<TRACK> save <FILE>` or
+- `.vstpreset` files: click "Load .vstpreset…" or "Save .vstpreset…" in the
+  box of the plugin, or type `vstpreset <DEVICE>|<TRACK> save <FILE>` or
   `vstpreset <DEVICE>|<TRACK> load <FILE>` in the console. A load is one undo
-  step. This works only while the plugin runs in the Sounder process.
+  step. This works only while the plugin runs in the Sounder process: the
+  buttons are not there for a plugin in its own process.
+- When you change a parameter in Sounder, the plugin controller also gets the
+  value. Automation goes only to the audio part of the plugin.
 - VST3 plugins have no plugin window yet. Use the device panel.
 - MIDI controllers (CC, pitch bend, channel pressure) go to the parameters
   that the plugin maps to them. Key pressure goes as a VST3 event. MPE note
@@ -2279,6 +2295,7 @@ the focus.
 | Ctrl+Right, Ctrl+Left | Go to the next locator, to the previous locator. |
 | Ctrl+Shift+M   | Open the window of the MIDI connections and key mappings. |
 | Ctrl+H         | Open the undo history.                           |
+| Ctrl+Shift+G   | Show or hide the agent panel.                    |
 | F2             | Show or hide the info view.                      |
 | Esc            | Stop the wait of MIDI learn or of a key mapping. |
 | Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip is selected, in the Session view only when no slot is selected. |
@@ -2744,9 +2761,25 @@ command in their MCP configuration, for example:
    claude mcp add --transport http sounder http://127.0.0.1:7343/mcp --header "Authorization: Bearer <TOKEN>"
    ```
 
-While an agent works, the status bar shows "● Agent". Click it to see the
-last 20 tool calls. "New token" in Settings → Agents disconnects all agents
-that have the old token.
+Click "Test connection" in Settings → Agents to send a test request with the
+token. "New token" disconnects all agents that have the old token.
+
+### Watch and control the agent
+
+The status bar shows the agent while the server runs, for example "● Agent ·
+3 calls". The text is white for one second after each call.
+Click it, or press Ctrl+Shift+G, to open the agent panel at the right side:
+
+- The first line shows the agent program and the time of its last call.
+- "Pause agent" blocks new tool calls. The agent gets the message that you
+  paused it. Clear the box to let the agent continue.
+- The list shows the last 20 tool calls, the newest first, with their time.
+  A call that failed is red. Point to it for the reason.
+- "Undo to here" on a call that changed the project puts back the project
+  before that call. The steps after it are also undone. Redo (Ctrl+Shift+Z)
+  brings them back.
+
+The undo history (Ctrl+H) shows agent calls in a row as one line.
 
 ### What an agent can do
 
@@ -2780,7 +2813,9 @@ check", "explain the project").
 
 - An agent can use files only in the project folder, the Sounder data folder
   (presets, templates, `agent` for its projects and renders) and the folders
-  that you allow. A path with `..` is refused.
+  that you allow. A path with `..` is refused. Settings → Agents lists the
+  allowed folders: type a path and click "Allow", or click "Allow the browser
+  folders". Click ✕ to remove a folder.
 - Renders go to `Renders` in the project folder, or to `agent/Renders` in the
   data folder for a project without a file.
 - A render is at most 10 minutes long. A call writes at most 1000 notes.

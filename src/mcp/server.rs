@@ -90,11 +90,17 @@ impl SounderServer {
     }
 
     /// Send a call to the controller thread and wait for the answer.
-    async fn call(&self, tool: &str, args: serde_json::Map<String, serde_json::Value>) -> Answer {
+    async fn call(
+        &self,
+        tool: &str,
+        args: serde_json::Map<String, serde_json::Value>,
+        client: Option<String>,
+    ) -> Answer {
         let (reply, answer) = oneshot::channel();
         let call = Call {
             tool: tool.to_owned(),
             args,
+            client,
             reply,
         };
         if self.calls.send(call).is_err() {
@@ -146,10 +152,14 @@ impl ServerHandler for SounderServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let client = context.peer.peer_info().map(|info| {
+            let client = &info.client_info;
+            client.title.clone().unwrap_or_else(|| client.name.clone())
+        });
         let answer = self
-            .call(&request.name, request.arguments.unwrap_or_default())
+            .call(&request.name, request.arguments.unwrap_or_default(), client)
             .await;
         Ok(tool_result(answer).into())
     }
@@ -180,7 +190,10 @@ impl ServerHandler for SounderServer {
         let text = match request.uri.as_str() {
             CONSOLE_HELP_URI => crate::console::HELP.to_owned(),
             GUIDE_URI => USER_GUIDE.to_owned(),
-            PROJECT_URI => match self.call("project_info", serde_json::Map::new()).await {
+            PROJECT_URI => match self
+                .call("project_info", serde_json::Map::new(), None)
+                .await
+            {
                 Answer::Json(value) => serde_json::to_string_pretty(&value).unwrap_or_default(),
                 Answer::Error(message) => {
                     return Err(ErrorData::internal_error(message, None));
@@ -427,6 +440,51 @@ pub fn new_token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Check the HTTP server on `port` like an agent does: send an MCP
+/// `initialize` request with `token` and read the HTTP status.
+///
+/// Waits at most 2 s. Call it only while the server thread runs: the
+/// `initialize` answer does not need the thread of the window.
+///
+/// # Errors
+///
+/// Gives a message for people if the server does not answer, refuses the
+/// token or answers with another status.
+pub fn test_connection(port: u16, token: &str) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    let timeout = std::time::Duration::from_secs(2);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&address, timeout)
+        .map_err(|e| format!("No server on port {port}: {e}"))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+        .map_err(|e| format!("Cannot set the time limit: {e}"))?;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Sounder connection test","version":"1"}}}"#;
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("Cannot send the test request: {e}"))?;
+    let mut status = String::new();
+    BufReader::new(stream)
+        .read_line(&mut status)
+        .map_err(|e| format!("The server gave no answer: {e}"))?;
+    match status.split_whitespace().nth(1) {
+        Some("200") => Ok(format!(
+            "The server on port {port} answers, and the token works."
+        )),
+        Some("401") => Err("The server refused the token.".into()),
+        Some(code) => Err(format!("The server answered with HTTP status {code}.")),
+        None => Err("The server gave no HTTP answer.".into()),
+    }
+}
+
 /// Fill `bytes` from the random source of the system.
 #[cfg(unix)]
 fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
@@ -439,13 +497,7 @@ fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
 /// Fill `bytes` from the random source of the system.
 #[cfg(not(unix))]
 fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
-    use std::hash::{BuildHasher, RandomState};
-    // Each `RandomState` takes new keys from the random source of the system.
-    for chunk in bytes.chunks_mut(8) {
-        let value = RandomState::new().hash_one(chunk.len()).to_le_bytes();
-        chunk.copy_from_slice(&value[..chunk.len()]);
-    }
-    Ok(())
+    getrandom::fill(bytes).map_err(|e| format!("Cannot read the random source of the system: {e}"))
 }
 
 #[cfg(test)]
@@ -477,6 +529,22 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn connection_test_checks_the_token() {
+        let (calls, _calls) = std::sync::mpsc::channel();
+        let server = SounderServer::new(calls, Arc::new(|| {}));
+        let token = new_token().unwrap();
+        let http = HttpServer::start(0, &token, server).unwrap();
+        let port = http.port();
+        assert!(test_connection(port, &token).is_ok());
+        assert_eq!(
+            test_connection(port, "0123456789abcdef0123456789abcdef"),
+            Err("The server refused the token.".into())
+        );
+        drop(http);
+        assert!(test_connection(port, &token).is_err());
     }
 
     #[test]

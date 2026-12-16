@@ -288,6 +288,8 @@ pub struct PluginHost {
     /// Instances without an owner that wait until their processor is dropped.
     retired: Vec<Record>,
     missing: HashMap<Owner, String>,
+    /// The number of crashes of the plugin process of each owner.
+    crashes: HashMap<Owner, u32>,
     next_key: u64,
     host_info: HostInfo,
     messages: Vec<String>,
@@ -344,6 +346,7 @@ impl PluginHost {
             records: HashMap::new(),
             retired: Vec::new(),
             missing: HashMap::new(),
+            crashes: HashMap::new(),
             next_key: 1,
             host_info,
             messages: Vec::new(),
@@ -398,6 +401,39 @@ impl PluginHost {
             Backend::Remote(remote) => Some(remote.dropouts()),
             Backend::Local { .. } | Backend::Vst3 { .. } => None,
         }
+    }
+
+    /// Give a VST3 controller the new value of parameter `index` of `owner`
+    /// (a plain value of the device). Sounder sends the value to the
+    /// processor through the render graph. Other formats need no call.
+    pub fn sync_param(&self, owner: Owner, index: usize, value: f32) {
+        if let Some(Record {
+            backend: Backend::Vst3 {
+                instance, params, ..
+            },
+            ..
+        }) = self.records.get(&owner)
+            && let Some(param) = params.get(index)
+        {
+            instance.set_controller_value(param, value);
+        }
+    }
+
+    /// The values that the VST3 controller of `owner` has (plain values of
+    /// the device), or `None` for a plugin in another format or process.
+    pub fn controller_values(&self, owner: Owner) -> Option<Vec<f32>> {
+        match &self.records.get(&owner)?.backend {
+            Backend::Vst3 {
+                instance, params, ..
+            } => Some(instance.values(params)),
+            Backend::Local { .. } | Backend::Remote(_) => None,
+        }
+    }
+
+    /// The number of crashes and hangs of the plugin process of `owner` since
+    /// Sounder started.
+    pub fn crash_count(&self, owner: Owner) -> u32 {
+        self.crashes.get(&owner).copied().unwrap_or(0)
     }
 
     /// Stop the instance of `owner` so that the next compile starts it again.
@@ -632,6 +668,7 @@ impl PluginHost {
                     {
                         self.messages
                             .push(format!("Plugin {}: {reason}", record.plugin_id));
+                        *self.crashes.entry(*owner).or_default() += 1;
                     }
                     changes.extend(remote.take_changes().into_iter().map(|change| OwnerChange {
                         owner: *owner,

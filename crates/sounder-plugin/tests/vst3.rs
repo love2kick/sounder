@@ -247,6 +247,20 @@ fn instrument_plays_notes_and_maps_midi_controllers() {
 }
 
 #[test]
+fn controller_gets_the_values_that_sounder_sets() {
+    let mut host = host("sync");
+    let model = device(&mut host, 1, false);
+    let _effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(1));
+    host.sync_param(owner, GAIN, 0.25);
+    host.sync_param(owner, MODE, 2.0);
+    assert_eq!(host.controller_values(owner).unwrap(), [0.25, 2.0]);
+    // An owner without a plugin is no error.
+    host.sync_param(Owner::Device(DeviceId(9)), GAIN, 0.5);
+    assert_eq!(host.controller_values(Owner::Device(DeviceId(9))), None);
+}
+
+#[test]
 fn state_round_trips_through_project_and_vstpreset() {
     let mut first = host("state");
     let model = device(&mut first, 1, false);

@@ -97,6 +97,8 @@ pub enum Shortcut {
     History,
     /// Open the command palette.
     Palette,
+    /// Show or hide the agent panel.
+    AgentPanel,
 }
 
 /// One global shortcut: the key, the modifiers, the action and the text for the list.
@@ -375,6 +377,13 @@ pub const GLOBAL: &[Binding] = &[
     bind(CMD, Key::Comma, Shortcut::Settings, "Ctrl+,", "Settings"),
     bind(CMD, Key::H, Shortcut::History, "Ctrl+H", "Undo history"),
     bind(
+        CMD_SHIFT,
+        Key::G,
+        Shortcut::AgentPanel,
+        "Ctrl+Shift+G",
+        "Show or hide the agent panel",
+    ),
+    bind(
         NONE,
         Key::F2,
         Shortcut::InfoView,
@@ -650,6 +659,7 @@ mod tests {
             Shortcut::Mappings,
             Shortcut::History,
             Shortcut::Palette,
+            Shortcut::AgentPanel,
         ];
         for action in all {
             assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");

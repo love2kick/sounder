@@ -36,6 +36,7 @@ mod midi;
 mod mixer;
 mod palette;
 mod params;
+mod plugin_params;
 mod racks;
 mod routing;
 mod screenshot;
@@ -218,6 +219,8 @@ enum DialogTarget {
     MidiExport(ClipRef),
     /// A SysEx file to import into (`false`) or to export from (`true`) an FM6 plugin.
     Sysex(sounder_plugin::Owner, bool),
+    /// A `.vstpreset` file to load into (`false`) or to save from (`true`) a VST3 plugin.
+    VstPreset(sounder_plugin::Owner, bool),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -311,14 +314,18 @@ struct SounderApp {
     screenshot: Option<screenshot::Screenshot>,
     /// The MCP server for AI agents and its log.
     agents: agents::AgentsUi,
+    /// The window with all parameters of a plugin.
+    plugin_params: plugin_params::PluginParamsUi,
 }
 
 impl SounderApp {
-    fn new(controller: Controller, settings: SettingsUi) -> Self {
+    fn new(controller: Controller, mut settings: SettingsUi) -> Self {
         let show_whats_new = window_from_env("whats_new")
             || (settings.saved().whats_new_seen != whats_new_title()
                 && std::env::var_os("SOUNDER_SCREENSHOT").is_none());
-        let agents = agents::AgentsUi::new(settings.saved());
+        let mut agents = agents::AgentsUi::new(settings.saved());
+        agents.show_panel = window_from_env("agent");
+        settings.open |= window_from_env("settings");
         Self {
             controller: Some(controller),
             meters: MeterDisplay::new(),
@@ -354,6 +361,7 @@ impl SounderApp {
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
             agents,
+            plugin_params: plugin_params::PluginParamsUi::default(),
         }
     }
 
@@ -595,6 +603,18 @@ impl SounderApp {
                     }
                     .map(|file| vec![file])
                 }
+                DialogTarget::VstPreset(_, save) => {
+                    let preset = rfd::FileDialog::new().add_filter("VST3 preset", &["vstpreset"]);
+                    if *save {
+                        preset
+                            .set_title("Save the plugin state as a .vstpreset file")
+                            .set_file_name("preset.vstpreset")
+                            .save_file()
+                    } else {
+                        preset.set_title("Load a .vstpreset file").pick_file()
+                    }
+                    .map(|file| vec![file])
+                }
             };
             // The receiver is gone only when the window closed.
             let _ = tx.send((files, target));
@@ -678,6 +698,10 @@ impl SounderApp {
                 self.browser.rescan();
                 controller.import_sysex(owner, &first).map(|_| ())
             }
+            DialogTarget::VstPreset(owner, true) => {
+                controller.export_vstpreset(owner, &first.with_extension("vstpreset"))
+            }
+            DialogTarget::VstPreset(owner, false) => controller.import_vstpreset(owner, &first),
         };
         if let Err(text) = result {
             self.add_notice(Notice {
@@ -1164,6 +1188,7 @@ impl SounderApp {
             }
             Shortcut::Mappings => self.show_mappings = !self.show_mappings,
             Shortcut::History => self.show_history = !self.show_history,
+            Shortcut::AgentPanel => self.agents.show_panel = !self.agents.show_panel,
         }
     }
 
@@ -1588,6 +1613,8 @@ impl eframe::App for SounderApp {
                 text: error,
             });
         }
+        self.agents
+            .panel(ui, controller.history_depth(), &mut actions);
         let mut browser_rect = None;
         if self.settings.saved().show_browser {
             let browser = egui::Panel::left("browser")
@@ -1748,7 +1775,7 @@ impl eframe::App for SounderApp {
         });
         self.settings
             .show(&ctx, &mut controller, &self.agents.state_text());
-        self.agents.log_window(&ctx);
+        self.plugin_params.show(&ctx, &controller, &mut actions);
         if let Some(request) = file_request {
             self.file_request(&ctx, &mut controller, request);
         }
@@ -1786,6 +1813,10 @@ impl eframe::App for SounderApp {
                     self.open_file_dialog(&ctx, DialogTarget::Kit(track, save));
                     continue;
                 }
+                Action::OpenVstPresetDialog(owner, save) => {
+                    self.open_file_dialog(&ctx, DialogTarget::VstPreset(owner, save));
+                }
+                Action::OpenPluginParams(owner) => self.plugin_params.open(owner),
                 Action::OpenSysexDialog(owner, export) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sysex(owner, export));
                     continue;

@@ -157,7 +157,8 @@ The window saves its own content as a PNG file after the delay (default 3 s)
 and closes if `SOUNDER_SCREENSHOT_EXIT` is set. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
-`help`, `whats_new` and `palette`. `SOUNDER_PALETTE` is the text in the command
+`help`, `whats_new`, `palette`, `settings` and `agent` (the agent panel).
+`SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.
 
@@ -651,12 +652,27 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
 6. The tool schemas come from the input types (`schemars`). The test
    `tool_schemas_match_snapshot` compares them with `src/mcp/tools.snapshot.json`:
    a change of the agent interface must be on purpose.
+7. Window side (`gui::agents`): each `mcp::Call` has the client name from the
+   MCP handshake. `Agent` keeps for each log line the undo depth before the
+   call, if the call made an undo step: "Undo to here" undoes to that depth.
+   "Pause agent" (`Agent::set_paused`) answers each call with an error text
+   (`mcp::agent::PAUSED`). `mcp::server::test_connection` sends an
+   `initialize` request with the token over plain TCP ("Test connection").
+   Tokens come from `/dev/urandom` on Unix and from `getrandom` (MIT or
+   Apache-2.0) on other systems.
 
 ### Plugin host
 
 The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0) for CLAP
 and the `vst3` COM bindings (MIT or Apache-2.0) with `libloading` (ISC) for
 VST3.
+
+The scan (`catalog::scan_with`) tells a callback about each file before it
+reads it, and reads again only the files that a filter selects. The
+controller sends the progress to the window (`Controller::plugin_scan_progress`)
+and starts a scan of one failed file (`Rescan::File`). `PluginHost::sync_param`
+gives a VST3 controller each value that Sounder sets (`setParamNormalized`).
+`PluginHost::crash_count` counts the crashes of each plugin process.
 
 1. The UI thread owns each plugin instance (the CLAP main thread). The
    render graph owns its `PluginProcessor`. `PluginHost` is a

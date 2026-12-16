@@ -279,22 +279,52 @@ struct CacheEntry {
     result: Result<Vec<PluginInfo>, String>,
 }
 
+/// The progress of a scan: the file that the scan reads now.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanProgress<'a> {
+    /// The number of files before this file.
+    pub done: usize,
+    /// The number of plugin files in the folders.
+    pub total: usize,
+    /// The file that the scan reads now.
+    pub path: &'a Path,
+}
+
 /// Scan `folders`.
 ///
 /// With `cache`, a file with the same size and modification time as in the
 /// cache is not read again. `rescan` ignores the cache. The cache file gets
 /// the new results.
 pub fn scan(folders: &[PathBuf], scanner: &Scanner, cache: Option<&Path>, rescan: bool) -> Catalog {
+    scan_with(folders, scanner, cache, &|_| rescan, &mut |_| {})
+}
+
+/// Scan `folders` like [`scan`], but read again only the files for which
+/// `rescan` is `true`, and tell `progress` about each file before it is read.
+pub fn scan_with(
+    folders: &[PathBuf],
+    scanner: &Scanner,
+    cache: Option<&Path>,
+    rescan: &dyn Fn(&Path) -> bool,
+    progress: &mut dyn FnMut(ScanProgress<'_>),
+) -> Catalog {
     let old: Vec<CacheEntry> = cache
-        .filter(|_| !rescan)
         .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|text| ron::from_str(&text).ok())
         .unwrap_or_default();
+    let files = find_files(folders);
     let mut entries = Vec::new();
-    for path in find_files(folders) {
+    for (done, path) in files.iter().enumerate() {
+        progress(ScanProgress {
+            done,
+            total: files.len(),
+            path,
+        });
+        let path = path.clone();
         let (modified, size) = file_stamp(&path);
         let cached = old
             .iter()
+            .filter(|_| !rescan(&path))
             .find(|e| e.path == path && e.modified == modified && e.size == size);
         let result = match cached {
             Some(entry) => entry.result.clone(),

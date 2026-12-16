@@ -440,6 +440,9 @@ impl Controller {
         if let Some(stored) = device.params.get_mut(index) {
             *stored = value;
         }
+        if device.plugin.is_some() {
+            self.plugins.sync_param(Owner::Device(id), index, value);
+        }
         if kind.is_rack() {
             self.apply_macro(sounder_model::RackOwner::Device(id), index, value);
         }

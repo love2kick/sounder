@@ -24,7 +24,7 @@ use eframe::egui::{
     Sense, Stroke, Ui, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
-use sounder_model::{DeviceModel, Project, RackOwner};
+use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
 use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::Action;
@@ -772,22 +772,28 @@ pub fn plugin_menu(
         }
     }
     ui.separator();
-    let text = if controller.plugin_scan_running() {
-        "Scanning…"
-    } else {
-        "Rescan plugins"
+    let progress = controller
+        .plugin_scan_progress()
+        .map(|p| format!("Scanning… {} of {}", p.done + 1, p.total));
+    let text = match (controller.plugin_scan_running(), &progress) {
+        (true, Some(progress)) => progress.as_str(),
+        (true, None) => "Scanning…",
+        (false, _) => "Rescan plugins",
     };
     if ui
         .add_enabled(
             !controller.plugin_scan_running(),
             eframe::egui::Button::new(text),
         )
-        .hint("Search the CLAP folders again")
+        .hint("Search the CLAP and VST3 folders again. Settings → Plugins lists the files that failed.")
         .clicked()
     {
         actions.push(Action::RescanPlugins);
     }
 }
+
+/// The parameter count from which a plugin box offers the "Parameters…" window.
+const PARAMS_WINDOW_MIN: usize = 64;
 
 /// Show the state of a plugin: "missing" or "crashed" with the reason, or
 /// the process mark and a window button.
@@ -797,6 +803,29 @@ pub fn plugin_status(
     owner: Owner,
     actions: &mut Vec<Action>,
 ) {
+    if let Some(plugin) = controller.plugin_ref(owner) {
+        let (badge, hint) = match plugin.format {
+            PluginFormat::Clap => ("CLAP", "A CLAP plugin"),
+            PluginFormat::Vst3 => ("VST3", "A VST3 plugin"),
+        };
+        ui.label(RichText::new(badge).small().weak()).hint(hint);
+        if plugin.params.len() > PARAMS_WINDOW_MIN
+            && ui
+                .small_button("Parameters…")
+                .hint("Show all parameters with a search field")
+                .clicked()
+        {
+            actions.push(Action::OpenPluginParams(owner));
+        }
+    }
+    let crashes = controller.plugin_crashes(owner);
+    if crashes > 0 {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {crashes}"))
+            .hint(format!(
+                "The plugin process stopped {crashes} {} since Sounder started.",
+                if crashes == 1 { "time" } else { "times" }
+            ));
+    }
     match controller.plugin_status(owner) {
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
@@ -878,6 +907,25 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
         .clicked()
     {
         actions.push(Action::OpenSavePreset(owner));
+    }
+    if controller
+        .plugin_ref(owner)
+        .is_some_and(|p| p.format == PluginFormat::Vst3 && !p.isolated)
+    {
+        if ui
+            .small_button("Load .vstpreset…")
+            .hint("Load a VST3 preset file into the plugin (one undo step)")
+            .clicked()
+        {
+            actions.push(Action::OpenVstPresetDialog(owner, false));
+        }
+        if ui
+            .small_button("Save .vstpreset…")
+            .hint("Save the state of the plugin as a VST3 preset file")
+            .clicked()
+        {
+            actions.push(Action::OpenVstPresetDialog(owner, true));
+        }
     }
     if controller.is_fm6(owner) {
         if ui
