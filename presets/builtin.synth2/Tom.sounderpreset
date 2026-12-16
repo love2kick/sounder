@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Tom",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDIKT3NjIDIgbGV2ZWwgPSAwLjMKTW9kIDQgc291cmNlID0gMwpNb2QgNCB0YXJnZXQgPSA0NwpNb2QgNCBhbW91bnQgPSAwLjIKTW9kIGVudiBhdHRhY2sgPSAwLjAwMQpNb2QgZW52IGRlY2F5ID0gMC4xNQpGaWx0ZXIgMSBjdXRvZmYgPSAzMDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGF0dGFjayA9IDAuMDAxCkFtcCBkZWNheSA9IDAuNApBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjIKVm9sdW1lID0gLTIK"),
+    tags: [
+        "drums",
+        "tom",
+    ],
+)

@@ -511,6 +511,7 @@ fn factory_files_match_the_code() {
             name: patch.name.to_owned(),
             state: Some(patch_state(patch).into_bytes()),
             rack: None,
+            tags: Vec::new(),
         };
         let path = folder.join(format!("{}.{PRESET_EXTENSION}", patch.name));
         if write {

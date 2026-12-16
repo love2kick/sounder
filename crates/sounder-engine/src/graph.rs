@@ -51,7 +51,7 @@ use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
 use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TimeSignature};
 use sounder_dsp::{
-    DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, TransportInfo,
+    DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, Synth2, TransportInfo,
 };
 use sounder_model::{
     ChannelTarget, ClipId, Crossfade, DeviceId, InstrumentKind, InstrumentModel, LaunchMode,
@@ -701,6 +701,7 @@ fn instrument_node(
     };
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
+        InstrumentKind::Synth2 => Box::new(Synth2::new(rate, &model.params)),
         InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample(0))),
         InstrumentKind::Drums => Box::new(Rack::drums(
             DrumMachine::new(rate, &model.params, std::array::from_fn(sample)),

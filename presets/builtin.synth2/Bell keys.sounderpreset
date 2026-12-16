@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Bell keys",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgb2N0YXZlID0gNQpPc2MgMiBzZW1pID0gNwpPc2MgMiBsZXZlbCA9IDAKRk0gPSAwLjYKTW9kIDQgc291cmNlID0gMwpNb2QgNCB0YXJnZXQgPSAxNgpNb2QgNCBhbW91bnQgPSAwLjMKTW9kIGVudiBkZWNheSA9IDEKRmlsdGVyIDEgY3V0b2ZmID0gODAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBkZWNheSA9IDIuNQpBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAxLjUKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yNQpWb2x1bWUgPSAtNAo="),
+    tags: [
+        "keys",
+        "bell",
+        "fm",
+    ],
+)

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Saw lead",
+    state: Some("T3NjIDIgZmluZSA9IDEwCk9zYyAyIGxldmVsID0gMC44CkZpbHRlciAxIGN1dG9mZiA9IDMwMDAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC4yNQpGaWx0ZXIgMSBlbnYgPSAxCkFtcCBzdXN0YWluID0gMC45ClZvaWNlIG1vZGUgPSAyCkdsaWRlID0gMgpHbGlkZSB0aW1lID0gMC4wNQpEZWxheSA9IDEKRGVsYXkgc3luYyA9IDMKRGVsYXkgbWl4ID0gMC4yClZvbHVtZSA9IC04Cg=="),
+    tags: [
+        "lead",
+        "bright",
+        "mono",
+    ],
+)

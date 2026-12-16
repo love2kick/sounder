@@ -296,11 +296,27 @@ fn midi_project() -> Project {
     let mut project = Project::new();
     project.add_scene("one");
     project.add_scene("two");
+    // The synth version 2 with unison, an LFO on the cutoff, two filters,
+    // oversampling and all effects: its most expensive path.
+    let synth2_params = {
+        use sounder_dsp::synth2::*;
+        let mut values = defaults(&PARAMS);
+        values[UNISON_VOICES] = 3.0;
+        values[FILTER2 + FILTER_TYPE] = 8.0;
+        values[OVERSAMPLE] = 1.0;
+        values[slot_param(3, SOURCE)] = SRC_LFO1 as f32;
+        values[slot_param(3, TARGET)] = 23.0;
+        values[slot_param(3, AMOUNT)] = 0.3;
+        for on in [DRIVE_ON, CHORUS_ON, DELAY_ON, REVERB_ON] {
+            values[on] = 1.0;
+        }
+        values
+    };
     let synth = project.add_midi_track(
         "synth",
         Some(InstrumentModel {
-            kind: InstrumentKind::Synth,
-            params: defaults(&sounder_dsp::synth::PARAMS),
+            kind: InstrumentKind::Synth2,
+            params: synth2_params,
             samples: Vec::new(),
             plugin: None,
             rack: None,
@@ -443,7 +459,7 @@ fn midi_instruments_and_recording_need_no_allocation() {
             60 => handle
                 .send(Command::SetInstrumentParam(
                     synth,
-                    sounder_dsp::synth::CUTOFF,
+                    sounder_dsp::synth2::FILTER1 + sounder_dsp::synth2::CUTOFF,
                     400.0,
                 ))
                 .unwrap(),
@@ -769,7 +785,7 @@ fn automation_and_note_edits_need_no_allocation() {
     project.set_slot(audio, 0, Some(slot)).unwrap();
     // The synth (track 1) gets an instrument lane.
     project.track_mut(TrackId(1)).unwrap().automation = vec![automation_lane(
-        AutomationTarget::Instrument(sounder_dsp::synth::CUTOFF),
+        AutomationTarget::Instrument(sounder_dsp::synth2::FILTER1 + sounder_dsp::synth2::CUTOFF),
         &[(0.0, 200.0), (3_840.0, 4_000.0)],
     )];
     engine.set_graph(compile(&project, 48_000));

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Arp blip",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgbGV2ZWwgPSAwCkZpbHRlciAxIGN1dG9mZiA9IDQwMDAKRmlsdGVyIDEgZW52ID0gMApBbXAgZGVjYXkgPSAwLjA4CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMDUKRGVsYXkgPSAxCkRlbGF5IHN5bmMgPSAyCkRlbGF5IG1peCA9IDAuMwpWb2x1bWUgPSAtMTAK"),
+    tags: [
+        "arp",
+        "blip",
+        "retro",
+    ],
+)

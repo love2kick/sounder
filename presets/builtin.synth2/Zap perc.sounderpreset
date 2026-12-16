@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Zap perc",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDMKTW9kIDQgdGFyZ2V0ID0gNDcKTW9kIDQgYW1vdW50ID0gMC40Ck1vZCBlbnYgYXR0YWNrID0gMC4wMDEKTW9kIGVudiBkZWNheSA9IDAuMDMKRmlsdGVyIDEgY3V0b2ZmID0gNDAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwMQpBbXAgZGVjYXkgPSAwLjEyCkFtcCBzdXN0YWluID0gMApWb2x1bWUgPSAtNgo="),
+    tags: [
+        "drums",
+        "perc",
+        "zap",
+    ],
+)

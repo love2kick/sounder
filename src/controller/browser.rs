@@ -103,7 +103,7 @@ impl Controller {
             Place::NewTrack => {
                 let midi_effect = matches!(choice, DeviceChoice::Builtin(kind) if kind.is_midi());
                 let new = if midi_effect {
-                    NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth)))
+                    NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2)))
                 } else {
                     NewTrack::Audio
                 };
@@ -348,6 +348,7 @@ mod tests {
             name: "Big".into(),
             state: Some(b"Size = 0.95\nMix = 0.5\n".to_vec()),
             rack: None,
+            tags: Vec::new(),
         };
         let path = presets::save(&root, &preset).unwrap();
         let item = BrowserItem::Preset {

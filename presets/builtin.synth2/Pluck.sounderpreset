@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Pluck",
+    state: Some("RmlsdGVyIDEgY3V0b2ZmID0gNDAwCkZpbHRlciAxIGVudiA9IDQKRmlsdGVyIGVudiBkZWNheSA9IDAuMTUKRmlsdGVyIGVudiBzdXN0YWluID0gMApBbXAgZGVjYXkgPSAwLjI1CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMgo="),
+    tags: [
+        "pluck",
+        "short",
+    ],
+)

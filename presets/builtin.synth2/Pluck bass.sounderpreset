@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Pluck bass",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDEgc2hhcGUgPSAwLjMKT3NjIDIgbGV2ZWwgPSAwLjMKU3ViIGxldmVsID0gMC4zCkZpbHRlciAxIGN1dG9mZiA9IDIwMApGaWx0ZXIgMSBlbnYgPSA0CkZpbHRlciBlbnYgZGVjYXkgPSAwLjE1CkZpbHRlciBlbnYgc3VzdGFpbiA9IDAKQW1wIGRlY2F5ID0gMC4zCkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMQo="),
+    tags: [
+        "bass",
+        "pluck",
+        "short",
+    ],
+)

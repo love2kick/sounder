@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Wobble bass",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwLjYKT3NjIDIgb2N0YXZlID0gMgpGaWx0ZXIgMSB0eXBlID0gNwpGaWx0ZXIgMSBjdXRvZmYgPSAyMDAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC42CkZpbHRlciAxIGVudiA9IDAKTW9kIDQgc291cmNlID0gNApNb2QgNCB0YXJnZXQgPSAyMwpNb2QgNCBhbW91bnQgPSAwLjM1CkxGTyAxIHNoYXBlID0gMApMRk8gMSBzeW5jID0gNgpBbXAgc3VzdGFpbiA9IDEKVm9pY2UgbW9kZSA9IDIKVm9sdW1lID0gLTIK"),
+    tags: [
+        "bass",
+        "wobble",
+        "synced",
+    ],
+)

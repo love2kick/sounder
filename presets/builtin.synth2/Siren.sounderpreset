@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Siren",
+    state: Some("T3NjIDEgd2F2ZSA9IDIKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDQKTW9kIDQgdGFyZ2V0ID0gNDcKTW9kIDQgYW1vdW50ID0gMC4xNQpMRk8gMSBzaGFwZSA9IDEKTEZPIDEgcmF0ZSA9IDAuOApGaWx0ZXIgMSBjdXRvZmYgPSA2MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIHN1c3RhaW4gPSAxClZvbHVtZSA9IC02Cg=="),
+    tags: [
+        "fx",
+        "siren",
+        "lfo",
+    ],
+)

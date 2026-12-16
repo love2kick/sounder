@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Square lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgd2F2ZSA9IDEKT3NjIDIgb2N0YXZlID0gNApPc2MgMiBsZXZlbCA9IDAuMwpGaWx0ZXIgMSBjdXRvZmYgPSAyNTAwCkZpbHRlciAxIGVudiA9IDAuNQpBbXAgc3VzdGFpbiA9IDAuOQpWb2ljZSBtb2RlID0gMgpWb2x1bWUgPSAtOAo="),
+    tags: [
+        "lead",
+        "hollow",
+        "retro",
+    ],
+)

@@ -27,6 +27,7 @@ pub(crate) const AUTOMATION_STEP: u32 = 32;
 pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
     match kind {
         InstrumentKind::Synth => &sounder_dsp::synth::PARAMS,
+        InstrumentKind::Synth2 => &sounder_dsp::synth2::PARAMS,
         InstrumentKind::Sampler => &sounder_dsp::sampler::PARAMS,
         InstrumentKind::Drums => sounder_dsp::drums::params(),
         // The plugin has the list: see `crate::instrument_model_params`.

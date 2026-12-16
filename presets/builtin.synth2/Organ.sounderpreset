@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Organ",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA0Ck9zYyAxIHNoYXBlID0gMC42Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSB0eXBlID0gMApGaWx0ZXIgMSBjdXRvZmYgPSAxMDAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwNApBbXAgc3VzdGFpbiA9IDEKQW1wIHJlbGVhc2UgPSAwLjA1CkFtcCB2ZWxvY2l0eSA9IDAKQ2hvcnVzID0gMQpDaG9ydXMgcmF0ZSA9IDYKQ2hvcnVzIGRlcHRoID0gMC4zClZvbHVtZSA9IC0xMAo="),
+    tags: [
+        "keys",
+        "organ",
+        "table",
+    ],
+)

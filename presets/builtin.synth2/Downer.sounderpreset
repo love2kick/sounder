@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Downer",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDIKT3NjIDIgbGV2ZWwgPSAwLjUKTW9kIDQgc291cmNlID0gMwpNb2QgNCB0YXJnZXQgPSA0NwpNb2QgNCBhbW91bnQgPSAwLjUKTW9kIGVudiBhdHRhY2sgPSAwLjAwMQpNb2QgZW52IGRlY2F5ID0gMS41CkZpbHRlciAxIGN1dG9mZiA9IDMwMDAKRmlsdGVyIDEgZW52ID0gMApBbXAgZGVjYXkgPSAxLjUKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC4zClZvbHVtZSA9IC0zCg=="),
+    tags: [
+        "fx",
+        "drop",
+        "pitch",
+    ],
+)

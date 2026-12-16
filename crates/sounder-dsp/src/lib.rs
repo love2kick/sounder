@@ -4,6 +4,7 @@
 //! memory, lock a mutex or do I/O.
 
 pub mod analysis;
+pub mod approx;
 pub mod click;
 pub mod delay;
 pub mod device;
@@ -12,6 +13,7 @@ pub mod effects;
 pub mod envelope;
 pub mod fft;
 pub mod filter;
+pub mod glide;
 pub mod instrument;
 pub mod lfo;
 pub mod limiter;
@@ -24,8 +26,10 @@ pub mod rack;
 pub mod sampler;
 pub mod smoothed;
 pub mod synth;
+pub mod synth2;
 pub mod transport;
 pub mod warp;
+pub mod wavetable;
 
 pub use click::ClickVoice;
 pub use delay::DelayLine;
@@ -55,7 +59,7 @@ pub use effects::tools::PassThrough;
 pub use effects::utility::Utility;
 pub use effects::vocoder::Vocoder;
 pub use envelope::Adsr;
-pub use filter::{Svf, SvfCoefficients, SvfOutput};
+pub use filter::{Ladder, StackedSvf, Svf, SvfCoefficients, SvfOutput, SvfTap};
 pub use instrument::Instrument;
 pub use lfo::{Lfo, LfoShape};
 pub use limiter::{DEFAULT_CEILING, Limiter};
@@ -66,5 +70,6 @@ pub use param::{ParamInfo, Unit};
 pub use sampler::Sampler;
 pub use smoothed::SmoothedValue;
 pub use synth::Synth;
+pub use synth2::Synth2;
 pub use transport::TransportInfo;
 pub use warp::stretch;

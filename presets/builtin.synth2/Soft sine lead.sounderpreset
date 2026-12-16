@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Soft sine lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDIKT3NjIDIgbGV2ZWwgPSAwLjIKRmlsdGVyIDEgY3V0b2ZmID0gNDAwMApGaWx0ZXIgMSBlbnYgPSAwCk1vZCA0IHNvdXJjZSA9IDQKTW9kIDQgdGFyZ2V0ID0gMwpNb2QgNCBhbW91bnQgPSAwLjEKTEZPIDEgcmF0ZSA9IDUuNQpMRk8gMSBkZWxheSA9IDAuMwpMRk8gMSBmYWRlID0gMC41CkFtcCBhdHRhY2sgPSAwLjAzCkFtcCBzdXN0YWluID0gMQpWb2ljZSBtb2RlID0gMgpHbGlkZSA9IDIKRGVsYXkgPSAxCkRlbGF5IG1peCA9IDAuMgo="),
+    tags: [
+        "lead",
+        "soft",
+        "vibrato",
+    ],
+)

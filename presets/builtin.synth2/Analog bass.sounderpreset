@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Analog bass",
+    state: Some("T3NjIDIgb2N0YXZlID0gMgpPc2MgMiBmaW5lID0gNQpPc2MgMiBsZXZlbCA9IDAuNwpGaWx0ZXIgMSB0eXBlID0gNwpGaWx0ZXIgMSBjdXRvZmYgPSAyNTAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC4zCkZpbHRlciAxIGVudiA9IDMKRmlsdGVyIGVudiBkZWNheSA9IDAuMjUKRmlsdGVyIGVudiBzdXN0YWluID0gMC4xCkFtcCBkZWNheSA9IDAuNQpBbXAgc3VzdGFpbiA9IDAuOApBbXAgcmVsZWFzZSA9IDAuMDgKVm9pY2UgbW9kZSA9IDIKR2xpZGUgPSAyCkdsaWRlIHRpbWUgPSAwLjA2ClZvbHVtZSA9IDAK"),
+    tags: [
+        "bass",
+        "warm",
+        "mono",
+    ],
+)

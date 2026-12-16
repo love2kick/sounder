@@ -588,8 +588,10 @@ pub const DRUM_PADS: usize = 16;
 /// The kind of instrument on a MIDI track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InstrumentKind {
-    /// The built-in subtractive synth.
+    /// The first built-in synth: "Synth (classic)" for people. Old projects keep it.
     Synth,
+    /// The built-in synth version 2 (`sounder_dsp::synth2`): "Synth" for people.
+    Synth2,
     /// The built-in sampler.
     Sampler,
     /// The built-in drum machine.
@@ -602,15 +604,22 @@ pub enum InstrumentKind {
 
 impl InstrumentKind {
     /// All built-in kinds, in the order of the menu.
-    pub const ALL: [Self; 4] = [Self::Synth, Self::Sampler, Self::Drums, Self::Rack];
+    pub const ALL: [Self; 5] = [
+        Self::Synth2,
+        Self::Sampler,
+        Self::Drums,
+        Self::Rack,
+        Self::Synth,
+    ];
 
     /// The built-in kinds that a chain of an instrument rack can have: no samples, no rack.
-    pub const CHAIN: [Self; 1] = [Self::Synth];
+    pub const CHAIN: [Self; 2] = [Self::Synth2, Self::Synth];
 
     /// The lower-case name.
     pub fn label(self) -> &'static str {
         match self {
             Self::Synth => "synth",
+            Self::Synth2 => "synth2",
             Self::Sampler => "sampler",
             Self::Drums => "drums",
             Self::Plugin => "plugin",
@@ -702,7 +711,8 @@ impl InstrumentModel {
     pub fn name(&self) -> &str {
         match (&self.plugin, self.kind) {
             (Some(plugin), _) => &plugin.name,
-            (None, InstrumentKind::Synth) => "Synth",
+            (None, InstrumentKind::Synth) => "Synth (classic)",
+            (None, InstrumentKind::Synth2) => "Synth",
             (None, InstrumentKind::Sampler) => "Sampler",
             (None, InstrumentKind::Drums) => "Drum machine",
             (None, InstrumentKind::Plugin) => "Plugin",

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Sync lead",
+    state: Some("SGFyZCBzeW5jID0gMQpPc2MgMSBsZXZlbCA9IDAKT3NjIDIgbGV2ZWwgPSAxCk9zYyAyIHNlbWkgPSA3Ck1vZCA0IHNvdXJjZSA9IDMKTW9kIDQgdGFyZ2V0ID0gNwpNb2QgNCBhbW91bnQgPSAwLjUKTW9kIGVudiBkZWNheSA9IDAuNgpGaWx0ZXIgMSBjdXRvZmYgPSA1MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIHN1c3RhaW4gPSAwLjkKVm9pY2UgbW9kZSA9IDIKVm9sdW1lID0gLTMK"),
+    tags: [
+        "lead",
+        "sync",
+        "aggressive",
+    ],
+)

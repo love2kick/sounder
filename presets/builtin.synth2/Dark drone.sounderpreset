@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Dark drone",
+    state: Some("T3NjIDIgc2VtaSA9IDcKT3NjIDIgbGV2ZWwgPSAwLjYKT3NjIDMgbGV2ZWwgPSAwLjUKTm9pc2UgbGV2ZWwgPSAwLjA1Ck5vaXNlIHR5cGUgPSAxCkZpbHRlciAxIGN1dG9mZiA9IDMwMApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjUKRmlsdGVyIDEgZW52ID0gMApNb2QgNCBzb3VyY2UgPSA1Ck1vZCA0IHRhcmdldCA9IDIzCk1vZCA0IGFtb3VudCA9IDAuMTUKTEZPIDIgcmF0ZSA9IDAuMDcKTEZPIDIgbW9kZSA9IDIKQW1wIGF0dGFjayA9IDIKQW1wIHN1c3RhaW4gPSAxCkFtcCByZWxlYXNlID0gMwpSZXZlcmIgPSAxClJldmVyYiBtaXggPSAwLjQKVm9sdW1lID0gLTYK"),
+    tags: [
+        "pad",
+        "dark",
+        "drone",
+    ],
+)

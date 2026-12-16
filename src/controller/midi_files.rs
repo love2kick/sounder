@@ -62,7 +62,7 @@ impl Controller {
     pub fn load_midi_track(&mut self, path: &Path) -> Result<TrackId, String> {
         let file = midi_file::load(path)?;
         let track = self.add_track(
-            NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+            NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
             None,
         )?;
         let name = clip_name(path, &file);

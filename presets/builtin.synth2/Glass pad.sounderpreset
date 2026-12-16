@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Glass pad",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSAxCk9zYyAxIHNoYXBlID0gMC42Ck9zYyAyIHdhdmUgPSAzCk9zYyAyIG9jdGF2ZSA9IDQKT3NjIDIgbGV2ZWwgPSAwLjMKRmlsdGVyIDEgdHlwZSA9IDAKRmlsdGVyIDEgY3V0b2ZmID0gODAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjUKQW1wIHN1c3RhaW4gPSAxCkFtcCByZWxlYXNlID0gMgpNb2QgNCBzb3VyY2UgPSA1Ck1vZCA0IHRhcmdldCA9IDEKTW9kIDQgYW1vdW50ID0gMC4zCkxGTyAyIHJhdGUgPSAwLjIKUmV2ZXJiID0gMQpSZXZlcmIgc2l6ZSA9IDAuOQpSZXZlcmIgbWl4ID0gMC40ClZvbHVtZSA9IC04Cg=="),
+    tags: [
+        "pad",
+        "bright",
+        "table",
+    ],
+)

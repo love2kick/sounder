@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Kick",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDMKTW9kIDQgdGFyZ2V0ID0gNDcKTW9kIDQgYW1vdW50ID0gMC42Ck1vZCBlbnYgYXR0YWNrID0gMC4wMDEKTW9kIGVudiBkZWNheSA9IDAuMDQKRmlsdGVyIDEgY3V0b2ZmID0gNTAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwMQpBbXAgZGVjYXkgPSAwLjM1CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMQpBbXAgdmVsb2NpdHkgPSAwLjUKUG9seXBob255ID0gMApWb2x1bWUgPSAwCg=="),
+    tags: [
+        "drums",
+        "kick",
+    ],
+)

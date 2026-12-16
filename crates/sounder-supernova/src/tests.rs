@@ -379,6 +379,7 @@ fn factory_preset_files_match_the_code() {
             name: name.to_owned(),
             state: Some(preset_state(changes).into_bytes()),
             rack: None,
+            tags: Vec::new(),
         };
         let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
         if write {

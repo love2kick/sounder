@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Air pad",
+    state: Some("T3NjIDEgd2F2ZSA9IDIKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgb2N0YXZlID0gNApPc2MgMiBsZXZlbCA9IDAuNApOb2lzZSBsZXZlbCA9IDAuMTUKRmlsdGVyIDEgdHlwZSA9IDQKRmlsdGVyIDEgY3V0b2ZmID0gMjAwMApGaWx0ZXIgMSBrZXkgdHJhY2sgPSAxCkZpbHRlciAxIGVudiA9IDAKQW1wIGF0dGFjayA9IDEuMgpBbXAgc3VzdGFpbiA9IDEKQW1wIHJlbGVhc2UgPSAyClJldmVyYiA9IDEKUmV2ZXJiIG1peCA9IDAuNQpWb2x1bWUgPSAwCg=="),
+    tags: [
+        "pad",
+        "noise",
+        "airy",
+    ],
+)

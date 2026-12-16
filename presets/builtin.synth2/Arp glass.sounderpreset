@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Arp glass",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSAxCk9zYyAxIHNoYXBlID0gMC44Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSB0eXBlID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA3MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGRlY2F5ID0gMC4zCkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMwpSZXZlcmIgPSAxClJldmVyYiBtaXggPSAwLjMKVm9sdW1lID0gLTQK"),
+    tags: [
+        "arp",
+        "bell",
+        "table",
+    ],
+)

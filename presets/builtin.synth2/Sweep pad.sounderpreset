@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Sweep pad",
+    state: Some("T3NjIDIgZmluZSA9IDE0Ck9zYyAyIGxldmVsID0gMC44CkZpbHRlciAxIHJlc29uYW5jZSA9IDAuNApGaWx0ZXIgMSBjdXRvZmYgPSAzMDAKRmlsdGVyIDEgZW52ID0gNApGaWx0ZXIgZW52IGF0dGFjayA9IDMKRmlsdGVyIGVudiBkZWNheSA9IDMKRmlsdGVyIGVudiBzdXN0YWluID0gMC4zCkZpbHRlciBlbnYgcmVsZWFzZSA9IDIKQW1wIGF0dGFjayA9IDEKQW1wIHN1c3RhaW4gPSAxCkFtcCByZWxlYXNlID0gMgpSZXZlcmIgPSAxClJldmVyYiBtaXggPSAwLjMKVm9sdW1lID0gLTEwCg=="),
+    tags: [
+        "pad",
+        "sweep",
+        "slow",
+    ],
+)

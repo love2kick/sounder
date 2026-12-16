@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Electric piano",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgb2N0YXZlID0gNQpPc2MgMiBmaW5lID0gMApPc2MgMiBsZXZlbCA9IDAKRk0gPSAwLjI1Ck1vZCA0IHNvdXJjZSA9IDYKTW9kIDQgdGFyZ2V0ID0gMTYKTW9kIDQgYW1vdW50ID0gMC4yCkZpbHRlciAxIGN1dG9mZiA9IDYwMDAKRmlsdGVyIDEgZW52ID0gMApBbXAgZGVjYXkgPSAxLjUKQW1wIHN1c3RhaW4gPSAwLjMKQW1wIHJlbGVhc2UgPSAwLjQKQW1wIHZlbG9jaXR5ID0gMQpDaG9ydXMgPSAxCkNob3J1cyBtaXggPSAwLjMKVm9sdW1lID0gLTMK"),
+    tags: [
+        "keys",
+        "fm",
+        "soft",
+    ],
+)

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Arp random",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgbGV2ZWwgPSAwLjMKRmlsdGVyIDEgY3V0b2ZmID0gMTAwMApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjUKRmlsdGVyIDEgZW52ID0gMApNb2QgNCBzb3VyY2UgPSAxMwpNb2QgNCB0YXJnZXQgPSAyMwpNb2QgNCBhbW91bnQgPSAwLjI1CkFtcCBkZWNheSA9IDAuMgpBbXAgc3VzdGFpbiA9IDAKRGVsYXkgPSAxCkRlbGF5IG1peCA9IDAuMjUKVm9sdW1lID0gLTYK"),
+    tags: [
+        "arp",
+        "random",
+        "sample and hold",
+    ],
+)

@@ -131,7 +131,7 @@ impl Controller {
         self.checkpoint("Add chain", None);
         let mut chain = RackChain::new(format!("Chain {}", count + 1));
         if matches!(owner, RackOwner::Instrument(_)) {
-            chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth));
+            chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth2));
         }
         let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
         rack.chains.push(chain);

@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Acid line",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwCkZpbHRlciAxIHR5cGUgPSA3CkZpbHRlciAxIGN1dG9mZiA9IDMwMApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjg1CkZpbHRlciAxIGRyaXZlID0gMC40CkZpbHRlciAxIGVudiA9IDQKRmlsdGVyIGVudiBkZWNheSA9IDAuMTgKRmlsdGVyIGVudiBzdXN0YWluID0gMApGaWx0ZXIgZW52IHZlbG9jaXR5ID0gMC44CkFtcCBzdXN0YWluID0gMC45CkFtcCByZWxlYXNlID0gMC4wNQpWb2ljZSBtb2RlID0gMgpHbGlkZSA9IDIKR2xpZGUgdGltZSA9IDAuMDgKRHJpdmUgPSAxCkRyaXZlIGFtb3VudCA9IDAuMjUKVm9sdW1lID0gLTMK"),
+    tags: [
+        "bass",
+        "acid",
+        "mono",
+        "resonant",
+    ],
+)

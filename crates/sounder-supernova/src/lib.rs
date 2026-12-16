@@ -1308,7 +1308,7 @@ impl SupernovaEngine {
                 voice.osc2.sync(after / increment1 * increment2);
             }
             let mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
-            let filtered = voice.filter.process(mixed, block.kind, block.steep);
+            let filtered = voice.filter.process(mixed, block.kind.tap(), block.steep);
             let velocity_gain = 1.0 - v[index::VELOCITY_AMP] * (1.0 - voice.velocity);
             let tremolo = 1.0 - v[index::LFO1_AMP] * fade * 0.5 * (1.0 - now.lfo1);
             let layer_gain = if layer_b { block.b_gain } else { 1.0 };

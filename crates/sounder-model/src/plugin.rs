@@ -99,6 +99,9 @@ pub struct PluginPreset {
     /// The chains and the macro mappings of a rack preset, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rack: Option<crate::rack::RackModel>,
+    /// Words for the browser search, for example `bass` or `pad`. Empty for no tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl PluginPreset {
@@ -212,6 +215,7 @@ mod tests {
             name: "Loud".into(),
             state: Some(b"state".to_vec()),
             rack: None,
+            tags: Vec::new(),
         };
         let text = preset.to_ron().unwrap();
         assert!(text.contains("c3RhdGU="), "{text}");

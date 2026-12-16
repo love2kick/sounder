@@ -1,0 +1,2276 @@
+//! The built-in synth, version 2: a polyphonic synth for basses, leads, pads,
+//! keys and plucks.
+//!
+//! Each voice has:
+//!
+//! - Three oscillators (saw, pulse with width, triangle, sine or a wavetable
+//!   of [`crate::wavetable`]) with octave, semitone, fine tune, level and pan.
+//!   Hard sync of oscillator 2 to oscillator 1, FM from 1 to 2, ring
+//!   modulation, a sub oscillator and noise.
+//! - Unison: up to 8 copies of each oscillator with detune, stereo spread and blend.
+//! - Two filters in series or in parallel: low, high and band pass with 12 or
+//!   24 dB/octave, notch, a ladder low pass and a formant filter, each with
+//!   drive, key tracking and an envelope amount.
+//! - Three ADSR envelopes (amp, filter, mod) with a curve and a velocity amount.
+//! - Two LFOs with a free or a synced rate, a delay and a fade, per voice or
+//!   one for all voices.
+//! - A modulation matrix with 16 slots (see [`SOURCE_NAMES`] and [`TARGET_NAMES`]).
+//!
+//! After the voices: drive, chorus, delay and reverb (the Sounder effects).
+//! Voice modes: poly (up to 32 voices), mono and legato, with glide.
+//!
+//! The modulation is exact to the sample for the pitch and the filter cutoff.
+//! The envelope times follow their modulation every [`CONTROL_FRAMES`] frames.
+//! The "Oversample" option runs the filters two steps for each sample, with
+//! the input interpolated: this keeps a high resonance and the drive clean
+//! and adds no latency.
+//!
+//! Parameter indices never change: the project files and the automation
+//! keep them.
+
+use sounder_core::level::db_to_gain;
+use sounder_core::midi::{ControlKind, MPE_BEND_RANGE};
+
+use crate::approx;
+use crate::device::Device;
+use crate::effects::{Ramps, chorus, echo, reverb};
+use crate::envelope::Adsr;
+use crate::filter::{Formant, Ladder, StackedSvf, SvfTap};
+use crate::glide::Glide;
+use crate::instrument::{self, Expression, Instrument, NoteState, Voice, velocity_gain};
+use crate::lfo::{self, Lfo, LfoShape};
+use crate::oscillator::poly_blep;
+use crate::param::{ParamInfo, Unit};
+use crate::transport::TransportInfo;
+use crate::wavetable::{self, Wavetable};
+use crate::{Chorus, Echo, Reverb};
+
+/// The number of voices.
+pub const VOICES: usize = 32;
+
+/// The number of oscillators of a voice.
+pub const OSCILLATORS: usize = 3;
+
+/// The highest number of unison copies of an oscillator.
+pub const MAX_UNISON: usize = 8;
+
+/// The number of slots of the modulation matrix.
+pub const SLOTS: usize = 16;
+
+/// The number of macros.
+pub const MACROS: usize = 8;
+
+/// The number of frames between two updates of modulated envelope times.
+pub const CONTROL_FRAMES: u32 = 32;
+
+/// The gain of one voice before the volume. It leaves headroom for chords.
+const VOICE_GAIN: f32 = 0.25;
+
+/// The phase change of oscillator 2 for a full FM amount and a full oscillator 1 signal, in cycles.
+const FM_DEPTH: f32 = 2.0;
+
+/// The number of parameters of one oscillator.
+pub const OSC_PARAMS: usize = 8;
+/// Oscillator parameter offset: the wave (see [`WAVES`]).
+pub const WAVE: usize = 0;
+/// Oscillator parameter offset: the wavetable (see [`wavetable::NAMES`]).
+pub const TABLE: usize = 1;
+/// Oscillator parameter offset: the shape, from 0 to 1. Pulse: the width
+/// from 50 % to 5 %. Table: the position in the table.
+pub const SHAPE: usize = 2;
+/// Oscillator parameter offset: the octave, step 3 is 0.
+pub const OCTAVE: usize = 3;
+/// Oscillator parameter offset: the semitones from -12 to 12.
+pub const SEMI: usize = 4;
+/// Oscillator parameter offset: the fine tune in cents.
+pub const FINE: usize = 5;
+/// Oscillator parameter offset: the level from 0 to 1.
+pub const LEVEL: usize = 6;
+/// Oscillator parameter offset: the pan from -1 to 1.
+pub const PAN: usize = 7;
+
+/// Give the index of parameter `offset` of oscillator `osc` (0 to 2).
+pub const fn osc_param(osc: usize, offset: usize) -> usize {
+    osc * OSC_PARAMS + offset
+}
+
+/// Parameter index: hard sync of oscillator 2 to oscillator 1 (off or on).
+pub const HARD_SYNC: usize = 24;
+/// Parameter index: the FM amount from oscillator 1 to oscillator 2, from 0 to 1.
+pub const FM: usize = 25;
+/// Parameter index: the level of the ring modulation of oscillators 1 and 2.
+pub const RING: usize = 26;
+/// Parameter index: the level of the sub oscillator (one octave below oscillator 1).
+pub const SUB_LEVEL: usize = 27;
+/// Parameter index: the wave of the sub oscillator (sine or square).
+pub const SUB_WAVE: usize = 28;
+/// Parameter index: the level of the noise.
+pub const NOISE_LEVEL: usize = 29;
+/// Parameter index: the noise color (white or pink).
+pub const NOISE_TYPE: usize = 30;
+/// Parameter index: the number of unison copies (step `n` is `n + 1` copies).
+pub const UNISON_VOICES: usize = 31;
+/// Parameter index: the detune of the outer unison copies in cents.
+pub const UNISON_DETUNE: usize = 32;
+/// Parameter index: the stereo spread of the unison copies, from 0 to 1.
+pub const UNISON_SPREAD: usize = 33;
+/// Parameter index: the level of the outer unison copies against the center ones, from 0 to 1.
+pub const UNISON_BLEND: usize = 34;
+
+/// The number of parameters of one filter.
+pub const FILTER_PARAMS: usize = 6;
+/// Parameter index: the first parameter of filter 1.
+pub const FILTER1: usize = 35;
+/// Parameter index: the first parameter of filter 2.
+pub const FILTER2: usize = 41;
+/// Filter parameter offset: the type (see [`FILTER_TYPES`]; filter 2 has "Off" first).
+pub const FILTER_TYPE: usize = 0;
+/// Filter parameter offset: the cutoff in Hz. The formant filter reads it as the vowel.
+pub const CUTOFF: usize = 1;
+/// Filter parameter offset: the resonance from 0 to 1.
+pub const RESONANCE: usize = 2;
+/// Filter parameter offset: the drive from 0 to 1.
+pub const DRIVE: usize = 3;
+/// Filter parameter offset: the key tracking from 0 to 1 (1: the cutoff follows the key).
+pub const KEY_TRACK: usize = 4;
+/// Filter parameter offset: the filter envelope amount in octaves.
+pub const ENV_AMOUNT: usize = 5;
+/// Parameter index: the filter routing (serial or parallel).
+pub const FILTER_ROUTING: usize = 47;
+/// Parameter index: the balance of the parallel filters, from 0 (filter 1) to 1 (filter 2).
+pub const FILTER_BALANCE: usize = 48;
+
+/// Parameter index: the first parameter of the amp envelope.
+pub const AMP_ENV: usize = 49;
+/// Parameter index: the first parameter of the filter envelope.
+pub const FILTER_ENV: usize = 56;
+/// Parameter index: the first parameter of the mod envelope.
+pub const MOD_ENV: usize = 62;
+/// The number of parameters of the filter and mod envelopes (the amp envelope has one more: [`AMP_LEVEL`]).
+pub const ENV_PARAMS: usize = 6;
+/// Envelope parameter offset: the attack time in seconds.
+pub const ATTACK: usize = 0;
+/// Envelope parameter offset: the decay time in seconds.
+pub const DECAY: usize = 1;
+/// Envelope parameter offset: the sustain level from 0 to 1.
+pub const SUSTAIN: usize = 2;
+/// Envelope parameter offset: the release time in seconds.
+pub const RELEASE: usize = 3;
+/// Envelope parameter offset: the curve from -1 to 1 (0 is the plain envelope).
+pub const CURVE: usize = 4;
+/// Envelope parameter offset: the velocity amount from 0 to 1.
+pub const VELOCITY: usize = 5;
+/// Parameter index: the level of the voice amplifier, from 0 to 1.
+pub const AMP_LEVEL: usize = 55;
+
+/// The number of parameters of one LFO.
+pub const LFO_PARAMS: usize = 6;
+/// Parameter index: the first parameter of LFO 1.
+pub const LFO1: usize = 68;
+/// Parameter index: the first parameter of LFO 2.
+pub const LFO2: usize = 74;
+/// LFO parameter offset: the shape (see [`LfoShape::NAMES`]).
+pub const LFO_SHAPE: usize = 0;
+/// LFO parameter offset: the free rate in Hz.
+pub const LFO_RATE: usize = 1;
+/// LFO parameter offset: the synced rate (see [`lfo::SYNC_NAMES`]; step 0 is free).
+pub const LFO_SYNC: usize = 2;
+/// LFO parameter offset: the delay after the note start in seconds.
+pub const LFO_DELAY: usize = 3;
+/// LFO parameter offset: the fade-in time after the delay in seconds.
+pub const LFO_FADE: usize = 4;
+/// LFO parameter offset: the mode (see [`LFO_MODES`]).
+pub const LFO_MODE: usize = 5;
+
+/// Parameter index: the first parameter of the modulation matrix.
+pub const MATRIX: usize = 80;
+/// Matrix parameter offset of a slot: the source (see [`SOURCE_NAMES`]).
+pub const SOURCE: usize = 0;
+/// Matrix parameter offset of a slot: the target (see [`TARGET_NAMES`]).
+pub const TARGET: usize = 1;
+/// Matrix parameter offset of a slot: the amount from -1 to 1 of the target range.
+pub const AMOUNT: usize = 2;
+
+/// Give the index of parameter `offset` of matrix slot `slot` (0 to 15).
+pub const fn slot_param(slot: usize, offset: usize) -> usize {
+    MATRIX + slot * 3 + offset
+}
+
+/// Parameter index: the voice mode (see [`VOICE_MODES`]).
+pub const VOICE_MODE: usize = 128;
+/// Parameter index: the glide mode (off, always, legato).
+pub const GLIDE: usize = 129;
+/// Parameter index: the glide time in seconds.
+pub const GLIDE_TIME: usize = 130;
+/// Parameter index: the number of voices (see [`POLYPHONY`]).
+pub const POLYPHONY: usize = 131;
+/// Parameter index: the pitch bend range in semitones.
+pub const BEND_RANGE: usize = 132;
+/// Parameter index: the transpose of all oscillators in semitones.
+pub const TRANSPOSE: usize = 133;
+
+/// Parameter index: the drive effect (off or on).
+pub const DRIVE_ON: usize = 134;
+/// Parameter index: the drive amount from 0 to 1.
+pub const DRIVE_AMOUNT: usize = 135;
+/// Parameter index: the chorus effect (off or on).
+pub const CHORUS_ON: usize = 136;
+/// Parameter index: the chorus rate in Hz.
+pub const CHORUS_RATE: usize = 137;
+/// Parameter index: the chorus depth from 0 to 1.
+pub const CHORUS_DEPTH: usize = 138;
+/// Parameter index: the chorus mix from 0 to 1.
+pub const CHORUS_MIX: usize = 139;
+/// Parameter index: the delay effect (off or on).
+pub const DELAY_ON: usize = 140;
+/// Parameter index: the delay sync (see [`echo::SYNC_STEPS`]).
+pub const DELAY_SYNC: usize = 141;
+/// Parameter index: the free delay time in seconds.
+pub const DELAY_TIME: usize = 142;
+/// Parameter index: the delay feedback.
+pub const DELAY_FEEDBACK: usize = 143;
+/// Parameter index: the delay mix from 0 to 1.
+pub const DELAY_MIX: usize = 144;
+/// Parameter index: the reverb effect (off or on).
+pub const REVERB_ON: usize = 145;
+/// Parameter index: the reverb size from 0 to 1.
+pub const REVERB_SIZE: usize = 146;
+/// Parameter index: the reverb damping from 0 to 1.
+pub const REVERB_DAMPING: usize = 147;
+/// Parameter index: the reverb mix from 0 to 1.
+pub const REVERB_MIX: usize = 148;
+/// Parameter index: the filter oversampling (off or 2x).
+pub const OVERSAMPLE: usize = 149;
+/// Parameter index: the output volume in dB.
+pub const VOLUME: usize = 150;
+/// Parameter index: macro 1. Macros 2 to 8 follow.
+pub const MACRO1: usize = 151;
+
+/// The number of parameters.
+pub const PARAM_COUNT: usize = MACRO1 + MACROS;
+
+/// The waves of an oscillator.
+pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
+
+/// The filter types, in the order of the steps of filter 1.
+pub const FILTER_TYPES: &[&str] = &[
+    "Low 12", "Low 24", "High 12", "High 24", "Band 12", "Band 24", "Notch", "Ladder", "Formant",
+];
+
+/// The filter types of filter 2: "Off", then [`FILTER_TYPES`].
+const FILTER2_TYPES: &[&str] = &[
+    "Off", "Low 12", "Low 24", "High 12", "High 24", "Band 12", "Band 24", "Notch", "Ladder",
+    "Formant",
+];
+
+/// The voice modes.
+pub const VOICE_MODES: &[&str] = &["Poly", "Mono", "Legato"];
+
+/// The LFO modes: a new start for each note, free per voice, or one LFO for all voices.
+pub const LFO_MODES: &[&str] = &["Retrigger", "Free", "Mono"];
+
+/// The voice counts of the [`POLYPHONY`] steps.
+const POLYPHONY_COUNTS: [usize; 9] = [1, 2, 4, 6, 8, 12, 16, 24, 32];
+
+const OFF_ON: &[&str] = &["Off", "On"];
+const OCTAVES: &[&str] = &["-3", "-2", "-1", "0", "+1", "+2", "+3"];
+const UNISON_STEPS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
+
+/// The modulation sources, in the order of the steps of a slot source.
+///
+/// Ranges: envelopes, velocity, mod wheel, aftertouch, note pressure, note
+/// slide and macros from 0 to 1. LFOs, key (-1 at C-1 to 1 at G9), pitch
+/// bend and random (a new value for each note) from -1 to 1.
+pub const SOURCE_NAMES: &[&str] = &[
+    "Off",
+    "Amp env",
+    "Filter env",
+    "Mod env",
+    "LFO 1",
+    "LFO 2",
+    "Velocity",
+    "Key",
+    "Mod wheel",
+    "Pitch bend",
+    "Aftertouch",
+    "Note pressure",
+    "Note slide",
+    "Random",
+    "Macro 1",
+    "Macro 2",
+    "Macro 3",
+    "Macro 4",
+    "Macro 5",
+    "Macro 6",
+    "Macro 7",
+    "Macro 8",
+];
+
+/// The number of sources, with "Off".
+const SOURCES: usize = 22;
+
+/// Source step: the amp envelope.
+pub const SRC_AMP_ENV: usize = 1;
+/// Source step: the filter envelope.
+pub const SRC_FILTER_ENV: usize = 2;
+/// Source step: the mod envelope.
+pub const SRC_MOD_ENV: usize = 3;
+/// Source step: LFO 1.
+pub const SRC_LFO1: usize = 4;
+/// Source step: the velocity.
+pub const SRC_VELOCITY: usize = 6;
+/// Source step: the key.
+pub const SRC_KEY: usize = 7;
+/// Source step: the mod wheel.
+pub const SRC_MOD_WHEEL: usize = 8;
+/// Source step: the pitch bend.
+pub const SRC_PITCH_BEND: usize = 9;
+/// Source step: the channel aftertouch.
+pub const SRC_AFTERTOUCH: usize = 10;
+/// Source step: the pressure of the note (polyphonic aftertouch, MPE pressure).
+pub const SRC_NOTE_PRESSURE: usize = 11;
+/// Source step: the slide of the note (MPE, CC 74 on the note channel).
+pub const SRC_NOTE_SLIDE: usize = 12;
+/// Source step: a random value for each note.
+pub const SRC_RANDOM: usize = 13;
+/// Source step: macro 1. Macros 2 to 8 follow.
+pub const SRC_MACRO1: usize = 14;
+
+/// The parameters that the matrix can modulate, in the order of the target steps after "Off".
+pub const TARGETS: [usize; 47] = [
+    2,
+    4,
+    5,
+    6,
+    7, // Osc 1
+    10,
+    12,
+    13,
+    14,
+    15, // Osc 2
+    18,
+    20,
+    21,
+    22,
+    23, // Osc 3
+    FM,
+    RING,
+    SUB_LEVEL,
+    NOISE_LEVEL, // Mixer
+    UNISON_DETUNE,
+    UNISON_SPREAD,
+    UNISON_BLEND, // Unison
+    36,
+    37,
+    38,
+    40, // Filter 1
+    42,
+    43,
+    44,
+    46,
+    FILTER_BALANCE, // Filter 2
+    49,
+    50,
+    51,
+    52,
+    AMP_LEVEL, // Amp
+    56,
+    57,
+    58,
+    59, // Filter env
+    62,
+    63,
+    64,
+    65, // Mod env
+    69,
+    75, // LFO rates
+    TRANSPOSE,
+];
+
+/// The names of the targets: "Off", then the names of the parameters of [`TARGETS`].
+pub const TARGET_NAMES: &[&str] = &[
+    "Off",
+    "Osc 1 shape",
+    "Osc 1 semi",
+    "Osc 1 fine",
+    "Osc 1 level",
+    "Osc 1 pan",
+    "Osc 2 shape",
+    "Osc 2 semi",
+    "Osc 2 fine",
+    "Osc 2 level",
+    "Osc 2 pan",
+    "Osc 3 shape",
+    "Osc 3 semi",
+    "Osc 3 fine",
+    "Osc 3 level",
+    "Osc 3 pan",
+    "FM",
+    "Ring mod",
+    "Sub level",
+    "Noise level",
+    "Unison detune",
+    "Unison spread",
+    "Unison blend",
+    "Filter 1 cutoff",
+    "Filter 1 resonance",
+    "Filter 1 drive",
+    "Filter 1 env",
+    "Filter 2 cutoff",
+    "Filter 2 resonance",
+    "Filter 2 drive",
+    "Filter 2 env",
+    "Filter balance",
+    "Amp attack",
+    "Amp decay",
+    "Amp sustain",
+    "Amp release",
+    "Amp level",
+    "Filter env attack",
+    "Filter env decay",
+    "Filter env sustain",
+    "Filter env release",
+    "Mod env attack",
+    "Mod env decay",
+    "Mod env sustain",
+    "Mod env release",
+    "LFO 1 rate",
+    "LFO 2 rate",
+    "Transpose",
+];
+
+const fn osc(name: &'static str) -> ParamInfo {
+    ParamInfo::stepped(name, WAVES, 0)
+}
+
+const fn env_time(name: &'static str, default: f32, group: &'static str) -> ParamInfo {
+    ParamInfo::log(name, 0.001, 10.0, default, Unit::Seconds).in_group(group)
+}
+
+const fn part(name: &'static str, default: f32, group: &'static str) -> ParamInfo {
+    ParamInfo::linear(name, 0.0, 1.0, default, Unit::Percent).in_group(group)
+}
+
+const fn source(name: &'static str, default: u8) -> ParamInfo {
+    ParamInfo::stepped(name, SOURCE_NAMES, default).in_group("Matrix")
+}
+
+const fn target(name: &'static str, default: u8) -> ParamInfo {
+    ParamInfo::stepped(name, TARGET_NAMES, default).in_group("Matrix")
+}
+
+const fn amount(name: &'static str, default: f32) -> ParamInfo {
+    ParamInfo::linear(name, -1.0, 1.0, default, Unit::Percent).in_group("Matrix")
+}
+
+/// The target step of the cutoff of filter 1.
+const TARGET_FILTER1_CUTOFF: u8 = 23;
+
+/// The parameters of the synth, in index order.
+pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
+    // Oscillator 1.
+    osc("Osc 1 wave").in_group("Osc 1"),
+    ParamInfo::stepped("Osc 1 table", &wavetable::NAMES, 0).in_group("Osc 1"),
+    part("Osc 1 shape", 0.0, "Osc 1"),
+    ParamInfo::stepped("Osc 1 octave", OCTAVES, 3).in_group("Osc 1"),
+    ParamInfo::linear("Osc 1 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 1"),
+    ParamInfo::linear("Osc 1 fine", -100.0, 100.0, 0.0, Unit::Cents).in_group("Osc 1"),
+    part("Osc 1 level", 1.0, "Osc 1"),
+    ParamInfo::linear("Osc 1 pan", -1.0, 1.0, 0.0, Unit::None).in_group("Osc 1"),
+    // Oscillator 2.
+    osc("Osc 2 wave").in_group("Osc 2"),
+    ParamInfo::stepped("Osc 2 table", &wavetable::NAMES, 0).in_group("Osc 2"),
+    part("Osc 2 shape", 0.0, "Osc 2"),
+    ParamInfo::stepped("Osc 2 octave", OCTAVES, 3).in_group("Osc 2"),
+    ParamInfo::linear("Osc 2 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 2"),
+    ParamInfo::linear("Osc 2 fine", -100.0, 100.0, 8.0, Unit::Cents).in_group("Osc 2"),
+    part("Osc 2 level", 0.5, "Osc 2"),
+    ParamInfo::linear("Osc 2 pan", -1.0, 1.0, 0.0, Unit::None).in_group("Osc 2"),
+    // Oscillator 3.
+    osc("Osc 3 wave").in_group("Osc 3"),
+    ParamInfo::stepped("Osc 3 table", &wavetable::NAMES, 0).in_group("Osc 3"),
+    part("Osc 3 shape", 0.0, "Osc 3"),
+    ParamInfo::stepped("Osc 3 octave", OCTAVES, 2).in_group("Osc 3"),
+    ParamInfo::linear("Osc 3 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 3"),
+    ParamInfo::linear("Osc 3 fine", -100.0, 100.0, 0.0, Unit::Cents).in_group("Osc 3"),
+    part("Osc 3 level", 0.0, "Osc 3"),
+    ParamInfo::linear("Osc 3 pan", -1.0, 1.0, 0.0, Unit::None).in_group("Osc 3"),
+    // Mixer.
+    ParamInfo::stepped("Hard sync", OFF_ON, 0).in_group("Mixer"),
+    part("FM", 0.0, "Mixer"),
+    part("Ring mod", 0.0, "Mixer"),
+    part("Sub level", 0.0, "Mixer"),
+    ParamInfo::stepped("Sub wave", &["Sine", "Square"], 0).in_group("Mixer"),
+    part("Noise level", 0.0, "Mixer"),
+    ParamInfo::stepped("Noise type", &["White", "Pink"], 0).in_group("Mixer"),
+    // Unison.
+    ParamInfo::stepped("Unison voices", UNISON_STEPS, 0).in_group("Unison"),
+    ParamInfo::linear("Unison detune", 0.0, 100.0, 20.0, Unit::Cents).in_group("Unison"),
+    part("Unison spread", 0.5, "Unison"),
+    part("Unison blend", 0.5, "Unison"),
+    // Filter 1.
+    ParamInfo::stepped("Filter 1 type", FILTER_TYPES, 1).in_group("Filter 1"),
+    ParamInfo::log("Filter 1 cutoff", 20.0, 20_000.0, 1_500.0, Unit::Hertz).in_group("Filter 1"),
+    part("Filter 1 resonance", 0.2, "Filter 1"),
+    part("Filter 1 drive", 0.0, "Filter 1"),
+    part("Filter 1 key track", 0.5, "Filter 1"),
+    ParamInfo::linear("Filter 1 env", -6.0, 6.0, 2.0, Unit::Octaves).in_group("Filter 1"),
+    // Filter 2.
+    ParamInfo::stepped("Filter 2 type", FILTER2_TYPES, 0).in_group("Filter 2"),
+    ParamInfo::log("Filter 2 cutoff", 20.0, 20_000.0, 5_000.0, Unit::Hertz).in_group("Filter 2"),
+    part("Filter 2 resonance", 0.2, "Filter 2"),
+    part("Filter 2 drive", 0.0, "Filter 2"),
+    part("Filter 2 key track", 0.5, "Filter 2"),
+    ParamInfo::linear("Filter 2 env", -6.0, 6.0, 0.0, Unit::Octaves).in_group("Filter 2"),
+    ParamInfo::stepped("Filter routing", &["Serial", "Parallel"], 0).in_group("Filter 2"),
+    part("Filter balance", 0.5, "Filter 2"),
+    // Amp envelope.
+    env_time("Amp attack", 0.005, "Amp"),
+    env_time("Amp decay", 0.4, "Amp"),
+    part("Amp sustain", 0.7, "Amp"),
+    env_time("Amp release", 0.3, "Amp"),
+    ParamInfo::linear("Amp curve", -1.0, 1.0, 0.0, Unit::None).in_group("Amp"),
+    part("Amp velocity", 0.85, "Amp"),
+    part("Amp level", 1.0, "Amp"),
+    // Filter envelope.
+    env_time("Filter env attack", 0.005, "Filter env"),
+    env_time("Filter env decay", 0.3, "Filter env"),
+    part("Filter env sustain", 0.2, "Filter env"),
+    env_time("Filter env release", 0.3, "Filter env"),
+    ParamInfo::linear("Filter env curve", -1.0, 1.0, 0.0, Unit::None).in_group("Filter env"),
+    part("Filter env velocity", 0.5, "Filter env"),
+    // Mod envelope.
+    env_time("Mod env attack", 0.01, "Mod env"),
+    env_time("Mod env decay", 0.5, "Mod env"),
+    part("Mod env sustain", 0.0, "Mod env"),
+    env_time("Mod env release", 0.3, "Mod env"),
+    ParamInfo::linear("Mod env curve", -1.0, 1.0, 0.0, Unit::None).in_group("Mod env"),
+    part("Mod env velocity", 0.0, "Mod env"),
+    // LFO 1.
+    ParamInfo::stepped("LFO 1 shape", &LfoShape::NAMES, 0).in_group("LFO 1"),
+    ParamInfo::log("LFO 1 rate", 0.01, 40.0, 5.0, Unit::Hertz).in_group("LFO 1"),
+    ParamInfo::stepped("LFO 1 sync", &lfo::SYNC_NAMES, 0).in_group("LFO 1"),
+    ParamInfo::linear("LFO 1 delay", 0.0, 5.0, 0.0, Unit::Seconds).in_group("LFO 1"),
+    ParamInfo::linear("LFO 1 fade", 0.0, 5.0, 0.0, Unit::Seconds).in_group("LFO 1"),
+    ParamInfo::stepped("LFO 1 mode", LFO_MODES, 0).in_group("LFO 1"),
+    // LFO 2.
+    ParamInfo::stepped("LFO 2 shape", &LfoShape::NAMES, 1).in_group("LFO 2"),
+    ParamInfo::log("LFO 2 rate", 0.01, 40.0, 0.5, Unit::Hertz).in_group("LFO 2"),
+    ParamInfo::stepped("LFO 2 sync", &lfo::SYNC_NAMES, 0).in_group("LFO 2"),
+    ParamInfo::linear("LFO 2 delay", 0.0, 5.0, 0.0, Unit::Seconds).in_group("LFO 2"),
+    ParamInfo::linear("LFO 2 fade", 0.0, 5.0, 0.0, Unit::Seconds).in_group("LFO 2"),
+    ParamInfo::stepped("LFO 2 mode", LFO_MODES, 1).in_group("LFO 2"),
+    // Modulation matrix. The first slots make MPE and aftertouch work at once.
+    source("Mod 1 source", SRC_NOTE_SLIDE as u8),
+    target("Mod 1 target", TARGET_FILTER1_CUTOFF),
+    amount("Mod 1 amount", 0.3),
+    source("Mod 2 source", SRC_NOTE_PRESSURE as u8),
+    target("Mod 2 target", TARGET_FILTER1_CUTOFF),
+    amount("Mod 2 amount", 0.2),
+    source("Mod 3 source", SRC_AFTERTOUCH as u8),
+    target("Mod 3 target", TARGET_FILTER1_CUTOFF),
+    amount("Mod 3 amount", 0.2),
+    source("Mod 4 source", 0),
+    target("Mod 4 target", 0),
+    amount("Mod 4 amount", 0.0),
+    source("Mod 5 source", 0),
+    target("Mod 5 target", 0),
+    amount("Mod 5 amount", 0.0),
+    source("Mod 6 source", 0),
+    target("Mod 6 target", 0),
+    amount("Mod 6 amount", 0.0),
+    source("Mod 7 source", 0),
+    target("Mod 7 target", 0),
+    amount("Mod 7 amount", 0.0),
+    source("Mod 8 source", 0),
+    target("Mod 8 target", 0),
+    amount("Mod 8 amount", 0.0),
+    source("Mod 9 source", 0),
+    target("Mod 9 target", 0),
+    amount("Mod 9 amount", 0.0),
+    source("Mod 10 source", 0),
+    target("Mod 10 target", 0),
+    amount("Mod 10 amount", 0.0),
+    source("Mod 11 source", 0),
+    target("Mod 11 target", 0),
+    amount("Mod 11 amount", 0.0),
+    source("Mod 12 source", 0),
+    target("Mod 12 target", 0),
+    amount("Mod 12 amount", 0.0),
+    source("Mod 13 source", 0),
+    target("Mod 13 target", 0),
+    amount("Mod 13 amount", 0.0),
+    source("Mod 14 source", 0),
+    target("Mod 14 target", 0),
+    amount("Mod 14 amount", 0.0),
+    source("Mod 15 source", 0),
+    target("Mod 15 target", 0),
+    amount("Mod 15 amount", 0.0),
+    source("Mod 16 source", 0),
+    target("Mod 16 target", 0),
+    amount("Mod 16 amount", 0.0),
+    // Voice.
+    ParamInfo::stepped("Voice mode", VOICE_MODES, 0).in_group("Voice"),
+    ParamInfo::stepped("Glide", &["Off", "Always", "Legato"], 0).in_group("Voice"),
+    ParamInfo::log("Glide time", 0.001, 5.0, 0.1, Unit::Seconds).in_group("Voice"),
+    ParamInfo::stepped(
+        "Polyphony",
+        &["1", "2", "4", "6", "8", "12", "16", "24", "32"],
+        6,
+    )
+    .in_group("Voice"),
+    ParamInfo::linear("Bend range", 0.0, 24.0, 2.0, Unit::Semitones).in_group("Voice"),
+    ParamInfo::linear("Transpose", -24.0, 24.0, 0.0, Unit::Semitones).in_group("Voice"),
+    // Effects.
+    ParamInfo::stepped("Drive", OFF_ON, 0).in_group("Effects"),
+    part("Drive amount", 0.3, "Effects"),
+    ParamInfo::stepped("Chorus", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::log("Chorus rate", 0.05, 8.0, 0.6, Unit::Hertz).in_group("Effects"),
+    part("Chorus depth", 0.5, "Effects"),
+    part("Chorus mix", 0.4, "Effects"),
+    ParamInfo::stepped("Delay", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::stepped("Delay sync", echo::SYNC_STEPS, 3).in_group("Effects"),
+    ParamInfo::log("Delay time", 0.001, 2.0, 0.25, Unit::Seconds).in_group("Effects"),
+    ParamInfo::linear("Delay feedback", 0.0, 0.95, 0.35, Unit::Percent).in_group("Effects"),
+    part("Delay mix", 0.25, "Effects"),
+    ParamInfo::stepped("Reverb", OFF_ON, 0).in_group("Effects"),
+    part("Reverb size", 0.7, "Effects"),
+    part("Reverb damping", 0.5, "Effects"),
+    part("Reverb mix", 0.25, "Effects"),
+    // Output.
+    ParamInfo::stepped("Oversample", &["Off", "2x"], 0).in_group("Output"),
+    ParamInfo::linear("Volume", -48.0, 6.0, -6.0, Unit::Decibels).in_group("Output"),
+    // Macros.
+    part("Macro 1", 0.0, "Macros"),
+    part("Macro 2", 0.0, "Macros"),
+    part("Macro 3", 0.0, "Macros"),
+    part("Macro 4", 0.0, "Macros"),
+    part("Macro 5", 0.0, "Macros"),
+    part("Macro 6", 0.0, "Macros"),
+    part("Macro 7", 0.0, "Macros"),
+    part("Macro 8", 0.0, "Macros"),
+];
+
+/// The wave of an oscillator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Wave {
+    #[default]
+    Saw,
+    Pulse,
+    Triangle,
+    Sine,
+    Table,
+}
+
+impl Wave {
+    fn from_step(step: f32) -> Self {
+        match step as usize {
+            1 => Self::Pulse,
+            2 => Self::Triangle,
+            3 => Self::Sine,
+            4 => Self::Table,
+            _ => Self::Saw,
+        }
+    }
+
+    /// Give the sample at phase `t` (cycles) for a phase `increment` and a `shape` from 0 to 1.
+    fn sample(self, t: f32, increment: f32, shape: f32, table: &Wavetable) -> f32 {
+        match self {
+            Self::Saw => 2.0 * t - 1.0 - poly_blep(t, increment),
+            Self::Pulse => {
+                let width = 0.5 - 0.45 * shape;
+                let naive = if t < width { 1.0 } else { -1.0 };
+                // The mean of a narrow pulse is not 0: take it away, so the pulse has no DC.
+                naive + poly_blep(t, increment)
+                    - poly_blep((t + 1.0 - width).fract(), increment)
+                    - (2.0 * width - 1.0)
+            }
+            // The triangle of the basic table has no aliasing.
+            Self::Triangle => table_basic().sample(t, 1.0 / 3.0, increment),
+            Self::Sine => approx::sin_cycles(t),
+            Self::Table => table.sample(t, shape, increment),
+        }
+    }
+}
+
+/// The basic wavetable: sine, triangle, saw and square.
+fn table_basic() -> &'static Wavetable {
+    &wavetable::tables()[0]
+}
+
+/// The type of a filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilterKind {
+    Svf(SvfTap, bool),
+    Ladder,
+    Formant,
+}
+
+impl FilterKind {
+    /// Give the type for a step of [`FILTER_TYPES`].
+    fn from_step(step: usize) -> Self {
+        match step {
+            1 => Self::Svf(SvfTap::Low, true),
+            2 => Self::Svf(SvfTap::High, false),
+            3 => Self::Svf(SvfTap::High, true),
+            4 => Self::Svf(SvfTap::Band, false),
+            5 => Self::Svf(SvfTap::Band, true),
+            6 => Self::Svf(SvfTap::Notch, false),
+            7 => Self::Ladder,
+            8 => Self::Formant,
+            _ => Self::Svf(SvfTap::Low, false),
+        }
+    }
+}
+
+/// The state of one filter for one side of a voice.
+#[derive(Debug, Clone, Copy, Default)]
+struct FilterChannel {
+    svf: StackedSvf,
+    ladder: Ladder,
+    formant: Formant,
+    /// The last input, for the interpolation of the oversampling.
+    last: f32,
+}
+
+/// The settings of one filter for one sample.
+#[derive(Debug, Clone, Copy)]
+struct FilterFrame {
+    kind: FilterKind,
+    cutoff: f32,
+    resonance: f32,
+    drive: f32,
+    /// The rate of one filter step: the sample rate, or twice it with oversampling.
+    rate: f32,
+    oversample: bool,
+}
+
+impl FilterChannel {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Filter one sample. The state variable filter must have its coefficients
+    /// (see [`filter_pair`]).
+    fn process(&mut self, input: f32, f: &FilterFrame) -> f32 {
+        let input = if f.drive > 0.0 {
+            approx::tanh(input * (1.0 + 9.0 * f.drive))
+        } else {
+            input
+        };
+        if f.oversample {
+            let middle = 0.5 * (self.last + input);
+            self.last = input;
+            0.5 * (self.step(middle, f) + self.step(input, f))
+        } else {
+            self.step(input, f)
+        }
+    }
+
+    fn step(&mut self, input: f32, f: &FilterFrame) -> f32 {
+        match f.kind {
+            FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
+            FilterKind::Ladder => self.ladder.process(input, f.cutoff, f.resonance, f.rate),
+            FilterKind::Formant => {
+                // The cutoff on its log scale from 20 Hz to 20 kHz is the vowel.
+                let vowel = (f.cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2();
+                self.formant.process(input, vowel, f.resonance, f.rate)
+            }
+        }
+    }
+}
+
+/// Set the coefficients of the state variable filters of both sides of a filter.
+fn filter_pair(pair: &mut [FilterChannel; 2], f: &FilterFrame) {
+    if let FilterKind::Svf(..) = f.kind {
+        let [first, second] = pair;
+        first.svf.set_fast(f.cutoff, f.resonance, f.rate);
+        second.svf.copy_coefficients(&first.svf);
+    }
+}
+
+/// The noise source of a voice.
+#[derive(Debug, Clone, Copy)]
+struct Noise {
+    seed: u32,
+    pink: [f32; 3],
+}
+
+impl Noise {
+    fn new(seed: u32) -> Self {
+        Self {
+            seed: seed.max(1),
+            pink: [0.0; 3],
+        }
+    }
+
+    /// Give a white noise sample from -1 to 1.
+    fn white(&mut self) -> f32 {
+        let mut x = self.seed;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.seed = x;
+        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    /// Give a pink noise sample (the "economy" filter of P. Kellet).
+    fn pink(&mut self) -> f32 {
+        let w = self.white();
+        let b = &mut self.pink;
+        b[0] = 0.997_65 * b[0] + w * 0.099_046;
+        b[1] = 0.963 * b[1] + w * 0.296_516_4;
+        b[2] = 0.57 * b[2] + w * 1.052_691_3;
+        (b[0] + b[1] + b[2] + w * 0.184_8) * 0.25
+    }
+}
+
+/// One voice of the synth.
+#[derive(Debug, Clone, Copy)]
+struct SynthVoice {
+    state: NoteState,
+    filter_env: Adsr,
+    mod_env: Adsr,
+    /// The phases of the unison copies of each oscillator, in cycles.
+    phases: [[f32; MAX_UNISON]; OSCILLATORS],
+    sub_phase: f32,
+    noise: Noise,
+    /// The filters: two filters, two sides.
+    filters: [[FilterChannel; 2]; 2],
+    lfos: [Lfo; 2],
+    /// The frames since the note start.
+    age: u32,
+    /// The pitch in semitones (MIDI note numbers) with the glide.
+    glide: Glide,
+    /// The pitch bend of the note (MPE) in semitones.
+    note_bend: crate::SmoothedValue,
+    /// The random value of the note, from -1 to 1.
+    random: f32,
+    /// The LFO values of the last frame: the sources of this frame.
+    lfo_values: [f32; 2],
+    /// The frames until the next update of modulated envelope times.
+    countdown: u32,
+    /// The last pitch and its phase increment: a pitch that stays needs no new `exp2`.
+    pitch_cache: (f32, f32),
+    /// The phase increments of the unison copies of each oscillator.
+    increments: [[f32; MAX_UNISON]; OSCILLATORS],
+    /// The increment of each oscillator and the frame generation of `increments`.
+    increments_key: [(f32, u32); OSCILLATORS],
+    /// The last cutoff, resonance and step rate of each filter: the same
+    /// values need no new coefficients.
+    filter_cache: [(f32, f32, f32); 2],
+    /// The last base cutoff and octave change of each filter, and the cutoff.
+    cutoff_cache: [((f32, f32), f32); 2],
+}
+
+impl Voice for SynthVoice {
+    fn state(&self) -> &NoteState {
+        &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut NoteState {
+        &mut self.state
+    }
+
+    fn reset(&mut self) {
+        for (osc, phases) in self.phases.iter_mut().enumerate() {
+            for (copy, phase) in phases.iter_mut().enumerate() {
+                // Different start phases avoid a loud first cycle.
+                *phase = (0.25 * osc as f32 + 0.37 * copy as f32).fract();
+            }
+        }
+        self.sub_phase = 0.0;
+        for filter in self.filters.iter_mut().flatten() {
+            filter.reset();
+        }
+        self.filter_cache = [(f32::NAN, 0.0, 0.0); 2];
+        self.filter_env.gate_on();
+        self.mod_env.gate_on();
+    }
+
+    const RETRIGGER_IN_PLACE: bool = true;
+}
+
+/// A compiled slot of the matrix: source step, target parameter, amount parameter.
+#[derive(Debug, Clone, Copy, Default)]
+struct Slot {
+    source: usize,
+    target: usize,
+    amount: usize,
+}
+
+/// The modulation matrix: the slots with a source and a target.
+#[derive(Debug, Clone, Copy)]
+struct Matrix {
+    slots: [Slot; SLOTS],
+    count: usize,
+    /// Tells for each parameter if a slot modulates it.
+    modulated: [bool; PARAM_COUNT],
+    /// Tells for each source if a slot uses it.
+    used: [bool; SOURCES],
+    /// Tells if a slot modulates an envelope time or level.
+    envelopes: bool,
+}
+
+/// A matrix without slots.
+static QUIET: Matrix = Matrix {
+    slots: [Slot {
+        source: 0,
+        target: 0,
+        amount: 0,
+    }; SLOTS],
+    count: 0,
+    modulated: [false; PARAM_COUNT],
+    used: [false; SOURCES],
+    envelopes: false,
+};
+
+impl Matrix {
+    fn new(values: &[f32; PARAM_COUNT]) -> Self {
+        let mut matrix = Self {
+            slots: [Slot::default(); SLOTS],
+            count: 0,
+            modulated: [false; PARAM_COUNT],
+            used: [false; SOURCES],
+            envelopes: false,
+        };
+        for slot in 0..SLOTS {
+            let source = values[slot_param(slot, SOURCE)] as usize;
+            let target = values[slot_param(slot, TARGET)] as usize;
+            if source == 0 || target == 0 || source >= SOURCES || target > TARGETS.len() {
+                continue;
+            }
+            let target = TARGETS[target - 1];
+            matrix.slots[matrix.count] = Slot {
+                source,
+                target,
+                amount: slot_param(slot, AMOUNT),
+            };
+            matrix.count += 1;
+            matrix.modulated[target] = true;
+            matrix.used[source] = true;
+            matrix.envelopes |= [AMP_ENV, FILTER_ENV, MOD_ENV]
+                .iter()
+                .any(|first| (*first..=*first + RELEASE).contains(&target));
+        }
+        matrix
+    }
+
+    /// The compiled slots.
+    fn slots(&self) -> &[Slot] {
+        &self.slots[..self.count]
+    }
+}
+
+/// The parameter values of one frame with the modulation of one voice.
+struct Values<'a> {
+    base: &'a [f32; PARAM_COUNT],
+    spans: &'a [f32; PARAM_COUNT],
+    matrix: &'a Matrix,
+    mods: &'a [f32; PARAM_COUNT],
+}
+
+impl Values<'_> {
+    /// Give the value of parameter `index` with its modulation.
+    fn get(&self, index: usize) -> f32 {
+        let base = self.base[index];
+        if !self.matrix.modulated[index] || self.mods[index] == 0.0 {
+            return base;
+        }
+        let info = &PARAMS[index];
+        let value = if info.log {
+            base * approx::exp2(self.mods[index] * self.spans[index])
+        } else {
+            base + self.mods[index] * self.spans[index]
+        };
+        value.clamp(info.min, info.max)
+    }
+}
+
+/// The unison copies of one oscillator: the detune ratio and the left and
+/// right gains (with the blend, the spread, the pan and the level) of each copy.
+#[derive(Debug, Clone, Copy, Default)]
+struct Copies {
+    count: usize,
+    ratio: [f32; MAX_UNISON],
+    weight: [f32; MAX_UNISON],
+    left: [f32; MAX_UNISON],
+    right: [f32; MAX_UNISON],
+}
+
+impl Copies {
+    /// Make the copies of oscillator `osc` with the values of `v`.
+    fn new(osc: usize, v: &Values<'_>) -> Self {
+        let count = v.base[UNISON_VOICES] as usize + 1;
+        let weight = unison_weights(count, v.get(UNISON_BLEND));
+        let detune = v.get(UNISON_DETUNE);
+        let spread = v.get(UNISON_SPREAD);
+        let pan = v.get(osc_param(osc, PAN));
+        let level = v.get(osc_param(osc, LEVEL));
+        let mut copies = Self {
+            count,
+            weight,
+            ..Self::default()
+        };
+        for (copy, weight) in weight.iter().enumerate().take(count) {
+            let offset = if count == 1 {
+                0.0
+            } else {
+                copy as f32 / (count - 1) as f32 * 2.0 - 1.0
+            };
+            copies.ratio[copy] = approx::exp2(detune * offset / 1_200.0);
+            let (l, r) = pan_gains(pan + spread * offset);
+            copies.left[copy] = l * level * weight;
+            copies.right[copy] = r * level * weight;
+        }
+        copies
+    }
+
+    /// Tell if the copies of oscillator `osc` have a modulation: then each voice makes its own.
+    fn modulated(osc: usize, matrix: &Matrix) -> bool {
+        [
+            UNISON_BLEND,
+            UNISON_DETUNE,
+            UNISON_SPREAD,
+            osc_param(osc, PAN),
+            osc_param(osc, LEVEL),
+        ]
+        .iter()
+        .any(|index| matrix.modulated[*index])
+    }
+}
+
+/// The settings of one oscillator without modulation, for all voices.
+#[derive(Debug, Clone, Copy, Default)]
+struct OscPlan {
+    wave: Wave,
+    table: usize,
+    shape: f32,
+    /// The pitch offset (octave, semitones, fine) as a frequency ratio.
+    ratio: f32,
+    /// Tells if the matrix modulates a setting of the oscillator: then each voice reads them.
+    modulated: bool,
+    /// Tells if the matrix modulates a setting of the unison copies: then each voice makes its own.
+    own_copies: bool,
+}
+
+impl OscPlan {
+    fn new(osc: usize, base: &[f32; PARAM_COUNT], matrix: &Matrix) -> Self {
+        let offset = (base[osc_param(osc, OCTAVE)] - 3.0) * 12.0
+            + base[osc_param(osc, SEMI)]
+            + base[osc_param(osc, FINE)] / 100.0;
+        Self {
+            wave: Wave::from_step(base[osc_param(osc, WAVE)]),
+            table: (base[osc_param(osc, TABLE)] as usize).min(wavetable::NAMES.len() - 1),
+            shape: base[osc_param(osc, SHAPE)],
+            ratio: approx::exp2(offset / 12.0),
+            modulated: [SHAPE, SEMI, FINE]
+                .iter()
+                .any(|offset| matrix.modulated[osc_param(osc, *offset)]),
+            own_copies: Copies::modulated(osc, matrix),
+        }
+    }
+}
+
+/// The settings of one filter without modulation, for all voices.
+#[derive(Debug, Clone, Copy, Default)]
+struct FilterPlan {
+    /// The index of the first parameter of the filter.
+    first: usize,
+    /// The type, or `None` for filter 2 when it is off.
+    kind: Option<FilterKind>,
+    cutoff: f32,
+    resonance: f32,
+    drive: f32,
+    key_track: f32,
+    env: f32,
+    /// Tells if the matrix modulates a setting of the filter: then each voice reads them.
+    modulated: bool,
+}
+
+impl FilterPlan {
+    fn new(filter: usize, base: &[f32; PARAM_COUNT], matrix: &Matrix) -> Self {
+        let first = if filter == 0 { FILTER1 } else { FILTER2 };
+        let step = base[first + FILTER_TYPE] as usize;
+        // Filter 2 has "Off" as its first step.
+        let step = if filter == 0 {
+            Some(step)
+        } else {
+            step.checked_sub(1)
+        };
+        Self {
+            first,
+            kind: step.map(FilterKind::from_step),
+            cutoff: base[first + CUTOFF],
+            resonance: base[first + RESONANCE],
+            drive: base[first + DRIVE],
+            key_track: base[first + KEY_TRACK],
+            env: base[first + ENV_AMOUNT],
+            modulated: [CUTOFF, RESONANCE, DRIVE, KEY_TRACK, ENV_AMOUNT]
+                .iter()
+                .any(|offset| matrix.modulated[first + offset]),
+        }
+    }
+}
+
+/// The values that are the same for all voices in one frame.
+struct Frame<'a> {
+    base: &'a [f32; PARAM_COUNT],
+    spans: &'a [f32; PARAM_COUNT],
+    matrix: &'a Matrix,
+    rate: f32,
+    transport: &'a TransportInfo,
+    tables: &'static [Wavetable; wavetable::NAMES.len()],
+    /// The pitch bend and the mod wheel vibrato in semitones.
+    bend: f32,
+    /// The global sources: mod wheel, pitch bend, aftertouch.
+    mod_wheel: f32,
+    bend_source: f32,
+    aftertouch: f32,
+    /// The values of the mono LFOs.
+    mono_lfos: [f32; 2],
+    note_pressure: &'a [f32; 128],
+    note_slide: &'a [f32; 128],
+    /// The unison copies of each oscillator without modulation.
+    copies: &'a [Copies; OSCILLATORS],
+    oscs: &'a [OscPlan; OSCILLATORS],
+    filters: &'a [FilterPlan; 2],
+    /// Tells if the filters run two steps for each sample.
+    oversample: bool,
+    /// The rate of one filter step.
+    filter_rate: f32,
+    /// Tells if the filters are parallel.
+    parallel: bool,
+    /// The number of [`Synth2::refresh`] calls: a change tells the voices to make their caches again.
+    generation: u32,
+    /// Tells if a voice can have a different left and right signal.
+    stereo: bool,
+}
+
+/// The synth. See the module documentation.
+pub struct Synth2 {
+    sample_rate: f32,
+    ramps: Ramps<PARAM_COUNT>,
+    /// The current values of all parameters (with the ramps).
+    base: [f32; PARAM_COUNT],
+    /// For each parameter: the log2 of max / min (log scale) or max - min.
+    spans: [f32; PARAM_COUNT],
+    /// Tells if `base` needs an update from the ramps.
+    dirty: bool,
+    matrix: Matrix,
+    /// The modulation of the current voice, for each parameter.
+    mods: [f32; PARAM_COUNT],
+    /// The unison copies of each oscillator without modulation.
+    copies: [Copies; OSCILLATORS],
+    oscs: [OscPlan; OSCILLATORS],
+    filters: [FilterPlan; 2],
+    /// The number of [`Synth2::refresh`] calls.
+    generation: u32,
+    /// Tells if a voice can have a different left and right signal.
+    stereo: bool,
+    voices: [SynthVoice; VOICES],
+    clock: u64,
+    expression: Expression,
+    aftertouch: f32,
+    note_pressure: [f32; 128],
+    note_slide: [f32; 128],
+    /// The MPE pitch bend of each note in semitones.
+    note_bend: [f32; 128],
+    /// The held keys of the mono modes, the newest last.
+    held: [u8; 16],
+    held_count: usize,
+    /// The note of the newest note start, for the glide.
+    last_note: Option<f32>,
+    random_seed: u32,
+    mono_lfos: [Lfo; 2],
+    transport: TransportInfo,
+    tables: &'static [Wavetable; wavetable::NAMES.len()],
+    volume: f32,
+    /// The last input and output of the DC blocker on each side.
+    dc: [(f32, f32); 2],
+    /// The feedback of the DC blocker: a high pass at about 10 Hz.
+    dc_pole: f32,
+    chorus: Chorus,
+    echo: Echo,
+    reverb: Reverb,
+}
+
+impl Synth2 {
+    /// Make a synth for a sample rate in Hz with parameter values in index order.
+    ///
+    /// Missing values get the default value. The first synth makes the
+    /// wavetables: make it outside the audio thread.
+    pub fn new(sample_rate: f32, values: &[f32]) -> Self {
+        let ramps = Ramps::new(&PARAMS, values, sample_rate);
+        let base: [f32; PARAM_COUNT] = std::array::from_fn(|i| ramps.target(i));
+        let spans = std::array::from_fn(|i| {
+            let info = &PARAMS[i];
+            if info.log {
+                (info.max / info.min).log2()
+            } else {
+                info.max - info.min
+            }
+        });
+        let env = |first: usize| {
+            Adsr::new(
+                sample_rate,
+                base[first + ATTACK],
+                base[first + DECAY],
+                base[first + SUSTAIN],
+                base[first + RELEASE],
+            )
+        };
+        let voice = SynthVoice {
+            state: NoteState::new(env(AMP_ENV)),
+            filter_env: env(FILTER_ENV),
+            mod_env: env(MOD_ENV),
+            phases: [[0.0; MAX_UNISON]; OSCILLATORS],
+            sub_phase: 0.0,
+            noise: Noise::new(1),
+            filters: [[FilterChannel::default(); 2]; 2],
+            lfos: [Lfo::new(0.0, 1); 2],
+            age: 0,
+            glide: Glide::new(60.0),
+            note_bend: crate::SmoothedValue::new(
+                0.0,
+                crate::SmoothedValue::ramp_samples_for(0.005, sample_rate),
+            ),
+            random: 0.0,
+            lfo_values: [0.0; 2],
+            countdown: 0,
+            pitch_cache: (f32::NAN, 0.0),
+            increments: [[0.0; MAX_UNISON]; OSCILLATORS],
+            increments_key: [(f32::NAN, 0); OSCILLATORS],
+            filter_cache: [(f32::NAN, 0.0, 0.0); 2],
+            cutoff_cache: [((f32::NAN, 0.0), 0.0); 2],
+        };
+        let mut voices = [voice; VOICES];
+        for (index, voice) in voices.iter_mut().enumerate() {
+            let seed = 0x9e37_79b9_u32.wrapping_mul(index as u32 + 1);
+            voice.noise = Noise::new(seed);
+            voice.lfos = [Lfo::new(0.0, seed ^ 0x55), Lfo::new(0.0, seed ^ 0xaa)];
+        }
+        let fx = |params: &[ParamInfo], changes: &[(usize, f32)]| {
+            let mut list = crate::param::defaults(params);
+            for (index, value) in changes {
+                list[*index] = *value;
+            }
+            list
+        };
+        let mut expression = Expression::new(sample_rate);
+        expression.set_bend_range(base[BEND_RANGE]);
+        let mut synth = Self {
+            sample_rate,
+            matrix: Matrix::new(&base),
+            mods: [0.0; PARAM_COUNT],
+            copies: [Copies::default(); OSCILLATORS],
+            oscs: [OscPlan::default(); OSCILLATORS],
+            filters: [FilterPlan::default(); 2],
+            generation: 0,
+            stereo: true,
+            voices,
+            clock: 0,
+            expression,
+            aftertouch: 0.0,
+            note_pressure: [0.0; 128],
+            note_slide: [0.0; 128],
+            note_bend: [0.0; 128],
+            held: [0; 16],
+            held_count: 0,
+            last_note: None,
+            random_seed: 0x2545_f491,
+            mono_lfos: [Lfo::new(0.0, 7), Lfo::new(0.0, 11)],
+            transport: TransportInfo::default(),
+            tables: wavetable::tables(),
+            volume: db_to_gain(base[VOLUME]),
+            dc: [(0.0, 0.0); 2],
+            dc_pole: 1.0 - std::f32::consts::TAU * 10.0 / sample_rate,
+            chorus: Chorus::new(sample_rate, &fx(&chorus::PARAMS, &[])),
+            echo: Echo::new(sample_rate, &fx(&echo::PARAMS, &[(echo::MIX, 1.0)])),
+            reverb: Reverb::new(sample_rate, &fx(&reverb::PARAMS, &[])),
+            ramps,
+            base,
+            spans,
+            dirty: false,
+        };
+        for index in DRIVE_ON..=REVERB_MIX {
+            synth.update_effect(index);
+        }
+        synth.refresh();
+        synth
+    }
+
+    /// The current parameter values in index order (the targets of the ramps).
+    pub fn params(&self) -> [f32; PARAM_COUNT] {
+        std::array::from_fn(|i| self.ramps.target(i))
+    }
+
+    /// The number of voices that the polyphony allows.
+    fn voice_limit(&self) -> usize {
+        if self.mono() {
+            1
+        } else {
+            POLYPHONY_COUNTS
+                [(self.ramps.target(POLYPHONY) as usize).min(POLYPHONY_COUNTS.len() - 1)]
+        }
+    }
+
+    /// Tells if the voice mode is mono or legato.
+    fn mono(&self) -> bool {
+        self.ramps.target(VOICE_MODE) >= 1.0
+    }
+
+    /// Set the envelopes of all voices from the parameter targets.
+    fn update_envelopes(&mut self) {
+        let p = self.params();
+        for voice in &mut self.voices {
+            set_env(&mut voice.state.amp, &p, AMP_ENV);
+            set_env(&mut voice.filter_env, &p, FILTER_ENV);
+            set_env(&mut voice.mod_env, &p, MOD_ENV);
+        }
+    }
+
+    /// Give a parameter of an effect to the effect.
+    fn update_effect(&mut self, index: usize) {
+        let value = self.ramps.target(index);
+        match index {
+            CHORUS_RATE => self.chorus.set_param(chorus::RATE, value),
+            CHORUS_DEPTH => self.chorus.set_param(chorus::DEPTH, value),
+            CHORUS_MIX => self.chorus.set_param(chorus::MIX, value),
+            DELAY_SYNC => self.echo.set_param(echo::SYNC, value),
+            DELAY_TIME => self.echo.set_param(echo::TIME, value),
+            DELAY_FEEDBACK => self.echo.set_param(echo::FEEDBACK, value),
+            REVERB_SIZE => self.reverb.set_param(reverb::SIZE, value),
+            REVERB_DAMPING => self.reverb.set_param(reverb::DAMPING, value),
+            REVERB_MIX => self.reverb.set_param(reverb::MIX, value),
+            CHORUS_ON => self.chorus.reset(),
+            DELAY_ON => self.echo.reset(),
+            REVERB_ON => self.reverb.reset(),
+            _ => {}
+        }
+    }
+
+    /// Give the next random value from -1 to 1.
+    fn next_random(&mut self) -> f32 {
+        let mut x = self.random_seed;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.random_seed = x;
+        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    /// Start the note of voice `index`: the glide from `glide_from` (a pitch),
+    /// the filter and mod envelopes, the LFOs and the random value.
+    fn begin(&mut self, index: usize, glide_from: Option<f32>) {
+        let random = self.next_random();
+        let p = |i: usize| self.ramps.target(i);
+        let glide_time = p(GLIDE_TIME);
+        let retrigger = [p(LFO1 + LFO_MODE) == 0.0, p(LFO2 + LFO_MODE) == 0.0];
+        let rate = self.sample_rate;
+        let voice = &mut self.voices[index];
+        let note = f32::from(voice.state.note);
+        match glide_from {
+            Some(from) => {
+                voice.glide.jump(from);
+                voice.glide.set_target(note, glide_time, rate);
+            }
+            None => voice.glide.jump(note),
+        }
+        voice.filter_env.gate_on();
+        voice.mod_env.gate_on();
+        for (lfo, retrigger) in voice.lfos.iter_mut().zip(retrigger) {
+            if retrigger {
+                lfo.reset(0.0);
+            }
+        }
+        voice
+            .note_bend
+            .set_target_in(self.note_bend[usize::from(voice.state.note)], 0);
+        voice.age = 0;
+        voice.random = random;
+        voice.countdown = 0;
+        self.last_note = Some(note);
+    }
+
+    /// Give the pitch to glide from for a new note, or `None` for no glide.
+    fn glide_from(&self, another_held: bool) -> Option<f32> {
+        match self.ramps.target(GLIDE) as usize {
+            1 => self.last_note,
+            2 if another_held => self.last_note,
+            _ => None,
+        }
+    }
+
+    fn poly_note_on(&mut self, pitch: u8, velocity: u8) {
+        let another_held = self.voices.iter().any(|v| v.state.held);
+        let from = self.glide_from(another_held);
+        let limit = self.voice_limit();
+        instrument::note_on(&mut self.voices[..limit], &mut self.clock, pitch, velocity);
+        let found = self.voices[..limit].iter().position(|v| {
+            v.state.held
+                && v.state.note == pitch
+                && v.state.age == self.clock
+                && v.state.pending.is_none()
+        });
+        match found {
+            Some(index) => self.begin(index, from),
+            // A stolen voice starts the note after its fast release.
+            None => self.last_note = Some(f32::from(pitch)),
+        }
+    }
+
+    fn mono_note_on(&mut self, pitch: u8, velocity: u8) {
+        let another_held = self.held_count > 0;
+        self.remove_held(pitch);
+        if self.held_count < self.held.len() {
+            self.held[self.held_count] = pitch;
+            self.held_count += 1;
+        }
+        let legato = self.ramps.target(VOICE_MODE) >= 2.0 && another_held;
+        let from = self.glide_from(another_held);
+        let legato_time = if self.ramps.target(GLIDE) >= 1.0 {
+            self.ramps.target(GLIDE_TIME)
+        } else {
+            0.0
+        };
+        self.clock += 1;
+        let voice = &mut self.voices[0];
+        if voice.state.amp.is_idle() {
+            voice.reset();
+        }
+        let state = &mut voice.state;
+        state.note = pitch;
+        state.held = true;
+        state.sustained = false;
+        state.pending = None;
+        state.age = self.clock;
+        if legato {
+            // The envelopes go on: only the pitch changes.
+            voice
+                .glide
+                .set_target(f32::from(pitch), legato_time, self.sample_rate);
+            self.last_note = Some(f32::from(pitch));
+        } else {
+            state.velocity = velocity_gain(velocity);
+            state.amp.gate_on();
+            self.begin(0, from);
+        }
+    }
+
+    fn remove_held(&mut self, pitch: u8) {
+        if let Some(position) = self.held[..self.held_count]
+            .iter()
+            .position(|&k| k == pitch)
+        {
+            self.held
+                .copy_within(position + 1..self.held_count, position);
+            self.held_count -= 1;
+        }
+    }
+
+    fn mono_note_off(&mut self, pitch: u8) {
+        self.remove_held(pitch);
+        let sustain = self.expression.sustain;
+        let voice = &mut self.voices[0];
+        if !voice.state.held || voice.state.note != pitch {
+            return;
+        }
+        if self.held_count > 0 {
+            // Go back to the newest key that is still down, without a new attack.
+            let previous = self.held[self.held_count - 1];
+            voice.state.note = previous;
+            let time = if self.ramps.target(GLIDE) as usize > 0 {
+                self.ramps.target(GLIDE_TIME)
+            } else {
+                0.0
+            };
+            voice
+                .glide
+                .set_target(f32::from(previous), time, self.sample_rate);
+            self.last_note = Some(f32::from(previous));
+            return;
+        }
+        voice.state.held = false;
+        if sustain {
+            voice.state.sustained = true;
+        } else {
+            voice.state.amp.gate_off();
+            voice.filter_env.gate_off();
+            voice.mod_env.gate_off();
+        }
+    }
+
+    /// Read the current values of the ramps and make the values that follow from them.
+    fn refresh(&mut self) {
+        for (index, value) in self.base.iter_mut().enumerate() {
+            *value = self.ramps.get(index);
+        }
+        self.volume = db_to_gain(self.base[VOLUME]);
+        let v = Values {
+            base: &self.base,
+            spans: &self.spans,
+            matrix: &self.matrix,
+            mods: &self.mods,
+        };
+        self.copies = std::array::from_fn(|osc| Copies::new(osc, &v));
+        self.oscs = std::array::from_fn(|osc| OscPlan::new(osc, &self.base, &self.matrix));
+        self.filters = std::array::from_fn(|f| FilterPlan::new(f, &self.base, &self.matrix));
+        self.generation = self.generation.wrapping_add(1);
+        let base = &self.base;
+        let matrix = &self.matrix;
+        let wide = |index: usize| base[index] != 0.0 || matrix.modulated[index];
+        self.stereo = (base[UNISON_VOICES] > 0.0 && wide(UNISON_SPREAD))
+            || (0..OSCILLATORS).any(|osc| wide(osc_param(osc, PAN)));
+        self.dirty = false;
+    }
+
+    /// Process the effects after the voices.
+    fn effects(&mut self, mut left: f32, mut right: f32) -> (f32, f32) {
+        if self.base[DRIVE_ON] > 0.0 {
+            let gain = 1.0 + 15.0 * self.base[DRIVE_AMOUNT];
+            // A peak of 0.25 (a full voice) keeps its level.
+            let makeup = 0.25 / approx::tanh(0.25 * gain);
+            left = approx::tanh(left * gain) * makeup;
+            right = approx::tanh(right * gain) * makeup;
+        }
+        if self.base[CHORUS_ON] > 0.0 {
+            (left, right) = self.chorus.process(left, right);
+        }
+        if self.base[DELAY_ON] > 0.0 {
+            let (l, r) = self.echo.process(left, right);
+            let mix = self.base[DELAY_MIX];
+            left += l * mix;
+            right += r * mix;
+        }
+        if self.base[REVERB_ON] > 0.0 {
+            (left, right) = self.reverb.process(left, right);
+        }
+        (left, right)
+    }
+}
+
+/// Set an envelope from the parameters at `base`.
+fn set_env(env: &mut Adsr, p: &[f32; PARAM_COUNT], base: usize) {
+    env.set(
+        p[base + ATTACK],
+        p[base + DECAY],
+        p[base + SUSTAIN],
+        p[base + RELEASE],
+    );
+}
+
+/// Give an envelope level with a curve from -1 to 1. A positive curve rises fast, a
+/// negative one slow. 0 gives the level as it is.
+fn curve(level: f32, amount: f32) -> f32 {
+    if amount == 0.0 {
+        return level;
+    }
+    let a = if amount > 0.0 {
+        amount * 8.0
+    } else {
+        amount * 0.9
+    };
+    level * (1.0 + a) / (1.0 + a * level)
+}
+
+/// Give the gain of a velocity amount: 1 - `amount` at velocity 0, 1 at velocity 1.
+fn velocity_scale(amount: f32, velocity: f32) -> f32 {
+    1.0 - amount + amount * velocity
+}
+
+/// Give the left and right gain of a pan position from -1 to 1: 1 on both sides in the center.
+fn pan_gains(pan: f32) -> (f32, f32) {
+    let pan = pan.clamp(-1.0, 1.0);
+    ((1.0 - pan).sqrt(), (1.0 + pan).sqrt())
+}
+
+/// Give the gain of the LFO after its delay and fade, at `age` frames after the note start.
+fn lfo_fade(age: u32, delay: f32, fade: f32, rate: f32) -> f32 {
+    let seconds = age as f32 / rate - delay;
+    if seconds < 0.0 {
+        0.0
+    } else if fade > 0.0 {
+        (seconds / fade).min(1.0)
+    } else {
+        1.0
+    }
+}
+
+impl SynthVoice {
+    /// Give the next stereo frame of the voice.
+    fn render(&mut self, frame: &Frame<'_>, mods: &mut [f32; PARAM_COUNT]) -> (f32, f32) {
+        let base = frame.base;
+        let matrix = frame.matrix;
+        let rate = frame.rate;
+        self.age = self.age.saturating_add(1);
+
+        // The sources.
+        // The gain of `velocity_gain` back to a velocity from 0 to 1.
+        let velocity = (self.state.velocity - 0.15) * (1.0 / 0.85);
+        let amp_level = self.state.amp.next_level();
+        let amp = curve(amp_level, base[AMP_ENV + CURVE]);
+        let filter_env = curve(self.filter_env.next_level(), base[FILTER_ENV + CURVE])
+            * velocity_scale(base[FILTER_ENV + VELOCITY], velocity);
+        // Only a slot reads the mod envelope: it waits while no slot uses it.
+        let mod_env = if matrix.used[SRC_MOD_ENV] {
+            curve(self.mod_env.next_level(), base[MOD_ENV + CURVE])
+                * velocity_scale(base[MOD_ENV + VELOCITY], velocity)
+        } else {
+            0.0
+        };
+        let note = usize::from(self.state.note);
+        let source = |source: usize| match source {
+            SRC_AMP_ENV => amp,
+            SRC_FILTER_ENV => filter_env,
+            SRC_MOD_ENV => mod_env,
+            // The LFOs give the values of the last frame: their rates can have a modulation.
+            SRC_LFO1 => self.lfo_values[0],
+            5 => self.lfo_values[1],
+            SRC_VELOCITY => velocity,
+            SRC_KEY => (note as f32 - 64.0) / 64.0,
+            SRC_MOD_WHEEL => frame.mod_wheel,
+            SRC_PITCH_BEND => frame.bend_source,
+            SRC_AFTERTOUCH => frame.aftertouch,
+            SRC_NOTE_PRESSURE => frame.note_pressure[note],
+            SRC_NOTE_SLIDE => frame.note_slide[note],
+            SRC_RANDOM => self.random,
+            macro_step => base[MACRO1 + (macro_step - SRC_MACRO1).min(MACROS - 1)],
+        };
+
+        // The matrix.
+        for slot in matrix.slots() {
+            mods[slot.target] = 0.0;
+        }
+        let mut modulation = false;
+        for slot in matrix.slots() {
+            let value = source(slot.source) * base[slot.amount];
+            mods[slot.target] += value;
+            modulation |= value != 0.0;
+        }
+        // Without a modulation now, the voice takes the values of the plans.
+        let v = Values {
+            base,
+            spans: frame.spans,
+            matrix: if modulation { matrix } else { &QUIET },
+            mods,
+        };
+        if matrix.envelopes {
+            self.update_modulated_envelopes(&v);
+        }
+        self.next_lfos(frame, &v);
+
+        // The oscillators.
+        let pitch =
+            self.glide.next_note() + v.get(TRANSPOSE) + frame.bend + self.note_bend.next_value();
+        if pitch != self.pitch_cache.0 {
+            self.pitch_cache = (pitch, 440.0 / rate * approx::exp2((pitch - 69.0) / 12.0));
+        }
+        let voice_increment = self.pitch_cache.1;
+        let sync = base[HARD_SYNC] > 0.0;
+        let fm = v.get(FM);
+        let ring = v.get(RING);
+        let (mut left, mut right) = (0.0, 0.0);
+        let mut osc1_mono = 0.0;
+        let mut osc1_increment = 0.0;
+        let mut wrapped = [None::<f32>; MAX_UNISON];
+        let mut osc2_mono = 0.0;
+        for osc in 0..OSCILLATORS {
+            let level = v.get(osc_param(osc, LEVEL));
+            let needed = level > 0.0
+                || (osc == 0 && (sync || fm > 0.0 || ring > 0.0 || base[SUB_LEVEL] > 0.0))
+                || (osc == 1 && ring > 0.0);
+            if !needed {
+                continue;
+            }
+            let own;
+            let own_copies = frame.oscs[osc].own_copies && modulation;
+            let copies = if own_copies {
+                own = Copies::new(osc, &v);
+                &own
+            } else {
+                &frame.copies[osc]
+            };
+            let plan = &frame.oscs[osc];
+            let wave = plan.wave;
+            let table = &frame.tables[plan.table];
+            let (shape, ratio) = if plan.modulated && modulation {
+                let offset = (base[osc_param(osc, OCTAVE)] - 3.0) * 12.0
+                    + v.get(osc_param(osc, SEMI))
+                    + v.get(osc_param(osc, FINE)) / 100.0;
+                (v.get(osc_param(osc, SHAPE)), approx::exp2(offset / 12.0))
+            } else {
+                (plan.shape, plan.ratio)
+            };
+            let increment = (voice_increment * ratio).min(0.45);
+            if osc == 0 {
+                osc1_increment = increment;
+            }
+            let phase_shift = if osc == 1 {
+                fm * FM_DEPTH * osc1_mono
+            } else {
+                0.0
+            };
+            let key = (increment, frame.generation);
+            if own_copies || self.increments_key[osc] != key {
+                self.increments_key[osc] = key;
+                for (out, ratio) in self.increments[osc].iter_mut().zip(&copies.ratio) {
+                    *out = (increment * ratio).min(0.45);
+                }
+            }
+            let phases = &mut self.phases[osc];
+            let increments = &self.increments[osc];
+            let (mono, l, r) = if phase_shift == 0.0 && !sync {
+                // The common case: a loop for each wave without the checks of FM and sync.
+                match wave {
+                    Wave::Saw => run_copies(phases, increments, copies, |t, i| {
+                        2.0 * t - 1.0 - poly_blep(t, i)
+                    }),
+                    Wave::Sine => {
+                        run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t))
+                    }
+                    _ => run_copies(phases, increments, copies, |t, i| {
+                        wave.sample(t, i, shape, table)
+                    }),
+                }
+            } else {
+                run_copies_with_mod(
+                    CopyMod {
+                        osc,
+                        shift: phase_shift,
+                        sync,
+                        wave,
+                        shape,
+                        table,
+                    },
+                    phases,
+                    increments,
+                    copies,
+                    &mut wrapped,
+                )
+            };
+            left += l;
+            right += r;
+            if osc == 0 {
+                osc1_mono = mono;
+            } else if osc == 1 {
+                osc2_mono = mono;
+            }
+        }
+        let mut center = ring * osc1_mono * osc2_mono;
+        let sub = v.get(SUB_LEVEL);
+        if sub > 0.0 {
+            let increment = osc1_increment * 0.5;
+            let t = self.sub_phase;
+            let value = if base[SUB_WAVE] > 0.0 {
+                Wave::Pulse.sample(t, increment, 0.0, &frame.tables[0])
+            } else {
+                approx::sin_cycles(t)
+            };
+            self.sub_phase = (t + increment).fract();
+            center += value * sub;
+        }
+        let noise = v.get(NOISE_LEVEL);
+        if noise > 0.0 {
+            let value = if base[NOISE_TYPE] > 0.0 {
+                self.noise.pink()
+            } else {
+                self.noise.white()
+            };
+            center += value * noise;
+        }
+        left += center;
+        right += center;
+
+        // The filters.
+        let key = pitch - 60.0;
+        let mut active = [None::<FilterFrame>; 2];
+        for (filter, plan) in frame.filters.iter().enumerate() {
+            let Some(kind) = plan.kind else {
+                continue;
+            };
+            let at = |offset: usize| v.get(plan.first + offset);
+            let (cutoff, resonance, drive, key_track, env) = if plan.modulated && modulation {
+                (
+                    at(CUTOFF),
+                    at(RESONANCE),
+                    at(DRIVE),
+                    at(KEY_TRACK),
+                    at(ENV_AMOUNT),
+                )
+            } else {
+                (
+                    plan.cutoff,
+                    plan.resonance,
+                    plan.drive,
+                    plan.key_track,
+                    plan.env,
+                )
+            };
+            let octaves = key_track * key / 12.0 + env * filter_env;
+            let cache = &mut self.cutoff_cache[filter];
+            if cache.0 != (cutoff, octaves) {
+                *cache = (
+                    (cutoff, octaves),
+                    (cutoff * approx::exp2(octaves)).clamp(20.0, 20_000.0),
+                );
+            }
+            let f = FilterFrame {
+                kind,
+                cutoff: cache.1,
+                resonance,
+                drive,
+                rate: frame.filter_rate,
+                oversample: frame.oversample,
+            };
+            let key = (f.cutoff, f.resonance, f.rate);
+            if self.filter_cache[filter] != key {
+                self.filter_cache[filter] = key;
+                filter_pair(&mut self.filters[filter], &f);
+            }
+            active[filter] = Some(f);
+        }
+        let [first, second] = active;
+        let parallel = frame.parallel;
+        let balance = v.get(FILTER_BALANCE);
+        let sides = if frame.stereo { 2 } else { 1 };
+        let mut out = [left, right];
+        for (side, sample) in out.iter_mut().enumerate().take(sides) {
+            let input = *sample;
+            let a = first
+                .as_ref()
+                .map_or(input, |f| self.filters[0][side].process(input, f));
+            *sample = match (&second, parallel) {
+                (None, _) => a,
+                (Some(f), false) => self.filters[1][side].process(a, f),
+                (Some(f), true) => {
+                    let b = self.filters[1][side].process(input, f);
+                    a * (1.0 - balance) + b * balance
+                }
+            };
+        }
+        if !frame.stereo {
+            out[1] = out[0];
+        }
+
+        // The amplifier.
+        let gain = amp * velocity_scale(base[AMP_ENV + VELOCITY], velocity) * v.get(AMP_LEVEL);
+        (out[0] * gain, out[1] * gain)
+    }
+
+    /// Move the LFOs that a slot uses one frame and keep their values for the next frame.
+    fn next_lfos(&mut self, frame: &Frame<'_>, v: &Values<'_>) {
+        for (i, first) in [LFO1, LFO2].into_iter().enumerate() {
+            if !frame.matrix.used[SRC_LFO1 + i] {
+                continue;
+            }
+            let value = if frame.base[first + LFO_MODE] >= 2.0 {
+                frame.mono_lfos[i]
+            } else {
+                self.lfos[i].next_value(
+                    LfoShape::from_step(frame.base[first + LFO_SHAPE]),
+                    v.get(first + LFO_RATE),
+                    lfo::sync_beats(frame.base[first + LFO_SYNC]),
+                    frame.transport,
+                    frame.rate,
+                )
+            };
+            self.lfo_values[i] = value
+                * lfo_fade(
+                    self.age,
+                    frame.base[first + LFO_DELAY],
+                    frame.base[first + LFO_FADE],
+                    frame.rate,
+                );
+        }
+    }
+
+    /// Set the envelope times of the voice with their modulation, every [`CONTROL_FRAMES`] frames.
+    fn update_modulated_envelopes(&mut self, v: &Values<'_>) {
+        if self.countdown > 0 {
+            self.countdown -= 1;
+            return;
+        }
+        self.countdown = CONTROL_FRAMES - 1;
+        for (env, base) in [
+            (&mut self.state.amp, AMP_ENV),
+            (&mut self.filter_env, FILTER_ENV),
+            (&mut self.mod_env, MOD_ENV),
+        ] {
+            env.set(
+                v.get(base + ATTACK),
+                v.get(base + DECAY),
+                v.get(base + SUSTAIN),
+                v.get(base + RELEASE),
+            );
+        }
+    }
+}
+
+/// Run the unison copies of one oscillator for one frame with the wave function
+/// `sample(phase, increment)`. Give the sum with the blend weights, the left sum and the right sum.
+#[inline(always)]
+fn run_copies(
+    phases: &mut [f32; MAX_UNISON],
+    increments: &[f32; MAX_UNISON],
+    copies: &Copies,
+    sample: impl Fn(f32, f32) -> f32,
+) -> (f32, f32, f32) {
+    let (mut mono, mut left, mut right) = (0.0, 0.0, 0.0);
+    for copy in 0..copies.count.min(MAX_UNISON) {
+        let (t, increment) = (phases[copy], increments[copy]);
+        let value = sample(t, increment);
+        let next = t + increment;
+        phases[copy] = if next >= 1.0 { next - 1.0 } else { next };
+        mono += value * copies.weight[copy];
+        left += value * copies.left[copy];
+        right += value * copies.right[copy];
+    }
+    (mono, left, right)
+}
+
+/// The settings of [`run_copies_with_mod`].
+struct CopyMod<'a> {
+    osc: usize,
+    /// The phase shift of the FM in cycles.
+    shift: f32,
+    sync: bool,
+    wave: Wave,
+    shape: f32,
+    table: &'a Wavetable,
+}
+
+/// Run the unison copies of one oscillator for one frame like [`run_copies`],
+/// with FM and hard sync. Oscillator 1 writes the place of each phase wrap
+/// into `wrapped` (as a part of the frame), oscillator 2 restarts there.
+#[inline(never)]
+fn run_copies_with_mod(
+    m: CopyMod<'_>,
+    phases: &mut [f32; MAX_UNISON],
+    increments: &[f32; MAX_UNISON],
+    copies: &Copies,
+    wrapped: &mut [Option<f32>; MAX_UNISON],
+) -> (f32, f32, f32) {
+    let mut sums = (0.0, 0.0, 0.0);
+    for copy in 0..copies.count.min(MAX_UNISON) {
+        let increment = increments[copy];
+        let phase = &mut phases[copy];
+        let t = if m.shift == 0.0 {
+            *phase
+        } else {
+            (*phase + m.shift).rem_euclid(1.0)
+        };
+        let sample = m.wave.sample(t, increment, m.shape, m.table);
+        *phase += increment;
+        if *phase >= 1.0 {
+            *phase -= 1.0;
+            if m.osc == 0 {
+                wrapped[copy] = Some(*phase / increment);
+            }
+        }
+        if m.osc == 1
+            && m.sync
+            && let Some(fraction) = wrapped[copy]
+        {
+            // Restart at the same point of the frame as oscillator 1.
+            *phase = (fraction * increment).fract();
+        }
+        sums.0 += sample * copies.weight[copy];
+        sums.1 += sample * copies.left[copy];
+        sums.2 += sample * copies.right[copy];
+    }
+    sums
+}
+
+/// Give the level of each unison copy: the center copies get `1 - blend`, the outer
+/// ones `blend`. The sum of the squared levels is 1, so the loudness stays the same.
+fn unison_weights(copies: usize, blend: f32) -> [f32; MAX_UNISON] {
+    let mut weights = [0.0; MAX_UNISON];
+    if copies <= 1 {
+        weights[0] = 1.0;
+        return weights;
+    }
+    let center = |copy: usize| {
+        if copies % 2 == 1 {
+            copy == copies / 2
+        } else {
+            copy == copies / 2 || copy + 1 == copies / 2
+        }
+    };
+    let mut sum = 0.0;
+    for (copy, weight) in weights.iter_mut().enumerate().take(copies) {
+        *weight = if center(copy) { 1.0 - blend } else { blend };
+        sum += *weight * *weight;
+    }
+    let norm = if sum > 0.0 { 1.0 / sum.sqrt() } else { 0.0 };
+    for weight in &mut weights {
+        *weight *= norm;
+    }
+    weights
+}
+
+impl Instrument for Synth2 {
+    fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|v| !v.state.is_free()).count()
+    }
+
+    fn note_on(&mut self, pitch: u8, velocity: u8) {
+        if self.mono() {
+            self.mono_note_on(pitch, velocity);
+        } else {
+            self.poly_note_on(pitch, velocity);
+        }
+    }
+
+    fn note_off(&mut self, pitch: u8) {
+        if self.mono() {
+            self.mono_note_off(pitch);
+            return;
+        }
+        instrument::note_off(&mut self.voices, pitch, self.expression.sustain);
+        for voice in &mut self.voices {
+            if !voice.state.held && !voice.state.sustained && voice.state.note == pitch {
+                voice.filter_env.gate_off();
+                voice.mod_env.gate_off();
+            }
+        }
+    }
+
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        match kind {
+            ControlKind::ChannelPressure => self.aftertouch = kind.normalized(value),
+            ControlKind::PolyPressure(pitch) => {
+                self.note_pressure[usize::from(pitch & 127)] = kind.normalized(value);
+            }
+            ControlKind::NoteSlide(pitch) => {
+                self.note_slide[usize::from(pitch & 127)] = kind.normalized(value);
+            }
+            ControlKind::NoteBend(pitch) => {
+                let semitones = (kind.normalized(value) * 2.0 - 1.0) * MPE_BEND_RANGE;
+                self.note_bend[usize::from(pitch & 127)] = semitones;
+                for voice in &mut self.voices {
+                    if voice.state.note == pitch && !voice.state.amp.is_idle() {
+                        voice.note_bend.set_target(semitones);
+                    }
+                }
+            }
+            _ => {
+                if self.expression.control(kind, value) {
+                    let ended = if self.mono() {
+                        let voice = &mut self.voices[0];
+                        let ended = voice.state.sustained && self.held_count == 0;
+                        voice.state.sustained = false;
+                        if ended {
+                            voice.state.amp.gate_off();
+                        }
+                        u64::from(ended)
+                    } else {
+                        instrument::release_sustained(&mut self.voices)
+                    };
+                    for (index, voice) in self.voices.iter_mut().enumerate() {
+                        if ended & (1 << index) != 0 {
+                            voice.filter_env.gate_off();
+                            voice.mod_env.gate_off();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.expression.sustain = false;
+        self.held_count = 0;
+        instrument::release_all(&mut self.voices);
+        for voice in &mut self.voices {
+            voice.filter_env.gate_off();
+            voice.mod_env.gate_off();
+        }
+    }
+
+    fn next_frame(&mut self) -> (f32, f32) {
+        if self.ramps.advance() || self.dirty {
+            self.refresh();
+        }
+        let bend = self.expression.next_semitones();
+        let mut mono_lfos = [0.0; 2];
+        for (i, lfo_base) in [LFO1, LFO2].into_iter().enumerate() {
+            if self.matrix.used[SRC_LFO1 + i] && self.base[lfo_base + LFO_MODE] >= 2.0 {
+                mono_lfos[i] = self.mono_lfos[i].next_value(
+                    LfoShape::from_step(self.base[lfo_base + LFO_SHAPE]),
+                    self.base[lfo_base + LFO_RATE],
+                    lfo::sync_beats(self.base[lfo_base + LFO_SYNC]),
+                    &self.transport,
+                    self.sample_rate,
+                );
+            }
+        }
+        // Start the notes of stolen voices after their fast release.
+        for index in 0..VOICES {
+            let voice = &mut self.voices[index];
+            let waits = voice.state.pending.is_some();
+            instrument::start_pending(voice);
+            if waits && voice.state.pending.is_none() {
+                let held = self.voices.iter().any(|v| v.state.held);
+                let from = self.glide_from(held);
+                self.begin(index, from);
+            }
+        }
+        let frame = Frame {
+            base: &self.base,
+            spans: &self.spans,
+            matrix: &self.matrix,
+            rate: self.sample_rate,
+            transport: &self.transport,
+            tables: self.tables,
+            bend,
+            mod_wheel: self.expression.modulation(),
+            bend_source: self.expression.bend(),
+            aftertouch: self.aftertouch,
+            mono_lfos,
+            note_pressure: &self.note_pressure,
+            note_slide: &self.note_slide,
+            copies: &self.copies,
+            oscs: &self.oscs,
+            filters: &self.filters,
+            oversample: self.base[OVERSAMPLE] > 0.0,
+            filter_rate: if self.base[OVERSAMPLE] > 0.0 {
+                self.sample_rate * 2.0
+            } else {
+                self.sample_rate
+            },
+            parallel: self.base[FILTER_ROUTING] > 0.0,
+            generation: self.generation,
+            stereo: self.stereo,
+        };
+        let (mut left, mut right) = (0.0, 0.0);
+        for voice in &mut self.voices {
+            if voice.state.amp.is_idle() {
+                continue;
+            }
+            let (l, r) = voice.render(&frame, &mut self.mods);
+            left += l;
+            right += r;
+        }
+        self.transport = self.transport.advanced(1);
+        let gain = VOICE_GAIN * self.volume;
+        // Hard sync and narrow pulses give a DC part: the high pass takes it away.
+        let mut out = [left * gain, right * gain];
+        for (sample, (input, output)) in out.iter_mut().zip(&mut self.dc) {
+            *output = *sample - *input + self.dc_pole * *output;
+            *input = *sample;
+            *sample = *output;
+        }
+        self.effects(out[0], out[1])
+    }
+}
+
+impl Device for Synth2 {
+    fn set_param(&mut self, index: usize, value: f32) {
+        if !self.ramps.set(index, value) {
+            return;
+        }
+        self.dirty = true;
+        match index {
+            i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => self.update_envelopes(),
+            i if (MATRIX..VOICE_MODE).contains(&i) => {
+                self.matrix = Matrix::new(&self.params());
+            }
+            VOICE_MODE => self.release_all(),
+            BEND_RANGE => self
+                .expression
+                .set_bend_range(self.ramps.target(BEND_RANGE)),
+            i if (DRIVE_ON..=REVERB_MIX).contains(&i) => self.update_effect(i),
+            _ => {}
+        }
+    }
+
+    /// Add the instrument signal to the input.
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let (l, r) = self.next_frame();
+        (left + l, right + r)
+    }
+
+    fn set_tempo(&mut self, bpm: f64) {
+        self.echo.set_tempo(bpm);
+    }
+
+    fn set_transport(&mut self, transport: &TransportInfo) {
+        self.transport = *transport;
+        self.echo.set_tempo(transport.tempo);
+    }
+
+    fn reset(&mut self) {
+        self.release_all();
+        self.chorus.reset();
+        self.echo.reset();
+        self.reverb.reset();
+    }
+}
+
+/// Give the parameter values of synth version 2 with the sound of a classic synth
+/// ([`crate::synth`]) with the values `classic`, as close as the two synths allow.
+///
+/// Missing classic values get their defaults.
+pub fn from_classic(classic: &[f32]) -> Vec<f32> {
+    use crate::synth as old;
+    let c =
+        |i: usize| old::PARAMS[i].clamp(classic.get(i).copied().unwrap_or(old::PARAMS[i].default));
+    let mut values = crate::param::defaults(&PARAMS);
+    let mut set = |index: usize, value: f32| values[index] = PARAMS[index].clamp(value);
+    let mix = c(old::OSC2_MIX);
+    // The classic waves are saw, square, triangle and sine: the same steps.
+    set(osc_param(0, WAVE), c(old::WAVEFORM));
+    set(osc_param(1, WAVE), c(old::WAVEFORM));
+    set(osc_param(0, LEVEL), 1.0 - mix);
+    set(osc_param(1, LEVEL), mix);
+    set(osc_param(1, FINE), c(old::DETUNE));
+    set(osc_param(2, LEVEL), 0.0);
+    set(FILTER1 + FILTER_TYPE, 0.0);
+    set(FILTER1 + CUTOFF, c(old::CUTOFF));
+    set(FILTER1 + RESONANCE, c(old::RESONANCE));
+    set(FILTER1 + KEY_TRACK, 0.0);
+    set(FILTER1 + ENV_AMOUNT, c(old::FILTER_ENV));
+    set(AMP_ENV + ATTACK, c(old::ATTACK));
+    set(AMP_ENV + DECAY, c(old::DECAY));
+    set(AMP_ENV + SUSTAIN, c(old::SUSTAIN));
+    set(AMP_ENV + RELEASE, c(old::RELEASE));
+    set(AMP_ENV + VELOCITY, 0.85);
+    set(FILTER_ENV + ATTACK, c(old::ATTACK));
+    set(FILTER_ENV + DECAY, c(old::FILTER_DECAY));
+    set(FILTER_ENV + SUSTAIN, c(old::FILTER_SUSTAIN));
+    set(FILTER_ENV + RELEASE, c(old::RELEASE));
+    set(FILTER_ENV + VELOCITY, 0.0);
+    set(VOLUME, c(old::VOLUME));
+    set(POLYPHONY, 6.0);
+    for slot in 0..SLOTS {
+        set(slot_param(slot, SOURCE), 0.0);
+        set(slot_param(slot, TARGET), 0.0);
+    }
+    values
+}
+
+/// Give the parameter of synth version 2 that takes the role of each classic parameter
+/// (for automation and MIDI learn after [`from_classic`]).
+pub fn classic_param_map(classic: usize) -> Option<usize> {
+    use crate::synth as old;
+    Some(match classic {
+        old::WAVEFORM => osc_param(0, WAVE),
+        old::DETUNE => osc_param(1, FINE),
+        old::OSC2_MIX => osc_param(1, LEVEL),
+        old::CUTOFF => FILTER1 + CUTOFF,
+        old::RESONANCE => FILTER1 + RESONANCE,
+        old::FILTER_ENV => FILTER1 + ENV_AMOUNT,
+        old::FILTER_DECAY => FILTER_ENV + DECAY,
+        old::FILTER_SUSTAIN => FILTER_ENV + SUSTAIN,
+        old::ATTACK => AMP_ENV + ATTACK,
+        old::DECAY => AMP_ENV + DECAY,
+        old::SUSTAIN => AMP_ENV + SUSTAIN,
+        old::RELEASE => AMP_ENV + RELEASE,
+        old::VOLUME => VOLUME,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

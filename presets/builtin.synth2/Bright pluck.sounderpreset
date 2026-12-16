@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Bright pluck",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwClVuaXNvbiB2b2ljZXMgPSAyClVuaXNvbiBkZXR1bmUgPSAxNQpVbmlzb24gc3ByZWFkID0gMC43CkZpbHRlciAxIGN1dG9mZiA9IDgwMApGaWx0ZXIgMSBlbnYgPSA0CkZpbHRlciBlbnYgZGVjYXkgPSAwLjI1CkZpbHRlciBlbnYgc3VzdGFpbiA9IDAKQW1wIGRlY2F5ID0gMC40CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMwpEZWxheSA9IDEKRGVsYXkgbWl4ID0gMC4yClZvbHVtZSA9IC04Cg=="),
+    tags: [
+        "pluck",
+        "bright",
+        "wide",
+    ],
+)

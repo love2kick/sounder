@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Reese",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwClVuaXNvbiB2b2ljZXMgPSAzClVuaXNvbiBkZXR1bmUgPSAyNQpVbmlzb24gc3ByZWFkID0gMC42CkZpbHRlciAxIGN1dG9mZiA9IDYwMApGaWx0ZXIgMSBlbnYgPSAwLjUKQW1wIHN1c3RhaW4gPSAxCkFtcCByZWxlYXNlID0gMC4xNQpWb2ljZSBtb2RlID0gMgpNb2QgNCBzb3VyY2UgPSA1Ck1vZCA0IHRhcmdldCA9IDIzCk1vZCA0IGFtb3VudCA9IDAuMDgKTEZPIDIgcmF0ZSA9IDAuMwpWb2x1bWUgPSAtOAo="),
+    tags: [
+        "bass",
+        "dark",
+        "wide",
+        "unison",
+    ],
+)

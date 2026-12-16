@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Kalimba",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgb2N0YXZlID0gNQpPc2MgMiBzZW1pID0gNApPc2MgMiBsZXZlbCA9IDAKRk0gPSAwLjMKTW9kIDQgc291cmNlID0gMwpNb2QgNCB0YXJnZXQgPSAxNgpNb2QgNCBhbW91bnQgPSAwLjMKTW9kIGVudiBkZWNheSA9IDAuMDgKRmlsdGVyIDEgY3V0b2ZmID0gNTAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBkZWNheSA9IDAuNgpBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjUKVm9sdW1lID0gLTMK"),
+    tags: [
+        "pluck",
+        "bell",
+        "short",
+    ],
+)

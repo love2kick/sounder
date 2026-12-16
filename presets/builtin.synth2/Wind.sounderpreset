@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Wind",
+    state: Some("T3NjIDEgbGV2ZWwgPSAwCk9zYyAyIGxldmVsID0gMApOb2lzZSBsZXZlbCA9IDAuOApOb2lzZSB0eXBlID0gMQpGaWx0ZXIgMSB0eXBlID0gNQpGaWx0ZXIgMSBjdXRvZmYgPSA4MDAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC42CkZpbHRlciAxIGVudiA9IDAKTW9kIDQgc291cmNlID0gNQpNb2QgNCB0YXJnZXQgPSAyMwpNb2QgNCBhbW91bnQgPSAwLjI1CkxGTyAyIHNoYXBlID0gNgpMRk8gMiByYXRlID0gMC4zCkFtcCBhdHRhY2sgPSAxCkFtcCBzdXN0YWluID0gMQpBbXAgcmVsZWFzZSA9IDIKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC40ClZvbHVtZSA9IDAK"),
+    tags: [
+        "fx",
+        "noise",
+        "ambient",
+    ],
+)

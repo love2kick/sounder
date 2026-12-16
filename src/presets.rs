@@ -199,6 +199,7 @@ mod tests {
             name: name.into(),
             state: Some(name.as_bytes().to_vec()),
             rack: None,
+            tags: Vec::new(),
         }
     }
 

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Harp",
+    state: Some("T3NjIDEgd2F2ZSA9IDIKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgb2N0YXZlID0gNApPc2MgMiBsZXZlbCA9IDAuMgpGaWx0ZXIgMSBjdXRvZmYgPSAxMjAwCkZpbHRlciAxIGtleSB0cmFjayA9IDEKRmlsdGVyIDEgZW52ID0gMgpGaWx0ZXIgZW52IGRlY2F5ID0gMC40CkZpbHRlciBlbnYgc3VzdGFpbiA9IDAKQW1wIGRlY2F5ID0gMS41CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDEKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yNQpWb2x1bWUgPSAtMwo="),
+    tags: [
+        "pluck",
+        "soft",
+        "acoustic",
+    ],
+)

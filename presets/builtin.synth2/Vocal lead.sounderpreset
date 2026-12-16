@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Vocal lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSAyCk9zYyAyIGxldmVsID0gMApNb2QgNCBzb3VyY2UgPSA0Ck1vZCA0IHRhcmdldCA9IDEKTW9kIDQgYW1vdW50ID0gMC41CkxGTyAxIHJhdGUgPSAwLjQKRmlsdGVyIDEgY3V0b2ZmID0gNjAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBzdXN0YWluID0gMQpWb2ljZSBtb2RlID0gMgpHbGlkZSA9IDIKVm9sdW1lID0gLTQK"),
+    tags: [
+        "lead",
+        "vocal",
+        "formant",
+        "table",
+    ],
+)

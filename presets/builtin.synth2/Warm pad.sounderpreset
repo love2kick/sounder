@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Warm pad",
+    state: Some("T3NjIDIgZmluZSA9IDEyCk9zYyAyIGxldmVsID0gMC43CkZpbHRlciAxIGN1dG9mZiA9IDkwMApGaWx0ZXIgMSBlbnYgPSAxCkZpbHRlciBlbnYgYXR0YWNrID0gMQpGaWx0ZXIgZW52IGRlY2F5ID0gMgpGaWx0ZXIgZW52IHN1c3RhaW4gPSAwLjUKQW1wIGF0dGFjayA9IDAuOApBbXAgc3VzdGFpbiA9IDAuOQpBbXAgcmVsZWFzZSA9IDEuNQpDaG9ydXMgPSAxClJldmVyYiA9IDEKUmV2ZXJiIG1peCA9IDAuMwpWb2x1bWUgPSAtMTAK"),
+    tags: [
+        "pad",
+        "warm",
+        "slow",
+    ],
+)

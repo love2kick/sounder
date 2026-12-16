@@ -1,0 +1,8 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Init",
+    state: Some(""),
+    tags: [
+        "init",
+    ],
+)

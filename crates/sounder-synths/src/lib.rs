@@ -19,7 +19,7 @@
 pub mod arp;
 pub mod engine;
 pub mod expression;
-pub mod glide;
+pub use sounder_dsp::glide;
 pub mod params;
 pub mod plugin;
 pub mod testing;

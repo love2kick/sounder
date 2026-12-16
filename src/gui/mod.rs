@@ -996,7 +996,7 @@ impl SounderApp {
                 actions.push(Action::AddTrack(NewTrack::Audio, self.selected_track));
             }
             Shortcut::AddSynthTrack => actions.push(Action::AddTrack(
-                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
                 self.selected_track,
             )),
             Shortcut::AddReturn => actions.push(Action::AddReturn),

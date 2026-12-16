@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Clav",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDEgc2hhcGUgPSAwLjgKT3NjIDIgbGV2ZWwgPSAwCkZpbHRlciAxIHR5cGUgPSA0CkZpbHRlciAxIGN1dG9mZiA9IDE1MDAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC4zCkZpbHRlciAxIGVudiA9IDEuNQpGaWx0ZXIgZW52IGRlY2F5ID0gMC4yCkZpbHRlciBlbnYgc3VzdGFpbiA9IDAuMgpBbXAgZGVjYXkgPSAwLjYKQW1wIHN1c3RhaW4gPSAwLjIKQW1wIHJlbGVhc2UgPSAwLjA4CkFtcCB2ZWxvY2l0eSA9IDEK"),
+    tags: [
+        "keys",
+        "funky",
+        "short",
+    ],
+)

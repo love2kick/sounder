@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Synth guitar",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDEgc2hhcGUgPSAwLjUKT3NjIDIgbGV2ZWwgPSAwLjYKRmlsdGVyIDEgY3V0b2ZmID0gMTIwMApGaWx0ZXIgMSBlbnYgPSAyCkZpbHRlciBlbnYgZGVjYXkgPSAwLjYKRmlsdGVyIGVudiBzdXN0YWluID0gMC4yCkFtcCBkZWNheSA9IDEKQW1wIHN1c3RhaW4gPSAwLjMKQW1wIHJlbGVhc2UgPSAwLjIKRHJpdmUgPSAxCkRyaXZlIGFtb3VudCA9IDAuNQpWb2x1bWUgPSAtMTIK"),
+    tags: [
+        "pluck",
+        "guitar",
+        "dirty",
+    ],
+)

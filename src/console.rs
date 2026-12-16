@@ -255,8 +255,12 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
   exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
-  miditrack synth|sampler|drums|none  Add a MIDI track with an instrument (or none) and arm it.
-  instrument <TRACK> synth|sampler|drums|none  Replace or remove the instrument of a MIDI track.
+  miditrack synth|classic|sampler|drums|rack|none
+                      Add a MIDI track with an instrument (or none) and arm it.
+                      `classic` is the first synth of Sounder.
+  instrument <TRACK> synth|classic|sampler|drums|rack|none
+                      Replace or remove the instrument of a MIDI track.
+  convertsynth <TRACK>  Change the classic synth of a track into the new synth with the same sound.
   mididevices         Show the MIDI ports with their numbers and the open ports.
   midiin <N> [off]    Open MIDI input port N, or close it. `midiin off` closes all inputs.
   midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
@@ -626,6 +630,8 @@ pub enum ConsoleCommand {
     MidiTrack(Option<InstrumentKind>),
     /// Replace the instrument of a MIDI track, or remove it (`None`).
     Instrument(TrackId, Option<InstrumentKind>),
+    /// Change the classic synth of a track into the synth version 2.
+    ConvertSynth(TrackId),
     /// Show the MIDI ports.
     MidiDevices,
     /// Open (`true`) or close MIDI input port N (from 0). `None` closes all inputs.
@@ -1514,6 +1520,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("instrument", [track, kind]) => {
             ConsoleCommand::Instrument(parse_track(track)?, parse_instrument(kind)?)
         }
+        ("convertsynth", [track]) => ConsoleCommand::ConvertSynth(parse_track(track)?),
         ("mididevices", []) => ConsoleCommand::MidiDevices,
         ("midiin", ["off"]) => ConsoleCommand::MidiIn(None, false),
         ("midiin", [port]) => ConsoleCommand::MidiIn(Some(parse_port(port)?), true),
@@ -1638,7 +1645,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "remove" | "audiotrack" | "duptrack" | "rename" | "grouptracks" | "ungroup"
             | "fold" | "output" | "input" | "sidechain" | "trackdelay" | "xfade"
             | "crossfader" | "movetrack" | "bounce" | "freeze" | "flatten" | "unfreeze"
-            | "routing" | "instrument" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
+            | "routing" | "instrument" | "convertsynth" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
@@ -2048,15 +2055,21 @@ fn parse_pad(value: &str) -> Result<usize, String> {
     Ok(pad - 1)
 }
 
-/// Read an instrument: `synth`, `sampler`, `drums`, or `none` for no instrument.
+/// Read an instrument: `synth`, `classic` (the first synth), `sampler`,
+/// `drums`, `rack`, or `none` for no instrument.
 fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
     match value {
         "none" => Ok(None),
+        "synth" => Ok(Some(InstrumentKind::Synth2)),
+        "classic" => Ok(Some(InstrumentKind::Synth)),
+        "rack" => Ok(Some(InstrumentKind::Rack)),
         _ => InstrumentKind::parse(value)
             .filter(|kind| *kind != InstrumentKind::Plugin)
             .map(Some)
             .ok_or_else(|| {
-                format!("`{value}` is not an instrument. Type synth, sampler, drums or none.")
+                format!(
+                    "`{value}` is not an instrument. Type synth, classic, sampler, drums, rack or none."
+                )
             }),
     }
 }
@@ -3154,7 +3167,17 @@ mod tests {
     fn reads_midi_commands() {
         assert_eq!(
             parse("miditrack synth"),
+            Ok(Some(ConsoleCommand::MidiTrack(Some(
+                InstrumentKind::Synth2
+            ))))
+        );
+        assert_eq!(
+            parse("miditrack classic"),
             Ok(Some(ConsoleCommand::MidiTrack(Some(InstrumentKind::Synth))))
+        );
+        assert_eq!(
+            parse("convertsynth 2"),
+            Ok(Some(ConsoleCommand::ConvertSynth(TrackId(2))))
         );
         assert!(parse("miditrack organ").is_err());
         assert_eq!(

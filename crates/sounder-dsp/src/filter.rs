@@ -1,9 +1,13 @@
-//! A state variable filter (topology-preserving transform, after A. Simper / Cytomic).
+//! Voice filters: a state variable filter (topology-preserving transform,
+//! after A. Simper / Cytomic), two of them in series for 24 dB/octave, a
+//! ladder low-pass and a formant filter.
 //!
-//! The filter stays stable when the cutoff changes at each sample, so an
-//! envelope can move it without clicks.
+//! The filters stay stable when the cutoff changes at each sample, so an
+//! envelope can move them without clicks.
 
 use std::f32::consts::PI;
+
+use crate::approx;
 
 /// The highest cutoff as a part of the sample rate. A higher cutoff makes the filter unstable.
 const MAX_CUTOFF_RATIO: f32 = 0.49;
@@ -81,7 +85,9 @@ impl Svf {
 }
 
 /// The coefficients of a [`Svf`] for one cutoff and one damping.
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// The default lets no signal through: set the coefficients before use.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SvfCoefficients {
     /// The damping (1 / Q).
     pub k: f32,
@@ -96,7 +102,18 @@ impl SvfCoefficients {
     /// `k` = `std::f32::consts::SQRT_2` gives a Butterworth response.
     pub fn new(cutoff: f32, k: f32, sample_rate: f32) -> Self {
         let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
-        let g = (PI * cutoff / sample_rate).tan();
+        Self::from_g((PI * cutoff / sample_rate).tan(), k)
+    }
+
+    /// Make the coefficients like [`SvfCoefficients::new`] with a fast `tan`
+    /// (see [`approx::tan_pi`]): for a cutoff that changes at each sample.
+    pub fn fast(cutoff: f32, k: f32, sample_rate: f32) -> Self {
+        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+        Self::from_g(approx::tan_pi(cutoff / sample_rate), k)
+    }
+
+    /// Make the coefficients for the warped cutoff `g` and the damping `k`.
+    fn from_g(g: f32, k: f32) -> Self {
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         Self {
@@ -106,6 +123,185 @@ impl SvfCoefficients {
             a3: g * a2,
         }
     }
+}
+
+/// The output of a state variable filter that a voice filter uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvfTap {
+    /// The low-pass output.
+    Low,
+    /// The band-pass output.
+    Band,
+    /// The high-pass output.
+    High,
+    /// The notch (band reject) output: the low-pass and the high-pass outputs added.
+    Notch,
+}
+
+impl SvfTap {
+    /// Give the output of this tap.
+    pub fn pick(self, out: SvfOutput) -> f32 {
+        match self {
+            Self::Low => out.low,
+            Self::Band => out.band,
+            Self::High => out.high,
+            Self::Notch => out.low + out.high,
+        }
+    }
+}
+
+/// Two state variable filters in series: 12 dB/octave with one stage, 24 dB/octave with both.
+///
+/// Only the second stage has the resonance, so the peak stays the same for
+/// both slopes. The voice sets the cutoff and the resonance with
+/// [`StackedSvf::set`] (exact, for a control rate) or [`StackedSvf::set_fast`]
+/// (for each sample).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StackedSvf {
+    first: Svf,
+    second: Svf,
+    /// The coefficients of the first stage (no resonance).
+    plain: SvfCoefficients,
+    /// The coefficients of the second stage (with the resonance).
+    resonant: SvfCoefficients,
+}
+
+impl StackedSvf {
+    /// Clear the state. The coefficients stay.
+    pub fn reset(&mut self) {
+        self.first.reset();
+        self.second.reset();
+    }
+
+    /// Set the cutoff in Hz and the resonance (0 to 1).
+    pub fn set(&mut self, cutoff: f32, resonance: f32, sample_rate: f32) {
+        self.plain = SvfCoefficients::new(cutoff, 2.0, sample_rate);
+        self.resonant = SvfCoefficients::new(cutoff, damping(resonance), sample_rate);
+    }
+
+    /// Set the cutoff and the resonance like [`StackedSvf::set`] with a fast `tan`.
+    pub fn set_fast(&mut self, cutoff: f32, resonance: f32, sample_rate: f32) {
+        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+        let g = approx::tan_pi(cutoff / sample_rate);
+        self.plain = SvfCoefficients::from_g(g, 2.0);
+        self.resonant = SvfCoefficients::from_g(g, damping(resonance));
+    }
+
+    /// Take the coefficients of `other`: for the second side of a stereo filter.
+    pub fn copy_coefficients(&mut self, other: &Self) {
+        self.plain = other.plain;
+        self.resonant = other.resonant;
+    }
+
+    /// Filter one sample. `steep` selects 24 dB/octave (else 12 dB/octave).
+    pub fn process(&mut self, input: f32, tap: SvfTap, steep: bool) -> f32 {
+        let input = if steep {
+            tap.pick(self.first.process_with(input, &self.plain))
+        } else {
+            input
+        };
+        tap.pick(self.second.process_with(input, &self.resonant))
+    }
+}
+
+/// The highest resonance feedback of the ladder: a little above the limit of self-oscillation (4).
+const LADDER_MAX_FEEDBACK: f32 = 4.2;
+
+/// A four-pole (24 dB/octave) ladder low-pass with a soft clip in the feedback.
+///
+/// Four one-pole stages in the zero-delay-feedback form (after V. Zavalishin,
+/// "The Art of VA Filter Design"). The feedback is solved without a delay,
+/// then [`approx::tanh`] limits the input of the first stage: a high
+/// resonance makes a stable, round self-oscillation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ladder {
+    stages: [f32; 4],
+}
+
+impl Ladder {
+    /// Clear the state.
+    pub fn reset(&mut self) {
+        self.stages = [0.0; 4];
+    }
+
+    /// Filter one sample. `cutoff` is in Hz, `resonance` goes from 0 to 1
+    /// (self-oscillation from about 0.95).
+    pub fn process(&mut self, input: f32, cutoff: f32, resonance: f32, sample_rate: f32) -> f32 {
+        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+        let g = approx::tan_pi(cutoff / sample_rate);
+        let big_g = g / (1.0 + g);
+        let k = resonance.clamp(0.0, 1.0) * LADDER_MAX_FEEDBACK;
+        // The output of the last stage is `G^4 u + s`, with `s` from the states.
+        let mut s = 0.0;
+        for state in self.stages {
+            s = s * big_g + state / (1.0 + g);
+        }
+        let g4 = big_g * big_g * big_g * big_g;
+        // The resonance takes away the bass: a part of the feedback gain comes back.
+        let u = approx::tanh((input * (1.0 + 0.5 * k) - k * s) / (1.0 + k * g4));
+        let mut x = u;
+        for state in &mut self.stages {
+            let v = (x - *state) * big_g;
+            let y = v + *state;
+            *state = flush(y + v);
+            x = y;
+        }
+        x
+    }
+}
+
+/// The number of formants of the formant filter.
+const FORMANTS: usize = 3;
+
+/// The formant frequencies (Hz) and levels of the vowels A, E, I, O, U.
+const VOWELS: [[(f32, f32); FORMANTS]; 5] = [
+    [(800.0, 1.0), (1_150.0, 0.5), (2_900.0, 0.25)],
+    [(400.0, 1.0), (1_600.0, 0.35), (2_700.0, 0.2)],
+    [(300.0, 1.0), (2_200.0, 0.3), (3_000.0, 0.2)],
+    [(450.0, 1.0), (800.0, 0.6), (2_830.0, 0.1)],
+    [(325.0, 1.0), (700.0, 0.3), (2_530.0, 0.05)],
+];
+
+/// A formant filter: three band-pass filters at the formants of a vowel.
+///
+/// The position from 0 to 1 moves through the vowels A, E, I, O and U.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Formant {
+    bands: [Svf; FORMANTS],
+}
+
+impl Formant {
+    /// Clear the state.
+    pub fn reset(&mut self) {
+        self.bands = [Svf::new(); FORMANTS];
+    }
+
+    /// Filter one sample. `vowel` goes from 0 (A) to 1 (U), `resonance` from 0 to 1.
+    pub fn process(&mut self, input: f32, vowel: f32, resonance: f32, sample_rate: f32) -> f32 {
+        let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
+        let index = (position as usize).min(VOWELS.len() - 2);
+        let t = position - index as f32;
+        // Q from 4 to 20.
+        let k = 1.0 / (4.0 + 16.0 * resonance.clamp(0.0, 1.0));
+        let mut out = 0.0;
+        for (band, (a, b)) in self
+            .bands
+            .iter_mut()
+            .zip(VOWELS[index].iter().zip(&VOWELS[index + 1]))
+        {
+            let frequency = a.0 + (b.0 - a.0) * t;
+            let level = a.1 + (b.1 - a.1) * t;
+            let c = SvfCoefficients::fast(frequency, k, sample_rate);
+            // The band-pass output has the gain `1 / k` at its center: the scale makes it 1.
+            out += band.process_with(input, &c).band * k * level;
+        }
+        flush(out * 4.0)
+    }
+}
+
+/// Give 0 for a value that is so small that it would become subnormal.
+fn flush(value: f32) -> f32 {
+    if value.abs() < 1e-20 { 0.0 } else { value }
 }
 
 #[cfg(test)]
@@ -168,5 +364,71 @@ mod tests {
             let output = filter.process(1.0, cutoff, 1.0, RATE);
             assert!(output.is_finite());
         }
+    }
+
+    /// Give the output amplitude of a sine at `hz` through `filter` after it settles.
+    fn response(hz: f32, mut filter: impl FnMut(f32) -> f32) -> f32 {
+        let mut peak = 0.0_f32;
+        for n in 0..48_000 {
+            let output = filter((2.0 * PI * hz * n as f32 / RATE).sin() * 0.1);
+            if n > 24_000 {
+                peak = peak.max(output.abs());
+            }
+        }
+        peak / 0.1
+    }
+
+    #[test]
+    fn stacked_filter_has_12_and_24_db_slopes() {
+        let gain = |hz: f32, steep: bool| {
+            let mut filter = StackedSvf::default();
+            filter.set(1_000.0, 0.0, RATE);
+            response(hz, |x| filter.process(x, SvfTap::Low, steep))
+        };
+        // Two octaves above the cutoff: about -24 dB and -48 dB.
+        assert!(gain(100.0, true) > 0.9);
+        assert!((0.03..0.1).contains(&gain(4_000.0, false)));
+        assert!(gain(4_000.0, true) < 0.01);
+        let mut fast = StackedSvf::default();
+        let mut exact = StackedSvf::default();
+        fast.set_fast(2_000.0, 0.5, RATE);
+        exact.set(2_000.0, 0.5, RATE);
+        for n in 0..1_000 {
+            let x = ((n % 41) as f32 / 20.0) - 1.0;
+            let (a, b) = (
+                fast.process(x, SvfTap::Notch, true),
+                exact.process(x, SvfTap::Notch, true),
+            );
+            assert!((a - b).abs() < 0.01, "{n}: {a} {b}");
+        }
+    }
+
+    #[test]
+    fn ladder_cuts_24_db_and_oscillates_with_bounds() {
+        let gain = |hz: f32| {
+            let mut ladder = Ladder::default();
+            response(hz, |x| ladder.process(x, 1_000.0, 0.0, RATE))
+        };
+        assert!(gain(100.0) > 0.8, "{}", gain(100.0));
+        assert!(gain(4_000.0) < 0.01, "{}", gain(4_000.0));
+        // Full resonance: a tone at the cutoff after one click, never louder than about 1.
+        let mut ladder = Ladder::default();
+        let out: Vec<f32> = (0..48_000)
+            .map(|n| ladder.process(if n == 0 { 1.0 } else { 0.0 }, 1_000.0, 1.0, RATE))
+            .collect();
+        let late = out[40_000..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(late > 0.05 && late < 1.5, "{late}");
+        assert!(out.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn formant_passes_the_formants_of_the_vowel() {
+        let gain = |hz: f32, vowel: f32| {
+            let mut formant = Formant::default();
+            response(hz, |x| formant.process(x, vowel, 0.5, RATE))
+        };
+        // A: the first formant at 800 Hz. I: at 300 Hz.
+        assert!(gain(800.0, 0.0) > 4.0 * gain(300.0, 0.0));
+        assert!(gain(300.0, 0.5) > 4.0 * gain(800.0, 0.5));
     }
 }

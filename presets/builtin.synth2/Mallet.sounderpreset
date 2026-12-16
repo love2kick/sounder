@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Mallet",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDIKT3NjIDIgb2N0YXZlID0gNQpPc2MgMiBsZXZlbCA9IDAuMwpOb2lzZSBsZXZlbCA9IDAuMgpGaWx0ZXIgMSBjdXRvZmYgPSAzMDAwCkZpbHRlciAxIGVudiA9IDIKRmlsdGVyIGVudiBkZWNheSA9IDAuMDUKRmlsdGVyIGVudiBzdXN0YWluID0gMApBbXAgZGVjYXkgPSAwLjUKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC40ClJldmVyYiA9IDEKUmV2ZXJiIG1peCA9IDAuMgpWb2x1bWUgPSAtMwo="),
+    tags: [
+        "keys",
+        "mallet",
+        "short",
+    ],
+)

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "FM bass",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgZmluZSA9IDAKT3NjIDIgbGV2ZWwgPSAwLjgKRk0gPSAwLjUKRmlsdGVyIDEgY3V0b2ZmID0gMjAwMApGaWx0ZXIgMSBlbnYgPSAxCk1vZCA0IHNvdXJjZSA9IDMKTW9kIDQgdGFyZ2V0ID0gMTYKTW9kIDQgYW1vdW50ID0gMC40Ck1vZCBlbnYgZGVjYXkgPSAwLjIKQW1wIGRlY2F5ID0gMC40CkFtcCBzdXN0YWluID0gMC42CkFtcCByZWxlYXNlID0gMC4xClZvaWNlIG1vZGUgPSAxCg=="),
+    tags: [
+        "bass",
+        "fm",
+        "punchy",
+    ],
+)

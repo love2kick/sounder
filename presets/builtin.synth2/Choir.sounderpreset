@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Choir",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSAyCk9zYyAxIHNoYXBlID0gMC4xCk9zYyAyIGxldmVsID0gMApVbmlzb24gdm9pY2VzID0gMwpVbmlzb24gZGV0dW5lID0gMTUKVW5pc29uIHNwcmVhZCA9IDAuOApGaWx0ZXIgMSB0eXBlID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA1MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGF0dGFjayA9IDAuNQpBbXAgc3VzdGFpbiA9IDEKQW1wIHJlbGVhc2UgPSAxLjIKQ2hvcnVzID0gMQpSZXZlcmIgPSAxClJldmVyYiBtaXggPSAwLjM1ClZvbHVtZSA9IC00Cg=="),
+    tags: [
+        "pad",
+        "vocal",
+        "table",
+        "wide",
+    ],
+)

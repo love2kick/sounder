@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Screamer",
+    state: Some("T3NjIDIgc2VtaSA9IDEyCk9zYyAyIGxldmVsID0gMC41CkZpbHRlciAxIHR5cGUgPSA3CkZpbHRlciAxIGN1dG9mZiA9IDE1MDAKRmlsdGVyIDEgcmVzb25hbmNlID0gMC43CkZpbHRlciAxIGRyaXZlID0gMC42CkZpbHRlciAxIGVudiA9IDEuNQpBbXAgc3VzdGFpbiA9IDEKRHJpdmUgPSAxCkRyaXZlIGFtb3VudCA9IDAuNgpWb2ljZSBtb2RlID0gMgpWb2x1bWUgPSAtOAo="),
+    tags: [
+        "lead",
+        "dirty",
+        "resonant",
+    ],
+)

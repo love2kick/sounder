@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Hi-hat",
+    state: Some("T3NjIDEgbGV2ZWwgPSAwCk9zYyAyIGxldmVsID0gMApOb2lzZSBsZXZlbCA9IDEKRmlsdGVyIDEgdHlwZSA9IDMKRmlsdGVyIDEgY3V0b2ZmID0gNzAwMApGaWx0ZXIgMSBrZXkgdHJhY2sgPSAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGF0dGFjayA9IDAuMDAxCkFtcCBkZWNheSA9IDAuMDUKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC4wNApWb2x1bWUgPSAwCg=="),
+    tags: [
+        "drums",
+        "hat",
+        "noise",
+    ],
+)

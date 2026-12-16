@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Vowel pad",
+    state: Some("T3NjIDIgZmluZSA9IDkKRmlsdGVyIDEgdHlwZSA9IDgKRmlsdGVyIDEgY3V0b2ZmID0gMTAwCkZpbHRlciAxIHJlc29uYW5jZSA9IDAuNApGaWx0ZXIgMSBlbnYgPSAwCk1vZCA0IHNvdXJjZSA9IDUKTW9kIDQgdGFyZ2V0ID0gMjMKTW9kIDQgYW1vdW50ID0gMC4zNQpMRk8gMiByYXRlID0gMC4xNQpBbXAgYXR0YWNrID0gMC42CkFtcCBzdXN0YWluID0gMQpBbXAgcmVsZWFzZSA9IDEuNQpDaG9ydXMgPSAxClJldmVyYiA9IDEKVm9sdW1lID0gLTIK"),
+    tags: [
+        "pad",
+        "vocal",
+        "formant",
+    ],
+)

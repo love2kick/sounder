@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Clap",
+    state: Some("T3NjIDEgbGV2ZWwgPSAwCk9zYyAyIGxldmVsID0gMApOb2lzZSBsZXZlbCA9IDEKRmlsdGVyIDEgdHlwZSA9IDQKRmlsdGVyIDEgY3V0b2ZmID0gMTIwMApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjMKRmlsdGVyIDEga2V5IHRyYWNrID0gMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwMQpBbXAgZGVjYXkgPSAwLjIKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC4xClJldmVyYiA9IDEKUmV2ZXJiIHNpemUgPSAwLjMKUmV2ZXJiIG1peCA9IDAuMwpWb2x1bWUgPSAzCg=="),
+    tags: [
+        "drums",
+        "clap",
+        "noise",
+    ],
+)

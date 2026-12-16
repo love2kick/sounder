@@ -13,7 +13,8 @@ use sounder_dsp::param::defaults;
 use sounder_dsp::{
     AutoFilter, AutoPan, BeatRepeat, Compressor, Device, DrumMachine, Echo, Ensemble, Eq,
     FilterDelay, FilterEffect, Glue, GrainDelay, Instrument, LimiterEffect, Multiband, Overdrive,
-    Phaser, Redux, Reverb, Saturator, Synth, TransportInfo, Utility, Vocoder, drums, synth,
+    Phaser, Redux, Reverb, Saturator, Synth, Synth2, TransportInfo, Utility, Vocoder, drums, synth,
+    synth2,
 };
 
 const RATE: f32 = 48_000.0;
@@ -158,8 +159,38 @@ fn devices(c: &mut Criterion) {
         synth.note_on(pitch, 100);
     }
     bench_device(c, "synth 8 voices", Box::new(synth));
+    synth2_voices(c);
 
     drum_machine(c);
+}
+
+/// The synth version 2 with 32 voices and 4 unison copies: the default sound
+/// (two oscillators, one filter), and a full sound (three oscillators, two
+/// filters, an LFO on the cutoff, oversampling).
+fn synth2_voices(c: &mut Criterion) {
+    use synth2::{
+        AMOUNT, CUTOFF, FILTER_TYPE, FILTER2, LEVEL, OVERSAMPLE, POLYPHONY, SOURCE, SRC_LFO1,
+        TARGET, UNISON_VOICES, osc_param, slot_param,
+    };
+    let mut values = defaults(&synth2::PARAMS);
+    values[POLYPHONY] = 8.0;
+    values[UNISON_VOICES] = 3.0;
+    let start = |values: &[f32]| {
+        let mut synth = Synth2::new(RATE, values);
+        for pitch in 40..72 {
+            synth.note_on(pitch, 100);
+        }
+        Box::new(synth)
+    };
+    bench_device(c, "synth2 32 voices unison 4", start(&values));
+    values[osc_param(2, LEVEL)] = 0.5;
+    values[FILTER2 + FILTER_TYPE] = 3.0;
+    values[FILTER2 + CUTOFF] = 200.0;
+    values[slot_param(3, SOURCE)] = SRC_LFO1 as f32;
+    values[slot_param(3, TARGET)] = 23.0;
+    values[slot_param(3, AMOUNT)] = 0.2;
+    values[OVERSAMPLE] = 1.0;
+    bench_device(c, "synth2 32 voices unison 4 full", start(&values));
 }
 
 /// The drum machine with all 16 pads: each block starts all pads again, so

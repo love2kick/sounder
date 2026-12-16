@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Sci-fi bubbles",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDQKTW9kIDQgdGFyZ2V0ID0gNDcKTW9kIDQgYW1vdW50ID0gMC4yCkxGTyAxIHNoYXBlID0gNQpMRk8gMSByYXRlID0gOApGaWx0ZXIgMSB0eXBlID0gNApGaWx0ZXIgMSBjdXRvZmYgPSAxNTAwCkZpbHRlciAxIHJlc29uYW5jZSA9IDAuNgpGaWx0ZXIgMSBrZXkgdHJhY2sgPSAxCkZpbHRlciAxIGVudiA9IDAKQW1wIHN1c3RhaW4gPSAxCkRlbGF5ID0gMQpEZWxheSBtaXggPSAwLjMKVm9sdW1lID0gLTIK"),
+    tags: [
+        "fx",
+        "random",
+        "bubbles",
+    ],
+)

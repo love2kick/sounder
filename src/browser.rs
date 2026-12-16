@@ -138,12 +138,22 @@ pub struct Entry {
     pub category: Category,
     /// What the entry adds.
     pub item: BrowserItem,
+    /// The tags of a preset (for example `bass`, `dark`), for the search. Empty for other entries.
+    pub tags: Vec<String>,
 }
 
 impl Entry {
-    /// Tell if the entry contains all words of `query` in its name, detail or group (case is ignored).
+    /// Tell if the entry contains all words of `query` in its name, detail,
+    /// group or tags (case is ignored).
     pub fn matches(&self, query: &str) -> bool {
-        let text = format!("{} {} {}", self.name, self.detail, self.group).to_lowercase();
+        let text = format!(
+            "{} {} {} {}",
+            self.name,
+            self.detail,
+            self.group,
+            self.tags.join(" ")
+        )
+        .to_lowercase();
         query
             .to_lowercase()
             .split_whitespace()
@@ -279,6 +289,7 @@ pub fn scan(input: &ScanInput) -> Catalog {
             group: group.to_owned(),
             category: Category::Plugins,
             item,
+            tags: Vec::new(),
         });
     }
     entries.extend(preset_entries(input));
@@ -328,13 +339,15 @@ fn builtin(category: Category, name: &str, detail: &str, item: BrowserItem) -> E
         group: String::new(),
         category,
         item,
+        tags: Vec::new(),
     }
 }
 
 /// The name for people of a built-in instrument.
 pub fn instrument_name(kind: InstrumentKind) -> &'static str {
     match kind {
-        InstrumentKind::Synth => "Synth",
+        InstrumentKind::Synth2 => "Synth",
+        InstrumentKind::Synth => "Synth (classic)",
         InstrumentKind::Sampler => "Sampler",
         InstrumentKind::Drums => "Drum machine",
         InstrumentKind::Plugin => "Plugin",
@@ -345,7 +358,12 @@ pub fn instrument_name(kind: InstrumentKind) -> &'static str {
 /// A short description of a built-in instrument.
 fn instrument_detail(kind: InstrumentKind) -> &'static str {
     match kind {
-        InstrumentKind::Synth => "Two oscillators, a resonant filter and two envelopes",
+        InstrumentKind::Synth2 => {
+            "Three oscillators with unison and wavetables, two filters, a modulation matrix and effects"
+        }
+        InstrumentKind::Synth => {
+            "The first synth: two oscillators, one filter. Old projects use it"
+        }
         InstrumentKind::Sampler => "Plays one sample at the pitch of each note",
         InstrumentKind::Drums => "16 pads with samples or drum voices, and a step view",
         InstrumentKind::Plugin => "A CLAP instrument",
@@ -444,6 +462,10 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
             let device = preset.plugin_id;
             let group = preset_device(&device, &input.plugins);
             for entry in presets::list(&device, Some(root), None) {
+                // A preset that cannot be read has no tags: it still shows.
+                let tags = presets::read(&entry.path)
+                    .map(|preset| preset.tags)
+                    .unwrap_or_default();
                 entries.push(Entry {
                     name: entry.name,
                     detail: origin.to_owned(),
@@ -453,6 +475,7 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
                         device: device.clone(),
                         path: entry.path,
                     },
+                    tags,
                 });
             }
         }
@@ -491,6 +514,7 @@ fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
         group,
         category,
         item,
+        tags: Vec::new(),
     })
 }
 
@@ -573,7 +597,7 @@ mod tests {
         };
         let catalog = scan(&input);
         // The racks are in the lists too.
-        assert_eq!(catalog.category(Category::Instruments).count(), 4);
+        assert_eq!(catalog.category(Category::Instruments).count(), 5);
         assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
         assert_eq!(
             catalog.category(Category::AudioEffects).count(),
@@ -648,10 +672,12 @@ mod tests {
             group: "Sketch".into(),
             category: Category::Presets,
             item: BrowserItem::Kit(PathBuf::from("x")),
+            tags: vec!["dark".into()],
         };
         assert!(entry.matches("bass sketch"));
         assert!(entry.matches("ROUND"));
         assert!(entry.matches(""));
+        assert!(entry.matches("dark bass"));
         assert!(!entry.matches("bass pad"));
     }
 

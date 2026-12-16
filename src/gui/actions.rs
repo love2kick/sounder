@@ -76,6 +76,8 @@ pub enum Action {
     TrackColor(TrackId, Option<u8>),
     /// Put a new instrument into a MIDI track, or remove its instrument (`None`).
     SetInstrument(TrackId, Option<InstrumentChoice>),
+    /// Change the classic synth of a MIDI track into the synth version 2.
+    ConvertSynth(TrackId),
     /// Go to a position in ticks.
     Locate(f64),
     /// Move a timeline clip to a position in ticks, and to another track if `Some`.
@@ -518,6 +520,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RenameTrack(id, name) => controller.rename_track(id, &name)?,
         Action::TrackColor(id, color) => controller.set_track_color(id, color)?,
         Action::SetInstrument(track, choice) => controller.set_instrument(track, choice)?,
+        Action::ConvertSynth(track) => controller.convert_synth(track)?,
         Action::Locate(ticks) => controller.locate(ticks),
         Action::MoveClip(id, start, track) => controller.move_clip(id, start, track)?,
         Action::TrimClipStart(id, start) => controller.trim_clip_start(id, start)?,

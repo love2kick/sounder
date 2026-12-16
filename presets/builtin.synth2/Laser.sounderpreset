@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Laser",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDMKTW9kIDQgdGFyZ2V0ID0gNDcKTW9kIDQgYW1vdW50ID0gMC41Ck1vZCBlbnYgYXR0YWNrID0gMC4wMDEKTW9kIGVudiBkZWNheSA9IDAuMTUKRmlsdGVyIDEgY3V0b2ZmID0gODAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBkZWNheSA9IDAuMjUKQW1wIHN1c3RhaW4gPSAwClZvbHVtZSA9IC00Cg=="),
+    tags: [
+        "fx",
+        "zap",
+        "short",
+    ],
+)

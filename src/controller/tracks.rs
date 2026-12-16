@@ -1,13 +1,25 @@
 //! Tracks: add, insert, duplicate, rename and color them, and change the
 //! instrument of a MIDI track. Each change is one undo step.
 
+use sounder_dsp::synth2;
 use sounder_engine::{InstrumentKind, TrackId};
-use sounder_model::InstrumentModel;
+use sounder_model::{AutomationLane, AutomationTarget, InstrumentModel};
 
 use super::Controller;
 use super::devices::same_device;
 use super::midi::default_instrument;
 use crate::controller::LearnTarget;
+
+/// Give the automation lanes of classic synth parameters the parameter of the
+/// synth version 2 with the same role, and remove the other lanes of the classic synth.
+fn remap_instrument_lanes(lanes: &mut Vec<AutomationLane>) {
+    lanes.retain_mut(|lane| match &mut lane.target {
+        AutomationTarget::Instrument(index) => synth2::classic_param_map(*index)
+            .map(|new| *index = new)
+            .is_some(),
+        _ => true,
+    });
+}
 
 /// An instrument for a MIDI track: a built-in instrument or a CLAP plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +195,52 @@ impl Controller {
         Ok(())
     }
 
+    /// Change the classic synth of a MIDI track into the synth version 2 with
+    /// the same sound where the two synths allow it (see `synth2::from_classic`).
+    ///
+    /// The automation, the clip envelopes and the MIDI and key mappings of a
+    /// classic parameter go to the new parameter with the same role. Those of
+    /// the other classic parameters are removed.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no classic synth.
+    pub fn convert_synth(&mut self, track: TrackId) -> Result<(), String> {
+        let classic = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .filter(|i| i.kind == InstrumentKind::Synth && i.plugin.is_none())
+            .ok_or_else(|| format!("Track {track} has no classic synth."))?;
+        let params = synth2::from_classic(&classic.params);
+        self.checkpoint("Convert to the new synth", None);
+        let Some(model) = self.project.track_mut(track) else {
+            return Err(format!("There is no track {track}."));
+        };
+        if let Some(instrument) = &mut model.instrument {
+            instrument.kind = InstrumentKind::Synth2;
+            instrument.params = params;
+        }
+        remap_instrument_lanes(&mut model.automation);
+        for slot in model.slots.iter_mut().flatten() {
+            remap_instrument_lanes(&mut slot.envelopes);
+        }
+        let remap = |target: &mut LearnTarget| match target {
+            LearnTarget::Instrument(t, index) if *t == track => {
+                synth2::classic_param_map(*index).map(|new| *index = new)
+            }
+            _ => Some(()),
+        };
+        self.learn
+            .map
+            .retain_mut(|(_, target)| remap(target).is_some());
+        self.learn
+            .keys
+            .retain_mut(|(_, target)| remap(target).is_some());
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Make the model of a new instrument with default values.
     fn instrument_model(&mut self, choice: &InstrumentChoice) -> Result<InstrumentModel, String> {
         match choice {
@@ -233,7 +291,7 @@ mod tests {
     use crate::controller::{DeviceChoice, offline_controller};
 
     fn synth() -> NewTrack {
-        NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth)))
+        NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2)))
     }
 
     fn order(controller: &Controller) -> Vec<TrackId> {
@@ -295,6 +353,51 @@ mod tests {
     }
 
     #[test]
+    fn convert_synth_keeps_the_settings_and_moves_lanes_and_mappings() {
+        use sounder_dsp::synth as classic;
+        let mut controller = offline_controller();
+        let old = NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth)));
+        let track = controller.add_track(old, None).unwrap();
+        controller
+            .set_instrument_param(track, classic::CUTOFF, 700.0)
+            .unwrap();
+        controller
+            .add_automation_lane(
+                sounder_model::AutomationOwner::Track(track),
+                AutomationTarget::Instrument(classic::RESONANCE),
+            )
+            .unwrap();
+        let learned = LearnTarget::Instrument(track, classic::CUTOFF);
+        controller.learn.map.push(((0, 20), learned));
+        controller.convert_synth(track).unwrap();
+
+        let model = controller.project().track(track).unwrap();
+        let instrument = model.instrument.as_ref().unwrap();
+        assert_eq!(instrument.kind, InstrumentKind::Synth2);
+        assert_eq!(instrument.params[synth2::FILTER1 + synth2::CUTOFF], 700.0);
+        assert_eq!(
+            model.automation[0].target,
+            AutomationTarget::Instrument(synth2::FILTER1 + synth2::RESONANCE)
+        );
+        assert_eq!(
+            controller.learned()[0].1,
+            LearnTarget::Instrument(track, synth2::FILTER1 + synth2::CUTOFF)
+        );
+        assert!(
+            controller.convert_synth(track).is_err(),
+            "only a classic synth"
+        );
+        assert_eq!(controller.undo().unwrap(), "Convert to the new synth");
+        let instrument = controller
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument
+            .clone();
+        assert_eq!(instrument.unwrap().kind, InstrumentKind::Synth);
+    }
+
+    #[test]
     fn set_instrument_needs_midi_track_and_drops_its_automation() {
         let mut controller = offline_controller();
         let audio = controller.add_track(NewTrack::Audio, None).unwrap();
@@ -307,14 +410,20 @@ mod tests {
                 AutomationTarget::Instrument(0),
             )
             .unwrap();
-        controller.set_instrument_param(midi, 3, 900.0).unwrap();
+        let cutoff = synth2::FILTER1 + synth2::CUTOFF;
+        controller
+            .set_instrument_param(midi, cutoff, 900.0)
+            .unwrap();
         let undo = controller.undo_label().map(str::to_owned);
         // The same kind keeps the values and the automation: no change, no undo step.
         controller
-            .set_instrument(midi, Some(InstrumentChoice::Builtin(InstrumentKind::Synth)))
+            .set_instrument(
+                midi,
+                Some(InstrumentChoice::Builtin(InstrumentKind::Synth2)),
+            )
             .unwrap();
         let track = controller.project().track(midi).unwrap();
-        assert_eq!(track.instrument.as_ref().unwrap().params[3], 900.0);
+        assert_eq!(track.instrument.as_ref().unwrap().params[cutoff], 900.0);
         assert_eq!(track.automation.len(), 1);
         assert_eq!(controller.undo_label().map(str::to_owned), undo);
         controller

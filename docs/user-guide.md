@@ -270,8 +270,9 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 | An effect box (device panel)    | Insert an effect before or after it, replace it, bypass it, move it left or right, show the plugin window, remove it. |
 | The empty part of the device chain | Add an effect at the end of the chain.                |
 
-- The MIDI track submenu has the built-in instruments (Synth, Sampler), "No
-  instrument" and the CLAP instruments.
+- The MIDI track submenu has the built-in instruments (Synth, Sampler, Drum
+  machine, Instrument rack, Synth (classic)), "No instrument" and the CLAP
+  instruments.
 - A MIDI track without an instrument plays no sound. It sends its notes only
   to the MIDI output (switch "MIDI out" on in the mixer). Add an instrument
   later with the instrument box or the track menu.
@@ -295,7 +296,7 @@ field. Drag its right edge to make it wider.
 |---------------|--------------------------------------------------------------------|
 | Favorites     | The items that you marked (right-click → "Add to favorites"). A favorite has a ★. |
 | Recent        | The items that you added last, the newest first.                   |
-| Instruments   | Synth, Sampler, Drum machine.                                      |
+| Instruments   | Synth, Sampler, Drum machine, Instrument rack, Synth (classic).    |
 | MIDI effects  | Arpeggiator, Chord, Scale, Note length, Velocity, Random.          |
 | Audio effects | EQ, Compressor, Delay, Reverb, Filter, Utility.                    |
 | Plugins       | The CLAP instruments and effects, with the vendor.                 |
@@ -1016,8 +1017,8 @@ Sounder records in two ways:
 Select the input device for audio recordings in the
 [Settings](#12-settings).
 
-A MIDI track has an instrument (the synth, the sampler or a CLAP
-instrument), or no instrument. MIDI clips give notes and controller values
+A MIDI track has an instrument (the synth, the sampler, the drum machine, an
+instrument rack or a CLAP instrument), or no instrument. MIDI clips give notes and controller values
 (pitch bend, CC, pressure) to the MIDI effects of the track, then to the
 instrument. A track without an instrument sends its MIDI only to the MIDI
 output.
@@ -1035,8 +1036,10 @@ Each MIDI track has these MIDI settings (mixer strip):
   (slide) and the pressure of that channel belong to the note. The clips
   record them as "Note bend", "Note slide" and "Key pressure" of the note (the
   "CC…" lane menu shows them). Plugins get them as note expressions. The
-  built-in instruments do not use them yet. A MIDI output and a MIDI file get
-  them as channel values.
+  synth uses them (see "Synth" below): the note bend moves the pitch of its
+  note, and the matrix reads the slide and the pressure. The other built-in
+  instruments do not use them. A MIDI output and a MIDI file get them as
+  channel values.
 - Out: the output port ("None", "All ports" or one open port) and the
   channel. The track sends its notes and controller values there.
 
@@ -1119,14 +1122,64 @@ timeline of a MIDI track, or load it with "Load files…" (a new synth track).
 All tracks and channels of the file go into one clip. "Export MIDI…" in the
 clip editor saves a clip as a MIDI file.
 
-The synth and the sampler: the pitch bend changes the pitch by up to two
-semitones, the mod wheel (CC 1) adds vibrato, the sustain pedal (CC 64)
-holds the notes. They ignore the aftertouch. CLAP instruments get all
-controller values as MIDI on channel 1.
+The synth, the classic synth and the sampler: the pitch bend changes the
+pitch (two semitones, or the "Bend range" of the synth), the mod wheel (CC 1)
+adds vibrato, the sustain pedal (CC 64) holds the notes. The sampler and the
+classic synth ignore the aftertouch. CLAP instruments get all controller
+values as MIDI on channel 1.
 
-Synth parameters: Wave (saw, square, triangle, sine), Detune and level of the
+### Synth
+
+The synth is the built-in instrument of new MIDI tracks. Its parameter groups
+are the sections of the device box:
+
+| Section    | Parameters |
+|------------|------------|
+| Osc 1, 2, 3 | Wave (saw, pulse, triangle, sine, table), table, shape, octave, semi, fine, level, pan. Shape: the width of the pulse (50 % to 5 %) or the position in the wavetable. |
+| Mixer      | Hard sync (oscillator 2 restarts with oscillator 1), FM (oscillator 1 moves the phase of oscillator 2), ring mod (oscillator 1 × oscillator 2), sub level and wave (one octave below oscillator 1), noise level and type (white, pink). |
+| Unison     | Voices (1 to 8 copies of each oscillator), detune of the outer copies in cents, spread in stereo, blend (the level of the outer copies against the center copies). |
+| Filter 1, Filter 2 | Type (low, high and band pass with 12 or 24 dB/octave, notch, ladder, formant), cutoff, resonance, drive, key track, env (octaves of the filter envelope). Filter 2 is off by default. Routing: serial or parallel, with a balance for parallel. The formant filter reads the cutoff as the vowel: from A (low) to U (high). |
+| Amp, Filter env, Mod env | Attack, decay, sustain, release, curve (-1 slow to 1 fast), velocity (how much the velocity changes the level). The amp section also has the level. |
+| LFO 1, LFO 2 | Shape, rate in Hz, sync (a note value instead of the rate), delay and fade after the note start, mode: "Retrigger" (starts again with each note), "Free" (each voice runs on), "Mono" (one LFO for all voices). |
+| Matrix     | 16 slots: a source, a target and an amount (-100 % to 100 % of the target range). |
+| Voice      | Mode (poly, mono, legato), glide (off, always, legato) and glide time, polyphony (1 to 32 voices), bend range, transpose. |
+| Effects    | Drive, chorus, delay (synced or free) and reverb, each with an on switch. |
+| Output     | Oversample (the filters run two steps for each sample: a cleaner high resonance and drive), volume. |
+| Macros     | Macro 1 to 8: matrix sources. Map a rack macro or a MIDI controller to them. |
+
+Matrix sources: amp env, filter env, mod env, LFO 1, LFO 2, velocity, key,
+mod wheel, pitch bend, aftertouch, note pressure, note slide, random (a new
+value for each note) and macro 1 to 8. The targets are the continuous
+parameters of the oscillators, the mixer, the unison, the filters, the
+envelopes, the LFO rates and the transpose. The slots 1 to 3 start with the
+note slide, the note pressure and the aftertouch on the cutoff of filter 1: an
+MPE controller or the aftertouch of a keyboard opens the filter at once.
+
+- The wavetables (Basic, Harmonics, Vocal, Pulse, Organ) are made by the
+  program from harmonic spectra. Each table has 16 waves.
+- In "Mono" each new key starts the envelopes again. In "Legato" a key that
+  you play while another key is down changes only the pitch. A release goes
+  back to the newest key that is still down.
+- Glide "Legato" glides only between connected notes.
+- The synth has 32 voices. A new note in a full synth takes the oldest
+  released voice, or the oldest voice, after a 3 ms fade.
+- The synth has 60 factory presets in eight categories: bass, lead, pad, keys,
+  pluck, arp, FX and drums. Each preset has tags: type a tag (for example
+  `bass` or `mpe`) in the search field of the browser.
+
+### Synth (classic)
+
+The classic synth is the synth of Sounder before version 4. Projects that use
+it keep it and sound the same. Right-click the instrument box → "Convert to
+the new synth" changes it into the synth with the same settings. The
+automation, the MIDI learn connections and the key mappings of the classic
+parameters go to the new parameters with the same role. The sound is very
+close but not bit-exact. Undo goes back to the classic synth. Console:
+`convertsynth <TRACK>`.
+
+Classic synth parameters: Wave (saw, square, triangle, sine), Detune and level of the
 second oscillator, Cutoff, Resonance, Filter env (in octaves), Filter decay,
-Filter sustain, Attack, Decay, Sustain, Release, Volume. The synth has 16
+Filter sustain, Attack, Decay, Sustain, Release, Volume. The classic synth has 16
 voices. A new note in a full synth takes the oldest released voice (or the
 oldest voice) after a 3 ms fade.
 
@@ -1434,8 +1487,8 @@ The presets of a rack keep the chains, the devices and the macro mappings.
 The factory presets are "Parallel compression", "Wide echoes" (audio),
 "Chords on top" (MIDI), "Layered pad" and "Bass and lead split" (instrument).
 
-Limits: a chain of an instrument rack can have only the built-in synth (no
-sampler, no drum machine and no plugin instrument). The meters of the
+Limits: a chain of an instrument rack can have only the synth or the classic
+synth (no sampler, no drum machine and no plugin instrument). The meters of the
 devices in an instrument rack do not show in the console `cpu` list.
 
 ### Play an instrument
@@ -2314,8 +2367,9 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|sampler\|drums\|none` | Add a MIDI track with an instrument (or none) and arm it. |
-| `instrument <TRACK> synth\|sampler\|drums\|none` | Replace or remove the instrument of a MIDI track. |
+| `miditrack synth\|classic\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none) and arm it. `classic` is the classic synth. |
+| `instrument <TRACK> synth\|classic\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
+| `convertsynth <TRACK>` | Change the classic synth of a track into the synth with the same settings. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |
 | `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |

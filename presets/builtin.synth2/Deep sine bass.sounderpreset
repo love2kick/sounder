@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Deep sine bass",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDIKT3NjIDIgb2N0YXZlID0gNApPc2MgMiBsZXZlbCA9IDAuMTUKRmlsdGVyIDEgY3V0b2ZmID0gMzAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwMwpBbXAgc3VzdGFpbiA9IDAuOQpBbXAgcmVsZWFzZSA9IDAuMTIKVm9pY2UgbW9kZSA9IDIK"),
+    tags: [
+        "bass",
+        "sine",
+        "clean",
+    ],
+)

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Snare",
+    state: Some("T3NjIDEgd2F2ZSA9IDIKT3NjIDIgbGV2ZWwgPSAwCk9zYyAxIGxldmVsID0gMC41Ck5vaXNlIGxldmVsID0gMC44CkZpbHRlciAxIHR5cGUgPSAyCkZpbHRlciAxIGN1dG9mZiA9IDMwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAwLjAwMQpBbXAgZGVjYXkgPSAwLjE4CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMQpWb2x1bWUgPSAtMwo="),
+    tags: [
+        "drums",
+        "snare",
+        "noise",
+    ],
+)

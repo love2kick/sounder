@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Strings",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwClVuaXNvbiB2b2ljZXMgPSA0ClVuaXNvbiBkZXR1bmUgPSAxOApVbmlzb24gc3ByZWFkID0gMC45CkZpbHRlciAxIHR5cGUgPSAwCkZpbHRlciAxIGN1dG9mZiA9IDI1MDAKRmlsdGVyIDEgZW52ID0gMApBbXAgYXR0YWNrID0gMC40CkFtcCBzdXN0YWluID0gMQpBbXAgcmVsZWFzZSA9IDEKTW9kIDQgc291cmNlID0gNApNb2QgNCB0YXJnZXQgPSAzCk1vZCA0IGFtb3VudCA9IDAuMDMKTEZPIDEgcmF0ZSA9IDUKTEZPIDEgZGVsYXkgPSAwLjUKTEZPIDEgZmFkZSA9IDEKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4zClZvbHVtZSA9IC0xMgo="),
+    tags: [
+        "pad",
+        "strings",
+        "wide",
+        "unison",
+    ],
+)

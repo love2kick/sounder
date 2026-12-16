@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Arp saw",
+    state: Some("T3NjIDIgZmluZSA9IDcKRmlsdGVyIDEgY3V0b2ZmID0gMTUwMApGaWx0ZXIgMSBlbnYgPSAyCkZpbHRlciBlbnYgZGVjYXkgPSAwLjEKRmlsdGVyIGVudiBzdXN0YWluID0gMApBbXAgZGVjYXkgPSAwLjE1CkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMQpEZWxheSA9IDEKRGVsYXkgc3luYyA9IDMKRGVsYXkgbWl4ID0gMC4zClZvbHVtZSA9IC04Cg=="),
+    tags: [
+        "arp",
+        "short",
+        "bright",
+    ],
+)

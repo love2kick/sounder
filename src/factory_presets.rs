@@ -14,6 +14,8 @@ use sounder_model::{
 
 use crate::presets;
 
+mod synth2;
+
 /// A preset: the name and the values that differ from the defaults (parameter name, value).
 type Preset = (&'static str, &'static [(&'static str, f32)]);
 
@@ -673,8 +675,21 @@ fn all() -> Vec<PluginPreset> {
                 name: (*name).to_owned(),
                 state: Some(state(params, &changes)),
                 rack: None,
+                tags: Vec::new(),
             });
         }
+    }
+    let synth2 = instrument_params(InstrumentKind::Synth2);
+    for (name, tags, changes) in synth2::PRESETS {
+        let changes: Vec<(String, f32)> =
+            changes.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect();
+        list.push(PluginPreset {
+            plugin_id: presets::builtin_id(InstrumentKind::Synth2.label()),
+            name: (*name).to_owned(),
+            state: Some(state(synth2, &changes)),
+            rack: None,
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        });
     }
     let drums = instrument_params(InstrumentKind::Drums);
     for (name, changes) in drum_presets() {
@@ -683,6 +698,7 @@ fn all() -> Vec<PluginPreset> {
             name: name.to_owned(),
             state: Some(state(drums, &changes)),
             rack: None,
+            tags: Vec::new(),
         });
     }
     list.extend(rack_presets());
@@ -746,6 +762,7 @@ fn rack_presets() -> Vec<PluginPreset> {
                 maps,
                 macro_names: Vec::new(),
             }),
+            tags: Vec::new(),
         }
     };
     let map = |index, target, min, max| MacroMap {
@@ -918,7 +935,20 @@ fn each_built_in_device_has_presets_that_load() {
     {
         assert!(ids.contains(&presets::builtin_id(kind.label())), "{kind:?}");
     }
-    for (id, params, presets) in tables() {
+    let synth2 = (
+        presets::builtin_id(InstrumentKind::Synth2.label()),
+        instrument_params(InstrumentKind::Synth2),
+        synth2::PRESETS
+            .iter()
+            .map(|(name, _, changes)| (*name, *changes))
+            .collect::<Vec<Preset>>(),
+    );
+    let mut all_tables: Vec<_> = tables()
+        .into_iter()
+        .map(|(id, params, list)| (id, params, list.to_vec()))
+        .collect();
+    all_tables.push(synth2);
+    for (id, params, presets) in all_tables {
         for (name, changes) in presets {
             let text = state(
                 params,
@@ -928,7 +958,7 @@ fn each_built_in_device_has_presets_that_load() {
                     .collect::<Vec<_>>(),
             );
             let values = presets::decode_values(params, &text).unwrap();
-            for (param, value) in *changes {
+            for (param, value) in changes {
                 let index = params.iter().position(|i| i.name == *param).unwrap();
                 assert_eq!(
                     values[index], *value,

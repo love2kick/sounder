@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Velocity pluck",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKRmlsdGVyIDEgY3V0b2ZmID0gMzAwCkZpbHRlciAxIGVudiA9IDUKRmlsdGVyIGVudiBkZWNheSA9IDAuMgpGaWx0ZXIgZW52IHN1c3RhaW4gPSAwCkZpbHRlciBlbnYgdmVsb2NpdHkgPSAxCkFtcCBkZWNheSA9IDAuNApBbXAgc3VzdGFpbiA9IDAKQW1wIHZlbG9jaXR5ID0gMQo="),
+    tags: [
+        "pluck",
+        "expressive",
+    ],
+)

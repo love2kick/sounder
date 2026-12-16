@@ -1,0 +1,550 @@
+//! Tests of the synth version 2.
+
+use sounder_core::midi::BEND_MAX;
+
+use super::*;
+use crate::analysis::{magnitude, peak, rms, zero_crossing_pitch};
+use crate::param::defaults;
+
+const RATE: f32 = 48_000.0;
+
+/// Give the values of an open, plain patch: oscillator 1 only, filter wide open,
+/// no envelope on the filter, no matrix, full sustain.
+fn plain(changes: &[(usize, f32)]) -> Vec<f32> {
+    let mut values = defaults(&PARAMS);
+    for slot in 0..SLOTS {
+        values[slot_param(slot, SOURCE)] = 0.0;
+    }
+    values[osc_param(1, LEVEL)] = 0.0;
+    values[FILTER1 + FILTER_TYPE] = 0.0;
+    values[FILTER1 + CUTOFF] = 20_000.0;
+    values[FILTER1 + KEY_TRACK] = 0.0;
+    values[FILTER1 + ENV_AMOUNT] = 0.0;
+    values[FILTER1 + RESONANCE] = 0.0;
+    values[AMP_ENV + SUSTAIN] = 1.0;
+    values[AMP_ENV + VELOCITY] = 0.0;
+    for (index, value) in changes {
+        values[*index] = *value;
+    }
+    values
+}
+
+fn synth(changes: &[(usize, f32)]) -> Synth2 {
+    Synth2::new(RATE, &plain(changes))
+}
+
+fn render(synth: &mut Synth2, frames: usize) -> (Vec<f32>, Vec<f32>) {
+    (0..frames).map(|_| synth.next_frame()).unzip()
+}
+
+fn left(synth: &mut Synth2, frames: usize) -> Vec<f32> {
+    render(synth, frames).0
+}
+
+/// Give the pitch in Hz of 0.5 s after 0.1 s of a note.
+fn pitch_of(synth: &mut Synth2) -> f32 {
+    left(synth, 4_800);
+    zero_crossing_pitch(&left(synth, 24_000), RATE).unwrap()
+}
+
+#[test]
+fn parameter_names_are_unique_and_targets_match() {
+    let mut names: Vec<&str> = PARAMS.iter().map(|p| p.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), PARAM_COUNT);
+    assert_eq!(TARGET_NAMES.len(), TARGETS.len() + 1);
+    for (target, name) in TARGETS.iter().zip(&TARGET_NAMES[1..]) {
+        assert_eq!(PARAMS[*target].name, *name);
+        assert!(PARAMS[*target].steps.is_empty(), "{name} is continuous");
+    }
+    assert_eq!(SOURCE_NAMES.len(), SOURCES);
+    assert_eq!(PARAMS[VOLUME].name, "Volume");
+    assert_eq!(PARAMS[MACRO1 + 7].name, "Macro 8");
+    assert_eq!(PARAMS[slot_param(15, AMOUNT)].name, "Mod 16 amount");
+    assert_eq!(PARAMS[AMP_LEVEL].name, "Amp level");
+    assert_eq!(PARAMS[LFO2 + LFO_MODE].name, "LFO 2 mode");
+}
+
+#[test]
+fn silent_without_notes_and_release_ends_the_note() {
+    let mut synth = Synth2::new(RATE, &defaults(&PARAMS));
+    assert!(left(&mut synth, 1_000).iter().all(|&s| s == 0.0));
+    synth.note_on(57, 100);
+    assert!(peak(&left(&mut synth, 4_800)) > 0.02);
+    synth.note_off(57);
+    left(&mut synth, 96_000);
+    assert_eq!(synth.active_voices(), 0);
+    assert!(peak(&left(&mut synth, 100)) < 1e-6);
+}
+
+#[test]
+fn notes_play_at_their_pitch_with_bend_and_transpose() {
+    let mut synth = synth(&[(osc_param(0, WAVE), 3.0)]);
+    synth.note_on(69, 100);
+    assert!((pitch_of(&mut synth) - 440.0).abs() < 1.0);
+    synth.control(ControlKind::PitchBend, BEND_MAX);
+    assert!((pitch_of(&mut synth) - 493.9).abs() < 1.5);
+    synth.set_param(BEND_RANGE, 12.0);
+    synth.control(ControlKind::PitchBend, BEND_MAX);
+    assert!((pitch_of(&mut synth) - 880.0).abs() < 2.0);
+    synth.set_param(TRANSPOSE, -12.0);
+    assert!((pitch_of(&mut synth) - 440.0).abs() < 1.0);
+}
+
+#[test]
+fn oscillators_have_low_aliasing_at_5_khz() {
+    // Note 111 is 4978 Hz. The harmonics 5 to 8 fold back below 24 kHz.
+    let fundamental = 440.0 * 2.0_f32.powf(42.0 / 12.0);
+    let aliases: Vec<f32> = (5..=8).map(|h| RATE - h as f32 * fundamental).collect();
+    for (wave, shape, limit) in [
+        (0.0, 0.0, 0.04),
+        (1.0, 0.0, 0.04),
+        (1.0, 0.6, 0.05),
+        (2.0, 0.0, 0.01),
+        (3.0, 0.0, 0.001),
+        (4.0, 0.66, 0.001),
+    ] {
+        let mut synth = synth(&[(osc_param(0, WAVE), wave), (osc_param(0, SHAPE), shape)]);
+        synth.note_on(111, 100);
+        left(&mut synth, 4_800);
+        let out = left(&mut synth, 48_000);
+        let level = magnitude(&out, fundamental, RATE);
+        assert!(level > 0.01, "wave {wave}");
+        for alias in &aliases {
+            let ratio = magnitude(&out, *alias, RATE) / level;
+            assert!(
+                ratio < limit,
+                "wave {wave} shape {shape}: {alias} Hz at {ratio}"
+            );
+        }
+    }
+}
+
+#[test]
+fn filters_pass_and_stop_the_right_bands() {
+    // Pink noise through each filter type at 1 kHz: compare 250 Hz and 4 kHz.
+    let band = |kind: f32, low: f32, high: f32| {
+        let mut synth = synth(&[
+            (osc_param(0, LEVEL), 0.0),
+            (NOISE_LEVEL, 1.0),
+            (FILTER1 + FILTER_TYPE, kind),
+            (FILTER1 + CUTOFF, 1_000.0),
+        ]);
+        synth.note_on(60, 100);
+        let out = left(&mut synth, 96_000);
+        let level = |hz: f32| {
+            // The noise spectrum varies: use the mean of nine bins around the frequency.
+            (-4..=4)
+                .map(|i| magnitude(&out, hz * (1.0 + i as f32 * 0.01), RATE))
+                .sum::<f32>()
+        };
+        (level(low), level(high))
+    };
+    for kind in [0.0, 1.0, 7.0] {
+        let (low, high) = band(kind, 250.0, 4_000.0);
+        assert!(low > high * 4.0, "low pass {kind}: {low} {high}");
+    }
+    for kind in [2.0, 3.0] {
+        let (low, high) = band(kind, 250.0, 4_000.0);
+        assert!(high > low * 4.0, "high pass {kind}: {low} {high}");
+    }
+    let (low, center) = band(5.0, 150.0, 1_000.0);
+    assert!(center > low * 4.0, "band pass: {low} {center}");
+    let (center, high) = band(6.0, 1_000.0, 4_000.0);
+    assert!(high > center * 2.0, "notch: {center} {high}");
+}
+
+#[test]
+fn steeper_filter_cuts_more() {
+    let level = |kind: f32| {
+        let mut synth = synth(&[
+            (FILTER1 + FILTER_TYPE, kind),
+            (FILTER1 + CUTOFF, 500.0),
+            (osc_param(0, WAVE), 0.0),
+        ]);
+        synth.note_on(45, 100);
+        let out = left(&mut synth, 48_000);
+        // Harmonic 16 of 110 Hz: 1760 Hz, 1.8 octaves above the cutoff.
+        magnitude(&out, 1_760.0, RATE)
+    };
+    assert!(level(1.0) < level(0.0) * 0.2);
+}
+
+#[test]
+fn amp_envelope_follows_its_times() {
+    let mut synth = synth(&[
+        (osc_param(0, WAVE), 3.0),
+        (AMP_ENV + ATTACK, 0.1),
+        (AMP_ENV + RELEASE, 0.05),
+    ]);
+    synth.note_on(69, 127);
+    let out = left(&mut synth, 9_600);
+    let at = |ms: usize| peak(&out[ms * 48 - 240..ms * 48 + 240]);
+    assert!(at(50) > 0.4 * at(195) && at(50) < 0.6 * at(195), "half way");
+    assert!(at(25) < at(50));
+    synth.note_off(69);
+    left(&mut synth, 4_800);
+    assert!(peak(&left(&mut synth, 480)) < 0.01 * at(195));
+}
+
+#[test]
+fn every_source_reaches_a_target() {
+    // A sine at A3 and one slot on the transpose: a source value of 1 with an
+    // amount of 25 % moves the pitch up one octave.
+    let octave_up = |source: usize, changes: &[(usize, f32)], prepare: &dyn Fn(&mut Synth2)| {
+        let mut list = vec![
+            (osc_param(0, WAVE), 3.0),
+            (slot_param(0, SOURCE), source as f32),
+            (slot_param(0, TARGET), 47.0),
+            (slot_param(0, AMOUNT), 0.25),
+            (BEND_RANGE, 0.0),
+        ];
+        list.extend_from_slice(changes);
+        let mut synth = synth(&list);
+        prepare(&mut synth);
+        synth.note_on(57, 127);
+        let pitch = pitch_of(&mut synth);
+        assert!(
+            (pitch - 440.0).abs() < 4.0,
+            "{}: {pitch} Hz",
+            SOURCE_NAMES[source]
+        );
+    };
+    assert_eq!(TARGET_NAMES[47], "Transpose");
+    let none: &dyn Fn(&mut Synth2) = &|_| {};
+    let sustained = [
+        (AMP_ENV + SUSTAIN, 1.0),
+        (FILTER_ENV + SUSTAIN, 1.0),
+        (FILTER_ENV + VELOCITY, 0.0),
+        (MOD_ENV + SUSTAIN, 1.0),
+    ];
+    octave_up(SRC_AMP_ENV, &sustained, none);
+    octave_up(SRC_FILTER_ENV, &sustained, none);
+    octave_up(SRC_MOD_ENV, &sustained, none);
+    octave_up(SRC_VELOCITY, &[], none);
+    octave_up(SRC_MOD_WHEEL, &[], &|s| s.control(ControlKind::Cc(1), 127));
+    octave_up(SRC_PITCH_BEND, &[], &|s| {
+        s.control(ControlKind::PitchBend, BEND_MAX)
+    });
+    octave_up(SRC_AFTERTOUCH, &[], &|s| {
+        s.control(ControlKind::ChannelPressure, 127)
+    });
+    octave_up(SRC_NOTE_PRESSURE, &[], &|s| {
+        s.control(ControlKind::PolyPressure(57), 127)
+    });
+    octave_up(SRC_NOTE_SLIDE, &[], &|s| {
+        s.control(ControlKind::NoteSlide(57), 127)
+    });
+    for m in 0..MACROS {
+        octave_up(SRC_MACRO1 + m, &[(MACRO1 + m, 1.0)], none);
+    }
+    // A square LFO with a free rate of 0.01 Hz stays at 1 for 50 s.
+    for (i, first) in [LFO1, LFO2].into_iter().enumerate() {
+        octave_up(
+            SRC_LFO1 + i,
+            &[
+                (first + LFO_SHAPE, 4.0),
+                (first + LFO_RATE, 0.01),
+                (first + LFO_MODE, 0.0),
+            ],
+            none,
+        );
+    }
+}
+
+#[test]
+fn key_and_random_sources_change_with_the_note() {
+    let changes = [
+        (osc_param(0, WAVE), 3.0),
+        (slot_param(0, SOURCE), SRC_KEY as f32),
+        (slot_param(0, TARGET), 47.0),
+        (slot_param(0, AMOUNT), 0.25),
+    ];
+    let mut keyed = synth(&changes);
+    // Key 64 is the center: no change.
+    keyed.note_on(64, 100);
+    assert!((pitch_of(&mut keyed) - 329.6).abs() < 2.0);
+
+    let mut values = changes.to_vec();
+    values[1] = (slot_param(0, SOURCE), SRC_RANDOM as f32);
+    let mut random = synth(&values);
+    let mut pitches = Vec::new();
+    for _ in 0..3 {
+        random.note_on(57, 100);
+        pitches.push(pitch_of(&mut random));
+        random.note_off(57);
+        left(&mut random, 48_000);
+    }
+    assert!(
+        pitches.windows(2).any(|w| (w[0] - w[1]).abs() > 5.0),
+        "{pitches:?}"
+    );
+    for pitch in pitches {
+        assert!((110.0..=440.0).contains(&pitch), "{pitch}");
+    }
+}
+
+#[test]
+fn lfo_vibrato_moves_the_pitch_up_and_down() {
+    let mut synth = synth(&[
+        (osc_param(0, WAVE), 3.0),
+        (slot_param(0, SOURCE), SRC_LFO1 as f32),
+        (slot_param(0, TARGET), 3.0),
+        (slot_param(0, AMOUNT), 0.5),
+        (LFO1 + LFO_RATE, 2.0),
+    ]);
+    synth.note_on(69, 100);
+    let out = left(&mut synth, 48_000);
+    let pitches: Vec<f32> = out
+        .chunks(2_400)
+        .filter_map(|chunk| zero_crossing_pitch(chunk, RATE))
+        .collect();
+    let (low, high) = pitches
+        .iter()
+        .fold((f32::MAX, 0.0_f32), |(l, h), p| (l.min(*p), h.max(*p)));
+    // Fine has a range of 200 cents: 50 % is up to 100 cents to each side.
+    assert!(low < 425.0 && high > 455.0, "{low} {high}");
+}
+
+#[test]
+fn mpe_note_bend_moves_only_its_note() {
+    let mut synth = synth(&[(osc_param(0, WAVE), 3.0)]);
+    synth.note_on(57, 100);
+    synth.note_on(69, 100);
+    // +12 semitones of the MPE range of 48: a quarter of the way up.
+    let up = (f32::from(BEND_MAX) * (0.5 + 12.0 / 96.0)).round() as u16;
+    synth.control(ControlKind::NoteBend(57), up);
+    left(&mut synth, 4_800);
+    let out = left(&mut synth, 48_000);
+    assert!(magnitude(&out, 440.0, RATE) > 0.1, "both notes at 440 Hz");
+    assert!(magnitude(&out, 220.0, RATE) < 0.01, "no note at 220 Hz");
+}
+
+#[test]
+fn mpe_slide_opens_the_filter_with_the_default_matrix() {
+    let brightness = |slide: u16| {
+        let mut values = defaults(&PARAMS);
+        values[FILTER1 + ENV_AMOUNT] = 0.0;
+        values[FILTER1 + CUTOFF] = 300.0;
+        let mut synth = Synth2::new(RATE, &values);
+        synth.control(ControlKind::NoteSlide(45), slide);
+        synth.note_on(45, 100);
+        left(&mut synth, 4_800);
+        magnitude(&left(&mut synth, 24_000), 1_760.0, RATE)
+    };
+    assert!(brightness(127) > brightness(0) * 4.0);
+}
+
+#[test]
+fn mono_and_legato_use_one_voice_and_glide() {
+    let mut synth = synth(&[
+        (osc_param(0, WAVE), 3.0),
+        (VOICE_MODE, 2.0),
+        (GLIDE, 2.0),
+        (GLIDE_TIME, 0.08),
+    ]);
+    synth.note_on(57, 100);
+    left(&mut synth, 4_800);
+    synth.note_on(69, 100);
+    assert_eq!(synth.active_voices(), 1);
+    // In the glide: between the notes.
+    let middle = zero_crossing_pitch(&left(&mut synth, 2_400)[600..1_800], RATE).unwrap();
+    assert!(middle > 230.0 && middle < 420.0, "{middle}");
+    assert!((pitch_of(&mut synth) - 440.0).abs() < 1.0);
+    // The release of the newer key goes back to the older key.
+    synth.note_off(69);
+    assert!((pitch_of(&mut synth) - 220.0).abs() < 1.0);
+    synth.note_off(57);
+    left(&mut synth, 48_000);
+    assert_eq!(synth.active_voices(), 0);
+}
+
+#[test]
+fn legato_keeps_the_envelope_and_mono_starts_it_again() {
+    let level_after_second_note = |mode: f32| {
+        let mut synth = synth(&[
+            (osc_param(0, WAVE), 3.0),
+            (VOICE_MODE, mode),
+            (AMP_ENV + ATTACK, 0.2),
+        ]);
+        synth.note_on(57, 100);
+        left(&mut synth, 24_000);
+        synth.note_on(60, 100);
+        peak(&left(&mut synth, 480))
+    };
+    let legato = level_after_second_note(2.0);
+    let mono = level_after_second_note(1.0);
+    assert!(legato > 0.1, "{legato}");
+    // The attack starts again from the current level: the level stays, then rises.
+    assert!(mono <= legato + 1e-3, "{mono} {legato}");
+}
+
+#[test]
+fn polyphony_limits_the_voices() {
+    let mut four = synth(&[(POLYPHONY, 2.0)]);
+    for pitch in 50..60 {
+        four.note_on(pitch, 100);
+    }
+    left(&mut four, 480);
+    assert_eq!(four.active_voices(), 4);
+    let mut all = synth(&[(POLYPHONY, 8.0)]);
+    for pitch in 30..70 {
+        all.note_on(pitch, 100);
+    }
+    left(&mut all, 480);
+    assert_eq!(all.active_voices(), VOICES);
+}
+
+#[test]
+fn unison_spreads_in_stereo_and_keeps_the_level() {
+    let render_with = |voices: f32| {
+        let mut synth = synth(&[
+            (UNISON_VOICES, voices),
+            (UNISON_SPREAD, 1.0),
+            (UNISON_DETUNE, 30.0),
+        ]);
+        synth.note_on(57, 100);
+        render(&mut synth, 48_000)
+    };
+    let (l1, r1) = render_with(0.0);
+    let (l4, r4) = render_with(3.0);
+    assert_eq!(l1, r1, "one copy is in the center");
+    assert!(l4.iter().zip(&r4).any(|(l, r)| (l - r).abs() > 0.01));
+    let ratio = rms(&l4) / rms(&l1);
+    assert!(ratio > 0.6 && ratio < 1.5, "{ratio}");
+}
+
+#[test]
+fn hard_sync_fm_ring_sub_and_tables_change_the_sound_and_stay_finite() {
+    let base = {
+        let mut synth = synth(&[(osc_param(1, LEVEL), 1.0)]);
+        synth.note_on(45, 100);
+        left(&mut synth, 9_600)
+    };
+    for changes in [
+        &[(HARD_SYNC, 1.0), (osc_param(1, SEMI), 7.0)][..],
+        &[
+            (FM, 0.8),
+            (osc_param(0, WAVE), 3.0),
+            (osc_param(1, WAVE), 3.0),
+        ],
+        &[(RING, 1.0)],
+        &[(SUB_LEVEL, 1.0), (SUB_WAVE, 1.0)],
+        &[(NOISE_LEVEL, 0.5), (NOISE_TYPE, 1.0)],
+        &[
+            (osc_param(1, WAVE), 4.0),
+            (osc_param(1, TABLE), 2.0),
+            (osc_param(1, SHAPE), 0.5),
+        ],
+        &[(FILTER1 + FILTER_TYPE, 8.0), (FILTER1 + CUTOFF, 500.0)],
+        &[
+            (FILTER1 + FILTER_TYPE, 7.0),
+            (FILTER1 + RESONANCE, 1.0),
+            (FILTER1 + DRIVE, 1.0),
+        ],
+        &[
+            (FILTER2 + FILTER_TYPE, 3.0),
+            (FILTER_ROUTING, 1.0),
+            (OVERSAMPLE, 1.0),
+        ],
+    ] {
+        let mut list = vec![(osc_param(1, LEVEL), 1.0)];
+        list.extend_from_slice(changes);
+        let mut synth = synth(&list);
+        synth.note_on(45, 100);
+        let out = left(&mut synth, 9_600);
+        assert!(out.iter().all(|s| s.is_finite()), "{changes:?}");
+        assert!(peak(&out) < 2.0, "{changes:?}");
+        let difference = out
+            .iter()
+            .zip(&base)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(difference > 0.01, "{changes:?} changes nothing");
+    }
+}
+
+#[test]
+fn effects_add_their_sound() {
+    for on in [DRIVE_ON, CHORUS_ON, DELAY_ON, REVERB_ON] {
+        let mut dry = synth(&[]);
+        let mut wet = synth(&[(on, 1.0)]);
+        for synth in [&mut dry, &mut wet] {
+            synth.note_on(57, 100);
+            left(synth, 4_800);
+            synth.note_off(57);
+        }
+        // After the release: only the delay and the reverb have a tail.
+        let dry_out = left(&mut dry, 48_000);
+        let wet_out = left(&mut wet, 48_000);
+        assert!(wet_out.iter().all(|s| s.is_finite()));
+        let changed = dry_out
+            .iter()
+            .zip(&wet_out)
+            .any(|(a, b)| (a - b).abs() > 1e-4);
+        assert!(changed || on == DRIVE_ON, "{}", PARAMS[on].name);
+        if on == DELAY_ON || on == REVERB_ON {
+            assert!(rms(&wet_out[24_000..]) > rms(&dry_out[24_000..]) * 2.0);
+        }
+    }
+}
+
+#[test]
+fn classic_values_give_the_same_sound() {
+    use crate::synth as old;
+    let mut classic_values = defaults(&old::PARAMS);
+    classic_values[old::WAVEFORM] = 1.0;
+    classic_values[old::CUTOFF] = 900.0;
+    classic_values[old::RESONANCE] = 0.5;
+    let mut classic = old::Synth::new(RATE, &classic_values);
+    let mut new = Synth2::new(RATE, &from_classic(&classic_values));
+    for pitch in [48, 55, 64] {
+        classic.note_on(pitch, 90);
+        new.note_on(pitch, 90);
+    }
+    let a: Vec<f32> = (0..48_000).map(|_| classic.next_frame().0).collect();
+    let (b, b_right) = render(&mut new, 48_000);
+    assert_eq!(b, b_right);
+    let ratio = rms(&b) / rms(&a);
+    assert!((ratio - 1.0).abs() < 0.05, "level ratio {ratio}");
+    let difference: Vec<f32> = a.iter().zip(&b).map(|(x, y)| x - y).collect();
+    assert!(rms(&difference) < 0.05 * rms(&a), "the waves are close");
+    for index in 0..old::PARAMS.len() {
+        let mapped = classic_param_map(index).unwrap();
+        let info = &PARAMS[mapped];
+        assert!(info.min <= old::PARAMS[index].min && info.max >= old::PARAMS[index].max);
+    }
+}
+
+#[test]
+fn output_stays_finite_with_extreme_settings() {
+    let mut values = defaults(&PARAMS);
+    for (index, info) in PARAMS.iter().enumerate() {
+        if index != VOLUME && !(MATRIX..VOICE_MODE).contains(&index) {
+            values[index] = info.max;
+        }
+    }
+    for slot in 0..SLOTS {
+        values[slot_param(slot, SOURCE)] = (1 + slot % (SOURCES - 1)) as f32;
+        values[slot_param(slot, TARGET)] = (1 + slot * 3 % TARGETS.len()) as f32;
+        values[slot_param(slot, AMOUNT)] = 1.0;
+    }
+    let mut synth = Synth2::new(RATE, &values);
+    for pitch in [0, 64, 127] {
+        synth.note_on(pitch, 127);
+    }
+    synth.control(ControlKind::PitchBend, BEND_MAX);
+    let (l, r) = render(&mut synth, 48_000);
+    assert!(l.iter().chain(&r).all(|s| s.is_finite()));
+}
+
+#[test]
+fn parameters_are_clamped() {
+    let mut synth = synth(&[]);
+    synth.set_param(FILTER1 + CUTOFF, 1.0e9);
+    synth.set_param(osc_param(0, WAVE), 7.6);
+    synth.set_param(999, 1.0);
+    assert_eq!(synth.params()[FILTER1 + CUTOFF], 20_000.0);
+    assert_eq!(synth.params()[osc_param(0, WAVE)], 4.0);
+}

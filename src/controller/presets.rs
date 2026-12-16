@@ -198,6 +198,7 @@ impl Controller {
             name: name.trim().to_owned(),
             state: Some(state),
             rack,
+            tags: Vec::new(),
         };
         let path = presets::save(&root, &preset)?;
         self.preset_names.insert(owner, preset.name);
@@ -250,6 +251,7 @@ impl Controller {
                 name: file_safe(&name),
                 state: Some(sounder_fm6::voice_state(voice).into_bytes()),
                 rack: None,
+                tags: Vec::new(),
             };
             let saved = presets::save(&root, &preset)?;
             first.get_or_insert(saved);

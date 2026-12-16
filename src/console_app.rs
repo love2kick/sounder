@@ -148,6 +148,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::Instrument(track, kind) => {
             controller.set_instrument(track, kind.map(InstrumentChoice::Builtin))
         }
+        ConsoleCommand::ConvertSynth(track) => controller.convert_synth(track),
         ConsoleCommand::Session => {
             controller.tick();
             views::print_session(controller);

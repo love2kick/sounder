@@ -192,7 +192,7 @@ opens these windows at the start.
 | `sounder-core`   | Shared types: time, tempo map, sample buffers, IDs, errors.   |
 | `sounder-model`  | Project model: tracks, clips, devices, automation, the project file (RON). |
 | `sounder-engine` | Real-time engine: render graph, transport, playback, mixer.   |
-| `sounder-dsp`    | Built-in devices: instruments and effects.                    |
+| `sounder-dsp`    | Built-in devices: the synth, the classic synth, the sampler, the drum machine, the effects, filters and wavetables. |
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
 | `sounder-plugin` | CLAP plugin host: plugin scan and catalog, plugin instances, the audio-thread processor. |
 | `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
@@ -529,6 +529,23 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   input of a track (MIDI input, computer keyboard, pad clicks). The clip
   notes go past it. The controller keeps one repeat track and sets it on
   each new graph.
+- The synth (`sounder_dsp::synth2`, `InstrumentKind::Synth2`) has 159
+  parameters in a fixed index order (constants in the module). The classic
+  synth (`sounder_dsp::synth`, `InstrumentKind::Synth`) stays for old
+  projects: `crates/sounder-engine/tests/classic_synth.rs` renders a version
+  10 project with it and compares a hash of the samples with the render before
+  the synth version 2. `synth2::from_classic` and `classic_param_map` convert
+  a classic synth (`Controller::convert_synth`).
+- Synth voices: the parameters that no slot modulates come from plans that
+  the synth makes when a value changes (`OscPlan`, `FilterPlan`, `Copies`).
+  A voice caches its pitch increment and its filter coefficients, so a held
+  note needs no `exp2` and no `tan` for each sample. `approx` has the fast
+  `exp2`, `tan_pi`, `sin_cycles` and `tanh` of the voices. The wavetables
+  (`wavetable`) come from harmonic spectra with an inverse FFT, with ten
+  band-limited copies of each wave.
+- The shared filters are in `sounder_dsp::filter`: `Svf`, `StackedSvf` (12
+  and 24 dB, also the filter of Supernova), `Ladder` and `Formant`. The
+  glide (`sounder_dsp::glide`) is shared with the synth plugins.
 
 ### Racks
 

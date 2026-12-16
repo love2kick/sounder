@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Sub bass",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgbGV2ZWwgPSAwClN1YiBsZXZlbCA9IDAuNApGaWx0ZXIgMSBjdXRvZmYgPSA0MDAKRmlsdGVyIDEgZW52ID0gMApWb2ljZSBtb2RlID0gMgpBbXAgcmVsZWFzZSA9IDAuMQpWb2x1bWUgPSAtMwo="),
+    tags: [
+        "bass",
+        "deep",
+        "mono",
+    ],
+)

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Metallic hit",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDIgd2F2ZSA9IDMKT3NjIDIgc2VtaSA9IDYKT3NjIDIgZmluZSA9IDM3Ck9zYyAxIGxldmVsID0gMC4yCk9zYyAyIGxldmVsID0gMApSaW5nIG1vZCA9IDEKRmlsdGVyIDEgY3V0b2ZmID0gNjAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBkZWNheSA9IDAuOApBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjYKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4zClZvbHVtZSA9IC02Cg=="),
+    tags: [
+        "fx",
+        "ring",
+        "metal",
+    ],
+)

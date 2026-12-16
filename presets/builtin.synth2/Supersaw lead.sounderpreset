@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Supersaw lead",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwClVuaXNvbiB2b2ljZXMgPSA2ClVuaXNvbiBkZXR1bmUgPSAzMApVbmlzb24gc3ByZWFkID0gMC44ClVuaXNvbiBibGVuZCA9IDAuNgpGaWx0ZXIgMSB0eXBlID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA2MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIHN1c3RhaW4gPSAwLjkKQW1wIHJlbGVhc2UgPSAwLjQKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yClZvbHVtZSA9IC0xMAo="),
+    tags: [
+        "lead",
+        "trance",
+        "wide",
+        "unison",
+    ],
+)

@@ -188,13 +188,10 @@ fn instrument_items(
 ) {
     let filter = filter_field(ui);
     for kind in InstrumentKind::ALL {
-        let name = match kind {
-            InstrumentKind::Synth => "Synth",
-            InstrumentKind::Sampler => "Sampler",
-            InstrumentKind::Drums => "Drum machine",
-            InstrumentKind::Rack => "Instrument rack",
-            InstrumentKind::Plugin => continue,
-        };
+        if kind == InstrumentKind::Plugin {
+            continue;
+        }
+        let name = crate::browser::instrument_name(kind);
         if matches(&filter, name) && ui.button(name).clicked() {
             actions.push(action(Some(InstrumentChoice::Builtin(kind))));
             ui.close();
@@ -364,6 +361,19 @@ pub fn instrument_menu(
     });
     if has_instrument && ui.button("Remove instrument").clicked() {
         actions.push(Action::SetInstrument(id, None));
+        ui.close();
+    }
+    let classic = track
+        .instrument
+        .as_ref()
+        .is_some_and(|i| i.kind == InstrumentKind::Synth && i.plugin.is_none());
+    if classic
+        && ui
+            .button("Convert to the new synth")
+            .hint("The same sound with the new synth: more oscillators, filters and modulation")
+            .clicked()
+    {
+        actions.push(Action::ConvertSynth(id));
         ui.close();
     }
     plugin_window_item(ui, controller, Owner::Instrument(id), actions);

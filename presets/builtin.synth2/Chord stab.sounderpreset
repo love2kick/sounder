@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Chord stab",
+    state: Some("T3NjIDIgZmluZSA9IDEwCk9zYyAyIGxldmVsID0gMC44CkZpbHRlciAxIGN1dG9mZiA9IDcwMApGaWx0ZXIgMSBlbnYgPSAzCkZpbHRlciBlbnYgZGVjYXkgPSAwLjIKRmlsdGVyIGVudiBzdXN0YWluID0gMApBbXAgZGVjYXkgPSAwLjMKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC4yCkRlbGF5ID0gMQpEZWxheSBzeW5jID0gMwpEZWxheSBtaXggPSAwLjI1ClJldmVyYiA9IDEKUmV2ZXJiIG1peCA9IDAuMgpWb2x1bWUgPSAtNgo="),
+    tags: [
+        "keys",
+        "stab",
+        "house",
+    ],
+)

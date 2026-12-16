@@ -255,14 +255,15 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     })
 }
 
-/// Give the layout of a built-in instrument, or `None` for a plugin and the
-/// drum machine (its pad view has [`PAD`]).
+/// Give the layout of a built-in instrument, or `None` for a plugin, the
+/// drum machine (its pad view has [`PAD`]) and the synth version 2 (its
+/// parameter groups are the sections).
 pub fn instrument_layout(kind: InstrumentKind) -> Option<Layout> {
     match kind {
         InstrumentKind::Synth => Some(SYNTH),
         InstrumentKind::Sampler => Some(SAMPLER),
         InstrumentKind::Rack => Some(RACK),
-        InstrumentKind::Drums | InstrumentKind::Plugin => None,
+        InstrumentKind::Drums | InstrumentKind::Plugin | InstrumentKind::Synth2 => None,
     }
 }
 

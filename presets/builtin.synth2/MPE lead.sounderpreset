@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "MPE lead",
+    state: Some("T3NjIDIgZmluZSA9IDYKRmlsdGVyIDEgY3V0b2ZmID0gNTAwCkZpbHRlciAxIGVudiA9IDAuNQpNb2QgMSBhbW91bnQgPSAwLjYKTW9kIDQgc291cmNlID0gMTEKTW9kIDQgdGFyZ2V0ID0gMzYKTW9kIDQgYW1vdW50ID0gMC41CkFtcCBsZXZlbCA9IDAuNQpBbXAgc3VzdGFpbiA9IDEKQW1wIHJlbGVhc2UgPSAwLjUKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yCg=="),
+    tags: [
+        "lead",
+        "mpe",
+        "expressive",
+    ],
+)

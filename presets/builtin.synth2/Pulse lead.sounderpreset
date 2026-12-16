@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Pulse lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgbGV2ZWwgPSAwCk1vZCA0IHNvdXJjZSA9IDQKTW9kIDQgdGFyZ2V0ID0gMQpNb2QgNCBhbW91bnQgPSAwLjQKTEZPIDEgcmF0ZSA9IDMKRmlsdGVyIDEgY3V0b2ZmID0gMzUwMApGaWx0ZXIgMSBlbnYgPSAwLjUKQW1wIHN1c3RhaW4gPSAwLjkKVm9pY2UgbW9kZSA9IDIKQ2hvcnVzID0gMQpWb2x1bWUgPSAtOAo="),
+    tags: [
+        "lead",
+        "pwm",
+    ],
+)

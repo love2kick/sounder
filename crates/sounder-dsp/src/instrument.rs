@@ -78,6 +78,10 @@ pub trait Instrument: Device {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Expression {
     bend: SmoothedValue,
+    /// The pitch bend range in semitones to each side.
+    bend_range: f32,
+    /// The pitch bend position from -1 to 1, without the glide.
+    bend_position: f32,
     modulation: f32,
     phase: f32,
     increment: f32,
@@ -92,6 +96,8 @@ impl Expression {
                 0.0,
                 SmoothedValue::ramp_samples_for(BEND_GLIDE_SECONDS, sample_rate),
             ),
+            bend_range: BEND_RANGE,
+            bend_position: 0.0,
             modulation: 0.0,
             phase: 0.0,
             increment: VIBRATO_RATE / sample_rate,
@@ -99,13 +105,29 @@ impl Expression {
         }
     }
 
+    /// Set the pitch bend range in semitones to each side. The next bend value uses it.
+    pub(crate) fn set_bend_range(&mut self, semitones: f32) {
+        self.bend_range = semitones;
+    }
+
+    /// The mod wheel position from 0 to 1.
+    pub(crate) fn modulation(&self) -> f32 {
+        self.modulation
+    }
+
+    /// The pitch bend position from -1 to 1.
+    pub(crate) fn bend(&self) -> f32 {
+        self.bend_position
+    }
+
     /// Use a controller value. Give `true` if the sustain pedal went up: then
     /// the caller ends the sustained notes.
     pub(crate) fn control(&mut self, kind: ControlKind, value: u16) -> bool {
         match kind {
-            ControlKind::PitchBend => self
-                .bend
-                .set_target((kind.normalized(value) * 2.0 - 1.0) * BEND_RANGE),
+            ControlKind::PitchBend => {
+                self.bend_position = kind.normalized(value) * 2.0 - 1.0;
+                self.bend.set_target(self.bend_position * self.bend_range);
+            }
             ControlKind::Cc(CC_MODULATION) => self.modulation = kind.normalized(value),
             ControlKind::Cc(CC_SUSTAIN) => {
                 let down = value >= 64;

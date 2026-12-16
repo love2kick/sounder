@@ -52,7 +52,7 @@ pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
 pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
     let rack = (kind == InstrumentKind::Rack).then(|| {
         let mut chain = sounder_model::RackChain::new("Chain 1");
-        chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth));
+        chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth2));
         Box::new(sounder_model::RackModel {
             chains: vec![chain],
             ..sounder_model::RackModel::default()

@@ -25,7 +25,7 @@ use sounder_core::level::db_to_gain;
 use sounder_core::midi::ControlKind;
 use sounder_dsp::rack::{MACROS, MIX, PARAMS, SELECTOR};
 use sounder_dsp::{
-    DelayLine, Device, DrumMachine, Instrument, SmoothedValue, Synth, TransportInfo,
+    DelayLine, Device, DrumMachine, Instrument, SmoothedValue, Synth, Synth2, TransportInfo,
     constant_power_pan,
 };
 use sounder_model::{
@@ -492,6 +492,7 @@ fn chain_node(
 fn chain_instrument(model: &ChainInstrument, sample_rate: u32) -> Option<Box<dyn Instrument>> {
     match model.kind {
         InstrumentKind::Synth => Some(Box::new(Synth::new(sample_rate as f32, &model.params))),
+        InstrumentKind::Synth2 => Some(Box::new(Synth2::new(sample_rate as f32, &model.params))),
         _ => None,
     }
 }

@@ -397,6 +397,10 @@ fn hover_text(entry: &Entry) -> String {
         text.push('\n');
         text.push_str(&entry.detail);
     }
+    if !entry.tags.is_empty() {
+        text.push_str("\nTags: ");
+        text.push_str(&entry.tags.join(", "));
+    }
     text.push_str("\nDouble-click: add. Drag: drop on a track, a chain, a slot or a pad.");
     text
 }
