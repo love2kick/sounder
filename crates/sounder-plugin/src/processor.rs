@@ -313,6 +313,14 @@ impl Instrument for PluginProcessor {
         self.step(0.0, 0.0)
     }
 
+    /// Give the number of held notes. CLAP has no report of the playing
+    /// voices, so the release tails do not count.
+    fn active_voices(&self) -> usize {
+        self.active
+            .as_ref()
+            .map_or(0, |a| a.held.iter().filter(|held| **held).count())
+    }
+
     fn takes_audio_input(&self) -> bool {
         self.active
             .as_ref()

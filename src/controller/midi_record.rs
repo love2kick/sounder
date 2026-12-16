@@ -144,6 +144,21 @@ impl Controller {
         self.project.song_mut().last_pass_only = !all;
     }
 
+    /// Tell if the device panel shows box `key` collapsed.
+    pub fn is_collapsed(&self, key: sounder_model::CollapsedBox) -> bool {
+        self.project.song().collapsed.contains(&key)
+    }
+
+    /// Show box `key` of the device panel collapsed or open. The state is in
+    /// the project file, not an undo step.
+    pub fn set_collapsed(&mut self, key: sounder_model::CollapsedBox, collapsed: bool) {
+        let list = &mut self.project.song_mut().collapsed;
+        list.retain(|k| *k != key);
+        if collapsed {
+            list.push(key);
+        }
+    }
+
     /// Give the grid step of the recording quantization in ticks, or `None`.
     fn record_step(&self) -> Option<f64> {
         self.record.quantization.ticks(self.settings.time_signature)

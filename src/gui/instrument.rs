@@ -64,8 +64,12 @@ pub fn show(
     let mut collapsed = false;
     let status = controller.instrument_status(track.id);
     ui.horizontal(|ui| {
-        collapsed =
-            super::devices::collapse_toggle(ui, egui::Id::unique(("instrument", track.id.0)));
+        collapsed = super::devices::collapse_toggle(
+            ui,
+            controller,
+            sounder_model::CollapsedBox::Instrument(track.id),
+            actions,
+        );
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .hint("MIDI activity: lights up when a note starts");
         let mut title = instrument.name().to_owned();

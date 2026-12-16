@@ -78,6 +78,8 @@ pub enum Action {
     SetInstrument(TrackId, Option<InstrumentChoice>),
     /// Change the classic synth of a MIDI track into the synth version 2.
     ConvertSynth(TrackId),
+    /// Put a copy of the instrument of a track into another MIDI track (from, to).
+    CopyInstrument(TrackId, TrackId),
     /// Go to a position in ticks.
     Locate(f64),
     /// Move a timeline clip to a position in ticks, and to another track if `Some`.
@@ -307,6 +309,18 @@ pub enum Action {
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
     MoveDevice(DeviceId, usize),
+    /// Move a device, or a copy of it (`copy`), to a position in a rack chain
+    /// or a pad chain (`None`: the end). The position is the index before the move.
+    MoveDeviceToChain {
+        /// The device.
+        device: DeviceId,
+        /// The chain of the new place.
+        chain: ChainRef,
+        /// The position in the chain, or `None` for the end.
+        position: Option<usize>,
+        /// Tells if a copy goes to the new place and the device stays.
+        copy: bool,
+    },
     /// Move a device, or a copy of it (`copy`), to a position in the chain of
     /// a channel (`None`: the end). The position is the index before the move.
     MoveDeviceTo {
@@ -465,6 +479,10 @@ pub enum Action {
     MapMacro(RackOwner, usize, MacroTarget),
     /// Remove a macro mapping (index in the mapping list).
     UnmapMacro(RackOwner, usize),
+    /// Show a box of the device panel collapsed (`true`) or open.
+    SetCollapsed(sounder_model::CollapsedBox, bool),
+    /// Give a rack macro a name (an empty name gives the default name).
+    RenameMacro(RackOwner, usize, String),
     /// Change the range of a macro mapping (index in the mapping list, min, max).
     MacroRange(RackOwner, usize, f32, f32),
 }
@@ -533,6 +551,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::TrackColor(id, color) => controller.set_track_color(id, color)?,
         Action::SetInstrument(track, choice) => controller.set_instrument(track, choice)?,
         Action::ConvertSynth(track) => controller.convert_synth(track)?,
+        Action::CopyInstrument(from, to) => controller.copy_instrument(from, to)?,
         Action::Locate(ticks) => controller.locate(ticks),
         Action::MoveClip(id, start, track) => controller.move_clip(id, start, track)?,
         Action::TrimClipStart(id, start) => controller.trim_clip_start(id, start)?,
@@ -700,7 +719,15 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             position,
             copy,
         } => {
-            controller.move_device_to(device, target, position, copy)?;
+            controller.move_device_to_chain(device, ChainRef::Channel(target), position, copy)?;
+        }
+        Action::MoveDeviceToChain {
+            device,
+            chain,
+            position,
+            copy,
+        } => {
+            controller.move_device_to_chain(device, chain, position, copy)?;
         }
         Action::DuplicateDevice(id) => {
             controller.duplicate_device(id)?;
@@ -762,6 +789,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::MapMacro(owner, index, target) => controller.map_macro(owner, index, target)?,
         Action::UnmapMacro(owner, map) => controller.unmap_macro(owner, map)?,
+        Action::SetCollapsed(key, collapsed) => controller.set_collapsed(key, collapsed),
+        Action::RenameMacro(owner, index, name) => controller.rename_macro(owner, index, &name)?,
         Action::MacroRange(owner, map, min, max) => {
             controller.set_macro_range(owner, map, min, max)?;
         }

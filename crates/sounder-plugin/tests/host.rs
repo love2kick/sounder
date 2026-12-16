@@ -88,7 +88,12 @@ fn instrument_plays_notes_in_time() {
     for _ in 0..10 {
         synth.next_frame();
     }
+    assert_eq!(synth.active_voices(), 0);
     synth.note_on(69, 100);
+    synth.note_on(72, 100);
+    synth.note_off(72);
+    // The held notes count as the voices of a plugin.
+    assert_eq!(synth.active_voices(), 1);
     let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
         .map(|_| synth.next_frame().0)
         .collect();

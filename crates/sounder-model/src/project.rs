@@ -961,6 +961,21 @@ impl Project {
         Some(copy_id)
     }
 
+    /// Give a copy of the instrument of track `from` with new IDs for the
+    /// devices in its racks and pad chains. The macro mappings follow the new
+    /// IDs. Gives `None` if the track has no instrument.
+    pub fn instrument_copy(&mut self, from: TrackId) -> Option<InstrumentModel> {
+        let mut copy = self.track(from)?.instrument.clone()?;
+        let mut new_ids = Vec::new();
+        for list in copy.device_lists_mut() {
+            self.renumber_list(list, &mut new_ids);
+        }
+        if let Some(rack) = &mut copy.rack {
+            follow_maps(rack, &new_ids);
+        }
+        Some(copy)
+    }
+
     /// Put an instrument into a MIDI track, or remove its instrument (`None`).
     /// Give the old instrument.
     ///

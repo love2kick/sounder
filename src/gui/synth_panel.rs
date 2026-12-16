@@ -121,6 +121,7 @@ fn add_slot(track: TrackId, values: &[f32], source: usize, index: usize) -> Opti
             (s2::slot_param(slot, s2::SOURCE), source as f32),
             (s2::slot_param(slot, s2::TARGET), target as f32),
             (s2::slot_param(slot, s2::AMOUNT), NEW_AMOUNT),
+            (s2::SLOT_ON1 + slot, 1.0),
         ],
     ))
 }
@@ -133,6 +134,7 @@ fn clear_slot(track: TrackId, slot: usize) -> Action {
             (s2::slot_param(slot, s2::SOURCE), 0.0),
             (s2::slot_param(slot, s2::TARGET), 0.0),
             (s2::slot_param(slot, s2::AMOUNT), 0.0),
+            (s2::SLOT_ON1 + slot, 1.0),
         ],
     )
 }
@@ -519,10 +521,10 @@ where
             .max_height(190.0)
             .show(ui, |ui| {
                 egui::Grid::new(("synth2 matrix grid", track.0))
-                    .num_columns(5)
+                    .num_columns(6)
                     .striped(true)
                     .show(ui, |ui| {
-                        for header in ["Slot", "Source", "Target", "Amount", ""] {
+                        for header in ["On", "Slot", "Source", "Target", "Amount", ""] {
                             ui.label(RichText::new(header).small().strong());
                         }
                         ui.end_row();
@@ -548,6 +550,7 @@ where
                         s2::target_step(s2::FILTER1 + s2::CUTOFF).unwrap_or(0) as f32,
                     ),
                     (s2::slot_param(slot, s2::AMOUNT), 0.25),
+                    (s2::SLOT_ON1 + slot, 1.0),
                 ],
             ));
         }
@@ -559,6 +562,19 @@ where
         let source = s2::slot_param(slot, s2::SOURCE);
         let target = s2::slot_param(slot, s2::TARGET);
         let amount = s2::slot_param(slot, s2::AMOUNT);
+        let on_index = s2::SLOT_ON1 + slot;
+        let mut on = self.values.get(on_index).is_none_or(|v| *v > 0.5);
+        if ui
+            .checkbox(&mut on, "")
+            .hint("Turn the slot off to hear the sound without it. The slot keeps its settings.")
+            .changed()
+        {
+            actions.push(Action::InstrumentParam(
+                track,
+                on_index,
+                if on { 1.0 } else { 0.0 },
+            ));
+        }
         ui.label(format!("{}", slot + 1));
         for (index, names, width) in [
             (source, s2::SOURCE_NAMES, 110.0),
@@ -620,22 +636,53 @@ where
 /// rising zero crossing.
 pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
     let wave = controller.instrument_wave(track).unwrap_or_default();
-    let start = wave.len().checked_sub(SCOPE_SAMPLES + 1).and_then(|last| {
-        (0..last)
-            .rev()
-            .find(|&i| wave[i] <= 0.0 && wave[i + 1] > 0.0)
-    });
-    let window = match start {
-        Some(start) => &wave[start..start + SCOPE_SAMPLES],
-        None => &wave[wave.len().saturating_sub(SCOPE_SAMPLES)..],
+    let (points, hint) = match one_period(wave) {
+        Some(period) => (
+            resample(period, PICTURE_POINTS),
+            "The output of the synth: one period of the wave",
+        ),
+        None => {
+            let window = &wave[wave.len().saturating_sub(SCOPE_SAMPLES)..];
+            let step = (window.len() / PICTURE_POINTS).max(1);
+            (
+                window.iter().step_by(step).copied().collect(),
+                "The output of the synth: about 20 ms (no clear period, for example noise or a chord)",
+            )
+        }
     };
-    let step = (window.len() / PICTURE_POINTS).max(1);
-    let points: Vec<f32> = window.iter().step_by(step).copied().collect();
-    graphs::cycle(ui, vec2(SCOPE_SIZE[0], SCOPE_SIZE[1]), &points, None)
-        .hint("The output of the synth: about 20 ms from a rising zero crossing");
+    graphs::cycle(ui, vec2(SCOPE_SIZE[0], SCOPE_SIZE[1]), &points, None).hint(hint);
     if controller.settings().playing || !wave.is_empty() {
         ui.ctx().request_repaint();
     }
+}
+
+/// Give the last full period of `wave`: the samples between the last two
+/// rising zero crossings that are the same distance apart as the two before
+/// them (within 2 %). Gives `None` for noise, a chord or a silence.
+fn one_period(wave: &[f32]) -> Option<&[f32]> {
+    let crossings: Vec<usize> = (1..wave.len())
+        .rev()
+        .filter(|&i| wave[i - 1] <= 0.0 && wave[i] > 0.0)
+        .take(3)
+        .collect();
+    let [end, start, before] = crossings[..] else {
+        return None;
+    };
+    let (length, previous) = ((end - start) as f32, (start - before) as f32);
+    ((length - previous).abs() <= 0.02 * length && length >= 8.0).then(|| &wave[start..end])
+}
+
+/// Give `count` points of `samples` with linear interpolation.
+fn resample(samples: &[f32], count: usize) -> Vec<f32> {
+    let last = samples.len().saturating_sub(1) as f32;
+    (0..count)
+        .map(|n| {
+            let at = n as f32 / (count - 1).max(1) as f32 * last;
+            let (i, fraction) = (at as usize, at.fract());
+            let next = samples.get(i + 1).copied().unwrap_or(samples[i]);
+            samples[i] + (next - samples[i]) * fraction
+        })
+        .collect()
 }
 
 /// The presets of a device with their tags, and the time of the read.
@@ -1001,6 +1048,29 @@ mod tests {
         assert!(edited(&[1.0, 2.0], &[1.0, 2.5]));
         // No preset values: nothing to compare.
         assert!(!edited(&[], &[1.0]));
+    }
+
+    #[test]
+    fn the_scope_finds_one_period_of_a_steady_wave() {
+        let period = 100;
+        let wave: Vec<f32> = (0..1_000)
+            .map(|n| (std::f32::consts::TAU * (n as f32 + 0.5) / period as f32).sin())
+            .collect();
+        let found = one_period(&wave).unwrap();
+        assert_eq!(found.len(), period);
+        assert!(found[0] > 0.0 && found[found.len() - 1] < 0.0);
+        let points = resample(found, 64);
+        assert_eq!(points.len(), 64);
+        assert!((points[0] - found[0]).abs() < 1e-6);
+        // Noise with no steady period gives no period.
+        let mut seed = 1u32;
+        let noise: Vec<f32> = (0..1_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+            })
+            .collect();
+        assert!(one_period(&noise).is_none());
     }
 
     #[test]

@@ -113,10 +113,13 @@ pub struct Zone {
 }
 
 /// The audio data of one file: one channel.
+///
+/// The frames are 16-bit integers: half the memory of `f32`, and the CC0
+/// files have 16 bits or less of real resolution.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
-    /// The frames.
-    pub data: Vec<f32>,
+    /// The frames, full scale at `i16::MAX`.
+    pub data: Vec<i16>,
     /// The sample rate of the file in Hz.
     pub rate: f32,
     /// The loop start and end frame. `None` for a one-shot sound.
@@ -222,7 +225,7 @@ impl SampleBank {
     pub fn memory_bytes(&self) -> usize {
         self.samples
             .iter()
-            .map(|s| s.data.len() * size_of::<f32>())
+            .map(|s| s.data.len() * size_of::<i16>())
             .sum()
     }
 }
@@ -246,7 +249,7 @@ fn read_wav(path: &Path) -> Result<Sample, String> {
     .map_err(context)?;
     let data = interleaved
         .chunks(channels)
-        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+        .map(|frame| to_i16(frame.iter().sum::<f32>() / channels as f32))
         .collect();
     Ok(Sample {
         data,
@@ -347,6 +350,14 @@ impl SamplePlayer {
     }
 }
 
+/// The gain from an `i16` frame to a value from -1 to 1.
+const FROM_I16: f32 = 1.0 / 32_768.0;
+
+/// Give the nearest `i16` frame for a value from -1 to 1. Louder values clip.
+pub fn to_i16(value: f32) -> i16 {
+    (value * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+}
+
 /// Give frame `index` of a sample: 0 outside the data, and the loop data after the loop end.
 fn frame(sample: &Sample, index: i64) -> f32 {
     let index = match sample.looped {
@@ -358,8 +369,7 @@ fn frame(sample: &Sample, index: i64) -> f32 {
     usize::try_from(index)
         .ok()
         .and_then(|i| sample.data.get(i))
-        .copied()
-        .unwrap_or(0.0)
+        .map_or(0.0, |v| f32::from(*v) * FROM_I16)
 }
 
 #[cfg(test)]
@@ -368,10 +378,18 @@ mod tests {
 
     use super::*;
 
-    fn sine(frames: usize, cycle: usize) -> Vec<f32> {
+    fn sine(frames: usize, cycle: usize) -> Vec<i16> {
         (0..frames)
-            .map(|i| (TAU * (i % cycle) as f32 / cycle as f32).sin())
+            .map(|i| to_i16((TAU * (i % cycle) as f32 / cycle as f32).sin()))
             .collect()
+    }
+
+    #[test]
+    fn i16_frames_keep_the_value() {
+        for value in [-1.0, -0.5, 0.0, 0.25, 0.999] {
+            assert!((f32::from(to_i16(value)) * FROM_I16 - value).abs() < 1.0 / 32_768.0);
+        }
+        assert_eq!(to_i16(2.0), i16::MAX);
     }
 
     #[test]

@@ -279,6 +279,69 @@ impl Controller {
         Ok(new)
     }
 
+    /// Move a device, or a copy of it (`copy`), to a position in any chain:
+    /// a channel, a rack chain or a pad chain (`None`: the end). The device
+    /// can come from any chain too, so a device goes into a rack and out of
+    /// it. The position is the index before the move. Give the ID of the
+    /// device at the new place.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or the chain does not exist, the chain
+    /// does not take the device, or the chain is inside the device.
+    pub fn move_device_to_chain(
+        &mut self,
+        id: DeviceId,
+        chain: ChainRef,
+        position: Option<usize>,
+        copy: bool,
+    ) -> Result<DeviceId, String> {
+        let (source, index) = self
+            .project
+            .device_place(id)
+            .ok_or_else(|| format!("No device {id}."))?;
+        if let (ChainRef::Channel(_), ChainRef::Channel(to)) = (source, chain) {
+            return self.move_device_to(id, to, position, copy);
+        }
+        let model = self
+            .project
+            .device(id)
+            .cloned()
+            .ok_or_else(|| format!("No device {id}."))?;
+        if let ChainRef::Rack(rack, _) = chain {
+            let mut inside = Vec::new();
+            sounder_model::rack::all_device_ids(std::slice::from_ref(&model), &mut inside);
+            if inside.contains(&rack) {
+                return Err("A rack cannot go into its own chain.".into());
+            }
+        }
+        if !self.project.chain_takes(chain, model.kind) {
+            return Err(format!("The chain cannot take a {}.", model.kind.name()));
+        }
+        let position = match position {
+            Some(p) if source == chain && !copy && p > index => Some(p - 1),
+            other => other,
+        };
+        if source == chain && !copy && position.unwrap_or(usize::MAX) == index {
+            return Ok(id);
+        }
+        let model = self.device_copy(id)?;
+        self.checkpoint(if copy { "Copy device" } else { "Move device" }, None);
+        if !copy {
+            self.project.remove_device(id);
+            self.forget_device_learn(id);
+        }
+        let new = self
+            .project
+            .insert_device_model(chain, position, model)
+            .ok_or("The chain does not exist.")?;
+        if let ChainRef::Pad(track, pad) = chain {
+            self.pad_to_chain(track, pad);
+        }
+        self.rebuild_graph();
+        Ok(new)
+    }
+
     /// Give a copy of a device model with the current plugin state.
     fn device_copy(&mut self, id: DeviceId) -> Result<DeviceModel, String> {
         self.store_plugin_states();

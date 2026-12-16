@@ -195,6 +195,36 @@ impl Controller {
         Ok(())
     }
 
+    /// Put a copy of the instrument of track `from` (with its values, samples,
+    /// racks and plugin state) into the MIDI track `to`. The old instrument of
+    /// `to` goes away, like with [`Controller::set_instrument`].
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `from` has no instrument, `to` is not a MIDI track,
+    /// or both are the same track.
+    pub fn copy_instrument(&mut self, from: TrackId, to: TrackId) -> Result<(), String> {
+        if from == to {
+            return Err("Choose another track.".into());
+        }
+        if !self.project.track(to).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {to} is not a MIDI track."));
+        }
+        // The copy gets the current plugin state, not the state of the last save.
+        self.store_plugin_states();
+        let copy = self
+            .project
+            .instrument_copy(from)
+            .ok_or_else(|| format!("Track {from} has no instrument."))?;
+        self.checkpoint("Copy instrument", None);
+        self.project.set_instrument(to, Some(copy));
+        self.learn
+            .map
+            .retain(|(_, target)| !matches!(target, LearnTarget::Instrument(t, _) if *t == to));
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Change the classic synth of a MIDI track into the synth version 2 with
     /// the same sound where the two synths allow it (see `synth2::from_classic`).
     ///
@@ -350,6 +380,42 @@ mod tests {
         assert_eq!(order(&controller), [a]);
         controller.redo().unwrap();
         assert_eq!(order(&controller), [a, copy]);
+    }
+
+    #[test]
+    fn copy_instrument_gives_the_same_sound_and_new_rack_ids() {
+        let mut controller = offline_controller();
+        let rack = NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Rack)));
+        let from = controller.add_track(rack, None).unwrap();
+        let eq = controller
+            .insert_chain_device(
+                sounder_model::ChainRef::InstrumentRack(from, 0),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Eq),
+            )
+            .unwrap();
+        controller
+            .set_chain_instrument_param(from, 0, 0, 2.0)
+            .unwrap();
+        let to = controller.add_track(synth(), None).unwrap();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.copy_instrument(from, audio).is_err());
+        assert!(controller.copy_instrument(from, from).is_err());
+        controller.copy_instrument(from, to).unwrap();
+        let instrument =
+            |c: &Controller, id| c.project().track(id).unwrap().instrument.clone().unwrap();
+        let (a, b) = (instrument(&controller, from), instrument(&controller, to));
+        assert_eq!(b.kind, InstrumentKind::Rack);
+        let rack_of = |i: &sounder_model::InstrumentModel| i.rack.clone().unwrap();
+        assert_eq!(
+            rack_of(&b).chains[0].instrument,
+            rack_of(&a).chains[0].instrument
+        );
+        let copied = rack_of(&b).chains[0].devices[0].id;
+        assert_eq!(rack_of(&a).chains[0].devices[0].id, eq);
+        assert_ne!(copied, eq);
+        controller.undo().unwrap();
+        assert_eq!(instrument(&controller, to).kind, InstrumentKind::Synth2);
     }
 
     #[test]

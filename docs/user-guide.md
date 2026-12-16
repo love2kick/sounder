@@ -334,7 +334,7 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 |---------------------------------|----------------------------------------------------------|
 | A track header or a track strip | Insert an audio track or a MIDI track after this track, duplicate the track, rename it, select its color, replace or remove its instrument (MIDI track), delete the track. |
 | The empty area of a view        | Add an audio track, a MIDI track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. |
-| The instrument box (device panel) | Replace the instrument, remove it, show the plugin window. |
+| The instrument box (device panel) | Replace the instrument, remove it, copy it to another MIDI track ("Copy instrument to": the copy has the same sound, samples and racks), show the plugin window. |
 | An effect box (device panel)    | Insert an effect before or after it, replace it, bypass it, move it left or right, show the plugin window, remove it. |
 | The empty part of the device chain | Add an effect at the end of the chain.                |
 
@@ -1273,7 +1273,8 @@ The instrument box of the synth has these rows:
      to the other one.
    - The button with "In: … · Out: …" opens the MIDI input, the monitor and
      the MIDI output of the track. The mixer strip has the same controls.
-3. The piano strip and the scope: the output of the synth, about 20 ms.
+3. The piano strip and the scope: one period of the output of the synth. Noise
+   and chords have no clear period: then the scope shows about 20 ms.
 4. The page tabs (Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) and the
    source badges.
 5. The page.
@@ -1285,7 +1286,7 @@ The instrument box of the synth has these rows:
 | Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. |
 | Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
 | LFO    | The shape of each LFO. While the transport plays, a dot moves at the rate of the LFO. |
-| Matrix | The used slots of the matrix: source, target, amount and a trash button. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
+| Matrix | The used slots of the matrix: an on/off box, source, target, amount and a trash button. A slot that is off keeps its settings: turn it off to hear the sound without it. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
 | FX     | Drive, chorus, delay and reverb. |
 | Voice  | The voice mode, glide, polyphony, bend range, transpose, the output and the macros. |
 
@@ -1527,8 +1528,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Auto pan   | Amount, shape, free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset. |
 | Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a band-pass frequency, feedback, pan and volume (the lowest volume turns the line off). Dry level. |
 | Grain delay | Sync or time, spray (a random delay), frequency (grains in each second), pitch (−24 to +24 semitones), feedback, mix. |
-| Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, mode (mix, insert, gate), volume. It repeats only while the transport plays. |
-| Vocoder    | The input is the modulator. The carrier is the side-chain or noise. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
+| Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, pitch decay (each repeat plays lower by 0 to 12 semitones, like a slower tape), mode (mix, insert, gate), volume. It repeats only while the transport plays. |
+| Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or "Pitch": a saw wave at the pitch of the input (60 Hz to 1 kHz), so a voice keeps its melody. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 | Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
 | Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
@@ -1546,7 +1547,7 @@ parameter groups.
 | Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
 | Click on a box     | Select the device. The box gets a frame in the selection color. |
 | Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
-| ▾ and ▸            | Show only the title bar of the box, or show the knobs again.    |
+| ▾ and ▸            | Show only the title bar of the box, or show the knobs again. The project file keeps this state. |
 | ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
 | Name               | Drag the name to move the device (see below).                   |
 | ✕                  | Remove the device.                                              |
@@ -1564,11 +1565,11 @@ What the boxes show:
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB, the filter curve from +24 dB to −36 dB. |
 | Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. |
-| Auto filter curve  | The response at the cutoff of the knob, without the LFO and the envelope. |
+| Auto filter curve  | The response at the cutoff that the LFO and the envelope move, while the device plays. Else the response at the cutoff of the knob. |
 | Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
-| Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
+| Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. On the bands 1 and 2, the mouse wheel or Alt + a drag up and down changes the Q. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
 | Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. If the envelope has a curve parameter, drag up or down inside the shape. |
-| Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play (built-in instruments), the output meter and the CPU load. |
+| Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play, the output meter and the CPU load. For a plugin, the number is the keys that are down: a plugin does not tell its voices. |
 
 The track headers in the Session view and the Arrangement view, and the
 mixer strips of MIDI tracks, also have the MIDI activity mark.
@@ -1653,13 +1654,22 @@ The rack box has the knobs on the left and the chains on the right:
   velocity zone. Use two chains with keys C-1 to B3 and C4 to G9 for a split.
 - "+ Chain" adds a chain. ✕ removes a chain with its devices.
 - Under the list: the devices of the selected chain. In an instrument rack,
-  the chain synth is first ("Instrument" changes it). "+ Effect" adds a device
-  at the end of the chain. Right-click a device for "Insert before",
-  "Insert after" and "Remove".
+  the chain synth is first ("Instrument" changes it), with a row of the eight
+  rack macros above its knobs. "+ Effect" adds a device at the end of the
+  chain. Right-click a device for "Insert before", "Insert after" and "Remove".
+- Drag the name of a device onto a device box of a chain, or onto "+ Effect",
+  to move the device into the rack. Drag a device of a chain onto the track
+  chain to move it out of the rack. Ctrl at the drop makes a copy.
+- "Macro names" (folded under the chain list): type a name for each macro. The
+  name shows on the macro knob and in the mappings. An empty field gives the
+  name "Macro N" back.
 
 The presets of a rack keep the chains, the devices and the macro mappings.
 The factory presets are "Parallel compression", "Wide echoes" (audio),
 "Chords on top" (MIDI), "Layered pad" and "Bass and lead split" (instrument).
+
+A gate, a compressor or a vocoder in a rack chain (also in an instrument
+rack or a drum pad chain) can have a side-chain input.
 
 Limits: a chain of an instrument rack can have only the synth or the classic
 synth (no sampler, no drum machine and no plugin instrument). The meters of the

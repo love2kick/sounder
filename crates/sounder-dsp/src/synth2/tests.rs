@@ -313,6 +313,28 @@ fn lfo_vibrato_moves_the_pitch_up_and_down() {
 }
 
 #[test]
+fn a_slot_that_is_off_does_nothing() {
+    let vibrato = [
+        (osc_param(0, WAVE), 3.0),
+        (slot_param(0, SOURCE), SRC_LFO1 as f32),
+        (slot_param(0, TARGET), 3.0),
+        (slot_param(0, AMOUNT), 0.5),
+        (LFO1 + LFO_RATE, 2.0),
+    ];
+    let mut off = vibrato.to_vec();
+    off.push((SLOT_ON1, 0.0));
+    let mut synth_off = synth(&off);
+    let mut plain = synth(&[(osc_param(0, WAVE), 3.0)]);
+    let mut synth_on = synth(&vibrato);
+    for s in [&mut synth_off, &mut plain, &mut synth_on] {
+        s.note_on(69, 100);
+    }
+    let off = left(&mut synth_off, 24_000);
+    assert_eq!(off, left(&mut plain, 24_000));
+    assert_ne!(off, left(&mut synth_on, 24_000));
+}
+
+#[test]
 fn mpe_note_bend_moves_only_its_note() {
     let mut synth = synth(&[(osc_param(0, WAVE), 3.0)]);
     synth.note_on(57, 100);

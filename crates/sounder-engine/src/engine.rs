@@ -234,6 +234,8 @@ pub struct DeviceStatus {
     pub reduction: f32,
     /// The processing time as a part of the audio time of the interval (1.0 = all of it).
     pub load: f32,
+    /// The display value of the device at the end of the interval, `NaN` for none.
+    pub display: f32,
 }
 
 /// The meter values of an instrument for the UI thread.
@@ -817,6 +819,7 @@ impl Engine {
                         peak: meter.peak,
                         reduction: meter.reduction,
                         load: load(meter.nanos),
+                        display: meter.display,
                     },
                 ));
             });

@@ -6,8 +6,8 @@
 
 use super::{
     AMOUNT, FILTER_BALANCE, FILTER_ROUTING, FILTER_TYPE, FILTER1, FILTER2, FilterKind, LFO_PARAMS,
-    LFO_RATE, LFO_SHAPE, LFO_SYNC, LFO1, PARAMS, RESONANCE, SHAPE, SLOTS, SOURCE, TABLE, TARGET,
-    TARGETS, WAVE, Wave, osc_param, slot_param,
+    LFO_RATE, LFO_SHAPE, LFO_SYNC, LFO1, PARAMS, RESONANCE, SHAPE, SLOT_ON1, SLOTS, SOURCE, TABLE,
+    TARGET, TARGETS, WAVE, Wave, osc_param, slot_param,
 };
 use crate::filter::{Formant, Ladder, StackedSvf};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -110,7 +110,8 @@ pub fn modulations(params: &[f32]) -> impl Iterator<Item = Modulation> + '_ {
         let source = value(params, slot_param(slot, SOURCE)) as usize;
         let target = value(params, slot_param(slot, TARGET)) as usize;
         let amount = value(params, slot_param(slot, AMOUNT));
-        (source > 0 && target > 0 && amount != 0.0).then(|| Modulation {
+        let on = value(params, SLOT_ON1 + slot) > 0.5;
+        (on && source > 0 && target > 0 && amount != 0.0).then(|| Modulation {
             slot,
             source,
             target: TARGETS[target - 1],

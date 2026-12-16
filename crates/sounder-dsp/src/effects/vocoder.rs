@@ -4,8 +4,13 @@
 //! input) and the carrier. Each band has two filters in a row (fourth
 //! order), so a band takes little from the frequencies of the other bands. An envelope follower measures the level of each
 //! modulator band, and that level sets the gain of the same carrier band.
-//! The carrier is the side-chain input (for example a synth track) or noise.
-//! Without a side-chain source, the "Side-chain" carrier is silent.
+//! The carrier is the side-chain input (for example a synth track), noise,
+//! or "Pitch": a saw wave at the pitch of the modulator, so a voice keeps its
+//! melody. Without a side-chain source, the "Side-chain" carrier is silent.
+//!
+//! The pitch follower low-passes the modulator and measures the time between
+//! two rising zero crossings. A period from 60 Hz to 1 kHz moves the saw
+//! there with a short glide. Other periods (noise, silence) keep the last pitch.
 
 use std::f32::consts::LN_2;
 
@@ -14,6 +19,7 @@ use sounder_core::level::db_to_gain;
 use super::{Ramps, mix, time_coefficient};
 use crate::device::Device;
 use crate::filter::{Svf, SvfCoefficients, damping};
+use crate::oscillator::poly_blep;
 use crate::param::{ParamInfo, Unit};
 
 /// The parameter index of the carrier source.
@@ -42,7 +48,7 @@ const MAX_BANDS: usize = 32;
 
 /// The parameters of the vocoder.
 pub static PARAMS: [ParamInfo; 9] = [
-    ParamInfo::stepped("Carrier", &["Side-chain", "Noise"], 0),
+    ParamInfo::stepped("Carrier", &["Side-chain", "Noise", "Pitch"], 0),
     ParamInfo::stepped("Bands", &["8", "16", "24", "32"], 1),
     ParamInfo::log("Low", 50.0, 1_000.0, 100.0, Unit::Hertz),
     ParamInfo::log("High", 2_000.0, 18_000.0, 10_000.0, Unit::Hertz),
@@ -52,6 +58,60 @@ pub static PARAMS: [ParamInfo; 9] = [
     ParamInfo::linear("Gain", -12.0, 36.0, 12.0, Unit::Decibels),
     ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
 ];
+
+/// The lowest and the highest pitch of the "Pitch" carrier in Hz.
+const PITCH_RANGE: (f32, f32) = (60.0, 1_000.0);
+
+/// The pitch follower and the saw of the "Pitch" carrier.
+#[derive(Debug, Clone, Copy)]
+struct PitchCarrier {
+    /// The state of the low-pass filter before the zero crossings.
+    low: f32,
+    /// The frames since the last rising zero crossing.
+    since: u32,
+    /// The frequency of the saw in Hz, and the frequency that it glides to.
+    hz: f32,
+    target: f32,
+    /// The phase of the saw in cycles.
+    phase: f32,
+}
+
+impl PitchCarrier {
+    fn new() -> Self {
+        Self {
+            low: 0.0,
+            since: 0,
+            hz: 110.0,
+            target: 110.0,
+            phase: 0.0,
+        }
+    }
+
+    /// Follow the pitch of `modulator` for one frame and give the next saw sample.
+    fn next(&mut self, modulator: f32, rate: f32) -> f32 {
+        // A one-pole low-pass at about 1 kHz keeps the fundamental.
+        let last = self.low;
+        self.low +=
+            (1.0 - (-std::f32::consts::TAU * PITCH_RANGE.1 / rate).exp()) * (modulator - last);
+        self.since = self.since.saturating_add(1);
+        if last <= 0.0 && self.low > 0.0 {
+            let hz = rate / self.since as f32;
+            if (PITCH_RANGE.0..=PITCH_RANGE.1).contains(&hz) {
+                self.target = hz;
+            }
+            self.since = 0;
+        }
+        // A glide of about 10 ms.
+        self.hz += (self.target - self.hz) * (1.0 - (-1.0 / (0.01 * rate)).exp());
+        let increment = (self.hz / rate).min(0.45);
+        let value = 2.0 * self.phase - 1.0 - poly_blep(self.phase, increment);
+        self.phase += increment;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        }
+        value * 0.5
+    }
+}
 
 /// Two band-pass filters in a row, each with a gain of 1 at the center.
 #[derive(Debug, Clone, Copy, Default)]
@@ -83,6 +143,7 @@ pub struct Vocoder {
     release: f32,
     side: Option<(f32, f32)>,
     seed: u32,
+    pitch: PitchCarrier,
 }
 
 impl Vocoder {
@@ -97,6 +158,7 @@ impl Vocoder {
             release: 0.0,
             side: None,
             seed: 0x6A09_E667,
+            pitch: PitchCarrier::new(),
         };
         device.update_bands();
         device.update_times();
@@ -148,13 +210,18 @@ impl Device for Vocoder {
             self.update_bands();
         }
         let side = self.side.take();
-        let carrier = if self.ramps.get(CARRIER) >= 0.5 {
-            let noise = self.noise();
-            (noise, noise)
-        } else {
-            side.unwrap_or((0.0, 0.0))
-        };
         let modulator = 0.5 * (left + right);
+        let carrier = match self.ramps.get(CARRIER).round() as usize {
+            0 => side.unwrap_or((0.0, 0.0)),
+            1 => {
+                let noise = self.noise();
+                (noise, noise)
+            }
+            _ => {
+                let saw = self.pitch.next(modulator, self.rate);
+                (saw, saw)
+            }
+        };
         let mut wet = (0.0, 0.0);
         let count = self.count();
         for (band, c) in self.bands[..count].iter_mut().zip(&self.coefficients) {
@@ -182,6 +249,7 @@ impl Device for Vocoder {
 
     fn reset(&mut self) {
         self.bands = [Band::default(); MAX_BANDS];
+        self.pitch = PitchCarrier::new();
     }
 }
 
@@ -224,6 +292,27 @@ mod tests {
         let blocked = magnitude(&out[9_600..], 6_000.0, RATE);
         assert!(passed > 10.0 * blocked, "{passed} {blocked}");
         assert!(!has_subnormal(&out));
+    }
+
+    #[test]
+    fn pitch_carrier_follows_the_pitch_of_the_modulator() {
+        let mut params = defaults(&PARAMS);
+        params[CARRIER] = 2.0;
+        params[MIX] = 1.0;
+        for hz in [110.0, 220.0, 330.0] {
+            let mut device = Vocoder::new(RATE, &params);
+            let out: Vec<f32> = (0..24_000)
+                .map(|n| device.process(sine(hz, n), sine(hz, n)).0)
+                .collect();
+            assert!(
+                (device.pitch.hz - hz).abs() < hz * 0.02,
+                "{hz}: {}",
+                device.pitch.hz
+            );
+            // The output has the fundamental of the modulator.
+            let tail = &out[12_000..];
+            assert!(magnitude(tail, hz, RATE) > 0.01, "{hz}");
+        }
     }
 
     #[test]

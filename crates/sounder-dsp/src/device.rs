@@ -73,6 +73,12 @@ pub trait Device: Send {
     fn gain_reduction(&self) -> f32 {
         0.0
     }
+
+    /// Give a value that the window shows on the display of the device, for
+    /// example the cutoff that an LFO moves. The default (`NaN`) shows nothing.
+    fn display_value(&self) -> f32 {
+        f32::NAN
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

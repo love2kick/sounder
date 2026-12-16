@@ -73,6 +73,8 @@ pub struct AutoFilter {
     release: f32,
     /// The frames until the next coefficient update.
     countdown: u32,
+    /// The cutoff of the left side at the last coefficient update, in Hz.
+    current_cutoff: f32,
 }
 
 impl AutoFilter {
@@ -89,6 +91,7 @@ impl AutoFilter {
             attack: 0.0,
             release: 0.0,
             countdown: 0,
+            current_cutoff: f32::NAN,
         };
         device.update_times();
         device
@@ -108,6 +111,10 @@ impl AutoFilter {
 }
 
 impl Device for AutoFilter {
+    fn display_value(&self) -> f32 {
+        self.current_cutoff
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         if self.ramps.set(index, value) && matches!(index, ENV_ATTACK | ENV_RELEASE) {
             self.update_times();
@@ -131,6 +138,9 @@ impl Device for AutoFilter {
             let k = damping(self.ramps.get(RESONANCE));
             for (side, phase) in [0.0, offset].into_iter().enumerate() {
                 let cutoff = self.cutoff(self.lfo.value_at(shape, phase));
+                if side == 0 {
+                    self.current_cutoff = cutoff;
+                }
                 self.coefficients[side] = SvfCoefficients::new(cutoff, k, self.rate);
             }
         }
@@ -197,6 +207,26 @@ mod tests {
         let high = rms(&run(&fixed, 8_000.0, 0.5, 9_600)[4_800..]);
         let low = rms(&run(&fixed, 200.0, 0.5, 9_600)[4_800..]);
         assert!(high < low * 0.05, "{high} {low}");
+    }
+
+    #[test]
+    fn display_value_follows_the_lfo() {
+        let mut params = defaults(&PARAMS);
+        params[LFO_AMOUNT] = 2.0;
+        params[RATE] = 2.0;
+        let mut device = AutoFilter::new(RATE_HZ, &params);
+        assert!(device.display_value().is_nan());
+        let mut seen = Vec::new();
+        for frame in 0..RATE_HZ as usize {
+            device.process(0.0, 0.0);
+            if frame % 2_400 == 0 {
+                seen.push(device.display_value());
+            }
+        }
+        let low = seen.iter().copied().fold(f32::MAX, f32::min);
+        let high = seen.iter().copied().fold(0.0, f32::max);
+        // Two octaves around the base cutoff: the value moves far up and down.
+        assert!(high > 2.0 * low, "{low} {high}");
     }
 
     #[test]

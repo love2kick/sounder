@@ -832,6 +832,25 @@ impl RenderGraph {
                     .devices
                     .connect_sidechain(&device, source, sidechain.tap, delay);
             }
+            // The devices in the chains of an instrument rack or in the pad
+            // chains of a drum machine run inside the instrument: their input
+            // is at the entry of the track and the devices before them.
+            let Some(rack) = track.instrument.as_mut().and_then(rack_of) else {
+                continue;
+            };
+            for devices in rack.chain_devices_mut() {
+                for (device, sidechain, before) in devices.sidechains() {
+                    let Some(source) = index_of(sidechain.track) else {
+                        continue;
+                    };
+                    if routing.tracks[source].level >= route.level {
+                        continue;
+                    }
+                    let at = route.entry + before;
+                    let delay = at.saturating_sub(tap_latency(source, sidechain.tap));
+                    devices.connect_sidechain(&device, source, sidechain.tap, delay);
+                }
+            }
         }
         let returns_at = routing.master;
         let master_at = routing.master + return_latency;
@@ -1798,6 +1817,18 @@ fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
         devices.fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
         tracks[index].devices = devices;
     }
+    // The instrument moves out of the track, so its rack chains can read the
+    // other tracks. A move does not allocate.
+    let mut instrument = tracks[index].instrument.take();
+    if let Some(rack) = instrument.as_mut().and_then(rack_of) {
+        for devices in rack.chain_devices_mut() {
+            if devices.has_side_inputs() {
+                devices
+                    .fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
+            }
+        }
+    }
+    tracks[index].instrument = instrument;
 }
 
 /// Give the transport of `frame` for the devices.
@@ -2585,6 +2616,58 @@ mod tests {
             let err = project.set_audio_input(source, Some(input)).unwrap_err();
             assert!(err.contains("cycle"), "{err}");
         }
+    }
+
+    #[test]
+    fn sidechain_reaches_a_gate_in_an_instrument_rack_chain() {
+        use sounder_model::{
+            DeviceKind, DeviceModel, InstrumentModel, RackChain, RackModel, Sidechain, Tap,
+        };
+        let mut project = Project::new();
+        let source = add_constant_track(&mut project, 0.3, 0.0);
+        let rack = RackModel {
+            chains: vec![RackChain::new("Chain 1")],
+            ..RackModel::default()
+        };
+        let instrument = InstrumentModel {
+            kind: InstrumentKind::Rack,
+            params: sounder_dsp::param::defaults(crate::rack::rack_params()),
+            samples: Vec::new(),
+            plugin: None,
+            rack: Some(Box::new(rack)),
+            pad_chains: Vec::new(),
+        };
+        let keys = project.add_midi_track("Keys", Some(instrument));
+        let gate = project
+            .insert_device_model(
+                sounder_model::ChainRef::InstrumentRack(keys, 0),
+                None,
+                DeviceModel {
+                    id: sounder_model::DeviceId(0),
+                    kind: DeviceKind::Gate,
+                    params: sounder_dsp::param::defaults(&sounder_dsp::effects::gate::PARAMS),
+                    bypass: false,
+                    plugin: None,
+                    rack: None,
+                    sidechain: None,
+                },
+            )
+            .unwrap();
+        let sidechain = Sidechain {
+            track: source,
+            tap: Tap::PostMixer,
+        };
+        project.set_sidechain(gate, Some(sidechain)).unwrap();
+        let mut graph = compile(&project, RATE);
+        let index = project.track_index(keys).unwrap();
+        let rack = graph.tracks[index]
+            .instrument
+            .as_mut()
+            .and_then(rack_of)
+            .unwrap();
+        assert!(rack.chain_devices().any(DeviceChain::has_side_inputs));
+        // The block runs with the side input and does not allocate.
+        last(&mut graph, &mut playing_transport(), 2_000);
     }
 
     #[test]

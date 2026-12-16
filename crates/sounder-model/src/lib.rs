@@ -55,8 +55,8 @@ pub use session::{
     SlotModel, SlotState,
 };
 pub use song::{
-    Groove, GrooveAmounts, Locator, ProjectScale, RAMP_STEP_TICKS, SignatureChange, SongModel,
-    TempoPoint,
+    CollapsedBox, Groove, GrooveAmounts, Locator, ProjectScale, RAMP_STEP_TICKS, SignatureChange,
+    SongModel, TempoPoint,
 };
 pub use sounder_core::warp::{WarpMarker, WarpMode};
 pub use steps::{

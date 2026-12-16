@@ -36,6 +36,7 @@ pub fn show(
     if !rack.maps.is_empty() {
         mappings(ui, controller.project(), owner, rack, actions);
     }
+    macro_names(ui, owner, rack, actions);
     let Some(chain) = rack.chains.get(selected) else {
         ui.weak("The rack has no chains. Click \"+ Chain\".");
         return;
@@ -48,7 +49,7 @@ pub fn show(
             chain_instrument(
                 ui,
                 controller,
-                track,
+                (track, rack),
                 selected,
                 chain.instrument.as_ref(),
                 actions,
@@ -273,7 +274,7 @@ fn target_name(project: &Project, rack: &RackModel, map: &MacroMap) -> String {
 fn chain_instrument(
     ui: &mut Ui,
     controller: &Controller,
-    track: sounder_engine::TrackId,
+    (track, rack): (sounder_engine::TrackId, &RackModel),
     chain: usize,
     instrument: Option<&sounder_model::ChainInstrument>,
     actions: &mut Vec<Action>,
@@ -300,6 +301,7 @@ fn chain_instrument(
                 ui.weak("The chain plays no notes.");
                 return;
             };
+            macro_row(ui, controller, track, rack, actions);
             params::show_device(
                 ui,
                 controller,
@@ -323,6 +325,86 @@ fn chain_instrument(
     });
 }
 
+/// Show the eight macros of the instrument rack of `track` as a row of small
+/// knobs above the instrument of a chain, so the macros stay in view while
+/// the user edits the sound.
+fn macro_row(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: sounder_engine::TrackId,
+    rack: &RackModel,
+    actions: &mut Vec<Action>,
+) {
+    let Some(values) = controller
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .map(|i| i.params.clone())
+    else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Rack").small().weak());
+        for index in 0..sounder_model::rack::MACROS {
+            let value = values.get(index).copied().unwrap_or(0.0);
+            let name = rack.macro_name(index);
+            let text = format!("{:.0} %", value * 100.0);
+            let response = sounder_ui::knob::knob(
+                ui,
+                value,
+                &sounder_ui::knob::KnobText {
+                    name: &name,
+                    value: &text,
+                    mark: "",
+                },
+                false,
+            )
+            .hint("A macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it.");
+            if response.double_clicked() {
+                actions.push(Action::InstrumentParam(track, index, 0.0));
+            } else if response.dragged() {
+                let fine = ui.input(|i| i.modifiers.shift);
+                let next = (value + sounder_ui::knob::drag_delta(&response, fine)).clamp(0.0, 1.0);
+                if next != value {
+                    actions.push(Action::InstrumentParam(track, index, next));
+                }
+            }
+        }
+    });
+}
+
+/// Show a collapsed list of the macro names with a text field for each.
+/// A name changes when the field loses the focus.
+fn macro_names(ui: &mut Ui, owner: RackOwner, rack: &RackModel, actions: &mut Vec<Action>) {
+    CollapsingHeader::new("Macro names")
+        .id_salt(("macro names", owner))
+        .show(ui, |ui| {
+            Grid::new(("macro names grid", owner)).show(ui, |ui| {
+                for index in 0..sounder_model::rack::MACROS {
+                    let id = Id::unique(("macro name edit", owner, index));
+                    let mut text = ui
+                        .data(|d| d.get_temp::<String>(id))
+                        .unwrap_or_else(|| rack.macro_name(index));
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .desired_width(90.0)
+                            .hint_text(format!("Macro {}", index + 1)),
+                    );
+                    if response.changed() {
+                        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+                    }
+                    if response.lost_focus() {
+                        ui.data_mut(|d| d.remove::<String>(id));
+                        actions.push(Action::RenameMacro(owner, index, text));
+                    }
+                    if index % 4 == 3 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+}
+
 /// Show the devices of a chain (a rack chain or a pad chain) and a button that adds a device.
 pub fn chain_devices(
     ui: &mut Ui,
@@ -333,33 +415,67 @@ pub fn chain_devices(
     actions: &mut Vec<Action>,
 ) {
     for (position, device) in devices.iter().enumerate() {
-        egui::Frame::group(ui.style())
+        let response = egui::Frame::group(ui.style())
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     super::devices::device_box(ui, controller, device, actions);
                 });
             })
-            .response
-            .context_menu(|ui| {
-                ui.label(RichText::new(device.name()).strong());
-                ui.menu_button("Insert before", |ui| {
-                    effects(ui, controller, chain, Some(position), midi, actions);
-                });
-                ui.menu_button("Insert after", |ui| {
-                    effects(ui, controller, chain, Some(position + 1), midi, actions);
-                });
-                if ui.button("Remove").clicked() {
-                    actions.push(Action::RemoveDevice(device.id));
-                    ui.close();
-                }
+            .response;
+        accept_chain_drop(ui, &response, chain, Some(position), actions);
+        response.context_menu(|ui| {
+            ui.label(RichText::new(device.name()).strong());
+            ui.menu_button("Insert before", |ui| {
+                effects(ui, controller, chain, Some(position), midi, actions);
             });
+            ui.menu_button("Insert after", |ui| {
+                effects(ui, controller, chain, Some(position + 1), midi, actions);
+            });
+            if ui.button("Remove").clicked() {
+                actions.push(Action::RemoveDevice(device.id));
+                ui.close();
+            }
+        });
     }
     let text = if midi { "+ MIDI effect" } else { "+ Effect" };
-    ui.menu_button(text, |ui| {
-        effects(ui, controller, chain, None, midi, actions);
-    })
-    .response
-    .hint("Add a device to the end of the chain");
+    let add = ui
+        .menu_button(text, |ui| {
+            effects(ui, controller, chain, None, midi, actions);
+        })
+        .response
+        .hint("Add a device to the end of the chain, or drop a device here");
+    accept_chain_drop(ui, &add, chain, None, actions);
+}
+
+/// Accept a device that the user drags from any chain (also from outside the
+/// rack) and drops on `response`: it moves to `position` of `chain` (`None`:
+/// the end). Ctrl at the drop makes a copy.
+fn accept_chain_drop(
+    ui: &Ui,
+    response: &egui::Response,
+    chain: ChainRef,
+    position: Option<usize>,
+    actions: &mut Vec<Action>,
+) {
+    if response
+        .dnd_hover_payload::<super::devices::DeviceDrag>()
+        .is_some()
+    {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some(drag) = response.dnd_release_payload::<super::devices::DeviceDrag>() {
+        actions.push(Action::MoveDeviceToChain {
+            device: drag.0,
+            chain,
+            position,
+            copy: ui.input(|i| i.modifiers.command),
+        });
+    }
 }
 
 /// Show the effects that a chain takes: MIDI effects in a MIDI rack, else audio effects.

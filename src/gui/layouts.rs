@@ -103,7 +103,7 @@ const PHASER: Layout = &[
 
 const BEAT_REPEAT: Layout = &[
     ("Timing", &["Interval", "Offset", "Grid", "Gate", "Chance"]),
-    ("Output", &["Decay", "Mode", "Volume"]),
+    ("Output", &["Decay", "Pitch decay", "Mode", "Volume"]),
 ];
 
 const GRAIN_DELAY: Layout = &[

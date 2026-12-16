@@ -7,8 +7,10 @@
 //! band has a handle: drag it to change the frequency and the gain. The
 //! filter has one handle: drag it left and right for the cutoff, up and down
 //! for the resonance. A double-click on a band handle sets its gain to 0 dB.
-//! The auto filter shows the curve of its base cutoff, without the LFO and
-//! the envelope. The tuner shows the note name and a cents bar.
+//! The mouse wheel on a mid band handle (or Alt and a drag up and down)
+//! changes the Q of the band.
+//! The auto filter shows the curve at the cutoff that the LFO and the
+//! envelope move (while the device plays), else at its base cutoff. The tuner shows the note name and a cents bar.
 
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
 use sounder_dsp::effects::{auto_filter, eq, filter, tools};
@@ -93,7 +95,12 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             let value = |index: usize| value(&auto_filter::PARAMS, params, index);
             let mut base = [0.0; 4];
             base[filter::TYPE] = value(auto_filter::TYPE);
-            base[filter::CUTOFF] = value(auto_filter::CUTOFF);
+            // The engine reports the moving cutoff of the last meter interval.
+            let moving = controller
+                .device_status(device.id)
+                .map(|s| s.display)
+                .filter(|hz| hz.is_finite() && *hz > 0.0);
+            base[filter::CUTOFF] = moving.unwrap_or_else(|| value(auto_filter::CUTOFF));
             base[filter::RESONANCE] = value(auto_filter::RESONANCE);
             base[filter::MIX] = 1.0;
             graphs::frequency_plot(
@@ -183,9 +190,29 @@ fn eq_handles(
         let db = value(infos, params, gain);
         let center = axes.point(hz, db);
         let response = handle(ui, Id::unique(("eq handle", id.0, freq)), center, label);
+        let q_index = band_q(freq);
+        let q_change = q_index.map_or(0.0, |_| {
+            let alt_drag = if response.dragged() && ui.input(|i| i.modifiers.alt) {
+                -response.drag_delta().y
+            } else {
+                0.0
+            };
+            let wheel = if response.hovered() {
+                ui.input(|i| i.smooth_scroll_delta.y)
+            } else {
+                0.0
+            };
+            alt_drag + wheel
+        });
         if response.double_clicked() {
             actions.push(Action::DeviceParam(id, gain, infos[gain].default));
+        } else if let Some(q) = q_index.filter(|_| q_change != 0.0) {
+            // One octave of Q for each 100 points of a drag or of the wheel.
+            let current = value(infos, params, q);
+            let new_q = infos[q].clamp(current * 2f32.powf(q_change / 100.0));
+            actions.push(Action::DeviceParam(id, q, new_q));
         } else if response.dragged()
+            && !ui.input(|i| i.modifiers.alt)
             && let Some(pointer) = response.interact_pointer_pos()
         {
             let new_hz = infos[freq].clamp(axes.hz(pointer.x));
@@ -195,12 +222,30 @@ fn eq_handles(
                 vec![(freq, new_hz), (gain, new_db)],
             ));
         }
+        let q_text = q_index.map_or_else(String::new, |q| {
+            format!(", Q {}", infos[q].format(value(infos, params, q)))
+        });
+        let q_help = if q_index.is_some() {
+            " Mouse wheel or Alt and a drag: Q."
+        } else {
+            ""
+        };
         response.hint(format!(
-            "{}: {}, {}\nDrag to change the frequency and the gain. Double-click: 0 dB.",
+            "{}: {}, {}{q_text}\nDrag to change the frequency and the gain. Double-click: 0 dB.{q_help}",
             band_name(label),
             infos[freq].format(hz),
             infos[gain].format(db)
         ));
+    }
+}
+
+/// Give the Q parameter of the EQ band with the frequency parameter `freq`,
+/// or `None` for a shelf.
+fn band_q(freq: usize) -> Option<usize> {
+    match freq {
+        eq::MID1_FREQ => Some(eq::MID1_Q),
+        eq::MID2_FREQ => Some(eq::MID2_Q),
+        _ => None,
     }
 }
 

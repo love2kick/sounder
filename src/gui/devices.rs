@@ -334,10 +334,15 @@ fn instrument_box(
     });
 }
 
-/// Show the button that collapses a device box to its title bar. Give `true` if the box is collapsed.
-pub fn collapse_toggle(ui: &mut Ui, id: Id) -> bool {
-    let id = id.with("collapsed");
-    let mut collapsed = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+/// Show the button that collapses box `key` to its title bar. Give `true` if
+/// the box is collapsed. The project file keeps the state.
+pub fn collapse_toggle(
+    ui: &mut Ui,
+    controller: &Controller,
+    key: sounder_model::CollapsedBox,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let mut collapsed = controller.is_collapsed(key);
     let icon = if collapsed { "▸" } else { "▾" };
     let hover = if collapsed {
         "Show the controls"
@@ -346,7 +351,7 @@ pub fn collapse_toggle(ui: &mut Ui, id: Id) -> bool {
     };
     if ui.add(Button::new(icon).frame(false)).hint(hover).clicked() {
         collapsed = !collapsed;
-        ui.data_mut(|d| d.insert_temp(id, collapsed));
+        actions.push(Action::SetCollapsed(key, collapsed));
     }
     collapsed
 }
@@ -586,10 +591,14 @@ pub(crate) fn device_box(
     device: &DeviceModel,
     actions: &mut Vec<Action>,
 ) {
-    let box_id = Id::unique(("device", device.id.0));
     let mut collapsed = false;
     ui.horizontal(|ui| {
-        collapsed = collapse_toggle(ui, box_id);
+        collapsed = collapse_toggle(
+            ui,
+            controller,
+            sounder_model::CollapsedBox::Device(device.id),
+            actions,
+        );
         let on = !device.bypass;
         let power = RichText::new("⏻").color(if on {
             ui.visuals().selection.stroke.color

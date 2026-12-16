@@ -371,6 +371,9 @@ pub struct ProjectFile {
     /// The number of the last "Capture MIDI" clip. Older files: 0.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub captures: u32,
+    /// The collapsed boxes of the device panel. Older files: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed: Vec<crate::song::CollapsedBox>,
 }
 
 fn is_zero_count(value: &u32) -> bool {
@@ -541,6 +544,7 @@ impl ProjectFile {
             scale: project.song().scale,
             last_pass_only: project.song().last_pass_only,
             captures: project.song().captures,
+            collapsed: project.song().collapsed.clone(),
         };
         (file, warnings)
     }
@@ -734,6 +738,7 @@ impl ProjectFile {
         song.master_automation = self.master_automation;
         song.last_pass_only = self.last_pass_only;
         song.captures = self.captures;
+        song.collapsed = self.collapsed;
         song.scale = self.scale;
         song.sort();
         LoadedProject {
@@ -1579,15 +1584,21 @@ mod tests {
         let mut project = Project::new();
         project.song_mut().last_pass_only = true;
         project.song_mut().captures = 7;
+        project.song_mut().collapsed = vec![
+            crate::song::CollapsedBox::Device(DeviceId(4)),
+            crate::song::CollapsedBox::Instrument(TrackId(2)),
+        ];
         let (file, _) = ProjectFile::new(&project, transport(), None);
         let text = file.to_text().unwrap();
         let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
         assert!(loaded.project.song().last_pass_only);
         assert_eq!(loaded.project.song().captures, 7);
+        assert_eq!(loaded.project.song().collapsed, project.song().collapsed);
         // The defaults are not written.
         let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
         let text = file.to_text().unwrap();
         assert!(!text.contains("last_pass_only") && !text.contains("captures"));
+        assert!(!text.contains("collapsed"));
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! At each "Interval" (plus the "Offset" in sixteenth notes) the effect
 //! starts a repeat with the chance "Chance". It records one "Grid" of the
 //! input, then plays that part again and again until "Gate" sixteenth notes
-//! from the start have passed. Each repeat is quieter by "Decay". The mode
+//! from the start have passed. Each repeat is quieter by "Decay" and lower
+//! by "Pitch decay" (in semitones, like a tape that runs slower). The mode
 //! sets what the user hears:
 //! - Mix: the input and the repeats.
 //! - Insert: the repeats replace the input while they play.
@@ -35,6 +36,8 @@ pub const DECAY: usize = 5;
 pub const MODE: usize = 6;
 /// The parameter index of the volume of the repeats.
 pub const VOLUME: usize = 7;
+/// The parameter index of the pitch decay: semitones lower for each repeat.
+pub const PITCH_DECAY: usize = 8;
 
 /// The interval of each interval step in quarter notes.
 const INTERVALS: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 16.0];
@@ -46,7 +49,7 @@ const MAX_SECONDS: f32 = 4.0;
 const FADE_SECONDS: f32 = 0.002;
 
 /// The parameters of beat repeat.
-pub static PARAMS: [ParamInfo; 8] = [
+pub static PARAMS: [ParamInfo; 9] = [
     ParamInfo::stepped("Interval", &["1/4", "1/2", "1 bar", "2 bars", "4 bars"], 2),
     ParamInfo::linear("Offset", 0.0, 15.0, 8.0, Unit::Integer),
     ParamInfo::stepped("Grid", &["1/32", "1/16", "1/8", "1/4", "1/2"], 1),
@@ -55,6 +58,7 @@ pub static PARAMS: [ParamInfo; 8] = [
     ParamInfo::linear("Decay", 0.0, 1.0, 0.0, Unit::Percent),
     ParamInfo::stepped("Mode", &["Mix", "Insert", "Gate"], 0),
     ParamInfo::linear("Volume", -36.0, 6.0, 0.0, Unit::Decibels),
+    ParamInfo::linear("Pitch decay", 0.0, 12.0, 0.0, Unit::Semitones),
 ];
 
 /// The state of a repeat.
@@ -72,7 +76,7 @@ enum State {
 #[derive(Debug, Clone)]
 pub struct BeatRepeat {
     rate: f32,
-    ramps: Ramps<8>,
+    ramps: Ramps<9>,
     transport: TransportInfo,
     buffer: Box<[(f32, f32)]>,
     state: State,
@@ -147,8 +151,24 @@ impl BeatRepeat {
         let window = (edge / fade).min(1.0);
         let decay = (1.0 - self.ramps.get(DECAY)).powi(count as i32);
         let gain = window * decay * db_to_gain(self.ramps.get(VOLUME));
-        let (l, r) = self.buffer[position];
+        let (l, r) = self.read(position, count);
         (l * gain, r * gain)
+    }
+
+    /// Read the recorded part at `position` for repeat number `count`. With a
+    /// pitch decay, repeat `count` reads slower by `count` times the decay
+    /// (one octave lower is half speed), so it plays the first part of the grid.
+    fn read(&self, position: usize, count: usize) -> (f32, f32) {
+        let semitones = self.ramps.get(PITCH_DECAY) * count as f32;
+        if semitones <= 0.0 {
+            return self.buffer[position];
+        }
+        let at = position as f32 * (-semitones / 12.0).exp2();
+        let index = at as usize;
+        let next = (index + 1).min(self.grid_frames - 1);
+        let fraction = at - index as f32;
+        let (a, b) = (self.buffer[index], self.buffer[next]);
+        (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction)
     }
 }
 
@@ -247,6 +267,27 @@ mod tests {
         }
         // After the gate the input plays again.
         assert_eq!(out[start + 24_100], (start + 24_100) as f32);
+    }
+
+    #[test]
+    fn pitch_decay_reads_each_repeat_slower() {
+        // The same set-up as above, with 12 semitones of pitch decay: the
+        // first repeat reads at half speed, the second at a quarter.
+        let mut params = defaults(&PARAMS);
+        params[OFFSET] = 0.0;
+        params[MODE] = 1.0;
+        params[PITCH_DECAY] = 12.0;
+        let mut device = BeatRepeat::new(RATE, &params);
+        device.set_transport(&playing());
+        let out: Vec<f32> = (0..60_000)
+            .map(|n| device.process(n as f32, 0.0).0)
+            .collect();
+        let start = out[12_000 + 3_000] as usize - 3_000;
+        assert_eq!(out[start + 3_000], (start + 3_000) as f32);
+        let first = out[start + 6_000 + 3_000] - start as f32;
+        let second = out[start + 12_000 + 3_000] - start as f32;
+        assert!((first - 1_500.0).abs() < 1.0, "{first}");
+        assert!((second - 750.0).abs() < 1.0, "{second}");
     }
 
     #[test]

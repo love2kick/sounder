@@ -187,6 +187,8 @@ pub(crate) struct DeviceMeter {
     pub reduction: f32,
     /// The processing time of the device in nanoseconds.
     pub nanos: u64,
+    /// The last display value of the device (see `Device::display_value`).
+    pub display: f32,
 }
 
 /// The side-chain input of a device: a copy of the signal of a source track for each block.
@@ -443,6 +445,7 @@ impl DeviceChain {
                 .meter
                 .reduction
                 .min(node.device.device().gain_reduction());
+            node.meter.display = node.device.device().display_value();
             if let Some(scope) = &mut node.scope {
                 for frame in frames.iter() {
                     // A full queue drops the samples: the display is slow.

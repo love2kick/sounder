@@ -363,6 +363,27 @@ pub fn instrument_menu(
         actions.push(Action::SetInstrument(id, None));
         ui.close();
     }
+    let others: Vec<_> = controller
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| t.is_midi() && t.id != id)
+        .map(|t| (t.id, t.name.clone()))
+        .collect();
+    if has_instrument && !others.is_empty() {
+        ui.menu_button("Copy instrument to", |ui| {
+            for (to, name) in others {
+                if ui
+                    .button(name)
+                    .hint("Put a copy of this instrument, with its sound, into that track")
+                    .clicked()
+                {
+                    actions.push(Action::CopyInstrument(id, to));
+                    ui.close();
+                }
+            }
+        });
+    }
     let classic = track
         .instrument
         .as_ref()

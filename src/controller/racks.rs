@@ -76,7 +76,7 @@ impl Controller {
     }
 
     /// Set the output of a drum pad to its chain.
-    fn pad_to_chain(&mut self, track: TrackId, pad: usize) {
+    pub(super) fn pad_to_chain(&mut self, track: TrackId, pad: usize) {
         use sounder_dsp::drums::{OUTPUT, pad_param};
         if let Some(value) = self
             .project
@@ -333,6 +333,43 @@ impl Controller {
         Ok(())
     }
 
+    /// Give macro `index` of a rack the name `name`. An empty name gives the
+    /// default name back ("Macro 3").
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the rack or the macro does not exist.
+    pub fn rename_macro(
+        &mut self,
+        owner: RackOwner,
+        index: usize,
+        name: &str,
+    ) -> Result<(), String> {
+        if index >= sounder_model::rack::MACROS {
+            return Err("No such macro.".into());
+        }
+        let current = self
+            .project
+            .rack(owner)
+            .ok_or("No such rack.")?
+            .macro_name(index);
+        let name = name.trim();
+        if name == current || (name.is_empty() && current == format!("Macro {}", index + 1)) {
+            return Ok(());
+        }
+        self.checkpoint("Rename macro", None);
+        if let Some(rack) = self.project.rack_mut(owner) {
+            if rack.macro_names.len() <= index {
+                rack.macro_names.resize(index + 1, String::new());
+            }
+            rack.macro_names[index] = name.to_owned();
+            while rack.macro_names.last().is_some_and(String::is_empty) {
+                rack.macro_names.pop();
+            }
+        }
+        Ok(())
+    }
+
     /// Change the range of macro mapping `map` of a rack.
     ///
     /// # Errors
@@ -453,6 +490,88 @@ mod tests {
             .map(|_| controller.add_track(NewTrack::Audio, None).unwrap())
             .collect();
         (controller, tracks)
+    }
+
+    #[test]
+    fn macros_get_names_and_undo_gives_the_old_name() {
+        let (mut controller, tracks) = controller_with_tracks(1);
+        let rack = controller
+            .insert_device(
+                ChannelTarget::Track(tracks[0]),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::AudioRack),
+            )
+            .unwrap();
+        let owner = RackOwner::Device(rack);
+        controller.rename_macro(owner, 2, " Brightness ").unwrap();
+        let names = |c: &Controller| c.project().rack(owner).unwrap().macro_name(2);
+        assert_eq!(names(&controller), "Brightness");
+        assert_eq!(
+            controller.project().rack(owner).unwrap().macro_names.len(),
+            3
+        );
+        controller.rename_macro(owner, 2, "").unwrap();
+        assert_eq!(names(&controller), "Macro 3");
+        assert!(
+            controller
+                .project()
+                .rack(owner)
+                .unwrap()
+                .macro_names
+                .is_empty()
+        );
+        controller.undo().unwrap();
+        assert_eq!(names(&controller), "Brightness");
+        assert!(controller.rename_macro(owner, 8, "x").is_err());
+    }
+
+    #[test]
+    fn devices_move_into_a_rack_and_out_of_it() {
+        let (mut controller, tracks) = controller_with_tracks(1);
+        let target = ChannelTarget::Track(tracks[0]);
+        let builtin = |kind| DeviceChoice::Builtin(kind);
+        let eq = controller
+            .insert_device(target, None, &builtin(DeviceKind::Eq))
+            .unwrap();
+        let rack = controller
+            .insert_device(target, None, &builtin(DeviceKind::AudioRack))
+            .unwrap();
+        controller.add_rack_chain(RackOwner::Device(rack)).unwrap();
+        // Into the rack: the device leaves the track chain.
+        let moved = controller
+            .move_device_to_chain(eq, ChainRef::Rack(rack, 0), None, false)
+            .unwrap();
+        let chain = |c: &Controller| c.project().chain(ChainRef::Rack(rack, 0)).unwrap().to_vec();
+        assert_eq!(chain(&controller).len(), 1);
+        assert_eq!(controller.project().devices(target).unwrap().len(), 1);
+        // A rack cannot go into its own chain.
+        assert!(
+            controller
+                .move_device_to_chain(rack, ChainRef::Rack(rack, 0), None, false)
+                .is_err()
+        );
+        // Out of the rack, before the rack.
+        controller
+            .move_device_to_chain(moved, ChainRef::Channel(target), Some(0), false)
+            .unwrap();
+        assert!(chain(&controller).is_empty());
+        let kinds: Vec<_> = controller
+            .project()
+            .devices(target)
+            .unwrap()
+            .iter()
+            .map(|d| d.kind)
+            .collect();
+        assert_eq!(kinds, [DeviceKind::Eq, DeviceKind::AudioRack]);
+        // A copy keeps the device in its place.
+        let first = controller.project().devices(target).unwrap()[0].id;
+        controller
+            .move_device_to_chain(first, ChainRef::Rack(rack, 0), None, true)
+            .unwrap();
+        assert_eq!(chain(&controller).len(), 1);
+        assert_eq!(controller.project().devices(target).unwrap().len(), 2);
+        controller.undo().unwrap();
+        assert!(chain(&controller).is_empty());
     }
 
     #[test]

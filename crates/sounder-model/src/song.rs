@@ -210,6 +210,17 @@ pub struct SongModel {
     pub last_pass_only: bool,
     /// The number of the last "Capture MIDI" clip, for the clip names.
     pub captures: u32,
+    /// The device and instrument boxes that the device panel shows collapsed.
+    pub collapsed: Vec<CollapsedBox>,
+}
+
+/// A box of the device panel that shows only its title bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CollapsedBox {
+    /// A device (an effect, a rack or a plugin).
+    Device(crate::device::DeviceId),
+    /// The instrument of a track.
+    Instrument(crate::project::TrackId),
 }
 
 /// The scale of a project: a root note and a scale.

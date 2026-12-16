@@ -246,8 +246,11 @@ pub const VOLUME: usize = 150;
 /// Parameter index: macro 1. Macros 2 to 8 follow.
 pub const MACRO1: usize = 151;
 
+/// Parameter index: the on/off switch of matrix slot 1. The switches of slots 2 to 16 follow.
+pub const SLOT_ON1: usize = MACRO1 + MACROS;
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = MACRO1 + MACROS;
+pub const PARAM_COUNT: usize = SLOT_ON1 + SLOTS;
 
 /// The waves of an oscillator.
 pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
@@ -463,6 +466,10 @@ const fn target(name: &'static str, default: u8) -> ParamInfo {
     ParamInfo::stepped(name, TARGET_NAMES, default).in_group("Matrix")
 }
 
+const fn slot_on(name: &'static str) -> ParamInfo {
+    ParamInfo::stepped(name, OFF_ON, 1).in_group("Matrix")
+}
+
 const fn amount(name: &'static str, default: f32) -> ParamInfo {
     ParamInfo::linear(name, -1.0, 1.0, default, Unit::Percent).in_group("Matrix")
 }
@@ -653,6 +660,24 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     part("Macro 6", 0.0, "Macros"),
     part("Macro 7", 0.0, "Macros"),
     part("Macro 8", 0.0, "Macros"),
+    // The on/off switches of the matrix slots. They come last, so older
+    // projects and presets keep their parameter indices and get "On".
+    slot_on("Mod 1 on"),
+    slot_on("Mod 2 on"),
+    slot_on("Mod 3 on"),
+    slot_on("Mod 4 on"),
+    slot_on("Mod 5 on"),
+    slot_on("Mod 6 on"),
+    slot_on("Mod 7 on"),
+    slot_on("Mod 8 on"),
+    slot_on("Mod 9 on"),
+    slot_on("Mod 10 on"),
+    slot_on("Mod 11 on"),
+    slot_on("Mod 12 on"),
+    slot_on("Mod 13 on"),
+    slot_on("Mod 14 on"),
+    slot_on("Mod 15 on"),
+    slot_on("Mod 16 on"),
 ];
 
 /// The wave of an oscillator.
@@ -941,7 +966,12 @@ impl Matrix {
         for slot in 0..SLOTS {
             let source = values[slot_param(slot, SOURCE)] as usize;
             let target = values[slot_param(slot, TARGET)] as usize;
-            if source == 0 || target == 0 || source >= SOURCES || target > TARGETS.len() {
+            if values[SLOT_ON1 + slot] < 0.5
+                || source == 0
+                || target == 0
+                || source >= SOURCES
+                || target > TARGETS.len()
+            {
                 continue;
             }
             let target = TARGETS[target - 1];
