@@ -59,7 +59,10 @@ pub use song::{
     TempoPoint,
 };
 pub use sounder_core::warp::{WarpMarker, WarpMode};
-pub use steps::{MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings};
+pub use steps::{
+    MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings, euclid_row, fill_row,
+    random_row, shift_row,
+};
 pub use takes::TakeLane;
 pub use timeline::{
     AudioTimelineClip, ClipId, MIN_CLIP_TICKS, RenderPlan, Stretched, TimelineClip,

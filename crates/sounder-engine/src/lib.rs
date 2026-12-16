@@ -26,6 +26,7 @@ mod midi_clock;
 mod midi_fx;
 mod midi_player;
 mod mixer;
+mod note_repeat;
 mod offline;
 mod plugins;
 mod preview;

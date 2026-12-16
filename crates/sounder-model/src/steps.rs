@@ -13,7 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::midi::{FULL_CHANCE, Note};
+use crate::generate::euclid_pattern;
+use crate::midi::{FULL_CHANCE, Note, Random};
 
 /// The highest number of notes in one step.
 pub const MAX_RATCHET: u8 = 4;
@@ -185,6 +186,43 @@ impl StepSettings {
             .collect()
     }
 
+    /// Read the steps of the row `pitch`: one entry for each step before the
+    /// row repeats. `length` is the clip length in ticks.
+    pub fn row(&self, notes: &[Note], pitch: u8, length: f64) -> Vec<Option<Step>> {
+        let row = self.row_length(pitch, self.count(length));
+        (0..row)
+            .map(|index| self.read(notes, pitch, index))
+            .collect()
+    }
+
+    /// Give the notes with all steps of the row `pitch` replaced by `steps`.
+    /// The steps repeat over the clip, so a pattern of a shorter row fills
+    /// all steps. An empty `steps` clears the row. Notes of other pitches do
+    /// not change.
+    pub fn write_row(
+        &self,
+        notes: &[Note],
+        pitch: u8,
+        steps: &[Option<Step>],
+        length: f64,
+    ) -> Vec<Note> {
+        let count = self.count(length);
+        let mut out: Vec<Note> = notes
+            .iter()
+            .filter(|n| n.pitch != pitch || self.index_of(n.start) >= count)
+            .copied()
+            .collect();
+        if steps.is_empty() {
+            return out;
+        }
+        for index in 0..count {
+            if let Some(step) = steps[index % steps.len()] {
+                out.extend(self.step_notes(pitch, index, step));
+            }
+        }
+        out
+    }
+
     /// Give the notes of `pitches` read with these settings and written again
     /// with `new` settings, for a clip that changes from `length` to
     /// `new_length` ticks. Step `k` stays step `k`. Notes of other pitches do
@@ -221,6 +259,43 @@ impl StepSettings {
         }
         out
     }
+}
+
+/// Give a row moved `by` steps to the right (a negative value moves it to
+/// the left). The steps that leave one end come in at the other end.
+pub fn shift_row(steps: &[Option<Step>], by: isize) -> Vec<Option<Step>> {
+    let mut out = steps.to_vec();
+    if !out.is_empty() {
+        let by = by.rem_euclid(out.len() as isize) as usize;
+        out.rotate_right(by);
+    }
+    out
+}
+
+/// Give a row of `count` steps with `step` on each `every`-th step, from the first.
+pub fn fill_row(count: usize, every: usize, step: Step) -> Vec<Option<Step>> {
+    (0..count)
+        .map(|index| index.is_multiple_of(every.max(1)).then_some(step))
+        .collect()
+}
+
+/// Give a row of `count` steps where each step has `step` with a chance of
+/// `chance` percent. The same seed gives the same row.
+pub fn random_row(count: usize, chance: u8, seed: u64, step: Step) -> Vec<Option<Step>> {
+    let mut random = Random::new(seed);
+    let limit = f64::from(chance.min(100)) / 100.0;
+    (0..count)
+        .map(|_| (random.next_f64() < limit).then_some(step))
+        .collect()
+}
+
+/// Give a row of `count` steps with a Euclidean rhythm: `pulses` hits spread
+/// as evenly as possible, moved `rotation` steps to the right.
+pub fn euclid_row(count: usize, pulses: usize, rotation: usize, step: Step) -> Vec<Option<Step>> {
+    euclid_pattern(count, pulses, rotation)
+        .into_iter()
+        .map(|hit| hit.then_some(step))
+        .collect()
 }
 
 #[cfg(test)]
@@ -304,6 +379,42 @@ mod tests {
         starts.sort_by(f64::total_cmp);
         assert_eq!(starts, [0.0, 3.0, 16.0, 19.0]);
         assert!(converted.iter().any(|n| n.pitch == 60 && n.start == 100.0));
+    }
+
+    fn hits(row: &[Option<Step>]) -> Vec<usize> {
+        row.iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.map(|_| i))
+            .collect()
+    }
+
+    #[test]
+    fn row_round_trip_and_short_pattern_repeats() {
+        let settings = StepSettings::new(STEP);
+        let notes = settings.write(&[], 36, 2, Some(Step::default()), BAR);
+        let row = settings.row(&notes, 36, BAR);
+        assert_eq!(row.len(), 16);
+        assert_eq!(hits(&row), [2]);
+        // A pattern of 4 steps fills all 16 steps. The other pitch stays.
+        let mut notes = settings.write(&notes, 38, 0, Some(Step::default()), BAR);
+        notes = settings.write_row(&notes, 36, &fill_row(4, 4, Step::default()), BAR);
+        assert_eq!(hits(&settings.row(&notes, 36, BAR)), [0, 4, 8, 12]);
+        assert_eq!(hits(&settings.row(&notes, 38, BAR)), [0]);
+        let cleared = settings.write_row(&notes, 36, &[], BAR);
+        assert!(cleared.iter().all(|n| n.pitch == 38));
+    }
+
+    #[test]
+    fn shift_fill_random_and_euclid_rows() {
+        let step = Step::default();
+        let row = fill_row(8, 3, step);
+        assert_eq!(hits(&row), [0, 3, 6]);
+        assert_eq!(hits(&shift_row(&row, 1)), [1, 4, 7]);
+        assert_eq!(hits(&shift_row(&row, -1)), [2, 5, 7]);
+        assert_eq!(hits(&euclid_row(8, 3, 0, step)), [0, 3, 6]);
+        assert_eq!(random_row(16, 100, 1, step).iter().flatten().count(), 16);
+        assert_eq!(random_row(16, 0, 1, step).iter().flatten().count(), 0);
+        assert_eq!(random_row(16, 50, 7, step), random_row(16, 50, 7, step));
     }
 
     #[test]

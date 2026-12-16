@@ -90,6 +90,9 @@ impl Controller {
         inputs.resize(usize::from(KEYBOARD_PORT), String::new());
         inputs.push(KEYBOARD_PORT_NAME.to_owned());
         graph.set_midi_ports(&inputs, &self.midi.output_names());
+        if let Some((track, rate)) = self.note_repeat {
+            graph.set_note_repeat(track, rate);
+        }
         graph
     }
 
@@ -195,7 +198,7 @@ impl Controller {
         self.project.tracks().iter().find(|t| t.armed).map(|t| t.id)
     }
 
-    fn midi_track(&self, track: TrackId) -> Result<(), String> {
+    pub(super) fn midi_track(&self, track: TrackId) -> Result<(), String> {
         self.project
             .track(track)
             .filter(|t| t.is_midi())

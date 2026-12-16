@@ -69,6 +69,7 @@ use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, ScheduledMidi, Ti
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
+use crate::note_repeat::NoteRepeat;
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
 use crate::routing::{Routing, tap_slot};
@@ -257,6 +258,8 @@ struct TrackNode {
     midi_fx: MidiChain,
     /// The MIDI events of the current frame.
     notes: NoteBuffer,
+    /// The note repeat of the live input.
+    repeat: NoteRepeat,
     session: SessionLane,
     /// The arrangement automation lanes.
     automation: Vec<LaneNode>,
@@ -533,6 +536,7 @@ pub fn compile_with(
                 output_route: track.midi_output.clone(),
                 midi_fx: MidiChain::new(&track.devices),
                 notes: NoteBuffer::default(),
+                repeat: NoteRepeat::default(),
                 session: SessionLane::new(track, sample_rate),
                 automation: compile_lanes(&track.automation, track, project.returns()),
                 slot_automation: track
@@ -933,11 +937,15 @@ impl RenderGraph {
     /// The user hears a note of the piano roll this way.
     pub(crate) fn track_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
         if let Some(node) = self.track_mut(track).filter(|t| t.midi) {
-            if velocity > 0 {
-                node.notes.note_on(pitch, velocity);
-            } else {
-                node.notes.note_off(pitch);
-            }
+            node.repeat
+                .live(MidiEvent::NoteOn { pitch, velocity }, &mut node.notes);
+        }
+    }
+
+    /// Set the note repeat of a track: the step length in ticks, 0 for off.
+    pub fn set_note_repeat(&mut self, track: TrackId, rate: f64) {
+        if let Some(node) = self.track_mut(track) {
+            node.repeat.set_rate(rate);
         }
     }
 
@@ -1742,6 +1750,7 @@ impl TrackNode {
             self.midi_input(message, &transport, context);
             *next_input += 1;
         }
+        self.repeat.process(&transport, &mut self.notes);
         let ahead = TransportFrame {
             position: transport.position + context.read_ahead,
             read_ahead: context.read_ahead,
@@ -1896,7 +1905,7 @@ impl TrackNode {
             return;
         };
         if self.monitor.plays(self.armed) {
-            self.notes.push(event);
+            self.repeat.live(event, &mut self.notes);
         }
         if !self.armed || self.recorded.len() >= TRACK_RECORD_CAPACITY {
             return;

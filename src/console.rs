@@ -154,6 +154,8 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
   step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
   steps <CLIP>        Show the steps of a clip on a drum track.
+  noterepeat <TRACK> <GRID|off>  Repeat the held live notes of a track at each
+                      step of the grid (1/32 to 1/2) while the transport plays.
 Automation (OWNER is a track like 3, a slot TRACK:SCENE for clip envelopes, a return
 track like r1 or master; TARGET is volume, pan, mute, xfade (master), send:r1, d3:2
 (device d3, parameter 2) or inst:4;
@@ -693,6 +695,8 @@ pub enum ConsoleCommand {
     Step(ClipRef, usize, usize, u8),
     /// Show the steps of a clip on a drum track.
     Steps(ClipRef),
+    /// Turn the note repeat of a track on with a step in ticks, or off (`None`).
+    NoteRepeat(TrackId, Option<f64>),
     /// Start a note on the armed track (pitch, velocity).
     Note(u8, u8),
     /// End a note on the armed track.
@@ -1391,6 +1395,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             rest.first().map_or(Ok(100), |v| parse_number::<u8>(v))?.min(127),
         ),
         ("steps", [clip]) => ConsoleCommand::Steps(parse_clip_ref(clip)?),
+        ("noterepeat", [track, rate]) => ConsoleCommand::NoteRepeat(
+            parse_track(track)?,
+            match *rate {
+                "off" => None,
+                rate => Some(parse_grid(rate)?),
+            },
+        ),
         ("auto", [owner]) => ConsoleCommand::Automation(parse_owner(owner)?),
         ("autopoint", [owner, target, position, value]) => ConsoleCommand::AutoPoint(
             parse_owner(owner)?,
@@ -1643,7 +1654,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
-            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
+            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
             | "savetemplate" | "template"
@@ -3550,6 +3561,18 @@ mod tests {
             parse("cancelrec 2"),
             Ok(Some(ConsoleCommand::CancelRecord(TrackId(2))))
         );
+        assert_eq!(
+            parse("noterepeat 3 1/16"),
+            Ok(Some(ConsoleCommand::NoteRepeat(
+                TrackId(3),
+                Some(f64::from(TICKS_PER_QUARTER) / 4.0)
+            )))
+        );
+        assert_eq!(
+            parse("noterepeat 3 off"),
+            Ok(Some(ConsoleCommand::NoteRepeat(TrackId(3), None)))
+        );
+        assert!(parse("noterepeat 3 1/3").is_err());
     }
 
     #[test]

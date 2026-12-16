@@ -48,6 +48,9 @@ const CELL_HEIGHT: f32 = 26.0;
 /// The width of the launch button of a full slot in points.
 const LAUNCH_WIDTH: f32 = 24.0;
 
+/// The height of the note or step picture at the bottom of a MIDI slot.
+const PICTURE_HEIGHT: f32 = 7.0;
+
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
 
@@ -694,6 +697,20 @@ fn slot_cell(
                     let name = ui
                         .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name)
                         .hint(slot_hover(slot, slot_state));
+                    if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
+                        let pads = controller.pad_notes(track);
+                        let picture = Rect::from_min_max(
+                            egui::pos2(name.rect.left() + 4.0, name.rect.bottom() - PICTURE_HEIGHT - 2.0),
+                            egui::pos2(name.rect.right() - 4.0, name.rect.bottom() - 2.0),
+                        );
+                        super::drums::clip_picture(
+                            ui.painter(),
+                            picture,
+                            midi,
+                            pads.as_ref(),
+                            Color32::from_white_alpha(110),
+                        );
+                    }
                     (press, Some(name))
                 }
                 None => {

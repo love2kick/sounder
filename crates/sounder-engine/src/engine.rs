@@ -168,6 +168,9 @@ pub enum Command {
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
+    /// Set the note repeat of a track: the step length in ticks, 0 for off.
+    /// The held live notes play again at each step while the transport plays.
+    NoteRepeat(TrackId, f64),
     /// Play an audio buffer once on top of the mix, or stop the preview
     /// (`None`). The buffer must have the engine sample rate. Keep a
     /// reference in the UI thread: the engine must not free the buffer.
@@ -863,6 +866,7 @@ impl Engine {
                 Command::TrackNote(track, pitch, velocity) => {
                     self.graph.track_note(track, pitch, velocity);
                 }
+                Command::NoteRepeat(track, rate) => self.graph.set_note_repeat(track, rate),
             }
         }
     }

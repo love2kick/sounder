@@ -1194,29 +1194,73 @@ the drum machine (default −6 dB).
 
 ### Step view
 
-A MIDI clip on a drum track opens in the step view. "Insert MIDI clip" in
-the menu of an empty slot of a MIDI track (or "Insert MIDI clip here" in the
-menu of an empty place of a timeline row) makes an empty clip of one bar and
-opens it. "Steps" and "Piano roll" above the editor change the view. Both
-views edit the same notes.
+A MIDI clip on a drum track opens in the step view in the "Clip" tab. A
+double-click on an empty slot of the drum track (or "Insert MIDI clip" in the
+slot menu) makes an empty clip of one bar and opens it. "Steps" and "Piano
+roll" above the editor change the view. Both views edit the same notes.
 
-- Each row is a pad (pad 1 at the bottom), each column a step.
-- Click a step to set it or to clear it. A new step gets the velocity of
-  "New step velocity".
+The pads are on the left of the steps (pad 1 at the bottom left):
+
+- Click a pad to play it and to select its row. The selected row has a
+  blue name, and the velocity lane under the steps shows it.
+- Drop a sample from the browser or the file manager on a pad to load it.
+- A pad lights for a short time when a note of the clip plays it.
+- The pad parameters, the kit buttons and the pad chains stay in the
+  "Devices" tab.
+
+The steps:
+
+- Each row is a pad (pad 1 at the bottom), each column a step. The view
+  starts at the bottom rows. Scroll for the other rows.
+- Click a step to set it or to clear it. A new step gets the velocity of the
+  "Velocity" field in the toolbar.
 - Shift+click a step: accent (velocity 127) on or off. An accent has a white
   border.
+- Alt+drag a step up or down: change its velocity. The step shows the value
+  while you drag.
 - Right-click a step: Velocity, Nudge (a delay of 0 to 45 % of a step),
   Chance (25, 50, 75 or 100 %: the note plays at each pass by chance) and
   Ratchet (1 to 4 notes in the step).
+- The velocity lane under the steps shows the velocities of the selected row
+  as bars. Drag on a bar to set its velocity. Drag across more steps to draw
+  a line, for example a crescendo.
+- While the clip plays, the column of the step that plays is lighter and has
+  a green border.
+- A click that sets a step also plays the pad. The setting "Play steps on
+  click" turns this off.
+
+The toolbar and the menus:
+
 - Step: the step length, 1/32 to 1/4. Steps: 16, 32, 48 or 64 steps. A change
   keeps the steps and changes the clip length.
+- Drag the handle at the right end of the steps to change the number of
+  steps in steps of 4 (4 to 64). The new steps repeat the pattern.
 - Swing: the delay of each second step (0 to 50 % of a step).
+- "Pattern ⏷": "Copy pattern" and "Paste pattern" (all pads, also into a
+  clip of another drum track), "Clear pattern", "Double" (two times the steps,
+  the new steps are a copy) and "Halve" (keep the first half).
+- Right-click a row name for the row menu: "Copy row", "Paste row", "Clear
+  row", "Shift left", "Shift right", "Fill every 2", "Fill every 3", "Fill
+  every 4", "Random" (each step with the chance in the field next to it) and
+  "Euclid…" (hits spread as evenly as possible, with a rotation). New steps
+  get the velocity of the "Velocity" field.
 - The number next to a row name is the length of the row. A shorter row
   repeats its first steps (polymeter). The repeats are darker: change them
   in the first steps of the row.
-- While the clip plays, the step that plays has a green border.
-- A click that sets a step also plays the pad. The setting "Play steps on
-  click" turns this off.
+
+Note repeat: click "Repeat 1/16" under the pads. Then hold a pad, a key of
+the computer keyboard or a key of a MIDI keyboard: the note plays again at
+each step while the transport plays. The step length of the view sets the
+rate (for example "Repeat 1/32" with 1/32 steps). Only one track repeats at a
+time. The repeat is not part of the project. A recording keeps the notes that
+you played, not the repeats. Console: `noterepeat <TRACK> <GRID|off>`.
+
+In the Session view, a slot with a MIDI clip shows a small picture of its
+content at the bottom: the steps of each used pad on a drum track, else the
+notes.
+
+"Slice to drum track" (right-click an audio clip in the Arrangement view)
+opens the new drum track and its clip in the "Clip" tab.
 
 ## 9. Effects and plugins
 
@@ -2300,6 +2344,7 @@ MIDI:
 | `savekit <TRACK> <PATH>`         | Save the drum machine of a track as a kit file.           |
 | `step <CLIP> <PAD> <STEP> [VEL]` | Set a step of a drum clip (velocity 0 clears it), for example `step 11:2 1 5`. |
 | `steps <CLIP>`                   | Show the steps of a drum clip: `x` is a step, `X` an accent. |
+| `noterepeat <TRACK> <GRID\|off>` | Repeat the held live notes of a track at each step of the grid (1/32 to 1/2) while the transport plays, or stop the repeat. |
 | `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the MIDI clip of a slot to the timeline.   |
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
 | `learned`                        | Show the MIDI learn connections.                          |

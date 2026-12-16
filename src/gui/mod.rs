@@ -58,7 +58,7 @@ use crate::controller::{
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::settings::{DetailTab, SIDE_BY_SIDE_WIDTH};
-use actions::{AUDIO_EXTENSIONS, Action};
+use actions::{AUDIO_EXTENSIONS, Action, EditAction};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
 use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
@@ -409,6 +409,19 @@ impl SounderApp {
             self.update_settings(move |s| s.lane_height = lane_height);
         }
         editor_rect
+    }
+
+    /// Select a track and show its first timeline clip in the "Clip" tab.
+    fn open_track_clip(&mut self, controller: &Controller, track: TrackId) {
+        self.select_track(track);
+        if let Some(clip) = controller
+            .project()
+            .track(track)
+            .and_then(|t| t.clips.first())
+        {
+            self.editor.open(ClipRef::Timeline(clip.id));
+            self.show_detail(DetailTab::Clip);
+        }
     }
 
     /// Select a track: the Delete key and the device panel use it, and the Session view scrolls to it.
@@ -1607,6 +1620,17 @@ impl eframe::App for SounderApp {
                             self.editor.open(ClipRef::Timeline(id));
                             self.show_detail(DetailTab::Clip);
                         }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                // The new drum track of a slice opens in the "Clip" tab.
+                Action::Edit(EditAction::Slice(id, mode)) => {
+                    match controller.slice_clip(id, mode) {
+                        Ok(track) => self.open_track_clip(&controller, track),
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
                             text,

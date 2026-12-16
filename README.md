@@ -522,6 +522,13 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   (step length, swing, row lengths) tells how to read the notes as steps.
   The note `chance` (1 to 100 %) is the only new note field: the MIDI clip
   player skips a note by chance at each pass.
+  The row and pattern tools (`steps::{shift_row, fill_row, random_row,
+  euclid_row}`, `StepSettings::row` and `write_row`) work on the steps of
+  one row and write the notes again.
+- Note repeat (`sounder-engine/src/note_repeat.rs`) acts only on the live
+  input of a track (MIDI input, computer keyboard, pad clicks). The clip
+  notes go past it. The controller keeps one repeat track and sets it on
+  each new graph.
 
 ### Racks
 

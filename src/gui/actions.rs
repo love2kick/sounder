@@ -197,6 +197,8 @@ pub enum Action {
     ClearSample(TrackId, usize),
     /// Play a drum pad (track, pad, velocity), or end it (velocity 0).
     PreviewPad(TrackId, usize, u8),
+    /// Turn the note repeat of a track on with a step length in ticks, or off (`None`).
+    NoteRepeat(TrackId, Option<f64>),
     /// Copy a drum pad (track, pad) onto another drum pad (track, pad).
     CopyPad((TrackId, usize), (TrackId, usize)),
     /// Open the file dialog to load (`false`) or save (`true`) a drum kit.
@@ -608,6 +610,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
         Action::ClearSample(track, index) => controller.clear_sample(track, index)?,
         Action::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
+        Action::NoteRepeat(track, rate) => controller.set_note_repeat(track, rate)?,
         Action::CopyPad(from, to) => controller.copy_pad(from, to)?,
         Action::LoadKit(path, track) => controller.load_kit(track, &path)?,
         Action::SaveKit(path, track) => controller.save_kit(track, &path)?,

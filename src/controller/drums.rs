@@ -8,6 +8,8 @@ use sounder_model::{
     InstrumentKind, MidiClip, Note, SamplerSample, SlotClip, SlotModel, StepSettings, TrackId,
 };
 
+use sounder_engine::Command;
+
 use super::{ClipRef, Controller, NoticeKind};
 use crate::importer::ImportKind;
 use crate::kit::{self, Kit};
@@ -26,6 +28,32 @@ impl Controller {
                 n.round().clamp(0.0, 127.0) as u8
             })
         }))
+    }
+
+    /// Give the note repeat step of a track in ticks, or `None` if the repeat is off.
+    pub fn note_repeat(&self, track: TrackId) -> Option<f64> {
+        self.note_repeat
+            .filter(|&(id, _)| id == track)
+            .map(|(_, rate)| rate)
+    }
+
+    /// Turn the note repeat of a MIDI track on with a step length in ticks,
+    /// or off (`None`). Only one track repeats: the repeat of another track
+    /// stops. The setting is not part of the project and has no undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track.
+    pub fn set_note_repeat(&mut self, track: TrackId, rate: Option<f64>) -> Result<(), String> {
+        self.midi_track(track)?;
+        if let Some((old, _)) = self.note_repeat.take() {
+            self.send(Command::NoteRepeat(old, 0.0));
+        }
+        if let Some(rate) = rate.filter(|r| *r >= 1.0) {
+            self.note_repeat = Some((track, rate));
+            self.send(Command::NoteRepeat(track, rate));
+        }
+        Ok(())
     }
 
     /// Play a pad of the drum machine of a track, or end it (velocity 0).
@@ -286,5 +314,26 @@ mod tests {
                 .load_kit(track, Path::new("/no/such.sounderkit"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn note_repeat_is_on_for_one_midi_track() {
+        let mut controller = crate::controller::offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let first = controller
+            .add_track(NewTrack::Midi(Some(drums.clone())), None)
+            .unwrap();
+        let second = controller
+            .add_track(NewTrack::Midi(Some(drums)), None)
+            .unwrap();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.set_note_repeat(audio, Some(240.0)).is_err());
+        controller.set_note_repeat(first, Some(240.0)).unwrap();
+        assert_eq!(controller.note_repeat(first), Some(240.0));
+        controller.set_note_repeat(second, Some(120.0)).unwrap();
+        assert_eq!(controller.note_repeat(first), None);
+        assert_eq!(controller.note_repeat(second), Some(120.0));
+        controller.set_note_repeat(second, None).unwrap();
+        assert_eq!(controller.note_repeat(second), None);
     }
 }

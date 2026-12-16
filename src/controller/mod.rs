@@ -190,6 +190,8 @@ pub struct Controller {
     /// The renders and the frozen tracks.
     mix: mixing::MixState,
     edits: edits::EditState,
+    /// The track with the note repeat on and the step length in ticks.
+    note_repeat: Option<(TrackId, f64)>,
 }
 
 impl Controller {
@@ -232,6 +234,7 @@ impl Controller {
             preview: browser::PreviewState::default(),
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
+            note_repeat: None,
         }
     }
 

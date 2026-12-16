@@ -778,10 +778,13 @@ fn automation_and_note_edits_need_no_allocation() {
     for i in 0..400 {
         match i {
             40 => handle.send(Command::PressSlot(audio, 0)).unwrap(),
+            // The note repeats at each sixteenth note while it is held.
+            50 => handle.send(Command::NoteRepeat(TrackId(1), 240.0)).unwrap(),
             60 => handle
                 .send(Command::TrackNote(TrackId(1), 64, 100))
                 .unwrap(),
             70 => handle.send(Command::TrackNote(TrackId(1), 64, 0)).unwrap(),
+            80 => handle.send(Command::NoteRepeat(TrackId(1), 0.0)).unwrap(),
             100 => {
                 // A manual change overrides the volume lane: a new graph without it.
                 project.track_mut(audio).unwrap().automation[0].overridden = true;

@@ -399,6 +399,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.set_step(clip, pad, index, velocity)
         }
         ConsoleCommand::Steps(clip) => views::print_steps(controller, clip),
+        ConsoleCommand::NoteRepeat(track, rate) => controller.set_note_repeat(track, rate),
         ConsoleCommand::Automation(owner) => views::print_automation(controller, owner),
         ConsoleCommand::AutoPoint(owner, target, position, value) => {
             let tick = position.ticks(controller.settings().time_signature);
