@@ -159,7 +159,7 @@ Transport bar, from left to right:
 | Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
-| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. The set tempo and the undo history do not change. |
+| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with a small pitch change while you hold), so the whole set moves. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
@@ -691,9 +691,14 @@ Arrangement recording ("● Rec" or `rec on` in the console):
   clip follows all tempo changes inside it: Sounder renders it again after
   each change of the tempo map. A jump into an audio clip after a tempo
   change starts at the correct place.
+- A looped warped clip with a tempo change inside it plays each loop pass at
+  the tempo of its place: the render holds all passes one after the other.
+  A clip that plays backwards keeps one pass for all tempos.
 - The snap of the Arrangement view and the loop range in bars follow the time
   signature changes: the grid counts from the bar line where a time signature
-  starts. The launch grid of the session clips and scenes does the same.
+  starts. The launch grid of the session clips and scenes does the same. The
+  clip editor of a timeline clip shows the bar lines of each time signature
+  and snaps to them. A slot clip uses the time signature of the project.
 
 ### Capture MIDI
 
@@ -722,7 +727,9 @@ Select an audio clip in the Arrangement view. The bar above the timeline shows
 its controls:
 
 - **Warp** and the original tempo. **Tempo?** finds the tempo of the audio and
-  turns warp on.
+  turns warp on. It finds 60 to 200 BPM and prefers tempos near 120 BPM. A
+  loop that is a whole number of 4/4 bars gets the exact tempo of its length.
+  If the result is half or double the real tempo, type the tempo.
 - **Warp mode**: Beats (drums), Tones (a melody or a voice), Texture (pads,
   noise), Re-Pitch (like a tape: the pitch changes with the tempo), Complex
   (full mixes).
@@ -851,7 +858,9 @@ take the signal of another track. The dynamics devices use it as their
 control signal, the vocoder uses it as its carrier. Right-click the device box → **Side-chain** → a track
 → a tap. The title of the box shows the source: `SC ← Drums`. For example,
 put a compressor on a pad and take the kick track as the side-chain: the pad
-gets quieter on each kick.
+gets quieter on each kick. A device in a chain of an audio effect rack can
+take a side-chain too. The devices in the chains of an instrument rack and in
+the pad chains of a drum machine cannot.
 
 **Track delay.** Each mixer strip has a delay field in milliseconds (−500 to
 500). A positive value plays the track later, a negative value earlier.

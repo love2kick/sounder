@@ -7,11 +7,13 @@
 //!   (the median around it plus a part of the mean), at least 50 ms after the
 //!   previous transient. A search in blocks of 1 ms puts it at the start of
 //!   the rise of the level.
-//! - The tempo is the beat period with the highest autocorrelation of a train
-//!   of equal pulses at the transients, from 60 to 200 BPM, weighted to
-//!   prefer tempos near 120 BPM. A loop of 1, 2, 4, 8 or 16 bars of 4/4 gets
-//!   the exact tempo of its length if that beat period correlates almost as
-//!   well.
+//! - The tempo is the beat period with the highest autocorrelation, from 60
+//!   to 200 BPM, weighted to prefer tempos near 120 BPM. The correlation of a
+//!   period is the mean of the period, two and four periods. Two signals give
+//!   an estimate each: a train of equal pulses at the transients, and the
+//!   onset strength. A loop of 1, 2, 4, 8 or 16 bars of 4/4 gets the exact
+//!   tempo of its length if that beat period correlates almost as well. See
+//!   [`tempo`] for the choice between the two estimates.
 //! - A drum hit is a transient with the kind from the energy in three
 //!   frequency bands in the 50 ms after it: low (kick), high (hi-hat) or else
 //!   a snare.
@@ -201,10 +203,65 @@ fn rise_start(signal: &[f32], end: usize, hop: usize, rate: u32) -> u64 {
 }
 
 /// Give the tempo of `buffer` in BPM, or `None` if it has no clear beat.
+///
+/// Two estimates run on the same lags: the pulse train of the transients
+/// (all hits count the same) and the onset strength itself (loud and dense
+/// hits count more). If both find a beat and they differ, the estimate with
+/// the clearer beat (its correlation for the energy) wins.
 pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
-    let rate = f64::from(buffer.sample_rate());
     let hop = hop(buffer.sample_rate());
-    // A train of equal pulses at the transients: soft and loud hits count the same.
+    let signal = mono(buffer);
+    let pulses = pulse_train(buffer, hop);
+    let envelope = onset_strength(&signal, hop);
+    let seconds = buffer.frames() as f64 / f64::from(buffer.sample_rate());
+    let hops_per_second = f64::from(buffer.sample_rate()) / hop as f64;
+    let a = estimate(&pulses, hops_per_second, seconds);
+    let b = estimate(&envelope, hops_per_second, seconds);
+    match (a, b) {
+        (Some(a), Some(b)) => Some(choose(a, b)),
+        (a, b) => a.or(b).map(|e| e.bpm),
+    }
+}
+
+/// Choose between two tempo estimates:
+///
+/// - If only one fits whole bars of the sample length, it wins: a loop is
+///   usually cut on bar lines.
+/// - An octave apart (one is about two times the other), the tempo nearer to
+///   120 BPM wins: both methods see the same beat, and half or double tempo
+///   is the usual error.
+/// - Else the clearer beat wins.
+fn choose(a: Estimate, b: Estimate) -> f64 {
+    if a.whole_bars != b.whole_bars {
+        return if a.whole_bars { a.bpm } else { b.bpm };
+    }
+    let ratio = a.bpm.max(b.bpm) / a.bpm.min(b.bpm);
+    if (ratio - 2.0).abs() < 0.08 {
+        let distance = |bpm: f64| (bpm / 120.0).log2().abs();
+        return if distance(b.bpm) < distance(a.bpm) {
+            b.bpm
+        } else {
+            a.bpm
+        };
+    }
+    if b.clarity > a.clarity { b.bpm } else { a.bpm }
+}
+
+/// A tempo estimate.
+#[derive(Debug, Clone, Copy)]
+struct Estimate {
+    /// The tempo in BPM.
+    bpm: f64,
+    /// The weighted correlation of the beat period for the energy of the
+    /// signal: higher is a clearer beat.
+    clarity: f64,
+    /// Tells if the sample is a whole number of 4/4 bars at `bpm`.
+    whole_bars: bool,
+}
+
+/// Give a train of equal pulses at the transients of `buffer` (and at its
+/// first frame), one value for each hop.
+fn pulse_train(buffer: &AudioBuffer, hop: usize) -> Vec<f32> {
     let mut strength = vec![0.0_f32; buffer.frames().div_ceil(hop)];
     for frame in std::iter::once(0).chain(transients(buffer, 0.5)) {
         let k = frame as usize / hop;
@@ -214,7 +271,14 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
             }
         }
     }
-    let hops_per_second = rate / hop as f64;
+    strength
+}
+
+/// Estimate the beat period of `strength` (one value for each hop, at
+/// `hops_per_second`) by its autocorrelation. `seconds` is the length of the
+/// sample: a loop of 1, 2, 4, 8 or 16 bars of 4/4 gets the exact tempo of its
+/// length if that beat period correlates almost as well as the best one.
+fn estimate(strength: &[f32], hops_per_second: f64, seconds: f64) -> Option<Estimate> {
     let lag_of = |bpm: f64| 60.0 / bpm * hops_per_second;
     // A short sample allows only shorter beat periods: half of its length at most.
     let (min_lag, max_lag) = (
@@ -244,19 +308,29 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
         let octaves = (bpm / 120.0).log2();
         (-0.5 * octaves * octaves).exp()
     };
+    // A beat also repeats at two and four beats (half a bar and a bar of
+    // 4/4): the mean correlation at these lags. It lowers a period of 3/4 or
+    // 3/2 beats, which can correlate well alone.
+    let metric = |lag: usize, value: f64| {
+        let more: Vec<f64> = [2, 4]
+            .into_iter()
+            .map(|k| k * lag)
+            .filter(|&l| l < centered.len() * 3 / 4)
+            .map(correlation)
+            .collect();
+        (value + more.iter().sum::<f64>()) / (1 + more.len()) as f64
+    };
     let free = (1..values.len() - 1)
         .filter(|&i| values[i] >= values[i - 1] && values[i] >= values[i + 1])
         .map(|i| {
+            let lag = min_lag + i;
             (
                 i,
-                values[i] * weight(60.0 * hops_per_second / (min_lag + i) as f64),
+                metric(lag, values[i]) * weight(60.0 * hops_per_second / lag as f64),
             )
         })
         .max_by(|a, b| a.1.total_cmp(&b.1));
 
-    // A loop of 1, 2, 4, 8 or 16 bars of 4/4 gets the exact tempo of that
-    // length if its beat period correlates almost as well as the best one.
-    let seconds = buffer.frames() as f64 / rate;
     let score_of = |bpm: f64| {
         let lag = lag_of(bpm) - min_lag as f64;
         let i = lag.floor();
@@ -267,18 +341,33 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
         let value = values[i as usize] * (1.0 - t) + values[i as usize + 1] * t;
         value * weight(bpm)
     };
-    let looped = [1.0, 2.0, 4.0, 8.0, 16.0]
+    let candidates: Vec<(f64, f64)> = [1.0, 2.0, 4.0, 8.0, 16.0]
         .into_iter()
         .map(|bars| bars * 4.0 * 60.0 / seconds)
         .filter(|bpm| (TEMPO_RANGE.0..=TEMPO_RANGE.1).contains(bpm))
         .map(|bpm| (bpm, score_of(bpm)))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
+        .collect();
+    // Of loop tempos with almost the best score, the one nearer to 120 BPM
+    // wins: 4 s is 1 bar at 60 BPM or 2 bars at 120 BPM, and the weight
+    // alone does not split a near tie.
+    let top = candidates.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+    let looped = candidates
+        .into_iter()
+        .filter(|c| c.1 >= 0.9 * top)
+        .min_by(|a, b| {
+            let distance = |bpm: f64| (bpm / 120.0).log2().abs();
+            distance(a.0).total_cmp(&distance(b.0))
+        });
     let score = free.map_or(0.0, |(_, score)| score);
     if let Some((bpm, loop_score)) = looped
         && loop_score > 0.0
         && loop_score >= 0.5 * score
     {
-        return Some(bpm);
+        return Some(Estimate {
+            bpm,
+            clarity: loop_score / energy,
+            whole_bars: true,
+        });
     }
     let (best, score) = free?;
     if score <= 0.1 * energy {
@@ -289,7 +378,11 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
     let (a, b, c) = (values[best - 1], values[best], values[best + 1]);
     let shift = 0.5 * (a - c) / (a - 2.0 * b + c);
     let lag = (min_lag + best) as f64 + if shift.is_finite() { shift } else { 0.0 };
-    Some(60.0 * hops_per_second / lag)
+    Some(Estimate {
+        bpm: 60.0 * hops_per_second / lag,
+        clarity: score / energy,
+        whole_bars: false,
+    })
 }
 
 /// Give the drum hits of `buffer`: its transients (and the first frame if it

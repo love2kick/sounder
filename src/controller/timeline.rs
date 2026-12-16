@@ -506,7 +506,7 @@ impl Controller {
             })
             .collect();
         for (clip, original, audio, tempo) in jobs {
-            let key = (clip, tempo.key(), audio.render_key());
+            let key = (clip, tempo.key(), audio.render_key_for(&tempo));
             if self.timeline.warp_pending.contains(&key) {
                 continue;
             }
@@ -543,7 +543,7 @@ impl Controller {
                 project.change_clip(clip, |clip| {
                     let start = clip.start();
                     if let TimelineContent::Audio(audio) = &mut clip.content
-                        && audio.render_key() == stretched.key
+                        && audio.render_key_for(&stretched.tempo) == stretched.key
                         && (audio.warp.is_none()
                             || stretched.tempo == audio.clip_tempo(&timeline, start))
                         && audio.clip.source.same_data(&original)

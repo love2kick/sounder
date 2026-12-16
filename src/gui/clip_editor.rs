@@ -58,7 +58,7 @@ use eframe::egui::{
 };
 use sounder_core::level::gain_to_db;
 use sounder_core::midi::{ControlKind, Scale};
-use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TimeSignature};
+use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 use sounder_dsp::param::note_name;
 use sounder_engine::{LaunchMode, TrackId};
 use sounder_model::automation::lane;
@@ -319,6 +319,9 @@ enum ValueDrag {
 pub struct ClipEditorUi {
     /// The clip in the editor.
     clip: Option<ClipRef>,
+    /// The bar lines of the clip: the time signatures of the tempo map over a
+    /// timeline clip, or one time signature for a slot clip.
+    meter: Meter,
     /// The clip of the last frame, to center the view on a new clip.
     shown: Option<ClipRef>,
     /// The zoom in points for one quarter note.
@@ -444,6 +447,7 @@ impl Default for ClipEditorUi {
     fn default() -> Self {
         Self {
             clip: None,
+            meter: Meter::default(),
             shown: None,
             zoom: DEFAULT_ZOOM,
             scroll: 0.0,
@@ -619,9 +623,21 @@ impl ClipEditorUi {
         self.pitch_scroll = (place * row - anchor).clamp(0.0, max);
     }
 
-    /// Give `tick` on the grid (the nearest step) if the snap is on.
+    /// Give `tick` on the grid (the nearest step) if the snap is on. The grid
+    /// counts from the bar line of the time signature at `tick`.
     fn snapped(&self, tick: f64, signature: TimeSignature) -> f64 {
-        snap_tick(tick, self.snap_step(signature))
+        if !self.snap {
+            return tick.round();
+        }
+        let (origin, signature) = self.meter.at(tick).unwrap_or((0.0, signature));
+        let Some(step) = self.step(signature) else {
+            return tick.round();
+        };
+        let line = origin + snap_tick(tick - origin, Some(step));
+        match self.meter.next_change(tick) {
+            Some(next) if line > next || next - tick < (tick - line).abs() => next,
+            _ => line,
+        }
     }
 
     /// The length of a new note: the last length that the user set, else one
@@ -659,6 +675,48 @@ impl ClipEditorUi {
     /// Tell if a pitch is in the scale, or `None` without the scale highlight.
     fn in_scale(&self, pitch: u8) -> Option<bool> {
         self.scale_on.then(|| self.scale.contains(self.root, pitch))
+    }
+}
+
+/// The time signatures over a clip, in ticks from the clip start.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Meter {
+    /// Each part: its first tick, the tick of its bar origin and its time
+    /// signature. The first part starts at 0. Empty: the project time
+    /// signature from tick 0.
+    parts: Vec<(f64, f64, TimeSignature)>,
+}
+
+impl Meter {
+    /// The time signatures of `timeline` over a clip from `start` for `length` ticks.
+    fn of(timeline: &TempoTimeline, start: f64, length: f64) -> Self {
+        let first = timeline.state_at(start);
+        let parts = std::iter::once((0.0, first.bar_origin - start, first.signature))
+            .chain(
+                timeline
+                    .changes()
+                    .iter()
+                    .filter(|c| c.tick > start && c.tick < start + length)
+                    .filter(|c| c.state.bar_origin == c.tick)
+                    .map(|c| (c.tick - start, c.tick - start, c.state.signature)),
+            )
+            .collect();
+        Self { parts }
+    }
+
+    /// The bar origin and the time signature at `tick`, or `None` without parts.
+    fn at(&self, tick: f64) -> Option<(f64, TimeSignature)> {
+        self.parts
+            .iter()
+            .take_while(|p| p.0 <= tick)
+            .last()
+            .or(self.parts.first())
+            .map(|p| (p.1, p.2))
+    }
+
+    /// The tick of the next time signature change after `tick`.
+    fn next_change(&self, tick: f64) -> Option<f64> {
+        self.parts.iter().map(|p| p.0).find(|&from| from > tick)
     }
 }
 
@@ -777,8 +835,25 @@ pub fn show(
     state.play = controller.clip_play_position(clip);
     header(ui, controller, state, clip, track, follow, actions);
     ui.separator();
-    let signature = controller.settings().time_signature;
     let midi = controller.midi_clip(clip);
+    state.meter = match (clip, &midi) {
+        (ClipRef::Timeline(id), Some((_, midi))) => controller
+            .project()
+            .clip(id)
+            .map(|(_, c)| {
+                Meter::of(
+                    &controller.tempo_timeline(48_000.0),
+                    c.start(),
+                    midi.length(),
+                )
+            })
+            .unwrap_or_default(),
+        _ => Meter::default(),
+    };
+    let signature = state
+        .meter
+        .at(0.0)
+        .map_or(controller.settings().time_signature, |m| m.1);
     let slot = match clip {
         ClipRef::Slot(track, scene) => controller.project().slot(track, scene),
         ClipRef::Timeline(_) => None,
@@ -1817,7 +1892,7 @@ fn note_area(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     draw_rows(&painter, grid, state);
-    draw_beats(&painter, grid, signature, midi.length());
+    draw_beats(&painter, grid, &state.meter, signature, midi.length());
     for (ghost, _, foreign) in ghosts {
         if let Some(ghost_rect) = grid.note_rect(ghost).filter(|r| r.intersects(rect)) {
             let color = if *foreign {
@@ -2343,30 +2418,42 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
     painter.extend(Shape::dashed_line(&corners, stroke, 3.0, 2.0));
 }
 
-/// Draw the bar and beat lines of the clip.
-fn draw_beats(painter: &egui::Painter, grid: &Grid, signature: TimeSignature, length: f64) {
-    let beat = f64::from(signature.ticks_per_beat());
-    let bar = f64::from(signature.ticks_per_bar());
-    let first = (grid.axis.tick_of(grid.rect.left()) / beat)
-        .floor()
-        .max(0.0) as u64;
-    let last = (grid.axis.tick_of(grid.rect.right()) / beat).ceil() as u64;
-    if beat * grid.axis.points_per_tick < 4.0 {
-        return;
-    }
-    for index in first..=last {
-        let tick = index as f64 * beat;
-        if tick > length {
-            break;
+/// Draw the bar and beat lines of the clip. Each part of `meter` counts its
+/// lines from its own bar origin. An empty meter uses `signature`.
+fn draw_beats(
+    painter: &egui::Painter,
+    grid: &Grid,
+    meter: &Meter,
+    signature: TimeSignature,
+    length: f64,
+) {
+    let single = [(0.0, 0.0, signature)];
+    let parts: &[(f64, f64, TimeSignature)] = if meter.parts.is_empty() {
+        &single
+    } else {
+        &meter.parts
+    };
+    let left = grid.axis.tick_of(grid.rect.left()).max(0.0);
+    let right = grid.axis.tick_of(grid.rect.right()).min(length);
+    for (index, &(from, origin, signature)) in parts.iter().enumerate() {
+        let to = parts.get(index + 1).map_or(right, |p| p.0.min(right));
+        let beat = f64::from(signature.ticks_per_beat());
+        let bar = f64::from(signature.ticks_per_bar());
+        if to < left || beat * grid.axis.points_per_tick < 4.0 {
+            continue;
         }
-        let x = grid.axis.x_of(tick);
-        let strong = tick % bar == 0.0;
-        let alpha = if strong { 60 } else { 25 };
-        painter.vline(
-            x,
-            grid.rect.y_range(),
-            Stroke::new(1.0, Color32::from_white_alpha(alpha)),
-        );
+        let first = ((from.max(left) - origin) / beat).ceil() as i64;
+        let last = ((to - origin) / beat).floor() as i64;
+        for index in first..=last {
+            let tick = origin + index as f64 * beat;
+            let strong = ((tick - origin) % bar).abs() < 1e-6;
+            let alpha = if strong { 60 } else { 25 };
+            painter.vline(
+                grid.axis.x_of(tick),
+                grid.rect.y_range(),
+                Stroke::new(1.0, Color32::from_white_alpha(alpha)),
+            );
+        }
     }
 }
 
@@ -3259,6 +3346,35 @@ mod tests {
             moved_notes(&[note(0.0, 240.0, 60)], drag, 3_840.0)[0].length,
             1.0
         );
+    }
+
+    #[test]
+    fn snap_follows_time_signature_changes_over_a_timeline_clip() {
+        // 4/4 from tick 0, 3/4 from tick 3840 (bar 2). The clip starts at tick 1920.
+        let timeline = TempoTimeline::new(
+            48_000.0,
+            120.0,
+            TimeSignature::default(),
+            &[],
+            &[(3_840.0, TimeSignature::new(3, 4).unwrap())],
+        );
+        let state = ClipEditorUi {
+            grid: EditGrid::Bar,
+            meter: Meter::of(&timeline, 1_920.0, 7_680.0),
+            ..ClipEditorUi::default()
+        };
+        let signature = TimeSignature::default();
+        // The 4/4 part counts from -1920 (tick 0): its next bar line is the change.
+        assert_eq!(state.snapped(500.0, signature), 1_920.0);
+        // The 3/4 bars start at 1920 (clip ticks): 1920, 4800, 7680.
+        assert_eq!(state.snapped(4_500.0, signature), 4_800.0);
+        assert_eq!(state.snapped(7_000.0, signature), 7_680.0);
+        // A slot clip has no meter: bars of the project time signature.
+        let slot = ClipEditorUi {
+            grid: EditGrid::Bar,
+            ..ClipEditorUi::default()
+        };
+        assert_eq!(slot.snapped(4_500.0, signature), 3_840.0);
     }
 
     #[test]

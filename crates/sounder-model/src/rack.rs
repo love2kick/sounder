@@ -256,6 +256,32 @@ pub fn find_device(list: &[DeviceModel], id: DeviceId) -> Option<&DeviceModel> {
     })
 }
 
+/// Give the side-chain inputs of the devices in `list` and in the racks in it.
+pub fn sidechains(list: &[DeviceModel]) -> Vec<crate::routing::Sidechain> {
+    list.iter()
+        .flat_map(|device| {
+            let nested = device
+                .rack
+                .iter()
+                .flat_map(|rack| &rack.chains)
+                .flat_map(|chain| sidechains(&chain.devices));
+            device.sidechain.into_iter().chain(nested)
+        })
+        .collect()
+}
+
+/// Remove the side-chain inputs from the track `track` in `list` and in the racks in it.
+pub fn remove_sidechains(list: &mut [DeviceModel], track: crate::TrackId) {
+    for device in list {
+        if device.sidechain.is_some_and(|s| s.track == track) {
+            device.sidechain = None;
+        }
+        for chain in device.rack.iter_mut().flat_map(|rack| &mut rack.chains) {
+            remove_sidechains(&mut chain.devices, track);
+        }
+    }
+}
+
 /// Find a device in a device list or in the racks in it, for a change.
 pub fn find_device_mut(list: &mut [DeviceModel], id: DeviceId) -> Option<&mut DeviceModel> {
     for device in list.iter_mut() {

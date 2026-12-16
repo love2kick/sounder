@@ -501,7 +501,8 @@ pub fn compile_with(
                     TimelineContent::Audio(audio) => {
                         let model = audio.playback();
                         if model.sample_rate == sample_rate {
-                            let player = ClipPlayer::new(model.source, model.params, rate);
+                            let mut player = ClipPlayer::new(model.source, model.params, rate);
+                            player.set_follows_tempo(audio.warp.is_some());
                             players.push((clip.id, player));
                         }
                     }
@@ -817,7 +818,7 @@ impl RenderGraph {
                 let delay = at.saturating_sub(tap_latency(source, sidechain.tap));
                 track
                     .devices
-                    .connect_sidechain(device, source, sidechain.tap, delay);
+                    .connect_sidechain(&device, source, sidechain.tap, delay);
             }
         }
         let returns_at = routing.master;
@@ -833,7 +834,7 @@ impl RenderGraph {
                     continue;
                 };
                 let delay = (at + before).saturating_sub(tap_latency(source, sidechain.tap));
-                chain.connect_sidechain(device, source, sidechain.tap, delay);
+                chain.connect_sidechain(&device, source, sidechain.tap, delay);
             }
         }
     }
@@ -851,6 +852,16 @@ impl RenderGraph {
         for track in &mut self.tracks {
             for (_, player) in &mut track.players {
                 player.set_tempo_timeline(shared.clone());
+            }
+        }
+    }
+
+    /// Read the warped timeline clips at `speed` frames for each sample: the
+    /// tempo nudge. 1 is the normal speed.
+    pub fn set_read_speed(&mut self, speed: f64) {
+        for track in &mut self.tracks {
+            for (_, player) in &mut track.players {
+                player.set_speed(speed);
             }
         }
     }
@@ -1552,7 +1563,7 @@ impl RenderGraph {
             .chain(std::iter::once(&mut self.master_devices))
             .filter(|chain| chain.has_side_inputs())
         {
-            chain.fill_side_inputs(frames, |source, tap| &tracks[source].taps[tap_slot(tap)]);
+            chain.fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
         }
 
         self.read_channel_automation(input.transports[0].position, true, Lanes::Returns);
@@ -1757,7 +1768,7 @@ fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
     tracks[index].ext_in = external;
     if tracks[index].devices.has_side_inputs() {
         let mut devices = std::mem::take(&mut tracks[index].devices);
-        devices.fill_side_inputs(frames, |source, tap| &tracks[source].taps[tap_slot(tap)]);
+        devices.fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
         tracks[index].devices = devices;
     }
 }
@@ -2467,6 +2478,40 @@ mod tests {
             let mut graph = compile(&project, RATE);
             let out = last(&mut graph, &mut playing_transport(), 10_000);
             assert!((out - expected).abs() < 1e-3, "{source_level}: {out}");
+        }
+    }
+
+    #[test]
+    fn sidechain_reaches_a_gate_in_a_rack() {
+        use sounder_model::{AudioInput, DeviceKind, Sidechain, Tap};
+        for (source_level, expected) in [(0.0, 0.0), (0.3, 0.8)] {
+            let mut project = Project::new();
+            let pad = add_constant_track(&mut project, 0.5, 0.0);
+            let source = add_constant_track(&mut project, source_level, 0.0);
+            let params = sounder_dsp::param::defaults(&sounder_dsp::effects::gate::PARAMS);
+            let gate = project
+                .add_device(ChannelTarget::Track(pad), DeviceKind::Gate, params)
+                .unwrap();
+            let rack_params = sounder_dsp::param::defaults(crate::rack::rack_params());
+            project
+                .group_device(gate, DeviceKind::AudioRack, rack_params)
+                .unwrap();
+            let sidechain = Sidechain {
+                track: source,
+                tap: Tap::PostMixer,
+            };
+            project.set_sidechain(gate, Some(sidechain)).unwrap();
+            let mut graph = compile(&project, RATE);
+            let out = last(&mut graph, &mut playing_transport(), 10_000);
+            assert!((out - expected).abs() < 1e-3, "{source_level}: {out}");
+
+            // The side-chain in the rack counts for the cycle check.
+            let input = AudioInput {
+                track: pad,
+                tap: Tap::PostMixer,
+            };
+            let err = project.set_audio_input(source, Some(input)).unwrap_err();
+            assert!(err.contains("cycle"), "{err}");
         }
     }
 

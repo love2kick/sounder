@@ -599,17 +599,8 @@ impl Project {
                 track.routing.audio_input = None;
             }
         }
-        let master = &mut self.master_devices;
-        let chains = self
-            .tracks
-            .iter_mut()
-            .flat_map(|t| &mut t.devices)
-            .chain(self.returns.iter_mut().flat_map(|r| &mut r.devices))
-            .chain(master.iter_mut());
-        for device in chains {
-            if device.sidechain.is_some_and(|s| s.track == id) {
-                device.sidechain = None;
-            }
+        for (_, chain) in self.chains_mut() {
+            crate::rack::remove_sidechains(chain, id);
         }
         Some(removed)
     }
@@ -695,10 +686,14 @@ impl Project {
             .map(|input| input.track)
             .into_iter()
             .chain(
-                track
-                    .devices
-                    .iter()
-                    .filter_map(|d| d.sidechain)
+                std::iter::once(&track.devices)
+                    .chain(
+                        track
+                            .instrument
+                            .iter()
+                            .flat_map(InstrumentModel::device_lists),
+                    )
+                    .flat_map(|list| crate::rack::sidechains(list))
                     .map(|s| s.track),
             );
         sources.extend(inputs.filter_map(|id| self.track_index(id)));

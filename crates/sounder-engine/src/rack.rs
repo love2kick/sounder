@@ -243,6 +243,16 @@ impl Rack {
         }
     }
 
+    /// The device chains of the rack chains, in chain order.
+    pub(crate) fn chain_devices(&self) -> impl Iterator<Item = &DeviceChain> {
+        self.chains.iter().map(|c| &c.devices)
+    }
+
+    /// The device chains of the rack chains, for a change.
+    pub(crate) fn chain_devices_mut(&mut self) -> impl Iterator<Item = &mut DeviceChain> {
+        self.chains.iter_mut().map(|c| &mut c.devices)
+    }
+
     /// Process a block of an audio effect rack in place. Does not allocate.
     pub(crate) fn process_block(&mut self, frames: &mut [(f32, f32)]) {
         for part in frames.chunks_mut(MAX_BLOCK) {

@@ -675,7 +675,13 @@ fn timeline_clips_and_warp_need_no_allocation() {
                 .unwrap();
             graphs_sent += 1;
         }
+        if i == 150 {
+            // A tempo nudge: the warped clip reads its render faster.
+            handle.send(Command::SetTempo(123.6)).unwrap();
+            handle.send(Command::SetReadSpeed(1.03)).unwrap();
+        }
         if i == 200 {
+            handle.send(Command::SetReadSpeed(1.0)).unwrap();
             handle.send(Command::SetTempo(97.0)).unwrap();
             handle.send(Command::Locate(3_000.0)).unwrap();
         }
@@ -1095,6 +1101,22 @@ fn routing_needs_no_allocation() {
         tap: sounder_model::Tap::PostFx,
     };
     project.set_sidechain(gate, Some(source)).unwrap();
+    // A second gate in an audio rack with a side-chain.
+    let racked = project
+        .add_device(
+            ChannelTarget::Track(ids[2]),
+            DeviceKind::Gate,
+            defaults(device_params(DeviceKind::Gate)),
+        )
+        .unwrap();
+    project
+        .group_device(
+            racked,
+            DeviceKind::AudioRack,
+            defaults(device_params(DeviceKind::AudioRack)),
+        )
+        .unwrap();
+    project.set_sidechain(racked, Some(source)).unwrap();
     let resample = project.add_track("Resample");
     let input = sounder_model::AudioInput {
         track: group,

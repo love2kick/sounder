@@ -15,27 +15,57 @@ use sounder_model::{AudioTimelineClip, ClipSource, ClipTempo, Stretched};
 pub const BEATS_SENSITIVITY: f32 = 0.5;
 
 /// Render `original` with the settings of `audio` for the project tempo `tempo` over the clip.
+///
+/// A looped clip with a tempo change inside it gets all loop passes one after
+/// the other (see [`AudioTimelineClip::unrolls`]).
 pub fn render(audio: &AudioTimelineClip, original: &AudioBuffer, tempo: &ClipTempo) -> Stretched {
-    let plan = audio.render_plan(tempo);
     let transients = if audio.warp_mode == WarpMode::Beats {
         onset::transients(original, BEATS_SENSITIVITY)
     } else {
         Vec::new()
     };
-    let map = TimeMap::new(plan.points, plan.end_slope);
-    let buffer = warp::render(
-        original,
-        &map,
-        plan.frames,
-        audio.warp_mode,
-        audio.transpose,
-        &transients,
-    );
+    let passes = audio.pass_plans(tempo);
+    let plans = if passes.is_empty() {
+        vec![audio.render_plan(tempo)]
+    } else {
+        passes
+    };
+    let parts: Vec<AudioBuffer> = plans
+        .into_iter()
+        .map(|plan| {
+            let map = TimeMap::new(plan.points, plan.end_slope);
+            warp::render(
+                original,
+                &map,
+                plan.frames,
+                audio.warp_mode,
+                audio.transpose,
+                &transients,
+            )
+        })
+        .collect();
     Stretched {
         tempo: tempo.clone(),
-        key: audio.render_key(),
-        source: ClipSource::Memory(Arc::new(buffer)),
+        key: audio.render_key_for(tempo),
+        source: ClipSource::Memory(Arc::new(join(original, parts))),
     }
+}
+
+/// Join the buffers `parts` one after the other. An empty list gives an empty
+/// buffer with the channels and the rate of `original`.
+fn join(original: &AudioBuffer, mut parts: Vec<AudioBuffer>) -> AudioBuffer {
+    if parts.len() == 1 {
+        return parts.remove(0);
+    }
+    let channels = (0..original.channel_count())
+        .map(|c| {
+            parts
+                .iter()
+                .flat_map(|part| part.channel(c).unwrap_or_default().iter().copied())
+                .collect()
+        })
+        .collect();
+    AudioBuffer::new(original.sample_rate(), channels)
 }
 
 #[cfg(test)]
@@ -114,5 +144,43 @@ mod tests {
                 .frames(),
             48_000
         );
+    }
+
+    #[test]
+    fn a_looped_clip_renders_each_pass_for_its_tempo() {
+        // One beat of audio at 60 BPM (48000 frames), looped for 3 beats.
+        let mut audio = clip(48_000);
+        let ClipSource::Memory(original) = audio.clip.source.clone() else {
+            unreachable!()
+        };
+        audio.warp = Some(60.0);
+        audio.warp_mode = WarpMode::RePitch;
+        audio.clip.params.looped = true;
+        audio.clip.params.loop_length = 2_880.0;
+        // 60 BPM for the first pass, then 120 BPM: 48000 + 2 × 24000 frames.
+        let tempo = ClipTempo {
+            start: 60.0,
+            changes: vec![(960.0, 120.0)],
+        };
+        assert!(audio.unrolls(&tempo));
+        let plans = audio.pass_plans(&tempo);
+        assert_eq!(
+            plans.iter().map(|p| p.frames).collect::<Vec<_>>(),
+            [48_000, 24_000, 24_000]
+        );
+        let done = render(&audio, &original, &tempo);
+        assert_eq!(done.source.frames(), 96_000);
+        audio.stretched = Some(done);
+        assert!(audio.is_rendered(&tempo));
+        let playback = audio.playback();
+        assert!(!playback.params.looped);
+        assert_eq!(playback.params.content_frames(), 96_000);
+
+        // A new loop length needs a new render.
+        audio.clip.params.loop_length = 1_920.0;
+        assert!(!audio.is_rendered(&tempo));
+        // Without a tempo change the clip keeps one pass and loops it.
+        assert!(!audio.unrolls(&ClipTempo::constant(60.0)));
+        assert!(audio.pass_plans(&ClipTempo::constant(60.0)).is_empty());
     }
 }

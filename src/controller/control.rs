@@ -164,8 +164,10 @@ impl Controller {
             return;
         }
         self.tempo_tools.nudge = direction;
-        let bpm = self.settings.tempo * (1.0 + NUDGE * f64::from(direction));
-        self.send(Command::SetTempo(bpm));
+        let speed = 1.0 + NUDGE * f64::from(direction);
+        self.send(Command::SetTempo(self.settings.tempo * speed));
+        // The warped clips read their render faster or slower: no new render.
+        self.send(Command::SetReadSpeed(speed));
     }
 
     // --- Undo history ---

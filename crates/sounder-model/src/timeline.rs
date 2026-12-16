@@ -88,6 +88,15 @@ impl ClipTempo {
         self.changes.last().map_or(self.start, |c| c.1)
     }
 
+    /// The tempo at `tick` ticks from the clip start in BPM.
+    fn at(&self, tick: f64) -> f64 {
+        self.changes
+            .iter()
+            .take_while(|c| c.0 <= tick)
+            .last()
+            .map_or(self.start, |c| c.1)
+    }
+
     /// Give a key of the tempo values.
     pub fn key(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -211,20 +220,106 @@ impl AudioTimelineClip {
         hasher.finish()
     }
 
+    /// Give the render key for the project tempo `tempo`: [`AudioTimelineClip::render_key`],
+    /// plus the loop settings when the render repeats the loop content
+    /// (see [`AudioTimelineClip::unrolls`]).
+    pub fn render_key_for(&self, tempo: &ClipTempo) -> u64 {
+        let key = self.render_key();
+        if !self.unrolls(tempo) {
+            return key;
+        }
+        let p = &self.clip.params;
+        let mut hasher = DefaultHasher::new();
+        (key, p.source_start, p.source_end, p.loop_offset).hash(&mut hasher);
+        p.loop_length.to_bits().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Tell if a render for `tempo` holds all loop passes one after the other:
+    /// a looped warped clip with a tempo change inside it. Each pass then has
+    /// the tempo of its own place. A clip that plays backwards keeps one pass.
+    pub fn unrolls(&self, tempo: &ClipTempo) -> bool {
+        let p = &self.clip.params;
+        self.warp.is_some() && p.looped && !p.reverse && !tempo.changes.is_empty()
+    }
+
     /// Tell if the rendered audio fits the settings and the project tempo `tempo`.
     pub fn is_rendered(&self, tempo: &ClipTempo) -> bool {
         self.stretched.as_ref().is_some_and(|s| {
-            s.key == self.render_key() && (self.warp.is_none() || s.tempo == *tempo)
+            s.key == self.render_key_for(tempo) && (self.warp.is_none() || s.tempo == *tempo)
         })
     }
 
     /// Give the tempo of `timeline` over this clip when it starts at `start` ticks.
+    ///
+    /// A looped clip covers its loop length, other clips the full source.
     pub fn clip_tempo(&self, timeline: &TempoTimeline, start: f64) -> ClipTempo {
         if self.warp.is_none() {
             return ClipTempo::constant(timeline.tempo_at(start));
         }
-        let length = self.tick_of(self.clip.source.frames() as f64, timeline.tempo_at(start));
+        let length = if self.clip.params.looped {
+            self.clip.params.loop_length
+        } else {
+            self.tick_of(self.clip.source.frames() as f64, timeline.tempo_at(start))
+        };
         ClipTempo::of(timeline, start, length)
+    }
+
+    /// Give one render plan for each loop pass of an unrolled render (see
+    /// [`AudioTimelineClip::unrolls`]). The output frames of each plan start at 0.
+    pub fn pass_plans(&self, tempo: &ClipTempo) -> Vec<RenderPlan> {
+        let (Some(bpm), true) = (self.warp, self.unrolls(tempo)) else {
+            return Vec::new();
+        };
+        let p = &self.clip.params;
+        let rate = self.clip.sample_rate;
+        let content_start = self.tick_of(p.source_start as f64, bpm);
+        let content = self.tick_of(p.source_end as f64, bpm) - content_start;
+        if content <= 1.0 {
+            return Vec::new();
+        }
+        let anchors: Vec<f64> = self.anchors().into_iter().map(|(_, tick)| tick).collect();
+        let mut plans = Vec::new();
+        let mut clip_tick = 0.0;
+        let mut offset =
+            (self.tick_of((p.source_start + p.loop_offset) as f64, bpm) - content_start) % content;
+        while clip_tick < p.loop_length - 1e-6 {
+            let length = (content - offset).min(p.loop_length - clip_tick);
+            let first = content_start + offset;
+            let out_start = tempo.frames(rate, clip_tick).round();
+            // The content ticks of the pass: its ends, the warp anchors and the tempo changes.
+            let mut ticks: Vec<f64> = anchors
+                .iter()
+                .copied()
+                .filter(|&tick| tick > first && tick < first + length)
+                .chain(
+                    tempo
+                        .changes
+                        .iter()
+                        .filter(|c| c.0 > clip_tick && c.0 < clip_tick + length)
+                        .map(|c| first + c.0 - clip_tick),
+                )
+                .chain([first, first + length])
+                .collect();
+            ticks.sort_by(f64::total_cmp);
+            ticks.dedup_by(|b, a| (*a - *b).abs() < 1e-9);
+            let points = ticks
+                .iter()
+                .map(|&tick| {
+                    let out = tempo.frames(rate, clip_tick + tick - first) - out_start;
+                    (out, self.frame_of(tick, bpm))
+                })
+                .collect();
+            let end = clip_tick + length;
+            plans.push(RenderPlan {
+                points,
+                end_slope: frames_per_tick(rate, bpm) / frames_per_tick(rate, tempo.at(end)),
+                frames: (tempo.frames(rate, end).round() - out_start).max(0.0) as usize,
+            });
+            clip_tick = end;
+            offset = 0.0;
+        }
+        plans
     }
 
     /// Give the plan of a render for the project tempo `tempo` over the clip.
@@ -275,11 +370,28 @@ impl AudioTimelineClip {
         let Some(stretched) = self
             .stretched
             .as_ref()
-            .filter(|s| self.needs_render() && s.key == self.render_key())
+            .filter(|s| self.needs_render() && s.key == self.render_key_for(&s.tempo))
         else {
             return self.clip.clone();
         };
         let tempo = &stretched.tempo;
+        if self.unrolls(tempo) {
+            // The render holds all passes: it plays one time from its start.
+            let frames = stretched.source.frames();
+            let params = crate::clip::ClipParams {
+                source_start: 0,
+                source_end: frames,
+                looped: false,
+                loop_offset: 0,
+                seam_fade: 0,
+                ..self.clip.params
+            };
+            return ClipModel {
+                source: stretched.source.clone(),
+                sample_rate: self.clip.sample_rate,
+                params: params.clamped(frames),
+            };
+        }
         let rate = self.clip.sample_rate;
         let scale = |frames: u64| {
             if self.warp.is_some() {

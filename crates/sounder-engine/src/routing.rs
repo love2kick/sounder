@@ -87,17 +87,17 @@ impl Routing {
                     routes[output].members.push(index);
                 }
             }
+            // Also the devices in the chains of audio racks.
             let sidechains = tracks
                 .iter()
-                .flat_map(|t| &t.devices)
-                .chain(project.returns().iter().flat_map(|r| &r.devices))
-                .chain(
+                .map(|t| t.devices.as_slice())
+                .chain(project.returns().iter().map(|r| r.devices.as_slice()))
+                .chain(std::iter::once(
                     project
                         .devices(sounder_model::ChannelTarget::Master)
                         .unwrap_or_default(),
-                )
-                .filter(|d| d.kind.takes_sidechain())
-                .filter_map(|d| d.sidechain);
+                ))
+                .flat_map(sounder_model::rack::sidechains);
             for sidechain in sidechains {
                 if let Some(source) = index_of(sidechain.track) {
                     taps[source][tap_slot(sidechain.tap)] = true;

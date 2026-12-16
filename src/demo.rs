@@ -40,7 +40,8 @@ pub fn find_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use sounder_io::import::{ImportOptions, import_audio_file};
+    use sounder_core::buffer::AudioBuffer;
+    use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
     use sounder_model::{AutomationTarget, InstrumentKind, LoadedProject, TimelineContent};
 
     use super::*;
@@ -132,6 +133,50 @@ mod tests {
         for file in looped {
             let audio = import_audio_file(&file, &options).unwrap();
             assert_eq!(audio.frames % frames_per_bar, 0, "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn tempo_detection_finds_the_tempo_of_each_demo_loop() {
+        // Phase 29 found 60 BPM for the percussion loop and no beat for the
+        // main drums. Both sample rates of the import must give 120 BPM.
+        for rate in [44_100, 48_000] {
+            let options = ImportOptions {
+                sample_rate: rate,
+                cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+                stream_threshold: u64::MAX,
+            };
+            for name in [
+                "bass_sounder_120",
+                "beat_funky_120",
+                "drums_main_120",
+                "hats_filtered_120",
+                "perc_crossed_120",
+            ] {
+                let file = source_dir().join("audio").join(format!("{name}.wav"));
+                let audio = import_audio_file(&file, &options).unwrap();
+                let ImportedSource::Memory(buffer) = audio.source else {
+                    panic!("{name} is not in memory");
+                };
+                let bpm = sounder_dsp::onset::tempo(&buffer);
+                assert_eq!(bpm, Some(120.0), "{name} at {rate} Hz");
+                let cut = AudioBuffer::new(
+                    rate,
+                    (0..buffer.channel_count())
+                        .map(|c| buffer.channel(c).unwrap()[..rate as usize * 7 / 2].to_vec())
+                        .collect(),
+                );
+                // A cut of 7 beats has no whole bars: the free estimate. The
+                // filtered hats and the percussion loop have accents on 3/4 and
+                // 3/2 beats, and their short cuts still fail (see the plan notes).
+                if !name.starts_with("hats") && !name.starts_with("perc") {
+                    let bpm = sounder_dsp::onset::tempo(&cut).unwrap_or(0.0);
+                    assert!(
+                        (bpm - 120.0).abs() < 1.5,
+                        "a cut of {name} at {rate} Hz: {bpm}"
+                    );
+                }
+            }
         }
     }
 }

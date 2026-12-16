@@ -62,6 +62,9 @@ pub struct TransportFrame {
 struct Voice {
     /// The frame from the clip start. A negative frame is before the clip.
     frame: i64,
+    /// The part of a frame after `frame`, from 0 to 1, while the player reads
+    /// at a speed other than 1.
+    frac: f64,
     envelope: SmoothedValue,
 }
 
@@ -69,6 +72,7 @@ impl Voice {
     fn silent(ramp: u32) -> Self {
         Self {
             frame: 0,
+            frac: 0.0,
             envelope: SmoothedValue::new(0.0, ramp),
         }
     }
@@ -96,6 +100,13 @@ pub struct ClipPlayer {
     /// The tempo map of a timeline clip, or `None` without tempo changes.
     /// It gives the frame position after a jump.
     timeline: Option<Arc<TempoTimeline>>,
+    /// The frames of a looped clip on the tempo map `timeline`, or `None`
+    /// for the length at the tempo of the transport.
+    map_region: Option<u64>,
+    /// Tells if the clip follows the tempo (a warped clip): it then reads at `speed`.
+    follows_tempo: bool,
+    /// The read speed in frames for each sample. See [`ClipPlayer::set_speed`].
+    speed: f64,
 }
 
 impl ClipPlayer {
@@ -114,6 +125,9 @@ impl ClipPlayer {
             hinted_chunk: None,
             declick,
             timeline: None,
+            map_region: None,
+            follows_tempo: false,
+            speed: 1.0,
         };
         player.set_params(params);
         player
@@ -123,6 +137,35 @@ impl ClipPlayer {
     /// the tempo of the transport (`None`).
     pub(crate) fn set_tempo_timeline(&mut self, timeline: Option<Arc<TempoTimeline>>) {
         self.timeline = timeline;
+        self.update_map_region();
+    }
+
+    /// Tell the player that its audio follows the tempo (a warped clip).
+    pub(crate) fn set_follows_tempo(&mut self, follows: bool) {
+        self.follows_tempo = follows;
+        if !follows {
+            self.speed = 1.0;
+        }
+    }
+
+    /// Read `speed` frames for each sample if the clip follows the tempo. A
+    /// tempo nudge uses it: the render of the set tempo plays faster or
+    /// slower, so the clip stays on the grid without a new render.
+    pub(crate) fn set_speed(&mut self, speed: f64) {
+        if self.follows_tempo {
+            self.speed = speed;
+        }
+    }
+
+    /// Find the frames of a looped clip on the tempo map: the loop length can
+    /// cross tempo changes.
+    fn update_map_region(&mut self) {
+        let p = &self.params;
+        self.map_region = self.timeline.as_ref().filter(|_| p.looped).map(|map| {
+            (map.ticks_to_samples(p.start + p.loop_length) - map.ticks_to_samples(p.start))
+                .round()
+                .max(0.0) as u64
+        });
     }
 
     /// The audio source.
@@ -185,13 +228,14 @@ impl ClipPlayer {
 
     /// Tell if the clip played to its end and the fade of a jump is complete.
     pub(crate) fn has_ended(&self, samples_per_tick: f64) -> bool {
-        let region = region_frames(&self.params, samples_per_tick);
+        let region = region_frames(&self.params, samples_per_tick, self.map_region);
         self.current.frame >= 0 && self.current.frame as u64 >= region && !self.fading.is_active()
     }
 
     /// Change the clip settings. The player syncs to the transport again at the next sample.
     pub fn set_params(&mut self, params: ClipParams) {
         self.params = params.clamped(self.source.frames());
+        self.update_map_region();
         set_source_hint(
             &self.source,
             StreamHint::Start,
@@ -205,6 +249,7 @@ impl ClipPlayer {
     /// plays continues in the transport generation `generation`.
     pub(crate) fn shift_start(&mut self, shift: f64, generation: u64) {
         self.params.start += shift;
+        self.update_map_region();
         if self.generation.is_some() {
             self.generation = Some(generation);
         }
@@ -227,24 +272,36 @@ impl ClipPlayer {
             current,
             fading,
             slot_hint,
+            map_region,
+            speed,
             ..
         } = self;
+        let region = region_frames(params, transport.samples_per_tick, *map_region);
         let mut out = (0.0, 0.0);
         for voice in [current, fading] {
             if !voice.is_active() {
                 continue;
             }
             let level = voice.envelope.next_value();
-            let (left, right) = sample_at(
-                source,
-                params,
-                slot_hint,
-                voice.frame,
-                transport.samples_per_tick,
-            );
+            let (mut left, mut right) = sample_at(source, params, slot_hint, voice.frame, region);
+            if voice.frac > 0.0 {
+                // Between two frames: a straight line to the next frame.
+                let (next_left, next_right) =
+                    sample_at(source, params, slot_hint, voice.frame + 1, region);
+                let frac = voice.frac as f32;
+                left += (next_left - left) * frac;
+                right += (next_right - right) * frac;
+            }
             out.0 += left * level;
             out.1 += right * level;
-            voice.frame += 1;
+            if *speed == 1.0 && voice.frac == 0.0 {
+                voice.frame += 1;
+            } else {
+                voice.frac += *speed;
+                let whole = voice.frac.floor();
+                voice.frame += whole as i64;
+                voice.frac -= whole;
+            }
         }
 
         if transport.playing {
@@ -281,6 +338,11 @@ impl ClipPlayer {
         self.current.envelope.set_target(1.0);
     }
 
+    /// Give the frames of the clip region at `samples_per_tick`.
+    fn region(&self, samples_per_tick: f64) -> u64 {
+        region_frames(&self.params, samples_per_tick, self.map_region)
+    }
+
     /// Give the frame from the clip start at the tick `position`.
     fn frame_at(&self, position: f64, samples_per_tick: f64) -> i64 {
         let frames = match &self.timeline {
@@ -299,7 +361,7 @@ impl ClipPlayer {
         let play = if target < 0 {
             Some(self.params.source_start)
         } else {
-            source_frame(&self.params, target as u64, spt)
+            source_frame(&self.params, target as u64, self.region(spt))
         };
         set_source_hint(&self.source, StreamHint::Play, play);
         self.hinted_chunk = play.map(|frame| frame / STREAM_CHUNK_FRAMES as u64);
@@ -307,7 +369,7 @@ impl ClipPlayer {
         let loop_frame = transport.loop_start.map(|start| self.frame_at(start, spt));
         let loop_hint = loop_frame
             .filter(|frame| *frame >= 0)
-            .and_then(|frame| source_frame(&self.params, frame as u64, spt));
+            .and_then(|frame| source_frame(&self.params, frame as u64, self.region(spt)));
         set_source_hint(&self.source, StreamHint::Loop, loop_hint);
     }
 
@@ -316,8 +378,11 @@ impl ClipPlayer {
         if !matches!(self.source, ClipSource::Stream(_)) || self.current.frame < 0 {
             return;
         }
-        let Some(frame) = source_frame(&self.params, self.current.frame as u64, samples_per_tick)
-        else {
+        let Some(frame) = source_frame(
+            &self.params,
+            self.current.frame as u64,
+            self.region(samples_per_tick),
+        ) else {
             return;
         };
         let chunk = frame / STREAM_CHUNK_FRAMES as u64;
@@ -329,18 +394,18 @@ impl ClipPlayer {
 }
 
 /// The clip length on the timeline in frames.
-fn region_frames(params: &ClipParams, samples_per_tick: f64) -> u64 {
+fn region_frames(params: &ClipParams, samples_per_tick: f64, map_region: Option<u64>) -> u64 {
     if params.looped {
-        (params.loop_length * samples_per_tick).round() as u64
+        map_region.unwrap_or_else(|| (params.loop_length * samples_per_tick).round() as u64)
     } else {
         params.content_frames()
     }
 }
 
 /// Give the source frame for `frame` from the clip start, or `None` after the clip end.
-fn source_frame(params: &ClipParams, frame: u64, samples_per_tick: f64) -> Option<u64> {
+fn source_frame(params: &ClipParams, frame: u64, region: u64) -> Option<u64> {
     let content = params.content_frames();
-    if content == 0 || frame >= region_frames(params, samples_per_tick) {
+    if content == 0 || frame >= region {
         return None;
     }
     let offset = if params.looped {
@@ -368,16 +433,15 @@ fn sample_at(
     params: &ClipParams,
     slot_hint: &mut usize,
     frame: i64,
-    samples_per_tick: f64,
+    region: u64,
 ) -> (f32, f32) {
     if frame < 0 {
         return (0.0, 0.0);
     }
     let frame = frame as u64;
-    let Some(position) = source_frame(params, frame, samples_per_tick) else {
+    let Some(position) = source_frame(params, frame, region) else {
         return (0.0, 0.0);
     };
-    let region = region_frames(params, samples_per_tick);
     let gain = params.gain * edge_gain(frame, region, params.fade_in, params.fade_out);
     let (left, right) = read_source(source, position, slot_hint);
     let content = params.content_frames();
@@ -529,6 +593,56 @@ mod tests {
         let out = run(&mut player, &mut t, 2_000);
         // Tick 1920: 24000 samples to tick 960, then 960 ticks of 50 samples.
         assert_eq!(out[1_999], 72_000.0 + 1_999.0);
+    }
+
+    #[test]
+    fn a_warped_clip_reads_at_the_nudge_speed() {
+        // A ramp: the content value is its frame number. The clip starts at
+        // tick 960 (sample 24000), after the declick of the play start.
+        let content: Vec<f32> = (0..10_000).map(|i| i as f32).collect();
+        let params = no_fades(ClipParams::full(10_000, 960.0, SAMPLE_RATE));
+        let mut warped = ClipPlayer::new(memory(content.clone()), params, SAMPLE_RATE);
+        warped.set_follows_tempo(true);
+        let mut plain = ClipPlayer::new(memory(content), params, SAMPLE_RATE);
+        let mut t = transport();
+        t.play();
+        let mut t2 = transport();
+        t2.play();
+        run(&mut warped, &mut t, 24_000);
+        run(&mut plain, &mut t2, 24_000);
+        warped.set_speed(1.5);
+        plain.set_speed(1.5);
+        let out = run(&mut warped, &mut t, 101);
+        // Frame 1.5 is between 1 and 2: the read is a straight line.
+        assert_eq!(out[1], 1.5);
+        assert_eq!(out[100], 150.0);
+        // A clip without warp ignores the speed.
+        assert_eq!(run(&mut plain, &mut t2, 101)[100], 100.0);
+    }
+
+    #[test]
+    fn a_looped_clip_ends_on_the_tempo_map() {
+        let params = no_fades(ClipParams {
+            looped: true,
+            loop_length: 1_920.0,
+            ..ClipParams::full(10_000, 0.0, SAMPLE_RATE)
+        });
+        let mut player = ClipPlayer::new(memory(vec![0.5; 10_000]), params, SAMPLE_RATE);
+        // 120 BPM up to tick 960 (24000 samples), then 60 BPM: 48000 samples more.
+        let map = sounder_core::time::TempoTimeline::new(
+            f64::from(SAMPLE_RATE),
+            120.0,
+            TimeSignature::default(),
+            &[(960.0, 60.0)],
+            &[],
+        );
+        player.set_tempo_timeline(Some(Arc::new(map.clone())));
+        let mut t = transport();
+        t.set_changes(map.changes());
+        t.play();
+        let out = run(&mut player, &mut t, 80_000);
+        assert_eq!(out[71_999], 0.5);
+        assert_eq!(out[72_000], 0.0);
     }
 
     #[test]

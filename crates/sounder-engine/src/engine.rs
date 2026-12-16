@@ -86,6 +86,10 @@ pub enum Command {
     Locate(f64),
     /// Change the tempo in quarter notes per minute. The engine clamps the value.
     SetTempo(f64),
+    /// Read the warped timeline clips at this speed (frames for each sample).
+    /// A tempo nudge sends the ratio of the nudge tempo to the set tempo with
+    /// [`Command::SetTempo`], so warped audio stays on the grid.
+    SetReadSpeed(f64),
     /// Change the time signature.
     SetTimeSignature(TimeSignature),
     /// Change the loop range.
@@ -439,6 +443,8 @@ pub struct Engine {
     frequency: SmoothedValue,
     volume: SmoothedValue,
     transport: Transport,
+    /// The read speed of the warped timeline clips: see [`Command::SetReadSpeed`].
+    read_speed: f64,
     metronome: Metronome,
     /// The count-in that runs, or `None`.
     count_in: Option<CountIn>,
@@ -521,6 +527,7 @@ impl Engine {
             frequency: SmoothedValue::new(tone.frequency.clamp(MIN_FREQUENCY, max_frequency), ramp),
             volume: SmoothedValue::new(0.0, ramp),
             transport,
+            read_speed: 1.0,
             metronome: Metronome::new(sample_rate, settings.metronome),
             count_in: None,
             preview: Preview::new(f64::from(sample_rate)),
@@ -869,6 +876,10 @@ impl Engine {
                 }
                 Command::Locate(ticks) => self.transport.locate(ticks),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
+                Command::SetReadSpeed(speed) => {
+                    self.read_speed = speed;
+                    self.graph.set_read_speed(speed);
+                }
                 Command::SetTimeSignature(signature) => self.transport.set_signature(signature),
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
@@ -888,6 +899,7 @@ impl Engine {
                         self.place_instrument_scope(scope);
                     }
                     self.return_graph(old);
+                    self.graph.set_read_speed(self.read_speed);
                     self.transport.set_changes(self.graph.tempo_changes());
                     match self.graph.scene_map() {
                         Some(map) => self.scenes.remap(map),
