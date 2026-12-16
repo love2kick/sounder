@@ -1,8 +1,10 @@
 //! The transport bar: play, stop, position, tempo, time signature, metronome and loop.
 
 use eframe::egui::{Button, ComboBox, DragValue, Id, RichText, Ui};
+use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
 use sounder_engine::EngineSettings;
+use sounder_model::ProjectScale;
 
 use super::actions::{Action, EditAction, loop_bars};
 use crate::gui::info::Hint;
@@ -37,13 +39,14 @@ pub struct RecordButtons {
 pub fn show(
     ui: &mut Ui,
     settings: &EngineSettings,
+    scale: Option<ProjectScale>,
     automation: RecordButtons,
     actions: &mut Vec<Action>,
 ) {
     // A narrow window puts the last controls on a second line. A small
     // spacing keeps the bar on one line at a width of 1400 points.
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 3.0;
         if ui.button("⏮").hint("Go to bar 1").clicked() {
             actions.push(Action::ToStart);
         }
@@ -93,6 +96,7 @@ pub fn show(
         nudge_buttons(ui, actions);
 
         signature_controls(ui, signature, actions);
+        scale_menu(ui, scale, actions);
 
         ui.separator();
         let mut metronome = settings.metronome;
@@ -182,6 +186,76 @@ pub fn show(
             actions.push(Action::ReenableAutomation);
         }
     });
+}
+
+/// The project scale: a menu with "No scale" and each root and scale.
+fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action>) {
+    // A short text keeps the transport bar on one row: "Am", "C", "D dor".
+    let text = scale.map_or_else(
+        || "Key".to_owned(),
+        |s| {
+            let mode = match s.scale {
+                Scale::Major => "",
+                Scale::Minor => "m",
+                Scale::Dorian => " dor",
+                Scale::Phrygian => " phr",
+                Scale::Lydian => " lyd",
+                Scale::Mixolydian => " mix",
+                Scale::Locrian => " loc",
+                Scale::HarmonicMinor => "m harm",
+                Scale::MelodicMinor => "m mel",
+                Scale::MajorPentatonic => " pent",
+                Scale::MinorPentatonic => "m pent",
+                Scale::Blues => " blues",
+                Scale::Chromatic => " chrom",
+            };
+            format!("{}{mode}", NOTE_NAMES[usize::from(s.root % 12)])
+        },
+    );
+    ui.menu_button(text, |ui| {
+        if ui.selectable_label(scale.is_none(), "No scale").clicked() {
+            actions.push(Action::ProjectScale(None));
+            ui.close();
+        }
+        let current = scale.unwrap_or(crate::controller::DEFAULT_SCALE);
+        let mut root = current.root;
+        let mut kind = current.scale;
+        ui.horizontal(|ui| {
+            ComboBox::from_id_salt("project root")
+                .width(44.0)
+                .selected_text(NOTE_NAMES[usize::from(root % 12)])
+                .show_ui(ui, |ui| {
+                    for (index, name) in NOTE_NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut root, index as u8, *name);
+                    }
+                });
+            ComboBox::from_id_salt("project scale")
+                .selected_text(kind.name())
+                .show_ui(ui, |ui| {
+                    for choice in Scale::ALL {
+                        ui.selectable_value(&mut kind, choice, choice.name());
+                    }
+                });
+        });
+        let chosen = ProjectScale { root, scale: kind };
+        if scale.is_some_and(|s| s != chosen) || (scale.is_none() && chosen != current) {
+            actions.push(Action::ProjectScale(Some(chosen)));
+        }
+        if scale.is_none() && ui.button("Use C major").clicked() {
+            actions.push(Action::ProjectScale(Some(current)));
+            ui.close();
+        }
+    })
+    .response
+    .hint(scale.map_or_else(
+        || "The project scale: none. The piano roll and the MIDI tools use it.".to_owned(),
+        |s| {
+            format!(
+                "The project scale: {}. The piano roll and the MIDI tools use it.",
+                s.name()
+            )
+        },
+    ));
 }
 
 fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<Action>) {

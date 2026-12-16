@@ -131,19 +131,41 @@ fn input_route(
             .hint("The MIDI input port of the track");
         ComboBox::from_id_salt(("midi in channel", track.id.0))
             .width(width * 0.25)
-            .selected_text(channel_text(route.channel))
+            .selected_text(if route.mpe {
+                "MPE".to_owned()
+            } else {
+                channel_text(route.channel)
+            })
             .show_ui(ui, |ui| {
                 for channel in std::iter::once(None).chain((0..16).map(Some)) {
                     if ui
-                        .selectable_label(route.channel == channel, channel_text(channel))
+                        .selectable_label(
+                            !route.mpe && route.channel == channel,
+                            channel_text(channel),
+                        )
                         .clicked()
                     {
                         let new = MidiInputRoute {
                             channel,
+                            mpe: false,
                             ..route.clone()
                         };
                         actions.push(Action::MidiInputRoute(track.id, new));
                     }
+                }
+                if ui
+                    .selectable_label(route.mpe, "MPE")
+                    .hint(
+                        "An MPE controller: channel 1 is for all notes, each note has its own channel",
+                    )
+                    .clicked()
+                {
+                    let new = MidiInputRoute {
+                        channel: None,
+                        mpe: true,
+                        ..route.clone()
+                    };
+                    actions.push(Action::MidiInputRoute(track.id, new));
                 }
             });
     });

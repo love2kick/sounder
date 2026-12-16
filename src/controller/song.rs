@@ -652,6 +652,7 @@ mod tests {
             pitch: 60,
             velocity,
             chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
         }
     }
 
@@ -721,6 +722,7 @@ mod tests {
             event,
             overdub: None,
             captured: true,
+            step: false,
         };
         controller.add_recorded(
             track,

@@ -79,8 +79,20 @@ impl Controller {
             ));
         }
         let (_, old) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
-        let new = Arc::new(old.with_length(length));
-        self.checkpoint("Clip length", None);
+        self.resize_midi_clip(clip, old.with_length(length), "Clip length");
+        Ok(())
+    }
+
+    /// Put a new version of a MIDI clip in its place, also when its length
+    /// changes. One undo step named `label`.
+    ///
+    /// A timeline clip that does not loop gets the new length on the
+    /// timeline too. A looped timeline clip keeps its length on the timeline
+    /// and repeats the new content.
+    pub(super) fn resize_midi_clip(&mut self, clip: ClipRef, new: MidiClip, label: &str) {
+        let length = new.length();
+        let new = Arc::new(new);
+        self.checkpoint(label, None);
         match clip {
             ClipRef::Timeline(id) => {
                 self.project.change_clip(id, |timeline| {
@@ -100,7 +112,6 @@ impl Controller {
                 self.rebuild_graph_with_edits(&[(track, scene)]);
             }
         }
-        Ok(())
     }
 
     /// Make an empty MIDI clip of one bar on the timeline of a MIDI track at
@@ -151,14 +162,20 @@ impl Controller {
                     return None;
                 }
                 let slot = self.project.slot(track, scene)?;
-                let length = match &slot.clip {
-                    SlotClip::Midi(midi) => midi.length(),
-                    SlotClip::Audio(audio) => {
+                let (length, loop_start) = match &slot.clip {
+                    SlotClip::Midi(midi) => (midi.length(), midi.loop_start()),
+                    SlotClip::Audio(audio) => (
                         audio.params.content_frames() as f64
-                            / frames_per_tick(audio.sample_rate, self.settings.tempo)
-                    }
+                            / frames_per_tick(audio.sample_rate, self.settings.tempo),
+                        0.0,
+                    ),
                 };
-                content_tick(position - lane.since, length, slot.clip.looped())
+                content_tick(
+                    position - lane.since,
+                    length,
+                    loop_start,
+                    slot.clip.looped(),
+                )
             }
             ClipRef::Timeline(id) => {
                 let (track, timeline) = self.project.clip(id)?;
@@ -175,7 +192,12 @@ impl Controller {
                 if !(0.0..midi.length).contains(&inside) {
                     return None;
                 }
-                content_tick(inside + midi.offset, midi.clip.length(), midi.clip.looped)
+                content_tick(
+                    inside + midi.offset,
+                    midi.clip.length(),
+                    midi.clip.loop_start(),
+                    midi.clip.looped,
+                )
             }
         }
     }
@@ -216,12 +238,17 @@ impl Controller {
 /// Give the position in the content of a clip from the time since its
 /// start: the position repeats in a looped clip. Give `None` before the start
 /// and after the end of a clip that does not loop.
-fn content_tick(elapsed: f64, length: f64, looped: bool) -> Option<f64> {
+fn content_tick(elapsed: f64, length: f64, loop_start: f64, looped: bool) -> Option<f64> {
     if elapsed < 0.0 || length <= 0.0 {
         return None;
     }
     if looped {
-        Some(elapsed % length)
+        let span = (length - loop_start).max(1.0);
+        Some(if elapsed < length {
+            elapsed
+        } else {
+            loop_start + (elapsed - length) % span
+        })
     } else {
         (elapsed < length).then_some(elapsed)
     }
@@ -241,15 +268,18 @@ mod tests {
             pitch,
             velocity: 100,
             chance: FULL_CHANCE,
+            ..Default::default()
         }
     }
 
     #[test]
     fn content_tick_repeats_in_a_loop_and_ends_without_one() {
-        assert_eq!(content_tick(4_000.0, 3_840.0, true), Some(160.0));
-        assert_eq!(content_tick(4_000.0, 3_840.0, false), None);
-        assert_eq!(content_tick(100.0, 3_840.0, false), Some(100.0));
-        assert_eq!(content_tick(-1.0, 3_840.0, true), None);
+        assert_eq!(content_tick(4_000.0, 3_840.0, 0.0, true), Some(160.0));
+        assert_eq!(content_tick(4_000.0, 3_840.0, 0.0, false), None);
+        assert_eq!(content_tick(100.0, 3_840.0, 0.0, false), Some(100.0));
+        assert_eq!(content_tick(-1.0, 3_840.0, 0.0, true), None);
+        // A loop from 1920: the second pass starts at 1920.
+        assert_eq!(content_tick(4_000.0, 3_840.0, 1_920.0, true), Some(2_080.0));
     }
 
     #[test]

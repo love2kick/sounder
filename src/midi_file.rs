@@ -78,6 +78,7 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
                                     pitch: key,
                                     velocity,
                                     chance: sounder_model::FULL_CHANCE,
+                                    ..Default::default()
                                 });
                             }
                         };
@@ -120,6 +121,7 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
                 pitch: key,
                 velocity,
                 chance: sounder_model::FULL_CHANCE,
+                ..Default::default()
             });
         }
     }
@@ -165,8 +167,14 @@ fn control(message: MidiMessage) -> Option<(ControlKind, u16)> {
 fn control_message(point: &ControlPoint) -> MidiMessage {
     let byte = |value: u16| u7::new(value.min(127) as u8);
     match point.kind {
-        ControlKind::PitchBend => MidiMessage::PitchBend {
+        // A file of one channel has no MPE: a note bend becomes the channel
+        // bend, a note slide becomes CC 74.
+        ControlKind::PitchBend | ControlKind::NoteBend(_) => MidiMessage::PitchBend {
             bend: PitchBend(u14::new(point.value.min(0x3fff))),
+        },
+        ControlKind::NoteSlide(_) => MidiMessage::Controller {
+            controller: u7::new(sounder_core::midi::CC_SLIDE),
+            value: byte(point.value),
         },
         ControlKind::Cc(controller) => MidiMessage::Controller {
             controller: u7::new(controller & 0x7f),
@@ -282,6 +290,7 @@ mod tests {
             pitch,
             velocity,
             chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
         }
     }
 

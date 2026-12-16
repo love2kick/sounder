@@ -350,7 +350,14 @@ impl TimelineClip {
             TimelineContent::Midi(midi) => {
                 let content = midi.clip.length();
                 if midi.clip.looped {
-                    midi.offset = (midi.offset + delta).rem_euclid(content);
+                    // An offset after the content end goes into the loop range:
+                    // both play the same notes from there.
+                    let offset = midi.offset + delta;
+                    midi.offset = if offset < 0.0 {
+                        offset.rem_euclid(content)
+                    } else {
+                        midi.clip.loop_position(offset).1
+                    };
                     midi.length -= delta;
                     midi.start = new_start;
                 } else {
@@ -449,6 +456,7 @@ mod tests {
             pitch: 60,
             velocity: 100,
             chance: crate::midi::FULL_CHANCE,
+            ..Default::default()
         };
         TimelineClip {
             color: None,

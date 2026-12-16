@@ -6,6 +6,7 @@
 pub mod automation;
 pub mod clip;
 pub mod device;
+pub mod generate;
 pub mod history;
 pub mod mapping;
 pub mod midi;
@@ -19,6 +20,7 @@ pub mod song;
 pub mod steps;
 pub mod takes;
 pub mod timeline;
+pub mod transform;
 
 pub use automation::{
     AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE,
@@ -29,9 +31,9 @@ pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
-    DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note,
-    Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
-    notes_from_recording, quantize_notes,
+    DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip,
+    MidiClip, Note, Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes,
+    legato_notes, notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginParam, PluginPreset, PluginRef};
 pub use project::{
@@ -53,7 +55,8 @@ pub use session::{
     SlotModel, SlotState,
 };
 pub use song::{
-    Groove, GrooveAmounts, Locator, RAMP_STEP_TICKS, SignatureChange, SongModel, TempoPoint,
+    Groove, GrooveAmounts, Locator, ProjectScale, RAMP_STEP_TICKS, SignatureChange, SongModel,
+    TempoPoint,
 };
 pub use sounder_core::warp::{WarpMarker, WarpMode};
 pub use steps::{MAX_NUDGE, MAX_RATCHET, MAX_SWING, Step, StepRow, StepSettings};

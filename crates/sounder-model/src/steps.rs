@@ -180,6 +180,7 @@ impl StepSettings {
                 pitch,
                 velocity: step.velocity.clamp(1, 127),
                 chance: step.chance.clamp(1, FULL_CHANCE),
+                ..Default::default()
             })
             .collect()
     }
@@ -290,6 +291,7 @@ mod tests {
             pitch: 60,
             velocity: 100,
             chance: FULL_CHANCE,
+            ..Default::default()
         });
         // Eighth notes, 32 steps: the 16 old steps repeat one time.
         let new = StepSettings::new(480.0);

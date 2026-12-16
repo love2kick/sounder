@@ -300,11 +300,19 @@ opens these windows at the start.
 2. The engine plays the messages of a block one block later, at the same
    time distances.
 3. Each MIDI track takes the messages of its input route (port, channel).
-   It plays them if its monitor setting allows it (In, or Auto and armed).
-   An armed track records them for a slot, for the arrangement recording or
-   for an overdub.
+   An input route with MPE maps the pitch bend, CC 74 and the pressure of
+   the note channels 2 to 16 to the note of the channel (`MpeInput`:
+   `NoteBend`, `NoteSlide` and `PolyPressure` of that note). The track plays
+   the events if its monitor setting allows it (In, or Auto and armed). An
+   armed track records them for a slot, for the arrangement recording or for
+   an overdub. While the transport stops, an armed track reports them for the
+   step input of the clip editor.
 4. The MIDI clip players (timeline and session) give notes and controller
-   values at the read-ahead position.
+   values at the read-ahead position. A looped clip plays from 0 to its
+   length one time, then repeats from its loop start. The player skips muted
+   notes. The note chance and the velocity range use a random number from
+   the note index, the loop pass and the clip start, so a render is
+   repeatable.
 5. The MIDI effects of the track change the events, then the events go to
    the instrument (`Instrument::control` for controller values) and to the
    output route (port, channel) with the output time of the frame. The MIDI
@@ -816,6 +824,10 @@ the test program `sounder-plugin-host`.
   the `hidden` notes of a MIDI clip (the notes after the clip end that a
   shorter length hid, step 34). Both are optional fields with defaults, so
   the version stays 9. Older builds ignore them.
+- Version 10 (step 36) adds the note mute, velocity range and release
+  velocity, the loop start of a MIDI clip, the MPE switch of a MIDI input
+  route and the project scale. All have defaults, so the migration changes
+  nothing. A version 9 build cannot open a version 10 file.
 
 ### Offline render and export
 
@@ -895,6 +907,9 @@ for the engine without an audio device.
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
+| `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
+| `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
+| `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |

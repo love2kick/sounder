@@ -308,6 +308,36 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::Edit(edit) => run_edit(controller, edit),
         ConsoleCommand::Song(song) => run_song(controller, song),
         ConsoleCommand::Notes(clip) => show_notes(controller, clip),
+        ConsoleCommand::Transform(clip, tool, numbers) => {
+            transform(controller, clip, tool, numbers)
+        }
+        ConsoleCommand::Generate(clip, generator, from, to, add) => {
+            generate(controller, clip, &generator, from, to, add)
+        }
+        ConsoleCommand::Scale(None) => {
+            match controller.project().song().scale {
+                Some(scale) => println!("Project scale: {}", scale.name()),
+                None => println!("The project has no scale. The tools use C major."),
+            }
+            Ok(())
+        }
+        ConsoleCommand::Scale(Some(scale)) => {
+            controller.set_project_scale(scale);
+            Ok(())
+        }
+        ConsoleCommand::MidiLoop(clip, start, end) => {
+            let signature = controller.settings().time_signature;
+            controller.set_midi_clip_loop(clip, start.ticks(signature), end.ticks(signature))
+        }
+        ConsoleCommand::CropClip(clip) => controller.crop_midi_clip(clip),
+        ConsoleCommand::CaptureMidiToSlot(track, scene) => {
+            controller.capture_midi_to_slot(track, scene)
+        }
+        ConsoleCommand::DuplicateLoop(clip) => controller.duplicate_midi_loop(clip),
+        ConsoleCommand::ShiftTime(clip, at, ticks) => {
+            let at = at.ticks(controller.settings().time_signature);
+            controller.shift_midi_time(clip, at, ticks)
+        }
         ConsoleCommand::AddNote {
             clip,
             start,
@@ -321,6 +351,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
                 pitch,
                 velocity,
                 chance: sounder_model::FULL_CHANCE,
+                ..Default::default()
             };
             edit_notes(controller, clip, "Add note", |notes| {
                 notes.push(note);
@@ -622,8 +653,8 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::MidiOut(port, open) => open_port(controller, port, open, false),
         ConsoleCommand::Arm(track, armed) => controller.set_armed(track, armed),
         ConsoleCommand::Monitor(track, monitor) => controller.set_monitor(track, monitor),
-        ConsoleCommand::InputRoute(track, port, channel) => {
-            input_route(controller, track, port, channel)
+        ConsoleCommand::InputRoute(track, port, channel, mpe) => {
+            input_route(controller, track, port, channel, mpe)
         }
         ConsoleCommand::OutputRoute(track, port, channel) => {
             output_route(controller, track, port, channel)
@@ -1011,13 +1042,14 @@ fn input_route(
     track: TrackId,
     port: PortChoice,
     channel: Option<u8>,
+    mpe: bool,
 ) -> Result<(), String> {
     let port = match port {
         PortChoice::All => None,
         PortChoice::Keyboard => Some(controller::KEYBOARD_PORT_NAME.to_owned()),
         PortChoice::Port(index) => Some(port_name(index, true)?),
     };
-    controller.set_midi_input(track, MidiInputRoute { port, channel })
+    controller.set_midi_input(track, MidiInputRoute { port, channel, mpe })
 }
 
 /// Set the MIDI output route of a track. `None` stops the MIDI output.
@@ -1106,6 +1138,59 @@ fn show_notes(controller: &Controller, clip: controller::ClipRef) -> Result<(), 
         .midi_clip(clip)
         .ok_or("The clip is not a MIDI clip.")?;
     views::print_notes(&midi, controller.settings().time_signature);
+    Ok(())
+}
+
+/// Fill a MIDI clip from `from` to `to` (default: the whole clip) with generated notes.
+fn generate(
+    controller: &mut Controller,
+    clip: controller::ClipRef,
+    generator: &controller::Generator,
+    from: Option<crate::console::BarPosition>,
+    to: Option<crate::console::BarPosition>,
+    add: bool,
+) -> Result<(), String> {
+    let signature = controller.settings().time_signature;
+    let (_, midi) = controller
+        .midi_clip(clip)
+        .ok_or("The clip is not a MIDI clip.")?;
+    let start = from.map_or(0.0, |p| p.ticks(signature));
+    let end = to.map_or(midi.length(), |p| p.ticks(signature));
+    let notes = controller.generate_notes(clip, generator, start, end, !add)?;
+    println!("{} new notes.", notes.len());
+    Ok(())
+}
+
+/// Change notes of a MIDI clip with a tool: all notes, or the notes with
+/// the indices `numbers` (from 0).
+fn transform(
+    controller: &mut Controller,
+    clip: controller::ClipRef,
+    tool: controller::NoteTool,
+    numbers: Option<Vec<usize>>,
+) -> Result<(), String> {
+    let (_, midi) = controller
+        .midi_clip(clip)
+        .ok_or("The clip is not a MIDI clip.")?;
+    let group = numbers
+        .map(|numbers| {
+            numbers
+                .into_iter()
+                .map(|i| {
+                    midi.notes()
+                        .get(i)
+                        .copied()
+                        .ok_or_else(|| format!("No note {}.", i + 1))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    // Each call gives other random amounts.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |time| time.as_nanos() as u64);
+    let changed = controller.apply_note_tool(clip, group.as_deref(), tool, seed)?;
+    println!("{}: {} notes.", tool.label(), changed.len());
     Ok(())
 }
 

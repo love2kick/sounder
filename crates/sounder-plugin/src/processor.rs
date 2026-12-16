@@ -15,14 +15,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clack_host::events::event_types::{
-    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+    MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+    TransportEvent, TransportFlags,
 };
 use clack_host::events::spaces::CoreEventSpace;
 use clack_host::events::{EventFlags, EventHeader, Match, Pckn};
 use clack_host::prelude::*;
 use clack_host::utils::BeatTime;
 use rtrb::Producer;
-use sounder_core::midi::ControlKind;
+use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
 use sounder_dsp::{Device, Instrument, TransportInfo};
 
 use crate::host::SounderHost;
@@ -418,13 +419,47 @@ impl Instrument for PluginProcessor {
 
     /// Send the value as a MIDI 1.0 message on channel 1. A plugin that
     /// does not take MIDI on its note port ignores it.
+    ///
+    /// The note expressions (MPE pitch bend and slide) go as CLAP note
+    /// expressions (tuning and brightness) of the note. The key pressure goes
+    /// as a MIDI message and as the pressure expression of the note.
     fn control(&mut self, kind: ControlKind, value: u16) {
         let byte = |value: u16| value.min(127) as u8;
+        let time = self.time();
+        let expression = |pitch: u8, kind: NoteExpressionType, value: f64| {
+            let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
+            NoteExpressionEvent::new(time, pckn, kind, value)
+        };
         let data = match kind {
+            ControlKind::NoteBend(pitch) => {
+                let semitones = (f64::from(value.min(BEND_MAX)) - f64::from(BEND_CENTER))
+                    / f64::from(BEND_CENTER)
+                    * f64::from(MPE_BEND_RANGE);
+                let event = expression(pitch, NoteExpressionType::Tuning, semitones);
+                self.push_event(&event);
+                return;
+            }
+            ControlKind::NoteSlide(pitch) => {
+                let event = expression(
+                    pitch,
+                    NoteExpressionType::Brightness,
+                    f64::from(byte(value)) / 127.0,
+                );
+                self.push_event(&event);
+                return;
+            }
+            ControlKind::PolyPressure(pitch) => {
+                let event = expression(
+                    pitch,
+                    NoteExpressionType::Pressure,
+                    f64::from(byte(value)) / 127.0,
+                );
+                self.push_event(&event);
+                [0xa0, pitch & 0x7f, byte(value)]
+            }
             ControlKind::PitchBend => [0xe0, (value & 0x7f) as u8, (value >> 7 & 0x7f) as u8],
             ControlKind::Cc(controller) => [0xb0, controller & 0x7f, byte(value)],
             ControlKind::ChannelPressure => [0xd0, byte(value), 0],
-            ControlKind::PolyPressure(pitch) => [0xa0, pitch & 0x7f, byte(value)],
         };
         let event = MidiEvent::new(self.time(), 0, data);
         self.push_event(&event);

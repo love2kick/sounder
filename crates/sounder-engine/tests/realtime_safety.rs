@@ -278,10 +278,19 @@ fn midi_project() -> Project {
             length: 200.0,
             pitch: 48 + n as u8 * 3,
             velocity: 100,
-            chance: sounder_model::FULL_CHANCE,
+            // Chance, velocity range and mute use the random numbers of the player.
+            chance: if n % 3 == 0 {
+                50
+            } else {
+                sounder_model::FULL_CHANCE
+            },
+            velocity_range: if n % 2 == 0 { -30 } else { 0 },
+            muted: n == 7,
+            ..Default::default()
         })
         .collect();
-    let clip = Arc::new(MidiClip::new(notes, 3_840.0, true));
+    // The loop repeats from the second bar: the passes after the first start there.
+    let clip = Arc::new(MidiClip::new(notes, 3_840.0, true).with_loop(960.0, 3_840.0));
     let sample = AudioBuffer::new(48_000, vec![vec![0.2; 24_000]]);
 
     let mut project = Project::new();
@@ -815,6 +824,7 @@ fn automation_and_note_edits_need_no_allocation() {
                         pitch: 72,
                         velocity: 100,
                         chance: sounder_model::FULL_CHANCE,
+                        ..Default::default()
                     }];
                     midi.clip = Arc::new(midi.clip.with_notes(notes));
                 }

@@ -47,6 +47,12 @@
 //!    (`grooves`), the automation of the master (`master_automation`) and
 //!    of return tracks (`automation` of each return track), and a curve for
 //!    each automation point (`curve`). All new fields have defaults.
+//! 10. MIDI editing: notes have a mute (`muted`), a velocity range
+//!     (`velocity_range`) and a release velocity (`release_velocity`). MIDI
+//!     clips have a loop start (`loop_start`), and the controller values
+//!     can belong to one note (`NoteBend`, `NoteSlide`, MPE). MIDI input
+//!     routes have an MPE switch (`mpe`). The file has the project scale
+//!     (`scale`). All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -81,7 +87,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -352,6 +358,9 @@ pub struct ProjectFile {
     /// The automation of the master (version 9 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub master_automation: Vec<AutomationLane>,
+    /// The project scale (version 10 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<crate::song::ProjectScale>,
 }
 
 fn is_center(value: &f32) -> bool {
@@ -514,6 +523,7 @@ impl ProjectFile {
             signature_changes: project.song().signatures.clone(),
             grooves: project.song().grooves.clone(),
             master_automation: project.song().master_automation.clone(),
+            scale: project.song().scale,
         };
         (file, warnings)
     }
@@ -705,6 +715,7 @@ impl ProjectFile {
         song.signatures = self.signature_changes;
         song.grooves = self.grooves;
         song.master_automation = self.master_automation;
+        song.scale = self.scale;
         song.sort();
         LoadedProject {
             project,
@@ -970,8 +981,30 @@ mod tests {
             pitch,
             velocity: 99,
             chance: crate::midi::FULL_CHANCE,
+            ..Default::default()
         };
-        MidiClip::new(vec![note(0.0, 60), note(480.0, 64)], 3_840.0, true)
+        let special = Note {
+            muted: true,
+            velocity_range: -20,
+            release_velocity: 30,
+            ..note(960.0, 67)
+        };
+        // An MPE note bend and slide belong to one note.
+        let controls = vec![
+            sounder_core::midi::ControlPoint {
+                tick: 10.0,
+                kind: sounder_core::midi::ControlKind::NoteBend(60),
+                value: 9_000,
+            },
+            sounder_core::midi::ControlPoint {
+                tick: 20.0,
+                kind: sounder_core::midi::ControlKind::NoteSlide(64),
+                value: 90,
+            },
+        ];
+        MidiClip::new(vec![note(0.0, 60), note(480.0, 64), special], 3_840.0, true)
+            .with_loop(960.0, 3_840.0)
+            .with_controls(controls)
     }
 
     /// Make a project with each part of the model.
@@ -1052,6 +1085,10 @@ mod tests {
                 denominator: 4,
             });
             song.grooves.push(crate::Groove::swing("Swing", 240.0, 0.6));
+            song.scale = Some(crate::ProjectScale {
+                root: 9,
+                scale: sounder_core::midi::Scale::Minor,
+            });
         }
         let slot = SlotModel {
             color: None,
@@ -1150,6 +1187,22 @@ mod tests {
         assert!(project.song().tempo[0].ramp);
         assert_eq!(project.song().signatures[0].numerator, 3);
         assert_eq!(project.song().grooves.len(), 1);
+        assert_eq!(project.song().scale.unwrap().name(), "A minor");
+        let midi = project
+            .slot(TrackId(2), 0)
+            .and_then(|s| s.clip.midi())
+            .unwrap();
+        assert_eq!(midi.loop_start(), 960.0);
+        assert!(midi.notes()[2].muted);
+        assert_eq!(midi.notes()[2].velocity_range, -20);
+        assert_eq!(midi.notes()[2].release_velocity, 30);
+        assert_eq!(
+            midi.control_kinds(),
+            [
+                sounder_core::midi::ControlKind::NoteBend(60),
+                sounder_core::midi::ControlKind::NoteSlide(64)
+            ]
+        );
         assert_eq!(project.song().master_automation.len(), 1);
         assert_eq!(project.returns()[0].automation.len(), 1);
         let drums = project.track(TrackId(1)).unwrap();
@@ -1359,6 +1412,53 @@ mod tests {
     }
 
     #[test]
+    fn version_9_file_gets_version_10_defaults() {
+        let mut project = Project::new();
+        let track = project.add_midi_track("keys", None);
+        project.add_scene("one");
+        project.set_slot(
+            track,
+            0,
+            Some(SlotModel::new(
+                "clip",
+                None,
+                SlotClip::Midi(Arc::new(midi_clip())),
+            )),
+        );
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        // A file of version 9 has none of the new fields.
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 9")
+            .replace(", muted: true", "")
+            .replace(", velocity_range: -20", "")
+            .replace(", release_velocity: 30", "")
+            .replace(", loop_start: 960.0)", ")");
+        assert!(!text.contains("muted"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        let midi = loaded
+            .project
+            .slot(track, 0)
+            .and_then(|s| s.clip.midi())
+            .unwrap();
+        assert_eq!(midi.loop_start(), 0.0);
+        assert!(
+            midi.notes()
+                .iter()
+                .all(|n| !n.muted && n.velocity_range == 0)
+        );
+        assert!(
+            midi.notes()
+                .iter()
+                .all(|n| n.release_velocity == crate::DEFAULT_RELEASE)
+        );
+        assert_eq!(loaded.project.song().scale, None);
+    }
+
+    #[test]
     fn newer_version_and_other_format_give_errors() {
         let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
         let text = file.to_text().unwrap();
@@ -1426,6 +1526,7 @@ mod tests {
         track.midi_input = MidiInputRoute {
             port: Some("Keyboard".into()),
             channel: Some(9),
+            mpe: false,
         };
         track.monitor = Monitor::In;
         track.midi_output = Some(MidiOutputRoute {

@@ -202,6 +202,29 @@ pub struct SongModel {
     pub grooves: Vec<Groove>,
     /// The arrangement automation of the master.
     pub master_automation: Vec<AutomationLane>,
+    /// The scale of the project, or `None` for no scale. The clip editor
+    /// and the MIDI tools use it.
+    pub scale: Option<ProjectScale>,
+}
+
+/// The scale of a project: a root note and a scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectScale {
+    /// The root note from 0 (C) to 11 (B).
+    pub root: u8,
+    /// The scale.
+    pub scale: sounder_core::midi::Scale,
+}
+
+impl ProjectScale {
+    /// The name for people, for example "D minor".
+    pub fn name(self) -> String {
+        format!(
+            "{} {}",
+            sounder_core::midi::NOTE_NAMES[usize::from(self.root % 12)],
+            self.scale.name().to_lowercase()
+        )
+    }
 }
 
 impl SongModel {
@@ -291,6 +314,7 @@ mod tests {
             pitch: 60,
             velocity,
             chance: crate::FULL_CHANCE,
+            ..Default::default()
         }
     }
 

@@ -245,6 +245,8 @@ struct TrackNode {
     monitor: Monitor,
     /// The MIDI input route of the model. [`RenderGraph::set_midi_ports`] finds its port.
     input_route: MidiInputRoute,
+    /// The notes of the channels of an MPE input.
+    mpe: crate::midi::MpeInput,
     /// The index of the input port, [`NO_PORT`], or `None` for all ports.
     input_port: Option<u8>,
     /// The MIDI output route of the model, or `None`.
@@ -519,6 +521,7 @@ pub fn compile_with(
                 monitor: track.monitor,
                 input_port: track.midi_input.port.as_ref().map(|_| NO_PORT),
                 input_route: track.midi_input.clone(),
+                mpe: crate::midi::MpeInput::default(),
                 output: track.midi_output.as_ref().map(|route| {
                     let port = if route.port.is_some() {
                         NO_PORT
@@ -1869,14 +1872,22 @@ impl TrackNode {
         if !self.midi {
             return;
         }
-        let (Some(channel), Some(event)) = (input.message.channel(), input.message.event()) else {
+        let Some(channel) = input.message.channel() else {
             return;
         };
         if self.input_port.is_some_and(|port| port != input.port)
-            || self.input_route.channel.is_some_and(|c| c != channel)
+            || (!self.input_route.mpe && self.input_route.channel.is_some_and(|c| c != channel))
         {
             return;
         }
+        let event = if self.input_route.mpe {
+            self.mpe.event(input.message)
+        } else {
+            input.message.event()
+        };
+        let Some(event) = event else {
+            return;
+        };
         if self.monitor.plays(self.armed) {
             self.notes.push(event);
         }
@@ -1884,6 +1895,7 @@ impl TrackNode {
             return;
         }
         let mut captured = false;
+        let mut step = false;
         let overdub = if self.session.recording_slot().is_some() || context.record_midi {
             None
         } else if context.overdub
@@ -1897,13 +1909,16 @@ impl TrackNode {
             captured = true;
             None
         } else {
-            return;
+            // The transport stopped: the event is for the step input.
+            step = true;
+            None
         };
         self.recorded.push(RecordedEvent {
             tick: transport.position,
             event,
             overdub,
             captured,
+            step,
         });
     }
 

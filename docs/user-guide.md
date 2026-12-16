@@ -624,6 +624,9 @@ click "Capture" in the transport bar (Ctrl+Shift+C). Sounder makes a clip of
 the notes, from the bar line before the first note to the bar line after the
 last note. With the loop on, the last pass of the loop goes into the clip.
 
+To put the notes into a slot instead, right-click an empty slot of the track
+and select "Capture MIDI here". The slot gets a looped clip of whole bars.
+
 ### Groove pool
 
 - "Groove" → "Add a factory groove" adds a swing or timing groove to the pool.
@@ -799,8 +802,9 @@ Header strip, from left to right:
 | Title            | The track and the place of the clip, for example "Chords · scene 2" or "Chords · bar 9". |
 | Name             | The clip name. Type a new name and press Enter.                |
 | ■                | The clip color. "Color of the track" removes the clip color.   |
-| Length           | The clip length in bars and beats, for example `2.0` or `1.3`. Drag or type. |
+| Length           | The clip length in bars and beats, for example `2.0` or `1.3`. Drag or type. The loop ends at the clip end. |
 | Loop             | Repeat the clip content.                                       |
+| Loop from        | A looped MIDI clip: the loop start, for example `1.3` (bar 1, beat 3). The clip plays from its start one time, then repeats from the loop start to the clip end. |
 | Launch mode, Grid | A slot clip: the launch mode and the launch grid ("Global" uses the launch grid of the Session view). |
 | Envelope         | A MIDI slot clip: show the clip envelopes under the notes. "●" tells that an envelope has points. |
 | Transpose, Gain  | An audio clip on the timeline: the transpose in semitones and the clip gain in dB. |
@@ -808,9 +812,11 @@ Header strip, from left to right:
 
 A green line shows the play position while the clip plays: in the notes, the
 lanes and the step view. The ruler above the notes shows the bar numbers and
-the loop brace from the clip start to the clip end. Drag the end of the brace
-to change the clip length. A shorter clip keeps its later notes: a longer
-length shows them again.
+the loop brace from the loop start to the clip end. A thin line shows the part
+before the loop start. Drag the end of the brace to change the clip length. A
+shorter clip keeps its later notes: a longer length shows them again. Drag the
+start of the brace to change the loop start. Drag the middle of the brace to
+move the loop.
 
 Toolbar (one row):
 
@@ -819,13 +825,16 @@ Toolbar (one row):
 | Grid             | The grid for positions and lengths: Off, Auto, 1 bar, 1/2, 1/4, 1/8, 1/16 and 1/32. "Triplets" in the menu gives three steps in the time of two (1/8T, 1/16T). "Auto" follows the zoom: the smallest step of at least 12 points, for example "Auto (1/16)". The launch grid of the Session view is separate. |
 | Snap             | Positions and lengths snap to the grid.                        |
 | ✏ Draw           | Draw mode (B): a click adds a note, a drag paints notes on the grid, Shift and a drag draw one long note, a click on a note removes it. |
-| Scale            | A menu: "Show the scale", the root, the scale and the fold (all rows, only the rows with notes, only the rows of the scale). The rows of the scale notes are lighter, the root rows lighter still. A note outside the scale gets an orange edge. |
+| Scale            | A menu: "Project scale" (on or off), the root, the scale, "Snap new notes to the scale" and the fold (all rows, only the rows with notes, only the rows of the scale). The scale is the project scale: the transport bar shows it too. The rows of the scale notes are lighter, the root rows lighter still. A note outside the scale gets an orange edge. |
 | Lane             | The lane below the notes: the velocity, the chance or one controller. |
 | Quantize, ⏷      | A click quantizes the selected notes (or all notes, if none is selected). The arrow opens the strength, the swing, "Note ends" and "Quantize settings…". |
-| Transform        | Legato, Humanize (with its time and velocity values), Length × 2 and ÷ 2, Octave up and down, Split at the insert marker. It changes the selected notes, or all notes without a selection. |
-| …                | "Other clips" (the notes of the other clips of the track in grey) and "Export MIDI…" (a standard MIDI file). |
+| Transform        | The tools of the selected notes, or of all notes without a selection (see "Transform tools" below). |
+| Generate…        | Fill the loop (or the range of the selection) with new notes (see "Generate notes" below). |
+| Step             | Step input (see "Step input" below).                           |
+| …                | "Other clips" (the notes of the other clips of the track in grey), "Clips of other tracks" (in purple), the clip operations (see below) and "Export MIDI…" (a standard MIDI file). |
 
-At the right, the toolbar shows the number of notes and of selected notes.
+At the right, the toolbar shows the chord name of the selected notes (for
+example "Am7" or "C/E"), the number of notes and of selected notes.
 
 Quantize settings (Ctrl+Shift+U, or "Quantize settings…"): the grid, the
 strength (100 % puts the notes on the grid), the swing (each second grid step
@@ -846,9 +855,10 @@ Mouse in the notes:
 | Drag the right end of a note | Change the length of the selected notes.                   |
 | Drag the left end of a note  | Change the start of the selected notes. The end stays.     |
 | Alt and a drag on a note     | Change the velocity of the selected notes (up is louder). The value shows next to the note. |
-| Right-click a note           | The menu of the selected notes: Quantize, Quantize settings, Legato, Duplicate, Delete, Velocity (set, scale), Chance, Length (× 2, ÷ 2), Transpose (octave), Transform. |
-| Right-click an empty place   | Paste here, Select all, Quantize all notes, Quantize settings. |
-| Click a grey note            | Open the clip of that note ("Other clips" must be on).     |
+| Alt+click a note             | Mute the note, or unmute it. On a selected note: all selected notes. A muted note is grey with a line through it. It stays in the clip, but it does not play. |
+| Right-click a note           | The menu of the selected notes: Quantize, Quantize settings, Legato, Duplicate, Delete, Mute, Velocity (set, scale), Chance, Length (× 2, ÷ 2), Transpose (octave), Transform. |
+| Right-click an empty place   | Paste here, Select all, Quantize all notes, Quantize settings, Generate…. |
+| Click a grey or purple note  | Open the clip of that note ("Other clips" or "Clips of other tracks" must be on). |
 | Click a key on the left      | Hear the note. Select the notes of that pitch (Shift adds them). |
 | Ctrl+Alt and a drag on the keys | Change the row height.                                  |
 | Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
@@ -888,6 +898,7 @@ Keys (after a click in the editor, when no text field has the focus):
 | Alt+Left, Alt+Right | Make the selected notes one grid step shorter or longer.   |
 | 1 to 9, 0        | Set the velocity of the selected notes: 1 is 12, 2 is 24, up to 9 (108). 0 is 127. |
 | Ctrl+E           | Split the notes at the insert position into two notes.        |
+| Ctrl+L           | Set the clip loop to the selected notes (whole beats).        |
 | Ctrl+U           | Quantize the selected notes (or all notes) with the current settings. |
 | Ctrl+Shift+U     | Open the quantize settings.                                   |
 | B                | Draw mode on or off (only when the computer keyboard piano is off, Ctrl+Shift+K). |
@@ -898,6 +909,87 @@ of the melody, press B again. Click the first note, then press Tab to go from
 note to note: Up and Down change the pitch, Alt+Right makes a note longer, 1
 to 9 set the velocity. Drag a line over the velocity lane for a crescendo and
 press Ctrl+U to quantize.
+
+### Transform tools
+
+The "Transform" menu changes the selected notes, or all notes without a
+selection. Each change is one undo step. The tools with a value have a field
+next to them: set the value first, then click the tool.
+
+| Tool              | Result                                                        |
+|-------------------|---------------------------------------------------------------|
+| Legato            | Each note ends at the start of the next note.                 |
+| Humanize          | Move the notes by chance, at most the time in ticks. Change the velocities (vel ±) and the lengths (len ±) by chance. |
+| Length × 2, ÷ 2   | Make the notes twice as long, or half as long.                |
+| Octave up, down   | Move the notes one octave.                                    |
+| Split at the insert marker | Cut the notes at the yellow line (Ctrl+E).           |
+| Scale step up, down | Move the notes one note of the project scale up or down. A note outside the scale first goes to the nearest note of the scale. Without a project scale, the tools use C major. |
+| Invert            | Mirror the pitches: the highest note becomes the lowest note. |
+| Reverse           | Play the notes from the last to the first.                    |
+| Stretch × N       | Multiply the time from the first note and the lengths: 2 is twice as slow, 0.5 twice as fast. |
+| Strum             | Play the notes of each chord one after the other, the ticks apart. A negative value strums down. The note ends stay. |
+| Arpeggiate        | Play each chord as an arpeggio of steps of the ticks: up, down, up and down, or random. |
+| Chop              | Cut each note into parts of the same length.                  |
+| Join              | Join touching notes of the same pitch into one note.          |
+| Velocity ramp     | Velocities in a line from the first value to the last value (a crescendo or a decrescendo). |
+| Velocity spread   | Under 1: the velocities move toward their mean. Over 1: they move away from it. |
+| Velocity range    | Each play gives a random velocity from the velocity to the velocity plus the range (a negative range goes down). The velocity lane shows the range as a thin bar. |
+
+Note chance and velocity range: the same play gives the same notes. A render
+of the same project gives the same audio.
+
+### Generate notes
+
+Click "Generate…" (or right-click an empty place). The window fills the loop
+of the clip with new notes. If notes are selected, it fills the range of the
+selection. "Replace the notes in the range" removes the old notes there first.
+
+| Generator | Settings                                                           |
+|-----------|--------------------------------------------------------------------|
+| Rhythm    | Steps, hits and rotation of a Euclidean rhythm (the hits spread as evenly as possible on the steps), the note and the step length in ticks (240 is a 1/16 note). |
+| Chords    | Scale degrees (for example `1,6,4,5`), triads or sevenths, the inversion, the octave and the length of each chord in bars. The chords use the project scale. |
+| Melody    | The step length, the lowest and the highest note, the part of the steps without a note (rests) and a seed. The melody is a random walk in the project scale. The same seed gives the same melody. Click 🎲 for another seed. |
+| Bass      | A clip with chords: the slot of the same scene on another track, or a timeline clip with the same start. The bass plays the lowest note of each chord, the octaves down, in steps of the ticks. |
+
+### Step input
+
+Step input puts notes into the clip one grid step at a time while the
+transport stops.
+
+1. Arm the track of the clip.
+2. Click "Step" in the toolbar. Click in the notes to put the yellow insert
+   marker at the start.
+3. Play a note or a chord on a MIDI keyboard or the computer keyboard piano.
+   When all keys are up, the notes go in at the marker with the grid step as
+   their length. The marker moves one grid step.
+4. Press Right for a rest. Press Backspace to go back one step: the notes of
+   that step go away.
+
+The grid sets the step length: set the grid to 1/8 for eighth notes.
+
+### Clip operations
+
+The "…" menu has these operations of the clip:
+
+- "Loop to selection" (Ctrl+L): the loop from the first selected note to the
+  end of the last, on whole beats.
+- "Crop to loop": remove the part before the loop start. The loop becomes the
+  whole clip.
+- "Duplicate loop": put a copy of the loop after the clip end. The loop gets
+  twice as long.
+- "Insert one bar at the marker" and "Delete one bar at the marker": move the
+  later notes one bar later or earlier. The clip gets one bar longer or
+  shorter.
+
+To split a timeline clip, use the Arrangement view (phase 9). To make one clip
+of several timeline clips, use "Consolidate".
+
+### Project scale
+
+The project has one scale, or no scale. Set it in the transport bar (the
+button after the time signature: "Key" for no scale, "Am" for A minor, "D dor"
+for D dorian), or in the "Scale" menu of the piano roll. The piano roll, the
+tool "Scale step" and the generators use it.
 
 ## 8. MIDI, instruments and recording
 
@@ -928,7 +1020,14 @@ Each MIDI track has these MIDI settings (mixer strip):
 - Monitor In / Auto / Off: the track plays its MIDI input always, only when
   it is armed (default), or never.
 - In: the input port ("All ports", "Computer keyboard" or one open port) and
-  the channel ("All ch." or 1 to 16).
+  the channel ("All ch.", 1 to 16, or "MPE").
+- "MPE" is for an MPE controller (lower zone). Channel 1 is for all notes. Each
+  note comes on its own channel from 2 to 16, and the pitch bend, the CC 74
+  (slide) and the pressure of that channel belong to the note. The clips
+  record them as "Note bend", "Note slide" and "Key pressure" of the note (the
+  "CC…" lane menu shows them). Plugins get them as note expressions. The
+  built-in instruments do not use them yet. A MIDI output and a MIDI file get
+  them as channel values.
 - Out: the output port ("None", "All ports" or one open port) and the
   channel. The track sends its notes and controller values there.
 
@@ -1102,7 +1201,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 | Effect      | Function |
 |-------------|----------|
-| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate. On the beat grid while the transport plays. |
+| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate. On the beat grid while the transport plays. The style "Repeat" plays all held notes again at each step: a note repeat for drum pads (presets "Note repeat 16ths" and "Note repeat 32nds"). |
 | Chord       | Adds up to three notes at fixed intervals (−24 to +24 semitones, 0 adds no note). |
 | Scale       | Moves each note to the nearest note of a scale (root and scale). |
 | Note length | Gives each note a fixed length (1/32 to 1 bar). |
@@ -2150,7 +2249,7 @@ MIDI:
 | `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |
 | `arm <TRACK> on\|off`            | Arm a track for recording. More than one track can be armed. |
 | `monitor <TRACK> in\|auto\|off`  | Play the MIDI input always, when armed, or never.        |
-| `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all]` | Set the MIDI input port and channel of a track. |
+| `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all\|mpe]` | Set the MIDI input port and channel of a track. `mpe`: an MPE controller. |
 | `midiroute <TRACK> out off\|all\|<N> [CH]` | Set the MIDI output port and channel of a track. |
 | `sendout <TRACK> on\|off`        | Send the MIDI of a track to all output ports on channel 1, or stop it. |
 | `clock <N> on\|off`              | Send the MIDI clock to output port N.                     |
@@ -2166,6 +2265,7 @@ MIDI:
 | `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
 | `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
 | `newclip <TRACK>:<SCENE>`        | Put an empty MIDI clip of one bar into a slot.            |
+| `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that the armed track played while the transport ran. |
 | `kit <TRACK> <PATH>`             | Load a drum kit file into the drum machine of a track.    |
 | `savekit <TRACK> <PATH>`         | Save the drum machine of a track as a kit file.           |
 | `step <CLIP> <PAD> <STEP> [VEL]` | Set a step of a drum clip (velocity 0 clears it), for example `step 11:2 1 5`. |
@@ -2200,6 +2300,13 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `legato <CLIP>`                  | Make each note end at the start of the next note.         |
 | `humanize <CLIP> <TICKS> <VEL>`  | Move the notes and change the velocities by chance.       |
 | `exportmidi <CLIP> <PATH>`       | Write the clip as a standard MIDI file.                   |
+| `transform <CLIP> <TOOL> [ARGS] [notes=N,N]` | Change all notes, or the notes with these numbers of `notes`. Tools: `scale <STEPS>`, `invert`, `reverse`, `stretch <FACTOR>`, `humanize <TICKS> <VEL> [LEN%]`, `strum <TICKS>`, `arp <TICKS> up\|down\|updown\|random`, `chop <PARTS>`, `join`, `ramp <FROM> <TO>`, `spread <FACTOR>`, `length <TICKS>`, `mute on\|off`, `chance <PERCENT>`, `velrange <N>`. |
+| `generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]` | Fill the clip (or the range) with new notes. `euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP>`, `chords <DEG,DEG> triad\|seventh [inv=N] [oct=N] [len=TICKS]`, `melody <STEP> <LOW> <HIGH> [rests=%] [seed=N]`, `bass <CHORD_CLIP> <STEP> [oct=N]`. `add` keeps the old notes. |
+| `scale [<ROOT> <SCALE>\|off]`   | Show or set the project scale, for example `scale a minor`. |
+| `midiloop <CLIP> <START> <END>`  | Set the loop of a MIDI clip, for example `midiloop 2:1 1.3 3`. |
+| `cropclip <CLIP>`                | Remove the part before the loop start.                    |
+| `duploop <CLIP>`                 | Copy the loop after the clip end.                         |
+| `inserttime <CLIP> <POS> <TICKS>`, `deletetime …` | Insert silence, or remove time, in a MIDI clip. |
 
 Automation (OWNER is a track such as `3`, or a slot `TRACK:SCENE` for clip envelopes.
 TARGET is `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3, parameter 2) or `inst:4`

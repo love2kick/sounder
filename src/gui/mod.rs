@@ -1241,7 +1241,13 @@ impl eframe::App for SounderApp {
                     punch: controller.punch(),
                     can_capture: controller.can_capture(),
                 };
-                transport::show(ui, controller.settings(), automation, &mut actions);
+                transport::show(
+                    ui,
+                    controller.settings(),
+                    controller.project().song().scale,
+                    automation,
+                    &mut actions,
+                );
                 ui.add_space(4.0);
             })
             .response

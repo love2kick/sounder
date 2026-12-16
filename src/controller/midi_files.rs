@@ -159,6 +159,7 @@ mod tests {
             pitch: 67,
             velocity: 80,
             chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
         };
         let clip = MidiClip::new(vec![note], 3_840.0, true);
         std::fs::write(

@@ -109,6 +109,7 @@ mod tests {
             pitch,
             velocity: 100,
             chance: FULL_CHANCE,
+            ..Default::default()
         };
         TimelineClip {
             color: None,

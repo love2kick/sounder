@@ -285,6 +285,11 @@ const ARP: &[Preset] = &[
     ("Init", &[]),
     ("Up 2 octaves", &[("Octaves", 2.0)]),
     ("Down eighths", &[("Style", 1.0), ("Rate", 3.0)]),
+    ("Note repeat 16ths", &[("Style", 5.0), ("Gate", 0.4)]),
+    (
+        "Note repeat 32nds",
+        &[("Style", 5.0), ("Rate", 0.0), ("Gate", 0.4)],
+    ),
     (
         "Random 32nds",
         &[("Style", 3.0), ("Rate", 0.0), ("Gate", 0.3)],

@@ -153,12 +153,19 @@ pub struct MidiInputRoute {
     pub port: Option<String>,
     /// The channel from 0 to 15, or `None` for all channels.
     pub channel: Option<u8>,
+    /// Tells if the input is an MPE controller (lower zone): channel 1 is
+    /// the master channel, each note comes on its own channel from 2 to 16.
+    /// The pitch bend, the CC 74 and the pressure of a note channel belong
+    /// to its note. The channel setting is ignored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mpe: bool,
 }
 
 impl MidiInputRoute {
     /// Tell if a message from the port `port` on the channel `channel` goes to the track.
     pub fn accepts(&self, port: &str, channel: u8) -> bool {
-        self.port.as_deref().is_none_or(|p| p == port) && self.channel.is_none_or(|c| c == channel)
+        self.port.as_deref().is_none_or(|p| p == port)
+            && (self.mpe || self.channel.is_none_or(|c| c == channel))
     }
 }
 

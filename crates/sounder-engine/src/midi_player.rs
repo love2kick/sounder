@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent};
-use sounder_model::{FULL_CHANCE, MidiClip, Random};
+use sounder_model::{FULL_CHANCE, MidiClip, Note, Random};
 
 use crate::clip::TransportFrame;
 use crate::midi::NoteBuffer;
@@ -62,8 +62,10 @@ pub(crate) struct MidiPlayer {
     controls_sent: bool,
     /// The content position of the last frame in ticks.
     content_position: f64,
-    /// The random numbers for the note chances.
-    random: Random,
+    /// The seed of the random numbers for the note chances and velocity
+    /// ranges. Each note in each loop pass gets its own number, so the same
+    /// play gives the same notes.
+    seed: u64,
 }
 
 impl MidiPlayer {
@@ -75,7 +77,7 @@ impl MidiPlayer {
             control_cursor: 0,
             controls_sent: false,
             content_position: 0.0,
-            random: Random::new(start.to_bits() ^ 0x9e37_79b9_7f4a_7c15),
+            seed: start.to_bits() ^ 0x9e37_79b9_7f4a_7c15,
             clip,
             start,
             region,
@@ -240,11 +242,12 @@ impl MidiPlayer {
         }
         // The position in the content: the clip start plays the content at `self.offset`.
         let offset = offset.max(0.0) + self.offset;
-        let (pass, position) = if self.clip.looped {
-            let pass = (offset / length).floor();
-            (pass as u64, offset - pass * length)
+        let (pass, position) = self.clip.loop_position(offset);
+        // The first content position of this pass: a pass after the first plays the loop range.
+        let pass_start = if pass > 0 {
+            self.clip.loop_start()
         } else {
-            (0, offset)
+            0.0
         };
 
         if self.generation != Some(transport.generation) || !self.playing {
@@ -256,7 +259,7 @@ impl MidiPlayer {
             self.generation = Some(transport.generation);
             self.playing = true;
             self.pass = pass;
-            let first = (position - transport.read_ahead).max(0.0);
+            let first = (position - transport.read_ahead).max(pass_start);
             self.cursor = self
                 .clip
                 .notes()
@@ -270,8 +273,17 @@ impl MidiPlayer {
             // The loop wraps: the notes end at the loop end.
             self.end_notes(out);
             self.pass = pass;
-            self.cursor = 0;
-            self.control_cursor = 0;
+            self.cursor = self
+                .clip
+                .notes()
+                .partition_point(|n| n.start < pass_start - EPSILON);
+            self.control_cursor = self
+                .clip
+                .controls()
+                .partition_point(|c| c.tick < pass_start - EPSILON);
+            if pass_start > 0.0 {
+                self.chase(out);
+            }
         }
         self.content_position = position;
 
@@ -305,9 +317,11 @@ impl MidiPlayer {
             if note.start > position + EPSILON {
                 break;
             }
+            let index = self.cursor;
             self.cursor += 1;
-            if note.chance < FULL_CHANCE
-                && self.random.next_f64() * f64::from(FULL_CHANCE) >= f64::from(note.chance)
+            if note.muted
+                || (note.chance < FULL_CHANCE
+                    && self.roll(index, 0) * f64::from(FULL_CHANCE) >= f64::from(note.chance))
             {
                 continue;
             }
@@ -321,10 +335,28 @@ impl MidiPlayer {
                 self.active[index] = self.active[self.active_len];
             }
             if self.active_len < MAX_ACTIVE {
-                out.note_on(note.pitch, note.velocity);
+                out.note_on(note.pitch, self.velocity(note, index));
                 self.active[self.active_len] = (note.pitch, note.start + note.length);
                 self.active_len += 1;
             }
+        }
+    }
+
+    /// Give a random number from 0 to 1 for the note `index` in the current
+    /// pass. `salt` gives other numbers for other uses of the same note.
+    fn roll(&self, index: usize, salt: u64) -> f64 {
+        let key = (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ self.pass.wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ salt.wrapping_mul(0x1656_67b1_9e37_79f9);
+        Random::new(self.seed ^ key).next_f64()
+    }
+
+    /// Give the velocity of one play of a note: a random value in its velocity range.
+    fn velocity(&self, note: &Note, index: usize) -> u8 {
+        if note.velocity_range == 0 {
+            note.velocity
+        } else {
+            note.play_velocity(self.roll(index, 1))
         }
     }
 
@@ -445,6 +477,7 @@ mod tests {
                 pitch,
                 velocity: 100,
                 chance: sounder_model::FULL_CHANCE,
+                ..Default::default()
             })
             .collect();
         Arc::new(MidiClip::new(notes, length, looped))
@@ -602,6 +635,7 @@ mod tests {
             pitch: 60,
             velocity: 100,
             chance: 50,
+            ..Default::default()
         };
         let clip = Arc::new(MidiClip::new(vec![note], 4.0, true));
         let mut player = MidiPlayer::new(clip, 0.0, f64::INFINITY);
@@ -613,6 +647,93 @@ mod tests {
         let ends = events.iter().filter(|(_, e)| *e == off(60)).count();
         assert!((60..=140).contains(&starts), "{starts}");
         assert!(ends + 1 >= starts, "each played note ends");
+    }
+
+    #[test]
+    fn chance_is_the_same_for_the_same_play() {
+        let note = Note {
+            length: 2.0,
+            chance: 50,
+            ..Note::new(0.0, 2.0, 60, 100)
+        };
+        let clip = Arc::new(MidiClip::new(vec![note], 4.0, true));
+        let play = || {
+            let mut player = MidiPlayer::new(Arc::clone(&clip), 0.0, f64::INFINITY);
+            let mut t = transport();
+            t.play();
+            run(&mut player, &mut t, 5_000)
+        };
+        assert_eq!(play(), play(), "a render gives the same notes each time");
+    }
+
+    #[test]
+    fn muted_notes_do_not_play() {
+        let muted = Note {
+            muted: true,
+            ..Note::new(0.0, 4.0, 60, 100)
+        };
+        let clip = Arc::new(MidiClip::new(
+            vec![muted, Note::new(8.0, 4.0, 62, 90)],
+            960.0,
+            false,
+        ));
+        let mut player = MidiPlayer::new(clip, 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 1_000);
+        assert_eq!(events, [(200, on(62, 90)), (300, off(62))]);
+    }
+
+    #[test]
+    fn velocity_range_gives_velocities_in_the_range() {
+        let note = Note {
+            velocity_range: -40,
+            ..Note::new(0.0, 2.0, 60, 100)
+        };
+        let clip = Arc::new(MidiClip::new(vec![note], 4.0, true));
+        let mut player = MidiPlayer::new(clip, 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        let velocities: Vec<u8> = run(&mut player, &mut t, 10_000)
+            .into_iter()
+            .filter_map(|(_, e)| match e {
+                MidiEvent::NoteOn { velocity, .. } => Some(velocity),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(velocities.len(), 100);
+        assert!(velocities.iter().all(|v| (60..=100).contains(v)));
+        assert!(velocities.iter().any(|v| *v < 80), "the range is used");
+    }
+
+    #[test]
+    fn looped_clip_repeats_from_loop_start() {
+        // Notes at 0 and 4, clip of 8 ticks, loop from 4: 60 plays one time,
+        // then 64 repeats each 4 ticks (100 samples).
+        let base = MidiClip::new(
+            vec![Note::new(0.0, 2.0, 60, 100), Note::new(4.0, 2.0, 64, 100)],
+            8.0,
+            true,
+        );
+        let clip = Arc::new(base.with_loop(4.0, 8.0));
+        assert_eq!(clip.loop_start(), 4.0);
+        let mut player = MidiPlayer::new(clip, 0.0, f64::INFINITY);
+        let mut t = transport();
+        t.play();
+        let starts: Vec<(usize, MidiEvent)> = run(&mut player, &mut t, 500)
+            .into_iter()
+            .filter(|(_, e)| matches!(e, MidiEvent::NoteOn { .. }))
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                (0, on(60, 100)),
+                (100, on(64, 100)),
+                (200, on(64, 100)),
+                (300, on(64, 100)),
+                (400, on(64, 100))
+            ]
+        );
     }
 
     #[test]

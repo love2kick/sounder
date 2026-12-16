@@ -195,6 +195,22 @@ impl SlotPlayer {
         }
     }
 
+    /// Give the content position in ticks `elapsed` ticks after the launch.
+    /// A looped MIDI clip repeats from its loop start.
+    fn phase(&self, elapsed: f64, samples_per_tick: f64) -> f64 {
+        match self {
+            Self::Midi(player) => player.clip().loop_position(elapsed).1,
+            Self::Audio { .. } => {
+                let (length, looped) = self.length(samples_per_tick);
+                if looped && length > 0.0 {
+                    elapsed % length
+                } else {
+                    elapsed
+                }
+            }
+        }
+    }
+
     /// Tell if the fade or the note ends after a release are complete.
     fn is_silent(&self) -> bool {
         match self {
@@ -382,13 +398,7 @@ impl SessionLane {
         if node.state != VoiceState::Playing || elapsed < 0.0 {
             return None;
         }
-        let (length, looped) = node.player.length(samples_per_tick);
-        let phase = if looped && length > 0.0 {
-            elapsed % length
-        } else {
-            elapsed
-        };
-        Some((slot, phase))
+        Some((slot, node.player.phase(elapsed, samples_per_tick)))
     }
 
     /// Give the content length of a slot clip in ticks at `samples_per_tick`, or `None` for an empty slot.
@@ -1107,6 +1117,7 @@ mod tests {
             pitch: 60,
             velocity: 90,
             chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
         };
         SlotModel {
             color: None,

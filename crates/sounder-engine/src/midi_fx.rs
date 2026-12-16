@@ -58,7 +58,7 @@ const SCALE_NAMES: [&str; 13] = [
 pub const ARP_PARAMS: [ParamInfo; 4] = [
     ParamInfo::stepped(
         "Style",
-        &["Up", "Down", "Up and down", "Random", "As played"],
+        &["Up", "Down", "Up and down", "Random", "As played", "Repeat"],
         0,
     ),
     ParamInfo::stepped("Rate", &RATE_NAMES, 1),
@@ -160,7 +160,11 @@ impl PitchMemory {
     }
 }
 
-/// The arpeggiator: plays the held notes one after the other on a grid.
+/// The style index of the note repeat: all held notes play again at each step.
+const REPEAT_STYLE: usize = 5;
+
+/// The arpeggiator: plays the held notes one after the other on a grid. The
+/// style "Repeat" plays all held notes at each step (note repeat for drum pads).
 #[derive(Debug, Clone, Copy)]
 struct Arpeggiator {
     /// The held notes in the order of the key presses: pitch and velocity.
@@ -169,8 +173,10 @@ struct Arpeggiator {
     /// The held notes sorted by pitch.
     sorted: [(u8, u8); ARP_NOTES],
     step: usize,
-    /// The note that plays and the frames until its end.
-    sounding: Option<(u8, f64)>,
+    /// The notes that play and the frames until their end.
+    sounding: [u8; ARP_NOTES],
+    sounding_len: usize,
+    left: f64,
     /// The grid step of the last note while the transport plays.
     grid_index: Option<i64>,
     /// The frames until the next note while the transport is stopped.
@@ -185,7 +191,9 @@ impl Default for Arpeggiator {
             held_len: 0,
             sorted: [(0, 0); ARP_NOTES],
             step: 0,
-            sounding: None,
+            sounding: [0; ARP_NOTES],
+            sounding_len: 0,
+            left: 0.0,
             grid_index: None,
             countdown: 0.0,
             random: Random::new(0x5eed),
@@ -229,24 +237,39 @@ impl Arpeggiator {
             self.countdown -= 1.0;
             self.countdown <= 0.0
         };
-        if let Some((pitch, left)) = &mut self.sounding {
-            *left -= 1.0;
-            if *left <= 0.0 {
-                out.note_off(*pitch);
-                self.sounding = None;
+        if self.sounding_len > 0 {
+            self.left -= 1.0;
+            if self.left <= 0.0 {
+                self.end_sounding(out);
             }
         }
         if !(first || due) {
             return;
         }
-        if let Some((pitch, _)) = self.sounding.take() {
+        self.end_sounding(out);
+        self.countdown = step_frames;
+        if param(params, &ARP_PARAMS, 0) as usize == REPEAT_STYLE {
+            for &(pitch, velocity) in &self.held[..self.held_len] {
+                out.note_on(pitch, velocity);
+                self.sounding[self.sounding_len] = pitch;
+                self.sounding_len += 1;
+            }
+        } else {
+            let (pitch, velocity) = self.next_note(params);
+            out.note_on(pitch, velocity);
+            self.sounding[0] = pitch;
+            self.sounding_len = 1;
+        }
+        let gate = f64::from(param(params, &ARP_PARAMS, 3));
+        self.left = (step_frames * gate).max(1.0);
+    }
+
+    /// End the notes that play.
+    fn end_sounding(&mut self, out: &mut NoteBuffer) {
+        for &pitch in &self.sounding[..self.sounding_len] {
             out.note_off(pitch);
         }
-        self.countdown = step_frames;
-        let (pitch, velocity) = self.next_note(params);
-        out.note_on(pitch, velocity);
-        let gate = f64::from(param(params, &ARP_PARAMS, 3));
-        self.sounding = Some((pitch, (step_frames * gate).max(1.0)));
+        self.sounding_len = 0;
     }
 
     /// Give the note of the next step and count the step.
@@ -299,9 +322,7 @@ impl Arpeggiator {
     }
 
     fn flush(&mut self, out: &mut NoteBuffer) {
-        if let Some((pitch, _)) = self.sounding.take() {
-            out.note_off(pitch);
-        }
+        self.end_sounding(out);
         self.step = 0;
         self.grid_index = None;
         self.countdown = 0.0;
@@ -1006,6 +1027,32 @@ mod tests {
                 (15_000, off(60)),
                 (18_000, on(64, 100)),
                 (20_000, off(64)),
+            ]
+        );
+    }
+
+    #[test]
+    fn repeat_style_plays_all_held_notes_at_each_step() {
+        // Repeat, 1/16 (6000 frames), gate 50 %: two pads repeat together.
+        let mut chain = MidiChain::new(&[device(DeviceKind::Arpeggiator, &[5.0, 1.0, 1.0, 0.5])]);
+        let input = [
+            (0, on(36, 100)),
+            (0, on(38, 90)),
+            (8_000, off(36)),
+            (8_000, off(38)),
+        ];
+        let events = run(&mut chain, &input, 10_000);
+        assert_eq!(
+            events,
+            [
+                (0, on(36, 100)),
+                (0, on(38, 90)),
+                (3_000, off(36)),
+                (3_000, off(38)),
+                (6_000, on(36, 100)),
+                (6_000, on(38, 90)),
+                (8_000, off(36)),
+                (8_000, off(38)),
             ]
         );
     }

@@ -650,6 +650,8 @@ fn control_code(kind: ControlKind) -> u32 {
         ControlKind::Cc(controller) => 0x100 | u32::from(controller),
         ControlKind::ChannelPressure => 0x200,
         ControlKind::PolyPressure(pitch) => 0x300 | u32::from(pitch),
+        ControlKind::NoteBend(pitch) => 0x400 | u32::from(pitch),
+        ControlKind::NoteSlide(pitch) => 0x500 | u32::from(pitch),
     }
 }
 
@@ -660,6 +662,8 @@ fn control_kind(code: u32) -> ControlKind {
         1 => ControlKind::Cc(low),
         2 => ControlKind::ChannelPressure,
         3 => ControlKind::PolyPressure(low),
+        4 => ControlKind::NoteBend(low),
+        5 => ControlKind::NoteSlide(low),
         _ => ControlKind::PitchBend,
     }
 }
@@ -960,6 +964,8 @@ mod tests {
             ControlKind::Cc(74),
             ControlKind::ChannelPressure,
             ControlKind::PolyPressure(60),
+            ControlKind::NoteBend(61),
+            ControlKind::NoteSlide(62),
         ] {
             assert_eq!(control_kind(control_code(kind)), kind);
         }

@@ -25,6 +25,81 @@ pub struct Note {
     /// The chance in percent (1 to 100) that the note plays at each pass.
     #[serde(default = "full_chance", skip_serializing_if = "is_full_chance")]
     pub chance: u8,
+    /// Tells if the note is muted: it stays in the clip, but it does not play.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    /// The velocity range: each play gives a random velocity from `velocity`
+    /// to `velocity + velocity_range` (a negative range goes down).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub velocity_range: i8,
+    /// The release velocity from 0 to 127.
+    #[serde(
+        default = "default_release",
+        skip_serializing_if = "is_default_release"
+    )]
+    pub release_velocity: u8,
+}
+
+impl Default for Note {
+    /// A note at the clip start: one quarter note of C4 with velocity 100.
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            length: f64::from(sounder_core::time::TICKS_PER_QUARTER),
+            pitch: 60,
+            velocity: 100,
+            chance: FULL_CHANCE,
+            muted: false,
+            velocity_range: 0,
+            release_velocity: DEFAULT_RELEASE,
+        }
+    }
+}
+
+impl Note {
+    /// Make a note that always plays. `start` and `length` are in ticks.
+    pub fn new(start: f64, length: f64, pitch: u8, velocity: u8) -> Self {
+        Self {
+            start,
+            length,
+            pitch,
+            velocity,
+            ..Self::default()
+        }
+    }
+
+    /// The end of the note in ticks from the clip start.
+    pub fn end(&self) -> f64 {
+        self.start + self.length
+    }
+
+    /// Give the velocity of one play. `random` is a number from 0 to 1.
+    pub fn play_velocity(&self, random: f64) -> u8 {
+        if self.velocity_range == 0 {
+            return self.velocity;
+        }
+        let change = (f64::from(self.velocity_range) * random).round() as i32;
+        (i32::from(self.velocity) + change).clamp(1, 127) as u8
+    }
+}
+
+/// The release velocity of a note when the input gives none.
+pub const DEFAULT_RELEASE: u8 = 64;
+
+fn default_release() -> u8 {
+    DEFAULT_RELEASE
+}
+
+fn is_default_release(velocity: &u8) -> bool {
+    *velocity == DEFAULT_RELEASE
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &i8) -> bool {
+    *value == 0
 }
 
 /// The chance of a note that always plays.
@@ -54,6 +129,9 @@ pub struct MidiClip {
     /// The notes after the clip end that a shorter length hid. A longer
     /// length shows them again. The engine never plays them.
     hidden: Vec<Note>,
+    /// The loop start in ticks. A looped clip plays from 0 to its length one
+    /// time, then repeats the range from the loop start to its length.
+    loop_start: f64,
 }
 
 impl MidiClip {
@@ -78,7 +156,38 @@ impl MidiClip {
             looped,
             steps: None,
             hidden: Vec::new(),
+            loop_start: 0.0,
         }
+    }
+
+    /// The loop start in ticks. The loop ends at the clip length.
+    pub fn loop_start(&self) -> f64 {
+        self.loop_start
+    }
+
+    /// Give a copy with the loop from `start` to `end` ticks.
+    ///
+    /// `end` becomes the clip length (see [`Self::with_length`]). The start
+    /// stays at least one tick before the end.
+    pub fn with_loop(&self, start: f64, end: f64) -> Self {
+        let mut clip = self.with_length(end);
+        clip.loop_start = start.clamp(0.0, clip.length - 1.0);
+        clip
+    }
+
+    /// Give the loop pass and the content position in ticks for a play
+    /// position `offset` ticks after the content start.
+    ///
+    /// Pass 0 plays from 0 to the length. The later passes play the loop
+    /// range. A clip that does not loop gives `(0, offset)`.
+    pub fn loop_position(&self, offset: f64) -> (u64, f64) {
+        if !self.looped || offset < self.length {
+            return (0, offset);
+        }
+        let span = self.length - self.loop_start;
+        let after = offset - self.length;
+        let pass = (after / span).floor();
+        (pass as u64 + 1, self.loop_start + after - pass * span)
     }
 
     /// The notes after the clip end that a shorter length hid.
@@ -103,6 +212,7 @@ impl MidiClip {
         let clip = Self {
             steps: self.steps.clone(),
             hidden,
+            loop_start: self.loop_start.min(length - 1.0).max(0.0),
             ..Self::new(shown, length, self.looped)
         };
         clip.with_controls(self.controls.clone())
@@ -118,6 +228,7 @@ impl MidiClip {
     pub fn with_steps(&self, notes: Vec<Note>, length: f64, steps: StepSettings) -> Self {
         let clip = Self {
             steps: Some(steps),
+            loop_start: self.loop_start.min(length.max(1.0) - 1.0).max(0.0),
             hidden: self
                 .hidden
                 .iter()
@@ -174,6 +285,7 @@ impl MidiClip {
             controls: self.controls.clone(),
             steps: self.steps.clone(),
             hidden: self.hidden.clone(),
+            loop_start: self.loop_start,
             ..Self::new(notes, self.length, self.looped)
         }
     }
@@ -217,15 +329,24 @@ struct MidiClipData {
     /// The hidden notes after the clip end. Older files do not have them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden: Vec<Note>,
+    /// The loop start. Files before version 10 do not have it.
+    #[serde(default, skip_serializing_if = "is_zero_tick")]
+    loop_start: f64,
+}
+
+fn is_zero_tick(tick: &f64) -> bool {
+    *tick == 0.0
 }
 
 impl From<MidiClipData> for MidiClip {
     fn from(data: MidiClipData) -> Self {
         let mut hidden = data.hidden;
         hidden.retain(|n| n.start >= data.length && n.pitch < 128);
+        let length = data.length.max(1.0);
         Self {
             steps: data.steps,
             hidden,
+            loop_start: data.loop_start.clamp(0.0, length - 1.0),
             ..Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
         }
     }
@@ -240,6 +361,7 @@ impl From<MidiClip> for MidiClipData {
             looped: clip.looped,
             steps: clip.steps,
             hidden: clip.hidden,
+            loop_start: clip.loop_start,
         }
     }
 }
@@ -395,6 +517,9 @@ pub struct RecordedEvent {
     /// Tells if the track played the event with no recording on. "Capture
     /// MIDI" makes a clip of such events.
     pub captured: bool,
+    /// Tells if the transport stopped: the step input of the clip editor
+    /// uses such events.
+    pub step: bool,
 }
 
 /// Make the notes of a recording from its note events.
@@ -412,6 +537,7 @@ pub fn notes_from_recording(events: &[RecordedEvent], start: f64, end: f64) -> V
         pitch,
         velocity,
         chance: FULL_CHANCE,
+        ..Default::default()
     };
     for event in events.iter().filter(|e| e.tick >= start && e.tick < end) {
         let (pitch, velocity) = match event.event {
@@ -596,6 +722,7 @@ mod tests {
             pitch,
             velocity: 100,
             chance: FULL_CHANCE,
+            ..Default::default()
         }
     }
 
@@ -671,6 +798,7 @@ mod tests {
             },
             overdub: None,
             captured: false,
+            step: false,
         };
         let events = [
             event(90.0, 50, 100),
@@ -690,6 +818,7 @@ mod tests {
                     pitch: 60,
                     velocity: 90,
                     chance: FULL_CHANCE,
+                    ..Default::default()
                 },
                 Note {
                     start: 50.0,
@@ -697,6 +826,7 @@ mod tests {
                     pitch: 64,
                     velocity: 80,
                     chance: FULL_CHANCE,
+                    ..Default::default()
                 },
                 Note {
                     start: 300.0,
@@ -704,6 +834,7 @@ mod tests {
                     pitch: 67,
                     velocity: 70,
                     chance: FULL_CHANCE,
+                    ..Default::default()
                 },
             ]
         );
@@ -720,6 +851,7 @@ mod tests {
                 },
                 overdub: None,
                 captured: false,
+                step: false,
             },
             // The loop wrapped: the end comes at a lower position.
             RecordedEvent {
@@ -727,6 +859,7 @@ mod tests {
                 event: MidiEvent::NoteOff { pitch: 60 },
                 overdub: None,
                 captured: false,
+                step: false,
             },
         ];
         let notes = notes_from_recording(&events, 0.0, 3_840.0);
@@ -744,6 +877,7 @@ mod tests {
             },
             overdub: None,
             captured: false,
+            step: false,
         };
         let events = [control(50.0, 1), control(150.0, 9_000), control(600.0, 3)];
         let controls = controls_from_recording(&events, 100.0, 500.0);

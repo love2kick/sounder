@@ -92,11 +92,14 @@ pub fn merge_midi(clips: &[TimelineClip], start: f64, end: f64, tempo: f64) -> M
             continue;
         };
         let content = midi.clip.length().max(1.0);
+        let loop_start = midi.clip.loop_start();
         let (clip_start, clip_end) = (clip.start(), clip.end(tempo).min(end));
-        // Each pass of a looped clip: the content tick 0 is at `pass_start`.
+        // Each pass: the content tick 0 is at `pass_start`. The passes after
+        // the first play only the loop range, from the loop start.
         let mut pass_start = clip_start - midi.offset;
-        while pass_start < clip_end {
-            for note in midi.clip.notes() {
+        let mut first = 0.0;
+        while pass_start + first < clip_end {
+            for note in midi.clip.notes().iter().filter(|n| n.start >= first) {
                 let at = pass_start + note.start;
                 if at >= clip_start.max(start) && at < clip_end {
                     notes.push(Note {
@@ -108,7 +111,12 @@ pub fn merge_midi(clips: &[TimelineClip], start: f64, end: f64, tempo: f64) -> M
             if !midi.clip.looped {
                 break;
             }
-            pass_start += content;
+            pass_start += content - first;
+            if first == 0.0 {
+                // The second pass plays the loop range right after the content end.
+                pass_start -= loop_start;
+                first = loop_start;
+            }
         }
     }
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
@@ -182,6 +190,7 @@ pub fn slice_clip(audio: &AudioTimelineClip, points: &[u64], length: f64, tempo:
                 pitch: FIRST_SLICE_NOTE + index as u8,
                 velocity: 100,
                 chance: FULL_CHANCE,
+                ..Default::default()
             }
         })
         .collect();
@@ -209,6 +218,7 @@ pub fn drum_clip(
             pitch: hit.kind.note(),
             velocity: hit.velocity,
             chance: FULL_CHANCE,
+            ..Default::default()
         })
         .collect();
     MidiClip::new(notes, length, false)
@@ -297,6 +307,7 @@ mod tests {
             pitch: 60,
             velocity: 90,
             chance: FULL_CHANCE,
+            ..Default::default()
         };
         let clip = TimelineClip {
             color: None,

@@ -286,14 +286,31 @@ pub fn print_clips(project: &Project, settings: &EngineSettings) {
 /// Show the notes of a MIDI clip with their numbers. Positions are from the clip start.
 pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
     let bars = clip.length() / f64::from(signature.ticks_per_bar());
+    let loop_text = match (clip.looped, clip.loop_start()) {
+        (false, _) => String::new(),
+        (true, 0.0) => ", looped".to_owned(),
+        (true, start) => format!(
+            ", looped from {}",
+            MusicalPosition::from_ticks(start, signature)
+        ),
+    };
     println!(
-        "{} notes, clip length {bars:.2} bars{}",
+        "{} notes, clip length {bars:.2} bars{loop_text}",
         clip.notes().len(),
-        if clip.looped { ", looped" } else { "" }
     );
     for (index, note) in clip.notes().iter().enumerate() {
+        let mut extra = String::new();
+        if note.velocity_range != 0 {
+            extra += &format!(" ({:+})", note.velocity_range);
+        }
+        if note.chance < sounder_model::FULL_CHANCE {
+            extra += &format!("  chance {} %", note.chance);
+        }
+        if note.muted {
+            extra += "  muted";
+        }
         println!(
-            "{:>4}  {}  {:>6} ticks  {:<4} ({})  velocity {}",
+            "{:>4}  {}  {:>6} ticks  {:<4} ({})  velocity {}{extra}",
             index + 1,
             MusicalPosition::from_ticks(note.start, signature),
             note.length.round(),

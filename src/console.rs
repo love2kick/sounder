@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
-use sounder_core::midi::ControlKind;
+use sounder_core::midi::{ControlKind, NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TICKS_PER_QUARTER, TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
@@ -16,9 +16,12 @@ use sounder_model::{
     GrooveAmounts, LearnTarget, Monitor, RackOwner, WarpMode,
 };
 
-use crate::controller::{ChainChange, ClipRef};
+use crate::controller::{ChainChange, ClipRef, Generator, NoteTool};
 use crate::project_io::{ExportContent, ExportRange, ExportRequest};
 use sounder_io::export::{FileType, WavFormat};
+use sounder_model::ProjectScale;
+use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
+use sounder_model::transform::ArpOrder;
 pub use sounder_plugin::Owner as PluginOwner;
 
 /// The help text for the console commands.
@@ -122,8 +125,28 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   legato <CLIP>       Make each note end at the start of the next note.
   humanize <CLIP> <TICKS> <VEL>  Move the notes by at most TICKS and change the velocities
                       by at most VEL, by chance.
+  transform <CLIP> <TOOL> [ARGS] [notes=N,N]  Change the notes (all, or the numbers of `notes`).
+                      Tools: scale <STEPS> (move in the project scale), invert, reverse,
+                      stretch <FACTOR>, humanize <TICKS> <VEL> [LEN%], strum <TICKS> (negative: down),
+                      arp <TICKS> up|down|updown|random, chop <PARTS>, join, ramp <FROM> <TO>,
+                      spread <FACTOR> (under 1 compresses the velocities), length <TICKS>,
+                      mute on|off, chance <PERCENT>, velrange <-127..127>.
+  generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]  Fill the clip (or the range) with
+                      new notes. The old notes in the range go away, except with `add`.
+                      euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP_TICKS>
+                      chords <DEG,DEG,…> triad|seventh [inv=N] [oct=N] [len=TICKS]
+                      melody <STEP_TICKS> <LOW> <HIGH> [rests=PERCENT] [seed=N]
+                      bass <CHORD_CLIP> <STEP_TICKS> [oct=N]
+  scale [<ROOT> <SCALE>|off]  Show or set the project scale, for example `scale a minor`.
+  midiloop <CLIP> <START> <END>  Set the loop of a MIDI clip (positions from the clip start).
+                      The end is the clip length.
+  cropclip <CLIP>     Remove the part before the loop start of a MIDI clip.
+  duploop <CLIP>      Copy the loop of a MIDI clip after its end: the loop gets twice as long.
+  inserttime <CLIP> <POS> <TICKS>  Insert silence in a MIDI clip. `deletetime` removes time.
   exportmidi <CLIP> <PATH>  Write the clip as a standard MIDI file (.mid).
   newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
+  captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that the armed
+                      track played while the transport ran.
   kit <TRACK> <PATH>  Load a drum kit file into the drum machine of a track.
   savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
   step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
@@ -234,7 +257,8 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
   arm <TRACK> on|off  Arm a track for recording. More than one track can be armed.
   monitor <TRACK> in|auto|off  Play the MIDI input always, when armed, or never.
-  midiroute <TRACK> in all|keyboard|<N> [CH|all]   Set the MIDI input port and channel.
+  midiroute <TRACK> in all|keyboard|<N> [CH|all|mpe]   Set the MIDI input port and channel.
+                      `mpe`: an MPE controller (channel 1 for all notes, 2 to 16 one note each).
   midiroute <TRACK> out off|all|<N> [CH]           Set the MIDI output port and channel.
   sendout <TRACK> on|off   Send the MIDI events of a track to all output ports on channel 1.
   clock <N> on|off    Send the MIDI clock to output port N.
@@ -607,8 +631,9 @@ pub enum ConsoleCommand {
     Arm(TrackId, bool),
     /// Set when a MIDI track plays its MIDI input.
     Monitor(TrackId, Monitor),
-    /// Set the MIDI input of a track: the port and the channel (from 0, `None` for all).
-    InputRoute(TrackId, PortChoice, Option<u8>),
+    /// Set the MIDI input of a track: the port, the channel (from 0, `None`
+    /// for all) and the MPE switch.
+    InputRoute(TrackId, PortChoice, Option<u8>, bool),
     /// Set the MIDI output of a track: the port (`None` for off) and the channel (from 0).
     OutputRoute(TrackId, Option<PortChoice>, u8),
     /// Send the MIDI events of a track to all output ports on channel 1, or stop it.
@@ -625,6 +650,28 @@ pub enum ConsoleCommand {
     Legato(ClipRef),
     /// Move the notes of a MIDI clip by chance: at most the ticks, at most the velocity.
     Humanize(ClipRef, f64, u8),
+    /// Change notes of a MIDI clip with a tool: all notes (`None`) or the
+    /// notes with these indices (from 0).
+    Transform(ClipRef, NoteTool, Option<Vec<usize>>),
+    /// Fill a MIDI clip with generated notes: in the range (`None`: the whole
+    /// clip), and with the old notes in the range kept (`true`) or removed.
+    Generate(
+        ClipRef,
+        Generator,
+        Option<BarPosition>,
+        Option<BarPosition>,
+        bool,
+    ),
+    /// Show the project scale (`None`), or set it (`Some(None)` is no scale).
+    Scale(Option<Option<ProjectScale>>),
+    /// Set the loop of a MIDI clip: start and end from the clip start.
+    MidiLoop(ClipRef, BarPosition, BarPosition),
+    /// Remove the part before the loop start of a MIDI clip.
+    CropClip(ClipRef),
+    /// Copy the loop of a MIDI clip after its end.
+    DuplicateLoop(ClipRef),
+    /// Insert silence (positive ticks) or delete time (negative) at a position of a MIDI clip.
+    ShiftTime(ClipRef, BarPosition, f64),
     /// Write a MIDI clip as a MIDI file.
     ExportMidi(ClipRef, PathBuf),
     /// Load a drum kit file into the drum machine of a track.
@@ -633,6 +680,8 @@ pub enum ConsoleCommand {
     SaveKit(TrackId, PathBuf),
     /// Put an empty MIDI clip into a slot (track, scene index).
     NewClip(TrackId, usize),
+    /// Make a clip in a slot of the notes that its track played (track, scene index).
+    CaptureMidiToSlot(TrackId, usize),
     /// Set or clear a step of the step view (clip, pad index, step index, velocity or 0).
     Step(ClipRef, usize, usize, u8),
     /// Show the steps of a clip on a drum track.
@@ -1212,6 +1261,54 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::ClipLoop(parse_clip(track)?, Some(parse_loop_bars(bars)?))
         }
         ("notes", [clip]) => ConsoleCommand::Notes(parse_clip_ref(clip)?),
+        ("transform", [clip, tool, rest @ ..]) => {
+            let (args, options) = split_options(rest);
+            ConsoleCommand::Transform(
+                parse_clip_ref(clip)?,
+                parse_note_tool(tool, &args)?,
+                options
+                    .iter()
+                    .find_map(|(key, value)| (*key == "notes").then_some(*value))
+                    .map(parse_note_numbers)
+                    .transpose()?,
+            )
+        }
+        ("generate", [clip, kind, rest @ ..]) => {
+            let (args, options) = split_options(rest);
+            let option = |name: &str| {
+                options
+                    .iter()
+                    .find_map(|(key, value)| (*key == name).then_some(*value))
+            };
+            ConsoleCommand::Generate(
+                parse_clip_ref(clip)?,
+                parse_generator(kind, &args, &options)?,
+                option("from").map(parse_bar_position).transpose()?,
+                option("to").map(parse_bar_position).transpose()?,
+                args.contains(&"add"),
+            )
+        }
+        ("scale", []) => ConsoleCommand::Scale(None),
+        ("scale", ["off"]) => ConsoleCommand::Scale(Some(None)),
+        ("scale", [root, scale @ ..]) if !scale.is_empty() => {
+            ConsoleCommand::Scale(Some(Some(parse_scale(root, &scale.join(" "))?)))
+        }
+        ("midiloop", [clip, start, end]) => ConsoleCommand::MidiLoop(
+            parse_clip_ref(clip)?,
+            parse_bar_position(start)?,
+            parse_bar_position(end)?,
+        ),
+        ("cropclip", [clip]) => ConsoleCommand::CropClip(parse_clip_ref(clip)?),
+        ("duploop", [clip]) => ConsoleCommand::DuplicateLoop(parse_clip_ref(clip)?),
+        ("inserttime" | "deletetime", [clip, at, ticks]) => ConsoleCommand::ShiftTime(
+            parse_clip_ref(clip)?,
+            parse_bar_position(at)?,
+            if name == "deletetime" {
+                -parse_ticks(ticks)?
+            } else {
+                parse_ticks(ticks)?
+            },
+        ),
         ("addnote", [clip, start, length, pitch]) => ConsoleCommand::AddNote {
             clip: parse_clip_ref(clip)?,
             start: parse_bar_position(start)?,
@@ -1265,6 +1362,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("savekit", [track, path @ ..]) if !path.is_empty() => {
             ConsoleCommand::SaveKit(parse_track(track)?, PathBuf::from(path.join(" ")))
         }
+        ("captureslot", [slot]) => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => ConsoleCommand::CaptureMidiToSlot(track, scene),
+            ClipRef::Timeline(_) => return Err("Type a slot as TRACK:SCENE, like 2:1.".into()),
+        },
         ("newclip", [slot]) => match parse_clip_ref(slot)? {
             ClipRef::Slot(track, scene) => ConsoleCommand::NewClip(track, scene),
             ClipRef::Timeline(_) => return Err("Type `newclip <TRACK>:<SCENE>`.".into()),
@@ -1403,12 +1504,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             Monitor::parse(mode).ok_or("The monitor setting is in, auto or off.")?,
         ),
         ("midiroute", [track, "in", port, rest @ ..]) if rest.len() <= 1 => {
-            let channel = match rest {
-                [] | ["all"] => None,
-                [channel] => Some(parse_channel(channel)?),
-                _ => None,
+            let (channel, mpe) = match rest {
+                [] | ["all"] => (None, false),
+                ["mpe"] => (None, true),
+                [channel] => (Some(parse_channel(channel)?), false),
+                _ => (None, false),
             };
-            ConsoleCommand::InputRoute(parse_track(track)?, parse_port_choice(port)?, channel)
+            ConsoleCommand::InputRoute(parse_track(track)?, parse_port_choice(port)?, channel, mpe)
         }
         ("midiroute", [track, "out", "off"]) => {
             ConsoleCommand::OutputRoute(parse_track(track)?, None, 0)
@@ -1528,7 +1630,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
-            | "humanize" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
+            | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
+            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
             | "savetemplate" | "template"
@@ -2049,6 +2152,146 @@ fn parse_bar_position(value: &str) -> Result<BarPosition, String> {
         return Err(message());
     }
     Ok(BarPosition { bar, beat, tick })
+}
+
+/// Split words into plain arguments and `key=value` options.
+fn split_options<'a>(words: &[&'a str]) -> (Vec<&'a str>, Vec<(&'a str, &'a str)>) {
+    let mut args = Vec::new();
+    let mut options = Vec::new();
+    for word in words {
+        match word.split_once('=') {
+            Some(option) => options.push(option),
+            None => args.push(*word),
+        }
+    }
+    (args, options)
+}
+
+/// Read a percent from 0 to 100 (`20` or `20%`) as a part from 0 to 1.
+fn parse_part(value: &str) -> Result<f64, String> {
+    let percent: f64 = parse_number(value.trim_end_matches('%'))?;
+    if !(0.0..=100.0).contains(&percent) {
+        return Err("A percent must be 0 to 100.".into());
+    }
+    Ok(percent / 100.0)
+}
+
+/// Read note numbers from 1, separated by commas (`1,3,4`). Give indices from 0.
+fn parse_note_numbers(value: &str) -> Result<Vec<usize>, String> {
+    value.split(',').map(parse_position).collect()
+}
+
+/// Read a number of type `T` with a name for the error message.
+fn number_of<T: std::str::FromStr>(args: &[&str], index: usize, what: &str) -> Result<T, String> {
+    let value = args
+        .get(index)
+        .ok_or_else(|| format!("The {what} is missing."))?;
+    parse_number(value)
+}
+
+/// Read a note tool and its arguments for `transform`.
+fn parse_note_tool(name: &str, args: &[&str]) -> Result<NoteTool, String> {
+    let n = |index: usize, what: &str| number_of::<f64>(args, index, what);
+    Ok(match name {
+        "scale" => NoteTool::TransposeInScale(number_of(args, 0, "number of scale steps")?),
+        "invert" => NoteTool::Invert,
+        "reverse" => NoteTool::Reverse,
+        "stretch" => NoteTool::Stretch(n(0, "factor")?.clamp(0.01, 100.0)),
+        "humanize" => NoteTool::Humanize {
+            timing: n(0, "time in ticks")?,
+            velocity: parse_midi_value(args.get(1).ok_or("The velocity is missing.")?)?,
+            length: args.get(2).map_or(Ok(0.0), |v| parse_part(v))?,
+        },
+        "strum" => NoteTool::Strum(n(0, "time in ticks")?),
+        "arp" => NoteTool::Arpeggiate(
+            n(0, "step in ticks")?.max(1.0),
+            args.get(1)
+                .map_or(Some(ArpOrder::Up), |o| ArpOrder::parse(o))
+                .ok_or("The order is up, down, updown or random.")?,
+        ),
+        "chop" => NoteTool::Chop(number_of::<usize>(args, 0, "number of parts")?.clamp(1, 64)),
+        "join" => NoteTool::Join,
+        "ramp" => NoteTool::VelocityRamp(
+            parse_velocity(args.first().ok_or("The first velocity is missing.")?)?,
+            parse_velocity(args.get(1).ok_or("The last velocity is missing.")?)?,
+        ),
+        "spread" => NoteTool::VelocitySpread(n(0, "factor")?.clamp(0.0, 10.0)),
+        "length" => NoteTool::SetLength(n(0, "length in ticks")?.max(1.0)),
+        "mute" => NoteTool::Mute(parse_on_off(args.first().ok_or("Type `on` or `off`.")?)?),
+        "chance" => {
+            let percent: u8 = number_of(args, 0, "chance")?;
+            NoteTool::Chance(percent.clamp(1, 100))
+        }
+        "velrange" => NoteTool::VelocityRange(number_of(args, 0, "velocity range")?),
+        _ => return Err(format!("`{name}` is not a transform tool. Type `help`.")),
+    })
+}
+
+/// Read a generator and its arguments for `generate`.
+fn parse_generator(
+    name: &str,
+    args: &[&str],
+    options: &[(&str, &str)],
+) -> Result<Generator, String> {
+    let option = |key: &str| options.iter().find_map(|(k, v)| (*k == key).then_some(*v));
+    let n = |index: usize, what: &str| number_of::<f64>(args, index, what);
+    Ok(match name {
+        "euclid" => Generator::Euclid(Euclid {
+            steps: number_of::<usize>(args, 0, "number of steps")?.clamp(1, 64),
+            pulses: number_of(args, 1, "number of pulses")?,
+            rotation: number_of(args, 2, "rotation")?,
+            pitch: parse_midi_value(args.get(3).ok_or("The pitch is missing.")?)?,
+            step: n(4, "step in ticks")?.max(1.0),
+        }),
+        "chords" => Generator::Chords(Chords {
+            degrees: args
+                .first()
+                .ok_or("The scale degrees are missing, for example `1,6,4,5`.")?
+                .split(',')
+                .map(|d| parse_number::<u8>(d).map(|d| d.clamp(1, 28)))
+                .collect::<Result<_, _>>()?,
+            kind: match args.get(1).copied() {
+                None | Some("triad") => ChordKind::Triad,
+                Some("seventh") => ChordKind::Seventh,
+                Some(other) => return Err(format!("`{other}` is not triad or seventh.")),
+            },
+            inversion: option("inv").map_or(Ok(0), parse_number)?,
+            octave: option("oct").map_or(Ok(4), parse_number)?,
+            length: option("len").map_or(Ok(f64::from(TICKS_PER_QUARTER) * 4.0), parse_ticks)?,
+        }),
+        "melody" => Generator::Melody(Melody {
+            step: n(0, "step in ticks")?.max(1.0),
+            low: parse_midi_value(args.get(1).ok_or("The lowest note is missing.")?)?,
+            high: parse_midi_value(args.get(2).ok_or("The highest note is missing.")?)?,
+            rests: option("rests").map_or(Ok(0.0), parse_part)?,
+            seed: option("seed").map_or(Ok(1), parse_number)?,
+        }),
+        "bass" => Generator::Bass {
+            source: parse_clip_ref(args.first().ok_or("The chord clip is missing.")?)?,
+            step: n(1, "step in ticks")?.max(1.0),
+            octaves: option("oct").map_or(Ok(1), parse_number)?,
+        },
+        _ => return Err(format!("`{name}` is not a generator. Type `help`.")),
+    })
+}
+
+/// Read a project scale: a root note name (`c`, `f#`) and a scale name (`minor`, `harmonic minor`).
+fn parse_scale(root: &str, scale: &str) -> Result<ProjectScale, String> {
+    let root_index = NOTE_NAMES
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(root))
+        .ok_or_else(|| format!("`{root}` is not a note name. Type C, C#, D, … B."))?;
+    let scale = Scale::ALL
+        .into_iter()
+        .find(|s| s.name().eq_ignore_ascii_case(scale))
+        .ok_or_else(|| {
+            let names: Vec<&str> = Scale::ALL.iter().map(|s| s.name()).collect();
+            format!("`{scale}` is not a scale. Scales: {}.", names.join(", "))
+        })?;
+    Ok(ProjectScale {
+        root: root_index as u8,
+        scale,
+    })
 }
 
 /// Read a MIDI clip: a timeline clip (`c3`) or a slot (`TRACK:SCENE`, like `10:2`).
@@ -2924,7 +3167,8 @@ mod tests {
             Ok(Some(ConsoleCommand::InputRoute(
                 TrackId(3),
                 PortChoice::Port(1),
-                Some(9)
+                Some(9),
+                false
             )))
         );
         assert_eq!(
@@ -2932,7 +3176,8 @@ mod tests {
             Ok(Some(ConsoleCommand::InputRoute(
                 TrackId(3),
                 PortChoice::Keyboard,
-                None
+                None,
+                false
             )))
         );
         assert_eq!(
@@ -3208,6 +3453,83 @@ mod tests {
         );
         assert!(parse("quantize c4 1/16 150").is_err());
         assert!(parse("addnote c4 1 0 60").is_err());
+    }
+
+    #[test]
+    fn reads_midi_tool_commands() {
+        let slot = ClipRef::Slot(TrackId(2), 0);
+        assert_eq!(
+            parse("transform 2:1 arp 240 down notes=1,3"),
+            Ok(Some(ConsoleCommand::Transform(
+                slot,
+                NoteTool::Arpeggiate(240.0, ArpOrder::Down),
+                Some(vec![0, 2])
+            )))
+        );
+        assert_eq!(
+            parse("transform 2:1 humanize 10 5 20"),
+            Ok(Some(ConsoleCommand::Transform(
+                slot,
+                NoteTool::Humanize {
+                    timing: 10.0,
+                    velocity: 5,
+                    length: 0.2
+                },
+                None
+            )))
+        );
+        assert_eq!(
+            parse("transform 2:1 mute on"),
+            Ok(Some(ConsoleCommand::Transform(
+                slot,
+                NoteTool::Mute(true),
+                None
+            )))
+        );
+        assert!(parse("transform 2:1 wobble").is_err());
+        assert!(parse("transform 2:1 stretch").is_err());
+        let Ok(Some(ConsoleCommand::Generate(clip, Generator::Chords(chords), from, to, add))) =
+            parse("generate 2:1 chords 1,6,4,5 seventh inv=1 to=3 add")
+        else {
+            panic!("a chord generator");
+        };
+        assert_eq!(clip, slot);
+        assert_eq!(chords.degrees, [1, 6, 4, 5]);
+        assert_eq!(chords.kind, ChordKind::Seventh);
+        assert_eq!(chords.inversion, 1);
+        assert_eq!(from, None);
+        assert_eq!(to.map(|p| p.bar), Some(3));
+        assert!(add);
+        assert!(matches!(
+            parse("generate c1 euclid 16 5 0 36 240"),
+            Ok(Some(ConsoleCommand::Generate(
+                _,
+                Generator::Euclid(_),
+                None,
+                None,
+                false
+            )))
+        ));
+        assert_eq!(
+            parse("scale f# harmonic minor"),
+            Ok(Some(ConsoleCommand::Scale(Some(Some(ProjectScale {
+                root: 6,
+                scale: Scale::HarmonicMinor
+            })))))
+        );
+        assert_eq!(
+            parse("scale off"),
+            Ok(Some(ConsoleCommand::Scale(Some(None))))
+        );
+        assert!(parse("scale h major").is_err());
+        assert!(matches!(
+            parse("deletetime 2:1 2 960"),
+            Ok(Some(ConsoleCommand::ShiftTime(_, _, ticks))) if ticks == -960.0
+        ));
+        assert_eq!(
+            parse("captureslot 2:1"),
+            Ok(Some(ConsoleCommand::CaptureMidiToSlot(TrackId(2), 0)))
+        );
     }
 
     #[test]

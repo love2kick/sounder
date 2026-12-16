@@ -1723,6 +1723,7 @@ mod tests {
         track.midi_input = sounder_model::MidiInputRoute {
             port: Some("keys".into()),
             channel: Some(2),
+            mpe: false,
         };
         track.midi_output = Some(MidiOutputRoute {
             port: Some("synth".into()),
@@ -1939,6 +1940,7 @@ mod tests {
             pitch,
             velocity: 100,
             chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
         };
         let with_notes = |notes: Vec<sounder_model::Note>| {
             let mut project = synth_project();

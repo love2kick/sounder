@@ -273,7 +273,60 @@ impl MidiMessage {
                     pitch,
                     value: byte(value),
                 },
+                // The output has one channel: the note expressions go out as
+                // the channel values. An MPE output with a channel for each
+                // note is not made.
+                ControlKind::NoteBend(_) => Self::PitchBend {
+                    channel,
+                    value: value.min(BEND_MAX),
+                },
+                ControlKind::NoteSlide(_) => Self::ControlChange {
+                    channel,
+                    controller: sounder_core::midi::CC_SLIDE,
+                    value: byte(value),
+                },
             },
+        }
+    }
+}
+
+/// The state of an MPE input (lower zone): the note of each channel.
+///
+/// Channel 1 is the master channel: its messages are for all notes. Each
+/// other channel plays one note at a time. Its pitch bend, CC 74 and
+/// channel pressure become the bend, the slide and the pressure of that
+/// note. A channel keeps its note after the note end, so the values of
+/// the release still go to the note.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MpeInput {
+    notes: [Option<u8>; 16],
+}
+
+impl MpeInput {
+    /// Give the track event of an input message, or `None` for a system message.
+    pub fn event(&mut self, message: MidiMessage) -> Option<MidiEvent> {
+        let event = message.event()?;
+        let channel = usize::from(message.channel()? & 0x0f);
+        if channel == 0 {
+            return Some(event);
+        }
+        match event {
+            MidiEvent::NoteOn { pitch, .. } => {
+                self.notes[channel] = Some(pitch);
+                Some(event)
+            }
+            MidiEvent::NoteOff { .. } => Some(event),
+            MidiEvent::Control { kind, value } => {
+                // A value before the first note of a channel has no note: it is ignored.
+                let pitch = self.notes[channel]?;
+                let kind = match kind {
+                    ControlKind::PitchBend => ControlKind::NoteBend(pitch),
+                    ControlKind::Cc(sounder_core::midi::CC_SLIDE) => ControlKind::NoteSlide(pitch),
+                    ControlKind::ChannelPressure => ControlKind::PolyPressure(pitch),
+                    other => other,
+                };
+                Some(MidiEvent::Control { kind, value })
+            }
         }
     }
 }
@@ -426,6 +479,70 @@ pub(crate) fn output_time(now: u64, frame: usize, frames: usize, sample_rate: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpe_input_gives_note_expressions() {
+        let mut mpe = MpeInput::default();
+        let control = |kind, value| Some(MidiEvent::Control { kind, value });
+        // A value on a note channel before its first note is ignored.
+        assert_eq!(
+            mpe.event(MidiMessage::PitchBend {
+                channel: 1,
+                value: 9000
+            }),
+            None
+        );
+        let on = MidiMessage::NoteOn {
+            channel: 1,
+            pitch: 60,
+            velocity: 90,
+        };
+        assert_eq!(mpe.event(on), on.event());
+        mpe.event(MidiMessage::NoteOn {
+            channel: 2,
+            pitch: 64,
+            velocity: 90,
+        });
+        assert_eq!(
+            mpe.event(MidiMessage::PitchBend {
+                channel: 1,
+                value: 9000
+            }),
+            control(ControlKind::NoteBend(60), 9000)
+        );
+        assert_eq!(
+            mpe.event(MidiMessage::ControlChange {
+                channel: 2,
+                controller: 74,
+                value: 33
+            }),
+            control(ControlKind::NoteSlide(64), 33)
+        );
+        assert_eq!(
+            mpe.event(MidiMessage::ChannelPressure {
+                channel: 2,
+                value: 70
+            }),
+            control(ControlKind::PolyPressure(64), 70)
+        );
+        // The master channel is for all notes.
+        assert_eq!(
+            mpe.event(MidiMessage::PitchBend {
+                channel: 0,
+                value: 100
+            }),
+            control(ControlKind::PitchBend, 100)
+        );
+        // Another controller on a note channel stays a controller.
+        assert_eq!(
+            mpe.event(MidiMessage::ControlChange {
+                channel: 2,
+                controller: 1,
+                value: 5
+            }),
+            control(ControlKind::Cc(1), 5)
+        );
+    }
 
     #[test]
     fn parses_channel_messages() {

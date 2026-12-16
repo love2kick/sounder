@@ -833,6 +833,15 @@ fn slot_menu(
             actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
             ui.close();
         }
+        if ui
+            .button("Capture MIDI here")
+            .hint("Make a clip of the notes that the armed track played while the transport ran")
+            .clicked()
+        {
+            actions.push(Action::CaptureMidiToSlot(track, scene));
+            actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+            ui.close();
+        }
     }
     if ui
         .add_enabled(

@@ -34,9 +34,9 @@ pub(super) fn toolbar(
             "A click adds a note, a drag paints notes, Shift+drag draws one long note, \
              a click on a note removes it (B)",
         );
-        ui.menu_button(scale_text(state), |ui| scale_items(ui, state))
+        ui.menu_button(scale_text(state), |ui| scale_items(ui, state, actions))
             .response
-            .hint("The scale highlight and the fold of the rows");
+            .hint("The project scale, the snap to the scale and the fold of the rows");
         ui.menu_button(format!("Lane: {}", lane_name(state.lane)), |ui| {
             lane_choices(ui, state, midi);
         })
@@ -64,9 +64,33 @@ pub(super) fn toolbar(
         ui.menu_button("Transform", |ui| transform_items(ui, state, clip, midi, actions))
             .response
             .hint("Change the selected notes, or all notes without a selection");
+        if ui
+            .button("Generate…")
+            .hint("Fill the loop (or the range of the selection) with a rhythm, chords, a melody or a bass line")
+            .clicked()
+        {
+            state.generate.open = true;
+        }
+        if ui
+            .toggle_value(&mut state.step_input, "Step")
+            .hint(
+                "Step input: while the transport stops, the notes that you play go in at the \
+                 insert marker, one grid step at a time. Right adds a rest, Backspace goes back.",
+            )
+            .changed()
+            && state.step_input
+            && state.insert >= midi.length()
+        {
+            state.insert = 0.0;
+        }
         ui.menu_button("…", |ui| {
             ui.checkbox(&mut state.ghosts, "Other clips")
                 .hint("Show the notes of the other clips of the track in grey. A click on a grey note opens its clip.");
+            ui.checkbox(&mut state.other_tracks, "Clips of other tracks")
+                .hint("Show the notes of the other MIDI tracks in purple: the same scene, or the same time on the timeline. A click on such a note opens its clip.");
+            ui.separator();
+            super::midi_tools::clip_items(ui, state, clip, midi, signature, actions);
+            ui.separator();
             if ui.button("Export MIDI…").clicked() {
                 actions.push(Action::OpenMidiExportDialog(clip));
                 ui.close();
@@ -78,6 +102,11 @@ pub(super) fn toolbar(
                 midi.notes().len(),
                 state.selection.len(),
             ));
+            let pitches: Vec<u8> = state.selection.iter().map(|n| n.pitch).collect();
+            if let Some(chord) = sounder_model::transform::chord_name(&pitches) {
+                ui.label(RichText::new(chord).strong())
+                    .hint("The chord of the selected notes");
+            }
         });
     });
 }
@@ -120,10 +149,12 @@ fn scale_text(state: &ClipEditorUi) -> String {
     }
 }
 
-/// The items of the scale button: on or off, root, mode and fold.
-fn scale_items(ui: &mut Ui, state: &mut ClipEditorUi) {
-    ui.checkbox(&mut state.scale_on, "Show the scale")
-        .hint("Show the rows of the scale lighter. A note outside the scale gets an orange edge.");
+/// The items of the scale button: the project scale (on or off, root,
+/// mode), the snap of new notes and the fold.
+fn scale_items(ui: &mut Ui, state: &mut ClipEditorUi, actions: &mut Vec<Action>) {
+    let before = (state.scale_on, state.root, state.scale);
+    ui.checkbox(&mut state.scale_on, "Project scale")
+        .hint("The scale of the project. The rows of the scale are lighter, a note outside the scale gets an orange edge, and the MIDI tools use it.");
     ui.horizontal(|ui| {
         ComboBox::from_id_salt("editor root")
             .width(44.0)
@@ -141,6 +172,20 @@ fn scale_items(ui: &mut Ui, state: &mut ClipEditorUi) {
                 }
             });
     });
+    let after = (state.scale_on, state.root, state.scale);
+    if after != before {
+        // A root or scale choice turns the scale on.
+        if (after.1, after.2) != (before.1, before.2) {
+            state.scale_on = true;
+        }
+        let scale = state.scale_on.then_some(sounder_model::ProjectScale {
+            root: state.root,
+            scale: state.scale,
+        });
+        actions.push(Action::ProjectScale(scale));
+    }
+    ui.checkbox(&mut state.scale_snap, "Snap new notes to the scale")
+        .hint("A new note goes to the nearest note of the scale");
     ui.separator();
     ui.radio_value(&mut state.fold, Fold::All, "All rows");
     ui.radio_value(&mut state.fold, Fold::Notes, "Fold: rows with notes");
@@ -416,6 +461,8 @@ fn transform_items(
     if let Some(edit) = edit {
         apply_edit(state, clip, midi, edit, actions);
     }
+    ui.separator();
+    super::midi_tools::transform_items(ui, state, clip, midi, actions);
 }
 
 /// Humanize the selected notes, or all notes without a selection.
@@ -465,6 +512,24 @@ pub(super) fn note_menu(
     }
     if item(ui, "Delete (Delete)") {
         super::delete_selection(state, clip, midi, actions);
+    }
+    let muted = !state.selection.is_empty() && state.selection.iter().all(|n| n.muted);
+    if item(
+        ui,
+        if muted {
+            "Unmute (Alt+click)"
+        } else {
+            "Mute (Alt+click)"
+        },
+    ) {
+        super::midi_tools::apply_tool(
+            ui,
+            state,
+            clip,
+            midi,
+            crate::controller::NoteTool::Mute(!muted),
+            actions,
+        );
     }
     ui.separator();
     ui.menu_button("Velocity", |ui| {
@@ -545,5 +610,8 @@ pub(super) fn empty_menu(
     }
     if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
         state.quantize_window = true;
+    }
+    if item(ui, "Generate…") {
+        state.generate.open = true;
     }
 }

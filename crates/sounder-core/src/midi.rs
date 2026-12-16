@@ -28,14 +28,26 @@ pub enum ControlKind {
     /// The channel pressure (channel aftertouch): value 0 to 127.
     ChannelPressure,
     /// The pressure of one key (polyphonic aftertouch) with its note number: value 0 to 127.
+    /// An MPE input gives the channel pressure of a note as this kind.
     PolyPressure(u8),
+    /// The pitch bend of one note (MPE) with its note number: 0 to
+    /// [`BEND_MAX`], center [`BEND_CENTER`], [`MPE_BEND_RANGE`] semitones to each side.
+    NoteBend(u8),
+    /// The slide of one note (MPE, CC 74 on the note channel) with its note number: value 0 to 127.
+    NoteSlide(u8),
 }
+
+/// The pitch bend range of one MPE note in semitones (the MPE default).
+pub const MPE_BEND_RANGE: f32 = 48.0;
+
+/// The controller number of the MPE slide (timbre).
+pub const CC_SLIDE: u8 = 74;
 
 impl ControlKind {
     /// The highest value of the kind.
     pub fn max(self) -> u16 {
         match self {
-            Self::PitchBend => BEND_MAX,
+            Self::PitchBend | Self::NoteBend(_) => BEND_MAX,
             _ => 127,
         }
     }
@@ -43,7 +55,7 @@ impl ControlKind {
     /// The value of the rest position: the bend center, else 0.
     pub fn rest(self) -> u16 {
         match self {
-            Self::PitchBend => BEND_CENTER,
+            Self::PitchBend | Self::NoteBend(_) => BEND_CENTER,
             _ => 0,
         }
     }
@@ -57,6 +69,18 @@ impl ControlKind {
             Self::Cc(number) => format!("CC {number}"),
             Self::ChannelPressure => "Channel pressure".into(),
             Self::PolyPressure(pitch) => format!("Key pressure {pitch}"),
+            Self::NoteBend(pitch) => format!("Note bend {pitch}"),
+            Self::NoteSlide(pitch) => format!("Note slide {pitch}"),
+        }
+    }
+
+    /// The note number of a kind that belongs to one note, or `None`.
+    pub fn note(self) -> Option<u8> {
+        match self {
+            Self::PolyPressure(pitch) | Self::NoteBend(pitch) | Self::NoteSlide(pitch) => {
+                Some(pitch)
+            }
+            Self::PitchBend | Self::Cc(_) | Self::ChannelPressure => None,
         }
     }
 

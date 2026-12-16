@@ -10,7 +10,7 @@
 //! - An overdub adds the notes and controller values to the session clip that
 //!   plays, a few times each second. The clip continues to play.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,7 +59,15 @@ pub(super) struct RecordState {
     /// The slots (track, scene index) that got a recorded clip since the last
     /// [`Controller::take_recorded_slots`].
     recorded: Vec<(TrackId, usize)>,
+    /// The last events that armed tracks played while the transport stopped,
+    /// each with its number, for the step input.
+    step_events: VecDeque<(u64, TrackId, MidiEvent)>,
+    /// The number of the last step event.
+    step_count: u64,
 }
+
+/// The most step events that the controller keeps.
+const STEP_EVENTS: usize = 256;
 
 /// The most events that "Capture MIDI" keeps for each track. Older events go away.
 const CAPTURE_EVENTS: usize = 8_192;
@@ -77,6 +85,8 @@ impl Default for RecordState {
             open: HashMap::new(),
             pending: HashMap::new(),
             captured: HashMap::new(),
+            step_events: VecDeque::new(),
+            step_count: 0,
             recorded: Vec::new(),
             last_update: Instant::now(),
         }
@@ -142,6 +152,17 @@ impl Controller {
 
     /// Keep an event of a recording until the recording ends.
     pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
+        if event.step {
+            let record = &mut self.record;
+            record.step_count += 1;
+            if record.step_events.len() == STEP_EVENTS {
+                record.step_events.pop_front();
+            }
+            record
+                .step_events
+                .push_back((record.step_count, track, event.event));
+            return;
+        }
         if event.captured {
             let events = self.record.captured.entry(track).or_default();
             // A jump back (a loop wrap or a locate) starts a new pass: the old pass goes away.
@@ -171,6 +192,17 @@ impl Controller {
             &mut self.record.slots
         };
         events.entry(track).or_default().push(event);
+    }
+
+    /// Give the events that the armed tracks played while the transport
+    /// stopped, with numbers after `after`, oldest first. Each event has its
+    /// number: the next call gives the events after it.
+    pub fn step_events(&self, after: u64) -> impl Iterator<Item = (u64, TrackId, MidiEvent)> + '_ {
+        self.record
+            .step_events
+            .iter()
+            .filter(move |(number, ..)| *number > after)
+            .copied()
     }
 
     /// Give the slots (track, scene index) that got a recorded clip since the
@@ -338,6 +370,7 @@ impl Controller {
                     pitch,
                     velocity,
                     chance: sounder_model::FULL_CHANCE,
+                    ..Default::default()
                 };
                 self.record
                     .pending
@@ -381,6 +414,7 @@ impl Controller {
                     pitch,
                     velocity,
                     chance: sounder_model::FULL_CHANCE,
+                    ..Default::default()
                 };
                 self.record
                     .pending
@@ -515,6 +549,52 @@ impl Controller {
         Ok(count)
     }
 
+    /// Make a looped clip in a slot of the notes that a track played with
+    /// no recording on ("Capture MIDI" into a slot). The clip has whole
+    /// bars from the bar of the first note. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot is not empty, the track is not a MIDI
+    /// track, or the track played no notes.
+    pub fn capture_midi_to_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        self.require_midi_track(track)?;
+        if self.project.slot(track, scene).is_some() {
+            return Err(format!(
+                "The slot of track {track} in scene {} is not empty.",
+                scene + 1
+            ));
+        }
+        let bar = f64::from(self.settings.time_signature.ticks_per_bar());
+        let events = self
+            .record
+            .captured
+            .get(&track)
+            .cloned()
+            .unwrap_or_default();
+        let first = events
+            .iter()
+            .find(|e| matches!(e.event, MidiEvent::NoteOn { .. }))
+            .map(|e| e.tick);
+        let (Some(first), Some(last)) = (first, events.last()) else {
+            return Err(format!(
+                "Track {track} has no notes to capture: arm it and play while the transport runs."
+            ));
+        };
+        let start = (first / bar).floor() * bar;
+        let end = ((last.tick + 1.0) / bar).ceil().max(start / bar + 1.0) * bar;
+        let clip = self
+            .recorded_clip(&events, start, end, true)
+            .ok_or_else(|| format!("Track {track} has no notes to capture."))?;
+        self.record.captured.remove(&track);
+        self.checkpoint("Capture MIDI", None);
+        let slot = SlotModel::new("Capture", None, SlotClip::Midi(Arc::new(clip)));
+        let _ = self.project.set_slot(track, scene, Some(slot));
+        self.rebuild_graph();
+        Ok(())
+    }
+
     // --- Timeline ---
 
     /// Copy the MIDI clip of a slot to the timeline of its track, from the start of a bar.
@@ -575,6 +655,7 @@ mod tests {
             event,
             overdub,
             captured: false,
+            step: false,
         }
     }
 
@@ -587,6 +668,49 @@ mod tests {
 
     fn off(pitch: u8) -> MidiEvent {
         MidiEvent::NoteOff { pitch }
+    }
+
+    #[test]
+    fn step_events_are_numbered_and_capture_goes_to_a_slot() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.add_scene("one");
+        let step = |event| RecordedEvent {
+            step: true,
+            ..super::tests::event(0.0, event, None)
+        };
+        controller.add_recorded(track, step(on(60)));
+        controller.add_recorded(track, step(off(60)));
+        let events: Vec<_> = controller.step_events(0).collect();
+        assert_eq!(events, [(1, track, on(60)), (2, track, off(60))]);
+        assert_eq!(
+            controller.step_events(1).count(),
+            1,
+            "only the newer events"
+        );
+
+        // Notes played while the transport ran go into an empty slot.
+        let captured = |tick, event| RecordedEvent {
+            captured: true,
+            ..super::tests::event(tick, event, None)
+        };
+        controller.add_recorded(track, captured(4_000.0, on(62)));
+        controller.add_recorded(track, captured(4_400.0, off(62)));
+        controller.capture_midi_to_slot(track, 0).unwrap();
+        let clip = controller
+            .project
+            .slot(track, 0)
+            .unwrap()
+            .clip
+            .midi()
+            .unwrap();
+        assert_eq!(clip.length(), 3_840.0, "one bar");
+        assert!(clip.looped);
+        assert_eq!(clip.notes()[0].pitch, 62);
+        assert!(
+            controller.capture_midi_to_slot(track, 0).is_err(),
+            "the slot is full"
+        );
     }
 
     #[test]
@@ -648,6 +772,7 @@ mod tests {
                 pitch: 60,
                 velocity: 90,
                 chance: sounder_model::FULL_CHANCE,
+                ..Default::default()
             }]
         );
     }

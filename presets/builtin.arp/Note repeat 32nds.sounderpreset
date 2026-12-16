@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.arp",
+    name: "Note repeat 32nds",
+    state: Some("U3R5bGUgPSA1ClJhdGUgPSAwCkdhdGUgPSAwLjQK"),
+)

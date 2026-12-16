@@ -207,6 +207,8 @@ pub enum Action {
     SaveKit(PathBuf, TrackId),
     /// Put an empty MIDI clip into a slot (track, scene index).
     InsertMidiClip(TrackId, usize),
+    /// Make a clip in an empty slot of the notes that its track played with no recording on.
+    CaptureMidiToSlot(TrackId, usize),
     /// Replace the notes, the length and the step settings of a MIDI clip.
     SetSteps(ClipRef, Vec<Note>, f64, StepSettings, &'static str),
     /// Arm a track for the recording, or disarm it.
@@ -332,6 +334,19 @@ pub enum Action {
     InsertTimelineMidiClip(TrackId, f64),
     /// Replace the notes of a MIDI clip. The text names the undo step.
     SetNotes(ClipRef, Vec<Note>, String),
+    /// Fill a range of a MIDI clip (start and end in ticks) with generated
+    /// notes. `true` removes the old notes in the range.
+    GenerateNotes(ClipRef, crate::controller::Generator, f64, f64, bool),
+    /// Set the loop of a MIDI clip: start and end in ticks.
+    MidiClipLoop(ClipRef, f64, f64),
+    /// Remove the part before the loop start of a MIDI clip.
+    CropMidiClip(ClipRef),
+    /// Copy the loop of a MIDI clip after its end.
+    DuplicateMidiLoop(ClipRef),
+    /// Insert silence (positive ticks) or delete time (negative) at a tick of a MIDI clip.
+    ShiftMidiTime(ClipRef, f64, f64),
+    /// Set the project scale, or no scale.
+    ProjectScale(Option<sounder_model::ProjectScale>),
     /// Replace the controller values of a MIDI clip. The text names the undo step.
     SetControls(ClipRef, Vec<ControlPoint>, String),
     /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
@@ -590,6 +605,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::LoadKit(path, track) => controller.load_kit(track, &path)?,
         Action::SaveKit(path, track) => controller.save_kit(track, &path)?,
         Action::InsertMidiClip(track, scene) => controller.insert_midi_clip(track, scene)?,
+        Action::CaptureMidiToSlot(track, scene) => controller.capture_midi_to_slot(track, scene)?,
         Action::SetSteps(clip, notes, length, steps, label) => {
             controller.set_steps(clip, notes, length, steps, label)?;
         }
@@ -671,6 +687,16 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
         Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
+        Action::GenerateNotes(clip, generator, start, end, replace) => {
+            controller.generate_notes(clip, &generator, start, end, replace)?;
+        }
+        Action::MidiClipLoop(clip, start, end) => {
+            controller.set_midi_clip_loop(clip, start, end)?
+        }
+        Action::CropMidiClip(clip) => controller.crop_midi_clip(clip)?,
+        Action::DuplicateMidiLoop(clip) => controller.duplicate_midi_loop(clip)?,
+        Action::ShiftMidiTime(clip, at, ticks) => controller.shift_midi_time(clip, at, ticks)?,
+        Action::ProjectScale(scale) => controller.set_project_scale(scale),
         Action::RenameClip(clip, name) => controller.rename_clip(clip, &name)?,
         Action::ClipColor(clip, color) => controller.set_clip_color(clip, color)?,
         Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
