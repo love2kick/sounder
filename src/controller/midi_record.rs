@@ -56,6 +56,9 @@ pub(super) struct RecordState {
     last_update: Instant,
     /// The events that armed tracks played with no recording on, for "Capture MIDI".
     captured: HashMap<TrackId, Vec<RecordedEvent>>,
+    /// The slots (track, scene index) that got a recorded clip since the last
+    /// [`Controller::take_recorded_slots`].
+    recorded: Vec<(TrackId, usize)>,
 }
 
 /// The most events that "Capture MIDI" keeps for each track. Older events go away.
@@ -74,6 +77,7 @@ impl Default for RecordState {
             open: HashMap::new(),
             pending: HashMap::new(),
             captured: HashMap::new(),
+            recorded: Vec::new(),
             last_update: Instant::now(),
         }
     }
@@ -169,6 +173,12 @@ impl Controller {
         events.entry(track).or_default().push(event);
     }
 
+    /// Give the slots (track, scene index) that got a recorded clip since the
+    /// last call, the oldest first. The window opens the last one in the clip editor.
+    pub fn take_recorded_slots(&mut self) -> Vec<(TrackId, usize)> {
+        std::mem::take(&mut self.record.recorded)
+    }
+
     /// Make the clip of a slot recording that ended, put it into its slot and play it.
     pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
         let events = self.record.slots.remove(&track).unwrap_or_default();
@@ -208,6 +218,7 @@ impl Controller {
             NoticeKind::Info,
             format!("Track {track}: recorded {count} notes."),
         );
+        self.record.recorded.push((track, finished.slot));
         self.rebuild_graph();
         if self.settings.playing {
             // The clip continues at the recording end: its loop starts there.

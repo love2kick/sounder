@@ -1,0 +1,314 @@
+//! The properties of one clip for the clip editor: name, color, length and
+//! the play position, and new empty MIDI clips on the timeline.
+
+use std::sync::Arc;
+
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_engine::TrackId;
+use sounder_model::{
+    ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, SlotClip, StepSettings, TimelineContent,
+    frames_per_tick,
+};
+
+use super::{ClipRef, Controller};
+
+/// The longest MIDI clip that the clip editor makes, in bars.
+pub const MAX_CLIP_BARS: f64 = 1_024.0;
+
+impl Controller {
+    /// The name of a clip, or `None` if the clip does not exist.
+    pub fn clip_name(&self, clip: ClipRef) -> Option<&str> {
+        match clip {
+            ClipRef::Timeline(id) => self.project.clip(id).map(|(_, c)| c.name.as_str()),
+            ClipRef::Slot(track, scene) => self.project.slot(track, scene).map(|s| s.name.as_str()),
+        }
+    }
+
+    /// The color index of a clip, or `None` for the color of its track.
+    pub fn clip_color(&self, clip: ClipRef) -> Option<u8> {
+        match clip {
+            ClipRef::Timeline(id) => self.project.clip(id).and_then(|(_, c)| c.color),
+            ClipRef::Slot(track, scene) => self.project.slot(track, scene).and_then(|s| s.color),
+        }
+    }
+
+    /// Give a clip a new name. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist or the name is empty.
+    pub fn rename_clip(&mut self, clip: ClipRef, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A clip name cannot be empty.".to_owned());
+        }
+        self.require_clip(clip)?;
+        self.checkpoint("Rename clip", None);
+        self.change_clip_fields(clip, |clip_name, _| *clip_name = name.to_owned());
+        Ok(())
+    }
+
+    /// Give a clip a color index, or the color of its track (`None`). One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist.
+    pub fn set_clip_color(&mut self, clip: ClipRef, color: Option<u8>) -> Result<(), String> {
+        self.require_clip(clip)?;
+        self.checkpoint("Clip color", None);
+        self.change_clip_fields(clip, |_, clip_color| *clip_color = color);
+        Ok(())
+    }
+
+    /// Set the length of a MIDI clip in ticks. One undo step.
+    ///
+    /// The notes after the new end stay hidden in the clip. A longer length
+    /// shows them again. A timeline clip that does not loop gets the new
+    /// length on the timeline too. A looped timeline clip keeps its length on
+    /// the timeline and repeats the new content.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not a MIDI clip or the length is not
+    /// from [`MIN_CLIP_TICKS`] ticks to [`MAX_CLIP_BARS`] bars.
+    pub fn set_midi_clip_length(&mut self, clip: ClipRef, length: f64) -> Result<(), String> {
+        let bar = f64::from(self.settings.time_signature.ticks_per_bar());
+        if !length.is_finite() || length < MIN_CLIP_TICKS || length > MAX_CLIP_BARS * bar {
+            return Err(format!(
+                "A clip length must be from {MIN_CLIP_TICKS} ticks to {MAX_CLIP_BARS} bars."
+            ));
+        }
+        let (_, old) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+        let new = Arc::new(old.with_length(length));
+        self.checkpoint("Clip length", None);
+        match clip {
+            ClipRef::Timeline(id) => {
+                self.project.change_clip(id, |timeline| {
+                    if let TimelineContent::Midi(midi) = &mut timeline.content {
+                        if !new.looped {
+                            midi.length = (length - midi.offset).max(MIN_CLIP_TICKS);
+                        }
+                        midi.clip = Arc::clone(&new);
+                    }
+                });
+                self.rebuild_graph();
+            }
+            ClipRef::Slot(track, scene) => {
+                if let Some(slot) = self.project.slot_mut(track, scene) {
+                    slot.clip = SlotClip::Midi(new);
+                }
+                self.rebuild_graph_with_edits(&[(track, scene)]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Make an empty MIDI clip of one bar on the timeline of a MIDI track at
+    /// `at` ticks. A clip on a drum track gets step view settings of 1/16
+    /// steps. One undo step. Give the clip ID.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track.
+    pub fn insert_timeline_midi_clip(&mut self, track: TrackId, at: f64) -> Result<ClipId, String> {
+        self.require_midi_track(track)?;
+        let bar = f64::from(self.settings.time_signature.ticks_per_bar());
+        let mut clip = MidiClip::new(Vec::new(), bar, false);
+        if self.pad_notes(track).is_some() {
+            let step = f64::from(TICKS_PER_QUARTER) / 4.0;
+            clip = clip.with_steps(Vec::new(), bar, StepSettings::new(step));
+        }
+        self.checkpoint("Insert MIDI clip", None);
+        let content = TimelineContent::Midi(MidiArrangementClip {
+            clip: Arc::new(clip),
+            start: at.max(0.0),
+            length: bar,
+            offset: 0.0,
+        });
+        let id = self
+            .project
+            .add_clip(track, "MIDI clip", None, content)
+            .ok_or_else(|| format!("No track {track}."))?;
+        self.rebuild_graph();
+        Ok(id)
+    }
+
+    /// The play position in the content of a clip in ticks, or `None` if the
+    /// clip does not play now.
+    ///
+    /// A slot clip plays while the transport runs and its track plays the
+    /// slot. A timeline clip plays while the play head is inside it and its
+    /// track plays the arrangement.
+    pub fn clip_play_position(&self, clip: ClipRef) -> Option<f64> {
+        if !self.settings.playing {
+            return None;
+        }
+        let position = self.settings.position;
+        match clip {
+            ClipRef::Slot(track, scene) => {
+                let lane = self.lane_status(track)?;
+                if lane.arrangement || lane.playing != Some(scene) {
+                    return None;
+                }
+                let slot = self.project.slot(track, scene)?;
+                let length = match &slot.clip {
+                    SlotClip::Midi(midi) => midi.length(),
+                    SlotClip::Audio(audio) => {
+                        audio.params.content_frames() as f64
+                            / frames_per_tick(audio.sample_rate, self.settings.tempo)
+                    }
+                };
+                content_tick(position - lane.since, length, slot.clip.looped())
+            }
+            ClipRef::Timeline(id) => {
+                let (track, timeline) = self.project.clip(id)?;
+                if self
+                    .lane_status(track)
+                    .is_some_and(|lane| !lane.arrangement)
+                {
+                    return None;
+                }
+                let TimelineContent::Midi(midi) = &timeline.content else {
+                    return None;
+                };
+                let inside = position - midi.start;
+                if !(0.0..midi.length).contains(&inside) {
+                    return None;
+                }
+                content_tick(inside + midi.offset, midi.clip.length(), midi.clip.looped)
+            }
+        }
+    }
+
+    /// Check that a clip exists.
+    fn require_clip(&self, clip: ClipRef) -> Result<(), String> {
+        let exists = match clip {
+            ClipRef::Timeline(id) => self.project.clip(id).is_some(),
+            ClipRef::Slot(track, scene) => self.project.slot(track, scene).is_some(),
+        };
+        if exists {
+            Ok(())
+        } else {
+            Err("The clip does not exist.".to_owned())
+        }
+    }
+
+    /// Change the name and the color of a clip that exists.
+    fn change_clip_fields(
+        &mut self,
+        clip: ClipRef,
+        change: impl FnOnce(&mut String, &mut Option<u8>),
+    ) {
+        match clip {
+            ClipRef::Timeline(id) => {
+                self.project
+                    .change_clip(id, |c| change(&mut c.name, &mut c.color));
+            }
+            ClipRef::Slot(track, scene) => {
+                if let Some(slot) = self.project.slot_mut(track, scene) {
+                    change(&mut slot.name, &mut slot.color);
+                }
+            }
+        }
+    }
+}
+
+/// Give the position in the content of a clip from the time since its
+/// start: the position repeats in a looped clip. Give `None` before the start
+/// and after the end of a clip that does not loop.
+fn content_tick(elapsed: f64, length: f64, looped: bool) -> Option<f64> {
+    if elapsed < 0.0 || length <= 0.0 {
+        return None;
+    }
+    if looped {
+        Some(elapsed % length)
+    } else {
+        (elapsed < length).then_some(elapsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+    use sounder_engine::InstrumentKind;
+    use sounder_model::{FULL_CHANCE, Note};
+
+    fn note(start: f64, pitch: u8) -> Note {
+        Note {
+            start,
+            length: 240.0,
+            pitch,
+            velocity: 100,
+            chance: FULL_CHANCE,
+        }
+    }
+
+    #[test]
+    fn content_tick_repeats_in_a_loop_and_ends_without_one() {
+        assert_eq!(content_tick(4_000.0, 3_840.0, true), Some(160.0));
+        assert_eq!(content_tick(4_000.0, 3_840.0, false), None);
+        assert_eq!(content_tick(100.0, 3_840.0, false), Some(100.0));
+        assert_eq!(content_tick(-1.0, 3_840.0, true), None);
+    }
+
+    #[test]
+    fn clip_length_hides_notes_and_undo_gives_them_back() {
+        let mut controller = offline_controller();
+        let synth = InstrumentChoice::Builtin(InstrumentKind::Synth);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(synth)), None)
+            .unwrap();
+        controller.add_scene("one");
+        controller.insert_midi_clip(track, 0).unwrap();
+        let clip = ClipRef::Slot(track, 0);
+        controller
+            .set_notes(clip, vec![note(0.0, 60), note(1_920.0, 62)], "Add")
+            .unwrap();
+        controller.set_midi_clip_length(clip, 1_920.0).unwrap();
+        let (_, midi) = controller.midi_clip(clip).unwrap();
+        assert_eq!(midi.notes().len(), 1);
+        assert_eq!(midi.hidden_notes().len(), 1);
+        controller.set_midi_clip_length(clip, 7_680.0).unwrap();
+        let (_, midi) = controller.midi_clip(clip).unwrap();
+        assert_eq!(midi.notes().len(), 2);
+        assert_eq!(midi.length(), 7_680.0);
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        let (_, midi) = controller.midi_clip(clip).unwrap();
+        assert_eq!(midi.length(), 3_840.0);
+        assert!(controller.set_midi_clip_length(clip, 0.0).is_err());
+    }
+
+    #[test]
+    fn rename_color_and_timeline_insert() {
+        let mut controller = offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(drums)), None)
+            .unwrap();
+        let id = controller
+            .insert_timeline_midi_clip(track, 7_680.0)
+            .unwrap();
+        let clip = ClipRef::Timeline(id);
+        let (_, midi) = controller.midi_clip(clip).unwrap();
+        assert!(midi.steps().is_some(), "a drum clip gets steps");
+        assert_eq!(controller.clip_name(clip), Some("MIDI clip"));
+        controller.rename_clip(clip, " Beat ").unwrap();
+        controller.set_clip_color(clip, Some(3)).unwrap();
+        assert_eq!(controller.clip_name(clip), Some("Beat"));
+        assert_eq!(controller.clip_color(clip), Some(3));
+        assert!(controller.rename_clip(clip, "  ").is_err());
+        controller.undo().unwrap();
+        assert_eq!(controller.clip_color(clip), None);
+        // A timeline clip that does not loop gets the new length on the timeline.
+        controller.set_midi_clip_length(clip, 1_920.0).unwrap();
+        let length = match &controller.project().clip(id).unwrap().1.content {
+            TimelineContent::Midi(midi) => midi.length,
+            TimelineContent::Audio(_) => 0.0,
+        };
+        assert_eq!(length, 1_920.0);
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.insert_timeline_midi_clip(audio, 0.0).is_err());
+    }
+}

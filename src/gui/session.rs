@@ -242,7 +242,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             actions.push(Action::AddScene);
         }
         if ui
-            .button("Capture")
+            .button("Capture scene")
             .hint(
                 "Capture and insert scene: a new scene below the selected scene gets the clips that play now",
             )
@@ -641,7 +641,10 @@ fn slot_cell(
     let cell = (track, scene);
     let slot = controller.project().slot(track, scene);
     let slot_state = controller.slot_state(track, scene);
-    let fill = slot_fill(slot_state, time);
+    let fill = match (slot_state, slot.and_then(|s| s.color)) {
+        (SlotState::Stopped, Some(color)) => Some(super::menus::clip_fill(color)),
+        _ => slot_fill(slot_state, time),
+    };
     let (press, area) = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -701,6 +704,7 @@ fn slot_cell(
             actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
         } else if name.clicked() {
             state.selected_slot = Some(cell);
+            actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
         }
         name.dnd_set_drag_payload(cell);
     }

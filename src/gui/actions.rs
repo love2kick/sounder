@@ -56,8 +56,6 @@ pub enum Action {
     Metronome(bool),
     /// Open the file dialog.
     OpenFileDialog,
-    /// Open or close the MIDI window.
-    OpenMidiWindow,
     /// Load audio files into new tracks.
     Load(Vec<PathBuf>),
     /// Add a track at the end, or directly after a track.
@@ -317,8 +315,21 @@ pub enum Action {
     DeviceParams(DeviceId, Vec<(usize, f32)>),
     /// Show the spectrum of the output of a device, or of no device.
     Scope(Option<DeviceId>),
-    /// Open a clip in the clip editor (piano roll and clip envelopes).
+    /// Open a clip in the clip editor (piano roll and clip envelopes) and show the "Clip" tab.
     OpenEditor(ClipRef),
+    /// Select a clip: the clip editor shows it.
+    SelectClip(ClipRef),
+    /// Show a tab of the detail area at the bottom of the window.
+    ShowDetail(crate::settings::DetailTab),
+    /// Give a clip a new name.
+    RenameClip(ClipRef, String),
+    /// Give a clip a color index, or the color of its track (`None`).
+    ClipColor(ClipRef, Option<u8>),
+    /// Set the length of a MIDI clip in ticks.
+    ClipLength(ClipRef, f64),
+    /// Make an empty MIDI clip of one bar on the timeline of a track at a tick,
+    /// and open it in the clip editor.
+    InsertTimelineMidiClip(TrackId, f64),
     /// Replace the notes of a MIDI clip. The text names the undo step.
     SetNotes(ClipRef, Vec<Note>, String),
     /// Replace the controller values of a MIDI clip. The text names the undo step.
@@ -448,11 +459,12 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::Metronome(enabled) => controller.set_metronome(enabled),
         Action::OpenFileDialog
-        | Action::OpenMidiWindow
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(..)
         | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
+        | Action::SelectClip(_)
+        | Action::ShowDetail(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
         | Action::OpenSavePreset(_)
@@ -659,6 +671,12 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
         Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
+        Action::RenameClip(clip, name) => controller.rename_clip(clip, &name)?,
+        Action::ClipColor(clip, color) => controller.set_clip_color(clip, color)?,
+        Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
+        Action::InsertTimelineMidiClip(track, at) => {
+            controller.insert_timeline_midi_clip(track, at)?;
+        }
         Action::SetControls(clip, controls, label) => {
             controller.set_controls(clip, controls, &label)?;
         }

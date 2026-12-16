@@ -118,9 +118,17 @@ The window has six parts:
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track, then the return tracks,
      then the master track. Scroll to the side if the strips do not fit.
-4. The device panel above the status bar: the devices of one channel (see
-   [Effects and plugins](#9-effects-and-plugins)). Drag its top edge to make
-   it higher or lower. Sounder keeps the height in the settings.
+4. The detail area above the status bar, with two tabs:
+   - "Devices": the devices of one channel (see
+     [Effects and plugins](#9-effects-and-plugins)).
+   - "Clip": the clip editor of the selected clip (see
+     [Clip editor](#7-clip-editor)).
+
+   Click a tab, or press Shift+Tab to switch the tab. Ctrl+4 shows "Clip",
+   Ctrl+5 shows "Devices". Drag the top edge of the area to make it higher
+   or lower. Sounder keeps the height and the tab in the settings. In a
+   window wider than 1600 points, the setting "Devices and clip side by side"
+   shows the clip editor and the devices (on the right) at the same time.
 5. The info view above the status bar: it tells what the control under the
    pointer does. See [Info view](#info-view) below.
 6. The status bar at the bottom: the audio device, the CPU load, the
@@ -130,8 +138,8 @@ The window has six parts:
 
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
-and the armed track that the keys play. Click it to turn the computer keyboard
-on or off.
+and the armed track that the keys play. Click it, or press Ctrl+Shift+K, to
+turn the computer keyboard on or off.
 
 The selected track has a frame in its track color in the Session view. A
 click on a track header, a click on a mixer strip or the arm of a track
@@ -151,9 +159,15 @@ Transport bar, from left to right:
 | ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
-| Loop             | Turn the loop on or off. "from bar" and "length" set the loop range. |
-| Load files…      | Open the file dialog. Each file goes into a new track.          |
-| Add return       | Add a return track.                                             |
+| Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
+| Count-in, Punch  | See [Recording takes](#recording-takes).                        |
+| ● Overdub        | MIDI overdub into the session clips that play.                  |
+| Capture MIDI     | Make clips of the notes that the armed tracks played with no recording. See [Capture MIDI](#capture-midi). |
+| ● Automation     | Automation recording. "Re-enable automation" shows when a manual change turned off a lane. |
+
+The File menu also has "Load files…" (Ctrl+I: each file goes into a new
+track) and "MIDI…" (the MIDI window). "+ Track" in the Session view adds a
+return track.
 
 Channel strip of a track, from top to bottom:
 
@@ -759,20 +773,49 @@ strip to add an effect, add a return track or delete a return track.
 
 ## 7. Clip editor
 
-The clip editor shows the notes of a MIDI clip. Open it:
+The clip editor is the "Clip" tab of the detail area at the bottom of the
+window. It shows the notes of a MIDI clip, the step view of a clip on a drum
+track, the warp markers of an audio clip on the timeline, or the clip
+envelopes of a slot clip.
 
-- Double-click a MIDI clip in the Arrangement view, or right-click it and
-  select "Edit notes…".
-- Right-click a clip slot in the Session view and select "Edit clip…". For a
-  slot clip, the editor also shows the clip envelopes (see "Automation").
+- Click the name of a clip (a slot or a timeline clip) to select it. The
+  "Clip" tab shows the selected clip.
+- Double-click a clip to select it and to open the "Clip" tab.
+- To make a MIDI clip, right-click an empty slot of a MIDI track and select
+  "Insert MIDI clip", or right-click an empty place of a MIDI track row in the
+  Arrangement view and select "Insert MIDI clip here". The editor opens the
+  new clip.
+- After a slot recording, the editor opens the new clip. The setting "Open
+  the clip after a slot recording" turns this off.
+- Click in the editor to give it the keys (arrows, Delete, Ctrl+C, Ctrl+U).
+  A click in another view gives the keys back to that view.
+- The editor keeps the zoom and the scroll of each clip (the last 64 clips).
 
-The "Clip" tab returns to the editor. Tab goes to the other views.
+Header strip, from left to right:
+
+| Control          | Function                                                       |
+|------------------|----------------------------------------------------------------|
+| Title            | The track and the place of the clip, for example "Chords · scene 2" or "Chords · bar 9". |
+| Name             | The clip name. Type a new name and press Enter.                |
+| ■                | The clip color. "Color of the track" removes the clip color.   |
+| Length           | The clip length in bars and beats, for example `2.0` or `1.3`. Drag or type. |
+| Loop             | Repeat the clip content.                                       |
+| Launch mode, Grid | A slot clip: the launch mode and the launch grid ("Global" uses the launch grid of the Session view). |
+| Envelope         | A MIDI slot clip: show the clip envelopes under the notes. "●" tells that an envelope has points. |
+| Transpose, Gain  | An audio clip on the timeline: the transpose in semitones and the clip gain in dB. |
+| Follow           | Scroll the notes with the play position. The Arrangement view uses the same setting. |
+
+A green line shows the play position while the clip plays: in the notes, the
+lanes and the step view. The ruler above the notes shows the bar numbers and
+the loop brace from the clip start to the clip end. Drag the end of the brace
+to change the clip length. A shorter clip keeps its later notes: a longer
+length shows them again.
 
 Toolbar:
 
 | Control          | Function                                                       |
 |------------------|----------------------------------------------------------------|
-| Grid             | The grid for positions and lengths: None, 1/16 to 4 bars.      |
+| Grid             | The grid for positions and lengths: Off, 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, 1/8T and 1/16T (triplets). The launch grid of the Session view is separate. |
 | Snap             | Positions and lengths snap to the grid.                        |
 | Quantize         | Move the selected notes (or all notes, if none is selected) toward the grid. |
 | strength         | The part of the way to the grid: 100 % puts the notes on the grid. |
@@ -789,15 +832,23 @@ Toolbar:
 
 Mouse:
 
-- Double-click an empty place to add a note of one grid step. Double-click a
-  note to remove it.
+- Double-click an empty place to add a note. A new note gets the last
+  velocity and the last length that you set (else one grid step and velocity
+  100). A new grid gives new notes one grid step again. Double-click a note
+  to remove it.
 - Click a note to select it. Shift and a click add a note to the selection or
   remove it. Drag on an empty place to select the notes in a box.
 - Drag a note to move the selected notes in time and in pitch. Drag the right
-  end of a note to change the length of the selected notes.
-- Click a key on the left, or a note, to hear it on the instrument of the track.
+  end of a note to change the length of the selected notes. Alt and a drag
+  up or down change the velocity of the selected notes.
+- Click a key on the left, or a note, to hear it on the instrument of the
+  track. A click on a key also selects the notes of that pitch (Shift adds
+  them to the selection).
+- A note with a chance under 100 % has a dashed border. Its hover text tells
+  the chance.
 - Velocity lane (below the notes): drag a bar up or down to set the velocity
-  of its note and of the other selected notes.
+  of its note and of the other selected notes. The value shows next to the
+  bar during the drag.
 - Controller lane: a value holds until the next value. Double-click an empty
   place to add a value. Double-click or right-click a point to remove it.
   Drag a point to move it. Drag an empty place to draw values on the grid.
@@ -813,6 +864,9 @@ Keys (when no text field has the focus):
 | Ctrl+C, Ctrl+V   | Copy the selected notes. Paste them at the insert position (the yellow line: the last click). |
 | Ctrl+D           | Put a copy of the selected notes after them.                  |
 | Up, Down         | Move the selected notes one semitone up or down. With Shift: one octave. |
+| Left, Right      | Move the selected notes one grid step earlier or later.       |
+| Alt+Left, Alt+Right | Make the selected notes one grid step shorter or longer.   |
+| Ctrl+U           | Quantize the selected notes (or all notes) with the toolbar settings. |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo. Each edit of the notes is one undo step.      |
 
 ## 8. MIDI, instruments and recording
@@ -982,7 +1036,8 @@ the drum machine (default −6 dB).
 ### Step view
 
 A MIDI clip on a drum track opens in the step view. "Insert MIDI clip" in
-the menu of an empty slot of a MIDI track makes an empty clip of one bar and
+the menu of an empty slot of a MIDI track (or "Insert MIDI clip here" in the
+menu of an empty place of a timeline row) makes an empty clip of one bar and
 opens it. "Steps" and "Piano roll" above the editor change the view. Both
 views edit the same notes.
 
@@ -1000,6 +1055,9 @@ views edit the same notes.
 - The number next to a row name is the length of the row. A shorter row
   repeats its first steps (polymeter). The repeats are darker: change them
   in the first steps of the row.
+- While the clip plays, the step that plays has a green border.
+- A click that sets a step also plays the pad. The setting "Play steps on
+  click" turns this off.
 
 ## 9. Effects and plugins
 
@@ -1739,6 +1797,8 @@ window. "Apply" changes the running program and writes the settings file.
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
+| Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
+| Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. The change applies at once, without "Apply". |
 
 - A change of the output device, the block size, the sample rate or the
@@ -1791,7 +1851,10 @@ the focus.
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
 | Tab            | Show the next view.                              |
-| Ctrl+1 to Ctrl+4 | Show the Session view, the Arrangement view, the Mixer, the clip editor. |
+| Shift+Tab      | Switch the tab of the detail area: devices or clip. |
+| Ctrl+1 to Ctrl+3 | Show the Session view, the Arrangement view, the Mixer. |
+| Ctrl+4, Ctrl+5 | Show the clip editor, the devices in the detail area. |
+| Ctrl+Shift+K   | Turn the computer keyboard piano on or off.      |
 | Ctrl+Z         | Undo.                                            |
 | Ctrl+Shift+Z, Ctrl+Y | Redo.                                      |
 | Ctrl+N, Ctrl+O | New project, open a project.                     |

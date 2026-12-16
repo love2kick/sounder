@@ -40,8 +40,10 @@ pub fn show(
     automation: RecordButtons,
     actions: &mut Vec<Action>,
 ) {
-    // A narrow window puts the last controls on a second line.
+    // A narrow window puts the last controls on a second line. A small
+    // spacing keeps the bar on one line at a width of 1400 points.
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
         if ui.button("⏮").hint("Go to bar 1").clicked() {
             actions.push(Action::ToStart);
         }
@@ -150,9 +152,10 @@ pub fn show(
             actions.push(Action::Overdub(overdub));
         }
         if ui
-            .add_enabled(automation.can_capture, Button::new("Capture"))
+            .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
             .hint(
-                "Capture MIDI: make clips of the notes that the armed MIDI tracks played                  while the transport ran, with no recording (Ctrl+Shift+C)",
+                "Capture MIDI: make clips of the notes that the armed MIDI tracks played \
+                 while the transport ran, with no recording (Ctrl+Shift+C)",
             )
             .clicked()
         {
@@ -169,27 +172,14 @@ pub fn show(
         {
             actions.push(Action::AutomationWrite(write));
         }
-        if ui
-            .add_enabled(automation.overrides, Button::new("Re-enable automation"))
-            .hint("Turn on again the lanes that a manual change turned off")
-            .clicked()
+        // The button shows only when a manual change turned off a lane.
+        if automation.overrides
+            && ui
+                .button("Re-enable automation")
+                .hint("Turn on again the lanes that a manual change turned off")
+                .clicked()
         {
             actions.push(Action::ReenableAutomation);
-        }
-
-        ui.separator();
-        if ui.button("Load files…").clicked() {
-            actions.push(Action::OpenFileDialog);
-        }
-        if ui.button("Add return").clicked() {
-            actions.push(Action::AddReturn);
-        }
-        if ui
-            .button("MIDI…")
-            .hint("MIDI devices, computer keyboard, record quantization, MIDI learn")
-            .clicked()
-        {
-            actions.push(Action::OpenMidiWindow);
         }
     });
 }
@@ -223,11 +213,15 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
         actions.push(Action::LoopEnabled(enabled));
     }
     let (mut start_bar, mut bars) = loop_bars(settings.loop_range, settings.time_signature);
-    ui.label("from bar");
     let start_changed = ui
-        .add(DragValue::new(&mut start_bar).range(1..=MAX_BAR).speed(0.1))
+        .add(
+            DragValue::new(&mut start_bar)
+                .range(1..=MAX_BAR)
+                .speed(0.1)
+                .prefix("bar "),
+        )
+        .hint("The first bar of the loop")
         .changed();
-    ui.label("length");
     let length_changed = ui
         .add(
             DragValue::new(&mut bars)
@@ -235,6 +229,7 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
                 .speed(0.1)
                 .suffix(" bars"),
         )
+        .hint("The loop length")
         .changed();
     if start_changed || length_changed {
         actions.push(Action::LoopRange { start_bar, bars });

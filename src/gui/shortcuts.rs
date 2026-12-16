@@ -29,8 +29,14 @@ pub enum Shortcut {
     Arrangement,
     /// Show the Mixer view.
     Mixer,
-    /// Show the clip editor.
+    /// Show the "Clip" tab of the detail area.
     ClipEditor,
+    /// Show the "Devices" tab of the detail area.
+    DevicesTab,
+    /// Switch the tab of the detail area.
+    NextDetailTab,
+    /// Turn the computer keyboard piano on or off.
+    KeyboardPiano,
     /// Undo the last edit.
     Undo,
     /// Redo the last undone edit.
@@ -125,6 +131,7 @@ const NONE: Modifiers = Modifiers::NONE;
 const CMD: Modifiers = Modifiers::COMMAND;
 const CMD_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 const CMD_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
+const SHIFT: Modifiers = Modifiers::SHIFT;
 
 /// The global shortcuts. The order is the order of the Help list. A
 /// shortcut with more modifiers comes first, so it wins over a shorter one.
@@ -166,6 +173,13 @@ pub const GLOBAL: &[Binding] = &[
     ),
     bind(
         CMD_SHIFT,
+        Key::K,
+        Shortcut::KeyboardPiano,
+        "Ctrl+Shift+K",
+        "Computer keyboard piano on or off",
+    ),
+    bind(
+        CMD_SHIFT,
         Key::M,
         Shortcut::Mappings,
         "Ctrl+Shift+M",
@@ -179,6 +193,13 @@ pub const GLOBAL: &[Binding] = &[
         "Metronome on or off",
     ),
     bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
+    bind(
+        SHIFT,
+        Key::Tab,
+        Shortcut::NextDetailTab,
+        "Shift+Tab",
+        "Switch the bottom area: devices or clip",
+    ),
     bind(NONE, Key::Tab, Shortcut::NextView, "Tab", "Next view"),
     bind(CMD, Key::Num1, Shortcut::Session, "Ctrl+1", "Session view"),
     bind(
@@ -194,7 +215,14 @@ pub const GLOBAL: &[Binding] = &[
         Key::Num4,
         Shortcut::ClipEditor,
         "Ctrl+4",
-        "Clip editor (of the last opened clip)",
+        "Clip editor in the bottom area",
+    ),
+    bind(
+        CMD,
+        Key::Num5,
+        Shortcut::DevicesTab,
+        "Ctrl+5",
+        "Devices in the bottom area",
     ),
     bind(CMD_SHIFT, Key::Z, Shortcut::Redo, "Ctrl+Shift+Z", "Redo"),
     bind(CMD, Key::Z, Shortcut::Undo, "Ctrl+Z", "Undo"),
@@ -424,6 +452,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Consolidate the clips in the range of the selected clip",
     ),
     ("Arrangement", "Ctrl+wheel", "Zoom"),
+    (
+        "Clip editor",
+        "Click",
+        "Give the keys to the editor (a click in the Session or Arrangement view gives them back)",
+    ),
     ("Clip editor", "Delete", "Delete the selected notes"),
     ("Clip editor", "Ctrl+A", "Select all notes"),
     (
@@ -437,9 +470,29 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Move the selected notes",
     ),
     (
+        "Clip editor",
+        "Left, Right",
+        "Move the selected notes by one grid step",
+    ),
+    (
+        "Clip editor",
+        "Alt+Left, Alt+Right",
+        "Make the selected notes shorter or longer by one grid step",
+    ),
+    (
+        "Clip editor",
+        "Ctrl+U",
+        "Quantize the selected notes or all notes",
+    ),
+    (
+        "Clip editor",
+        "Alt+drag",
+        "Change the velocity of the selected notes",
+    ),
+    (
         "Piano",
         "A to L, W E T Y U O P",
-        "Play the armed track (MIDI window: keyboard on)",
+        "Play the armed track (Ctrl+Shift+K: keyboard on or off)",
     ),
     ("Piano", "Z, X", "Octave down, up"),
     ("Piano", "C, V", "Velocity down, up"),
@@ -521,6 +574,9 @@ mod tests {
             Shortcut::Arrangement,
             Shortcut::Mixer,
             Shortcut::ClipEditor,
+            Shortcut::DevicesTab,
+            Shortcut::NextDetailTab,
+            Shortcut::KeyboardPiano,
             Shortcut::Undo,
             Shortcut::Redo,
             Shortcut::New,

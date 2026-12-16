@@ -1080,6 +1080,7 @@ mod tests {
         let frames = samples.len() as u64;
         let buffer = Arc::new(AudioBuffer::new(RATE, vec![samples]));
         SlotModel {
+            color: None,
             name: "clip".into(),
             file: None,
             clip: SlotClip::Audio(ClipModel {
@@ -1108,6 +1109,7 @@ mod tests {
             chance: sounder_model::FULL_CHANCE,
         };
         SlotModel {
+            color: None,
             name: "midi".into(),
             file: None,
             clip: SlotClip::Midi(Arc::new(sounder_model::MidiClip::new(

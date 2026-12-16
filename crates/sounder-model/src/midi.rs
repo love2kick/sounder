@@ -51,6 +51,9 @@ pub struct MidiClip {
     pub looped: bool,
     /// The settings of the step view, or `None` if the step view did not edit the clip.
     steps: Option<StepSettings>,
+    /// The notes after the clip end that a shorter length hid. A longer
+    /// length shows them again. The engine never plays them.
+    hidden: Vec<Note>,
 }
 
 impl MidiClip {
@@ -74,7 +77,35 @@ impl MidiClip {
             length,
             looped,
             steps: None,
+            hidden: Vec::new(),
         }
+    }
+
+    /// The notes after the clip end that a shorter length hid.
+    pub fn hidden_notes(&self) -> &[Note] {
+        &self.hidden
+    }
+
+    /// Give a copy with another length in ticks.
+    ///
+    /// The notes that start at or after the new end move to the hidden
+    /// notes. The hidden notes that start before the new end come back.
+    /// A note that ends after the new end is cut at the end. The controller
+    /// values after the new end are removed.
+    pub fn with_length(&self, length: f64) -> Self {
+        let length = length.max(1.0);
+        let (shown, hidden): (Vec<Note>, Vec<Note>) = self
+            .notes
+            .iter()
+            .chain(&self.hidden)
+            .copied()
+            .partition(|n| n.start < length);
+        let clip = Self {
+            steps: self.steps.clone(),
+            hidden,
+            ..Self::new(shown, length, self.looped)
+        };
+        clip.with_controls(self.controls.clone())
     }
 
     /// The settings of the step view, or `None`.
@@ -83,10 +114,16 @@ impl MidiClip {
     }
 
     /// Give a copy with other notes, another length and step view settings.
-    /// The loop and the controller values in the new length do not change.
+    /// The loop, the controller values and the hidden notes in the new length do not change.
     pub fn with_steps(&self, notes: Vec<Note>, length: f64, steps: StepSettings) -> Self {
         let clip = Self {
             steps: Some(steps),
+            hidden: self
+                .hidden
+                .iter()
+                .filter(|n| n.start >= length)
+                .copied()
+                .collect(),
             ..Self::new(notes, length, self.looped)
         };
         clip.with_controls(self.controls.clone())
@@ -136,6 +173,7 @@ impl MidiClip {
         Self {
             controls: self.controls.clone(),
             steps: self.steps.clone(),
+            hidden: self.hidden.clone(),
             ..Self::new(notes, self.length, self.looped)
         }
     }
@@ -176,12 +214,18 @@ struct MidiClipData {
     looped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     steps: Option<StepSettings>,
+    /// The hidden notes after the clip end. Older files do not have them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<Note>,
 }
 
 impl From<MidiClipData> for MidiClip {
     fn from(data: MidiClipData) -> Self {
+        let mut hidden = data.hidden;
+        hidden.retain(|n| n.start >= data.length && n.pitch < 128);
         Self {
             steps: data.steps,
+            hidden,
             ..Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
         }
     }
@@ -195,6 +239,7 @@ impl From<MidiClip> for MidiClipData {
             length: clip.length,
             looped: clip.looped,
             steps: clip.steps,
+            hidden: clip.hidden,
         }
     }
 }
@@ -570,6 +615,31 @@ mod tests {
         let starts: Vec<f64> = clip.notes().iter().map(|n| n.start).collect();
         assert_eq!(starts, [0.0, 500.0, 900.0]);
         assert_eq!(clip.notes()[2].length, 100.0);
+    }
+
+    #[test]
+    fn shorter_length_hides_notes_and_longer_length_shows_them() {
+        let clip = MidiClip::new(
+            vec![note(0.0, 100.0, 60), note(1_920.0, 960.0, 62)],
+            3_840.0,
+            true,
+        );
+        let short = clip.with_length(1_920.0);
+        assert_eq!(short.notes(), [note(0.0, 100.0, 60)]);
+        assert_eq!(short.hidden_notes(), [note(1_920.0, 960.0, 62)]);
+        // An edit of the notes keeps the hidden notes.
+        let edited = short.with_notes(vec![note(480.0, 100.0, 64)]);
+        assert_eq!(edited.hidden_notes(), short.hidden_notes());
+        let long = edited.with_length(3_840.0);
+        assert_eq!(
+            long.notes(),
+            [note(480.0, 100.0, 64), note(1_920.0, 960.0, 62)]
+        );
+        assert!(long.hidden_notes().is_empty());
+        // The file keeps the hidden notes.
+        let text = ron::to_string(&short).unwrap();
+        let read: MidiClip = ron::from_str(&text).unwrap();
+        assert_eq!(read, short);
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub enum FileRequest {
     NewFromTemplate(PathBuf),
     /// Ask for a name and save the project as a template.
     SaveTemplate,
+    /// Choose audio and MIDI files and load them into new tracks.
+    LoadFiles,
+    /// Open or close the MIDI window.
+    MidiWindow,
 }
 
 /// An action that waits for the answer about unsaved changes.
@@ -208,7 +212,10 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
             item(ui, "Collect and save…", "", FileRequest::Collect);
             item(ui, "Save as template…", "", FileRequest::SaveTemplate);
             ui.separator();
-            item(ui, "Export…", "", FileRequest::ExportWindow);
+            item(ui, "Load files…", "Ctrl+I", FileRequest::LoadFiles);
+            item(ui, "Export…", "Ctrl+Shift+R", FileRequest::ExportWindow);
+            ui.separator();
+            item(ui, "MIDI…", "", FileRequest::MidiWindow);
         });
         if response.response.clicked() {
             file.recent = crate::project_io::recent_projects();

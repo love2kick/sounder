@@ -359,6 +359,8 @@ pub struct SlotModel {
     pub envelopes: Vec<AutomationLane>,
     /// The launch grid, legato, velocity and follow action.
     pub launch: ClipLaunch,
+    /// The color index of the clip, or `None` for the color of the track.
+    pub color: Option<u8>,
 }
 
 impl SlotModel {
@@ -371,6 +373,7 @@ impl SlotModel {
             mode: LaunchMode::default(),
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
+            color: None,
         }
     }
 }

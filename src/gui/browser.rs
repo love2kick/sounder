@@ -221,6 +221,12 @@ pub fn show(
                     searching,
                     open,
                 );
+                if category == Category::Instruments
+                    && !searching
+                    && !rows.state.catalog.has_sounder_synths()
+                {
+                    ui.weak(crate::browser::SYNTHS_HINT);
+                }
             }
             if rows.settings.user_folders.is_empty() {
                 ui.add_space(8.0);

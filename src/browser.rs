@@ -170,7 +170,28 @@ impl Catalog {
     pub fn find(&self, key: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.item.key() == key)
     }
+
+    /// Tell if the scan found a synth plugin of Sounder (Sketch, Mono,
+    /// Supernova, FM6 or Workstation). The test plugins do not count.
+    pub fn has_sounder_synths(&self) -> bool {
+        self.entries.iter().any(|e| match &e.item {
+            BrowserItem::Instrument(InstrumentChoice::Plugin(id)) => {
+                id.starts_with(SOUNDER_PLUGIN_PREFIX) && !id.starts_with(TEST_PLUGIN_PREFIX)
+            }
+            _ => false,
+        })
+    }
 }
+
+/// The start of the plugin IDs of the Sounder synths.
+const SOUNDER_PLUGIN_PREFIX: &str = "org.sounder.";
+
+/// The start of the plugin IDs of the test plugins.
+const TEST_PLUGIN_PREFIX: &str = "org.sounder.test.";
+
+/// The text of the browser when no Sounder synth plugin is found.
+pub const SYNTHS_HINT: &str = "More synths: Sketch, Mono, Supernova, FM6 and Workstation. \
+     Build them with `scripts/build-plugins.sh release`, then rescan the plugins.";
 
 /// The places that the scan reads.
 #[derive(Debug, Clone, Default)]
@@ -560,6 +581,15 @@ mod tests {
         );
         let plugins: Vec<_> = catalog.category(Category::Plugins).collect();
         assert_eq!(plugins.len(), 2);
+        assert!(!catalog.has_sounder_synths());
+        let with_synth = scan(&ScanInput {
+            plugins: vec![
+                plugin("org.sounder.test.sine", "Sine", true),
+                plugin("org.sounder.mono", "Mono", true),
+            ],
+            ..ScanInput::default()
+        });
+        assert!(with_synth.has_sounder_synths());
         assert_eq!(
             plugins[1].item,
             BrowserItem::Instrument(InstrumentChoice::Plugin("org.a.syn".into()))

@@ -179,6 +179,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
     let mut clip = memory_clip();
     clip.params.looped = looped;
     SlotModel {
+        color: None,
         name: "slot".into(),
         file: None,
         clip: SlotClip::Audio(clip),
@@ -343,6 +344,7 @@ fn midi_project() -> Project {
         });
         project.add_clip(track, "midi", None, content);
         let slot = SlotModel {
+            color: None,
             name: "midi".into(),
             file: None,
             clip: SlotClip::Midi(Arc::clone(&clip)),

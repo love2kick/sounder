@@ -1496,6 +1496,7 @@ mod tests {
                 TrackId(1),
                 0,
                 Some(SlotModel {
+                    color: None,
                     name: "loop".into(),
                     file: None,
                     clip: sounder_model::SlotClip::Audio(sounder_model::ClipModel {

@@ -173,6 +173,9 @@ pub struct ClipFile {
     pub id: ClipId,
     /// The clip name.
     pub name: String,
+    /// The color index, or `None` for the color of the track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     /// The content.
     pub content: ClipContentFile,
 }
@@ -212,6 +215,9 @@ pub struct SlotFile {
     /// The launch settings (version 3 and later).
     #[serde(default, skip_serializing_if = "is_default_launch")]
     pub launch: ClipLaunch,
+    /// The color index, or `None` for the color of the track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     /// The content.
     pub content: SlotContentFile,
 }
@@ -444,6 +450,7 @@ impl ProjectFile {
                             mode: slot.mode,
                             envelopes: slot.envelopes.clone(),
                             launch: slot.launch,
+                            color: slot.color,
                             content,
                         })
                     })
@@ -597,6 +604,7 @@ impl ProjectFile {
                         name: clip.name,
                         file,
                         content,
+                        color: clip.color,
                     }
                 };
                 let clips = track.clips.into_iter().map(&mut clip_model).collect();
@@ -629,6 +637,7 @@ impl ProjectFile {
                                 mode: slot.mode,
                                 envelopes: slot.envelopes,
                                 launch: slot.launch,
+                                color: slot.color,
                             }
                         })
                     })
@@ -741,6 +750,7 @@ fn clip_file(
     Some(ClipFile {
         id: clip.id,
         name: clip.name.clone(),
+        color: clip.color,
         content,
     })
 }
@@ -1044,6 +1054,7 @@ mod tests {
             song.grooves.push(crate::Groove::swing("Swing", 240.0, 0.6));
         }
         let slot = SlotModel {
+            color: None,
             name: "loop".into(),
             file: Some(PathBuf::from("/elsewhere/loop.wav")),
             clip: SlotClip::Audio(audio_clip(500, 0.0)),
@@ -1082,6 +1093,7 @@ mod tests {
         project.insert_clip(
             synth,
             TimelineClip {
+                color: None,
                 id,
                 name: "Chords".into(),
                 file: None,
@@ -1263,6 +1275,7 @@ mod tests {
         let track = project.add_track("t");
         let id = project.new_clip_id();
         let clip = TimelineClip {
+            color: None,
             id,
             name: "take".into(),
             file: None,
@@ -1288,6 +1301,7 @@ mod tests {
         audio.transpose = -3.0;
         audio.clip.params.reverse = true;
         let clip = TimelineClip {
+            color: None,
             id: project.new_clip_id(),
             name: "a".into(),
             file: Some(PathBuf::from("/a.wav")),
@@ -1323,6 +1337,7 @@ mod tests {
         audio.warp = Some(100.0);
         audio.clip.params.seam_fade = 0;
         let clip = TimelineClip {
+            color: None,
             id: project.new_clip_id(),
             name: "a".into(),
             file: Some(PathBuf::from("/a.wav")),

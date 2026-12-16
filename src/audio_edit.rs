@@ -257,6 +257,7 @@ mod tests {
             ..ClipParams::full(frames, start, RATE as f32)
         };
         TimelineClip {
+            color: None,
             id: ClipId(1),
             name: "a".into(),
             file: None,
@@ -298,6 +299,7 @@ mod tests {
             chance: FULL_CHANCE,
         };
         let clip = TimelineClip {
+            color: None,
             id: ClipId(2),
             name: "m".into(),
             file: None,

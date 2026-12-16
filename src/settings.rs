@@ -35,6 +35,16 @@ pub enum Theme {
     Light,
 }
 
+/// The tab of the detail area at the bottom of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DetailTab {
+    /// The device chain of the selected track.
+    #[default]
+    Devices,
+    /// The clip editor.
+    Clip,
+}
+
 /// The user settings. Each value has a default, so an old file with fewer
 /// values still loads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,8 +80,17 @@ pub struct Settings {
     pub stream_threshold: f64,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
-    /// The height of the device panel in points.
+    /// The height of the detail area (devices or clip editor) in points.
     pub device_panel_height: f32,
+    /// The open tab of the detail area.
+    pub detail_tab: DetailTab,
+    /// Tells if a window wider than [`SIDE_BY_SIDE_WIDTH`] shows the devices
+    /// and the clip editor side by side.
+    pub side_by_side: bool,
+    /// Tells if the clip editor opens the clip of a slot recording when the recording ends.
+    pub open_recorded_clip: bool,
+    /// Tells if a click on a step of the step view plays the pad.
+    pub play_steps: bool,
     /// Tells if the browser is open.
     pub show_browser: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
@@ -87,8 +106,11 @@ pub struct Settings {
 /// The largest number of items in the recent list of the browser.
 pub const MAX_RECENT: usize = 12;
 
-/// The default height of the device panel in points.
-pub const DEFAULT_PANEL_HEIGHT: f32 = 320.0;
+/// The default height of the detail area in points. The synth box fits.
+pub const DEFAULT_PANEL_HEIGHT: f32 = 360.0;
+
+/// The smallest window width in points for the devices and the clip editor side by side.
+pub const SIDE_BY_SIDE_WIDTH: f32 = 1_600.0;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -108,6 +130,10 @@ impl Default for Settings {
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
+            detail_tab: DetailTab::Devices,
+            side_by_side: false,
+            open_recorded_clip: true,
+            play_steps: true,
             show_browser: true,
             show_info: true,
             user_folders: Vec::new(),
@@ -267,6 +293,10 @@ mod tests {
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
             show_info: false,
+            detail_tab: DetailTab::Clip,
+            side_by_side: true,
+            open_recorded_clip: false,
+            play_steps: false,
             user_folders: vec!["/music/samples".into()],
             favorites: vec!["effect:eq".into()],
             recent: vec!["instrument:synth".into()],

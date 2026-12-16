@@ -42,6 +42,19 @@ pub fn track_color(track: &TrackModel, index: usize) -> Color32 {
     TRACK_COLORS[color % TRACK_COLORS.len()]
 }
 
+/// Give the palette color of a color index.
+pub fn palette_color(index: u8) -> Color32 {
+    TRACK_COLORS[usize::from(index) % TRACK_COLORS.len()]
+}
+
+/// Give the fill of a stopped slot clip with a color: the palette color, darker
+/// so that the white name stays readable.
+pub fn clip_fill(index: u8) -> Color32 {
+    let [r, g, b, _] = palette_color(index).to_array();
+    let dark = |c: u8| (f32::from(c) * 0.6) as u8;
+    Color32::from_rgb(dark(r), dark(g), dark(b))
+}
+
 /// Show `contents` in an area that takes clicks and right-clicks on its
 /// background. The widgets in `contents` get their own clicks first.
 pub fn clickable(ui: &mut Ui, id_salt: impl AsIdSalt, contents: impl FnOnce(&mut Ui)) -> Response {

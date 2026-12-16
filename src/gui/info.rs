@@ -91,8 +91,8 @@ impl Area {
                  and the master. Right-click a fader for MIDI learn and key mapping."
             }
             Self::Clip => {
-                "Clip editor: draw, move and delete notes. Ctrl+A selects all notes. \
-                 The lanes below change velocity and controllers."
+                "Clip editor: a double-click adds or removes a note, a drag moves it, Alt+drag \
+                 changes its velocity. Click in the editor to give it the keys (arrows, Ctrl+U)."
             }
         }
     }

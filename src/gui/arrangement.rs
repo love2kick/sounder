@@ -173,6 +173,8 @@ pub struct ArrangementUi {
     groove: GrooveAmounts,
     /// The automation rows of the return tracks and the master of the last frame.
     channel_rows: Vec<(AutomationOwner, Rect)>,
+    /// The snapped tick of the last right-click on an empty row: the place of the menu items.
+    menu_at: f64,
 }
 
 impl Default for ArrangementUi {
@@ -198,6 +200,7 @@ impl Default for ArrangementUi {
             tempo_drag: None,
             locator_drag: None,
             locator_name: String::new(),
+            menu_at: 0.0,
             groove: GrooveAmounts::default(),
             channel_rows: Vec::new(),
         }
@@ -240,6 +243,16 @@ impl ArrangementUi {
     /// Tell if a clip is selected.
     pub fn has_selected_clip(&self) -> bool {
         self.selected.is_some()
+    }
+
+    /// Tell if the views scroll with the play position ("Follow").
+    pub fn follow(&self) -> bool {
+        self.follow
+    }
+
+    /// Turn "Follow" on or off. The clip editor uses the same setting.
+    pub fn set_follow(&mut self, follow: bool) {
+        self.follow = follow;
     }
 
     /// Zoom in on the timeline by one step.
@@ -454,19 +467,29 @@ pub fn show(
             ));
         }
         super::browser::accept_drop(ui, &row, Place::Track(track.id), actions);
-        let paste_at = row
-            .interact_pointer_pos()
-            .map(|p| state.snapped(state.tick_of(p.x), settings.time_signature));
+        // The menu keeps the place of the right-click: the pointer moves to the menu.
+        if row.secondary_clicked()
+            && let Some(position) = row.interact_pointer_pos()
+        {
+            state.menu_at = state.snapped(state.tick_of(position.x), settings.time_signature);
+        }
+        let menu_at = state.menu_at;
         row.context_menu(|ui| {
             let can_paste = controller.has_clipboard();
             if ui
                 .add_enabled(can_paste, Button::new("Paste here"))
                 .clicked()
             {
-                actions.push(Action::PasteClip(
-                    track.id,
-                    paste_at.unwrap_or(settings.position),
-                ));
+                actions.push(Action::PasteClip(track.id, menu_at));
+                ui.close();
+            }
+            if track.is_midi()
+                && ui
+                    .button("Insert MIDI clip here")
+                    .hint("An empty MIDI clip of one bar. The clip editor opens it.")
+                    .clicked()
+            {
+                actions.push(Action::InsertTimelineMidiClip(track.id, menu_at));
                 ui.close();
             }
         });
@@ -478,6 +501,7 @@ pub fn show(
         }
         let color = menus::track_color(track, index);
         for clip in &track.clips {
+            let color = clip.color.map_or(color, menus::palette_color);
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
         let top = state.rows[index].1.top() + ROW_HEIGHT;
@@ -2027,6 +2051,7 @@ fn clip_block(
         } else {
             state.selected = Some(clip.id);
             state.extra.clear();
+            actions.push(Action::SelectClip(ClipRef::Timeline(clip.id)));
         }
         state.selected_track = Some(track.id);
     }

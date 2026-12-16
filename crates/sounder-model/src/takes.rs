@@ -111,6 +111,7 @@ mod tests {
             chance: FULL_CHANCE,
         };
         TimelineClip {
+            color: None,
             id: ClipId(0),
             name: format!("{pitch}"),
             file: None,

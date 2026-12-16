@@ -5,10 +5,12 @@
 //! 1. Calls [`Controller::tick`]: reads the engine status, finished imports and
 //!    device events. This never waits for the audio thread.
 //! 2. Updates the meter displays.
-//! 3. Shows the views: the transport bar, the Session view or the mixer, and
-//!    the device panel (instrument and effects) of the selected channel. The
-//!    views give a list of [`Action`] values. The computer keyboard gives note
-//!    actions.
+//! 3. Shows the views: the transport bar, the Session view, the Arrangement
+//!    view or the mixer, and the detail area at the bottom with two tabs: the
+//!    device panel (instrument and effects) of the selected channel and the
+//!    clip editor of the selected clip. A wide window can show both side by
+//!    side. The views give a list of [`Action`] values. The computer keyboard
+//!    gives note actions.
 //! 4. Applies the actions to the controller.
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
@@ -55,6 +57,7 @@ use crate::controller::{
     ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
+use crate::settings::{DetailTab, SIDE_BY_SIDE_WIDTH};
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
@@ -82,8 +85,11 @@ const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 /// The engine load (peak of one block) from which the status bar shows a warning.
 const HIGH_LOAD: f32 = 0.8;
 
-/// The smallest height of the device panel in points.
+/// The smallest height of the detail area in points.
 const MIN_PANEL_HEIGHT: f32 = 120.0;
+
+/// The part of the detail area width that the devices get beside the clip editor.
+const SIDE_DEVICES_PART: f32 = 0.4;
 
 /// The default width of the browser in points.
 const BROWSER_WIDTH: f32 = 260.0;
@@ -136,8 +142,6 @@ enum View {
     Arrangement,
     /// The channel strips.
     Mixer,
-    /// The clip editor: the notes of a MIDI clip and the clip envelopes of a slot.
-    Clip,
 }
 
 impl View {
@@ -151,12 +155,12 @@ impl View {
         }
     }
 
-    /// The next view for the Tab key. The clip editor is not in the cycle.
+    /// The next view for the Tab key.
     fn next(self) -> Self {
         match self {
             Self::Session => Self::Arrangement,
             Self::Arrangement => Self::Mixer,
-            Self::Mixer | Self::Clip => Self::Session,
+            Self::Mixer => Self::Session,
         }
     }
 }
@@ -233,6 +237,11 @@ struct SounderApp {
     midi_ports: MidiPorts,
     /// The device panel: its channel and the selected device.
     devices: devices::DevicePanelUi,
+    /// The part of the detail area with the clip editor in the last frame, or
+    /// `None` if the editor did not show.
+    editor_rect: Option<egui::Rect>,
+    /// What the window does at the start for the live checks (`SOUNDER_CLIP`, `SOUNDER_PLAY`).
+    startup: Option<screenshot::Startup>,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
     /// Tells if the user changes the height of the device panel with the mouse now.
@@ -274,6 +283,8 @@ impl SounderApp {
             show_midi: false,
             midi_ports: MidiPorts::default(),
             devices: devices::DevicePanelUi::default(),
+            editor_rect: None,
+            startup: screenshot::Startup::from_env(),
             selected_track: None,
             panel_resized: false,
             rename: None,
@@ -287,6 +298,102 @@ impl SounderApp {
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
         }
+    }
+
+    /// Show a tab of the detail area and keep it in the settings.
+    fn show_detail(&mut self, tab: DetailTab) {
+        if self.settings.saved().detail_tab != tab {
+            self.update_settings(move |s| s.detail_tab = tab);
+        }
+        self.editor.set_focus(tab == DetailTab::Clip);
+    }
+
+    /// Show the detail area: the tabs, then the devices or the clip editor,
+    /// or both side by side in a wide window. Give the rectangle of the clip
+    /// editor if it shows.
+    fn detail_area(
+        &mut self,
+        ui: &mut Ui,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+    ) -> Option<egui::Rect> {
+        let side_by_side = self.settings.saved().side_by_side
+            && ui.ctx().content_rect().width() > SIDE_BY_SIDE_WIDTH;
+        let tab = self.settings.saved().detail_tab;
+        let mut follow = self.arrangement.follow();
+        let play_steps = self.settings.saved().play_steps;
+        let mut editor_rect = None;
+        if side_by_side {
+            let width = ui.available_width() * SIDE_DEVICES_PART;
+            egui::Panel::right("detail devices")
+                .resizable(false)
+                .exact_size(width)
+                .show(ui, |ui| {
+                    devices::show(
+                        ui,
+                        controller,
+                        &mut self.devices,
+                        self.keyboard.enabled,
+                        actions,
+                    );
+                });
+            editor_rect = Some(ui.available_rect_before_wrap());
+            clip_editor::show(
+                ui,
+                controller,
+                &mut self.editor,
+                &mut follow,
+                play_steps,
+                actions,
+            );
+        } else {
+            ui.horizontal(|ui| {
+                for (value, text, hint) in [
+                    (
+                        DetailTab::Devices,
+                        "Devices",
+                        "The instrument and the effects of the selected track (Ctrl+5)",
+                    ),
+                    (
+                        DetailTab::Clip,
+                        "Clip",
+                        "The notes or the envelopes of the selected clip (Ctrl+4)",
+                    ),
+                ] {
+                    if ui
+                        .selectable_label(tab == value, text)
+                        .hint(format!("{hint}. Shift+Tab switches."))
+                        .clicked()
+                    {
+                        actions.push(Action::ShowDetail(value));
+                    }
+                }
+            });
+            match tab {
+                DetailTab::Devices => {
+                    devices::show(
+                        ui,
+                        controller,
+                        &mut self.devices,
+                        self.keyboard.enabled,
+                        actions,
+                    );
+                }
+                DetailTab::Clip => {
+                    editor_rect = Some(ui.available_rect_before_wrap());
+                    clip_editor::show(
+                        ui,
+                        controller,
+                        &mut self.editor,
+                        &mut follow,
+                        play_steps,
+                        actions,
+                    );
+                }
+            }
+        }
+        self.arrangement.set_follow(follow);
+        editor_rect
     }
 
     /// Select a track: the Delete key and the device panel use it, and the Session view scrolls to it.
@@ -535,6 +642,16 @@ impl SounderApp {
                 self.ask_unsaved(ctx, controller, Pending::Template(path));
             }
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
+            FileRequest::LoadFiles => self.open_file_dialog(ctx, DialogTarget::Tracks),
+            FileRequest::MidiWindow => self.toggle_midi_window(),
+        }
+    }
+
+    /// Open or close the MIDI window. Opening reads the ports again.
+    fn toggle_midi_window(&mut self) {
+        self.show_midi = !self.show_midi;
+        if self.show_midi {
+            self.midi_ports = MidiPorts::read();
         }
     }
 
@@ -726,7 +843,6 @@ impl SounderApp {
             View::Session => !self.session.has_selected_slot(),
             View::Mixer => true,
             View::Arrangement => !self.arrangement.has_selected_clip(),
-            View::Clip => false,
         };
         view_allows
             && self.rename.is_none()
@@ -830,11 +946,16 @@ impl SounderApp {
             Shortcut::Session => self.view = View::Session,
             Shortcut::Arrangement => self.view = View::Arrangement,
             Shortcut::Mixer => self.view = View::Mixer,
-            Shortcut::ClipEditor => {
-                if self.editor.clip().is_some() {
-                    self.view = View::Clip;
-                }
+            Shortcut::ClipEditor => self.show_detail(DetailTab::Clip),
+            Shortcut::DevicesTab => self.show_detail(DetailTab::Devices),
+            Shortcut::NextDetailTab => {
+                let next = match self.settings.saved().detail_tab {
+                    DetailTab::Devices => DetailTab::Clip,
+                    DetailTab::Clip => DetailTab::Devices,
+                };
+                self.show_detail(next);
             }
+            Shortcut::KeyboardPiano => self.keyboard.enabled = !self.keyboard.enabled,
             Shortcut::Undo => actions.push(Action::Undo),
             Shortcut::Redo => actions.push(Action::Redo),
             Shortcut::New => *file_request = Some(FileRequest::New),
@@ -1027,6 +1148,12 @@ impl eframe::App for SounderApp {
         for notice in controller.take_notices() {
             self.add_notice(notice);
         }
+        if let Some(&(track, scene)) = controller.take_recorded_slots().last()
+            && self.settings.saved().open_recorded_clip
+        {
+            self.editor.open(ClipRef::Slot(track, scene));
+            self.show_detail(DetailTab::Clip);
+        }
         self.update_meters(&mut controller, seconds);
 
         self.watch_close_and_title(&ctx, &mut controller);
@@ -1111,28 +1238,47 @@ impl eframe::App for SounderApp {
         if self.settings.saved().show_info {
             info::panel(ui, self.info_text.as_deref(), self.info_area);
         }
+        if let Some(startup) = self.startup.take() {
+            let clip = startup.find_clip(&controller);
+            if let Some(clip) = clip {
+                self.editor.open(clip);
+                self.show_detail(DetailTab::Clip);
+            }
+            if startup.play {
+                actions.push(match clip {
+                    Some(ClipRef::Slot(_, scene)) => Action::LaunchScene(scene),
+                    _ => Action::Play,
+                });
+            }
+        }
+        let editor_rect = self.editor_rect;
+        let press = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        // A click gives the keys to the clip editor or to the other views.
+        // The editor uses the keys before the views in this frame.
+        if let Some(position) = press {
+            self.editor
+                .set_focus(editor_rect.is_some_and(|rect| rect.contains(position)));
+        }
         let panel = egui::Panel::bottom("devices")
             .resizable(true)
             .default_size(self.settings.device_panel_height())
             .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART)
             .show(ui, |ui| {
                 ui.add_space(4.0);
-                devices::show(
-                    ui,
-                    &controller,
-                    &mut self.devices,
-                    self.keyboard.enabled,
-                    &mut actions,
-                );
+                self.detail_area(ui, &controller, &mut actions)
             });
+        self.editor_rect = panel.inner;
         // A click outside the device panel ends the device selection: the
         // Delete key and the copy keys go to the views again.
         let panel_rect = panel.response.rect;
-        if ctx.input(|i| {
-            i.pointer.primary_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|position| !panel_rect.contains(position))
+        if press.is_some_and(|position| {
+            !panel_rect.contains(position)
+                || self.editor_rect.is_some_and(|rect| rect.contains(position))
         }) {
             self.devices.deselect();
         }
@@ -1186,10 +1332,6 @@ impl eframe::App for SounderApp {
                     .hint("The timeline with the clips of each track (Tab)");
                 ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
                     .hint("The channel strips (Tab)");
-                if self.editor.clip().is_some() {
-                    ui.selectable_value(&mut self.view, View::Clip, "Clip")
-                        .hint("The clip editor: notes and clip envelopes");
-                }
             });
             ui.separator();
             match self.view {
@@ -1215,7 +1357,6 @@ impl eframe::App for SounderApp {
                     self.selected_track,
                     &mut actions,
                 ),
-                View::Clip => clip_editor::show(ui, &controller, &mut self.editor, &mut actions),
             }
         });
 
@@ -1287,6 +1428,8 @@ impl eframe::App for SounderApp {
                 info::Area::Transport
             } else if status.response.rect.contains(position) {
                 info::Area::Status
+            } else if self.editor_rect.is_some_and(|rect| rect.contains(position)) {
+                info::Area::Clip
             } else if panel_rect.contains(position) {
                 info::Area::Devices
             } else if browser_rect.is_some_and(|rect| rect.contains(position)) {
@@ -1296,7 +1439,6 @@ impl eframe::App for SounderApp {
                     View::Session => info::Area::Session,
                     View::Arrangement => info::Area::Arrangement,
                     View::Mixer => info::Area::Mixer,
-                    View::Clip => info::Area::Clip,
                 }
             }
         });
@@ -1344,7 +1486,28 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenEditor(clip) => {
                     self.editor.open(clip);
-                    self.view = View::Clip;
+                    self.show_detail(DetailTab::Clip);
+                    continue;
+                }
+                Action::SelectClip(clip) => {
+                    self.editor.open(clip);
+                    continue;
+                }
+                Action::ShowDetail(tab) => {
+                    self.show_detail(tab);
+                    continue;
+                }
+                Action::InsertTimelineMidiClip(track, at) => {
+                    match controller.insert_timeline_midi_clip(track, at) {
+                        Ok(id) => {
+                            self.editor.open(ClipRef::Timeline(id));
+                            self.show_detail(DetailTab::Clip);
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
                     continue;
                 }
                 Action::OpenMidiExportDialog(clip) => {
@@ -1403,13 +1566,6 @@ impl eframe::App for SounderApp {
                 }
                 // A new user preset or SysEx voices show in the browser.
                 Action::SavePreset(..) => self.browser.rescan(),
-                Action::OpenMidiWindow => {
-                    self.show_midi = !self.show_midi;
-                    if self.show_midi {
-                        self.midi_ports = MidiPorts::read();
-                    }
-                    continue;
-                }
                 _ => {}
             }
             if let Err(text) = actions::apply(&mut controller, action) {

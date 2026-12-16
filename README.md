@@ -234,6 +234,16 @@ opens these windows at the start.
 - `src/gui/layouts.rs` has the hand-made sections of the built-in devices
   (parameter names in each section). A test checks that each layout names
   each parameter one time.
+- The detail area at the bottom of the window (`SounderApp::detail_area` in
+  `src/gui/mod.rs`) has two tabs: the device panel and the clip editor. A
+  wide window can show both side by side. The settings keep the tab
+  (`Settings::detail_tab`). The clip editor (`src/gui/clip_editor.rs`) gets
+  the keys after a click in it (`ClipEditorUi::set_focus`): it takes its keys
+  out of the input (`consume_key`) before the Session and Arrangement views
+  read them, because the detail area shows before the center view.
+- `Controller::clip_play_position` gives the play position in the content of
+  a clip from the session state of the track or the timeline position. The
+  clip editor draws it.
 - `src/gui/devices.rs` has the device panel: the device selection and its
   keys (Delete, Ctrl+D, Ctrl+C, Ctrl+V), the collapse of the boxes and the
   drag of devices (egui drag and drop with the payload `DeviceDrag`). The
@@ -802,6 +812,10 @@ the test program `sounder-plugin-host`.
   (phase 30) adds locators, tempo points, time signature changes, the groove
   pool, the automation of the master and of the return tracks, and the curve
   of each automation point. All have defaults.
+- Version 9 files can also have a clip `color` (slots and timeline clips) and
+  the `hidden` notes of a MIDI clip (the notes after the clip end that a
+  shorter length hid, step 34). Both are optional fields with defaults, so
+  the version stays 9. Older builds ignore them.
 
 ### Offline render and export
 

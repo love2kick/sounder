@@ -13,7 +13,7 @@ use sounder_io::midi::MidiPort;
 
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
-use crate::settings::{MAX_THREADS, Settings, Theme, suggested_threads};
+use crate::settings::{MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, Theme, suggested_threads};
 
 /// The block sizes that the window offers, in frames.
 const BLOCK_SIZES: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
@@ -305,6 +305,28 @@ impl SettingsUi {
                     .hint_text("System temporary folder"),
             )
             .hint("Sounder uses a new folder at the next start.");
+            ui.end_row();
+
+            ui.label("Bottom area");
+            ui.checkbox(
+                &mut self.draft.side_by_side,
+                "Devices and clip side by side",
+            )
+            .hint(format!(
+                "In a window wider than {SIDE_BY_SIDE_WIDTH} points, the clip editor and the \
+                     devices show at the same time. The devices are on the right."
+            ));
+            ui.end_row();
+
+            ui.label("Clip editor");
+            ui.vertical(|ui| {
+                ui.checkbox(
+                    &mut self.draft.open_recorded_clip,
+                    "Open the clip after a slot recording",
+                );
+                ui.checkbox(&mut self.draft.play_steps, "Play steps on click")
+                    .hint("A click that sets a step in the step view also plays the pad");
+            });
             ui.end_row();
         });
     }

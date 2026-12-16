@@ -249,6 +249,8 @@ pub struct TimelineClip {
     pub file: Option<PathBuf>,
     /// The content.
     pub content: TimelineContent,
+    /// The color index of the clip, or `None` for the color of the track.
+    pub color: Option<u8>,
 }
 
 impl TimelineClip {
@@ -428,6 +430,7 @@ mod tests {
             ..ClipParams::full(frames, start, RATE as f32)
         };
         TimelineClip {
+            color: None,
             id: ClipId(1),
             name: "a".into(),
             file: None,
@@ -448,6 +451,7 @@ mod tests {
             chance: crate::midi::FULL_CHANCE,
         };
         TimelineClip {
+            color: None,
             id: ClipId(2),
             name: "m".into(),
             file: None,

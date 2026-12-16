@@ -977,6 +977,7 @@ impl Project {
             name: name.into(),
             file,
             content,
+            color: None,
         };
         self.insert_clip(track, clip).then_some(id)
     }
@@ -1793,6 +1794,7 @@ mod tests {
         use crate::clip::{ClipParams, ClipSource};
 
         SlotModel {
+            color: None,
             name: name.into(),
             file: None,
             clip: crate::SlotClip::Audio(crate::ClipModel {
@@ -2146,6 +2148,7 @@ mod tests {
         let mut project = Project::new();
         let track = project.add_track("a");
         let mut clip = TimelineClip {
+            color: None,
             id: ClipId(10),
             name: "x".into(),
             file: None,

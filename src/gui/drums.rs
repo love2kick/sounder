@@ -326,18 +326,44 @@ fn settings_of(midi: &MidiClip) -> StepSettings {
         .unwrap_or_else(|| StepSettings::new(f64::from(TICKS_PER_QUARTER) / 4.0))
 }
 
-/// Show the step view of a MIDI clip on a drum track in `rect`.
+/// What the step view shows: the clip, its track and the play position.
+pub struct StepView {
+    /// The clip.
+    pub clip: ClipRef,
+    /// The drum track of the clip.
+    pub track: TrackId,
+    /// The play position in the clip content in ticks, or `None`.
+    pub play: Option<f64>,
+    /// Tells if a click that sets a step also plays the pad.
+    pub play_steps: bool,
+}
+
+/// The data of all step cells of one view.
+struct CellView<'a> {
+    clip: ClipRef,
+    midi: &'a MidiClip,
+    settings: &'a StepSettings,
+    /// The cell width in points.
+    width: f32,
+    /// The velocity of a new step.
+    velocity: u8,
+    /// The step that plays now (from 0, before the repeat of shorter rows), or `None`.
+    playing: Option<usize>,
+}
+
+/// Show the step view of a MIDI clip on a drum track.
 ///
 /// Each row is a pad, each column a step. A click sets or clears a step,
 /// Shift+click changes the accent, a right-click opens the step settings.
+/// The step that plays has a light border.
 pub fn step_view(
     ui: &mut Ui,
     controller: &Controller,
-    clip: ClipRef,
-    track: TrackId,
+    view: &StepView,
     midi: &MidiClip,
     actions: &mut Vec<Action>,
 ) {
+    let (clip, track) = (view.clip, view.track);
     let Some(instrument) = controller
         .project()
         .track(track)
@@ -432,6 +458,16 @@ pub fn step_view(
 
     let area = ui.available_rect_before_wrap();
     let cell = ((area.width() - ROW_NAME_WIDTH - 60.0) / count as f32).clamp(10.0, 32.0);
+    let cells = CellView {
+        clip,
+        midi,
+        settings: &settings,
+        width: cell,
+        velocity,
+        playing: view
+            .play
+            .map(|play| (play / settings.step).floor().max(0.0) as usize),
+    };
     egui::ScrollArea::both().show(ui, |ui| {
         for pad in (0..PADS).rev() {
             let pitch = pitches[pad];
@@ -455,32 +491,34 @@ pub fn step_view(
                     actions.push(Action::SetSteps(clip, notes, length, new, "Row length"));
                 }
                 for index in 0..count {
-                    step_cell(
-                        ui, clip, midi, &settings, pitch, index, row, cell, velocity, actions,
-                    );
+                    let set = step_cell(ui, &cells, pitch, index, row, actions);
+                    if let Some(velocity) = set.filter(|_| view.play_steps) {
+                        actions.push(Action::PreviewPad(track, pad, velocity));
+                    }
                 }
             });
         }
     });
 }
 
-/// Show one step of the step view.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the cell needs the row and the clip data"
-)]
+/// Show one step of the step view. `row` is the row length in steps. Give
+/// the velocity of a step that a click set, else `None`.
 fn step_cell(
     ui: &mut Ui,
-    clip: ClipRef,
-    midi: &MidiClip,
-    settings: &StepSettings,
+    view: &CellView<'_>,
     pitch: u8,
     index: usize,
     row: usize,
-    width: f32,
-    velocity: u8,
     actions: &mut Vec<Action>,
-) {
+) -> Option<u8> {
+    let CellView {
+        clip,
+        midi,
+        settings,
+        width,
+        velocity,
+        ..
+    } = *view;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::click());
     let step = settings.read(midi.notes(), pitch, index);
     let copy = index >= row;
@@ -523,17 +561,30 @@ fn step_cell(
             );
         }
     }
+    // The step that plays: a shorter row repeats, so its own step plays.
+    if view.playing.is_some_and(|step| step % row.max(1) == index) {
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            2.0,
+            Stroke::new(1.5, Color32::from_rgb(120, 230, 120)),
+            StrokeKind::Inside,
+        );
+    }
     if copy {
         // A copy of an earlier step of a shorter row: it changes with that step.
-        return;
+        return None;
     }
     let length = midi.length();
     let write = |new: Option<Step>, label: &'static str| {
         let notes = settings.write(midi.notes(), pitch, index, new, length);
         Action::SetSteps(clip, notes, length, settings.clone(), label)
     };
+    let mut set = None;
     if response.clicked() {
         let shift = ui.input(|i| i.modifiers.shift);
+        if step.is_none() {
+            set = Some(velocity);
+        }
         actions.push(match (step, shift) {
             (Some(step), true) => {
                 let velocity = if step.velocity >= 120 {
@@ -554,7 +605,7 @@ fn step_cell(
         });
     }
     let Some(step) = step else {
-        return;
+        return set;
     };
     response
         .hint(format!(
@@ -595,4 +646,5 @@ fn step_cell(
                 actions.push(write(Some(changed), "Step settings"));
             }
         });
+    set
 }

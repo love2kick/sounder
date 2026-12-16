@@ -33,6 +33,7 @@ use crate::midi_io::MidiIo;
 
 mod automation;
 mod browser;
+mod clips;
 mod control;
 mod devices;
 mod drums;
@@ -55,6 +56,7 @@ mod tracks;
 
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;
+pub use clips::MAX_CLIP_BARS;
 pub use devices::DeviceChoice;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
@@ -1182,6 +1184,7 @@ impl Controller {
                         ..clip.clone()
                     }));
                     let timeline_clip = TimelineClip {
+                        color: None,
                         id: self.project.new_clip_id(),
                         name: name.clone(),
                         file: Some(path.clone()),

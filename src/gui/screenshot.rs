@@ -5,6 +5,14 @@
 //! the start (default 3). With `SOUNDER_SCREENSHOT_EXIT=1` the window closes
 //! after the file is written. egui reads the pixels of its own frame, so other
 //! windows that cover Sounder are never in the picture.
+//!
+//! Two more variables prepare the window for the picture:
+//!
+//! - `SOUNDER_CLIP` opens a clip in the clip editor: `midi` (the first MIDI
+//!   slot clip on a track without a drum machine), `drums` (the first MIDI
+//!   slot clip on a drum track), `timeline` (the first MIDI clip on the
+//!   timeline) or `<track>:<scene>` (for example `3:1`).
+//! - `SOUNDER_PLAY=1` starts to play: the scene of the slot clip, else the arrangement.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ColorImage};
+use sounder_engine::TrackId;
+
+use crate::controller::{ClipRef, Controller};
 
 /// The default time from the start to the screenshot.
 const DEFAULT_DELAY: Duration = Duration::from_secs(3);
@@ -70,6 +81,58 @@ impl Screenshot {
             }
         } else {
             ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+}
+
+/// What the window does at the start for a screenshot: open a clip and play.
+pub struct Startup {
+    /// The clip choice of `SOUNDER_CLIP`, or `None`.
+    pub clip: Option<String>,
+    /// Tells if `SOUNDER_PLAY` asks to play.
+    pub play: bool,
+}
+
+impl Startup {
+    /// Read the environment variables. Give `None` if they ask for nothing.
+    pub fn from_env() -> Option<Self> {
+        let clip = std::env::var("SOUNDER_CLIP").ok();
+        let play = std::env::var_os("SOUNDER_PLAY").is_some();
+        (clip.is_some() || play).then_some(Self { clip, play })
+    }
+
+    /// Find the clip of the choice in the project, or `None`.
+    pub fn find_clip(&self, controller: &Controller) -> Option<ClipRef> {
+        let choice = self.clip.as_deref()?;
+        let project = controller.project();
+        let first_slot = |drums: bool| {
+            project.tracks().iter().find_map(|track| {
+                if controller.pad_notes(track.id).is_some() != drums {
+                    return None;
+                }
+                let scene = track
+                    .slots
+                    .iter()
+                    .position(|s| s.as_ref().is_some_and(|s| s.clip.midi().is_some()))?;
+                Some(ClipRef::Slot(track.id, scene))
+            })
+        };
+        match choice {
+            "midi" => first_slot(false),
+            "drums" => first_slot(true),
+            "timeline" => project.tracks().iter().find_map(|track| {
+                track
+                    .clips
+                    .iter()
+                    .find(|c| matches!(c.content, sounder_model::TimelineContent::Midi(_)))
+                    .map(|c| ClipRef::Timeline(c.id))
+            }),
+            other => {
+                let (track, scene) = other.split_once(':')?;
+                let track = TrackId(track.trim().parse().ok()?);
+                let scene = scene.trim().parse::<usize>().ok()?.checked_sub(1)?;
+                Some(ClipRef::Slot(track, scene))
+            }
         }
     }
 }
