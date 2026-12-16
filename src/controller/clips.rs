@@ -114,26 +114,32 @@ impl Controller {
         }
     }
 
-    /// Make an empty MIDI clip of one bar on the timeline of a MIDI track at
-    /// `at` ticks. A clip on a drum track gets step view settings of 1/16
-    /// steps. One undo step. Give the clip ID.
+    /// Make an empty MIDI clip on the timeline of a MIDI track at `at` ticks.
+    /// The clip is `length` ticks long, at least one 1/16 note. A clip on a
+    /// drum track gets step view settings of 1/16 steps. One undo step. Give
+    /// the clip ID.
     ///
     /// # Errors
     ///
     /// Gives a message if the track is not a MIDI track.
-    pub fn insert_timeline_midi_clip(&mut self, track: TrackId, at: f64) -> Result<ClipId, String> {
+    pub fn insert_timeline_midi_clip(
+        &mut self,
+        track: TrackId,
+        at: f64,
+        length: f64,
+    ) -> Result<ClipId, String> {
         self.require_midi_track(track)?;
-        let bar = f64::from(self.settings.time_signature.ticks_per_bar());
-        let mut clip = MidiClip::new(Vec::new(), bar, false);
+        let sixteenth = f64::from(TICKS_PER_QUARTER) / 4.0;
+        let length = length.max(sixteenth);
+        let mut clip = MidiClip::new(Vec::new(), length, false);
         if self.pad_notes(track).is_some() {
-            let step = f64::from(TICKS_PER_QUARTER) / 4.0;
-            clip = clip.with_steps(Vec::new(), bar, StepSettings::new(step));
+            clip = clip.with_steps(Vec::new(), length, StepSettings::new(sixteenth));
         }
         self.checkpoint("Insert MIDI clip", None);
         let content = TimelineContent::Midi(MidiArrangementClip {
             clip: Arc::new(clip),
             start: at.max(0.0),
-            length: bar,
+            length,
             offset: 0.0,
         });
         let id = self
@@ -318,7 +324,7 @@ mod tests {
             .add_track(NewTrack::Midi(Some(drums)), None)
             .unwrap();
         let id = controller
-            .insert_timeline_midi_clip(track, 7_680.0)
+            .insert_timeline_midi_clip(track, 7_680.0, 1_920.0)
             .unwrap();
         let clip = ClipRef::Timeline(id);
         let (_, midi) = controller.midi_clip(clip).unwrap();
@@ -339,6 +345,10 @@ mod tests {
         };
         assert_eq!(length, 1_920.0);
         let audio = controller.add_track(NewTrack::Audio, None).unwrap();
-        assert!(controller.insert_timeline_midi_clip(audio, 0.0).is_err());
+        assert!(
+            controller
+                .insert_timeline_midi_clip(audio, 0.0, 1_920.0)
+                .is_err()
+        );
     }
 }

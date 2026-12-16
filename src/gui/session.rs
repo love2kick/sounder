@@ -12,7 +12,11 @@
 //!
 //! A press on an empty slot stops the track. A MIDI track has an arm button
 //! (●). A click on an empty slot of the armed MIDI track records into the
-//! slot. A second click ends the recording.
+//! slot (after the count-in, if the transport stops). A second click ends the
+//! recording. The slot shows the count-in beats and the recorded bars. A
+//! double-click on an empty slot of a MIDI track makes an empty clip of one
+//! bar: the second press of the double-click does not press the slot, and
+//! the double-click cancels the recording that the first click started.
 //!
 //! A scene has the same two parts: the launch button launches the scene, the
 //! name selects it (click), renames it (double-click), moves it (drag) and
@@ -71,6 +75,13 @@ pub struct SessionUi {
     launch_window: Option<Cell>,
     /// The track whose header the grid scrolls into view in the next frame.
     scroll_to: Option<TrackId>,
+    /// The selected track of this frame, or the armed track without a selection.
+    selected_track: Option<TrackId>,
+    /// The empty slot that the last press hit, for the double-click.
+    empty_press: Option<Cell>,
+    /// The empty slot and the time of the last release on it. A press on the
+    /// same slot soon after is the second click of a double-click.
+    empty_release: Option<(Cell, f64)>,
 }
 
 impl SessionUi {
@@ -101,6 +112,8 @@ pub fn show(
     selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
+    // Without a selection the device panel shows the armed track: the hint follows it.
+    state.selected_track = selected.or_else(|| controller.armed_track());
     // A slot that is now empty or gone is not selected.
     state.selected_slot = state
         .selected_slot
@@ -134,6 +147,9 @@ pub fn show(
         && let Some((track, scene)) = state.held
     {
         actions.push(Action::ReleaseSlot(track, scene));
+        if state.empty_press == Some((track, scene)) {
+            state.empty_release = Some(((track, scene), ui.input(|input| input.time)));
+        }
     }
     state.held = down_now;
 
@@ -155,6 +171,7 @@ fn grid(
     let project = controller.project();
     let time = ui.input(|input| input.time);
     let primary_down = ui.input(|input| input.pointer.primary_down());
+    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
     egui::Grid::new("session_grid")
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
@@ -181,7 +198,17 @@ fn grid(
                     if press.is_pointer_button_down_on() && primary_down {
                         *down_now = Some(cell);
                         if state.held != Some(cell) {
-                            actions.push(press_action(controller, track, scene));
+                            let empty = project.slot(track.id, scene).is_none();
+                            // The second press of a double-click on an empty
+                            // slot does not press it: the double-click makes a clip.
+                            let second = empty
+                                && state.empty_release.is_some_and(|(last, at)| {
+                                    last == cell && time - at <= double_click
+                                });
+                            if !second {
+                                actions.push(press_action(controller, track, scene));
+                            }
+                            state.empty_press = empty.then_some(cell);
                         }
                     }
                     state.slot_rects.push((rect, track.id, scene));
@@ -670,26 +697,25 @@ fn slot_cell(
                     (press, Some(name))
                 }
                 None => {
-                    let record_hint = track_model.armed && track_model.is_midi();
-                    let text = if slot_state != SlotState::Empty {
-                        format!("{} Recording", state_mark(slot_state))
-                    } else if record_hint {
-                        "○ rec".to_owned()
-                    } else {
-                        String::new()
-                    };
-                    let mut button = Button::new(RichText::new(text).color(Color32::WHITE));
-                    if let Some(fill) = fill {
-                        button = button.fill(fill);
-                    }
-                    let hover = if record_hint {
-                        "Empty slot. A click records MIDI from the next grid step. A second click ends the recording."
-                    } else {
+                    let button = empty_slot_button(controller, track_model, scene, slot_state, state, fill);
+                    let hover = if !track_model.is_midi() {
                         "Empty slot. A click stops the track. Drag a clip here, or right-click to load a file."
+                    } else if track_model.armed {
+                        "Empty slot. A click records MIDI from the next grid step (after the count-in from stop). A second click ends the recording. A double-click makes an empty clip."
+                    } else {
+                        "Empty slot. A double-click makes an empty MIDI clip of one bar. A click stops the track. Right-click for more."
                     };
                     let press = ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], button)
                         .hint(hover);
+                    if press.double_clicked() && track_model.is_midi() {
+                        if track_model.armed {
+                            actions.push(Action::CancelSlotRecord(track));
+                        }
+                        actions.push(Action::InsertMidiClip(track, scene));
+                        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+                        state.selected_slot = Some(cell);
+                    }
                     (press, None)
                 }
             }
@@ -724,6 +750,63 @@ fn slot_cell(
     super::browser::accept_drop(ui, &whole, Place::Slot(track, scene), actions);
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, whole.rect)
+}
+
+/// Make the button of an empty slot. It shows the state of a recording: the
+/// count-in beats ("3…"), the wait for the grid, the recorded bars ("● 3
+/// bars"). An armed MIDI track shows "○ rec". The first slot of the selected
+/// MIDI track without clips shows how to make a clip ("2×" is a double-click:
+/// the full text is too long for the cell).
+fn empty_slot_button<'a>(
+    controller: &Controller,
+    track: &TrackModel,
+    scene: usize,
+    slot_state: SlotState,
+    state: &SessionUi,
+    fill: Option<Color32>,
+) -> Button<'a> {
+    let beats = controller.count_in_beats();
+    let text = match slot_state {
+        SlotState::Recording => {
+            let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
+            let length = controller.slot_record_length(track.id).unwrap_or(0.0);
+            record_bars_text(length, bar)
+        }
+        SlotState::Queued if beats > 0 => format!("{beats}…"),
+        SlotState::Queued => "◌ Record at grid".to_owned(),
+        _ => String::new(),
+    };
+    let first_hint = text.is_empty()
+        && scene == 0
+        && track.is_midi()
+        && state.selected_track == Some(track.id)
+        && track.slots.iter().all(Option::is_none);
+    let text = if !text.is_empty() {
+        RichText::new(text).color(Color32::WHITE)
+    } else if first_hint && track.armed {
+        RichText::new("○ rec · 2×: new clip").weak().small()
+    } else if first_hint {
+        RichText::new("Double-click: new clip").weak().small()
+    } else if track.armed && track.is_midi() {
+        RichText::new("○ rec").color(Color32::WHITE)
+    } else {
+        RichText::new("")
+    };
+    let mut button = Button::new(text).truncate();
+    if let Some(fill) = fill {
+        button = button.fill(fill);
+    }
+    button
+}
+
+/// Give the text of a slot recording of `length` ticks: the bar that records, "● 3 bars".
+fn record_bars_text(length: f64, bar: f64) -> String {
+    let bars = (length / bar).floor() as u64 + 1;
+    if bars == 1 {
+        "● 1 bar".to_owned()
+    } else {
+        format!("● {bars} bars")
+    }
 }
 
 /// Give the name of a slot with its launch mode mark.
@@ -1195,6 +1278,13 @@ mod tests {
         let colors: std::collections::HashSet<_> =
             STATES.into_iter().map(|s| slot_fill(s, 0.0)).collect();
         assert_eq!(colors.len(), STATES.len());
+    }
+
+    #[test]
+    fn record_text_counts_the_bar_that_records() {
+        assert_eq!(record_bars_text(0.0, 1_920.0), "● 1 bar");
+        assert_eq!(record_bars_text(1_919.0, 1_920.0), "● 1 bar");
+        assert_eq!(record_bars_text(3_840.0, 1_920.0), "● 3 bars");
     }
 
     #[test]

@@ -74,8 +74,9 @@ pub(super) fn toolbar(
         if ui
             .toggle_value(&mut state.step_input, "Step")
             .hint(
-                "Step input: while the transport stops, the notes that you play go in at the \
-                 insert marker, one grid step at a time. Right adds a rest, Backspace goes back.",
+                "Step input (Ctrl+Shift+E): while the transport stops, the notes that you play \
+                 go in at the insert marker, one grid step at a time. Keys held together make a \
+                 chord. Right adds a rest, Left goes back, Backspace goes back and removes.",
             )
             .changed()
             && state.step_input

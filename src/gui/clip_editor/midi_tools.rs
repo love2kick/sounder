@@ -663,21 +663,34 @@ fn hold_step_notes(state: &mut ClipEditorUi, played: &[MidiEvent]) {
     }
 }
 
-/// The step input keys: Right adds a rest (the marker moves one step),
-/// Backspace goes back one step and removes the notes there.
+/// The keys of the step input that were pressed in this frame.
+#[derive(Clone, Copy, Default)]
+pub(super) struct StepKeys {
+    /// Right: a rest, the marker moves one step.
+    pub rest: bool,
+    /// Left: the marker moves one step back and the notes stay.
+    pub left: bool,
+    /// Backspace: the marker moves one step back and the notes there go.
+    pub back: bool,
+}
+
+/// Apply the step input keys to the insert marker and the notes.
 pub(super) fn step_keys(
     state: &mut ClipEditorUi,
     clip: ClipRef,
     midi: &MidiClip,
     step: f64,
-    rest: bool,
-    back: bool,
+    keys: StepKeys,
     actions: &mut Vec<Action>,
 ) {
-    if rest {
+    if keys.rest {
         state.insert = (state.insert + step).min(midi.length());
     }
-    if back {
+    if keys.left {
+        state.insert = (state.insert - step).max(0.0);
+        state.selection.clear();
+    }
+    if keys.back {
         let start = (state.insert - step).max(0.0);
         let notes: Vec<Note> = midi
             .notes()
@@ -727,11 +740,24 @@ mod tests {
         let mut state = ClipEditorUi::default();
         let mut actions = Vec::new();
         state.insert = 480.0;
-        step_keys(&mut state, clip, &midi, 240.0, true, false, &mut actions);
+        let rest = StepKeys {
+            rest: true,
+            ..StepKeys::default()
+        };
+        step_keys(&mut state, clip, &midi, 240.0, rest, &mut actions);
         assert_eq!(state.insert, 720.0, "a rest");
+        let left = StepKeys {
+            left: true,
+            ..StepKeys::default()
+        };
+        step_keys(&mut state, clip, &midi, 240.0, left, &mut actions);
+        assert_eq!(state.insert, 480.0, "back without a removal");
         assert!(actions.is_empty());
-        state.insert = 480.0;
-        step_keys(&mut state, clip, &midi, 240.0, false, true, &mut actions);
+        let back = StepKeys {
+            back: true,
+            ..StepKeys::default()
+        };
+        step_keys(&mut state, clip, &midi, 240.0, back, &mut actions);
         assert_eq!(state.insert, 240.0);
         let [Action::SetNotes(_, notes, _)] = actions.as_slice() else {
             panic!("one note edit");

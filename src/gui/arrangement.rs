@@ -7,7 +7,10 @@
 //!   the grid, if the snap is on.
 //! - The mouse wheel scrolls the tracks. Shift and the wheel scroll the time.
 //!   Ctrl and the wheel zoom.
-//! - A double-click on a MIDI clip opens it in the clip editor.
+//! - A double-click on a MIDI clip opens it in the clip editor. A
+//!   double-click on an empty place of a MIDI track makes a new clip of one
+//!   bar (two bars with a snap of one bar or more). In Draw mode a drag there
+//!   draws a clip of the drag length.
 //! - The automation lanes of a track are under its clips. The "A" button of
 //!   the track header adds a lane. See [`super::envelope`] for the edits.
 //! - Ctrl+click adds a clip to the selection. A drag, Delete and Ctrl+D act
@@ -175,6 +178,8 @@ pub struct ArrangementUi {
     channel_rows: Vec<(AutomationOwner, Rect)>,
     /// The snapped tick of the last right-click on an empty row: the place of the menu items.
     menu_at: f64,
+    /// The new MIDI clip that a drag in Draw mode draws: the track and the snapped start tick.
+    clip_draw: Option<(TrackId, f64)>,
 }
 
 impl Default for ArrangementUi {
@@ -201,6 +206,7 @@ impl Default for ArrangementUi {
             locator_drag: None,
             locator_name: String::new(),
             menu_at: 0.0,
+            clip_draw: None,
             groove: GrooveAmounts::default(),
             channel_rows: Vec::new(),
         }
@@ -237,6 +243,27 @@ impl ArrangementUi {
             None => tick.round(),
         }
         .max(0.0)
+    }
+
+    /// The length of a new MIDI clip of a double-click: one bar, or two bars
+    /// when the snap is one bar or more.
+    fn new_clip_length(&self, signature: TimeSignature) -> f64 {
+        let bar = f64::from(signature.ticks_per_bar());
+        match self.snap.ticks(signature) {
+            Some(step) if step >= bar => 2.0 * bar,
+            _ => bar,
+        }
+    }
+
+    /// Give the start and the length of the clip that a Draw mode drag from
+    /// `from` to `to` (snapped ticks) makes: at least one snap step.
+    fn drawn_clip(&self, from: f64, to: f64, signature: TimeSignature) -> (f64, f64) {
+        let step = self
+            .snap
+            .ticks(signature)
+            .unwrap_or(f64::from(TICKS_PER_QUARTER));
+        let (start, end) = (from.min(to), from.max(to));
+        (start, (end - start).max(step))
     }
 
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
@@ -448,23 +475,41 @@ pub fn show(
         if !rect.intersects(state.timeline) {
             continue;
         }
+        // In Draw mode a drag on the row of a MIDI track draws a new clip.
+        let draws = state.lanes.draw && track.is_midi();
+        let sense = if draws {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
         let row = ui.interact(
             rect.intersect(state.timeline),
             Id::unique(("arrangement row", track.id)),
-            Sense::click(),
+            sense,
         );
+        let signature = settings.time_signature;
+        let pointer_tick = row
+            .interact_pointer_pos()
+            .map(|position| state.snapped(state.tick_of(position.x), signature));
         if row.clicked() {
             state.selected_track = Some(track.id);
             state.selected = None;
             state.extra.clear();
             actions.push(Action::SelectTrack(track.id));
         }
+        // A double-click on a MIDI track makes a clip, on an audio track it moves the play position.
         if row.double_clicked()
-            && let Some(position) = row.interact_pointer_pos()
+            && let Some(tick) = pointer_tick
         {
-            actions.push(Action::Locate(
-                state.snapped(state.tick_of(position.x), settings.time_signature),
-            ));
+            if track.is_midi() {
+                let length = state.new_clip_length(signature);
+                actions.push(Action::InsertTimelineMidiClip(track.id, tick, length));
+            } else {
+                actions.push(Action::Locate(tick));
+            }
+        }
+        if draws {
+            draw_new_clip(ui, state, &row, track.id, pointer_tick, signature, actions);
         }
         super::browser::accept_drop(ui, &row, Place::Track(track.id), actions);
         // The menu keeps the place of the right-click: the pointer moves to the menu.
@@ -489,7 +534,11 @@ pub fn show(
                     .hint("An empty MIDI clip of one bar. The clip editor opens it.")
                     .clicked()
             {
-                actions.push(Action::InsertTimelineMidiClip(track.id, menu_at));
+                actions.push(Action::InsertTimelineMidiClip(
+                    track.id,
+                    menu_at,
+                    f64::from(settings.time_signature.ticks_per_bar()),
+                ));
                 ui.close();
             }
         });
@@ -633,7 +682,7 @@ fn toolbar(
             state.channel_lanes = Some(channels);
         }
         ui.toggle_value(&mut state.lanes.draw, "✏ Draw")
-            .hint("Draw mode: a drag on an automation lane draws points on the grid");
+            .hint("Draw mode: a drag on an automation lane draws points on the grid. A drag on an empty place of a MIDI track draws a new clip.");
         groove_menu(ui, controller, state, actions);
         ui.separator();
         let undo = controller.undo_label();
@@ -2360,6 +2409,44 @@ fn draw_content(
 }
 
 /// Draw the clip at its new place while a drag is in progress.
+/// Draw a new MIDI clip with a drag on an empty row in Draw mode: show the
+/// clip while the drag runs and make it at the release.
+fn draw_new_clip(
+    ui: &Ui,
+    state: &mut ArrangementUi,
+    row: &egui::Response,
+    track: TrackId,
+    tick: Option<f64>,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    if row.drag_started()
+        && let Some(tick) = tick
+    {
+        state.clip_draw = Some((track, tick));
+    }
+    let Some((from_track, from)) = state.clip_draw.filter(|(t, _)| *t == track) else {
+        return;
+    };
+    let to = tick.unwrap_or(from);
+    let (start, length) = state.drawn_clip(from, to, signature);
+    if row.drag_stopped() {
+        state.clip_draw = None;
+        actions.push(Action::InsertTimelineMidiClip(from_track, start, length));
+        return;
+    }
+    let rect = Rect::from_x_y_ranges(
+        state.x_of(start)..=state.x_of(start + length),
+        row.rect.top() + 2.0..=row.rect.top() + ROW_HEIGHT - 2.0,
+    );
+    ui.painter_at(state.timeline).rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(2.0, Color32::WHITE),
+        StrokeKind::Inside,
+    );
+}
+
 fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
     let Some(drag) = state.drag else {
         return;
@@ -2475,6 +2562,23 @@ fn keyboard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_clips_follow_the_snap() {
+        let signature = TimeSignature::default();
+        let bar = f64::from(signature.ticks_per_bar());
+        let mut state = ArrangementUi::default();
+        assert_eq!(state.new_clip_length(signature), bar, "one bar at 1/4");
+        state.snap = Quantization::Bar;
+        assert_eq!(state.new_clip_length(signature), 2.0 * bar);
+        // A drag to the left draws the clip from the end of the drag.
+        assert_eq!(
+            state.drawn_clip(4.0 * bar, bar, signature),
+            (bar, 3.0 * bar)
+        );
+        // A short drag gives one snap step.
+        assert_eq!(state.drawn_clip(bar, bar, signature), (bar, bar));
+    }
 
     #[test]
     fn peaks_give_block_maximum() {

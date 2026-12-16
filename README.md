@@ -279,6 +279,13 @@ opens these windows at the start.
   clip (`Pending.quantization`), legato (the new clip keeps the launch tick
   `since` of the clip that plays), a velocity amount (the gain of an audio
   clip, the note velocities of a MIDI clip) and a follow action.
+- A slot recording from stop with a count-in: the controller sends
+  `Command::CountIn` before `Command::RecordSlot`. During the count-in the
+  lane gets the record as a pending action that fires at the first frame of
+  the play. `BlockStatus::count_in` gives the beats that are left for the
+  display, `LaneStatus::record_start` the start of a recording.
+  `Command::CancelRecord` drops a waiting or running slot recording with no
+  clip (the double-click on an empty slot uses it).
 - A clip follow action has a tick (`follow_at`): launch tick + time, or + the
   clip length if linked. It fires on its sample without the grid. The target
   is in the group of the clip: the full slots next to it. Random choices use

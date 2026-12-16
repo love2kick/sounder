@@ -1,9 +1,10 @@
-//! The transport bar: play, stop, position, tempo, time signature, metronome and loop.
+//! The transport bar: play, stop, position, tempo, time signature, metronome,
+//! loop and the recording buttons with the "Record" menu.
 
 use eframe::egui::{Button, ComboBox, DragValue, Id, RichText, Ui};
 use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
-use sounder_engine::EngineSettings;
+use sounder_engine::{EngineSettings, Quantization};
 use sounder_model::ProjectScale;
 
 use super::actions::{Action, EditAction, loop_bars};
@@ -21,6 +22,8 @@ const MAX_BAR: u64 = 9_999;
 /// The recording state for the transport bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordButtons {
+    /// Tells if the arrangement recording runs.
+    pub arrangement: bool,
     /// Tells if manual changes write automation while the transport plays.
     pub write: bool,
     /// Tells if a manual change turned off a lane.
@@ -29,10 +32,18 @@ pub struct RecordButtons {
     pub overdub: bool,
     /// The count-in in bars before a recording from stop.
     pub count_in: u32,
+    /// The beats of the count-in that runs now (3, 2, 1 at the end), or 0.
+    pub count_in_beats: u32,
     /// The punch in and punch out settings.
     pub punch: (bool, bool),
     /// Tells if the armed tracks played notes that "Capture MIDI" can keep.
     pub can_capture: bool,
+    /// The grid for the note starts of a MIDI recording.
+    pub quantization: Quantization,
+    /// Tells if an arrangement loop recording keeps the notes of all passes.
+    pub all_passes: bool,
+    /// Tells if the clip editor opens the clip of a slot recording.
+    pub open_recorded_clip: bool,
 }
 
 /// Show the transport bar. Add the actions of the user to `actions`.
@@ -67,9 +78,14 @@ pub fn show(
 
         ui.separator();
         let signature = settings.time_signature;
-        let position = MusicalPosition::from_ticks(settings.position, signature);
-        ui.label(RichText::new(position.to_string()).monospace().size(20.0))
-            .hint("Position: bar.beat.tick");
+        // During a count-in the position shows the beats that are left: "3…".
+        let position = if automation.count_in_beats > 0 {
+            format!("{:>9}", format!("{}…", automation.count_in_beats))
+        } else {
+            MusicalPosition::from_ticks(settings.position, signature).to_string()
+        };
+        ui.label(RichText::new(position).monospace().size(20.0))
+            .hint("Position: bar.beat.tick. During a count-in: the beats that are left.");
 
         ui.separator();
         let mut tempo = settings.tempo;
@@ -108,53 +124,7 @@ pub fn show(
         loop_controls(ui, settings, actions);
 
         ui.separator();
-        let mut count_in = automation.count_in;
-        ComboBox::from_id_salt("count-in")
-            .selected_text(match count_in {
-                0 => "No count-in".to_owned(),
-                1 => "Count-in 1 bar".to_owned(),
-                bars => format!("Count-in {bars} bars"),
-            })
-            .show_ui(ui, |ui| {
-                for bars in [0, 1, 2, 4] {
-                    let label = if bars == 0 {
-                        "None".to_owned()
-                    } else {
-                        format!("{bars} bars")
-                    };
-                    ui.selectable_value(&mut count_in, bars, label);
-                }
-            })
-            .response
-            .hint("Metronome bars before a recording that starts from stop");
-        if count_in != automation.count_in {
-            actions.push(Action::Edit(EditAction::CountIn(count_in)));
-        }
-        let (mut punch_in, mut punch_out) = automation.punch;
-        let changed_in = ui
-            .toggle_value(&mut punch_in, "Punch in")
-            .hint("A recording keeps only the audio after the loop start")
-            .changed();
-        let changed_out = ui
-            .toggle_value(&mut punch_out, "Punch out")
-            .hint("A recording keeps only the audio before the loop end")
-            .changed();
-        if changed_in || changed_out {
-            actions.push(Action::Edit(EditAction::Punch(punch_in, punch_out)));
-        }
-
-        ui.separator();
-        let mut overdub = automation.overdub;
-        if ui
-            .toggle_value(&mut overdub, "● Overdub")
-            .hint(
-                "MIDI overdub: the armed MIDI tracks record their MIDI input into the \
-                 session clips that play",
-            )
-            .changed()
-        {
-            actions.push(Action::Overdub(overdub));
-        }
+        record_buttons(ui, automation, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
             .hint(
@@ -186,6 +156,106 @@ pub fn show(
             actions.push(Action::ReenableAutomation);
         }
     });
+}
+
+/// Show the record toggle, the overdub toggle and the "Record" menu with
+/// all options of a recording.
+fn record_buttons(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>) {
+    let mut arrangement = automation.arrangement;
+    if ui
+        .toggle_value(&mut arrangement, "●")
+        .hint(
+            "Arrangement recording (Ctrl+R): the armed tracks record into the timeline, and the \
+             session clips that play go to the timeline",
+        )
+        .changed()
+    {
+        actions.push(Action::ArrangementRecord(arrangement));
+    }
+    let mut overdub = automation.overdub;
+    if ui
+        .toggle_value(&mut overdub, "● Overdub")
+        .hint(
+            "MIDI overdub: the armed MIDI tracks record their MIDI input into the \
+             session clips that play",
+        )
+        .changed()
+    {
+        actions.push(Action::Overdub(overdub));
+    }
+    ui.menu_button("Record ⏷", |ui| record_menu(ui, automation, actions))
+        .response
+        .hint("The options of a recording: count-in, quantization, punch, loop passes");
+}
+
+/// The items of the "Record" menu.
+fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>) {
+    ui.label("Count-in before a recording from stop");
+    ui.horizontal(|ui| {
+        for bars in [0, 1, 2, 4] {
+            let label = match bars {
+                0 => "None".to_owned(),
+                1 => "1 bar".to_owned(),
+                bars => format!("{bars} bars"),
+            };
+            if ui.radio(automation.count_in == bars, label).clicked() {
+                actions.push(Action::Edit(EditAction::CountIn(bars)));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Quantize the recorded notes");
+        let mut quantization = automation.quantization;
+        ComboBox::from_id_salt("transport record quantization")
+            .width(60.0)
+            .selected_text(quantization.to_string())
+            .show_ui(ui, |ui| {
+                for value in Quantization::ALL {
+                    if ui
+                        .selectable_value(&mut quantization, value, value.to_string())
+                        .clicked()
+                    {
+                        actions.push(Action::RecordQuantization(quantization));
+                    }
+                }
+            });
+    });
+    ui.separator();
+    let mut overdub = automation.overdub;
+    if ui
+        .checkbox(&mut overdub, "Overdub into the session clips that play")
+        .changed()
+    {
+        actions.push(Action::Overdub(overdub));
+    }
+    let mut all = automation.all_passes;
+    if ui
+        .checkbox(&mut all, "Loop record keeps all passes")
+        .hint("Off: a MIDI recording in the arrangement loop keeps only the notes of the last pass")
+        .changed()
+    {
+        actions.push(Action::LoopRecordAllPasses(all));
+    }
+    let (mut punch_in, mut punch_out) = automation.punch;
+    let changed_in = ui
+        .checkbox(&mut punch_in, "Punch in")
+        .hint("A recording keeps only the audio after the loop start")
+        .changed();
+    let changed_out = ui
+        .checkbox(&mut punch_out, "Punch out")
+        .hint("A recording keeps only the audio before the loop end")
+        .changed();
+    if changed_in || changed_out {
+        actions.push(Action::Edit(EditAction::Punch(punch_in, punch_out)));
+    }
+    ui.separator();
+    let mut open = automation.open_recorded_clip;
+    if ui
+        .checkbox(&mut open, "Open the clip after a slot recording")
+        .changed()
+    {
+        actions.push(Action::OpenRecordedClip(open));
+    }
 }
 
 /// The project scale: a menu with "No scale" and each root and scale.

@@ -148,7 +148,12 @@ pub enum Command {
     SetClock(ClockSettings),
     /// Record into a clip slot (track, scene index) from the next grid step.
     /// A record with the transport stopped starts the transport and records at once.
+    /// During a count-in ([`Command::CountIn`] before it) the recording starts
+    /// with the play after the count-in.
     RecordSlot(TrackId, usize),
+    /// Cancel the slot recording of a track that waits for the grid or runs.
+    /// It makes no clip.
+    CancelRecord(TrackId),
     /// Play a slot clip (track, scene index) at once, as if it started at the tick.
     PlaySlotFrom(TrackId, usize, f64),
     /// Change a parameter of an effect device (device, parameter index, value).
@@ -242,6 +247,9 @@ pub struct BlockStatus {
     /// The processing time of the block as a part of its audio time. At 1.0
     /// or more, the engine is too slow and the output has gaps.
     pub load: f32,
+    /// The beats of the count-in that are left at the end of the block,
+    /// with the beat that plays: 0 when no count-in runs.
+    pub count_in: u32,
 }
 
 /// The parameters of the test tone.
@@ -678,6 +686,7 @@ impl Engine {
             time: now,
             samples_per_tick,
             load,
+            count_in: self.count_in.as_ref().map_or(0, CountIn::beats_left),
         }));
 
         let status = &mut self.status;
@@ -837,9 +846,11 @@ impl Engine {
                 Command::SetOverdub(on) => self.graph.set_overdub(on),
                 Command::SetClock(settings) => self.clock_out.set(settings),
                 Command::RecordSlot(track, slot) => {
-                    let now = self.start_transport();
+                    // During a count-in the recording starts with the play.
+                    let now = self.count_in.is_some() || self.start_transport();
                     self.graph.record_slot(track, slot, now);
                 }
+                Command::CancelRecord(track) => self.graph.cancel_record(track),
                 Command::PlaySlotFrom(track, slot, tick) => {
                     self.graph.play_slot_from(track, slot, tick);
                 }
@@ -1175,6 +1186,71 @@ mod tests {
     fn stopped_transport_is_silent() {
         let (mut engine, _handle) = Engine::new(SAMPLE_RATE, &metronome_only());
         assert!(render(&mut engine, 1, 200).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn slot_record_after_count_in_starts_with_the_play() {
+        let settings = EngineSettings {
+            launch_quantization: Quantization::None,
+            ..silent_settings()
+        };
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+        engine.set_graph(crate::graph::compile(&synth_project(), 48_000));
+        handle.send(Command::CountIn(1)).unwrap();
+        handle.send(Command::RecordSlot(TrackId(1), 0)).unwrap();
+        // One bar of 4/4 at 120 BPM is 96000 samples: 375 blocks of 256 frames.
+        render(&mut engine, 1, 380);
+        let mut beats = Vec::new();
+        let mut recording = None;
+        while let Some(status) = handle.pop_status() {
+            match status {
+                Status::Block(block) if block.count_in > 0 => {
+                    assert!(!block.playing, "no play during the count-in");
+                    if beats.last() != Some(&block.count_in) {
+                        beats.push(block.count_in);
+                    }
+                }
+                Status::Session(TrackId(1), lane) if lane.recording.is_some() => {
+                    recording.get_or_insert(lane.changed_at);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(beats, [4, 3, 2, 1]);
+        assert!(
+            recording.is_some(),
+            "the recording starts after the count-in"
+        );
+    }
+
+    #[test]
+    fn cancelled_slot_record_makes_no_clip() {
+        let settings = EngineSettings {
+            launch_quantization: Quantization::Bar,
+            ..silent_settings()
+        };
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+        engine.set_graph(crate::graph::compile(&synth_project(), 48_000));
+        handle.send(Command::Play).unwrap();
+        render(&mut engine, 1, 4);
+        // The record waits for the next bar. The cancel comes before it.
+        handle.send(Command::RecordSlot(TrackId(1), 0)).unwrap();
+        render(&mut engine, 1, 4);
+        handle.send(Command::CancelRecord(TrackId(1))).unwrap();
+        // Two bars at 120 BPM: 192000 samples, 750 blocks.
+        render(&mut engine, 1, 760);
+        let mut queued = false;
+        while let Some(status) = handle.pop_status() {
+            match status {
+                Status::Session(TrackId(1), lane) => {
+                    queued |= lane.queued == Some(crate::Queued::Record(0));
+                    assert_eq!(lane.recording, None, "the recording never starts");
+                }
+                Status::RecordingFinished(..) => panic!("no recording ends"),
+                _ => {}
+            }
+        }
+        assert!(queued, "the record waited for the grid first");
     }
 
     #[test]

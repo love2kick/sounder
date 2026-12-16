@@ -83,6 +83,13 @@ impl CountIn {
         }
     }
 
+    /// Give the beats of the count-in that did not start yet, with the beat
+    /// that plays now: 3, 2, 1 in the last three beats.
+    pub(crate) fn beats_left(&self) -> u32 {
+        let started = (self.sample as f64 / self.beat_samples).floor() as u64;
+        u32::try_from(self.beats.saturating_sub(started)).unwrap_or(u32::MAX)
+    }
+
     /// Go one sample on. Give the beat that starts at this sample, and tell if
     /// the count-in ended: the play starts at this sample.
     pub(crate) fn step(&mut self) -> (Option<Beat>, bool) {

@@ -64,7 +64,7 @@ pub fn window(
             ));
             ui.separator();
             ui.weak(format!(
-                "Record quantization: {}. Change it in the clip editor: Quantize settings (Ctrl+Shift+U).",
+                "Record quantization: {}. Change it in the transport bar: Record ⏷, or in the quantize settings of the clip editor (Ctrl+Shift+U).",
                 controller.record_quantization()
             ));
             ui.separator();

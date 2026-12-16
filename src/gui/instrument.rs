@@ -96,7 +96,7 @@ pub fn show(
             status.map_or(0.0, |s| s.load),
         );
         if track.armed && keys {
-            ui.weak("Press A to K to play (Z and X: octave).");
+            ui.weak("Press A to K to play (Z and X: octave) · Ctrl+Shift+K: keys off.");
         }
     });
     if collapsed {

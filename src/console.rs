@@ -147,6 +147,9 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
   captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that the armed
                       track played while the transport ran.
+  recslot <TRACK>:<SCENE>  Record MIDI into an empty slot from the next grid step (after
+                      the count-in from stop). `recslot` on the same slot ends it.
+  cancelrec <TRACK>   Cancel the slot recording of a track: no clip comes of it.
   kit <TRACK> <PATH>  Load a drum kit file into the drum machine of a track.
   savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
   step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
@@ -682,6 +685,10 @@ pub enum ConsoleCommand {
     NewClip(TrackId, usize),
     /// Make a clip in a slot of the notes that its track played (track, scene index).
     CaptureMidiToSlot(TrackId, usize),
+    /// Record into an empty slot (track, scene index), or end the recording of the slot.
+    RecordSlot(TrackId, usize),
+    /// Cancel the slot recording of a track.
+    CancelRecord(TrackId),
     /// Set or clear a step of the step view (clip, pad index, step index, velocity or 0).
     Step(ClipRef, usize, usize, u8),
     /// Show the steps of a clip on a drum track.
@@ -1366,6 +1373,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ClipRef::Slot(track, scene) => ConsoleCommand::CaptureMidiToSlot(track, scene),
             ClipRef::Timeline(_) => return Err("Type a slot as TRACK:SCENE, like 2:1.".into()),
         },
+        ("recslot", [slot]) => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => ConsoleCommand::RecordSlot(track, scene),
+            ClipRef::Timeline(_) => return Err("Type `recslot <TRACK>:<SCENE>`.".into()),
+        },
+        ("cancelrec", [track]) => ConsoleCommand::CancelRecord(parse_track(track)?),
         ("newclip", [slot]) => match parse_clip_ref(slot)? {
             ClipRef::Slot(track, scene) => ConsoleCommand::NewClip(track, scene),
             ClipRef::Timeline(_) => return Err("Type `newclip <TRACK>:<SCENE>`.".into()),
@@ -1631,7 +1643,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
-            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
+            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
             | "savetemplate" | "template"
@@ -3529,6 +3541,14 @@ mod tests {
         assert_eq!(
             parse("captureslot 2:1"),
             Ok(Some(ConsoleCommand::CaptureMidiToSlot(TrackId(2), 0)))
+        );
+        assert_eq!(
+            parse("recslot 2:3"),
+            Ok(Some(ConsoleCommand::RecordSlot(TrackId(2), 2)))
+        );
+        assert_eq!(
+            parse("cancelrec 2"),
+            Ok(Some(ConsoleCommand::CancelRecord(TrackId(2))))
         );
     }
 

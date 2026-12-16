@@ -73,6 +73,9 @@ pub struct LaneStatus {
     pub arrangement: bool,
     /// The slot (scene index) that records, or `None`.
     pub recording: Option<usize>,
+    /// The transport position of the recording start in ticks. It is valid
+    /// while `recording` has a slot.
+    pub record_start: f64,
     /// The launch position of the slot that plays, in ticks.
     pub since: f64,
     /// The transport position of the last start or stop of a slot clip, in ticks.
@@ -363,6 +366,7 @@ impl SessionLane {
             queued: self.pending.map(|p| p.action),
             arrangement: self.arrangement,
             recording: self.recording.map(|r| r.slot),
+            record_start: self.recording.map_or(0.0, |r| r.start),
             since: self.since,
             changed_at: self.changed_at,
         }
@@ -668,6 +672,21 @@ impl SessionLane {
     pub(crate) fn record(&mut self, slot: usize, now: bool) {
         self.repeat = None;
         self.request(Queued::Record(slot), now);
+    }
+
+    /// Cancel a recording that waits for the grid or runs. The recording
+    /// gives no [`FinishedRecording`].
+    pub(crate) fn cancel_record(&mut self) {
+        if self
+            .pending
+            .is_some_and(|p| matches!(p.action, Queued::Record(_)))
+        {
+            self.pending = None;
+            self.dirty = true;
+        }
+        if self.recording.take().is_some() {
+            self.dirty = true;
+        }
     }
 
     /// Play a slot clip at once, as if it started at `tick`. The UI thread uses

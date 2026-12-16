@@ -1019,11 +1019,13 @@ impl Controller {
                     self.limiter_gain = self.limiter_gain.min(block.limiter_gain);
                     self.recent_limiter_gain = self.recent_limiter_gain.min(block.limiter_gain);
                     let stopped = self.settings.playing && !block.playing;
+                    self.record.count_in_beats = block.count_in;
                     self.settings.position = block.position;
                     self.settings.playing = block.playing;
                     timings.push(block);
                     if stopped {
                         stops = true;
+                        self.record.started_transport.clear();
                     }
                 }
                 Status::Session(track, lane) => {

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use sounder_core::midi::{ControlPoint, MidiEvent};
 use sounder_engine::{Command, FinishedRecording, Quantization, RecordedEvent, TrackId};
 use sounder_model::{
-    MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, SlotClip, SlotModel, TimelineContent,
-    controls_from_recording, notes_from_recording,
+    ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, SlotClip, SlotModel,
+    TimelineContent, controls_from_recording, notes_from_recording,
 };
 
 use super::{Controller, NoticeKind};
@@ -64,6 +64,19 @@ pub(super) struct RecordState {
     step_events: VecDeque<(u64, TrackId, MidiEvent)>,
     /// The number of the last step event.
     step_count: u64,
+    /// The number of the last "Capture MIDI" clip, for the clip names.
+    captures: u32,
+    /// Tells if an arrangement loop recording keeps the notes of all passes.
+    /// If not, it keeps only the last pass.
+    all_passes: bool,
+    /// The index of the first event of the last loop pass in the events of
+    /// the arrangement recording, for each track.
+    pass_start: HashMap<TrackId, usize>,
+    /// The beats of the count-in that are left, from the last engine block: 0 for none.
+    pub(super) count_in_beats: u32,
+    /// The tracks of the slot recordings that started the transport. A
+    /// cancel of such a recording stops the transport again.
+    pub(super) started_transport: Vec<TrackId>,
 }
 
 /// The most step events that the controller keeps.
@@ -89,6 +102,11 @@ impl Default for RecordState {
             step_count: 0,
             recorded: Vec::new(),
             last_update: Instant::now(),
+            captures: 0,
+            all_passes: true,
+            pass_start: HashMap::new(),
+            count_in_beats: 0,
+            started_transport: Vec::new(),
         }
     }
 }
@@ -116,6 +134,17 @@ impl Controller {
         self.record.quantization = quantization;
     }
 
+    /// Tell if an arrangement loop recording keeps the notes of all passes.
+    pub fn loop_record_all_passes(&self) -> bool {
+        self.record.all_passes
+    }
+
+    /// Set if an arrangement loop recording keeps the notes of all passes
+    /// (`true`) or only the notes of the last pass (`false`).
+    pub fn set_loop_record_all_passes(&mut self, all: bool) {
+        self.record.all_passes = all;
+    }
+
     /// Give the grid step of the recording quantization in ticks, or `None`.
     fn record_step(&self) -> Option<f64> {
         self.record.quantization.ticks(self.settings.time_signature)
@@ -125,8 +154,9 @@ impl Controller {
 
     /// Record MIDI into an empty clip slot from the next grid step. The track gets the arm.
     ///
-    /// A press on the slot ends the recording at the next grid step. Then the
-    /// new clip plays in a loop.
+    /// With the transport stopped, the count-in of the settings comes first
+    /// and the recording starts with the play. A press on the slot ends the
+    /// recording at the next grid step. Then the new clip plays in a loop.
     ///
     /// # Errors
     ///
@@ -146,8 +176,42 @@ impl Controller {
             self.set_armed(track, true)?;
         }
         self.record.slots.remove(&track);
+        self.record.started_transport.retain(|t| *t != track);
+        if !self.settings.playing {
+            self.record.started_transport.push(track);
+            if self.timeline.count_in > 0 {
+                self.send(Command::CountIn(self.timeline.count_in));
+            }
+        }
         self.send(Command::RecordSlot(track, scene));
         Ok(())
+    }
+
+    /// Cancel the slot recording of a track that waits for the count-in or
+    /// the grid, or that runs: no clip comes of it. If the recording started
+    /// the transport, the transport stops again.
+    pub fn cancel_slot_record(&mut self, track: TrackId) {
+        self.send(Command::CancelRecord(track));
+        self.record.slots.remove(&track);
+        let len = self.record.started_transport.len();
+        self.record.started_transport.retain(|t| *t != track);
+        if self.record.started_transport.len() != len {
+            self.stop();
+        }
+    }
+
+    /// The length in ticks of the slot recording of a track that runs, or
+    /// `None` if the track does not record into a slot.
+    pub fn slot_record_length(&self, track: TrackId) -> Option<f64> {
+        let lane = self.session.get(&track)?;
+        lane.recording?;
+        Some((self.settings.position - lane.record_start).max(0.0))
+    }
+
+    /// The beats of the count-in that are left (3, 2, 1 at the end), or 0
+    /// when no count-in runs.
+    pub fn count_in_beats(&self) -> u32 {
+        self.record.count_in_beats
     }
 
     /// Keep an event of a recording until the recording ends.
@@ -213,6 +277,7 @@ impl Controller {
 
     /// Make the clip of a slot recording that ended, put it into its slot and play it.
     pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
+        self.record.started_transport.retain(|t| *t != track);
         let events = self.record.slots.remove(&track).unwrap_or_default();
         let length = finished.end - finished.start;
         let Some(clip) = self.recorded_clip(&events, finished.start, finished.end, true) else {
@@ -284,6 +349,7 @@ impl Controller {
     /// Start to record the MIDI input of the armed MIDI tracks for the arrangement.
     pub(super) fn start_midi_take(&mut self) {
         self.record.takes.clear();
+        self.record.pass_start.clear();
         self.record.take_start = self.settings.position;
         self.record.last_position = self.settings.position;
         self.record.wrapped = false;
@@ -297,6 +363,19 @@ impl Controller {
         }
         if position + 1e-6 < self.record.last_position {
             self.record.wrapped = true;
+            // The events of the new pass can come before the wrap is known:
+            // they are the last events with a tick near the new position.
+            let before = self.record.last_position;
+            for (track, events) in &self.record.takes {
+                let new_pass = events
+                    .iter()
+                    .rev()
+                    .take_while(|e| e.tick <= position + 1.0 && e.tick + 1.0 < before)
+                    .count();
+                self.record
+                    .pass_start
+                    .insert(*track, events.len() - new_pass);
+            }
         }
         self.record.last_position = position;
     }
@@ -304,7 +383,8 @@ impl Controller {
     /// End the MIDI part of the arrangement recording: put a clip on each track with events.
     ///
     /// `end` is the transport position at the end. After a loop wrap, the
-    /// clips cover the loop range: the notes of all passes come together.
+    /// clips cover the loop range: the notes of all passes come together, or
+    /// only the notes of the last pass (see [`Controller::set_loop_record_all_passes`]).
     pub(super) fn end_midi_take(&mut self, end: f64) {
         self.send(Command::SetRecordMidi(false));
         let takes = std::mem::take(&mut self.record.takes);
@@ -321,7 +401,13 @@ impl Controller {
         let mut ids: Vec<TrackId> = takes.keys().copied().collect();
         ids.sort();
         for track in ids {
-            let Some(clip) = self.recorded_clip(&takes[&track], start, end, false) else {
+            let first = if self.record.all_passes {
+                0
+            } else {
+                self.record.pass_start.get(&track).copied().unwrap_or(0)
+            };
+            let events = &takes[&track][first..];
+            let Some(clip) = self.recorded_clip(events, start, end, false) else {
                 continue;
             };
             let count = clip.notes().len();
@@ -497,14 +583,20 @@ impl Controller {
         })
     }
 
+    /// Give the name of the next capture clip: "Capture 1", "Capture 2" and so on.
+    fn next_capture_name(&mut self) -> String {
+        self.record.captures += 1;
+        format!("Capture {}", self.record.captures)
+    }
+
     /// Make arrangement clips of the notes that the armed tracks played with
     /// no recording on ("Capture MIDI"). The clips start and end on bar lines
-    /// of the played range. Give the number of clips.
+    /// of the played range. Give the IDs of the new clips.
     ///
     /// # Errors
     ///
     /// Gives a message if no track played notes.
-    pub fn capture_midi(&mut self) -> Result<usize, String> {
+    pub fn capture_midi(&mut self) -> Result<Vec<ClipId>, String> {
         let captured = std::mem::take(&mut self.record.captured);
         let signature = self.settings.time_signature;
         let bar = f64::from(signature.ticks_per_bar());
@@ -533,7 +625,7 @@ impl Controller {
             );
         }
         self.checkpoint("Capture MIDI", None);
-        let count = made.len();
+        let mut ids = Vec::new();
         for (track, start, end, clip) in made {
             self.project
                 .clear_range(track, start, end, self.settings.tempo);
@@ -543,10 +635,11 @@ impl Controller {
                 length: end - start,
                 offset: 0.0,
             });
-            self.project.add_clip(track, "Capture", None, content);
+            let name = self.next_capture_name();
+            ids.extend(self.project.add_clip(track, name, None, content));
         }
         self.rebuild_graph();
-        Ok(count)
+        Ok(ids)
     }
 
     /// Make a looped clip in a slot of the notes that a track played with
@@ -589,7 +682,8 @@ impl Controller {
             .ok_or_else(|| format!("Track {track} has no notes to capture."))?;
         self.record.captured.remove(&track);
         self.checkpoint("Capture MIDI", None);
-        let slot = SlotModel::new("Capture", None, SlotClip::Midi(Arc::new(clip)));
+        let name = self.next_capture_name();
+        let slot = SlotModel::new(name, None, SlotClip::Midi(Arc::new(clip)));
         let _ = self.project.set_slot(track, scene, Some(slot));
         self.rebuild_graph();
         Ok(())
@@ -803,5 +897,45 @@ mod tests {
         assert_eq!((clip.start, clip.length), (0.0, 3_840.0));
         let pitches: Vec<u8> = clip.clip.notes().iter().map(|n| n.pitch).collect();
         assert_eq!(pitches, [60, 62]);
+    }
+
+    #[test]
+    fn cancel_of_a_slot_record_from_stop_stops_again() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.add_scene("");
+        controller.set_count_in(1);
+        controller.record_slot(track, 0).unwrap();
+        assert!(controller.project.track(track).unwrap().armed);
+        assert_eq!(controller.record.started_transport, [track]);
+        controller.cancel_slot_record(track);
+        assert!(controller.record.started_transport.is_empty());
+        assert_eq!(controller.slot_record_length(track), None);
+    }
+
+    #[test]
+    fn loop_record_can_keep_only_the_last_pass() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.set_record_quantization(Quantization::None);
+        controller.set_loop_record_all_passes(false);
+        controller.settings.loop_enabled = true;
+        controller.settings.loop_range = LoopRange::new(0.0, 3_840.0).unwrap();
+        controller.timeline.recording = true;
+        controller.start_midi_take();
+        controller.add_recorded(track, event(100.0, on(60), None));
+        controller.add_recorded(track, event(200.0, off(60), None));
+        controller.follow_take_position(3_800.0);
+        controller.follow_take_position(40.0);
+        controller.add_recorded(track, event(1_000.0, on(62), None));
+        controller.add_recorded(track, event(1_100.0, off(62), None));
+        controller.timeline.recording = false;
+        controller.end_midi_take(1_200.0);
+        let model = controller.project.track(track).unwrap();
+        let TimelineContent::Midi(clip) = &model.clips[0].content else {
+            panic!("a MIDI clip");
+        };
+        let pitches: Vec<u8> = clip.clip.notes().iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [62], "only the last pass");
     }
 }

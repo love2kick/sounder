@@ -501,6 +501,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Clip editor",
+        "Ctrl+Shift+E",
+        "Step input on or off (Right: rest, Left: back, Backspace: back and remove)",
+    ),
+    (
+        "Clip editor",
         "1 to 9, 0",
         "Set the velocity of the selected notes (12 to 108, 0: 127)",
     ),

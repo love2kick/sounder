@@ -736,7 +736,7 @@ mod tests {
         );
         controller.add_recorded(track, event(4_400.0, MidiEvent::NoteOff { pitch: 60 }));
         assert!(controller.can_capture());
-        assert_eq!(controller.capture_midi(), Ok(1));
+        assert_eq!(controller.capture_midi().map(|ids| ids.len()), Ok(1));
         let model = controller.project.track(track).unwrap();
         assert_eq!(model.clips.len(), 1);
         assert_eq!(model.clips[0].start(), 3_840.0);

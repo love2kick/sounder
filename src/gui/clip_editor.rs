@@ -40,7 +40,8 @@
 //!   A click on a grey note opens its clip.
 //! - A right-click on a note opens the menu of the selected notes.
 //! - Keys (see [`shortcuts`]): Delete, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+D, the
-//!   arrows, Tab, Ctrl+U, Ctrl+Shift+U, Ctrl+E, 0 to 9, B and Esc.
+//!   arrows, Tab, Ctrl+U, Ctrl+Shift+U, Ctrl+E, Ctrl+Shift+E, 0 to 9, B and Esc.
+//! - Step input ("Step"): the insert marker is a yellow band of one step.
 //! - A note with a chance under 100 % has a dashed border.
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
@@ -73,6 +74,7 @@ use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
 use edits::NoteEdit;
+use midi_tools::StepKeys;
 
 /// The width of the keyboard column in points.
 const KEY_WIDTH: f32 = 46.0;
@@ -2023,14 +2025,18 @@ fn note_area(
         }
     }
 
-    // The insert position.
+    // The insert position. During the step input it is a band of one step.
+    let marker = Color32::from_rgb(255, 210, 90);
     let x = grid.axis.x_of(state.insert);
-    if rect.x_range().contains(x) {
-        painter.vline(
-            x,
-            rect.y_range(),
-            Stroke::new(1.0, Color32::from_rgb(255, 210, 90)),
-        );
+    if state.step_input {
+        let end = grid.axis.x_of(state.insert + state.new_length(signature));
+        let band = Rect::from_x_y_ranges(x..=end.max(x + 3.0), rect.y_range()).intersect(rect);
+        if band.width() > 0.0 {
+            painter.rect_filled(band, 0.0, marker.gamma_multiply(0.18));
+            painter.vline(x, rect.y_range(), Stroke::new(3.0, marker));
+        }
+    } else if rect.x_range().contains(x) {
+        painter.vline(x, rect.y_range(), Stroke::new(1.0, marker));
     }
     play_line(ui, rect, &grid.axis, state.play);
 }
@@ -2730,6 +2736,13 @@ fn shortcuts(
     if take(Modifiers::COMMAND | Modifiers::SHIFT, Key::U) {
         state.quantize_window = true;
     }
+    // Ctrl+Shift+I adds a scene, thus the step input uses Ctrl+Shift+E.
+    if take(Modifiers::COMMAND | Modifiers::SHIFT, Key::E) {
+        state.step_input = !state.step_input;
+        if state.step_input && state.insert >= midi.length() {
+            state.insert = 0.0;
+        }
+    }
     let quantize = take(Modifiers::COMMAND, Key::U);
     let all = take(Modifiers::COMMAND, Key::A);
     let copy = take(Modifiers::COMMAND, Key::C);
@@ -2737,14 +2750,20 @@ fn shortcuts(
     let duplicate = take(Modifiers::COMMAND, Key::D);
     let split = take(Modifiers::COMMAND, Key::E);
     let loop_key = take(Modifiers::COMMAND, Key::L);
-    // During the step input with no selection, Right is a rest and Backspace goes back.
-    let step_keys = state.step_input && state.selection.is_empty();
-    let back = step_keys && take(Modifiers::NONE, Key::Backspace);
-    let rest = step_keys && take(Modifiers::NONE, Key::ArrowRight);
-    if back || rest {
-        let step = state.new_length(signature);
-        midi_tools::step_keys(state, clip, midi, step, rest, back, actions);
-        return;
+    // During the step input, Right is a rest, Left moves back and Backspace
+    // goes back and removes the notes of the step. The chord that the step
+    // input selects does not take these keys.
+    if state.step_input {
+        let keys = StepKeys {
+            rest: take(Modifiers::NONE, Key::ArrowRight),
+            left: take(Modifiers::NONE, Key::ArrowLeft),
+            back: take(Modifiers::NONE, Key::Backspace),
+        };
+        if keys.rest || keys.left || keys.back {
+            let step = state.new_length(signature);
+            midi_tools::step_keys(state, clip, midi, step, keys, actions);
+            return;
+        }
     }
     let delete = take(Modifiers::NONE, Key::Delete) | take(Modifiers::NONE, Key::Backspace);
     let up = take(Modifiers::NONE, Key::ArrowUp);

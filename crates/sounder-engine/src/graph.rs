@@ -1120,6 +1120,13 @@ impl RenderGraph {
         }
     }
 
+    /// Cancel the slot recording of a track that waits or runs. No clip comes of it.
+    pub(crate) fn cancel_record(&mut self, track: TrackId) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.cancel_record();
+        }
+    }
+
     /// Play a slot clip at once, as if it started at `tick`.
     pub(crate) fn play_slot_from(&mut self, track: TrackId, slot: usize, tick: f64) {
         if let Some(lane) = self.session_mut(track) {

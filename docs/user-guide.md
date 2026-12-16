@@ -154,15 +154,16 @@ Transport bar, from left to right:
 | ⏮               | Go to bar 1.                                                    |
 | Play             | Start to play. The button is blue while the transport plays.    |
 | Stop             | Stop. Click again to go to bar 1.                               |
-| Position         | The play position as bar.beat.tick.                             |
+| Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
 | ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
-| Count-in, Punch  | See [Recording takes](#recording-takes).                        |
+| ●                | Start or stop the arrangement recording (Ctrl+R).               |
 | ● Overdub        | MIDI overdub into the session clips that play.                  |
+| Record ⏷         | The options of a recording: count-in, record quantization, overdub, loop passes, punch in and out, open the clip after a slot recording. See [Recording takes](#recording-takes). |
 | Capture MIDI     | Make clips of the notes that the armed tracks played with no recording. See [Capture MIDI](#capture-midi). |
 | ● Automation     | Automation recording. "Re-enable automation" shows when a manual change turned off a lane. |
 
@@ -378,7 +379,9 @@ A full slot has two parts:
 | Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
 
 An empty slot is one button. A press on it stops the track. On the armed
-MIDI track, a press on an empty slot records into it. A clip that you drag
+MIDI track, a press on an empty slot records into it. A double-click on an
+empty slot of a MIDI track makes an empty clip of one bar (see
+[MIDI, instruments and recording](#8-midi-instruments-and-recording)). A clip that you drag
 onto a full slot replaces its clip. An audio clip can go only to an audio
 track, a MIDI clip only to a MIDI track.
 
@@ -620,9 +623,12 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 ### Capture MIDI
 
 Arm a MIDI track and play while the transport runs, with no recording. Then
-click "Capture" in the transport bar (Ctrl+Shift+C). Sounder makes a clip of
+click "Capture MIDI" in the transport bar (Ctrl+Shift+C). Sounder makes a clip of
 the notes, from the bar line before the first note to the bar line after the
 last note. With the loop on, the last pass of the loop goes into the clip.
+The clips get the names "Capture 1", "Capture 2" and so on. A message at the
+bottom right names the clip and its place, for example "Clip 'Capture 3' on
+Lead at bar 9". Click "Open" in the message to open the clip in the editor.
 
 To put the notes into a slot instead, right-click an empty slot of the track
 and select "Capture MIDI here". The slot gets a looped clip of whole bars.
@@ -675,10 +681,10 @@ transients (thin lines) and the warp markers (yellow).
 
 ### Recording takes
 
-- **Count-in** (transport bar): 1, 2 or 4 bars of clicks before a recording
-  that starts from stop.
-- **Punch in** and **Punch out**: a recording keeps only the audio in the loop
-  range.
+- **Count-in** ("Record ⏷" in the transport bar): 1, 2 or 4 bars of clicks
+  before a recording that starts from stop. It is also for a slot recording.
+- **Punch in** and **Punch out** ("Record ⏷"): a recording keeps only the
+  audio in the loop range.
 - With the loop on, each pass through the loop becomes a take lane under the
   track. The last pass plays.
 - Drag over a take lane to use that range on the timeline (comping). Click a
@@ -901,6 +907,7 @@ Keys (after a click in the editor, when no text field has the focus):
 | Ctrl+L           | Set the clip loop to the selected notes (whole beats).        |
 | Ctrl+U           | Quantize the selected notes (or all notes) with the current settings. |
 | Ctrl+Shift+U     | Open the quantize settings.                                   |
+| Ctrl+Shift+E     | Step input on or off. While it is on, Right is a rest, Left goes back one step, Backspace goes back and removes the notes of the step. |
 | B                | Draw mode on or off (only when the computer keyboard piano is off, Ctrl+Shift+K). |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo. Each edit of the notes is one undo step.      |
 
@@ -957,13 +964,14 @@ Step input puts notes into the clip one grid step at a time while the
 transport stops.
 
 1. Arm the track of the clip.
-2. Click "Step" in the toolbar. Click in the notes to put the yellow insert
-   marker at the start.
+2. Click "Step" in the toolbar (Ctrl+Shift+E). The insert marker becomes a
+   yellow band of one step. Click in the notes to move it.
 3. Play a note or a chord on a MIDI keyboard or the computer keyboard piano.
-   When all keys are up, the notes go in at the marker with the grid step as
-   their length. The marker moves one grid step.
-4. Press Right for a rest. Press Backspace to go back one step: the notes of
-   that step go away.
+   Keys that you hold together make a chord. When all keys are up, the notes
+   go in at the marker with the step as their length. The marker moves one
+   step.
+4. Press Right for a rest. Press Left to go back one step: the notes stay.
+   Press Backspace to go back one step: the notes of that step go away.
 
 The grid sets the step length: set the grid to 1/8 for eighth notes.
 
@@ -999,7 +1007,8 @@ Sounder records in two ways:
   that plays ("Overdub"), see below.
 - MIDI onto the timeline of the armed MIDI tracks during the arrangement
   recording. If the transport loop wraps, the clip covers the loop range and
-  keeps the notes of all passes (loop record).
+  keeps the notes of all passes (loop record). Turn off "Loop record keeps
+  all passes" in the "Record ⏷" menu to keep only the last pass.
 - Audio from an input device onto the armed audio tracks of the timeline,
   and the session clips that you launch (see
   [Arrangement view](#5-arrangement-view), "Arrangement recording").
@@ -1045,7 +1054,9 @@ connections.
 | + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The new track is armed. A right-click on a track header inserts it after that track. |
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
+| ● (transport bar)       | Start or stop the arrangement recording (Ctrl+R). |
 | ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. |
+| Record ⏷ (transport bar) | All options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
 | MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, MIDI learn connections. |
@@ -1061,25 +1072,42 @@ The computer keyboard (on by default, see the MIDI window):
 | `Z`, `X`                        | One octave down, one octave up.           |
 | `C`, `V`                        | Velocity down, velocity up (20 to 127, start 100). |
 | `Esc`                           | Stop the wait of MIDI learn.              |
+| `Ctrl+Shift+K`                  | Turn the computer keyboard piano on or off. |
 
 The keys do not play when a text field has the focus. When the window loses
 the focus, all held notes end.
+
+Make an empty MIDI clip:
+
+- Session view: double-click an empty slot of a MIDI track. The slot gets a
+  clip of one bar, and the clip editor opens it. On an armed track the first
+  click of the double-click starts a recording: the double-click cancels it.
+- Arrangement view: double-click an empty place of a MIDI track. The clip
+  starts at the grid position and is one bar long (two bars when the snap is
+  1 bar or more). In Draw mode ("✏ Draw"), drag on an empty place to draw a
+  clip of the drag length. The right-click menu has "Insert MIDI clip here".
+- The first slot of the selected MIDI track without clips shows
+  "Double-click: new clip" ("○ rec · 2×: new clip" on an armed track: "2×"
+  is a double-click).
 
 Recording into a clip slot:
 
 1. Arm a MIDI track.
 2. Click an empty slot of the track ("○ rec"). The recording starts at the
-   next grid step. With the transport stopped, the transport and the
-   recording start at once.
-3. Play notes.
+   next grid step ("◌ Record at grid"). With the transport stopped, the
+   count-in of the "Record ⏷" menu plays first: the slot and the position
+   display show the beats that are left ("3…", "2…", "1…"). Then the
+   transport and the recording start. Without a count-in they start at once.
+3. Play notes. The slot shows the bar that records ("● 3 bars").
 4. Click the slot again. The recording ends at the next grid step.
 5. The new clip goes into the slot and continues to play in a loop. The clip
-   length is the recording length.
+   length is the recording length. The clip editor opens the clip ("Open the
+   clip after a slot recording" in the "Record ⏷" menu, on by default).
 
-- Record quantization ("Also when you record" in the quantize settings of
-  the clip editor, Ctrl+Shift+U): the note starts move to the nearest step
-  of the grid. The default is 1/16. "None" keeps the played timing. The MIDI
-  window shows the current value.
+- Record quantization ("Record ⏷" in the transport bar, or "Also when you
+  record" in the quantize settings of the clip editor, Ctrl+Shift+U): the
+  note starts move to the nearest step of the grid. The default is 1/16.
+  "None" keeps the played timing. The MIDI window shows the current value.
 - The slot menu of a MIDI clip has "Put on timeline (bar 1, 4 times)": it
   copies the clip to the timeline of the track.
 - A MIDI controller (CC) changes a learned value: volume (value 0 is silence,
@@ -2266,6 +2294,8 @@ MIDI:
 | `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
 | `newclip <TRACK>:<SCENE>`        | Put an empty MIDI clip of one bar into a slot.            |
 | `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that the armed track played while the transport ran. |
+| `recslot <TRACK>:<SCENE>`        | Record MIDI into an empty slot from the next grid step, after the count-in from stop. `recslot` on the same slot ends the recording. |
+| `cancelrec <TRACK>`              | Cancel the slot recording of a track: no clip comes of it. |
 | `kit <TRACK> <PATH>`             | Load a drum kit file into the drum machine of a track.    |
 | `savekit <TRACK> <PATH>`         | Save the drum machine of a track as a kit file.           |
 | `step <CLIP> <PAD> <STEP> [VEL]` | Set a step of a drum clip (velocity 0 clears it), for example `step 11:2 1 5`. |

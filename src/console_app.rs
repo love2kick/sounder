@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use sounder_core::level::gain_to_db;
 use sounder_engine::{ChannelParam, ChannelTarget, TrackId};
-use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute};
+use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute, SlotState};
 
 use crate::audio_edit::SliceMode;
 use crate::browser;
@@ -332,6 +332,21 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::CropClip(clip) => controller.crop_midi_clip(clip),
         ConsoleCommand::CaptureMidiToSlot(track, scene) => {
             controller.capture_midi_to_slot(track, scene)
+        }
+        // A second `recslot` on the slot that records or waits ends it, like a second click.
+        ConsoleCommand::RecordSlot(track, scene) => {
+            if controller.project().slot(track, scene).is_none()
+                && controller.slot_state(track, scene) != SlotState::Empty
+            {
+                controller.press_slot(track, scene);
+                Ok(())
+            } else {
+                controller.record_slot(track, scene)
+            }
+        }
+        ConsoleCommand::CancelRecord(track) => {
+            controller.cancel_slot_record(track);
+            Ok(())
         }
         ConsoleCommand::DuplicateLoop(clip) => controller.duplicate_midi_loop(clip),
         ConsoleCommand::ShiftTime(clip, at, ticks) => {
@@ -1391,7 +1406,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
             Ok(())
         }
         SongCommand::CaptureMidi => {
-            let count = controller.capture_midi()?;
+            let count = controller.capture_midi()?.len();
             println!("Captured {count} clip(s).");
             Ok(())
         }

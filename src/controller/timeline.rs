@@ -1082,6 +1082,7 @@ mod tests {
             time: time_ms * 1_000_000,
             samples_per_tick: 25.0,
             load: 0.0,
+            count_in: 0,
         }
     }
 
@@ -1109,6 +1110,7 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
+            record_start: 0.0,
             since,
             changed_at,
         };
@@ -1161,6 +1163,7 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
+            record_start: 0.0,
             since: 3_840.0,
             changed_at: 3_840.0,
         };

@@ -79,6 +79,9 @@ const IDLE_FRAME: Duration = Duration::from_millis(100);
 /// The largest number of messages in the message window.
 const MAX_LOG: usize = 200;
 
+/// The seconds that the message of a capture stays.
+const TOAST_SECONDS: f64 = 8.0;
+
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 
@@ -255,6 +258,9 @@ struct SounderApp {
     show_mappings: bool,
     /// Tells if the undo history window is open.
     show_history: bool,
+    /// The short message of the last capture with its clip, and the time
+    /// when it goes away.
+    toast: Option<(String, ClipRef, f64)>,
     /// The text of the info view: from a control in the last frame, or `None`.
     info_text: Option<String>,
     /// The part of the window under the pointer in the last frame.
@@ -293,6 +299,7 @@ impl SounderApp {
             show_help: false,
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
+            toast: None,
             info_text: None,
             info_area: None,
             browser: browser::BrowserUi::default(),
@@ -1120,6 +1127,43 @@ impl SounderApp {
         });
     }
 
+    /// Show a short message with an "Open" link to a clip for some seconds.
+    fn show_toast(&mut self, ctx: &egui::Context, text: String, clip: ClipRef) {
+        let until = ctx.input(|input| input.time) + TOAST_SECONDS;
+        self.toast = Some((text, clip, until));
+    }
+
+    /// Show the message of the last capture at the bottom right, with an
+    /// "Open" link to its clip.
+    fn toast_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let now = ctx.input(|input| input.time);
+        let Some((text, clip, until)) = self.toast.clone().filter(|toast| toast.2 > now) else {
+            self.toast = None;
+            return;
+        };
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0))
+            .order(Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(&text);
+                        if ui.link("Open").clicked() {
+                            actions.push(Action::OpenEditor(clip));
+                            close = true;
+                        }
+                        close |= ui.small_button("×").clicked();
+                    });
+                });
+            });
+        if close {
+            self.toast = None;
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+        }
+    }
+
     fn log_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_log;
         egui::Window::new("Messages")
@@ -1234,12 +1278,17 @@ impl eframe::App for SounderApp {
                     file_request = Some(request);
                 }
                 let automation = transport::RecordButtons {
+                    arrangement: controller.is_arrangement_recording(),
                     write: controller.automation_write(),
                     overrides: controller.has_automation_overrides(),
                     overdub: controller.overdub(),
                     count_in: controller.count_in(),
+                    count_in_beats: controller.count_in_beats(),
                     punch: controller.punch(),
                     can_capture: controller.can_capture(),
+                    quantization: controller.record_quantization(),
+                    all_passes: controller.loop_record_all_passes(),
+                    open_recorded_clip: self.settings.saved().open_recorded_clip,
                 };
                 transport::show(
                     ui,
@@ -1436,6 +1485,7 @@ impl eframe::App for SounderApp {
             actions.push(Action::RemoveTrack(track));
         }
         self.rename_window(&ctx, &mut actions);
+        self.toast_area(&ctx, &mut actions);
         self.log_window(&ctx);
         self.help_window(&ctx);
         tools::mappings_window(&ctx, &mut self.show_mappings, &controller, &mut actions);
@@ -1517,8 +1567,42 @@ impl eframe::App for SounderApp {
                     self.show_detail(tab);
                     continue;
                 }
-                Action::InsertTimelineMidiClip(track, at) => {
-                    match controller.insert_timeline_midi_clip(track, at) {
+                Action::CaptureMidi => {
+                    match controller.capture_midi() {
+                        Ok(ids) => {
+                            if let Some(&id) = ids.first() {
+                                let text =
+                                    capture_text(&controller, ClipRef::Timeline(id), ids.len());
+                                self.show_toast(&ctx, text, ClipRef::Timeline(id));
+                            }
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                Action::CaptureMidiToSlot(track, scene) => {
+                    let clip = ClipRef::Slot(track, scene);
+                    match controller.capture_midi_to_slot(track, scene) {
+                        Ok(()) => {
+                            let text = capture_text(&controller, clip, 1);
+                            self.show_toast(&ctx, text, clip);
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                Action::OpenRecordedClip(open) => {
+                    self.update_settings(|s| s.open_recorded_clip = open);
+                    continue;
+                }
+                Action::InsertTimelineMidiClip(track, at, length) => {
+                    match controller.insert_timeline_midi_clip(track, at, length) {
                         Ok(id) => {
                             self.editor.open(ClipRef::Timeline(id));
                             self.show_detail(DetailTab::Clip);
@@ -1623,6 +1707,31 @@ fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> 
     format!("Keys: C{octave} · vel {velocity} → {target}")
 }
 
+/// Give the message of a capture: "Clip 'Capture 3' in slot 5 of Lead" or
+/// "Clip 'Capture 3' on Lead at bar 9". More clips add "and N more".
+fn capture_text(controller: &Controller, clip: ClipRef, count: usize) -> String {
+    let project = controller.project();
+    let name = controller.clip_name(clip).unwrap_or("Capture");
+    let track_name = |track| project.track(track).map_or("?", |t| t.name.as_str());
+    let place = match clip {
+        ClipRef::Slot(track, scene) => format!("in slot {} of {}", scene + 1, track_name(track)),
+        ClipRef::Timeline(id) => project.clip(id).map_or_else(String::new, |(track, c)| {
+            let bar = sounder_core::time::MusicalPosition::from_ticks(
+                c.start(),
+                controller.settings().time_signature,
+            )
+            .bar;
+            format!("on {} at bar {bar}", track_name(track))
+        }),
+    };
+    let more = if count > 1 {
+        format!(" and {} more", count - 1)
+    } else {
+        String::new()
+    };
+    format!("Clip '{name}' {place}{more}")
+}
+
 /// Give a message as colored text: errors are red.
 fn notice_text(notice: &Notice) -> RichText {
     match notice.kind {
@@ -1698,6 +1807,31 @@ mod tests {
             "Keys: C4 · vel 64 → no armed track"
         );
         assert_eq!(keys_text(false, 3, 100, Some("1 Bass")), "Keys: off");
+    }
+
+    #[test]
+    fn capture_text_names_the_clip_and_its_place() {
+        use crate::controller::NewTrack;
+        let mut controller = crate::controller::offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.rename_track(track, "Lead").unwrap();
+        controller.add_scene("");
+        controller.add_scene("");
+        controller.insert_midi_clip(track, 1).unwrap();
+        controller
+            .rename_clip(ClipRef::Slot(track, 1), "Capture 3")
+            .unwrap();
+        assert_eq!(
+            capture_text(&controller, ClipRef::Slot(track, 1), 1),
+            "Clip 'Capture 3' in slot 2 of Lead"
+        );
+        let id = controller
+            .insert_timeline_midi_clip(track, 7_680.0, 1_920.0)
+            .unwrap();
+        assert_eq!(
+            capture_text(&controller, ClipRef::Timeline(id), 2),
+            "Clip 'MIDI clip' on Lead at bar 3 and 1 more"
+        );
     }
 
     #[test]

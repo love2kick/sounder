@@ -663,6 +663,7 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
+            record_start: 0.0,
             since: 0.0,
             changed_at: 0.0,
         };

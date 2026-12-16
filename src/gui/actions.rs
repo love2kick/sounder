@@ -225,6 +225,12 @@ pub enum Action {
     Overdub(bool),
     /// Record into an empty clip slot (track, scene index).
     RecordSlot(TrackId, usize),
+    /// Cancel the slot recording of a track that waits or runs. No clip comes of it.
+    CancelSlotRecord(TrackId),
+    /// Set if an arrangement loop recording keeps the notes of all passes.
+    LoopRecordAllPasses(bool),
+    /// Set if the clip editor opens the clip of a slot recording when it ends.
+    OpenRecordedClip(bool),
     /// Set the grid for the note starts of a recording.
     RecordQuantization(Quantization),
     /// Copy the MIDI clip of a slot (track, scene index) to the timeline at bar 1, four times.
@@ -329,9 +335,9 @@ pub enum Action {
     ClipColor(ClipRef, Option<u8>),
     /// Set the length of a MIDI clip in ticks.
     ClipLength(ClipRef, f64),
-    /// Make an empty MIDI clip of one bar on the timeline of a track at a tick,
-    /// and open it in the clip editor.
-    InsertTimelineMidiClip(TrackId, f64),
+    /// Make an empty MIDI clip on the timeline of a track (track, start tick,
+    /// length in ticks), and open it in the clip editor.
+    InsertTimelineMidiClip(TrackId, f64, f64),
     /// Replace the notes of a MIDI clip. The text names the undo step.
     SetNotes(ClipRef, Vec<Note>, String),
     /// Fill a range of a MIDI clip (start and end in ticks) with generated
@@ -480,6 +486,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenEditor(_)
         | Action::SelectClip(_)
         | Action::ShowDetail(_)
+        | Action::OpenRecordedClip(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
         | Action::OpenSavePreset(_)
@@ -616,6 +623,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::MidiOutputRoute(track, route) => controller.set_midi_output(track, route)?,
         Action::Overdub(on) => controller.set_overdub(on),
         Action::RecordSlot(track, scene) => controller.record_slot(track, scene)?,
+        Action::CancelSlotRecord(track) => controller.cancel_slot_record(track),
+        Action::LoopRecordAllPasses(all) => controller.set_loop_record_all_passes(all),
         Action::RecordQuantization(quantization) => {
             controller.set_record_quantization(quantization);
         }
@@ -700,8 +709,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RenameClip(clip, name) => controller.rename_clip(clip, &name)?,
         Action::ClipColor(clip, color) => controller.set_clip_color(clip, color)?,
         Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
-        Action::InsertTimelineMidiClip(track, at) => {
-            controller.insert_timeline_midi_clip(track, at)?;
+        Action::InsertTimelineMidiClip(track, at, length) => {
+            controller.insert_timeline_midi_clip(track, at, length)?;
         }
         Action::SetControls(clip, controls, label) => {
             controller.set_controls(clip, controls, &label)?;
