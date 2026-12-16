@@ -55,6 +55,10 @@ The user guide is in [`docs/user-guide.md`](docs/user-guide.md): the window,
 the views, recording, effects and plugins, automation, projects and export,
 settings, keyboard shortcuts, the console commands and troubleshooting.
 
+The tests that need a person (mouse, listening, audio and MIDI hardware,
+third-party plugins, AI agents, release packages) are in
+[`docs/manual-tests.md`](docs/manual-tests.md). Each test has a result line.
+
 Quick start:
 
 - `cargo run --release` opens the window with the demo project. Press Space
@@ -1115,6 +1119,7 @@ for the engine without an audio device.
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
+| `docs/manual-tests.md` | The tests that need a person, with result lines |
 | `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
 | `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
 | `presets/`            | Factory presets of the synth plugins          |

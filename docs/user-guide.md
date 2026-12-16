@@ -2818,6 +2818,10 @@ Other:
 
 ## 16. Troubleshooting
 
+The tests that need a person (mouse, listening, hardware, plugins, agents) are in
+[`manual-tests.md`](manual-tests.md). If a function does not work as this guide
+says, find its test there and write the result.
+
 | Problem | Cause and fix |
 |---------|---------------|
 | "No audio output" in the status bar. | Sounder cannot open the output device. It tries again every 2 seconds. Select another device in the Settings, or close the program that uses the device. |
@@ -2985,5 +2989,5 @@ a request in words to a project that plays.
    play it.
 7. Remove the server if you do not want to keep it: `claude mcp remove sounder`.
 
-Write the result (the date, the agent version, pass or fail, notes) in
-`dev_plan.md`, phase 50.
+Write the result (the date, the agent version, pass or fail, notes) on the
+result line of test G-001 in [`manual-tests.md`](manual-tests.md).
