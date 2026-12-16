@@ -85,6 +85,10 @@ pub struct SessionUi {
     /// The empty slot and the time of the last release on it. A press on the
     /// same slot soon after is the second click of a double-click.
     empty_release: Option<(Cell, f64)>,
+    /// The press of an empty slot of an unarmed MIDI track and its time. Its
+    /// stop of the track waits for the double-click time: a double-click
+    /// makes a clip and does not stop the track.
+    pending_stop: Option<(Cell, f64)>,
 }
 
 impl SessionUi {
@@ -147,6 +151,20 @@ pub fn show(
             super::browser::accept_drop(ui, &background, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
+
+    // A single press of an empty slot of an unarmed MIDI track stops the
+    // track when no second press came in the double-click time.
+    let now = ui.input(|input| input.time);
+    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    if let Some(((track, scene), at)) = state.pending_stop {
+        if now - at > double_click {
+            state.pending_stop = None;
+            actions.push(Action::PressSlot(track, scene));
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(double_click));
+        }
+    }
 
     // The release of the slot that the user held: the gate and repeat modes need it.
     if state.held != down_now
@@ -211,7 +229,12 @@ fn grid(
                                 && state.empty_release.is_some_and(|(last, at)| {
                                     last == cell && time - at <= double_click
                                 });
-                            if !second {
+                            let waits = empty && track.is_midi() && !track.armed;
+                            if second {
+                                state.pending_stop = None;
+                            } else if waits {
+                                state.pending_stop = Some((cell, time));
+                            } else {
                                 actions.push(press_action(controller, track, scene));
                             }
                             state.empty_press = empty.then_some(cell);

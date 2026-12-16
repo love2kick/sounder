@@ -6,6 +6,8 @@
 //!   right-click on a point removes it.
 //! - A drag on a point moves it in time and value.
 //! - A drag on an empty place draws values on the grid.
+//! - Shift and a drag on an empty place draw a ramp: a straight line of values
+//!   from the press point to the pointer, one value each sixty-fourth note.
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
@@ -37,7 +39,14 @@ pub struct ControlDrag {
     moving: Option<usize>,
     /// The tick of the draw start.
     start: f64,
+    /// The value at the draw start.
+    start_value: u16,
+    /// Tells if the draw is a ramp (Shift at the press).
+    ramp: bool,
 }
+
+/// The distance in ticks between the values of a ramp: a sixty-fourth note.
+const RAMP_STEP: f64 = TICKS_PER_QUARTER as f64 / 16.0;
 
 /// Give the value text of a kind for people: the pitch bend from -8192 to 8191.
 fn value_text(kind: ControlKind, value: u16) -> String {
@@ -67,6 +76,40 @@ fn draw_over(
         .collect();
     result.push(new);
     result.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+    result
+}
+
+/// Give the points of the lane with a ramp from (`start`, `from`) to (`tick`,
+/// `to`): one value each [`RAMP_STEP`], the points in the range go away.
+fn ramp_over(
+    points: &[ControlPoint],
+    kind: ControlKind,
+    (start, from): (f64, u16),
+    (tick, to): (f64, u16),
+) -> Vec<ControlPoint> {
+    let (low, high) = if start <= tick {
+        (start, tick)
+    } else {
+        (tick, start)
+    };
+    let mut result: Vec<ControlPoint> = points
+        .iter()
+        .filter(|p| p.tick < low - 1e-6 || p.tick > high + 1e-6)
+        .copied()
+        .collect();
+    let steps = ((high - low) / RAMP_STEP).round().max(1.0) as usize;
+    for n in 0..=steps {
+        let part = n as f64 / steps as f64;
+        let at = start + (tick - start) * part;
+        let value = f64::from(from) + (f64::from(to) - f64::from(from)) * part;
+        result.push(ControlPoint {
+            tick: at,
+            kind,
+            value: value.round() as u16,
+        });
+    }
+    result.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+    result.dedup_by(|a, b| a.value == b.value && a.tick > b.tick);
     result
 }
 
@@ -159,7 +202,8 @@ pub fn show(
             None => value_text(kind, value_at(pointer.y)),
         };
         response.clone().hint(format!(
-            "{text}. Double-click: add or remove a value. Drag: move a value or draw values."
+            "{text}. Double-click: add or remove a value. Drag: move a value or draw values. \
+             Shift+drag: draw a ramp."
         ));
     }
     if (response.double_clicked() || response.secondary_clicked())
@@ -193,6 +237,8 @@ pub fn show(
             points: clip_points.clone(),
             moving: hit(pointer),
             start: tick_at(pointer.x),
+            start_value: value_at(pointer.y),
+            ramp: ui.input(|i| i.modifiers.shift),
         });
     }
     if response.dragged()
@@ -205,6 +251,15 @@ pub fn show(
                     point.tick = tick_at(pointer.x);
                     point.value = value;
                 }
+            }
+            None if state.ramp => {
+                let tick = tick_at(pointer.x);
+                state.points = ramp_over(
+                    &clip_points,
+                    kind,
+                    (state.start, state.start_value),
+                    (tick, value),
+                );
             }
             None => {
                 let draw_step = step.unwrap_or(f64::from(TICKS_PER_QUARTER) / 8.0);
@@ -254,6 +309,25 @@ mod tests {
         // A draw to the left works the same way.
         let result = draw_over(&points, 240.0, 100.0, point(100.0, 7));
         assert_eq!(result, [point(0.0, 1), point(100.0, 7), point(400.0, 4)]);
+    }
+
+    #[test]
+    fn ramp_draws_a_line_of_values() {
+        let points = [point(0.0, 5), point(100.0, 9), point(2_000.0, 4)];
+        let step = RAMP_STEP;
+        let result = ramp_over(&points, ControlKind::Cc(1), (0.0, 0), (step * 4.0, 100));
+        let values: Vec<(f64, u16)> = result.iter().map(|p| (p.tick, p.value)).collect();
+        assert_eq!(
+            values,
+            [
+                (0.0, 0),
+                (step, 25),
+                (step * 2.0, 50),
+                (step * 3.0, 75),
+                (step * 4.0, 100),
+                (2_000.0, 4)
+            ]
+        );
     }
 
     #[test]

@@ -282,12 +282,17 @@ struct TrackNode {
     output_route: Option<MidiOutputRoute>,
     /// The output port index ([`ALL_PORTS`], [`NO_PORT`]) and the channel, or `None`.
     output: Option<(u8, u8)>,
+    /// The channel of each note of an MPE output, or `None` for a plain output.
+    mpe_out: Option<crate::midi::MpeOutput>,
     /// The MIDI effects before the instrument.
     midi_fx: MidiChain,
     /// The MIDI events of the current frame.
     notes: NoteBuffer,
     /// The note repeat of the live input.
     repeat: NoteRepeat,
+    /// The drum pad notes of the window for the next frame (see [`RenderGraph::pad_note`]).
+    pad_events: [MidiEvent; 16],
+    pad_len: usize,
     session: SessionLane,
     /// The arrangement automation lanes.
     automation: Vec<LaneNode>,
@@ -572,10 +577,17 @@ pub fn compile_with(
                     };
                     (port, route.channel)
                 }),
+                mpe_out: track
+                    .midi_output
+                    .as_ref()
+                    .filter(|route| route.mpe)
+                    .map(|_| crate::midi::MpeOutput::default()),
                 output_route: track.midi_output.clone(),
                 midi_fx: MidiChain::new(&track.devices),
                 notes: NoteBuffer::default(),
                 repeat: NoteRepeat::default(),
+                pad_events: [MidiEvent::default(); 16],
+                pad_len: 0,
                 session: SessionLane::new(track, sample_rate),
                 automation: compile_lanes(&track.automation, track, project.returns()),
                 slot_automation: track
@@ -966,6 +978,10 @@ impl RenderGraph {
             }
             track.devices.take_state_from(&mut previous.devices);
             track.compensation.copy_state_from(&previous.compensation);
+            // The notes of an MPE output keep their channels, so their ends go to the same channel.
+            if let (Some(new), Some(old)) = (&mut track.mpe_out, previous.mpe_out) {
+                *new = old;
+            }
             track.direct.copy_state_from(&previous.direct);
             track.source_delay.copy_state_from(&previous.source_delay);
             track.send_delays.0.copy_state_from(&previous.send_delays.0);
@@ -998,6 +1014,17 @@ impl RenderGraph {
         // Read the automation at the next frame.
         self.automation_countdown = 0;
         self.update_solo();
+    }
+
+    /// Start or end a drum pad note of the window on a track (velocity 0 ends
+    /// it). It plays and records like the MIDI input, at the next frame.
+    pub(crate) fn pad_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
+        if let Some(node) = self.track_mut(track).filter(|t| t.midi)
+            && node.pad_len < node.pad_events.len()
+        {
+            node.pad_events[node.pad_len] = MidiEvent::NoteOn { pitch, velocity };
+            node.pad_len += 1;
+        }
     }
 
     /// Start or end a note on the instrument of a track (velocity 0 ends it).
@@ -1858,7 +1885,19 @@ impl TrackNode {
             self.midi_input(message, &transport, context);
             *next_input += 1;
         }
-        self.repeat.process(&transport, &mut self.notes);
+        for n in 0..self.pad_len {
+            let event = self.pad_events[n];
+            self.live_event(event, &transport, context);
+        }
+        self.pad_len = 0;
+        let mut repeated = NoteBuffer::default();
+        self.repeat.process(&transport, &mut repeated);
+        for &event in repeated.events() {
+            self.notes.push(event);
+            // A repeat of a held note is recorded like a key press. Only the starts
+            // and ends that the repeat makes, not the held press itself.
+            self.record_event(event, &transport, context);
+        }
         let ahead = TransportFrame {
             position: transport.position + context.read_ahead,
             read_ahead: context.read_ahead,
@@ -1917,8 +1956,19 @@ impl TrackNode {
                 && port != NO_PORT
                 && self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY
             {
-                let message = MidiMessage::from_event(channel, event);
-                self.midi_events.push((frame, port, message));
+                match &mut self.mpe_out {
+                    Some(mpe) => {
+                        for message in mpe.messages(event).into_iter().flatten() {
+                            if self.midi_events.len() < TRACK_MIDI_OUT_CAPACITY {
+                                self.midi_events.push((frame, port, message));
+                            }
+                        }
+                    }
+                    None => {
+                        let message = MidiMessage::from_event(channel, event);
+                        self.midi_events.push((frame, port, message));
+                    }
+                }
             }
         }
         let (inst_left, inst_right) = match &mut self.instrument {
@@ -2031,9 +2081,31 @@ impl TrackNode {
         let Some(event) = event else {
             return;
         };
+        self.live_event(event, transport, context);
+    }
+
+    /// Play a live event (the MIDI input or a drum pad of the window) and
+    /// record it like the MIDI input.
+    fn live_event(
+        &mut self,
+        event: MidiEvent,
+        transport: &TransportFrame,
+        context: &TrackContext<'_>,
+    ) {
         if self.monitor.plays(self.armed) {
             self.repeat.live(event, &mut self.notes);
         }
+        self.record_event(event, transport, context);
+    }
+
+    /// Keep an event of the live input for the recording, the overdub, "Capture
+    /// MIDI" or the step input, if the track is armed.
+    fn record_event(
+        &mut self,
+        event: MidiEvent,
+        transport: &TransportFrame,
+        context: &TrackContext<'_>,
+    ) {
         if !self.armed || self.recorded.len() >= TRACK_RECORD_CAPACITY {
             return;
         }

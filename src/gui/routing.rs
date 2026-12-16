@@ -254,6 +254,7 @@ fn output_route(
                         let new = MidiOutputRoute {
                             port: port.cloned(),
                             channel,
+                            mpe: route.is_some_and(|r| r.mpe),
                         };
                         actions.push(Action::MidiOutputRoute(track.id, Some(new)));
                     }
@@ -280,6 +281,19 @@ fn output_route(
                         }
                     }
                 });
+            let mut mpe = route.is_some_and(|r| r.mpe);
+            if ui
+                .checkbox(&mut mpe, "MPE")
+                .hint("Each note goes out on its own channel (2 to 16) with its bend, slide and pressure")
+                .changed()
+                && let Some(route) = route
+            {
+                let new = MidiOutputRoute {
+                    mpe,
+                    ..route.clone()
+                };
+                actions.push(Action::MidiOutputRoute(track.id, Some(new)));
+            }
         });
     });
 }

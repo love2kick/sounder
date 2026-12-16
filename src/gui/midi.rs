@@ -137,7 +137,17 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
 }
 
 fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    ui.label(RichText::new("MIDI learn").strong());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("MIDI learn").strong());
+        let mut on = controller.map_mode();
+        if ui
+            .toggle_value(&mut on, "Map mode")
+            .hint("Click a parameter control, then move a controller on your MIDI device. Click again to turn it off.")
+            .changed()
+        {
+            actions.push(Action::SetMapMode(on));
+        }
+    });
     if let Some(target) = controller.learn_waiting() {
         ui.horizontal(|ui| {
             ui.label(format!("Move a MIDI controller for the {target}."));

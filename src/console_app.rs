@@ -718,8 +718,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::InputRoute(track, port, channel, mpe) => {
             input_route(controller, track, port, channel, mpe)
         }
-        ConsoleCommand::OutputRoute(track, port, channel) => {
-            output_route(controller, track, port, channel)
+        ConsoleCommand::OutputRoute(track, port, channel, mpe) => {
+            output_route(controller, track, port, channel, mpe)
         }
         ConsoleCommand::SendOut(track, enabled) => {
             controller.set_midi_output(track, enabled.then(MidiOutputRoute::default))
@@ -1107,16 +1107,19 @@ fn output_route(
     track: TrackId,
     port: Option<PortChoice>,
     channel: u8,
+    mpe: bool,
 ) -> Result<(), String> {
     let route = match port {
         None => None,
         Some(PortChoice::Port(index)) => Some(MidiOutputRoute {
             port: Some(port_name(index, false)?),
             channel,
+            mpe,
         }),
         Some(_) => Some(MidiOutputRoute {
             port: None,
             channel,
+            mpe,
         }),
     };
     controller.set_midi_output(track, route)

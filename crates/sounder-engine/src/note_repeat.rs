@@ -22,6 +22,9 @@ pub(crate) struct NoteRepeat {
     held_len: usize,
     /// The grid step of the last note, or `None` before the first step.
     index: Option<i64>,
+    /// The frames until the next repeat while the transport is stopped, or
+    /// `None` before the first frame after a press.
+    countdown: Option<f64>,
 }
 
 impl Default for NoteRepeat {
@@ -31,6 +34,7 @@ impl Default for NoteRepeat {
             held: [(0, 0); HELD_NOTES],
             held_len: 0,
             index: None,
+            countdown: None,
         }
     }
 }
@@ -76,25 +80,47 @@ impl NoteRepeat {
         }
         if self.held_len == 0 {
             self.index = None;
+            self.countdown = None;
         }
     }
 
-    /// Play the held notes again at each grid step while the transport plays.
-    /// Call it once for each frame, after the live events of the frame.
+    /// Play the held notes again at each grid step while the transport plays,
+    /// or each step length from the press while it is stopped. Call it once for
+    /// each frame, after the live events of the frame.
     pub(crate) fn process(&mut self, transport: &TransportFrame, out: &mut NoteBuffer) {
-        if self.held_len == 0 || !transport.playing {
+        if self.held_len == 0 {
             self.index = None;
+            self.countdown = None;
             return;
         }
+        if !transport.playing {
+            self.index = None;
+            let step = (self.rate * transport.samples_per_tick).max(1.0);
+            // The first frame after a press does not repeat: the press played it.
+            let left = self.countdown.map_or(step, |left| left - 1.0);
+            if left <= 0.0 {
+                self.repeat_held(out);
+                self.countdown = Some(step);
+            } else {
+                self.countdown = Some(left);
+            }
+            return;
+        }
+        self.countdown = None;
         let index = (transport.position / self.rate).floor() as i64;
         // The first step after a key press does not repeat: the press played it.
         if self.index.is_some_and(|last| last != index) {
-            for &(pitch, velocity) in &self.held[..self.held_len] {
-                out.note_off(pitch);
-                out.note_on(pitch, velocity);
-            }
+            self.repeat_held(out);
         }
         self.index = Some(index);
+    }
+
+    /// End and start each held note again.
+    fn repeat_held(&self, out: &mut NoteBuffer) {
+        for &(pitch, velocity) in &self.held[..self.held_len] {
+            out.note_off(pitch);
+            out.note_on(pitch, velocity);
+        }
     }
 }
 
@@ -162,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn no_repeat_when_stopped_or_off() {
+    fn repeat_runs_while_stopped_and_not_when_off() {
         let mut repeat = NoteRepeat::default();
         repeat.set_rate(STEP);
         let on = MidiEvent::NoteOn {
@@ -170,7 +196,14 @@ mod tests {
             velocity: 100,
         };
         repeat.live(on, &mut NoteBuffer::default());
-        assert_eq!(starts(&mut repeat, 0.0, 4.0 * STEP, false), 0);
+        // Stopped: one step is 240 frames (one tick is one frame here), one call is one frame.
+        let mut count = 0;
+        for _ in 0..1_000 {
+            let mut out = NoteBuffer::default();
+            repeat.process(&frame(0.0, false), &mut out);
+            count += note_ons(&out).len();
+        }
+        assert_eq!(count, 4);
         repeat.set_rate(0.0);
         repeat.live(on, &mut NoteBuffer::default());
         assert_eq!(starts(&mut repeat, 0.0, 4.0 * STEP, true), 0);

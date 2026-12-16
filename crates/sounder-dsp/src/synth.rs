@@ -232,7 +232,9 @@ impl Instrument for Synth {
             if voice.state.amp.is_idle() {
                 continue;
             }
-            let increment = (note_frequency(f32::from(voice.state.note) + bend) / rate).min(0.45);
+            let pitch =
+                f32::from(voice.state.note) + bend + self.expression.note_bend(voice.state.note);
+            let increment = (note_frequency(pitch) / rate).min(0.45);
             let osc = voice.osc1.next_sample(waveform, increment) * (1.0 - mix)
                 + voice
                     .osc2
@@ -318,6 +320,26 @@ mod tests {
         let bent = crossings(&render(&mut synth, RATE as usize));
         assert!((439..=441).contains(&plain), "{plain}");
         assert!((492..=495).contains(&bent), "{bent}");
+    }
+
+    #[test]
+    fn mpe_note_bend_moves_only_its_note() {
+        let mut values = defaults(&PARAMS);
+        values[WAVEFORM] = 3.0;
+        values[CUTOFF] = 18_000.0;
+        values[FILTER_ENV] = 0.0;
+        values[DETUNE] = 0.0;
+        let mut synth = Synth::new(RATE, &values);
+        synth.note_on(69, 100);
+        // +12 semitones of the 48-semitone MPE range on another note: no change.
+        let octave = sounder_core::midi::BEND_CENTER + 2_048;
+        synth.control(ControlKind::NoteBend(60), octave);
+        render(&mut synth, 4_800);
+        let plain = crossings(&render(&mut synth, RATE as usize));
+        synth.control(ControlKind::NoteBend(69), octave);
+        let bent = crossings(&render(&mut synth, RATE as usize));
+        assert!((439..=441).contains(&plain), "{plain}");
+        assert!((878..=882).contains(&bent), "{bent}");
     }
 
     #[test]

@@ -101,7 +101,9 @@ fn source_color(source: usize) -> Color32 {
         s2::SRC_AMP_ENV..=s2::SRC_MOD_ENV => Color32::from_rgb(240, 160, 60),
         s2::SRC_LFO1 | 5 => Color32::from_rgb(80, 200, 140),
         s2::SRC_VELOCITY | s2::SRC_KEY => Color32::from_rgb(180, 130, 240),
-        s2::SRC_MOD_WHEEL..=s2::SRC_NOTE_SLIDE => Color32::from_rgb(90, 170, 240),
+        s2::SRC_MOD_WHEEL..=s2::SRC_NOTE_SLIDE | s2::SRC_NOTE_BEND => {
+            Color32::from_rgb(90, 170, 240)
+        }
         s2::SRC_RANDOM => Color32::from_rgb(230, 110, 140),
         _ => Color32::from_rgb(200, 200, 90),
     }

@@ -380,6 +380,8 @@ pub struct ClipEditorUi {
     lane: Lane,
     /// The controller number of the "CC" lane choice.
     cc: u8,
+    /// The key of the "Key pressure" lane choice (polyphonic aftertouch).
+    pressure_key: u8,
     control_drag: Option<ControlDrag>,
     /// The largest change of a humanize: ticks and velocity.
     humanize: (f64, u8),
@@ -482,6 +484,7 @@ impl Default for ClipEditorUi {
             ghosts: true,
             lane: Lane::Velocity,
             cc: 74,
+            pressure_key: 60,
             control_drag: None,
             humanize: (20.0, 10),
             drum_piano_roll: false,

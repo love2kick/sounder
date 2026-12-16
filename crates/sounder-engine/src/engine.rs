@@ -182,6 +182,9 @@ pub enum Command {
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
+    /// Play a drum pad of the window on a track (track, pitch, velocity).
+    /// Velocity 0 ends the note. It plays, repeats and records like the MIDI input.
+    PadNote(TrackId, u8, u8),
     /// Set the note repeat of a track: the step length in ticks, 0 for off.
     /// The held live notes play again at each step while the transport plays.
     NoteRepeat(TrackId, f64),
@@ -986,6 +989,9 @@ impl Engine {
                 }
                 Command::TrackNote(track, pitch, velocity) => {
                     self.graph.track_note(track, pitch, velocity);
+                }
+                Command::PadNote(track, pitch, velocity) => {
+                    self.graph.pad_note(track, pitch, velocity);
                 }
                 Command::NoteRepeat(track, rate) => self.graph.set_note_repeat(track, rate),
             }
@@ -2004,6 +2010,7 @@ mod tests {
         track.midi_output = Some(MidiOutputRoute {
             port: Some("synth".into()),
             channel: 9,
+            mpe: false,
         });
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
         let mut graph = crate::graph::compile(&project, 48_000);
@@ -2206,6 +2213,31 @@ mod tests {
             sent.windows(2).all(|w| w[0].time <= w[1].time),
             "time order"
         );
+    }
+
+    #[test]
+    fn pad_notes_and_their_repeats_are_recorded() {
+        let mut project = synth_project();
+        project.track_mut(TrackId(1)).unwrap().armed = true;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        // A sixteenth note is 240 ticks of 25 frames: 6000 frames, 125 ms at 48 kHz.
+        handle.send(Command::NoteRepeat(TrackId(1), 240.0)).unwrap();
+        handle.send(Command::PadNote(TrackId(1), 36, 100)).unwrap();
+        for n in 1..=30 {
+            block_at(&mut engine, n * 10 * MS);
+        }
+        let starts = std::iter::from_fn(|| handle.pop_status())
+            .filter(|s| {
+                matches!(
+                    s,
+                    Status::Recorded(_, event)
+                        if event.step && matches!(event.event, MidiEvent::NoteOn { pitch: 36, .. })
+                )
+            })
+            .count();
+        // The press and two repeats in 300 ms while the transport is stopped.
+        assert_eq!(starts, 3);
     }
 
     #[test]

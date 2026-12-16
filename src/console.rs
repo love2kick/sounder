@@ -270,7 +270,7 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   monitor <TRACK> in|auto|off  Play the input (MIDI or input channels) always, when armed, or never.
   midiroute <TRACK> in all|keyboard|<N> [CH|all|mpe]   Set the MIDI input port and channel.
                       `mpe`: an MPE controller (channel 1 for all notes, 2 to 16 one note each).
-  midiroute <TRACK> out off|all|<N> [CH]           Set the MIDI output port and channel.
+  midiroute <TRACK> out off|all|<N> [CH|mpe]       Set the MIDI output port and channel (mpe: a channel per note).
   sendout <TRACK> on|off   Send the MIDI events of a track to all output ports on channel 1.
   clock <N> on|off    Send the MIDI clock to output port N.
   follow <N>|off      Follow the MIDI clock of input port N: tempo, start, stop, position.
@@ -651,8 +651,8 @@ pub enum ConsoleCommand {
     /// Set the MIDI input of a track: the port, the channel (from 0, `None`
     /// for all) and the MPE switch.
     InputRoute(TrackId, PortChoice, Option<u8>, bool),
-    /// Set the MIDI output of a track: the port (`None` for off) and the channel (from 0).
-    OutputRoute(TrackId, Option<PortChoice>, u8),
+    /// Set the MIDI output of a track: the port (`None` for off), the channel (from 0) and MPE.
+    OutputRoute(TrackId, Option<PortChoice>, u8, bool),
     /// Send the MIDI events of a track to all output ports on channel 1, or stop it.
     SendOut(TrackId, bool),
     /// Send the MIDI clock to output port N (from 0), or stop it.
@@ -1581,15 +1581,25 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::InputRoute(parse_track(track)?, parse_port_choice(port)?, channel, mpe)
         }
         ("midiroute", [track, "out", "off"]) => {
-            ConsoleCommand::OutputRoute(parse_track(track)?, None, 0)
+            ConsoleCommand::OutputRoute(parse_track(track)?, None, 0, false)
         }
         ("midiroute", [track, "out", port, rest @ ..]) if rest.len() <= 1 => {
-            let channel = rest.first().map(|c| parse_channel(c)).transpose()?;
+            let mpe = rest == ["mpe"];
+            let channel = rest
+                .first()
+                .filter(|_| !mpe)
+                .map(|c| parse_channel(c))
+                .transpose()?;
             let port = parse_port_choice(port)?;
             if port == PortChoice::Keyboard {
                 return Err("The computer keyboard is an input.".into());
             }
-            ConsoleCommand::OutputRoute(parse_track(track)?, Some(port), channel.unwrap_or(0))
+            ConsoleCommand::OutputRoute(
+                parse_track(track)?,
+                Some(port),
+                channel.unwrap_or(0),
+                mpe,
+            )
         }
         ("sendout", [track, state]) => {
             ConsoleCommand::SendOut(parse_track(track)?, parse_on_off(state)?)
@@ -3278,7 +3288,17 @@ mod tests {
             Ok(Some(ConsoleCommand::OutputRoute(
                 TrackId(3),
                 Some(PortChoice::All),
-                15
+                15,
+                false
+            )))
+        );
+        assert_eq!(
+            parse("midiroute 3 out all mpe"),
+            Ok(Some(ConsoleCommand::OutputRoute(
+                TrackId(3),
+                Some(PortChoice::All),
+                0,
+                true
             )))
         );
         assert!(parse("midiroute 3 out keyboard").is_err());

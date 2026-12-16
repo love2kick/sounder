@@ -205,6 +205,11 @@ pub struct SongModel {
     /// The scale of the project, or `None` for no scale. The clip editor
     /// and the MIDI tools use it.
     pub scale: Option<ProjectScale>,
+    /// Tells if an arrangement loop recording keeps only the notes of the
+    /// last pass. If not (the default), it keeps the notes of all passes.
+    pub last_pass_only: bool,
+    /// The number of the last "Capture MIDI" clip, for the clip names.
+    pub captures: u32,
 }
 
 /// The scale of a project: a root note and a scale.

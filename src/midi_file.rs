@@ -5,6 +5,11 @@
 //! the end of the last event, rounded up to a whole bar of 4/4. The write
 //! makes a file of type 0 with 960 ticks for each quarter note (the tick of
 //! Sounder), the tempo, the time signature, the notes and the controller values.
+//!
+//! MPE: a clip with note bends or note slides goes out as an MPE file (lower
+//! zone, a channel from 2 to 16 for each note, see [`MpeOutput`]). A file with
+//! notes on two or more channels from 2 to 16 and a pitch bend on such a
+//! channel reads as MPE: the bend, CC 74 and pressure of a channel belong to its last note.
 
 use std::path::Path;
 
@@ -12,8 +17,10 @@ use midly::num::{u4, u7, u14, u15, u24, u28};
 use midly::{
     Format, Header, MetaMessage, MidiMessage, PitchBend, Smf, Timing, TrackEvent, TrackEventKind,
 };
+use sounder_core::midi::MidiEvent;
 use sounder_core::midi::{ControlKind, ControlPoint};
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_engine::{MidiMessage as EngineMessage, MpeOutput};
 use sounder_model::{MidiClip, Note};
 
 /// The file name extensions of MIDI files, in lower case.
@@ -54,9 +61,12 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
     let mut tempo = None;
     let mut name = None;
     let mut end = 0.0_f64;
+    let mpe = is_mpe(&smf);
     for track in &smf.tracks {
         // The notes that play: channel, key, start tick and velocity.
         let mut open: Vec<(u8, u8, f64, u8)> = Vec::new();
+        // The last note of each channel, for the MPE values.
+        let mut channel_note: [Option<u8>; 16] = [None; 16];
         let mut tick: u64 = 0;
         for event in track {
             tick += u64::from(u32::from(event.delta));
@@ -86,12 +96,31 @@ pub fn read(bytes: &[u8]) -> Result<MidiFile, String> {
                         MidiMessage::NoteOn { key, vel } if u8::from(vel) > 0 => {
                             note_end(u8::from(key), &mut open, &mut notes);
                             open.push((channel, u8::from(key), at, u8::from(vel)));
+                            channel_note[usize::from(channel & 0x0f)] = Some(u8::from(key));
                         }
                         MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
                             note_end(u8::from(key), &mut open, &mut notes);
                         }
                         other => {
-                            if let Some((kind, value)) = control(other) {
+                            let member = mpe && channel != 0;
+                            let note = channel_note[usize::from(channel & 0x0f)].filter(|_| member);
+                            if let Some((kind, value)) = control(other)
+                                // A value of a member channel before its first note has no note.
+                                && (!member || note.is_some())
+                            {
+                                let kind = match (note, kind) {
+                                    (Some(pitch), ControlKind::PitchBend) => {
+                                        ControlKind::NoteBend(pitch)
+                                    }
+                                    (
+                                        Some(pitch),
+                                        ControlKind::Cc(sounder_core::midi::CC_SLIDE),
+                                    ) => ControlKind::NoteSlide(pitch),
+                                    (Some(pitch), ControlKind::ChannelPressure) => {
+                                        ControlKind::PolyPressure(pitch)
+                                    }
+                                    _ => kind,
+                                };
                                 controls.push(ControlPoint {
                                     tick: at,
                                     kind,
@@ -144,6 +173,26 @@ pub fn load(path: &Path) -> Result<MidiFile, String> {
     read(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Tell if a file is an MPE file: notes on two or more channels from 2 to 16
+/// and a pitch bend on one of them.
+fn is_mpe(smf: &Smf<'_>) -> bool {
+    let mut note_channels = 0u16;
+    let mut bend_channels = 0u16;
+    for event in smf.tracks.iter().flatten() {
+        if let TrackEventKind::Midi { channel, message } = event.kind {
+            let bit = 1u16 << u8::from(channel);
+            match message {
+                MidiMessage::NoteOn { .. } => note_channels |= bit,
+                MidiMessage::PitchBend { .. } => bend_channels |= bit,
+                _ => {}
+            }
+        }
+    }
+    // Channel 1 (bit 0) is the master channel.
+    let members = note_channels & !1;
+    members.count_ones() >= 2 && bend_channels & members != 0
+}
+
 /// Give the controller kind and value of a channel message, or `None` for other messages.
 fn control(message: MidiMessage) -> Option<(ControlKind, u16)> {
     Some(match message {
@@ -167,8 +216,8 @@ fn control(message: MidiMessage) -> Option<(ControlKind, u16)> {
 fn control_message(point: &ControlPoint) -> MidiMessage {
     let byte = |value: u16| u7::new(value.min(127) as u8);
     match point.kind {
-        // A file of one channel has no MPE: a note bend becomes the channel
-        // bend, a note slide becomes CC 74.
+        // The plain file has one channel: a note bend becomes the channel
+        // bend, a note slide becomes CC 74. A clip with them goes out as MPE (`mpe_events`).
         ControlKind::PitchBend | ControlKind::NoteBend(_) => MidiMessage::PitchBend {
             bend: PitchBend(u14::new(point.value.min(0x3fff))),
         },
@@ -197,10 +246,15 @@ pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) 
     // Each event: tick, order at the same tick, kind. Controller values come
     // first, then note ends, then note starts: a note end and a new start of
     // the same key at the same tick stay in the right order.
-    let mut events: Vec<(u64, u8, TrackEventKind<'_>)> = Vec::new();
-    let channel = u4::new(0);
     let tick = |ticks: f64| ticks.max(0.0).round() as u64;
-    for point in clip.controls() {
+    let mpe = clip
+        .controls()
+        .iter()
+        .any(|c| matches!(c.kind, ControlKind::NoteBend(_) | ControlKind::NoteSlide(_)));
+    let mut events: Vec<(u64, u8, TrackEventKind<'_>)> =
+        if mpe { mpe_events(clip) } else { Vec::new() };
+    let channel = u4::new(0);
+    for point in clip.controls().iter().filter(|_| !mpe) {
         let message = control_message(point);
         events.push((
             tick(point.tick),
@@ -208,7 +262,7 @@ pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) 
             TrackEventKind::Midi { channel, message },
         ));
     }
-    for note in clip.notes() {
+    for note in clip.notes().iter().filter(|_| !mpe) {
         let key = u7::new(note.pitch & 0x7f);
         let start = TrackEventKind::Midi {
             channel,
@@ -265,6 +319,103 @@ pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) 
     bytes
 }
 
+/// Give the events of an MPE file of a clip: tick, order at the same tick and kind.
+///
+/// At the same tick, note ends come first, then note starts, then the
+/// controller values, so a bend at a note start goes to the channel of that note.
+fn mpe_events(clip: &MidiClip) -> Vec<(u64, u8, TrackEventKind<'static>)> {
+    let tick = |ticks: f64| ticks.max(0.0).round() as u64;
+    let mut timed: Vec<(u64, u8, MidiEvent)> = Vec::new();
+    for note in clip.notes() {
+        let start = MidiEvent::NoteOn {
+            pitch: note.pitch,
+            velocity: note.velocity.clamp(1, 127),
+        };
+        timed.push((tick(note.start), 1, start));
+        let end = MidiEvent::NoteOff { pitch: note.pitch };
+        timed.push((tick(note.start + note.length), 0, end));
+    }
+    for point in clip.controls() {
+        let event = MidiEvent::Control {
+            kind: point.kind,
+            value: point.value,
+        };
+        timed.push((tick(point.tick), 2, event));
+    }
+    timed.sort_by_key(|(at, order, _)| (*at, *order));
+    let mut output = MpeOutput::default();
+    let mut events = Vec::new();
+    for (at, order, event) in timed {
+        for message in output.messages(event).into_iter().flatten() {
+            if let Some(kind) = file_event(message) {
+                events.push((at, order, kind));
+            }
+        }
+    }
+    events
+}
+
+/// Give the file event of an engine channel message, or `None` for a system message.
+fn file_event(message: EngineMessage) -> Option<TrackEventKind<'static>> {
+    let byte = |value: u8| u7::new(value & 0x7f);
+    let (channel, message) = match message {
+        EngineMessage::NoteOn {
+            channel,
+            pitch,
+            velocity,
+        } => (
+            channel,
+            MidiMessage::NoteOn {
+                key: byte(pitch),
+                vel: byte(velocity),
+            },
+        ),
+        EngineMessage::NoteOff { channel, pitch } => (
+            channel,
+            MidiMessage::NoteOff {
+                key: byte(pitch),
+                vel: u7::new(64),
+            },
+        ),
+        EngineMessage::ControlChange {
+            channel,
+            controller,
+            value,
+        } => (
+            channel,
+            MidiMessage::Controller {
+                controller: byte(controller),
+                value: byte(value),
+            },
+        ),
+        EngineMessage::PitchBend { channel, value } => (
+            channel,
+            MidiMessage::PitchBend {
+                bend: PitchBend(u14::new(value.min(0x3fff))),
+            },
+        ),
+        EngineMessage::ChannelPressure { channel, value } => {
+            (channel, MidiMessage::ChannelAftertouch { vel: byte(value) })
+        }
+        EngineMessage::PolyPressure {
+            channel,
+            pitch,
+            value,
+        } => (
+            channel,
+            MidiMessage::Aftertouch {
+                key: byte(pitch),
+                vel: byte(value),
+            },
+        ),
+        _ => return None,
+    };
+    Some(TrackEventKind::Midi {
+        channel: u4::new(channel & 0x0f),
+        message,
+    })
+}
+
 /// Give the tick distance from `last` to `at`, limited to the 28-bit range of a MIDI file.
 fn delta(at: u64, last: u64) -> u32 {
     (at - last).min(0x0fff_ffff) as u32
@@ -318,6 +469,34 @@ mod tests {
         assert_eq!(file.clip, clip);
         assert_eq!(file.name.as_deref(), Some("Bass"));
         assert!((file.tempo.unwrap() - 128.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn mpe_clip_goes_through_a_file() {
+        let point = |tick: f64, kind: ControlKind, value: u16| ControlPoint { tick, kind, value };
+        let clip = MidiClip::new(
+            vec![note(0.0, 960.0, 60, 100), note(0.0, 960.0, 64, 90)],
+            3_840.0,
+            true,
+        )
+        .with_controls(vec![
+            point(240.0, ControlKind::NoteBend(64), 10_000),
+            point(480.0, ControlKind::NoteSlide(60), 90),
+            point(600.0, ControlKind::PolyPressure(60), 40),
+            point(700.0, ControlKind::Cc(1), 20),
+        ]);
+        let bytes = write(&clip, 120.0, TimeSignature::default(), "MPE");
+        let file = read(&bytes).unwrap();
+        assert_eq!(file.clip.notes(), clip.notes());
+        // The write sets the bend of each note channel to the center at the note start.
+        let kept: Vec<ControlPoint> = file
+            .clip
+            .controls()
+            .iter()
+            .filter(|p| !(p.tick == 0.0 && matches!(p.kind, ControlKind::NoteBend(_))))
+            .copied()
+            .collect();
+        assert_eq!(kept, clip.controls());
     }
 
     #[test]

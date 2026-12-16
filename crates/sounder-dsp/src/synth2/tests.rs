@@ -239,6 +239,11 @@ fn every_source_reaches_a_target() {
     for m in 0..MACROS {
         octave_up(SRC_MACRO1 + m, &[(MACRO1 + m, 1.0)], none);
     }
+    // Half of the note bend moves the note up 24 semitones (source 0.5): an
+    // amount of -50 % on the transpose (-12 semitones) leaves one octave.
+    octave_up(SRC_NOTE_BEND, &[(slot_param(0, AMOUNT), -0.5)], &|s| {
+        s.control(ControlKind::NoteBend(57), 12_288)
+    });
     // A square LFO with a free rate of 0.01 Hz stays at 1 for 50 s.
     for (i, first) in [LFO1, LFO2].into_iter().enumerate() {
         octave_up(

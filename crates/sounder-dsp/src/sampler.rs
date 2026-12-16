@@ -179,7 +179,8 @@ impl Instrument for Sampler {
             let gain = voice.state.amp.next_level() * voice.state.velocity * end_gain;
             out.0 += (l0 + (l1 - l0) * fraction) * gain;
             out.1 += (r0 + (r1 - r0) * fraction) * gain;
-            let semitones = f64::from(voice.state.note) - root + bend;
+            let note_bend = f64::from(self.expression.note_bend(voice.state.note));
+            let semitones = f64::from(voice.state.note) - root + bend + note_bend;
             voice.position += 2.0_f64.powf(semitones / 12.0);
         }
         (out.0 * volume, out.1 * volume)

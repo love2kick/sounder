@@ -365,6 +365,16 @@ pub struct ProjectFile {
     /// The project scale (version 10 and later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<crate::song::ProjectScale>,
+    /// Tells if a loop recording keeps only the last pass. Older files: all passes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_pass_only: bool,
+    /// The number of the last "Capture MIDI" clip. Older files: 0.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub captures: u32,
+}
+
+fn is_zero_count(value: &u32) -> bool {
+    *value == 0
 }
 
 fn is_center(value: &f32) -> bool {
@@ -529,6 +539,8 @@ impl ProjectFile {
             grooves: project.song().grooves.clone(),
             master_automation: project.song().master_automation.clone(),
             scale: project.song().scale,
+            last_pass_only: project.song().last_pass_only,
+            captures: project.song().captures,
         };
         (file, warnings)
     }
@@ -720,6 +732,8 @@ impl ProjectFile {
         song.signatures = self.signature_changes;
         song.grooves = self.grooves;
         song.master_automation = self.master_automation;
+        song.last_pass_only = self.last_pass_only;
+        song.captures = self.captures;
         song.scale = self.scale;
         song.sort();
         LoadedProject {
@@ -1538,6 +1552,7 @@ mod tests {
         track.midi_output = Some(MidiOutputRoute {
             port: Some("Synth".into()),
             channel: 3,
+            mpe: false,
         });
         let (mut file, _) = ProjectFile::new(&project, transport(), None);
         file.midi_map = vec![MidiMapping {
@@ -1557,6 +1572,22 @@ mod tests {
         assert_eq!(track.midi_output.as_ref().unwrap().channel, 3);
         assert_eq!(loaded.midi_map, file.midi_map);
         assert_eq!(loaded.key_map, file.key_map);
+    }
+
+    #[test]
+    fn record_settings_of_the_song_are_saved() {
+        let mut project = Project::new();
+        project.song_mut().last_pass_only = true;
+        project.song_mut().captures = 7;
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        assert!(loaded.project.song().last_pass_only);
+        assert_eq!(loaded.project.song().captures, 7);
+        // The defaults are not written.
+        let (file, _) = ProjectFile::new(&Project::new(), transport(), None);
+        let text = file.to_text().unwrap();
+        assert!(!text.contains("last_pass_only") && !text.contains("captures"));
     }
 
     #[test]

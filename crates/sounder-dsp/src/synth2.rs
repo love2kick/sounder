@@ -280,7 +280,7 @@ const UNISON_STEPS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
 ///
 /// Ranges: envelopes, velocity, mod wheel, aftertouch, note pressure, note
 /// slide and macros from 0 to 1. LFOs, key (-1 at C-1 to 1 at G9), pitch
-/// bend and random (a new value for each note) from -1 to 1.
+/// bend, note bend and random (a new value for each note) from -1 to 1.
 pub const SOURCE_NAMES: &[&str] = &[
     "Off",
     "Amp env",
@@ -304,10 +304,11 @@ pub const SOURCE_NAMES: &[&str] = &[
     "Macro 6",
     "Macro 7",
     "Macro 8",
+    "Note bend",
 ];
 
 /// The number of sources, with "Off".
-const SOURCES: usize = 22;
+const SOURCES: usize = 23;
 
 /// Source step: the amp envelope.
 pub const SRC_AMP_ENV: usize = 1;
@@ -335,6 +336,9 @@ pub const SRC_NOTE_SLIDE: usize = 12;
 pub const SRC_RANDOM: usize = 13;
 /// Source step: macro 1. Macros 2 to 8 follow.
 pub const SRC_MACRO1: usize = 14;
+/// Source step: the pitch bend of the note (MPE), from -1 to 1 over the MPE range.
+/// It is after the macros, so the steps of saved projects stay the same.
+pub const SRC_NOTE_BEND: usize = 22;
 
 /// The parameters that the matrix can modulate, in the order of the target steps after "Off".
 pub const TARGETS: [usize; 47] = [
@@ -1131,6 +1135,8 @@ struct Frame<'a> {
     mono_lfos: [f32; 2],
     note_pressure: &'a [f32; 128],
     note_slide: &'a [f32; 128],
+    /// The pitch bend of each note in semitones (MPE).
+    note_bend: &'a [f32; 128],
     /// The unison copies of each oscillator without modulation.
     copies: &'a [Copies; OSCILLATORS],
     oscs: &'a [OscPlan; OSCILLATORS],
@@ -1635,6 +1641,7 @@ impl SynthVoice {
             SRC_NOTE_PRESSURE => frame.note_pressure[note],
             SRC_NOTE_SLIDE => frame.note_slide[note],
             SRC_RANDOM => self.random,
+            SRC_NOTE_BEND => frame.note_bend[note] / MPE_BEND_RANGE,
             macro_step => base[MACRO1 + (macro_step - SRC_MACRO1).min(MACROS - 1)],
         };
 
@@ -2130,6 +2137,7 @@ impl Instrument for Synth2 {
             mono_lfos,
             note_pressure: &self.note_pressure,
             note_slide: &self.note_slide,
+            note_bend: &self.note_bend,
             copies: &self.copies,
             oscs: &self.oscs,
             filters: &self.filters,

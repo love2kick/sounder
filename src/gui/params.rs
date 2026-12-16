@@ -437,6 +437,24 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
+        // Map mode: the controls with a MIDI target have a frame, a click starts their learn.
+        if let Some(learn) = learn.filter(|_| self.controller.map_mode()) {
+            let waiting = self.controller.learn_waiting() == Some(learn);
+            let color = if waiting {
+                egui::Color32::YELLOW
+            } else {
+                egui::Color32::from_rgb(90, 150, 255)
+            };
+            ui.painter().rect_stroke(
+                response.rect.expand(1.0),
+                3.0,
+                egui::Stroke::new(1.5, color),
+                egui::StrokeKind::Outside,
+            );
+            if response.clicked() {
+                actions.push(Action::Learn(learn));
+            }
+        }
         let mapping = self.target.mapping;
         response.context_menu(|ui| {
             control_menu(ui, self.controller, id, info, learn, &action, actions);

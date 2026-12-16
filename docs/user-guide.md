@@ -297,6 +297,10 @@ Sounder connects MIDI controllers and computer keys to controls:
 - **Key map**: right-click the same controls, then click "Map computer key".
   Press a key on the computer keyboard. Letters, digits, the function keys
   and other keys without Ctrl, Alt or Shift are possible. Esc stops the wait.
+- **Map mode**: click "Map mode" in the MIDI window. The device knobs with a
+  MIDI target get a blue frame. Click a knob (the frame becomes yellow), then
+  move a controller. Map more knobs the same way. Click "Map mode" again to
+  stop.
 
 A mapped key acts in all views when no text field has the focus:
 
@@ -990,6 +994,10 @@ Lanes below the notes:
 - Controller lane: a value holds until the next value. Double-click an empty
   place to add a value. Double-click or right-click a point to remove it.
   Drag a point to move it. Drag an empty place to draw values on the grid.
+  Shift and a drag on an empty place draw a ramp: a straight line of values
+  from the press point to the pointer, one value each 1/64 note.
+- "Key pressure" in the lane menu shows the polyphonic aftertouch of one key.
+  Set the key in the field next to it.
 - Drag the line between the notes and the lane to change the lane height.
   Sounder keeps the height in the settings.
 
@@ -1067,7 +1075,9 @@ selection. "Replace the notes in the range" removes the old notes there first.
 Step input puts notes into the clip one grid step at a time while the
 transport stops.
 
-1. Arm the track of the clip.
+1. Arm the track of the clip, or another MIDI track with your keyboard. If
+   the track of the clip is armed, only its notes go in. Else the notes of
+   all armed tracks go in.
 2. Click "Step" in the toolbar (Ctrl+Shift+E). The insert marker becomes a
    yellow band of one step. Click in the notes to move it.
 3. Play a note or a chord on a MIDI keyboard or the computer keyboard piano.
@@ -1140,16 +1150,25 @@ Each MIDI track has these MIDI settings (mixer strip):
   record them as "Note bend", "Note slide" and "Key pressure" of the note (the
   "CC…" lane menu shows them). Plugins get them as note expressions. The
   synth uses them (see "Synth" below): the note bend moves the pitch of its
-  note, and the matrix reads the slide and the pressure. The other built-in
-  instruments do not use them. A MIDI output and a MIDI file get them as
-  channel values.
+  note, and the matrix reads the note bend, the slide and the pressure.
+  Synth (classic) and the sampler use the note bend. The drum machine does
+  not use them.
 - Out: the output port ("None", "All ports" or one open port) and the
-  channel. The track sends its notes and controller values there.
+  channel. The track sends its notes and controller values there. "MPE"
+  sends each note on its own channel from 2 to 16 with its bend, slide (CC 74)
+  and pressure. Channel 1 gets the values of the whole track. Console:
+  `midiroute <TRACK> out all mpe`.
+- MIDI files: a clip with note bends or note slides goes out as an MPE file.
+  A file with notes on two or more channels from 2 to 16 and a pitch bend on
+  such a channel reads as MPE.
 
 Open more than one MIDI port in the MIDI window or in the Settings. A click
 on a port name opens or closes it. "Clock" sends the MIDI clock, start, stop
 and the song position to an output port. "Follow clock" makes Sounder follow
-the tempo, start, stop and song position of one input port.
+the tempo, start, stop and song position of one input port. After a start
+or a song position, Sounder also follows the beat: at each quarter note it
+changes the tempo by at most 3 % until it is on the beat of the clock. A
+distance of a quarter note or more makes it jump to the clock position.
 
 A controller (CC) with a MIDI learn connection changes only the learned
 value: it does not go to the tracks. The project file keeps the MIDI learn
@@ -1161,7 +1180,7 @@ connections.
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
 | ● (transport bar)       | Start or stop the arrangement recording (Ctrl+R). |
-| ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. |
+| ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. A track with no session clip that plays records its controller values into the timeline MIDI clip at the play position. |
 | Record ⏷ (transport bar) | All options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
@@ -1456,10 +1475,12 @@ The toolbar and the menus:
 
 Note repeat: click "Repeat 1/16" under the pads. Then hold a pad, a key of
 the computer keyboard or a key of a MIDI keyboard: the note plays again at
-each step while the transport plays. The step length of the view sets the
-rate (for example "Repeat 1/32" with 1/32 steps). Only one track repeats at a
-time. The repeat is not part of the project. A recording keeps the notes that
-you played, not the repeats. Console: `noterepeat <TRACK> <GRID|off>`.
+each step. While the transport stops, the repeats start at the press. The
+step length of the view sets the rate (for example "Repeat 1/32" with 1/32
+steps). Only one track repeats at a time. The repeat is not part of the
+project. A recording keeps the repeats like played notes. A click on a pad
+also records when the track records (a slot, the arrangement, the overdub,
+"Capture MIDI" or the step input). Console: `noterepeat <TRACK> <GRID|off>`.
 
 In the Session view, a slot with a MIDI clip shows a small picture of its
 content at the bottom: the steps of each used pad on a drum track, else the
@@ -1479,10 +1500,10 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 | Effect      | Function |
 |-------------|----------|
-| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate. On the beat grid while the transport plays. The style "Repeat" plays all held notes again at each step: a note repeat for drum pads (presets "Note repeat 16ths" and "Note repeat 32nds"). |
+| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate, swing (each second step comes later, 0 to 75 % of a step), retrigger (Off; Note: each new note starts the pattern again; Beat: the pattern starts again at each quarter note). On the beat grid while the transport plays. The style "Repeat" plays all held notes again at each step: a note repeat for drum pads (presets "Note repeat 16ths" and "Note repeat 32nds"). |
 | Chord       | Adds up to three notes at fixed intervals (−24 to +24 semitones, 0 adds no note). |
 | Scale       | Moves each note to the nearest note of a scale (root and scale). |
-| Note length | Gives each note a fixed length (1/32 to 1 bar). |
+| Note length | Gives each note a fixed length (1/32 to 1 bar) times the gate (5 to 200 %). |
 | Velocity    | Maps the velocities into a range (low, high) with a random part. |
 | Random      | Changes the pitch by chance: chance, range in semitones, direction. |
 
@@ -2580,7 +2601,7 @@ MIDI:
 | `arm <TRACK> on\|off`            | Arm a track for recording. More than one track can be armed. |
 | `monitor <TRACK> in\|auto\|off`  | Play the input (MIDI or input channels) always, when armed, or never. |
 | `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all\|mpe]` | Set the MIDI input port and channel of a track. `mpe`: an MPE controller. |
-| `midiroute <TRACK> out off\|all\|<N> [CH]` | Set the MIDI output port and channel of a track. |
+| `midiroute <TRACK> out off\|all\|<N> [CH\|mpe]` | Set the MIDI output port and channel of a track. `mpe`: a channel for each note. |
 | `sendout <TRACK> on\|off`        | Send the MIDI of a track to all output ports on channel 1, or stop it. |
 | `clock <N> on\|off`              | Send the MIDI clock to output port N.                     |
 | `follow <N>\|off`                | Follow the MIDI clock of input port N.                    |

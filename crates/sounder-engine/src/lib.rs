@@ -48,7 +48,9 @@ pub use engine::{
 };
 pub use graph::{RenderGraph, compile, compile_with};
 pub use input::InputStats;
-pub use midi::{ALL_PORTS, MidiBytes, MidiClock, MidiMessage, NO_PORT, TimedMidi};
+pub use midi::{
+    ALL_PORTS, MidiBytes, MidiClock, MidiMessage, MpeInput, MpeOutput, NO_PORT, TimedMidi,
+};
 pub use midi_clock::ClockSettings;
 pub use midi_fx::midi_effect_params;
 pub use mixer::{ChannelParam, MeterLevels};

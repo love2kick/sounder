@@ -290,6 +290,18 @@ impl MidiClip {
         }
     }
 
+    /// Give a copy with the hidden notes (after the clip end) moved by `ticks`.
+    ///
+    /// An edit that inserts or deletes time before the clip end moves them, so
+    /// they stay after the new end at the same distance.
+    pub fn with_hidden_shifted(&self, ticks: f64) -> Self {
+        let mut clip = self.clone();
+        for note in &mut clip.hidden {
+            note.start += ticks;
+        }
+        clip
+    }
+
     /// Give a copy with the note starts moved to the nearest step of `step` ticks.
     ///
     /// The note lengths do not change. A note that moves to the clip end

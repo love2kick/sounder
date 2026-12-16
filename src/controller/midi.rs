@@ -41,6 +41,8 @@ pub(super) struct Learn {
     pub keys: Vec<(String, LearnTarget)>,
     /// The on or off state of each mapped key for targets that are not buttons.
     pub key_toggles: HashMap<String, bool>,
+    /// Tells if the map mode is on: a click on a control starts its MIDI learn.
+    pub map_mode: bool,
 }
 
 /// Give the parameter list of an instrument kind.
@@ -339,6 +341,20 @@ impl Controller {
         self.learn.key_waiting = None;
     }
 
+    /// Tell if the map mode is on: a click on a parameter control starts its
+    /// MIDI learn instead of a value change.
+    pub fn map_mode(&self) -> bool {
+        self.learn.map_mode
+    }
+
+    /// Turn the map mode on or off. Off also cancels a learn that waits.
+    pub fn set_map_mode(&mut self, on: bool) {
+        self.learn.map_mode = on;
+        if !on && self.learn.waiting.is_some() {
+            self.cancel_learn();
+        }
+    }
+
     /// The target that waits for a MIDI controller, or `None`.
     pub fn learn_waiting(&self) -> Option<LearnTarget> {
         self.learn.waiting
@@ -498,6 +514,19 @@ mod tests {
     use sounder_engine::{ChannelTarget, DeviceId};
 
     use super::*;
+
+    #[test]
+    fn map_mode_off_cancels_the_waiting_learn() {
+        let mut controller = crate::controller::offline_controller();
+        controller.set_map_mode(true);
+        assert!(controller.map_mode());
+        let target = LearnTarget::Volume(ChannelTarget::Master);
+        controller.start_learn(target);
+        assert_eq!(controller.learn_waiting(), Some(target));
+        controller.set_map_mode(false);
+        assert!(!controller.map_mode());
+        assert_eq!(controller.learn_waiting(), None);
+    }
 
     #[test]
     fn learned_volume_covers_silence_to_plus_six_db() {

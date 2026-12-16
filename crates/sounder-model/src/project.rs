@@ -176,6 +176,11 @@ pub struct MidiOutputRoute {
     pub port: Option<String>,
     /// The channel from 0 to 15.
     pub channel: u8,
+    /// Tells if the output is MPE (lower zone): channel 1 is the master
+    /// channel, each note goes out on its own channel from 2 to 16 with its
+    /// bend, slide (CC 74) and pressure. The channel setting is ignored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mpe: bool,
 }
 
 /// When a MIDI track plays its MIDI input.

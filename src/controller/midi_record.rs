@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sounder_core::midi::{ControlPoint, MidiEvent};
+use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
 use sounder_engine::{Command, FinishedRecording, Quantization, RecordedEvent, TrackId};
 use sounder_model::{
     ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, SlotClip, SlotModel,
@@ -53,6 +53,9 @@ pub(super) struct RecordState {
     open: HashMap<(TrackId, u8), OpenNote>,
     /// The overdub content that waits for the next clip update.
     pending: HashMap<(TrackId, usize), OverdubContent>,
+    /// The controller values of the overdub for timeline clips (no session
+    /// clip plays on the track), by clip, in content ticks.
+    pending_timeline: HashMap<ClipId, Vec<ControlPoint>>,
     last_update: Instant,
     /// The events that armed tracks played with no recording on, for "Capture MIDI".
     captured: HashMap<TrackId, Vec<RecordedEvent>>,
@@ -64,11 +67,6 @@ pub(super) struct RecordState {
     step_events: VecDeque<(u64, TrackId, MidiEvent)>,
     /// The number of the last step event.
     step_count: u64,
-    /// The number of the last "Capture MIDI" clip, for the clip names.
-    captures: u32,
-    /// Tells if an arrangement loop recording keeps the notes of all passes.
-    /// If not, it keeps only the last pass.
-    all_passes: bool,
     /// The index of the first event of the last loop pass in the events of
     /// the arrangement recording, for each track.
     pass_start: HashMap<TrackId, usize>,
@@ -97,13 +95,12 @@ impl Default for RecordState {
             overdub: false,
             open: HashMap::new(),
             pending: HashMap::new(),
+            pending_timeline: HashMap::new(),
             captured: HashMap::new(),
             step_events: VecDeque::new(),
             step_count: 0,
             recorded: Vec::new(),
             last_update: Instant::now(),
-            captures: 0,
-            all_passes: true,
             pass_start: HashMap::new(),
             count_in_beats: 0,
             started_transport: Vec::new(),
@@ -118,6 +115,7 @@ impl RecordState {
         self.takes.clear();
         self.open.clear();
         self.pending.clear();
+        self.pending_timeline.clear();
     }
 }
 
@@ -136,13 +134,14 @@ impl Controller {
 
     /// Tell if an arrangement loop recording keeps the notes of all passes.
     pub fn loop_record_all_passes(&self) -> bool {
-        self.record.all_passes
+        !self.project.song().last_pass_only
     }
 
     /// Set if an arrangement loop recording keeps the notes of all passes
     /// (`true`) or only the notes of the last pass (`false`).
     pub fn set_loop_record_all_passes(&mut self, all: bool) {
-        self.record.all_passes = all;
+        // A setting of the project file, not an undo step.
+        self.project.song_mut().last_pass_only = !all;
     }
 
     /// Give the grid step of the recording quantization in ticks, or `None`.
@@ -228,6 +227,11 @@ impl Controller {
             return;
         }
         if event.captured {
+            if self.record.overdub
+                && let MidiEvent::Control { kind, value } = event.event
+            {
+                self.overdub_timeline_control(track, event.tick, kind, value);
+            }
             let events = self.record.captured.entry(track).or_default();
             // A jump back (a loop wrap or a locate) starts a new pass: the old pass goes away.
             if events
@@ -401,7 +405,7 @@ impl Controller {
         let mut ids: Vec<TrackId> = takes.keys().copied().collect();
         ids.sort();
         for track in ids {
-            let first = if self.record.all_passes {
+            let first = if !self.project.song().last_pass_only {
                 0
             } else {
                 self.record.pass_start.get(&track).copied().unwrap_or(0)
@@ -525,10 +529,44 @@ impl Controller {
         }
     }
 
+    /// Keep a controller value of the overdub for the timeline MIDI clip of
+    /// `track` at `tick`, if one is there. Nothing happens else.
+    fn overdub_timeline_control(
+        &mut self,
+        track: TrackId,
+        tick: f64,
+        kind: ControlKind,
+        value: u16,
+    ) {
+        let Some(model) = self.project.track(track) else {
+            return;
+        };
+        let Some((id, content)) = model.clips.iter().find_map(|clip| match &clip.content {
+            TimelineContent::Midi(midi)
+                if tick >= midi.start && tick < midi.start + midi.length =>
+            {
+                let (_, content) = midi.clip.loop_position(tick - midi.start + midi.offset);
+                Some((clip.id, content))
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        self.record
+            .pending_timeline
+            .entry(id)
+            .or_default()
+            .push(ControlPoint {
+                tick: content,
+                kind,
+                value,
+            });
+    }
+
     /// Put the overdub content into the clips some times each second.
     pub(super) fn overdub_tick(&mut self) {
-        if !self.record.pending.is_empty() && self.record.last_update.elapsed() >= OVERDUB_INTERVAL
-        {
+        let waiting = !self.record.pending.is_empty() || !self.record.pending_timeline.is_empty();
+        if waiting && self.record.last_update.elapsed() >= OVERDUB_INTERVAL {
             self.apply_overdub();
         }
     }
@@ -538,10 +576,25 @@ impl Controller {
         self.record.last_update = Instant::now();
         let pending: Vec<((TrackId, usize), OverdubContent)> =
             self.record.pending.drain().collect();
-        if pending.is_empty() {
+        let timeline: Vec<(ClipId, Vec<ControlPoint>)> =
+            self.record.pending_timeline.drain().collect();
+        if pending.is_empty() && timeline.is_empty() {
             return;
         }
         self.checkpoint("Overdub", Some("overdub"));
+        for (id, controls) in &timeline {
+            self.project.change_clip(*id, |clip| {
+                if let TimelineContent::Midi(midi) = &mut clip.content {
+                    let mut all = midi.clip.controls().to_vec();
+                    all.extend_from_slice(controls);
+                    midi.clip = Arc::new(midi.clip.with_controls(all));
+                }
+            });
+        }
+        if pending.is_empty() {
+            self.rebuild_graph();
+            return;
+        }
         let step = self.record_step();
         let mut edited = Vec::new();
         for ((track, slot), (notes, controls)) in pending {
@@ -585,8 +638,9 @@ impl Controller {
 
     /// Give the name of the next capture clip: "Capture 1", "Capture 2" and so on.
     fn next_capture_name(&mut self) -> String {
-        self.record.captures += 1;
-        format!("Capture {}", self.record.captures)
+        let song = self.project.song_mut();
+        song.captures += 1;
+        format!("Capture {}", song.captures)
     }
 
     /// Make arrangement clips of the notes that the armed tracks played with
@@ -766,6 +820,38 @@ mod tests {
 
     fn off(pitch: u8) -> MidiEvent {
         MidiEvent::NoteOff { pitch }
+    }
+
+    #[test]
+    fn overdub_records_controls_into_the_timeline_clip() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let id = controller
+            .insert_timeline_midi_clip(track, 3_840.0, 3_840.0)
+            .unwrap();
+        controller.set_overdub(true);
+        let captured = |tick, value| RecordedEvent {
+            captured: true,
+            ..super::tests::event(
+                tick,
+                MidiEvent::Control {
+                    kind: ControlKind::Cc(1),
+                    value,
+                },
+                None,
+            )
+        };
+        // Before the clip: no clip takes the value.
+        controller.add_recorded(track, captured(100.0, 10));
+        controller.add_recorded(track, captured(4_000.0, 64));
+        controller.set_overdub(false);
+        let (_, clip) = controller.project.clip(id).unwrap();
+        let TimelineContent::Midi(midi) = &clip.content else {
+            panic!("a MIDI clip");
+        };
+        let controls = midi.clip.controls();
+        assert_eq!(controls.len(), 1);
+        assert_eq!((controls[0].tick, controls[0].value), (160.0, 64));
     }
 
     #[test]

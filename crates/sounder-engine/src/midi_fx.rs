@@ -55,7 +55,7 @@ const SCALE_NAMES: [&str; 13] = [
 ];
 
 /// The parameters of the arpeggiator.
-pub const ARP_PARAMS: [ParamInfo; 4] = [
+pub const ARP_PARAMS: [ParamInfo; 6] = [
     ParamInfo::stepped(
         "Style",
         &["Up", "Down", "Up and down", "Random", "As played", "Repeat"],
@@ -64,7 +64,21 @@ pub const ARP_PARAMS: [ParamInfo; 4] = [
     ParamInfo::stepped("Rate", &RATE_NAMES, 1),
     ParamInfo::linear("Octaves", 1.0, 4.0, 1.0, Unit::Integer),
     ParamInfo::linear("Gate", 0.05, 1.0, 0.5, Unit::Percent),
+    ParamInfo::linear("Swing", 0.0, 0.75, 0.0, Unit::Percent),
+    ParamInfo::stepped("Retrigger", &["Off", "Note", "Beat"], 0),
 ];
+
+/// Arpeggiator parameter index: the swing, the delay of each second step as a part of one step.
+const ARP_SWING: usize = 4;
+
+/// Arpeggiator parameter index: when the pattern starts again from its first note.
+const ARP_RETRIGGER: usize = 5;
+
+/// Retrigger value: each new held note starts the pattern again.
+const RETRIGGER_NOTE: usize = 1;
+
+/// Retrigger value: the pattern starts again at each beat (quarter note).
+const RETRIGGER_BEAT: usize = 2;
 
 /// The parameters of the chord effect: three intervals in semitones. 0 adds no note.
 pub const CHORD_PARAMS: [ParamInfo; 3] = [
@@ -80,11 +94,10 @@ pub const SCALE_PARAMS: [ParamInfo; 2] = [
 ];
 
 /// The parameters of the note length effect.
-pub const LENGTH_PARAMS: [ParamInfo; 1] = [ParamInfo::stepped(
-    "Length",
-    &["1/32", "1/16", "1/8", "1/4", "1/2", "1 bar"],
-    2,
-)];
+pub const LENGTH_PARAMS: [ParamInfo; 2] = [
+    ParamInfo::stepped("Length", &["1/32", "1/16", "1/8", "1/4", "1/2", "1 bar"], 2),
+    ParamInfo::linear("Gate", 0.05, 2.0, 1.0, Unit::Percent),
+];
 
 /// The parameters of the velocity effect.
 pub const VELOCITY_PARAMS: [ParamInfo; 3] = [
@@ -179,6 +192,10 @@ struct Arpeggiator {
     left: f64,
     /// The grid step of the last note while the transport plays.
     grid_index: Option<i64>,
+    /// The beat of the last pattern start while the transport plays (retrigger "Beat").
+    beat_index: Option<i64>,
+    /// Tells if the next step while the transport is stopped is a second (swung) step.
+    odd: bool,
     /// The frames until the next note while the transport is stopped.
     countdown: f64,
     random: Random,
@@ -195,6 +212,8 @@ impl Default for Arpeggiator {
             sounding_len: 0,
             left: 0.0,
             grid_index: None,
+            beat_index: None,
+            odd: false,
             countdown: 0.0,
             random: Random::new(0x5eed),
         }
@@ -210,10 +229,14 @@ impl Arpeggiator {
         frame: &TransportFrame,
     ) {
         let mut first = false;
+        let retrigger = param(params, &ARP_PARAMS, ARP_RETRIGGER) as usize;
         for event in input.events() {
             match *event {
                 MidiEvent::NoteOn { pitch, velocity } => {
                     first |= self.held_len == 0;
+                    if retrigger == RETRIGGER_NOTE {
+                        self.step = 0;
+                    }
                     self.hold(pitch, velocity);
                 }
                 MidiEvent::NoteOff { pitch } => self.release(pitch),
@@ -227,10 +250,25 @@ impl Arpeggiator {
         let rate = param(params, &ARP_PARAMS, 1) as usize;
         let step_ticks = RATE_QUARTERS[rate] * f64::from(TICKS_PER_QUARTER);
         let step_frames = step_ticks * frame.samples_per_tick;
+        let swing = f64::from(param(params, &ARP_PARAMS, ARP_SWING));
         let due = if frame.playing {
-            let index = (frame.position / step_ticks).floor() as i64;
+            let steps = frame.position / step_ticks;
+            let mut index = steps.floor() as i64;
+            // A second step waits for the swing delay. Until then the first step stays current.
+            if index.rem_euclid(2) == 1 && steps - steps.floor() < swing {
+                index -= 1;
+            }
             let changed = self.grid_index != Some(index);
             self.grid_index = Some(index);
+            if retrigger == RETRIGGER_BEAT {
+                let beat = (frame.position / f64::from(TICKS_PER_QUARTER)).floor() as i64;
+                if changed && self.beat_index != Some(beat) {
+                    self.step = 0;
+                }
+                if changed {
+                    self.beat_index = Some(beat);
+                }
+            }
             changed
         } else {
             self.grid_index = None;
@@ -247,7 +285,13 @@ impl Arpeggiator {
             return;
         }
         self.end_sounding(out);
-        self.countdown = step_frames;
+        // Stopped transport: a first step is longer and a second step shorter by the swing.
+        self.countdown = if self.odd {
+            step_frames * (1.0 - swing)
+        } else {
+            step_frames * (1.0 + swing)
+        };
+        self.odd = !self.odd;
         if param(params, &ARP_PARAMS, 0) as usize == REPEAT_STYLE {
             for &(pitch, velocity) in &self.held[..self.held_len] {
                 out.note_on(pitch, velocity);
@@ -325,6 +369,8 @@ impl Arpeggiator {
         self.end_sounding(out);
         self.step = 0;
         self.grid_index = None;
+        self.beat_index = None;
+        self.odd = false;
         self.countdown = 0.0;
     }
 }
@@ -425,7 +471,9 @@ impl NoteLength {
             }
         }
         let step = param(params, &LENGTH_PARAMS, 0) as usize;
-        let frames = LENGTH_QUARTERS[step] * f64::from(TICKS_PER_QUARTER) * frame.samples_per_tick;
+        let gate = f64::from(param(params, &LENGTH_PARAMS, 1));
+        let frames =
+            LENGTH_QUARTERS[step] * f64::from(TICKS_PER_QUARTER) * frame.samples_per_tick * gate;
         for event in input.events() {
             match *event {
                 MidiEvent::NoteOn { pitch, velocity } => {
@@ -1063,6 +1111,68 @@ mod tests {
         let mut chain = MidiChain::new(&[device(DeviceKind::NoteLength, &[2.0])]);
         let events = run(&mut chain, &[(0, on(60, 100)), (10, off(60))], 13_000);
         assert_eq!(events, [(0, on(60, 100)), (12_000, off(60))]);
+    }
+
+    #[test]
+    fn note_length_gate_scales_the_length() {
+        // 1/8 at gate 50 % = 6000 frames.
+        let mut chain = MidiChain::new(&[device(DeviceKind::NoteLength, &[2.0, 0.5])]);
+        let events = run(&mut chain, &[(0, on(60, 100))], 13_000);
+        assert_eq!(events, [(0, on(60, 100)), (6_000, off(60))]);
+    }
+
+    #[test]
+    fn arpeggiator_swing_delays_each_second_step() {
+        // 1/16 = 6000 frames, swing 50 %: the second step starts 3000 frames late.
+        let params = [0.0, 1.0, 1.0, 0.25, 0.5, 0.0];
+        let mut chain = MidiChain::new(&[device(DeviceKind::Arpeggiator, &params)]);
+        let events = run(&mut chain, &[(0, on(60, 90)), (0, on(64, 90))], 13_000);
+        let starts: Vec<usize> = events
+            .iter()
+            .filter(|(_, e)| matches!(e, MidiEvent::NoteOn { .. }))
+            .map(|(n, _)| *n)
+            .collect();
+        assert_eq!(starts, [0, 9_000, 12_000]);
+    }
+
+    #[test]
+    fn arpeggiator_retrigger_on_note_starts_the_pattern_again() {
+        // Up, 1/16, retrigger "Note": a new note at the third step plays the lowest note.
+        let params = [0.0, 1.0, 1.0, 0.5, 0.0, 1.0];
+        let mut chain = MidiChain::new(&[device(DeviceKind::Arpeggiator, &params)]);
+        let input = [(0, on(60, 90)), (0, on(64, 90)), (12_000, on(67, 90))];
+        let events = run(&mut chain, &input, 13_000);
+        let pitches: Vec<u8> = events
+            .iter()
+            .filter_map(|(_, e)| match e {
+                MidiEvent::NoteOn { pitch, .. } => Some(*pitch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pitches, [60, 64, 60]);
+    }
+
+    #[test]
+    fn arpeggiator_swing_while_stopped_alternates_step_lengths() {
+        let params = [0.0, 1.0, 1.0, 0.25, 0.5, 0.0];
+        let mut chain = MidiChain::new(&[device(DeviceKind::Arpeggiator, &params)]);
+        let mut starts = Vec::new();
+        for n in 0..19_000 {
+            let mut buffer = if n == 0 {
+                buffer(&[on(60, 90)])
+            } else {
+                NoteBuffer::default()
+            };
+            chain.process(&mut buffer, &frame(0.0, false));
+            if buffer
+                .events()
+                .iter()
+                .any(|e| matches!(e, MidiEvent::NoteOn { .. }))
+            {
+                starts.push(n);
+            }
+        }
+        assert_eq!(starts, [0, 9_000, 12_000]);
     }
 
     #[test]

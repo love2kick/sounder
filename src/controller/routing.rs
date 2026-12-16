@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 
+use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ClockSettings, Command, MidiMessage, RenderGraph, TrackId, compile_with};
 use sounder_io::midi::MidiPort;
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor};
@@ -31,6 +32,23 @@ pub(super) struct ClockState {
     follow: Option<String>,
     /// The times of the last clock pulses of the followed port in nanoseconds.
     pulses: VecDeque<u64>,
+    /// The position of the external clock in ticks: set by start and song
+    /// position, one pulse is a 24th of a quarter note. `None` before the first start.
+    external_tick: Option<f64>,
+}
+
+/// The phase error in ticks over which the clock follow jumps to the external position.
+const FOLLOW_JUMP_TICKS: f64 = TICKS_PER_QUARTER as f64;
+
+/// The largest tempo change of the phase correction, as a part of the tempo.
+const FOLLOW_CORRECTION: f64 = 0.03;
+
+/// Give the tempo that corrects a phase error of `error` ticks (positive: Sounder
+/// is ahead of the external clock) within about one bar of four quarter notes.
+fn phase_corrected_tempo(bpm: f64, error: f64) -> f64 {
+    let part =
+        (error / (4.0 * f64::from(TICKS_PER_QUARTER))).clamp(-FOLLOW_CORRECTION, FOLLOW_CORRECTION);
+    bpm * (1.0 - part)
 }
 
 impl Controller {
@@ -261,14 +279,17 @@ impl Controller {
             match message {
                 MidiMessage::Clock => self.follow_pulse(time),
                 MidiMessage::Start => {
+                    self.clock.external_tick = Some(0.0);
                     self.locate(0.0);
                     self.play();
                 }
                 MidiMessage::Continue => self.play(),
                 MidiMessage::Stop => self.stop(),
                 MidiMessage::SongPosition(sixteenths) => {
-                    let sixteenth = f64::from(sounder_core::time::TICKS_PER_QUARTER / 4);
-                    self.locate(f64::from(sixteenths) * sixteenth);
+                    let sixteenth = f64::from(TICKS_PER_QUARTER / 4);
+                    let tick = f64::from(sixteenths) * sixteenth;
+                    self.clock.external_tick = Some(tick);
+                    self.locate(tick);
                 }
                 _ => {}
             }
@@ -276,7 +297,25 @@ impl Controller {
     }
 
     /// Keep the time of a clock pulse and follow the tempo of the last quarter note.
+    ///
+    /// While the transport plays, the tempo also corrects the phase: the
+    /// distance between the transport position and the pulse count since the
+    /// last start or song position. A distance of a quarter note or more is a jump.
     fn follow_pulse(&mut self, time: u64) {
+        let pulse = f64::from(TICKS_PER_QUARTER) / FOLLOW_PULSES as f64;
+        let error = match &mut self.clock.external_tick {
+            Some(tick) if self.settings.playing => {
+                *tick += pulse;
+                Some(self.settings.position - *tick)
+            }
+            _ => None,
+        };
+        if let Some(error) = error
+            && error.abs() >= FOLLOW_JUMP_TICKS
+            && let Some(tick) = self.clock.external_tick
+        {
+            self.locate(tick);
+        }
         let pulses = &mut self.clock.pulses;
         pulses.push_back(time);
         if pulses.len() > FOLLOW_PULSES + 1 {
@@ -288,7 +327,21 @@ impl Controller {
         if pulses.len() <= FOLLOW_PULSES || last <= first {
             return;
         }
-        let bpm = tempo_of_pulses(first, last, FOLLOW_PULSES);
+        let mut bpm = tempo_of_pulses(first, last, FOLLOW_PULSES);
+        if let Some(error) = error {
+            // With a known phase the tempo changes once each quarter note, so
+            // the correction holds for a whole beat.
+            let on_beat = self
+                .clock
+                .external_tick
+                .is_some_and(|tick| (tick / f64::from(TICKS_PER_QUARTER)).fract() < 1e-6);
+            if !on_beat {
+                return;
+            }
+            if error.abs() < FOLLOW_JUMP_TICKS {
+                bpm = phase_corrected_tempo(bpm, error);
+            }
+        }
         if (bpm - self.settings.tempo).abs() >= FOLLOW_STEP {
             self.set_tempo((bpm * 100.0).round() / 100.0);
         }
@@ -341,5 +394,36 @@ mod tests {
         // 120 BPM: a quarter note is 0.5 s, 24 pulses.
         assert!((tempo_of_pulses(0, 500_000_000, 24) - 120.0).abs() < 1e-9);
         assert!((tempo_of_pulses(10, 10 + 1_000_000_000, 48) - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn phase_error_changes_the_tempo_a_little() {
+        // Sounder is a sixteenth note ahead: it plays slower for a while.
+        let slower = phase_corrected_tempo(120.0, f64::from(TICKS_PER_QUARTER) / 4.0);
+        assert!(slower < 120.0 && slower > 120.0 * (1.0 - FOLLOW_CORRECTION) - 1e-9);
+        assert!(phase_corrected_tempo(120.0, -60.0) > 120.0);
+        assert_eq!(phase_corrected_tempo(120.0, 0.0), 120.0);
+        // A large error gives at most the largest correction.
+        let fastest = phase_corrected_tempo(100.0, -100_000.0);
+        assert!((fastest - 103.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clock_follow_corrects_the_phase_on_each_beat() {
+        let mut controller = crate::controller::offline_controller();
+        controller.clock.external_tick = Some(0.0);
+        controller.settings.playing = true;
+        controller.settings.tempo = 120.0;
+        // 120 BPM pulses, but Sounder is a sixteenth note ahead.
+        controller.settings.position = f64::from(TICKS_PER_QUARTER) * 2.25;
+        let interval = 500_000_000 / 24;
+        for n in 0..48 {
+            controller.follow_pulse(n * interval);
+        }
+        assert!(controller.settings.tempo < 120.0);
+        assert_eq!(
+            controller.clock.external_tick,
+            Some(f64::from(TICKS_PER_QUARTER) * 2.0)
+        );
     }
 }

@@ -358,8 +358,9 @@ impl Controller {
                 ..*c
             }
         }));
-        // The longer clip first: then the copies are inside it.
-        let longer = midi.with_loop(start, end + span);
+        // The longer clip first: then the copies are inside it. The hidden
+        // notes after the end move with the end.
+        let longer = midi.with_hidden_shifted(span).with_loop(start, end + span);
         let doubled = longer.with_notes(notes).with_controls(controls);
         self.resize_midi_clip(clip, doubled, "Duplicate loop");
         Ok(())
@@ -383,7 +384,10 @@ impl Controller {
         } else {
             "Delete time"
         };
-        let longer = midi.with_length(length.max(midi.length()));
+        // The hidden notes after the end move with the end.
+        let longer = midi
+            .with_hidden_shifted(ticks)
+            .with_length(length.max(midi.length()));
         let new = longer.with_notes(notes).with_length(length);
         self.resize_midi_clip(clip, new, label);
         Ok(())
@@ -465,6 +469,30 @@ mod tests {
         let all = notes(&controller, clip);
         assert_eq!(all.len(), 3, "two new notes and the note after the range");
         assert!(all.iter().any(|n| n.pitch == 67));
+    }
+
+    #[test]
+    fn hidden_notes_move_with_the_clip_end() {
+        let (mut controller, clip) = setup();
+        // A shorter clip hides the note at 960.
+        controller.set_midi_clip_length(clip, 960.0).unwrap();
+        controller.duplicate_midi_loop(clip).unwrap();
+        let midi = controller.midi_clip(clip).unwrap().1;
+        assert_eq!(midi.length(), 1_920.0);
+        assert!(midi.notes().iter().all(|n| n.pitch != 67), "still hidden");
+        assert_eq!(midi.hidden_notes()[0].start, 1_920.0);
+
+        controller.shift_midi_time(clip, 0.0, 480.0).unwrap();
+        let midi = controller.midi_clip(clip).unwrap().1;
+        assert_eq!(midi.hidden_notes()[0].start, 2_400.0);
+        // A longer clip shows the hidden note after the copied loop.
+        controller.set_midi_clip_length(clip, 3_840.0).unwrap();
+        let midi = controller.midi_clip(clip).unwrap().1;
+        assert!(
+            midi.notes()
+                .iter()
+                .any(|n| n.pitch == 67 && n.start == 2_400.0)
+        );
     }
 
     #[test]

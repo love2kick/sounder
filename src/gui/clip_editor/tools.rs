@@ -240,6 +240,20 @@ pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiCli
             state.lane = Lane::Control(ControlKind::Cc(state.cc));
         }
     });
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut state.pressure_key)
+                .range(0..=127)
+                .custom_formatter(|value, _| sounder_dsp::param::note_name(value.round() as u8)),
+        );
+        if ui
+            .small_button("Key pressure")
+            .hint("Show the polyphonic aftertouch lane of this key")
+            .clicked()
+        {
+            state.lane = Lane::Control(ControlKind::PolyPressure(state.pressure_key));
+        }
+    });
 }
 
 /// The column of lane buttons left of the lane: "Vel", "Chance", "Bend",

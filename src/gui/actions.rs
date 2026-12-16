@@ -261,6 +261,8 @@ pub enum Action {
     Learn(LearnTarget),
     /// Stop the wait of MIDI learn.
     CancelLearn,
+    /// Turn the map mode on or off: a click on a control starts its MIDI learn.
+    SetMapMode(bool),
     /// Remove the MIDI controller connection of a target.
     ForgetLearn(LearnTarget),
     /// Wait for a computer key for a target.
@@ -661,6 +663,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ClockFollow(port) => controller.set_clock_follow(port),
         Action::Learn(target) => controller.start_learn(target),
         Action::CancelLearn => controller.cancel_learn(),
+        Action::SetMapMode(on) => controller.set_map_mode(on),
         Action::ForgetLearn(target) => controller.forget_learn(target),
         Action::LearnKey(target) => controller.start_key_learn(target),
         Action::ForgetKey(target) => controller.forget_key(target),

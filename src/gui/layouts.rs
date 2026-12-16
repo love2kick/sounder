@@ -159,13 +159,16 @@ const SPECTRUM: Layout = &[];
 
 const TUNER: Layout = &[("", &["Reference"])];
 
-const ARPEGGIATOR: Layout = &[("", &["Style", "Rate", "Octaves", "Gate"])];
+const ARPEGGIATOR: Layout = &[(
+    "",
+    &["Style", "Rate", "Octaves", "Gate", "Swing", "Retrigger"],
+)];
 
 const CHORD: Layout = &[("", &["Shift 1", "Shift 2", "Shift 3"])];
 
 const SCALE: Layout = &[("", &["Root", "Scale"])];
 
-const NOTE_LENGTH: Layout = &[("", &["Length"])];
+const NOTE_LENGTH: Layout = &[("", &["Length", "Gate"])];
 
 const VELOCITY: Layout = &[("", &["Out low", "Out high", "Random"])];
 

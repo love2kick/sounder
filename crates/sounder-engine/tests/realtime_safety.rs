@@ -806,6 +806,9 @@ fn automation_and_note_edits_need_no_allocation() {
                 .send(Command::TrackNote(TrackId(1), 64, 100))
                 .unwrap(),
             70 => handle.send(Command::TrackNote(TrackId(1), 64, 0)).unwrap(),
+            // A drum pad of the window plays, repeats and records like the MIDI input.
+            72 => handle.send(Command::PadNote(TrackId(1), 36, 100)).unwrap(),
+            78 => handle.send(Command::PadNote(TrackId(1), 36, 0)).unwrap(),
             80 => handle.send(Command::NoteRepeat(TrackId(1), 0.0)).unwrap(),
             100 => {
                 // A manual change overrides the volume lane: a new graph without it.

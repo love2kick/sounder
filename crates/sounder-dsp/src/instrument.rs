@@ -3,7 +3,7 @@
 //! An instrument is a [`Device`] that also gets note events and controller
 //! values. Its [`Device::process`] adds the instrument signal to the input.
 
-use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind};
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MPE_BEND_RANGE};
 
 use crate::device::Device;
 use crate::envelope::Adsr;
@@ -102,6 +102,8 @@ pub(crate) struct Expression {
     increment: f32,
     /// Tells if the sustain pedal is down.
     pub sustain: bool,
+    /// The pitch bend of each note (MPE) in semitones.
+    note_bend: [f32; 128],
 }
 
 impl Expression {
@@ -117,6 +119,7 @@ impl Expression {
             phase: 0.0,
             increment: VIBRATO_RATE / sample_rate,
             sustain: false,
+            note_bend: [0.0; 128],
         }
     }
 
@@ -128,6 +131,11 @@ impl Expression {
     /// The mod wheel position from 0 to 1.
     pub(crate) fn modulation(&self) -> f32 {
         self.modulation
+    }
+
+    /// The pitch bend of the note `pitch` (MPE) in semitones: 0 without MPE.
+    pub(crate) fn note_bend(&self, pitch: u8) -> f32 {
+        self.note_bend[usize::from(pitch & 0x7f)]
     }
 
     /// The pitch bend position from -1 to 1.
@@ -144,6 +152,10 @@ impl Expression {
                 self.bend.set_target(self.bend_position * self.bend_range);
             }
             ControlKind::Cc(CC_MODULATION) => self.modulation = kind.normalized(value),
+            ControlKind::NoteBend(pitch) => {
+                self.note_bend[usize::from(pitch & 0x7f)] =
+                    (kind.normalized(value) * 2.0 - 1.0) * MPE_BEND_RANGE;
+            }
             ControlKind::Cc(CC_SUSTAIN) => {
                 let down = value >= 64;
                 let released = self.sustain && !down;

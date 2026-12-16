@@ -331,6 +331,117 @@ impl MpeInput {
     }
 }
 
+/// The state of an MPE output (lower zone): a member channel for each note.
+///
+/// Channel 1 (index 0) is the master channel: the controller values of the
+/// whole track go there. Each note gets one of the member channels 2 to 16,
+/// the free channel that was used longest ago, else the oldest channel. Its
+/// bend, slide and pressure go to that channel as the channel pitch bend,
+/// CC 74 and channel pressure. Does not allocate.
+#[derive(Debug, Clone, Copy)]
+pub struct MpeOutput {
+    /// The member channel of each note, 0 for none.
+    channel_of: [u8; 128],
+    /// The note of each channel, or `None` for a free channel.
+    note_on: [Option<u8>; 16],
+    /// The order of use of each channel: a larger number is a later use.
+    used: [u32; 16],
+    count: u32,
+}
+
+impl Default for MpeOutput {
+    fn default() -> Self {
+        Self {
+            channel_of: [0; 128],
+            note_on: [None; 16],
+            used: [0; 16],
+            count: 0,
+        }
+    }
+}
+
+impl MpeOutput {
+    /// Give the messages of a track event: at most two (a note start first
+    /// sets the bend of its channel to the center).
+    pub fn messages(&mut self, event: MidiEvent) -> [Option<MidiMessage>; 2] {
+        let note_control = |kind| match kind {
+            ControlKind::NoteBend(pitch)
+            | ControlKind::NoteSlide(pitch)
+            | ControlKind::PolyPressure(pitch) => Some(pitch),
+            _ => None,
+        };
+        match event {
+            MidiEvent::NoteOn { pitch, velocity } => {
+                let channel = self.allocate(pitch);
+                let center = MidiMessage::PitchBend {
+                    channel,
+                    value: sounder_core::midi::BEND_CENTER,
+                };
+                let on = MidiMessage::NoteOn {
+                    channel,
+                    pitch,
+                    velocity,
+                };
+                [Some(center), Some(on)]
+            }
+            MidiEvent::NoteOff { pitch } => {
+                let channel = self.channel_of[usize::from(pitch & 0x7f)];
+                if channel != 0 && self.note_on[usize::from(channel)] == Some(pitch) {
+                    self.note_on[usize::from(channel)] = None;
+                }
+                self.channel_of[usize::from(pitch & 0x7f)] = 0;
+                [Some(MidiMessage::NoteOff { channel, pitch }), None]
+            }
+            MidiEvent::Control { kind, value } => match note_control(kind) {
+                Some(pitch) => {
+                    let channel = self.channel_of[usize::from(pitch & 0x7f)];
+                    if channel == 0 {
+                        return [None, None];
+                    }
+                    let byte = value.min(127) as u8;
+                    let message = match kind {
+                        ControlKind::NoteBend(_) => MidiMessage::PitchBend {
+                            channel,
+                            value: value.min(BEND_MAX),
+                        },
+                        ControlKind::NoteSlide(_) => MidiMessage::ControlChange {
+                            channel,
+                            controller: sounder_core::midi::CC_SLIDE,
+                            value: byte,
+                        },
+                        _ => MidiMessage::ChannelPressure {
+                            channel,
+                            value: byte,
+                        },
+                    };
+                    [Some(message), None]
+                }
+                None => [Some(MidiMessage::from_event(0, event)), None],
+            },
+        }
+    }
+
+    /// Give a member channel to a new note.
+    fn allocate(&mut self, pitch: u8) -> u8 {
+        let channel = (1..16u8)
+            .min_by_key(|&c| {
+                (
+                    self.note_on[usize::from(c)].is_some(),
+                    self.used[usize::from(c)],
+                )
+            })
+            .unwrap_or(1);
+        if let Some(old) = self.note_on[usize::from(channel)] {
+            self.channel_of[usize::from(old & 0x7f)] = 0;
+        }
+        self.count += 1;
+        self.used[usize::from(channel)] = self.count;
+        self.note_on[usize::from(channel)] = Some(pitch);
+        self.channel_of[usize::from(pitch & 0x7f)] = channel;
+        channel
+    }
+}
+
 /// The port index of a message for all open output ports.
 pub const ALL_PORTS: u8 = u8::MAX;
 
@@ -479,6 +590,75 @@ pub(crate) fn output_time(now: u64, frame: usize, frames: usize, sample_rate: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpe_output_gives_each_note_a_channel() {
+        let mut mpe = MpeOutput::default();
+        let on = |pitch| MidiEvent::NoteOn {
+            pitch,
+            velocity: 100,
+        };
+        let [bend, start] = mpe.messages(on(60));
+        assert_eq!(
+            bend,
+            Some(MidiMessage::PitchBend {
+                channel: 1,
+                value: sounder_core::midi::BEND_CENTER
+            })
+        );
+        assert_eq!(
+            start,
+            Some(MidiMessage::NoteOn {
+                channel: 1,
+                pitch: 60,
+                velocity: 100
+            })
+        );
+        let [_, second] = mpe.messages(on(64));
+        assert!(matches!(
+            second,
+            Some(MidiMessage::NoteOn { channel: 2, .. })
+        ));
+        // The bend of a note goes to its channel, a channel value to the master channel.
+        let bend = MidiEvent::Control {
+            kind: ControlKind::NoteBend(64),
+            value: 9_000,
+        };
+        assert_eq!(
+            mpe.messages(bend)[0],
+            Some(MidiMessage::PitchBend {
+                channel: 2,
+                value: 9_000
+            })
+        );
+        let wheel = MidiEvent::Control {
+            kind: ControlKind::Cc(1),
+            value: 5,
+        };
+        assert!(matches!(
+            mpe.messages(wheel)[0],
+            Some(MidiMessage::ControlChange { channel: 0, .. })
+        ));
+        assert_eq!(
+            mpe.messages(MidiEvent::NoteOff { pitch: 60 })[0],
+            Some(MidiMessage::NoteOff {
+                channel: 1,
+                pitch: 60
+            })
+        );
+        // The freed channel 1 was used longest ago, but channel 3 was never used.
+        let [_, third] = mpe.messages(on(67));
+        assert!(matches!(
+            third,
+            Some(MidiMessage::NoteOn { channel: 3, .. })
+        ));
+        // A value of a note that ended goes nowhere.
+        let late = MidiEvent::Control {
+            kind: ControlKind::NoteSlide(60),
+            value: 1,
+        };
+        assert_eq!(mpe.messages(late), [None, None]);
+    }
 
     #[test]
     fn mpe_input_gives_note_expressions() {
