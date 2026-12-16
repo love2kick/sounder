@@ -199,6 +199,7 @@ mod tests {
             state: None,
             favorites: Vec::new(),
             isolated: false,
+            format: Default::default(),
         }
     }
 

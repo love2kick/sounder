@@ -63,6 +63,11 @@ impl BrowserUi {
         self.scanned = None;
     }
 
+    /// Set the text of the search field.
+    pub fn set_search(&mut self, text: &str) {
+        text.clone_into(&mut self.search);
+    }
+
     /// Put the focus into the search field at the next frame.
     pub fn focus_search(&mut self) {
         self.focus_search = true;
@@ -348,11 +353,14 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         let key = entry.item.key();
         let selected = self.state.selected.as_deref() == Some(key.as_str());
         let favorite = self.settings.favorites.contains(&key);
-        let text = if favorite {
+        let mut text = if favorite {
             format!("★ {}", entry.name)
         } else {
             entry.name.clone()
         };
+        if !entry.badge.is_empty() {
+            text = format!("{text}  [{}]", entry.badge);
+        }
         let response = ui
             .dnd_drag_source(
                 Id::unique(("browser item", salt, &key)),

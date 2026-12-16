@@ -593,7 +593,7 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
 pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
     if catalog.plugins().is_empty() {
         println!(
-            "No CLAP plugins found. Put plugins in ~/.clap or set CLAP_PATH, then type `rescan`."
+            "No plugins found. Put CLAP plugins in ~/.clap or CLAP_PATH and VST3 plugins in ~/.vst3 or VST3_PATH, then type `rescan`."
         );
     }
     for (index, plugin) in catalog.plugins().iter().enumerate() {
@@ -603,9 +603,10 @@ pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
             "effect"
         };
         println!(
-            "{:>3}  {}  ({kind}, {} {})  {}",
+            "{:>3}  {}  ({} {kind}, {} {})  {}",
             index + 1,
             plugin.name,
+            plugin.format.label(),
             plugin.vendor,
             plugin.version,
             plugin.id

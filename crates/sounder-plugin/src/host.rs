@@ -33,11 +33,16 @@ use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
 use clack_host::prelude::*;
 use sounder_dsp::{Device, Instrument};
 use sounder_engine::{MissingPlugin, PluginProvider};
-use sounder_model::{DeviceId, DeviceModel, InstrumentModel, PluginParam, PluginRef, TrackId};
+use sounder_model::{
+    DeviceId, DeviceModel, InstrumentModel, PluginFormat, PluginParam, PluginRef, TrackId,
+};
 
 use crate::catalog::{Catalog, PluginInfo};
+use crate::clap_runner::ClapRunner;
 use crate::isolation::{self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin};
-use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role, Running};
+use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};
+use crate::vst3::preset::VstPreset;
+use crate::vst3::{self, Vst3Instance};
 use crate::{PluginError, load_entry};
 
 /// The number of parameter changes from one plugin that wait for the UI thread.
@@ -238,10 +243,17 @@ pub enum PluginStatus {
 
 /// Where a plugin instance runs.
 enum Backend {
-    /// In the Sounder process.
+    /// A CLAP plugin in the Sounder process.
     Local {
         instance: PluginInstance<SounderHost>,
         changes: rtrb::Consumer<ParamChange>,
+    },
+    /// A VST3 plugin in the Sounder process.
+    Vst3 {
+        instance: Box<Vst3Instance>,
+        changes: rtrb::Consumer<ParamChange>,
+        /// The parameters of the device, for the edits of the controller.
+        params: Vec<PluginParam>,
     },
     /// In a plugin process.
     Remote(Box<Remote>),
@@ -271,6 +283,7 @@ struct Record {
 pub struct PluginHost {
     catalog: Catalog,
     entries: HashMap<PathBuf, PluginEntry>,
+    vst3_modules: HashMap<PathBuf, Arc<vst3::Module>>,
     records: HashMap<Owner, Record>,
     /// Instances without an owner that wait until their processor is dropped.
     retired: Vec<Record>,
@@ -296,6 +309,7 @@ impl Record {
     fn state(&mut self) -> Option<Vec<u8>> {
         match &mut self.backend {
             Backend::Local { instance, .. } => save_state(instance),
+            Backend::Vst3 { instance, .. } => instance.save_state(),
             Backend::Remote(remote) => {
                 if remote.crashed().is_none()
                     && let Ok(Reply::State(Some(state))) =
@@ -326,6 +340,7 @@ impl PluginHost {
         Self {
             catalog,
             entries: HashMap::new(),
+            vst3_modules: HashMap::new(),
             records: HashMap::new(),
             retired: Vec::new(),
             missing: HashMap::new(),
@@ -381,7 +396,7 @@ impl PluginHost {
     pub fn dropouts(&self, owner: Owner) -> Option<u64> {
         match &self.records.get(&owner)?.backend {
             Backend::Remote(remote) => Some(remote.dropouts()),
-            Backend::Local { .. } => None,
+            Backend::Local { .. } | Backend::Vst3 { .. } => None,
         }
     }
 
@@ -436,7 +451,7 @@ impl PluginHost {
                 Backend::Remote(remote) => remote.crashed().map_or(PluginStatus::Running, |r| {
                     PluginStatus::Crashed(r.to_owned())
                 }),
-                Backend::Local { .. } => PluginStatus::Running,
+                Backend::Local { .. } | Backend::Vst3 { .. } => PluginStatus::Running,
             })
     }
 
@@ -464,13 +479,21 @@ impl PluginHost {
             .find(plugin_id)
             .cloned()
             .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
-        let mut instance = self.instantiate(&info)?;
-        let params = read_params(&mut instance);
-        let values = params
-            .iter()
-            .map(|p| param_value(&mut instance, p.id).unwrap_or(p.default))
-            .collect();
-        let state = save_state(&mut instance);
+        let (params, values, state) = if info.format == PluginFormat::Vst3 {
+            let instance = self.instantiate_vst3(&info)?;
+            let params = instance.params();
+            let values = instance.values(&params);
+            (params, values, instance.save_state())
+        } else {
+            let mut instance = self.instantiate(&info)?;
+            let params = read_params(&mut instance);
+            let values = params
+                .iter()
+                .map(|p| param_value(&mut instance, p.id).unwrap_or(p.default))
+                .collect();
+            let state = save_state(&mut instance);
+            (params, values, state)
+        };
         let plugin = PluginRef {
             id: info.id.clone(),
             name: info.name.clone(),
@@ -480,6 +503,7 @@ impl PluginHost {
             state,
             favorites: Vec::new(),
             isolated: false,
+            format: info.format,
         };
         Ok((plugin, values))
     }
@@ -534,6 +558,12 @@ impl PluginHost {
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
         let instance = match &mut record.backend {
             Backend::Local { instance, .. } => instance,
+            Backend::Vst3 {
+                instance, params, ..
+            } => {
+                instance.load_state(state)?;
+                return Ok(instance.values(params));
+            }
             Backend::Remote(remote) => {
                 return match remote.request(&Request::LoadState(state.to_vec()), STATE_TIMEOUT)? {
                     Reply::Values(values) => {
@@ -566,6 +596,36 @@ impl PluginHost {
         for (owner, record) in &mut self.records {
             let (instance, queue) = match &mut record.backend {
                 Backend::Local { instance, changes } => (instance, changes),
+                Backend::Vst3 {
+                    instance,
+                    changes: queue,
+                    params,
+                } => {
+                    let (edits, flags) = instance.poll();
+                    for (id, normalized) in edits {
+                        if let Some(index) = params.iter().position(|p| p.id == id) {
+                            let param = &params[index];
+                            changes.push(OwnerChange {
+                                owner: *owner,
+                                change: ParamChange {
+                                    index,
+                                    value: param.min + normalized as f32 * (param.max - param.min),
+                                },
+                            });
+                        }
+                    }
+                    // A new latency or new buses need a new render graph.
+                    if flags & vst3::RESTART_FLAGS != 0 {
+                        restarts.push(*owner);
+                    }
+                    while let Ok(change) = queue.pop() {
+                        changes.push(OwnerChange {
+                            owner: *owner,
+                            change,
+                        });
+                    }
+                    continue;
+                }
                 Backend::Remote(remote) => {
                     if remote.check(self.hang_timeout, STATE_COPY_PERIOD)
                         && let Some(reason) = remote.crashed()
@@ -649,6 +709,10 @@ impl PluginHost {
                 Backend::Local { instance, .. } => {
                     instance.try_deactivate().is_err() && instance.is_active()
                 }
+                Backend::Vst3 { instance, .. } => {
+                    instance.deactivate();
+                    false
+                }
                 Backend::Remote(_) => false,
             }
         });
@@ -669,6 +733,8 @@ impl PluginHost {
         }
         let instance = match &mut record.backend {
             Backend::Local { instance, .. } => instance,
+            // The windows of VST3 plugins wait for the plugin window decision.
+            Backend::Vst3 { .. } => return Err(PluginError::NoWindow),
             Backend::Remote(remote) => {
                 return match remote
                     .request(&Request::OpenWindow(title.to_owned()), STATE_TIMEOUT)?
@@ -712,6 +778,23 @@ impl PluginHost {
             self.entries.insert(path.to_owned(), entry);
         }
         Ok(&self.entries[path])
+    }
+
+    fn vst3_module(&mut self, path: &Path) -> Result<Arc<vst3::Module>, PluginError> {
+        if let Some(module) = self.vst3_modules.get(path) {
+            return Ok(Arc::clone(module));
+        }
+        let module = Arc::new(vst3::Module::load(path)?);
+        self.vst3_modules
+            .insert(path.to_owned(), Arc::clone(&module));
+        Ok(module)
+    }
+
+    fn instantiate_vst3(&mut self, info: &PluginInfo) -> Result<Vst3Instance, PluginError> {
+        let cid = vst3::cid_from_text(&info.id)
+            .ok_or_else(|| PluginError::Load(format!("bad VST3 class ID {}", info.id)))?;
+        let module = self.vst3_module(&info.path)?;
+        Vst3Instance::new(module, &cid)
     }
 
     fn instantiate(
@@ -802,6 +885,9 @@ impl PluginHost {
             .find(&plugin.id)
             .cloned()
             .ok_or_else(|| PluginError::NotFound(plugin.id.clone()))?;
+        if info.format == PluginFormat::Vst3 {
+            return self.start_vst3(owner, &info, plugin, params, sample_rate, role);
+        }
         let mut instance = self.instantiate(&info)?;
         if let Some(state) = &plugin.state {
             load_state(&mut instance, state);
@@ -837,12 +923,12 @@ impl PluginHost {
         let mut processor = PluginProcessor::new(
             key,
             role,
-            Running {
-                processor: processor.into(),
+            Box::new(ClapRunner::new(
+                processor.into(),
                 param_ids,
                 channels,
-                changes: producer,
-            },
+                producer,
+            )),
             plugin_latency,
             Arc::clone(&alive),
         );
@@ -867,6 +953,120 @@ impl PluginHost {
         );
         self.missing.remove(&owner);
         Ok(processor)
+    }
+
+    /// Make and start a new VST3 instance of `plugin` in this process, with the values `params`.
+    fn start_vst3(
+        &mut self,
+        owner: Owner,
+        info: &PluginInfo,
+        plugin: &PluginRef,
+        params: &[f32],
+        sample_rate: u32,
+        role: Role,
+    ) -> Result<PluginProcessor, PluginError> {
+        let mut instance = Box::new(self.instantiate_vst3(info)?);
+        if let Some(state) = &plugin.state
+            && let Err(error) = instance.load_state(state)
+        {
+            tracing::warn!(%error, "A VST3 plugin did not load its saved state");
+        }
+        let fresh = instance.params();
+        if fresh != plugin.params && same_ids(&fresh, &plugin.params) {
+            self.param_updates.push((owner, fresh));
+        }
+        let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
+        let (runner, plugin_latency) =
+            instance.activate(sample_rate, role, &plugin.params, producer)?;
+        let alive = Arc::new(AtomicBool::new(true));
+        let key = self.next_key;
+        self.next_key += 1;
+        let mut processor = PluginProcessor::new(
+            key,
+            role,
+            Box::new(runner),
+            plugin_latency,
+            Arc::clone(&alive),
+        );
+        // The values of the project win over the state: automation and MIDI learn change them.
+        for (index, value) in params.iter().enumerate() {
+            processor.set_param(index, *value);
+        }
+        self.records.insert(
+            owner,
+            Record {
+                key,
+                plugin_id: plugin.id.clone(),
+                sample_rate,
+                latency: processor.latency(),
+                backend: Backend::Vst3 {
+                    instance,
+                    changes: consumer,
+                    params: plugin.params.clone(),
+                },
+                alive,
+                window: false,
+                gui_open: false,
+            },
+        );
+        self.missing.remove(&owner);
+        Ok(processor)
+    }
+
+    /// Write the state of the VST3 plugin of `owner` to a `.vstpreset` file.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin is not a running VST3 plugin in this
+    /// process or the file does not write.
+    pub fn export_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), PluginError> {
+        let record = self
+            .records
+            .get(&owner)
+            .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
+        let Backend::Vst3 { instance, .. } = &record.backend else {
+            return Err(PluginError::Load(
+                "only a VST3 plugin in the Sounder process has .vstpreset files".into(),
+            ));
+        };
+        let (component, controller) = instance
+            .state_parts()
+            .ok_or_else(|| PluginError::Load("the plugin gave no state".into()))?;
+        VstPreset {
+            class_id: record.plugin_id.clone(),
+            component,
+            controller,
+        }
+        .write(path)
+        .map_err(PluginError::Load)
+    }
+
+    /// Load a `.vstpreset` file into the VST3 plugin of `owner`. Give the
+    /// parameter values after the load, in the index order of the device.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin is not a running VST3 plugin in this
+    /// process, the file is not a preset of this plugin, or the plugin refuses it.
+    pub fn import_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<Vec<f32>, PluginError> {
+        let preset = VstPreset::read(path).map_err(PluginError::Load)?;
+        let record = self
+            .records
+            .get(&owner)
+            .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
+        let Backend::Vst3 {
+            instance, params, ..
+        } = &record.backend
+        else {
+            return Err(PluginError::Load(
+                "only a VST3 plugin in the Sounder process has .vstpreset files".into(),
+            ));
+        };
+        if !preset.class_id.eq_ignore_ascii_case(&record.plugin_id) {
+            return Err(PluginError::Load("the preset is for another plugin".into()));
+        }
+        instance.load_parts(&preset.component, &preset.controller)?;
+        Ok(instance.values(params))
     }
 
     /// Give the processor of `owner`: a stand-in if the instance runs in the
@@ -1027,7 +1227,7 @@ fn c_text(bytes: &[u8]) -> String {
 /// Give the unit in the display text of a value: the text after the number,
 /// for example `Hz` in `440 Hz` or `ms` in `12.5ms`. Empty if there is no number
 /// at the start or no text after it.
-fn unit_of(text: &str) -> String {
+pub(crate) fn unit_of(text: &str) -> String {
     let text = text.trim_end_matches('\0').trim();
     let end = text
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | ',')))

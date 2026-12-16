@@ -1,8 +1,9 @@
 //! A plugin process without the rest of Sounder:
-//! `sounder-plugin-host --plugin-host <FILE>`.
+//! `sounder-plugin-host --plugin-host <FILE>`, or a scan of one plugin file:
+//! `sounder-plugin-host --clap-scan <FILE>`.
 //!
 //! The tests of `sounder-plugin` use it. The `sounder` program has the same
-//! function as `sounder --plugin-host <FILE>`.
+//! functions as `sounder --plugin-host <FILE>` and `sounder --clap-scan <FILE>`.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -19,8 +20,12 @@ fn main() -> ExitCode {
                 }
             }
         }
+        (Some(flag), Some(path)) if flag == sounder_plugin::SCAN_FLAG => {
+            println!("{}", sounder_plugin::catalog::scan_output(Path::new(&path)));
+            ExitCode::SUCCESS
+        }
         _ => {
-            eprintln!("Usage: sounder-plugin-host --plugin-host <FILE>");
+            eprintln!("Usage: sounder-plugin-host --plugin-host <FILE> | --clap-scan <FILE>");
             ExitCode::from(2)
         }
     }

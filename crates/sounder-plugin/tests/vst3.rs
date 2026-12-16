@@ -1,0 +1,318 @@
+//! Tests of VST3 plugins with the VST3 test plugins of `sounder-test-plugins`.
+//!
+//! Each test makes a bundle folder `SounderTest.vst3` in a temporary folder
+//! with a link to the library that Cargo builds for these tests. The global
+//! allocator stops the process if code inside `assert_no_alloc` allocates.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use sounder_core::midi::ControlKind;
+use sounder_dsp::{Device, Instrument};
+use sounder_engine::PluginProvider;
+use sounder_model::{
+    DeviceId, DeviceKind, DeviceModel, InstrumentKind, InstrumentModel, PluginFormat, TrackId,
+};
+use sounder_plugin::isolation::lag_blocks;
+use sounder_plugin::{BLOCK_FRAMES, HostProgram, Owner, PluginHost, Scanner, catalog};
+use sounder_test_plugins::{VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+const RATE: u32 = 48_000;
+
+/// The parameter indices of the VST3 gain effect: gain and mode.
+const GAIN: usize = 0;
+const MODE: usize = 1;
+
+/// Give the library of the test plugins next to the test program.
+fn library() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test program has a path");
+    let name = format!(
+        "{}sounder_test_plugins{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let deps = exe.parent().expect("the test program is in a folder");
+    [deps.join(&name), deps.parent().unwrap_or(deps).join(&name)]
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("Cargo builds the test plugin file")
+}
+
+/// Make a folder `name` with the bundle `SounderTest.vst3`. Give the folder.
+fn bundle_folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("sounder-vst3-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let binary = folder.join(format!(
+        "SounderTest.vst3/Contents/{}-linux",
+        std::env::consts::ARCH
+    ));
+    fs::create_dir_all(&binary).expect("the bundle folder can be made");
+    std::os::unix::fs::symlink(library(), binary.join("SounderTest.so"))
+        .expect("the bundle gets a link to the library");
+    folder
+}
+
+/// Make a host with the VST3 test plugins of the folder `name`.
+fn host(name: &str) -> PluginHost {
+    let folder = bundle_folder(name);
+    let catalog = catalog::scan(&[folder], &Scanner::InProcess, None, false);
+    assert!(catalog.errors().is_empty(), "{:?}", catalog.errors());
+    let mut host = PluginHost::new(catalog);
+    host.set_host_program(Some(HostProgram {
+        program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),
+        args: Vec::new(),
+    }));
+    assert!(!host.set_audio_block(BLOCK_FRAMES as u32));
+    host
+}
+
+fn device(host: &mut PluginHost, id: u32, isolated: bool) -> DeviceModel {
+    let (mut plugin, params) = host
+        .describe(VST3_GAIN_CID)
+        .expect("the plugin describes itself");
+    plugin.isolated = isolated;
+    DeviceModel {
+        sidechain: None,
+        id: DeviceId(id),
+        kind: DeviceKind::Plugin,
+        params,
+        bypass: false,
+        plugin: Some(plugin),
+        rack: None,
+    }
+}
+
+fn instrument(host: &mut PluginHost) -> InstrumentModel {
+    let (plugin, params) = host
+        .describe(VST3_SINE_CID)
+        .expect("the plugin describes itself");
+    InstrumentModel {
+        kind: InstrumentKind::Plugin,
+        params,
+        samples: Vec::new(),
+        plugin: Some(plugin),
+        rack: None,
+        pad_chains: Vec::new(),
+    }
+}
+
+/// The test signal at frame `n`.
+fn signal(n: usize) -> f32 {
+    ((n as f32) * 0.05).sin() * 0.5
+}
+
+fn run(effect: &mut dyn Device, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0; frames];
+    run_into(effect, &mut out);
+    out
+}
+
+/// Process the test signal into `out` without an allocation.
+fn run_into(effect: &mut dyn Device, out: &mut [f32]) {
+    for (n, sample) in out.iter_mut().enumerate() {
+        *sample = effect.process(signal(n), signal(n)).0;
+    }
+}
+
+#[test]
+fn scan_finds_effect_and_instrument_in_bundle() {
+    let folder = bundle_folder("scan");
+    let in_process = catalog::scan(
+        std::slice::from_ref(&folder),
+        &Scanner::InProcess,
+        None,
+        false,
+    );
+    let isolated = catalog::scan(
+        &[folder],
+        &Scanner::Isolated {
+            program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),
+            timeout: Duration::from_secs(10),
+        },
+        None,
+        false,
+    );
+    assert_eq!(
+        in_process, isolated,
+        "the child process gives the same result"
+    );
+    let plugins = in_process.plugins();
+    assert_eq!(plugins.len(), 2, "{plugins:?}");
+    let gain = in_process.find(VST3_GAIN_CID).unwrap();
+    let sine = in_process.find(VST3_SINE_CID).unwrap();
+    assert_eq!(gain.format, PluginFormat::Vst3);
+    assert_eq!(gain.name, "Sounder Test VST3 Gain");
+    assert_eq!(gain.vendor, "Sounder");
+    assert!(!gain.is_instrument());
+    assert!(sine.is_instrument());
+}
+
+#[test]
+fn broken_bundle_is_a_scan_error() {
+    let folder = std::env::temp_dir().join(format!("sounder-vst3-broken-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("Empty.vst3/Contents")).unwrap();
+    let catalog = catalog::scan(&[folder], &Scanner::InProcess, None, false);
+    assert!(catalog.plugins().is_empty());
+    assert!(
+        catalog.errors()[0].message.contains("no binary"),
+        "{:?}",
+        catalog.errors()
+    );
+}
+
+#[test]
+fn effect_describes_parameters_with_steps_and_units() {
+    let mut host = host("describe");
+    let (plugin, values) = host.describe(VST3_GAIN_CID).unwrap();
+    assert_eq!(plugin.format, PluginFormat::Vst3);
+    assert_eq!(plugin.params.len(), 2);
+    let gain = &plugin.params[GAIN];
+    assert_eq!((gain.name.as_str(), gain.unit.as_str()), ("Gain", "x"));
+    assert!(!gain.stepped);
+    let mode = &plugin.params[MODE];
+    assert!(mode.stepped);
+    assert_eq!(mode.max, 2.0);
+    assert_eq!(mode.steps, ["Normal", "Mute", "Invert"]);
+    assert_eq!(values, [0.5, 0.0]);
+    assert!(plugin.state.is_some());
+}
+
+#[test]
+fn effect_processes_with_latency_parameters_and_no_allocation() {
+    let mut host = host("effect");
+    let mut model = device(&mut host, 1, false);
+    let mut effect = host.effect(&model, RATE);
+    let latency = BLOCK_FRAMES + VST3_GAIN_LATENCY;
+    assert_eq!(effect.latency() as usize, latency);
+    let frames = 20 * BLOCK_FRAMES;
+    let mut out = vec![0.0; frames];
+    assert_no_alloc(|| run_into(effect.as_mut(), &mut out));
+    for n in 0..frames - latency {
+        assert_eq!(out[n + latency], signal(n), "gain 1 at frame {n}");
+    }
+
+    // Gain 0.25 is the factor 0.5. Mode 2 inverts.
+    model.params[GAIN] = 0.25;
+    effect.set_param(GAIN, 0.25);
+    assert_no_alloc(|| {
+        effect.set_param(MODE, 2.0);
+        run_into(effect.as_mut(), &mut out);
+    });
+    let n = frames - 1 - latency;
+    assert!(
+        (out[frames - 1] + 0.5 * signal(n)).abs() < 1e-6,
+        "{}",
+        out[frames - 1]
+    );
+}
+
+#[test]
+fn instrument_plays_notes_and_maps_midi_controllers() {
+    let mut host = host("instrument");
+    let model = instrument(&mut host);
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let peak = |synth: &mut dyn Instrument, frames: usize| {
+        (0..frames)
+            .map(|_| synth.next_frame().0.abs())
+            .fold(0.0f32, f32::max)
+    };
+    assert_eq!(peak(synth.as_mut(), 4 * BLOCK_FRAMES), 0.0);
+    assert_no_alloc(|| synth.note_on(69, 100));
+    let loud = peak(synth.as_mut(), 8 * BLOCK_FRAMES);
+    assert!(loud > 0.05, "{loud}");
+    // CC 7 is mapped to the volume.
+    assert_no_alloc(|| synth.control(ControlKind::Cc(7), 0));
+    peak(synth.as_mut(), 2 * BLOCK_FRAMES);
+    assert_eq!(
+        peak(synth.as_mut(), 4 * BLOCK_FRAMES),
+        0.0,
+        "volume 0 is silent"
+    );
+    synth.control(ControlKind::Cc(7), 127);
+    peak(synth.as_mut(), 2 * BLOCK_FRAMES);
+    assert!(peak(synth.as_mut(), 4 * BLOCK_FRAMES) > 0.05);
+    synth.note_off(69);
+    peak(synth.as_mut(), 2 * BLOCK_FRAMES);
+    assert_eq!(
+        peak(synth.as_mut(), 4 * BLOCK_FRAMES),
+        0.0,
+        "note off stops the note"
+    );
+}
+
+#[test]
+fn state_round_trips_through_project_and_vstpreset() {
+    let mut first = host("state");
+    let model = device(&mut first, 1, false);
+    let mut effect = first.effect(&model, RATE);
+    effect.set_param(GAIN, 0.75);
+    effect.set_param(MODE, 1.0);
+    run(effect.as_mut(), 4 * BLOCK_FRAMES);
+    let owner = Owner::Device(DeviceId(1));
+    let state = first
+        .current_state(owner)
+        .expect("the plugin gives a state");
+
+    // A preset file has the same state.
+    let file = std::env::temp_dir().join(format!("sounder-vst3-{}.vstpreset", std::process::id()));
+    first.export_vstpreset(owner, &file).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    assert_eq!(&bytes[..4], b"VST3");
+    assert_eq!(&bytes[8..40], VST3_GAIN_CID.as_bytes());
+
+    // A new instance with the saved state has the same values.
+    let mut other = host("state-load");
+    let mut model = device(&mut other, 2, false);
+    let mut fresh = other.effect(&model, RATE);
+    run(fresh.as_mut(), BLOCK_FRAMES);
+    let owner2 = Owner::Device(DeviceId(2));
+    assert_eq!(
+        other.load_preset_state(owner2, &state).unwrap(),
+        [0.75, 1.0]
+    );
+    model.plugin.as_mut().unwrap().state = Some(state);
+    assert_eq!(other.import_vstpreset(owner2, &file).unwrap(), [0.75, 1.0]);
+    fs::remove_file(&file).unwrap();
+    assert!(
+        other
+            .import_vstpreset(owner2, Path::new("/nonexistent.vstpreset"))
+            .is_err()
+    );
+}
+
+#[test]
+fn isolated_effect_matches_in_process_effect() {
+    let mut host = host("isolated");
+    let local_model = device(&mut host, 1, false);
+    let remote_model = device(&mut host, 2, true);
+    let mut local = host.effect(&local_model, RATE);
+    let mut remote = host.effect(&remote_model, RATE);
+    let owner = Owner::Device(DeviceId(2));
+    assert!(host.is_isolated(owner));
+    let shift = lag_blocks(BLOCK_FRAMES as u32) as usize * BLOCK_FRAMES;
+    assert_eq!(remote.latency() as usize, local.latency() as usize + shift);
+    let blocks = 30;
+    let local_out = run(local.as_mut(), blocks * BLOCK_FRAMES);
+    let mut remote_out = Vec::new();
+    for b in 0..blocks {
+        for n in b * BLOCK_FRAMES..(b + 1) * BLOCK_FRAMES {
+            remote_out.push(remote.process(signal(n), signal(n)).0);
+        }
+        assert!(
+            host.wait_idle(owner, Duration::from_secs(5)),
+            "the plugin process answers"
+        );
+    }
+    assert!(local_out.iter().any(|s| s.abs() > 0.1));
+    for n in 0..blocks * BLOCK_FRAMES - shift {
+        assert_eq!(remote_out[n + shift], local_out[n], "frame {n}");
+    }
+    // The state comes from the plugin process.
+    assert!(host.current_state(owner).is_some());
+}

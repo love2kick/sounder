@@ -1,0 +1,362 @@
+//! The audio thread side of a VST3 plugin: the process data and the process call.
+
+use rtrb::Producer;
+use sounder_core::midi::ControlKind;
+use sounder_dsp::TransportInfo;
+use sounder_model::PluginParam;
+use vst3::Steinberg::Vst::{
+    AudioBusBuffers, AudioBusBuffers__type0, ControllerNumbers_, Event, Event_::EventTypes_,
+    Event__type0, IAudioProcessor, IAudioProcessorTrait, IEventList, IParameterChanges,
+    NoteOffEvent, NoteOnEvent, ParamID, PolyPressureEvent, ProcessContext,
+    ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+};
+use vst3::Steinberg::kResultOk;
+use vst3::{ComPtr, ComWrapper};
+
+use super::com::{EventList, ParamChanges};
+use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, ParamChange, Runner};
+
+/// The number of MIDI controller numbers that a plugin can map: the 128
+/// controllers, channel pressure (128) and pitch bend (129).
+pub(crate) const MIDI_CONTROLLERS: usize = 130;
+
+/// The parameter ID that means "no parameter".
+pub(crate) const NO_PARAM: ParamID = u32::MAX;
+
+/// The audio buffers of one bus.
+pub(crate) struct Bus {
+    /// One buffer for each channel. The main bus uses the buffers of the
+    /// processor for its first two channels.
+    buffers: Vec<Vec<f32>>,
+    pointers: Vec<*mut f32>,
+}
+
+impl Bus {
+    /// Make a bus with `channels` channels.
+    pub(crate) fn new(channels: usize) -> Self {
+        Self {
+            buffers: vec![vec![0.0; BLOCK_FRAMES]; channels],
+            pointers: vec![std::ptr::null_mut(); channels],
+        }
+    }
+
+    /// The number of channels.
+    pub(crate) fn channels(&self) -> usize {
+        self.buffers.len()
+    }
+}
+
+/// The plugin parameter of a device parameter index.
+#[derive(Clone, Copy)]
+struct Param {
+    id: ParamID,
+    min: f32,
+    range: f32,
+}
+
+/// The audio processor and the process data of a running VST3 plugin.
+pub(crate) struct Vst3Runner {
+    processor: ComPtr<IAudioProcessor>,
+    params: Vec<Param>,
+    midi_map: [ParamID; MIDI_CONTROLLERS],
+    has_events: bool,
+    inputs: Vec<Bus>,
+    outputs: Vec<Bus>,
+    in_buffers: Vec<AudioBusBuffers>,
+    out_buffers: Vec<AudioBusBuffers>,
+    in_changes: ComWrapper<ParamChanges>,
+    out_changes: ComWrapper<ParamChanges>,
+    in_events: ComWrapper<EventList>,
+    out_events: ComWrapper<EventList>,
+    context: ProcessContext,
+    channels: (usize, usize),
+    changes: Producer<ParamChange>,
+    processing: bool,
+}
+
+// SAFETY: the runner moves once from the UI thread to the audio thread and is
+// then used only there. Its COM objects are not shared with other threads.
+// The plugin processor may be called from the audio thread (VST3 API), and
+// the reference counts of COM objects are thread safe.
+unsafe impl Send for Vst3Runner {}
+
+impl Vst3Runner {
+    /// Make the runner. Call this in the UI thread: it allocates.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call site in `Vst3Instance::activate`"
+    )]
+    pub(crate) fn new(
+        processor: ComPtr<IAudioProcessor>,
+        params: &[PluginParam],
+        midi_map: [ParamID; MIDI_CONTROLLERS],
+        has_events: bool,
+        (inputs, outputs): (Vec<Bus>, Vec<Bus>),
+        channels: (usize, usize),
+        sample_rate: u32,
+        changes: Producer<ParamChange>,
+    ) -> Self {
+        let buffers = |buses: &Vec<Bus>| -> Vec<AudioBusBuffers> {
+            buses
+                .iter()
+                .map(|bus| AudioBusBuffers {
+                    numChannels: bus.channels() as i32,
+                    silenceFlags: 0,
+                    __field0: AudioBusBuffers__type0 {
+                        channelBuffers32: std::ptr::null_mut(),
+                    },
+                })
+                .collect()
+        };
+        // SAFETY: `ProcessContext` is a plain C struct: all zero bytes are valid.
+        let mut context: ProcessContext = unsafe { std::mem::zeroed() };
+        context.sampleRate = f64::from(sample_rate);
+        Self {
+            params: params
+                .iter()
+                .map(|p| Param {
+                    id: p.id,
+                    min: p.min,
+                    range: (p.max - p.min).max(f32::EPSILON),
+                })
+                .collect(),
+            in_changes: ComWrapper::new(ParamChanges::new(params.len() + MIDI_CONTROLLERS)),
+            out_changes: ComWrapper::new(ParamChanges::new(params.len())),
+            in_events: ComWrapper::new(EventList::new(EVENT_CAPACITY)),
+            out_events: ComWrapper::new(EventList::new(EVENT_CAPACITY)),
+            in_buffers: buffers(&inputs),
+            out_buffers: buffers(&outputs),
+            inputs,
+            outputs,
+            processor,
+            midi_map,
+            has_events,
+            context,
+            channels,
+            changes,
+            processing: false,
+        }
+    }
+
+    fn push_event(&self, frame: u32, kind: u32, data: Event__type0) {
+        if self.has_events {
+            self.in_events.push(Event {
+                busIndex: 0,
+                sampleOffset: frame as i32,
+                ppqPosition: 0.0,
+                flags: 0,
+                r#type: kind as u16,
+                __field0: data,
+            });
+        }
+    }
+
+    /// Fill the process context from the transport.
+    fn set_context(&mut self, transport: Option<&TransportInfo>) {
+        let context = &mut self.context;
+        context.state = 0;
+        if let Some(info) = transport {
+            context.state = StatesAndFlags_::kTempoValid
+                | StatesAndFlags_::kTimeSigValid
+                | StatesAndFlags_::kProjectTimeMusicValid
+                | StatesAndFlags_::kBarPositionValid;
+            if info.playing {
+                context.state |= StatesAndFlags_::kPlaying;
+            }
+            context.tempo = info.tempo;
+            context.projectTimeMusic = info.beats;
+            context.barPositionMusic = info.bar_start();
+            context.timeSigNumerator = i32::from(info.numerator);
+            context.timeSigDenominator = i32::from(info.denominator);
+        }
+    }
+
+    /// Point the main buses at the processor buffers and the other buses at
+    /// their own buffers.
+    fn set_buffers(&mut self, input: &mut [Vec<f32>; 2], output: &mut [Vec<f32>; 2]) {
+        for (index, bus) in self.inputs.iter_mut().enumerate() {
+            for (channel, pointer) in bus.pointers.iter_mut().enumerate() {
+                *pointer = if index == 0 && channel < 2 {
+                    input[channel].as_mut_ptr()
+                } else {
+                    bus.buffers[channel].fill(0.0);
+                    bus.buffers[channel].as_mut_ptr()
+                };
+            }
+            self.in_buffers[index].__field0.channelBuffers32 = bus.pointers.as_mut_ptr();
+        }
+        for (index, bus) in self.outputs.iter_mut().enumerate() {
+            for (channel, pointer) in bus.pointers.iter_mut().enumerate() {
+                *pointer = if index == 0 && channel < 2 {
+                    output[channel].as_mut_ptr()
+                } else {
+                    bus.buffers[channel].as_mut_ptr()
+                };
+            }
+            self.out_buffers[index].__field0.channelBuffers32 = bus.pointers.as_mut_ptr();
+        }
+    }
+
+    /// Send the parameter changes of the plugin to the UI thread.
+    fn read_output_changes(&mut self) {
+        let params = &self.params;
+        let changes = &mut self.changes;
+        self.out_changes.drain(|id, value| {
+            if let Some(index) = params.iter().position(|p| p.id == id) {
+                let param = params[index];
+                // A full queue drops the change: the UI thread reads it late.
+                let _ = changes.push(ParamChange {
+                    index,
+                    value: param.min + value as f32 * param.range,
+                });
+            }
+        });
+    }
+}
+
+impl Runner for Vst3Runner {
+    fn param(&mut self, frame: u32, index: usize, value: f32) {
+        if let Some(param) = self.params.get(index) {
+            let normalized = f64::from(((value - param.min) / param.range).clamp(0.0, 1.0));
+            self.in_changes.add(param.id, frame as i32, normalized);
+        }
+    }
+
+    fn note_on(&mut self, frame: u32, pitch: u8, velocity: u8) {
+        let data = Event__type0 {
+            noteOn: NoteOnEvent {
+                channel: 0,
+                pitch: i16::from(pitch),
+                tuning: 0.0,
+                velocity: f32::from(velocity) / 127.0,
+                length: 0,
+                noteId: -1,
+            },
+        };
+        self.push_event(frame, EventTypes_::kNoteOnEvent, data);
+    }
+
+    fn note_off(&mut self, frame: u32, pitch: u8) {
+        let data = Event__type0 {
+            noteOff: NoteOffEvent {
+                channel: 0,
+                pitch: i16::from(pitch),
+                velocity: 0.0,
+                noteId: -1,
+                tuning: 0.0,
+            },
+        };
+        self.push_event(frame, EventTypes_::kNoteOffEvent, data);
+    }
+
+    /// Send a controller as a change of the parameter that the plugin maps
+    /// to it (`IMidiMapping`). The key pressure goes as a poly pressure event.
+    fn control(&mut self, frame: u32, kind: ControlKind, value: u16) {
+        let (number, normalized) = match kind {
+            ControlKind::Cc(number) => (
+                usize::from(number & 0x7f),
+                f64::from(value.min(127)) / 127.0,
+            ),
+            ControlKind::ChannelPressure => (
+                ControllerNumbers_::kAfterTouch as usize,
+                f64::from(value.min(127)) / 127.0,
+            ),
+            ControlKind::PitchBend => (
+                ControllerNumbers_::kPitchBend as usize,
+                f64::from(value.min(16_383)) / 16_383.0,
+            ),
+            ControlKind::PolyPressure(pitch) => {
+                let data = Event__type0 {
+                    polyPressure: PolyPressureEvent {
+                        channel: 0,
+                        pitch: i16::from(pitch),
+                        pressure: f32::from(value.min(127)) / 127.0,
+                        noteId: -1,
+                    },
+                };
+                self.push_event(frame, EventTypes_::kPolyPressureEvent, data);
+                return;
+            }
+            // Per-note expressions (VST3 note expression) are not sent yet.
+            ControlKind::NoteBend(_) | ControlKind::NoteSlide(_) => return,
+        };
+        let id = self.midi_map[number];
+        if id != NO_PARAM {
+            self.in_changes.add(id, frame as i32, normalized);
+        }
+    }
+
+    fn run(
+        &mut self,
+        input: &mut [Vec<f32>; 2],
+        output: &mut [Vec<f32>; 2],
+        transport: Option<&TransportInfo>,
+    ) -> bool {
+        if !self.processing {
+            // SAFETY: valid processor. The VST3 API allows this call in the audio thread.
+            unsafe { self.processor.setProcessing(1) };
+            self.processing = true;
+        }
+        self.set_context(transport);
+        self.set_buffers(input, output);
+        let ok = {
+            let changes = |c: &ComWrapper<ParamChanges>| {
+                c.as_com_ref::<IParameterChanges>()
+                    .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+            };
+            let events = |e: &ComWrapper<EventList>| {
+                e.as_com_ref::<IEventList>()
+                    .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+            };
+            let mut data = ProcessData {
+                processMode: ProcessModes_::kRealtime as i32,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                numSamples: BLOCK_FRAMES as i32,
+                numInputs: self.in_buffers.len() as i32,
+                numOutputs: self.out_buffers.len() as i32,
+                inputs: self.in_buffers.as_mut_ptr(),
+                outputs: self.out_buffers.as_mut_ptr(),
+                inputParameterChanges: changes(&self.in_changes),
+                outputParameterChanges: changes(&self.out_changes),
+                inputEvents: events(&self.in_events),
+                outputEvents: events(&self.out_events),
+                processContext: &mut self.context,
+            };
+            // SAFETY: all pointers in `data` point at buffers and objects of
+            // the runner that live during the call. The buffers have
+            // `BLOCK_FRAMES` frames, the maximum of the process setup.
+            unsafe { self.processor.process(&mut data) == kResultOk }
+        };
+        self.in_changes.clear();
+        self.in_events.clear();
+        self.out_events.clear();
+        self.read_output_changes();
+        self.context.projectTimeSamples += BLOCK_FRAMES as i64;
+        self.context.continousTimeSamples += BLOCK_FRAMES as i64;
+        ok
+    }
+
+    fn reset(&mut self) {
+        // A stop and start of the processing clears the plugin buffers (VST3 API).
+        if self.processing {
+            // SAFETY: valid processor.
+            unsafe {
+                self.processor.setProcessing(0);
+                self.processor.setProcessing(1);
+            }
+        }
+    }
+
+    fn channels(&self) -> (usize, usize) {
+        self.channels
+    }
+}
+
+impl Drop for Vst3Runner {
+    fn drop(&mut self) {
+        if self.processing {
+            // SAFETY: valid processor. The host deactivates the component after this.
+            unsafe { self.processor.setProcessing(0) };
+        }
+    }
+}

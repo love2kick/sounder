@@ -35,7 +35,7 @@ pub use midi::{
     MidiClip, Note, Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes,
     legato_notes, notes_from_recording, quantize_notes,
 };
-pub use plugin::{PRESET_EXTENSION, PluginParam, PluginPreset, PluginRef};
+pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{
     ChainRef, ChannelModel, ChannelTarget, MidiInputRoute, MidiOutputRoute, Monitor, Project,
     RackOwner, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,

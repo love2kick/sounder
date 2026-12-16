@@ -287,6 +287,54 @@ impl Controller {
         Ok(decoded.voices.len())
     }
 
+    /// Save the state of the VST3 plugin of `owner` as a `.vstpreset` file.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the plugin is not a VST3 plugin in the Sounder
+    /// process or the file cannot be written.
+    pub fn export_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
+        self.plugins
+            .export_vstpreset(owner, path)
+            .map_err(|e| format!("Cannot save the VST3 preset: {e}."))
+    }
+
+    /// Load a `.vstpreset` file into the VST3 plugin of `owner`. It is one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the plugin is not a VST3 plugin in the Sounder
+    /// process or the file is not a preset of this plugin.
+    pub fn import_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
+        let values = self
+            .plugins
+            .import_vstpreset(owner, path)
+            .map_err(|e| format!("Cannot load the VST3 preset: {e}."))?;
+        let state = self.plugins.current_state(owner);
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.checkpoint(&format!("Load preset {name}"), None);
+        if let Some(plugin) = self.plugin_ref_mut(owner) {
+            plugin.state = state;
+        }
+        let params = match owner {
+            Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
+            Owner::Instrument(track) => self
+                .project
+                .track_mut(track)
+                .and_then(|t| t.instrument.as_mut())
+                .map(|i| &mut i.params),
+        };
+        if let Some(params) = params {
+            *params = values;
+        }
+        self.preset_names.insert(owner, name);
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Export the current voice of the FM6 plugin of `owner` as a single voice SysEx file.
     ///
     /// A voice without a name gets the name of the last preset.

@@ -25,12 +25,14 @@ clack-extensions = { workspace = true, features = [
     "timer",
 ] }
 clack-host.workspace = true
+libloading.workspace = true
 memmap2.workspace = true
 rtrb.workspace = true
 serde.workspace = true
 ron.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+vst3.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true

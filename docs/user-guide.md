@@ -1671,6 +1671,29 @@ In the window:
 - A plugin adds 64 frames of latency (see "Plugin host"). The engine
   compensates it like the compressor lookahead.
 
+### VST3 plugins
+
+Sounder also hosts VST3 plugins (Linux and Windows). They work like CLAP
+plugins: the same menus, device panel, automation, presets and "Run in own
+process".
+
+- Sounder searches these folders for `.vst3` bundles and files: the folders in
+  `VST3_PATH`, then `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`
+  (Linux). On Windows: `%COMMONPROGRAMFILES%\VST3` and
+  `%LOCALAPPDATA%\Programs\Common\VST3`. VST3 on macOS is not supported yet.
+- The browser shows `[VST3]` after the name. Type `vst3` in the search field
+  to see only the VST3 plugins. If a plugin is installed as CLAP and as VST3,
+  the CLAP version comes first.
+- The console command `plugins` shows the format of each plugin. The plugin ID
+  of a VST3 plugin is its class ID (32 hexadecimal digits).
+- `.vstpreset` files: type `vstpreset <DEVICE>|<TRACK> save <FILE>` or
+  `vstpreset <DEVICE>|<TRACK> load <FILE>` in the console. A load is one undo
+  step. This works only while the plugin runs in the Sounder process.
+- VST3 plugins have no plugin window yet. Use the device panel.
+- MIDI controllers (CC, pitch bend, channel pressure) go to the parameters
+  that the plugin maps to them. Key pressure goes as a VST3 event. MPE note
+  expressions do not go to VST3 plugins yet.
+
 Plugins in their own process:
 
 - Use this for a plugin that is not stable. Right-click the device box (or
@@ -2664,6 +2687,7 @@ Other:
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
 | A CLAP plugin is "missing". | The plugin file is not in a plugin folder, or it did not load. Run `plugins` in the console to see the scan errors. Add the folder to `CLAP_PATH`, then "Rescan plugins". |
+| A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Run `plugins` in the console to see the scan errors. Add the folder to `VST3_PATH`, then "Rescan plugins". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |
 | The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Click "Apply" in the Settings window to write a new file. |
 | An agent cannot connect to Sounder. | Settings → Agents shows the state of the server. "Cannot use the port" means that another program uses the port: set another port. Check the token in the agent configuration. |

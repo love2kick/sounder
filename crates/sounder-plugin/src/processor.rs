@@ -1,38 +1,28 @@
 //! The audio thread side of a plugin: a [`Device`] and an [`Instrument`].
 //!
-//! The engine processes one frame at a time, but a CLAP plugin processes
-//! blocks. Thus the processor collects [`BLOCK_FRAMES`] input frames, then
-//! calls the plugin for one block, and gives the block result frame by frame
-//! during the next block. This adds [`BLOCK_FRAMES`] frames of latency, which
-//! the latency compensation of the engine removes. Note events and parameter
-//! changes keep their frame position inside the block. Each block gives the
-//! plugin the transport (tempo, song position, time signature) at its first frame.
+//! The engine processes one frame at a time, but a plugin processes blocks.
+//! Thus the processor collects [`BLOCK_FRAMES`] input frames, then calls the
+//! plugin for one block, and gives the block result frame by frame during the
+//! next block. This adds [`BLOCK_FRAMES`] frames of latency, which the latency
+//! compensation of the engine removes. Note events and parameter changes keep
+//! their frame position inside the block. Each block gives the plugin the
+//! transport (tempo, song position, time signature) at its first frame.
 //!
-//! All buffers are made before the processor goes to the audio thread. The
-//! process path does not allocate.
+//! A [`Runner`] gives the plugin format side: [`crate::clap_runner`] for CLAP
+//! and [`crate::vst3`] for VST3. All buffers are made before the processor
+//! goes to the audio thread. The process path does not allocate.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use clack_host::events::event_types::{
-    MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
-    TransportEvent, TransportFlags,
-};
-use clack_host::events::spaces::CoreEventSpace;
-use clack_host::events::{EventFlags, EventHeader, Match, Pckn};
-use clack_host::prelude::*;
-use clack_host::utils::BeatTime;
-use rtrb::Producer;
-use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
+use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument, TransportInfo};
-
-use crate::host::SounderHost;
 
 /// The number of frames in one plugin block.
 pub const BLOCK_FRAMES: usize = 64;
 
 /// The number of input events that one block can hold. More events in one block are lost.
-const EVENT_CAPACITY: usize = 512;
+pub(crate) const EVENT_CAPACITY: usize = 512;
 
 /// The number of MIDI keys.
 const KEYS: usize = 128;
@@ -55,30 +45,40 @@ pub enum Role {
     Instrument,
 }
 
-/// The audio buffers and the plugin of a running processor.
-pub(crate) struct Running {
-    pub(crate) processor: PluginAudioProcessor<SounderHost>,
-    /// The parameter ID for each parameter index.
-    pub(crate) param_ids: Vec<ClapId>,
+/// The plugin format side of a running processor: it gets the events of a
+/// block and runs the plugin for the block. All calls happen in the audio
+/// thread and must not allocate.
+pub(crate) trait Runner: Send {
+    /// Queue a change of the parameter `index` to `value` at `frame` of the block.
+    fn param(&mut self, frame: u32, index: usize, value: f32);
+    /// Queue a note on at `frame`.
+    fn note_on(&mut self, frame: u32, pitch: u8, velocity: u8);
+    /// Queue a note off at `frame`.
+    fn note_off(&mut self, frame: u32, pitch: u8);
+    /// Queue a controller value at `frame`.
+    fn control(&mut self, frame: u32, kind: ControlKind, value: u16);
+    /// Run one block of [`BLOCK_FRAMES`] frames. `transport` is the transport
+    /// at the first frame. Give `false` if the plugin failed.
+    fn run(
+        &mut self,
+        input: &mut [Vec<f32>; 2],
+        output: &mut [Vec<f32>; 2],
+        transport: Option<&TransportInfo>,
+    ) -> bool;
+    /// Stop all sound and clear the plugin buffers.
+    fn reset(&mut self);
     /// The number of input channels (0, 1 or 2) and output channels (1 or 2).
-    pub(crate) channels: (usize, usize),
-    pub(crate) changes: Producer<ParamChange>,
+    fn channels(&self) -> (usize, usize);
 }
 
 /// The plugin state of a running processor.
 struct Active {
-    running: Running,
+    runner: Box<dyn Runner>,
     input: [Vec<f32>; 2],
     output: [Vec<f32>; 2],
-    in_ports: AudioPorts,
-    out_ports: AudioPorts,
-    events: EventBuffer,
-    event_count: usize,
-    out_events: EventBuffer,
     held: [bool; KEYS],
-    steady_time: u64,
     /// The transport at the first frame of the block, or `None` before the engine tells it.
-    transport: Option<TransportEvent>,
+    transport: Option<TransportInfo>,
     /// Tells if the plugin failed. Then the output is silent.
     failed: bool,
 }
@@ -107,24 +107,17 @@ impl PluginProcessor {
     pub(crate) fn new(
         key: u64,
         role: Role,
-        running: Running,
+        runner: Box<dyn Runner>,
         plugin_latency: u32,
         alive: Arc<AtomicBool>,
     ) -> Self {
-        let (inputs, outputs) = running.channels;
         let active = Active {
+            runner,
             input: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
             output: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
-            in_ports: AudioPorts::with_capacity(inputs.max(1), 1),
-            out_ports: AudioPorts::with_capacity(outputs.max(1), 1),
-            events: EventBuffer::with_capacity(EVENT_CAPACITY),
-            event_count: 0,
-            out_events: EventBuffer::with_capacity(EVENT_CAPACITY),
             held: [false; KEYS],
-            steady_time: 0,
             transport: None,
             failed: false,
-            running,
         };
         Self {
             key,
@@ -179,7 +172,7 @@ impl PluginProcessor {
             out_right.fill(0.0);
             return;
         };
-        active.transport = transport.map(clap_transport);
+        active.transport = transport.copied();
         active.input[0].copy_from_slice(input[0]);
         active.input[1].copy_from_slice(input[1]);
         active.run_block();
@@ -198,7 +191,7 @@ impl PluginProcessor {
         let position = self.position;
         if let Some((info, since)) = &mut self.transport {
             if position == 0 {
-                active.transport = Some(clap_transport(&info.advanced(*since)));
+                active.transport = Some(info.advanced(*since));
             }
             *since += 1;
         }
@@ -213,68 +206,29 @@ impl PluginProcessor {
         out
     }
 
-    fn push_event<E: AsRef<UnknownEvent>>(&mut self, event: &E) {
-        if let Some(active) = &mut self.active
-            && active.event_count < EVENT_CAPACITY
-        {
-            active.events.push(event);
-            active.event_count += 1;
-        }
-    }
-
-    fn time(&self) -> u32 {
-        self.position as u32
+    /// Give the runner and the frame for a new event, or `None` for a stand-in.
+    fn runner(&mut self) -> Option<(&mut (dyn Runner + 'static), u32)> {
+        let frame = self.position as u32;
+        self.active
+            .as_mut()
+            .map(|active| (active.runner.as_mut(), frame))
     }
 }
 
 impl Active {
     /// Run the plugin for one block: input buffers in, output buffers out.
     fn run_block(&mut self) {
-        let (inputs, outputs) = self.running.channels;
+        let (inputs, outputs) = self.runner.channels();
         if inputs == 1 {
             let [left, right] = &mut self.input;
             for (left, right) in left.iter_mut().zip(right.iter()) {
                 *left = 0.5 * (*left + *right);
             }
         }
-        let result = {
-            let input_events = InputEvents::from_buffer(&self.events);
-            let mut output_events = OutputEvents::from_buffer(&mut self.out_events);
-            let input_audio = self.in_ports.with_input_buffers((inputs > 0).then(|| {
-                AudioPortBuffer {
-                    latency: 0,
-                    channels: AudioPortBufferType::f32_input_only(
-                        self.input
-                            .iter_mut()
-                            .take(inputs)
-                            .map(|b| InputChannel::variable(b.as_mut_slice())),
-                    ),
-                }
-            }));
-            let mut output_audio = self.out_ports.with_output_buffers([AudioPortBuffer {
-                latency: 0,
-                channels: AudioPortBufferType::f32_output_only(
-                    self.output
-                        .iter_mut()
-                        .take(outputs)
-                        .map(|b| b.as_mut_slice()),
-                ),
-            }]);
-            match self.running.processor.ensure_processing_started() {
-                Ok(started) => started
-                    .process(
-                        &input_audio,
-                        &mut output_audio,
-                        &input_events,
-                        &mut output_events,
-                        Some(self.steady_time),
-                        self.transport.as_ref(),
-                    )
-                    .is_ok(),
-                Err(_) => false,
-            }
-        };
-        if !result {
+        if !self
+            .runner
+            .run(&mut self.input, &mut self.output, self.transport.as_ref())
+        {
             self.failed = true;
         }
         if self.failed {
@@ -285,70 +239,14 @@ impl Active {
             let (left, right) = self.output.split_at_mut(1);
             right[0].copy_from_slice(&left[0]);
         }
-        self.read_output_events();
-        self.events.clear();
-        self.event_count = 0;
-        self.steady_time += BLOCK_FRAMES as u64;
-    }
-
-    /// Send the parameter changes of the plugin to the UI thread.
-    fn read_output_events(&mut self) {
-        for event in &self.out_events {
-            let Some(CoreEventSpace::ParamValue(change)) = event.as_core_event() else {
-                continue;
-            };
-            let Some(id) = change.param_id() else {
-                continue;
-            };
-            if let Some(index) = self.running.param_ids.iter().position(|p| *p == id) {
-                // A full queue drops the change: the UI thread reads it late.
-                let _ = self.running.changes.push(ParamChange {
-                    index,
-                    value: change.value() as f32,
-                });
-            }
-        }
-        self.out_events.clear();
-    }
-}
-
-/// Give the CLAP transport event for the transport `info`.
-fn clap_transport(info: &TransportInfo) -> TransportEvent {
-    let mut flags = TransportFlags::HAS_TEMPO
-        | TransportFlags::HAS_BEATS_TIMELINE
-        | TransportFlags::HAS_TIME_SIGNATURE;
-    if info.playing {
-        flags |= TransportFlags::IS_PLAYING;
-    }
-    TransportEvent {
-        header: EventHeader::new_core(0, EventFlags::empty()),
-        flags,
-        song_pos_beats: BeatTime::from_float(info.beats),
-        song_pos_seconds: BeatTime::from_int(0),
-        tempo: info.tempo,
-        tempo_inc: 0.0,
-        loop_start_beats: BeatTime::from_int(0),
-        loop_end_beats: BeatTime::from_int(0),
-        loop_start_seconds: BeatTime::from_int(0),
-        loop_end_seconds: BeatTime::from_int(0),
-        bar_start: BeatTime::from_float(info.bar_start()),
-        bar_number: info.bar_number(),
-        time_signature_numerator: info.numerator,
-        time_signature_denominator: info.denominator,
     }
 }
 
 impl Device for PluginProcessor {
     fn set_param(&mut self, index: usize, value: f32) {
-        let Some(id) = self
-            .active
-            .as_ref()
-            .and_then(|a| a.running.param_ids.get(index).copied())
-        else {
-            return;
-        };
-        let event = ParamValueEvent::new(self.time(), id, Pckn::match_all(), f64::from(value));
-        self.push_event(&event);
+        if let Some((runner, frame)) = self.runner() {
+            runner.param(frame, index, value);
+        }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
@@ -371,7 +269,7 @@ impl Device for PluginProcessor {
 
     fn reset(&mut self) {
         if let Some(active) = &mut self.active {
-            active.running.processor.reset();
+            active.runner.reset();
         }
     }
 
@@ -382,23 +280,21 @@ impl Device for PluginProcessor {
 
 impl Instrument for PluginProcessor {
     fn note_on(&mut self, pitch: u8, velocity: u8) {
-        let key = usize::from(pitch.min(127));
         if let Some(active) = &mut self.active {
-            active.held[key] = true;
+            active.held[usize::from(pitch.min(127))] = true;
         }
-        let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
-        let event = NoteOnEvent::new(self.time(), pckn, f64::from(velocity) / 127.0);
-        self.push_event(&event);
+        if let Some((runner, frame)) = self.runner() {
+            runner.note_on(frame, pitch, velocity);
+        }
     }
 
     fn note_off(&mut self, pitch: u8) {
-        let key = usize::from(pitch.min(127));
         if let Some(active) = &mut self.active {
-            active.held[key] = false;
+            active.held[usize::from(pitch.min(127))] = false;
         }
-        let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
-        let event = NoteOffEvent::new(self.time(), pckn, 0.0);
-        self.push_event(&event);
+        if let Some((runner, frame)) = self.runner() {
+            runner.note_off(frame, pitch);
+        }
     }
 
     fn release_all(&mut self) {
@@ -417,52 +313,10 @@ impl Instrument for PluginProcessor {
         self.step(0.0, 0.0)
     }
 
-    /// Send the value as a MIDI 1.0 message on channel 1. A plugin that
-    /// does not take MIDI on its note port ignores it.
-    ///
-    /// The note expressions (MPE pitch bend and slide) go as CLAP note
-    /// expressions (tuning and brightness) of the note. The key pressure goes
-    /// as a MIDI message and as the pressure expression of the note.
     fn control(&mut self, kind: ControlKind, value: u16) {
-        let byte = |value: u16| value.min(127) as u8;
-        let time = self.time();
-        let expression = |pitch: u8, kind: NoteExpressionType, value: f64| {
-            let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
-            NoteExpressionEvent::new(time, pckn, kind, value)
-        };
-        let data = match kind {
-            ControlKind::NoteBend(pitch) => {
-                let semitones = (f64::from(value.min(BEND_MAX)) - f64::from(BEND_CENTER))
-                    / f64::from(BEND_CENTER)
-                    * f64::from(MPE_BEND_RANGE);
-                let event = expression(pitch, NoteExpressionType::Tuning, semitones);
-                self.push_event(&event);
-                return;
-            }
-            ControlKind::NoteSlide(pitch) => {
-                let event = expression(
-                    pitch,
-                    NoteExpressionType::Brightness,
-                    f64::from(byte(value)) / 127.0,
-                );
-                self.push_event(&event);
-                return;
-            }
-            ControlKind::PolyPressure(pitch) => {
-                let event = expression(
-                    pitch,
-                    NoteExpressionType::Pressure,
-                    f64::from(byte(value)) / 127.0,
-                );
-                self.push_event(&event);
-                [0xa0, pitch & 0x7f, byte(value)]
-            }
-            ControlKind::PitchBend => [0xe0, (value & 0x7f) as u8, (value >> 7 & 0x7f) as u8],
-            ControlKind::Cc(controller) => [0xb0, controller & 0x7f, byte(value)],
-            ControlKind::ChannelPressure => [0xd0, byte(value), 0],
-        };
-        let event = MidiEvent::new(self.time(), 0, data);
-        self.push_event(&event);
+        if let Some((runner, frame)) = self.runner() {
+            runner.control(frame, kind, value);
+        }
     }
 }
 

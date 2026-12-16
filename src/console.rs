@@ -241,9 +241,9 @@ Browser (N is a number from `browse`):
   additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
   previewitem <N>     Play a sample or the first sample of a kit once.
   stoppreview         Stop the preview.
-CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
-  plugins             Show the found CLAP plugins.
-  rescan              Search the CLAP folders again (~/.clap, /usr/lib/clap, CLAP_PATH).
+CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
+  plugins             Show the found plugins.
+  rescan              Search the plugin folders again (~/.clap, /usr/lib/clap, CLAP_PATH, ~/.vst3, /usr/lib/vst3, VST3_PATH).
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
@@ -254,6 +254,7 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   savepreset <DEVICE>|<TRACK> <NAME>  Save the device state as a user preset.
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
   exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
+  vstpreset <DEVICE>|<TRACK> load|save <FILE>  Load or save a .vstpreset file of a VST3 plugin.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
   miditrack synth|classic|sampler|drums|rack|none
                       Add a MIDI track with an instrument (or none) and arm it.
@@ -489,6 +490,8 @@ pub enum ConsoleCommand {
     ImportSysex(PluginOwner, PathBuf),
     /// Export the voice of an FM6 plugin as a SysEx file.
     ExportSysex(PluginOwner, PathBuf),
+    /// Load (`true`) or save (`false`) a `.vstpreset` file of a VST3 plugin.
+    VstPreset(PluginOwner, bool, PathBuf),
     /// Show the browser entries that contain all words of the text (all for an empty text).
     Browse(String),
     /// Put browser entry N (from 1) on a track, or on a new track (`None`).
@@ -790,6 +793,7 @@ impl ConsoleCommand {
             Self::Load(path)
             | Self::ImportSysex(_, path)
             | Self::ExportSysex(_, path)
+            | Self::VstPreset(_, _, path)
             | Self::AddClip(_, _, path)
             | Self::LoadSlot(_, _, path)
             | Self::ExportMidi(_, path)
@@ -1256,6 +1260,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("exportsyx", [owner, path @ ..]) if !path.is_empty() => {
             ConsoleCommand::ExportSysex(parse_plugin_owner(owner)?, PathBuf::from(path.join(" ")))
         }
+        ("vstpreset", [owner, mode @ ("load" | "save"), path @ ..]) if !path.is_empty() => {
+            ConsoleCommand::VstPreset(
+                parse_plugin_owner(owner)?,
+                *mode == "load",
+                PathBuf::from(path.join(" ")),
+            )
+        }
         ("mixer", []) => ConsoleCommand::Mixer,
         ("meters", []) => ConsoleCommand::Meters,
         ("clips", []) => ConsoleCommand::Clips,
@@ -1673,7 +1684,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "preset" | "savepreset"
-            | "importsyx" | "exportsyx" | "additem" | "previewitem" | "stoppreview"
+            | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -3160,6 +3171,15 @@ mod tests {
             )))
         );
         assert!(parse("importsyx 2").is_err());
+        assert_eq!(
+            parse("vstpreset d3 load /tmp/My Lead.vstpreset"),
+            Ok(Some(ConsoleCommand::VstPreset(
+                PluginOwner::Device(DeviceId(3)),
+                true,
+                PathBuf::from("/tmp/My Lead.vstpreset")
+            )))
+        );
+        assert!(parse("vstpreset 2 copy x.vstpreset").is_err());
         assert!(parse("preset 2 0").is_err());
     }
 

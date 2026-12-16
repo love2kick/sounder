@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sounder_model::{DeviceKind, InstrumentKind, PRESET_EXTENSION};
+use sounder_model::{DeviceKind, InstrumentKind, PRESET_EXTENSION, PluginFormat};
 use sounder_plugin::PluginInfo;
 
 use crate::controller::{DeviceChoice, InstrumentChoice};
@@ -140,6 +140,9 @@ pub struct Entry {
     pub item: BrowserItem,
     /// The tags of a preset (for example `bass`, `dark`), for the search. Empty for other entries.
     pub tags: Vec<String>,
+    /// A short label after the name, for example `VST3` for a VST3 plugin.
+    /// The search finds it. Empty for no label.
+    pub badge: &'static str,
 }
 
 impl Entry {
@@ -147,11 +150,12 @@ impl Entry {
     /// group or tags (case is ignored).
     pub fn matches(&self, query: &str) -> bool {
         let text = format!(
-            "{} {} {} {}",
+            "{} {} {} {} {}",
             self.name,
             self.detail,
             self.group,
-            self.tags.join(" ")
+            self.tags.join(" "),
+            self.badge
         )
         .to_lowercase();
         query
@@ -307,6 +311,10 @@ pub fn scan(input: &ScanInput) -> Catalog {
             },
             item,
             tags: Vec::new(),
+            badge: match plugin.format {
+                PluginFormat::Clap => "",
+                PluginFormat::Vst3 => "VST3",
+            },
         });
     }
     entries.extend(preset_entries(input));
@@ -357,6 +365,7 @@ fn builtin(category: Category, name: &str, detail: &str, item: BrowserItem) -> E
         category,
         item,
         tags: Vec::new(),
+        badge: "",
     }
 }
 
@@ -512,6 +521,7 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
                         path: entry.path,
                     },
                     tags,
+                    badge: "",
                 });
             }
         }
@@ -551,6 +561,7 @@ fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
         category,
         item,
         tags: Vec::new(),
+        badge: "",
     })
 }
 
@@ -616,6 +627,7 @@ mod tests {
                 }
                 .into(),
             ],
+            format: PluginFormat::Clap,
         }
     }
 
@@ -729,8 +741,10 @@ mod tests {
             category: Category::Presets,
             item: BrowserItem::Kit(PathBuf::from("x")),
             tags: vec!["dark".into()],
+            badge: "VST3",
         };
         assert!(entry.matches("bass sketch"));
+        assert!(entry.matches("vst3"), "the badge is searchable");
         assert!(entry.matches("ROUND"));
         assert!(entry.matches(""));
         assert!(entry.matches("dark bass"));

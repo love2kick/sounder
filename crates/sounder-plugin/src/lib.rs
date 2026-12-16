@@ -1,4 +1,4 @@
-//! Plugin host of Sounder. CLAP is the plugin format.
+//! Plugin host of Sounder. The plugin formats are CLAP and VST3.
 //!
 //! - [`catalog`] finds the plugin files and reads their plugin descriptions.
 //! - [`PluginHost`] makes plugin instances on the UI thread and gives their
@@ -6,15 +6,19 @@
 //! - [`PluginProcessor`] runs a plugin in the audio thread, block by block.
 //! - [`isolation`] runs a plugin in a separate process, so that a crash of the
 //!   plugin does not stop Sounder.
+//! - [`vst3`] is the VST3 side: module load, instance, runner and presets.
 //!
-//! The crate uses `clack-host`. The `unsafe` code is the load of a plugin
-//! file (a plugin is foreign code that Rust cannot check) and the map of the
-//! shared memory of a plugin process.
+//! The crate uses `clack-host` for CLAP and the `vst3` bindings for VST3. The
+//! `unsafe` code is the load of a plugin file (a plugin is foreign code that
+//! Rust cannot check), the VST3 COM calls and the map of the shared memory of
+//! a plugin process.
 
 pub mod catalog;
+mod clap_runner;
 mod host;
 pub mod isolation;
 mod processor;
+pub mod vst3;
 
 use std::path::Path;
 

@@ -1524,6 +1524,9 @@ impl eframe::App for SounderApp {
             info::panel(ui, self.info_text.as_deref(), self.info_area);
         }
         if let Some(startup) = self.startup.take() {
+            if let Some(text) = &startup.browse {
+                self.browser.set_search(text);
+            }
             let clip = startup.find_clip(&controller);
             if let Some(clip) = clip {
                 self.editor.open(clip);

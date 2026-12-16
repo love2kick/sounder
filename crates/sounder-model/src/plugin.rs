@@ -1,4 +1,4 @@
-//! References to external plugins (CLAP) in the project.
+//! References to external plugins (CLAP and VST3) in the project.
 //!
 //! A [`PluginRef`] names the plugin and keeps everything that the project
 //! needs when the plugin is not installed: the parameter list and the last
@@ -36,6 +36,31 @@ pub struct PluginParam {
     pub module: String,
 }
 
+/// The format of a plugin file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PluginFormat {
+    /// CLAP, the first format of Sounder.
+    #[default]
+    Clap,
+    /// VST 3.
+    Vst3,
+}
+
+impl PluginFormat {
+    /// Tell if the format is CLAP. Serde uses it to leave out the default.
+    pub fn is_clap(&self) -> bool {
+        *self == Self::Clap
+    }
+
+    /// The short name for people, for example `VST3`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clap => "CLAP",
+            Self::Vst3 => "VST3",
+        }
+    }
+}
+
 /// A reference to a plugin and its saved state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginRef {
@@ -52,7 +77,8 @@ pub struct PluginRef {
     /// The parameters, in the index order of the device.
     #[serde(default)]
     pub params: Vec<PluginParam>,
-    /// The plugin state from the CLAP state extension, or `None`.
+    /// The plugin state (CLAP state extension, or the VST3 component and
+    /// controller states), or `None`.
     #[serde(default, with = "base64_state")]
     pub state: Option<Vec<u8>>,
     /// The parameter IDs of the favorite parameters, in the order of the
@@ -63,6 +89,9 @@ pub struct PluginRef {
     /// then does not stop Sounder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub isolated: bool,
+    /// The plugin format. Old projects have CLAP plugins only.
+    #[serde(default, skip_serializing_if = "PluginFormat::is_clap")]
+    pub format: PluginFormat,
 }
 
 impl PluginRef {
@@ -174,7 +203,20 @@ mod tests {
             state: Some(vec![0, 1, 2, 250, 255]),
             favorites: Vec::new(),
             isolated: false,
+            format: PluginFormat::Clap,
         }
+    }
+
+    #[test]
+    fn format_is_written_only_for_vst3() {
+        assert!(!ron::to_string(&plugin()).unwrap().contains("format"));
+        let vst3 = PluginRef {
+            format: PluginFormat::Vst3,
+            ..plugin()
+        };
+        let text = ron::to_string(&vst3).unwrap();
+        assert!(text.contains("format:Vst3"), "{text}");
+        assert_eq!(ron::from_str::<PluginRef>(&text).unwrap(), vst3);
     }
 
     #[test]

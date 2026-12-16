@@ -633,6 +633,12 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::ExportSysex(owner, path) => controller
             .export_sysex(owner, &path)
             .map(|()| println!("Saved {}.", path.display())),
+        ConsoleCommand::VstPreset(owner, true, path) => controller
+            .import_vstpreset(owner, &path)
+            .map(|()| println!("Loaded {}.", path.display())),
+        ConsoleCommand::VstPreset(owner, false, path) => controller
+            .export_vstpreset(owner, &path)
+            .map(|()| println!("Saved {}.", path.display())),
         ConsoleCommand::InstrumentWindow(track) => {
             controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
         }

@@ -16,6 +16,7 @@
 //! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
 //!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) of the synth of the
 //!   track of the `SOUNDER_CLIP` slot clip.
+//! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -96,6 +97,8 @@ pub struct Startup {
     pub play: bool,
     /// The synth page of `SOUNDER_SYNTH_PAGE`, or `None`.
     pub synth_page: Option<usize>,
+    /// The browser search of `SOUNDER_BROWSE`, or `None`.
+    pub browse: Option<String>,
 }
 
 impl Startup {
@@ -106,10 +109,12 @@ impl Startup {
         let synth_page = std::env::var("SOUNDER_SYNTH_PAGE")
             .ok()
             .and_then(|page| page.parse().ok());
-        (clip.is_some() || play || synth_page.is_some()).then_some(Self {
+        let browse = std::env::var("SOUNDER_BROWSE").ok();
+        (clip.is_some() || play || synth_page.is_some() || browse.is_some()).then_some(Self {
             clip,
             play,
             synth_page,
+            browse,
         })
     }
 

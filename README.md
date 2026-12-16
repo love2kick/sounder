@@ -175,7 +175,7 @@ only if `SOUNDER_WINDOWS` names it.
 | MIDI input thread | The driver thread of `midir` (one for each open input port). Adds a timestamp and the port index to each message and puts it into the MIDI input queue. Sends the controller messages (CC) and the clock messages to the UI thread. |
 | MIDI output thread | Sends the MIDI messages of the engine to the open output ports at their times. |
 | Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. |
-| Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file, writes its plugin list and stops. |
+| Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file (CLAP or VST3), writes its plugin list and stops. |
 
 ### Data flow
 
@@ -200,8 +200,8 @@ only if `SOUNDER_WINDOWS` names it.
 | `sounder-engine` | Real-time engine: render graph, transport, playback, mixer.   |
 | `sounder-dsp`    | Built-in devices: the synth, the classic synth, the sampler, the drum machine, the effects, filters and wavetables. |
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
-| `sounder-plugin` | CLAP plugin host: plugin scan and catalog, plugin instances, the audio-thread processor. |
-| `sounder-test-plugins` | Two CLAP test plugins for the tests and for a check by hand. |
+| `sounder-plugin` | CLAP and VST3 plugin host: plugin scan and catalog, plugin instances, the audio-thread processor, plugin processes. |
+| `sounder-test-plugins` | CLAP and VST3 test plugins for the tests and for a check by hand. |
 | `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, arpeggiator, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
 | `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
@@ -654,7 +654,9 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
 
 ### Plugin host
 
-The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
+The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0) for CLAP
+and the `vst3` COM bindings (MIT or Apache-2.0) with `libloading` (ISC) for
+VST3.
 
 1. The UI thread owns each plugin instance (the CLAP main thread). The
    render graph owns its `PluginProcessor`. `PluginHost` is a
@@ -699,6 +701,18 @@ The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
 11. Plugin presets are files (`<plugin ID>/<name>.sounderpreset`, RON) with
     the plugin state. Factory presets are in `presets/` (next to the program
     or in the source tree), user presets in `presets/` in the data folder.
+12. VST3 (`sounder_plugin::vst3`): the `PluginProcessor` has a `Runner`
+    for each format (`clap_runner.rs`, `vst3/runner.rs`). The 64-frame block
+    logic is the same. A VST3 instance (`vst3/instance.rs`) has a component,
+    an audio processor and a controller (one object, or a separate controller
+    with `IConnectionPoint`). The host gives `IHostApplication`,
+    `IComponentHandler`, `IBStream`, `IParameterChanges` and `IEventList`
+    objects (`vst3/com.rs`). The parameter queues, the event list and the
+    bus buffers are made at activation, so the process call does not
+    allocate. The plugin ID of a VST3 plugin is its class ID in 32
+    hexadecimal digits. `PluginRef::format` (default CLAP) tells the format.
+    The project state of a VST3 plugin is `SVS3`, the length of the
+    component state, the component state, then the controller state.
 
 Crash protection: the scan runs each new file in a child process. A
 running plugin is in the Sounder process by default. The option "Run in own
@@ -1028,7 +1042,7 @@ for the engine without an audio device.
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`) |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
-| `crates/sounder-test-plugins/` | CLAP test plugins (gain effect, sine instrument) |
+| `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
 | `rustfmt.toml`        | Format rules                                  |
 | `clippy.toml`         | Clippy configuration                          |
@@ -1110,7 +1124,8 @@ The documentation uses these terms. Each term has one meaning.
 | Touch      | A series of changes of one parameter during automation recording.       |
 | UI thread  | The thread that shows the interface and reads user input.               |
 | CLAP       | An open plugin format for audio effects and instruments (`.clap` files). |
-| Plugin     | An external device in a `.clap` file. A device or an instrument can be a plugin. |
+| Plugin     | An external device in a `.clap` file or a `.vst3` bundle. A device or an instrument can be a plugin. |
+| VST3       | The plugin format of Steinberg (`.vst3` bundles). Sounder hosts it next to CLAP. |
 | Plugin state | The data that a plugin saves about itself (CLAP state extension). The project file keeps it. |
 | Stand-in   | A device in place of a plugin: a running plugin during a graph swap, or a missing plugin. |
 

@@ -302,5 +302,6 @@ fn unknown_plugin() -> PluginRef {
         state: Some(vec![1, 2, 3]),
         favorites: Vec::new(),
         isolated: false,
+        format: Default::default(),
     }
 }

@@ -1,7 +1,7 @@
-//! The search for CLAP plugins and the plugin catalog.
+//! The search for CLAP and VST3 plugins and the plugin catalog.
 //!
-//! A scan finds the `.clap` files in the standard folders and reads the
-//! plugin descriptions of each file. A plugin can crash when it loads, so
+//! A scan finds the `.clap` and `.vst3` files in the standard folders and
+//! reads the plugin descriptions of each file. A plugin can crash when it loads, so
 //! [`Scanner::Isolated`] reads each file in a child process: a crash stops
 //! only the child, and the file goes into the scan errors. A cache file keeps
 //! the results: a file with the same size and modification time is not read
@@ -16,10 +16,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use clack_host::prelude::PluginEntry;
 use serde::{Deserialize, Serialize};
+use sounder_model::PluginFormat;
 
-use crate::{PluginError, load_entry};
+use crate::{PluginError, load_entry, vst3};
 
-/// The command line flag that makes the program scan one file and stop.
+/// The command line flag that makes the program scan one file and stop. It
+/// scans CLAP and VST3 files.
 pub const SCAN_FLAG: &str = "--clap-scan";
 
 /// The time between two checks of a child process.
@@ -38,8 +40,12 @@ pub struct PluginInfo {
     pub version: String,
     /// The plugin file.
     pub path: PathBuf,
-    /// The CLAP feature words, for example `instrument` or `audio-effect`.
+    /// The feature words, for example `instrument` or `audio-effect`. A
+    /// VST3 plugin has its sub-categories in lower case.
     pub features: Vec<String>,
+    /// The plugin format. Old cache files have CLAP plugins only.
+    #[serde(default)]
+    pub format: PluginFormat,
 }
 
 impl PluginInfo {
@@ -114,8 +120,47 @@ pub enum Scanner {
     },
 }
 
-/// Give the standard CLAP folders of this system, then the folders in `CLAP_PATH`.
+/// Give the folders in `CLAP_PATH` and the standard CLAP folders of this
+/// system, then the folders in `VST3_PATH` and the standard VST3 folders.
 pub fn standard_folders() -> Vec<PathBuf> {
+    let mut folders = clap_folders();
+    folders.extend(vst3_folders());
+    folders
+}
+
+/// Give the folders in `VST3_PATH`, then the standard VST3 folders of this system.
+pub fn vst3_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(paths) = std::env::var_os("VST3_PATH") {
+        folders.extend(std::env::split_paths(&paths));
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        if let Some(home) = &home {
+            folders.push(home.join("Library/Audio/Plug-Ins/VST3"));
+        }
+        folders.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+    } else if cfg!(windows) {
+        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
+            folders.push(PathBuf::from(common).join("VST3"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            folders.push(PathBuf::from(local).join("Programs/Common/VST3"));
+        }
+    } else {
+        if let Some(home) = &home {
+            folders.push(home.join(".vst3"));
+        }
+        folders.push(PathBuf::from("/usr/lib/vst3"));
+        folders.push(PathBuf::from("/usr/local/lib/vst3"));
+    }
+    folders
+}
+
+/// Give the folders in `CLAP_PATH`, then the standard CLAP folders of this system.
+pub fn clap_folders() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(paths) = std::env::var_os("CLAP_PATH") {
         folders.extend(std::env::split_paths(&paths));
@@ -145,7 +190,7 @@ pub fn standard_folders() -> Vec<PathBuf> {
     folders
 }
 
-/// Find all `.clap` files (and macOS bundles) in `folders` and their sub-folders.
+/// Find all `.clap` and `.vst3` files and bundles in `folders` and their sub-folders.
 pub fn find_files(folders: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack: Vec<PathBuf> = folders.to_vec();
@@ -155,10 +200,11 @@ pub fn find_files(folders: &[PathBuf]) -> Vec<PathBuf> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let is_clap = path
+            let is_plugin = path
                 .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("clap"));
-            if is_clap {
+                .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
+                || vst3::is_vst3(&path);
+            if is_plugin {
                 files.push(path);
             } else if path.is_dir() {
                 stack.push(path);
@@ -176,6 +222,9 @@ pub fn find_files(folders: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// Gives an error if the file does not load or has no plugin factory.
 pub fn scan_file(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
+    if vst3::is_vst3(path) {
+        return vst3::scan_module(path);
+    }
     describe_entry(&load_entry(path)?, path)
 }
 
@@ -205,6 +254,7 @@ pub fn describe_entry(entry: &PluginEntry, path: &Path) -> Result<Vec<PluginInfo
                     .collect(),
                 path: path.to_owned(),
                 id,
+                format: PluginFormat::Clap,
             })
         })
         .collect();
@@ -274,7 +324,10 @@ pub fn scan(folders: &[PathBuf], scanner: &Scanner, cache: Option<&Path>, rescan
             }),
         }
     }
-    catalog.plugins.sort_by_key(|p| p.name.to_lowercase());
+    // The same plugin in CLAP and VST3: CLAP comes first.
+    catalog
+        .plugins
+        .sort_by_key(|p| (p.name.to_lowercase(), p.format != PluginFormat::Clap));
     // Two files with the same plugin: the first file wins.
     let mut seen = Vec::new();
     catalog.plugins.retain(|p| {

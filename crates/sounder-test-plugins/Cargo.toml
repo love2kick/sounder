@@ -1,6 +1,6 @@
 [package]
 name = "sounder-test-plugins"
-description = "CLAP test plugins of Sounder: a gain effect, a sine instrument and a fault effect."
+description = "CLAP and VST3 test plugins of Sounder: gain effects, sine instruments and a fault effect."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,7 @@ clack-extensions = { workspace = true, features = [
     "state",
 ] }
 clack-plugin.workspace = true
+vst3.workspace = true
 
 [lints]
 workspace = true
