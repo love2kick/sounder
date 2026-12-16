@@ -322,6 +322,9 @@ impl SounderApp {
         let tab = self.settings.saved().detail_tab;
         let mut follow = self.arrangement.follow();
         let play_steps = self.settings.saved().play_steps;
+        let saved_lane_height = self.settings.saved().lane_height;
+        let mut lane_height = saved_lane_height;
+        self.editor.set_piano(self.keyboard.enabled);
         let mut editor_rect = None;
         if side_by_side {
             let width = ui.available_width() * SIDE_DEVICES_PART;
@@ -344,6 +347,7 @@ impl SounderApp {
                 &mut self.editor,
                 &mut follow,
                 play_steps,
+                &mut lane_height,
                 actions,
             );
         } else {
@@ -387,12 +391,16 @@ impl SounderApp {
                         &mut self.editor,
                         &mut follow,
                         play_steps,
+                        &mut lane_height,
                         actions,
                     );
                 }
             }
         }
         self.arrangement.set_follow(follow);
+        if lane_height != saved_lane_height {
+            self.update_settings(move |s| s.lane_height = lane_height);
+        }
         editor_rect
     }
 
@@ -1181,7 +1189,13 @@ impl eframe::App for SounderApp {
             for key in mapped_keys(&ctx, &controller) {
                 actions.push(Action::PressKey(key));
             }
-            for shortcut in ctx.input_mut(shortcuts::pressed) {
+            // The clip editor with the keys takes Tab and Shift+Tab before the views.
+            let own: &[_] = if self.editor.takes_keys() {
+                &clip_editor::OWN_KEYS
+            } else {
+                &[]
+            };
+            for shortcut in ctx.input_mut(|input| shortcuts::pressed(input, own)) {
                 self.shortcut(shortcut, &controller, &mut actions, &mut file_request);
             }
             if ctx.input(|input| input.key_pressed(Key::Escape))

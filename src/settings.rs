@@ -91,6 +91,8 @@ pub struct Settings {
     pub open_recorded_clip: bool,
     /// Tells if a click on a step of the step view plays the pad.
     pub play_steps: bool,
+    /// The height of the lane under the notes of the clip editor in points.
+    pub lane_height: f32,
     /// Tells if the browser is open.
     pub show_browser: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
@@ -108,6 +110,9 @@ pub const MAX_RECENT: usize = 12;
 
 /// The default height of the detail area in points. The synth box fits.
 pub const DEFAULT_PANEL_HEIGHT: f32 = 360.0;
+
+/// The default height of the lane under the notes of the clip editor in points.
+pub const DEFAULT_LANE_HEIGHT: f32 = 80.0;
 
 /// The smallest window width in points for the devices and the clip editor side by side.
 pub const SIDE_BY_SIDE_WIDTH: f32 = 1_600.0;
@@ -134,6 +139,7 @@ impl Default for Settings {
             side_by_side: false,
             open_recorded_clip: true,
             play_steps: true,
+            lane_height: DEFAULT_LANE_HEIGHT,
             show_browser: true,
             show_info: true,
             user_folders: Vec::new(),

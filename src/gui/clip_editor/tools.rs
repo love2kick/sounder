@@ -1,0 +1,549 @@
+//! The toolbar of the piano roll, its menus, the right-click menus of the
+//! notes and the quantize settings window.
+
+use eframe::egui::{
+    self, Align, Button, ComboBox, Layout, Popup, Rect, RichText, Slider, Ui, Vec2,
+};
+use sounder_core::midi::{ControlKind, NOTE_NAMES, Scale};
+use sounder_core::time::TimeSignature;
+use sounder_model::{MidiClip, Note, Quantization};
+
+use super::edits::{NoteEdit, edit_notes};
+use super::{ClipEditorUi, EditGrid, Fold, KEY_WIDTH, Lane, quantize_selection, replace_notes};
+use crate::controller::{ClipRef, Controller};
+use crate::gui::actions::Action;
+use crate::gui::info::Hint;
+
+/// The controller lanes that the lane menu always offers after "Bend" and "Mod".
+const MORE_LANES: [ControlKind; 2] = [ControlKind::Cc(64), ControlKind::ChannelPressure];
+
+/// The one-row toolbar above the notes.
+pub(super) fn toolbar(
+    ui: &mut Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        grid_menu(ui, state, "editor grid");
+        ui.checkbox(&mut state.snap, "Snap")
+            .hint("Positions and lengths snap to the grid. Ctrl+Alt+click adds a note without snap.");
+        ui.toggle_value(&mut state.draw, "✏ Draw").hint(
+            "A click adds a note, a drag paints notes, Shift+drag draws one long note, \
+             a click on a note removes it (B)",
+        );
+        ui.menu_button(scale_text(state), |ui| scale_items(ui, state))
+            .response
+            .hint("The scale highlight and the fold of the rows");
+        ui.menu_button(format!("Lane: {}", lane_name(state.lane)), |ui| {
+            lane_choices(ui, state, midi);
+        })
+        .response
+        .hint("The lane under the notes");
+        ui.separator();
+        let can_quantize = state.step(signature).is_some() && !midi.notes().is_empty();
+        if ui
+            .add_enabled(can_quantize, Button::new("Quantize"))
+            .hint("Move the selected notes (or all notes) toward the grid (Ctrl+U)")
+            .clicked()
+        {
+            quantize_selection(state, clip, midi, signature, actions);
+        }
+        ui.menu_button("⏷", |ui| {
+            quantize_controls(ui, state);
+            ui.separator();
+            if ui.button("Quantize settings… (Ctrl+Shift+U)").clicked() {
+                state.quantize_window = true;
+                ui.close();
+            }
+        })
+        .response
+        .hint("The quantize strength, swing and note ends");
+        ui.menu_button("Transform", |ui| transform_items(ui, state, clip, midi, actions))
+            .response
+            .hint("Change the selected notes, or all notes without a selection");
+        ui.menu_button("…", |ui| {
+            ui.checkbox(&mut state.ghosts, "Other clips")
+                .hint("Show the notes of the other clips of the track in grey. A click on a grey note opens its clip.");
+            if ui.button("Export MIDI…").clicked() {
+                actions.push(Action::OpenMidiExportDialog(clip));
+                ui.close();
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.weak(format!(
+                "{} notes, {} selected",
+                midi.notes().len(),
+                state.selection.len(),
+            ));
+        });
+    });
+}
+
+/// The grid menu: the grid steps, "Auto" and the triplet switch.
+fn grid_menu(ui: &mut Ui, state: &mut ClipEditorUi, salt: &str) {
+    let before = (state.grid, state.triplet);
+    let points_per_tick = state.points_per_tick();
+    let auto = EditGrid::auto(points_per_tick, state.triplet);
+    let text = state.grid.label(auto, state.triplet);
+    ComboBox::from_id_salt(salt)
+        .selected_text(format!("Grid {text}"))
+        .show_ui(ui, |ui| {
+            for grid in EditGrid::ALL {
+                let label = grid.label(auto, state.triplet);
+                ui.selectable_value(&mut state.grid, grid, label);
+            }
+            ui.separator();
+            ui.checkbox(&mut state.triplet, "Triplets")
+                .hint("Three steps in the time of two");
+        })
+        .response
+        .hint("The grid of the notes. \"Auto\" follows the zoom.");
+    if (state.grid, state.triplet) != before {
+        // A new grid gives new notes one grid step again.
+        state.new_note_length = None;
+    }
+}
+
+/// The text of the scale button.
+fn scale_text(state: &ClipEditorUi) -> String {
+    if state.scale_on {
+        format!(
+            "Scale: {} {}",
+            NOTE_NAMES[usize::from(state.root % 12)],
+            state.scale.name()
+        )
+    } else {
+        "Scale".to_owned()
+    }
+}
+
+/// The items of the scale button: on or off, root, mode and fold.
+fn scale_items(ui: &mut Ui, state: &mut ClipEditorUi) {
+    ui.checkbox(&mut state.scale_on, "Show the scale")
+        .hint("Show the rows of the scale lighter. A note outside the scale gets an orange edge.");
+    ui.horizontal(|ui| {
+        ComboBox::from_id_salt("editor root")
+            .width(44.0)
+            .selected_text(NOTE_NAMES[usize::from(state.root % 12)])
+            .show_ui(ui, |ui| {
+                for (root, name) in NOTE_NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut state.root, root as u8, *name);
+                }
+            });
+        ComboBox::from_id_salt("editor scale")
+            .selected_text(state.scale.name())
+            .show_ui(ui, |ui| {
+                for scale in Scale::ALL {
+                    ui.selectable_value(&mut state.scale, scale, scale.name());
+                }
+            });
+    });
+    ui.separator();
+    ui.radio_value(&mut state.fold, Fold::All, "All rows");
+    ui.radio_value(&mut state.fold, Fold::Notes, "Fold: rows with notes");
+    ui.radio_value(&mut state.fold, Fold::Scale, "Fold: rows of the scale");
+}
+
+/// The name of a lane for the menus.
+pub(super) fn lane_name(lane: Lane) -> String {
+    match lane {
+        Lane::Velocity => "Velocity".to_owned(),
+        Lane::Chance => "Chance".to_owned(),
+        Lane::Control(kind) => kind.name(),
+    }
+}
+
+/// The lane choices: velocity, chance and the controllers.
+pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiClip) {
+    ui.selectable_value(&mut state.lane, Lane::Velocity, "Velocity");
+    ui.selectable_value(&mut state.lane, Lane::Chance, "Chance")
+        .hint("The chance that a note plays at each pass");
+    let mut kinds = vec![ControlKind::PitchBend, ControlKind::Cc(1)];
+    kinds.extend(MORE_LANES);
+    for kind in midi.control_kinds() {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    for kind in kinds {
+        let mark = if midi.controls().iter().any(|c| c.kind == kind) {
+            "● "
+        } else {
+            ""
+        };
+        ui.selectable_value(
+            &mut state.lane,
+            Lane::Control(kind),
+            format!("{mark}{}", kind.name()),
+        );
+    }
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut state.cc)
+                .range(0..=127)
+                .prefix("CC "),
+        );
+        if ui
+            .small_button("Show")
+            .hint("Show the lane of this controller number")
+            .clicked()
+        {
+            state.lane = Lane::Control(ControlKind::Cc(state.cc));
+        }
+    });
+}
+
+/// The column of lane buttons left of the lane: "Vel", "Chance", "Bend",
+/// "Mod" and "CC…" (a menu with the other controllers).
+pub(super) fn lane_buttons(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &MidiClip) {
+    // A small padding: the names fit the narrow column.
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(2.0, 0.0);
+        lane_button_column(ui, lane, state, midi);
+    });
+}
+
+/// Show the buttons of [`lane_buttons`].
+fn lane_button_column(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &MidiClip) {
+    let column = Rect::from_min_max(
+        egui::pos2(lane.left() - KEY_WIDTH + 2.0, lane.top() + 2.0),
+        egui::pos2(lane.left() - 2.0, lane.bottom() - 2.0),
+    );
+    let choices = [
+        ("Vel", Lane::Velocity, "The note velocities"),
+        ("Chance", Lane::Chance, "The chance that a note plays"),
+        ("Bend", Lane::Control(ControlKind::PitchBend), "Pitch bend"),
+        (
+            "Mod",
+            Lane::Control(ControlKind::Cc(1)),
+            "The mod wheel (CC 1)",
+        ),
+    ];
+    let height = (column.height() / 5.0).min(16.0);
+    let size = Vec2::new(column.width(), height - 1.0);
+    for (index, (text, choice, hint)) in choices.into_iter().enumerate() {
+        let rect = Rect::from_min_size(column.min + Vec2::new(0.0, index as f32 * height), size);
+        let button = Button::selectable(state.lane == choice, RichText::new(text).size(8.5))
+            .frame_when_inactive(true)
+            .truncate();
+        if ui.put(rect, button).hint(hint).clicked() {
+            state.lane = choice;
+        }
+    }
+    let other = matches!(state.lane, Lane::Control(kind)
+        if kind != ControlKind::PitchBend && kind != ControlKind::Cc(1));
+    let text = match state.lane {
+        Lane::Control(ControlKind::Cc(number)) if other => format!("CC{number}"),
+        _ => "CC…".to_owned(),
+    };
+    let rect = Rect::from_min_size(column.min + Vec2::new(0.0, 4.0 * height), size);
+    let response = ui
+        .put(
+            rect,
+            Button::selectable(other, RichText::new(text).size(8.5))
+                .frame_when_inactive(true)
+                .truncate(),
+        )
+        .hint("The other controllers: sustain, pressure and any CC number");
+    Popup::menu(&response).show(|ui| lane_choices(ui, state, midi));
+}
+
+/// The strength, swing and ends of the quantization.
+fn quantize_controls(ui: &mut Ui, state: &mut ClipEditorUi) {
+    ui.add(
+        Slider::new(&mut state.strength, 0.0..=1.0)
+            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+            .text("strength"),
+    )
+    .hint("How far the notes move toward the grid");
+    ui.add(
+        Slider::new(&mut state.swing, 0.0..=1.0)
+            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+            .text("swing"),
+    )
+    .hint("Move each second grid step later, up to half a step");
+    ui.checkbox(&mut state.ends, "Note ends")
+        .hint("Also move the note ends to the grid");
+}
+
+/// The quantize settings window (Ctrl+Shift+U): grid, strength, swing, ends
+/// and the quantization of MIDI recordings.
+pub(super) fn quantize_window(
+    ui: &Ui,
+    controller: &Controller,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    let mut open = state.quantize_window;
+    if !open {
+        return;
+    }
+    egui::Window::new("Quantize settings")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .show(ui.ctx(), |ui| {
+            grid_menu(ui, state, "quantize window grid");
+            quantize_controls(ui, state);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Also when you record");
+                let mut quantization = controller.record_quantization();
+                ComboBox::from_id_salt("record_quantization")
+                    .selected_text(quantization.to_string())
+                    .show_ui(ui, |ui| {
+                        for value in Quantization::ALL {
+                            if ui
+                                .selectable_value(&mut quantization, value, value.to_string())
+                                .clicked()
+                            {
+                                actions.push(Action::RecordQuantization(quantization));
+                            }
+                        }
+                    })
+                    .response
+                    .hint("Move the recorded notes to this grid when a MIDI recording ends");
+            });
+            ui.separator();
+            if ui
+                .add_enabled(
+                    state.step(signature).is_some() && !midi.notes().is_empty(),
+                    Button::new("Quantize now"),
+                )
+                .clicked()
+            {
+                quantize_selection(state, clip, midi, signature, actions);
+            }
+        });
+    state.quantize_window = open;
+}
+
+/// Apply an edit to the selected notes, or to all notes without a selection.
+pub(super) fn apply_edit(
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    edit: NoteEdit,
+    actions: &mut Vec<Action>,
+) {
+    let targets: Vec<Note> = if state.selection.is_empty() {
+        midi.notes().to_vec()
+    } else {
+        state.selection.clone()
+    };
+    if targets.is_empty() {
+        return;
+    }
+    let changed = edit_notes(&targets, edit, midi.length());
+    if changed == targets {
+        return;
+    }
+    let notes = replace_notes(midi.notes(), &targets, &changed);
+    if !state.selection.is_empty() {
+        state.selection = changed;
+    }
+    if let NoteEdit::Velocity(velocity) = edit {
+        state.new_velocity = velocity;
+    }
+    actions.push(Action::SetNotes(clip, notes, edit.label().into()));
+}
+
+/// Show a menu button and close the menu after a click.
+fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> bool {
+    let clicked = ui.button(text).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// The items of the "Transform" menu.
+fn transform_items(
+    ui: &mut Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    actions: &mut Vec<Action>,
+) {
+    let mut edit = None;
+    if item(ui, "Legato") {
+        edit = Some(NoteEdit::Legato);
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .button("Humanize")
+            .hint("Move the notes and change their velocities by chance")
+            .clicked()
+        {
+            humanize(ui, state, clip, midi, actions);
+            ui.close();
+        }
+        ui.add(
+            egui::DragValue::new(&mut state.humanize.0)
+                .range(0.0..=240.0)
+                .suffix(" ticks"),
+        )
+        .hint("The largest time change of a humanize (960 ticks are a quarter note)");
+        ui.add(
+            egui::DragValue::new(&mut state.humanize.1)
+                .range(0..=64)
+                .prefix("vel ±"),
+        )
+        .hint("The largest velocity change of a humanize");
+    });
+    ui.separator();
+    if item(ui, "Length × 2") {
+        edit = Some(NoteEdit::ScaleLength(2.0));
+    }
+    if item(ui, "Length ÷ 2") {
+        edit = Some(NoteEdit::ScaleLength(0.5));
+    }
+    if item(ui, "Octave up (Shift+Up)") {
+        edit = Some(NoteEdit::Transpose(12));
+    }
+    if item(ui, "Octave down (Shift+Down)") {
+        edit = Some(NoteEdit::Transpose(-12));
+    }
+    if item(ui, "Split at the insert marker (Ctrl+E)") {
+        edit = Some(NoteEdit::Split(state.insert));
+    }
+    if let Some(edit) = edit {
+        apply_edit(state, clip, midi, edit, actions);
+    }
+}
+
+/// Humanize the selected notes, or all notes without a selection.
+fn humanize(
+    ui: &Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    actions: &mut Vec<Action>,
+) {
+    let targets: Vec<Note> = if state.selection.is_empty() {
+        midi.notes().to_vec()
+    } else {
+        state.selection.clone()
+    };
+    let seed = ui.input(|i| i.time.to_bits());
+    let (timing, velocity) = state.humanize;
+    let changed = sounder_model::humanize_notes(&targets, timing, velocity, seed, midi.length());
+    let notes = replace_notes(midi.notes(), &targets, &changed);
+    if !state.selection.is_empty() {
+        state.selection = changed;
+    }
+    actions.push(Action::SetNotes(clip, notes, "Humanize".into()));
+}
+
+/// The right-click menu of a note or of the selected notes.
+pub(super) fn note_menu(
+    ui: &mut Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    let mut edit = None;
+    if item(ui, "Quantize (Ctrl+U)") {
+        quantize_selection(state, clip, midi, signature, actions);
+    }
+    if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
+        state.quantize_window = true;
+    }
+    if item(ui, "Legato") {
+        edit = Some(NoteEdit::Legato);
+    }
+    if item(ui, "Duplicate (Ctrl+D)") {
+        super::duplicate_selection(state, clip, midi, signature, actions);
+    }
+    if item(ui, "Delete (Delete)") {
+        super::delete_selection(state, clip, midi, actions);
+    }
+    ui.separator();
+    ui.menu_button("Velocity", |ui| {
+        for velocity in [127, 100, 80, 64, 40] {
+            if item(ui, format!("Set {velocity}")) {
+                edit = Some(NoteEdit::Velocity(velocity));
+            }
+        }
+        ui.separator();
+        for (factor, text) in [
+            (0.5, "50 %"),
+            (0.75, "75 %"),
+            (1.25, "125 %"),
+            (1.5, "150 %"),
+        ] {
+            if item(ui, format!("Scale {text}")) {
+                edit = Some(NoteEdit::ScaleVelocity(factor));
+            }
+        }
+        ui.weak("Keys 1 to 9 and 0 also set the velocity.");
+    });
+    ui.menu_button("Chance", |ui| {
+        for chance in [100, 75, 50, 25, 10] {
+            if item(ui, format!("{chance} %")) {
+                edit = Some(NoteEdit::Chance(chance));
+            }
+        }
+    });
+    ui.menu_button("Length", |ui| {
+        if item(ui, "× 2") {
+            edit = Some(NoteEdit::ScaleLength(2.0));
+        }
+        if item(ui, "÷ 2") {
+            edit = Some(NoteEdit::ScaleLength(0.5));
+        }
+    });
+    ui.menu_button("Transpose", |ui| {
+        if item(ui, "Octave up") {
+            edit = Some(NoteEdit::Transpose(12));
+        }
+        if item(ui, "Octave down") {
+            edit = Some(NoteEdit::Transpose(-12));
+        }
+    });
+    ui.menu_button("Transform", |ui| {
+        transform_items(ui, state, clip, midi, actions)
+    });
+    if let Some(edit) = edit {
+        apply_edit(state, clip, midi, edit, actions);
+    }
+}
+
+/// The right-click menu of an empty place of the piano roll.
+pub(super) fn empty_menu(
+    ui: &mut Ui,
+    state: &mut ClipEditorUi,
+    clip: ClipRef,
+    midi: &MidiClip,
+    signature: TimeSignature,
+    actions: &mut Vec<Action>,
+) {
+    if ui
+        .add_enabled(
+            !state.clipboard.is_empty(),
+            Button::new("Paste here (Ctrl+V)"),
+        )
+        .clicked()
+    {
+        super::paste(state, clip, midi, actions);
+        ui.close();
+    }
+    if item(ui, "Select all (Ctrl+A)") {
+        state.selection = midi.notes().to_vec();
+    }
+    if item(ui, "Quantize all notes") {
+        state.selection.clear();
+        quantize_selection(state, clip, midi, signature, actions);
+    }
+    if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
+        state.quantize_window = true;
+    }
+}

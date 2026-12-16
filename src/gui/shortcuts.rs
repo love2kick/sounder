@@ -471,8 +471,13 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Clip editor",
-        "Left, Right",
+        "Left, Right (Shift: one bar)",
         "Move the selected notes by one grid step",
+    ),
+    (
+        "Clip editor",
+        "Tab, Shift+Tab",
+        "Select the next or the previous note",
     ),
     (
         "Clip editor",
@@ -486,8 +491,36 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Clip editor",
+        "Ctrl+Shift+U",
+        "Quantize settings (grid, strength, swing, record quantization)",
+    ),
+    (
+        "Clip editor",
+        "Ctrl+E",
+        "Split the notes at the insert marker",
+    ),
+    (
+        "Clip editor",
+        "1 to 9, 0",
+        "Set the velocity of the selected notes (12 to 108, 0: 127)",
+    ),
+    ("Clip editor", "B (piano off)", "Draw mode on or off"),
+    ("Clip editor", "Esc", "Clear the selection"),
+    (
+        "Clip editor",
         "Alt+drag",
         "Change the velocity of the selected notes",
+    ),
+    (
+        "Clip editor",
+        "Ctrl+drag, Shift+drag",
+        "Copy the notes, move on one axis only",
+    ),
+    ("Clip editor", "Ctrl+Alt+click", "Add a note without snap"),
+    (
+        "Clip editor",
+        "Ctrl+wheel, Ctrl+Shift+wheel",
+        "Zoom the time, change the row height",
     ),
     (
         "Piano",
@@ -505,10 +538,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
 
 /// Give the actions of the shortcuts that the user pressed in this frame.
 ///
-/// The keys of each pressed shortcut are consumed, so a view does not use them again.
-pub fn pressed(input: &mut InputState) -> Vec<Shortcut> {
+/// The keys of each pressed shortcut are consumed, so a view does not use them
+/// again. The shortcuts with the keys in `skip` stay for a view.
+pub fn pressed(input: &mut InputState, skip: &[(Modifiers, Key)]) -> Vec<Shortcut> {
     GLOBAL
         .iter()
+        .filter(|binding| !skip.contains(&(binding.modifiers, binding.key)))
         .filter(|binding| {
             input.consume_shortcut(&KeyboardShortcut::new(binding.modifiers, binding.key))
         })

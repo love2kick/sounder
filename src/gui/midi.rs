@@ -1,8 +1,7 @@
 //! The MIDI window: input and output ports, the MIDI clock, the computer
 //! keyboard, the recording grid and the MIDI learn connections.
 
-use eframe::egui::{self, ComboBox, Grid, RichText, Ui};
-use sounder_engine::Quantization;
+use eframe::egui::{self, Grid, RichText, Ui};
 use sounder_io::midi::MidiPort;
 
 use super::actions::Action;
@@ -64,7 +63,10 @@ pub fn window(
                 keyboard.velocity()
             ));
             ui.separator();
-            record_grid(ui, controller, actions);
+            ui.weak(format!(
+                "Record quantization: {}. Change it in the clip editor: Quantize settings (Ctrl+Shift+U).",
+                controller.record_quantization()
+            ));
             ui.separator();
             learned(ui, controller, actions);
         });
@@ -131,25 +133,6 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
             *ports = MidiPorts::read();
         }
         ui.weak("Click a port to open or close it. Settings saves the ports for the next start.");
-    });
-}
-
-fn record_grid(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
-        ui.label("Record quantization");
-        let mut quantization = controller.record_quantization();
-        ComboBox::from_id_salt("record_quantization")
-            .selected_text(quantization.to_string())
-            .show_ui(ui, |ui| {
-                for value in Quantization::ALL {
-                    if ui
-                        .selectable_value(&mut quantization, value, value.to_string())
-                        .changed()
-                    {
-                        actions.push(Action::RecordQuantization(quantization));
-                    }
-                }
-            });
     });
 }
 

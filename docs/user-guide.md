@@ -124,7 +124,8 @@ The window has six parts:
    - "Clip": the clip editor of the selected clip (see
      [Clip editor](#7-clip-editor)).
 
-   Click a tab, or press Shift+Tab to switch the tab. Ctrl+4 shows "Clip",
+   Click a tab, or press Shift+Tab to switch the tab (while the clip editor
+   has the keys, Tab and Shift+Tab select notes). Ctrl+4 shows "Clip",
    Ctrl+5 shows "Devices". Drag the top edge of the area to make it higher
    or lower. Sounder keeps the height and the tab in the settings. In a
    window wider than 1600 points, the setting "Devices and clip side by side"
@@ -811,63 +812,92 @@ the loop brace from the clip start to the clip end. Drag the end of the brace
 to change the clip length. A shorter clip keeps its later notes: a longer
 length shows them again.
 
-Toolbar:
+Toolbar (one row):
 
 | Control          | Function                                                       |
 |------------------|----------------------------------------------------------------|
-| Grid             | The grid for positions and lengths: Off, 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, 1/8T and 1/16T (triplets). The launch grid of the Session view is separate. |
+| Grid             | The grid for positions and lengths: Off, Auto, 1 bar, 1/2, 1/4, 1/8, 1/16 and 1/32. "Triplets" in the menu gives three steps in the time of two (1/8T, 1/16T). "Auto" follows the zoom: the smallest step of at least 12 points, for example "Auto (1/16)". The launch grid of the Session view is separate. |
 | Snap             | Positions and lengths snap to the grid.                        |
-| Quantize         | Move the selected notes (or all notes, if none is selected) toward the grid. |
-| strength         | The part of the way to the grid: 100 % puts the notes on the grid. |
-| swing            | Move each second grid step later, up to half a step.           |
-| ends             | Also move the note ends to the grid.                           |
-| ✏ Draw           | Draw mode: a click adds a note, a drag paints notes on the grid, a click on a note removes it. |
-| Scale, root, scale | The rows of the scale notes are lighter, the root rows lighter still. |
-| Fold             | Show all rows, only the rows with notes, or only the rows of the scale. |
-| Other clips      | Show the notes of the other clips of the track in grey.        |
-| Lane             | The lane below the notes: the velocity or one controller (pitch bend, mod wheel, sustain, channel pressure, "CC n"). |
-| Legato           | Make each note end at the start of the next note.              |
-| Humanize         | Move the notes and change their velocities by chance, up to the two values next to it. |
-| Export MIDI…     | Save the clip as a standard MIDI file.                         |
+| ✏ Draw           | Draw mode (B): a click adds a note, a drag paints notes on the grid, Shift and a drag draw one long note, a click on a note removes it. |
+| Scale            | A menu: "Show the scale", the root, the scale and the fold (all rows, only the rows with notes, only the rows of the scale). The rows of the scale notes are lighter, the root rows lighter still. A note outside the scale gets an orange edge. |
+| Lane             | The lane below the notes: the velocity, the chance or one controller. |
+| Quantize, ⏷      | A click quantizes the selected notes (or all notes, if none is selected). The arrow opens the strength, the swing, "Note ends" and "Quantize settings…". |
+| Transform        | Legato, Humanize (with its time and velocity values), Length × 2 and ÷ 2, Octave up and down, Split at the insert marker. It changes the selected notes, or all notes without a selection. |
+| …                | "Other clips" (the notes of the other clips of the track in grey) and "Export MIDI…" (a standard MIDI file). |
 
-Mouse:
+At the right, the toolbar shows the number of notes and of selected notes.
 
-- Double-click an empty place to add a note. A new note gets the last
-  velocity and the last length that you set (else one grid step and velocity
-  100). A new grid gives new notes one grid step again. Double-click a note
-  to remove it.
-- Click a note to select it. Shift and a click add a note to the selection or
-  remove it. Drag on an empty place to select the notes in a box.
-- Drag a note to move the selected notes in time and in pitch. Drag the right
-  end of a note to change the length of the selected notes. Alt and a drag
-  up or down change the velocity of the selected notes.
-- Click a key on the left, or a note, to hear it on the instrument of the
-  track. A click on a key also selects the notes of that pitch (Shift adds
-  them to the selection).
-- A note with a chance under 100 % has a dashed border. Its hover text tells
-  the chance.
-- Velocity lane (below the notes): drag a bar up or down to set the velocity
-  of its note and of the other selected notes. The value shows next to the
-  bar during the drag.
+Quantize settings (Ctrl+Shift+U, or "Quantize settings…"): the grid, the
+strength (100 % puts the notes on the grid), the swing (each second grid step
+later, up to half a step), "Note ends" (also move the note ends) and "Also when
+you record" (the record quantization of MIDI recordings). "Quantize now"
+quantizes with these settings.
+
+Mouse in the notes:
+
+| Action                       | Result                                                     |
+|------------------------------|------------------------------------------------------------|
+| Double-click an empty place  | Add a note with the last velocity and the last length that you set (else one grid step and velocity 100). A new grid gives new notes one grid step again. |
+| Ctrl+Alt+click               | Add a note without snap.                                   |
+| Double-click a note          | Remove the note.                                           |
+| Click a note                 | Select it. Shift and a click add it to the selection or remove it. |
+| Drag an empty place          | Select the notes in a box.                                 |
+| Drag a note                  | Move the selected notes in time and in pitch. With Shift: only the time or only the pitch (the larger move). With Ctrl: move copies, the notes stay. |
+| Drag the right end of a note | Change the length of the selected notes.                   |
+| Drag the left end of a note  | Change the start of the selected notes. The end stays.     |
+| Alt and a drag on a note     | Change the velocity of the selected notes (up is louder). The value shows next to the note. |
+| Right-click a note           | The menu of the selected notes: Quantize, Quantize settings, Legato, Duplicate, Delete, Velocity (set, scale), Chance, Length (× 2, ÷ 2), Transpose (octave), Transform. |
+| Right-click an empty place   | Paste here, Select all, Quantize all notes, Quantize settings. |
+| Click a grey note            | Open the clip of that note ("Other clips" must be on).     |
+| Click a key on the left      | Hear the note. Select the notes of that pitch (Shift adds them). |
+| Ctrl+Alt and a drag on the keys | Change the row height.                                  |
+| Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
+
+With a row height of 14 points or more, the keys show the name of each white
+key, and the notes show their pitch. A note with a chance under 100 % has a
+dashed border. Its hover text tells the chance.
+
+Lanes below the notes:
+
+- The buttons on the left select the lane: "Vel" (velocity), "Chance",
+  "Bend" (pitch bend), "Mod" (mod wheel) and "CC…" (a menu with the sustain
+  pedal, the channel pressure, the controllers of the clip and any CC number).
+- Velocity and chance lanes: drag a bar up or down to set the value of its
+  note and of the other selected notes. Drag on an empty place to draw a
+  line: the notes under the line get the value of the line at their start
+  (a crescendo in one drag). With Shift, only the selected notes change. The
+  value shows next to the pointer during the drag.
 - Controller lane: a value holds until the next value. Double-click an empty
   place to add a value. Double-click or right-click a point to remove it.
   Drag a point to move it. Drag an empty place to draw values on the grid.
-- Mouse wheel: scroll the pitches. Shift and the wheel: scroll the time. Ctrl
-  and the wheel: zoom.
+- Drag the line between the notes and the lane to change the lane height.
+  Sounder keeps the height in the settings.
 
-Keys (when no text field has the focus):
+Keys (after a click in the editor, when no text field has the focus):
 
 | Key              | Function                                                      |
 |------------------|---------------------------------------------------------------|
 | Delete, Backspace | Remove the selected notes.                                   |
 | Ctrl+A           | Select all notes.                                             |
+| Esc              | Clear the selection.                                          |
+| Tab, Shift+Tab   | Select the next or the previous note (in time, then in pitch). While the editor has the keys, Tab does not change the view. Use Ctrl+1 to Ctrl+5. |
 | Ctrl+C, Ctrl+V   | Copy the selected notes. Paste them at the insert position (the yellow line: the last click). |
 | Ctrl+D           | Put a copy of the selected notes after them.                  |
 | Up, Down         | Move the selected notes one semitone up or down. With Shift: one octave. |
-| Left, Right      | Move the selected notes one grid step earlier or later.       |
+| Left, Right      | Move the selected notes one grid step earlier or later. With Shift: one bar. |
 | Alt+Left, Alt+Right | Make the selected notes one grid step shorter or longer.   |
-| Ctrl+U           | Quantize the selected notes (or all notes) with the toolbar settings. |
+| 1 to 9, 0        | Set the velocity of the selected notes: 1 is 12, 2 is 24, up to 9 (108). 0 is 127. |
+| Ctrl+E           | Split the notes at the insert position into two notes.        |
+| Ctrl+U           | Quantize the selected notes (or all notes) with the current settings. |
+| Ctrl+Shift+U     | Open the quantize settings.                                   |
+| B                | Draw mode on or off (only when the computer keyboard piano is off, Ctrl+Shift+K). |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo. Each edit of the notes is one undo step.      |
+
+Example: a one-bar melody with the keys. Press B (Draw mode), click the steps
+of the melody, press B again. Click the first note, then press Tab to go from
+note to note: Up and Down change the pitch, Alt+Right makes a note longer, 1
+to 9 set the velocity. Drag a line over the velocity lane for a crescendo and
+press Ctrl+U to quantize.
 
 ## 8. MIDI, instruments and recording
 
@@ -919,7 +949,7 @@ connections.
 | ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
-| MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, record quantization, MIDI learn connections. |
+| MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, MIDI learn connections. |
 | Right-click on a control (device panel) | "MIDI learn": then move a controller. "Remove MIDI connection" removes it. A connected control shows `CC <number>`. |
 | Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
 
@@ -947,8 +977,10 @@ Recording into a clip slot:
 5. The new clip goes into the slot and continues to play in a loop. The clip
    length is the recording length.
 
-- Record quantization (MIDI window): the note starts move to the nearest
-  step of the grid. The default is 1/16. "None" keeps the played timing.
+- Record quantization ("Also when you record" in the quantize settings of
+  the clip editor, Ctrl+Shift+U): the note starts move to the nearest step
+  of the grid. The default is 1/16. "None" keeps the played timing. The MIDI
+  window shows the current value.
 - The slot menu of a MIDI clip has "Put on timeline (bar 1, 4 times)": it
   copies the clip to the timeline of the track.
 - A MIDI controller (CC) changes a learned value: volume (value 0 is silence,
@@ -1850,8 +1882,8 @@ the focus.
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
-| Tab            | Show the next view.                              |
-| Shift+Tab      | Switch the tab of the detail area: devices or clip. |
+| Tab            | Show the next view (the clip editor with the keys: the next note). |
+| Shift+Tab      | Switch the tab of the detail area: devices or clip (the clip editor with the keys: the previous note). |
 | Ctrl+1 to Ctrl+3 | Show the Session view, the Arrangement view, the Mixer. |
 | Ctrl+4, Ctrl+5 | Show the clip editor, the devices in the detail area. |
 | Ctrl+Shift+K   | Turn the computer keyboard piano on or off.      |
