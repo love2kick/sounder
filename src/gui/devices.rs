@@ -38,6 +38,9 @@ use crate::gui::info::Hint;
 /// The size of the "+" button at the end of the chain in points.
 const ADD_SIZE: [f32; 2] = [56.0, 56.0];
 
+/// The width of the hint of an empty device chain in points.
+const EMPTY_TEXT_WIDTH: f32 = 150.0;
+
 /// The width of the line that shows where a dragged device goes, in points.
 const DROP_LINE: f32 = 3.0;
 
@@ -86,6 +89,14 @@ impl DevicePanelUi {
     /// The channel that the panel shows, or `None` before the first frame.
     pub fn channel(&self) -> Option<ChannelTarget> {
         self.channel
+    }
+
+    /// The selected device and its channel, or `None` if no device is selected.
+    pub fn selected_device(&self) -> Option<(ChannelTarget, DeviceId)> {
+        match (self.channel, self.selected) {
+            (Some(target), Some(Selected::Device(device))) => Some((target, device)),
+            _ => None,
+        }
     }
 
     /// Clear the device selection: the Delete key and the copy keys go to the views again.
@@ -434,7 +445,16 @@ fn add_target(
                 "Add an effect at the end of the chain. Drop a device here to move it to the end.",
             );
         if empty {
-            ui.weak("No effects yet.");
+            ui.set_max_width(EMPTY_TEXT_WIDTH);
+            ui.add(
+                eframe::egui::Label::new(
+                    RichText::new(
+                        "No effects yet. Click + or drag one from the browser (Ctrl+Alt+B).",
+                    )
+                    .weak(),
+                )
+                .wrap(),
+            );
         }
         accept_device_drop(ui, &button, target, actions);
         let items = |ui: &mut Ui, actions: &mut Vec<Action>| {

@@ -201,6 +201,64 @@ Other actions:
 - Click "History" in the status bar (or press Ctrl+H) to see the undo
   history. See [Undo history](#undo-history) below.
 
+### Command palette
+
+Press Ctrl+Shift+P, or click "Commands" in the status bar, to find a command
+by its name:
+
+1. Type words of the command, for example `consol` or `export midi`. The list
+   shows the commands that have all words, with their keys on the right.
+2. Press Up or Down to select a command. Press Enter, or click the command,
+   to run it. Press Esc to close the palette.
+
+The list has these commands:
+
+- The commands of the selected clip: open, export MIDI, quantize, crop or
+  duplicate the loop, put on the timeline, consolidate, split, duplicate,
+  delete. Select a clip first (click its name).
+- The commands of the clip editor: quantize settings, step input, draw mode,
+  "Generate notes…".
+- The commands of the selected track and of the selected device.
+- All global shortcuts (see [Keyboard shortcuts](#13-keyboard-shortcuts)).
+- All console commands (see [Console commands](#console-commands)). A console
+  command puts its name into the field after `>`. Type the arguments, then
+  press Enter. A text that starts with `>` runs as a console line, for example
+  `> tempo 128`. Lists and other answers of the console go to the terminal.
+
+### Messages and toasts
+
+A toast is a short message at the bottom right of the window. It tells the
+result of an action: a quantize ("Quantize: 12 notes moved"), a capture, a
+put on the timeline, a saved preset or kit, an export, an imported MIDI file,
+or an error. Errors are red and stay longer.
+
+- Click "Open" in a toast to open its clip in the clip editor.
+- Click a toast without "Open" to see all messages.
+- Click "×" to close the toast.
+
+### Status bar
+
+From left to right: the audio device, the CPU load, the underruns, the
+computer keyboard ("Keys"), the current tool, the selected object, and the
+buttons for the windows.
+
+- The current tool shows in yellow: "Draw", "Step input", "MIDI learn: move a
+  controller" or "Key map: press a key".
+- The selected object is the clip in the clip editor ("Clip: Chords · 4 bars"),
+  or else the selected track ("Track: Bass").
+
+### Empty views
+
+An empty view tells the next step with its keys: the Session view and the
+timeline without tracks, the timeline without clips, the "Clip" tab without a
+clip, and a device chain without effects.
+
+### What's new
+
+After an update, the "What's new" window shows a short list of the changes.
+Click "OK" to close it. It opens again only after the next update. To see it
+again, open the Help window (F1) and click "What's new".
+
 ### Info view
 
 The info view is the line above the status bar. It tells what the control
@@ -2151,6 +2209,11 @@ Worker threads:
 ## 13. Keyboard shortcuts
 
 Press F1 (or click "Help" in the status bar) to see this list in the window.
+The Help window has a tab for each part of the window (Global, Session,
+Arrangement, Clip editor, Device panel, Piano and others) and a tab with the
+console commands. Type words into "Search" to filter the lists. Click the keys
+of a global shortcut to run it. Press Ctrl+Shift+P to find any command by its
+name (see [Command palette](#command-palette)).
 "Ctrl" is "Cmd" on macOS. The shortcuts do not work while a text field has
 the focus.
 
@@ -2160,6 +2223,7 @@ the focus.
 | Home           | Go to the start.                                 |
 | Ctrl+R         | Start or stop the arrangement recording.         |
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |
+| Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
 | Tab            | Show the next view (the clip editor with the keys: the next note). |
@@ -2183,7 +2247,7 @@ the focus.
 | Ctrl+B         | Back to arrangement.                             |
 | Ctrl+= (or Ctrl++), Ctrl+- | Zoom in, zoom out on the timeline.   |
 | Ctrl+,         | Open the Settings window.                        |
-| F1             | Open the list of shortcuts.                      |
+| F1             | Open the Help window with the keys and the console commands. |
 | Ctrl+0, Ctrl+Shift+0 | Zoom to the full arrangement, zoom to the selected clips. |
 | Ctrl+Shift+C   | Capture MIDI: make clips of the notes that you played. |
 | Ctrl+K         | Add a locator at the play position.              |

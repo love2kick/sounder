@@ -95,6 +95,8 @@ pub enum Shortcut {
     Mappings,
     /// Open or close the undo history.
     History,
+    /// Open the command palette.
+    Palette,
 }
 
 /// One global shortcut: the key, the modifiers, the action and the text for the list.
@@ -170,6 +172,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::AutomationWrite,
         "Ctrl+Shift+A",
         "Automation recording on or off",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::P,
+        Shortcut::Palette,
+        "Ctrl+Shift+P",
+        "Find and run a command (command palette)",
     ),
     bind(
         CMD_SHIFT,
@@ -640,6 +649,7 @@ mod tests {
             Shortcut::InfoView,
             Shortcut::Mappings,
             Shortcut::History,
+            Shortcut::Palette,
         ];
         for action in all {
             assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");

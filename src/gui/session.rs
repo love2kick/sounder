@@ -126,7 +126,10 @@ pub fn show(
 
     let project = controller.project();
     if project.tracks().is_empty() || project.scenes().is_empty() {
-        ui.label("Add tracks (load files) and scenes (\"+ Scene\") to use the Session view.");
+        ui.weak(
+            "No tracks or scenes. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, \
+             Ctrl+I loads files, Ctrl+Shift+I adds a scene.",
+        );
     }
 
     state.slot_rects.clear();

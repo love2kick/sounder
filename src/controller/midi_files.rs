@@ -26,6 +26,7 @@ impl Controller {
         self.require_midi_track(track)?;
         let file = midi_file::load(path)?;
         self.checkpoint("Load MIDI file", None);
+        self.import_notice(path, &file);
         let slot = SlotModel::new(
             clip_name(path, &file),
             None,
@@ -82,7 +83,18 @@ impl Controller {
         Ok(track)
     }
 
+    /// Tell the user how many notes a MIDI file gave.
+    fn import_notice(&mut self, path: &Path, file: &MidiFile) {
+        let notes = file.clip.notes().len();
+        let unit = if notes == 1 { "note" } else { "notes" };
+        self.notice(
+            NoticeKind::Info,
+            format!("Imported {notes} {unit} from {}.", file_name(path)),
+        );
+    }
+
     fn place_midi_file(&mut self, track: TrackId, path: &Path, file: MidiFile, start: f64) {
+        self.import_notice(path, &file);
         let name = clip_name(path, &file);
         let length = file.clip.length();
         let content = TimelineContent::Midi(MidiArrangementClip {

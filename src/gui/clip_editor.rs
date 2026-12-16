@@ -419,6 +419,25 @@ pub struct ClipEditorUi {
     other_tracks: bool,
     /// Tells if new notes snap to the scale.
     scale_snap: bool,
+    /// A quantize that the command palette asks for: it runs in the next frame.
+    quantize_request: bool,
+    /// A short result of the last edit for a toast, for example "Quantize: 12 notes moved".
+    message: Option<String>,
+}
+
+/// A command of the clip editor that the command palette can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorCommand {
+    /// Quantize the selected notes, or all notes.
+    Quantize,
+    /// Open the quantize settings.
+    QuantizeSettings,
+    /// Turn the step input on or off.
+    StepInput,
+    /// Turn the draw mode on or off.
+    Draw,
+    /// Open the "Generate…" window.
+    Generate,
 }
 
 impl Default for ClipEditorUi {
@@ -480,6 +499,8 @@ impl Default for ClipEditorUi {
             loop_start_drag: None,
             other_tracks: false,
             scale_snap: false,
+            quantize_request: false,
+            message: None,
         }
     }
 }
@@ -508,6 +529,41 @@ impl ClipEditorUi {
     /// shortcuts leave [`OWN_KEYS`] to the editor.
     pub fn takes_keys(&self) -> bool {
         self.focused && self.clip.is_some()
+    }
+
+    /// The clip in the editor, or `None`.
+    pub fn clip(&self) -> Option<ClipRef> {
+        self.clip
+    }
+
+    /// The name of the tool that changes what a click does, for the status
+    /// bar: "Step input" or "Draw". `None` for the normal tool.
+    pub fn tool(&self) -> Option<&'static str> {
+        if self.clip.is_none() {
+            None
+        } else if self.step_input {
+            Some("Step input")
+        } else if self.draw {
+            Some("Draw")
+        } else {
+            None
+        }
+    }
+
+    /// Run a command of the command palette.
+    pub fn run(&mut self, command: EditorCommand) {
+        match command {
+            EditorCommand::Quantize => self.quantize_request = true,
+            EditorCommand::QuantizeSettings => self.quantize_window = true,
+            EditorCommand::StepInput => self.step_input = !self.step_input,
+            EditorCommand::Draw => self.draw = !self.draw,
+            EditorCommand::Generate => self.generate.open = true,
+        }
+    }
+
+    /// Give the result of the last edit once, for a toast.
+    pub fn take_message(&mut self) -> Option<String> {
+        self.message.take()
     }
 
     /// The zoom in points for one tick.
@@ -690,9 +746,9 @@ impl Grid {
 }
 
 /// The text of the editor without a clip.
-const EMPTY_TEXT: &str = "Select a clip: click its name in a slot or on the timeline. To make a \
-     MIDI clip, right-click an empty slot or an empty place of a MIDI track row: \
-     \"Insert MIDI clip\". In the piano roll, a double-click adds a note.";
+const EMPTY_TEXT: &str = "No clip. Click a clip name in a slot or on the timeline to edit it here. \
+     To make a MIDI clip, double-click an empty slot or an empty place of a MIDI track row. \
+     Ctrl+Shift+T adds a MIDI track. Ctrl+Shift+P finds any command.";
 
 /// Show the clip editor. Add the actions of the user to `actions`.
 ///
@@ -714,6 +770,7 @@ pub fn show(
         .and_then(|c| Some((c, clip_track(controller, c)?)))
     else {
         state.clip = None;
+        state.quantize_request = false;
         ui.weak(EMPTY_TEXT);
         return;
     };
@@ -741,6 +798,9 @@ pub fn show(
         state.scale = scale.scale;
     }
     if let Some((_, midi)) = &midi {
+        if std::mem::take(&mut state.quantize_request) {
+            quantize_selection(state, clip, midi, signature, actions);
+        }
         tools::toolbar(ui, state, clip, midi, signature, actions);
         tools::quantize_window(ui, controller, state, clip, midi, signature, actions);
         midi_tools::generate_window(ui, controller, state, clip, midi, actions);
@@ -1316,6 +1376,7 @@ fn quantize_selection(
         state.selection.clone()
     };
     if targets.is_empty() {
+        state.message = Some("Quantize: the clip has no notes.".to_owned());
         return;
     }
     let moved = quantize_notes(
@@ -1326,11 +1387,25 @@ fn quantize_selection(
         state.ends,
         midi.length(),
     );
+    let count = targets.iter().zip(&moved).filter(|(a, b)| a != b).count();
+    state.message = Some(quantize_text(count));
+    if count == 0 {
+        return;
+    }
     let notes = replace_notes(midi.notes(), &targets, &moved);
     if !state.selection.is_empty() {
         state.selection = moved;
     }
     actions.push(Action::SetNotes(clip, notes, "Quantize".into()));
+}
+
+/// Give the toast of a quantize: "Quantize: 12 notes moved" or "Quantize: no note moved".
+fn quantize_text(count: usize) -> String {
+    match count {
+        0 => "Quantize: no note moved".to_owned(),
+        1 => "Quantize: 1 note moved".to_owned(),
+        n => format!("Quantize: {n} notes moved"),
+    }
 }
 
 /// The ruler above the notes: the bar numbers and the loop brace from the
@@ -3111,6 +3186,33 @@ fn is_black(pitch: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quantize_text_counts_moved_notes() {
+        assert_eq!(quantize_text(0), "Quantize: no note moved");
+        assert_eq!(quantize_text(1), "Quantize: 1 note moved");
+        assert_eq!(quantize_text(12), "Quantize: 12 notes moved");
+    }
+
+    #[test]
+    fn palette_commands_set_the_editor_state() {
+        let mut state = ClipEditorUi::default();
+        assert_eq!(state.tool(), None);
+        state.run(EditorCommand::Draw);
+        // Without a clip, no tool shows.
+        assert_eq!(state.tool(), None);
+        state.open(ClipRef::Slot(TrackId(1), 0));
+        assert_eq!(state.tool(), Some("Draw"));
+        state.run(EditorCommand::StepInput);
+        assert_eq!(state.tool(), Some("Step input"));
+        state.run(EditorCommand::Generate);
+        assert!(state.generate.open);
+        state.run(EditorCommand::QuantizeSettings);
+        assert!(state.quantize_window);
+        state.run(EditorCommand::Quantize);
+        assert!(state.quantize_request);
+        assert_eq!(state.clip(), Some(ClipRef::Slot(TrackId(1), 0)));
+    }
 
     fn note(start: f64, length: f64, pitch: u8) -> Note {
         Note {

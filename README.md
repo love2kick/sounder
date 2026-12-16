@@ -153,7 +153,10 @@ SOUNDER_SCREENSHOT=/tmp/shot.png SOUNDER_SCREENSHOT_DELAY=4 SOUNDER_SCREENSHOT_E
 The window saves its own content as a PNG file after the delay (default 3 s)
 and closes if `SOUNDER_SCREENSHOT_EXIT` is set. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
-opens these windows at the start.
+opens these windows at the start. The window names are `mappings`, `history`,
+`help`, `whats_new` and `palette`. `SOUNDER_PALETTE` is the text in the command
+palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
+only if `SOUNDER_WINDOWS` names it.
 
 ## Architecture
 

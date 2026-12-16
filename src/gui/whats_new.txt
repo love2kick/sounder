@@ -1,0 +1,9 @@
+Sounder 0.1.0 · v4.0 preview (2026-12-16)
+The clip editor is in the bottom area: the "Clip" tab next to "Devices" (Ctrl+4, Ctrl+5, Shift+Tab).
+The piano roll has an Auto grid, triplets, row zoom, line drags in the velocity lane and right-click menus.
+New MIDI tools: Transform and Generate menus, note chance and mute, the project scale, step input (Ctrl+Shift+E).
+A double-click on an empty slot or on a MIDI track row makes a clip. "Record ⏷" has all record options.
+The drum step view has pads, a velocity lane, row and pattern menus and note repeat.
+The new built-in synth: 3 oscillators, 2 filters, a modulation matrix and 60 presets. Old projects keep "Synth (classic)".
+Ctrl+Shift+P finds and runs any command. Toasts at the bottom right tell the result of an action.
+F1 opens the help with tabs and a search field.

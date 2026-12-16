@@ -272,6 +272,11 @@ impl ArrangementUi {
         self.selected.is_some()
     }
 
+    /// The selected clip on the timeline, or `None`.
+    pub fn selected_clip(&self) -> Option<ClipId> {
+        self.selected
+    }
+
     /// Tell if the views scroll with the play position ("Follow").
     pub fn follow(&self) -> bool {
         self.follow
@@ -585,6 +590,16 @@ pub fn show(
             Color32::from_rgb(255, 210, 90)
         };
         painter.vline(x, area.top()..=area.bottom(), Stroke::new(1.5, color));
+    }
+
+    if let Some(text) = empty_text(controller) {
+        painter.text(
+            state.timeline.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(14.0),
+            ui.visuals().weak_text_color(),
+        );
     }
 
     keyboard(ui, controller, state, keyboard_piano, actions);
@@ -2489,6 +2504,23 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         FontId::monospace(11.0),
         Color32::WHITE,
     );
+}
+
+/// Give the next step for an empty timeline, or `None` if a track has a clip.
+fn empty_text(controller: &Controller) -> Option<&'static str> {
+    let tracks = controller.project().tracks();
+    if tracks.is_empty() {
+        Some(
+            "No tracks. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, Ctrl+I loads files.",
+        )
+    } else if tracks.iter().all(|t| t.clips.is_empty()) {
+        Some(
+            "The timeline is empty. Double-click a MIDI track row to make a clip, \
+             drop audio files here, or record with Ctrl+R.",
+        )
+    } else {
+        None
+    }
 }
 
 /// The keys of the Arrangement view.

@@ -18,12 +18,14 @@ mod actions;
 mod arrangement;
 mod browser;
 mod clip_editor;
+mod commands;
 mod control_lane;
 mod curves;
 mod devices;
 mod drums;
 mod envelope;
 mod file;
+mod help;
 mod info;
 mod instrument;
 mod keyboard;
@@ -31,6 +33,7 @@ mod layouts;
 mod menus;
 mod midi;
 mod mixer;
+mod palette;
 mod params;
 mod racks;
 mod routing;
@@ -80,8 +83,17 @@ const IDLE_FRAME: Duration = Duration::from_millis(100);
 /// The largest number of messages in the message window.
 const MAX_LOG: usize = 200;
 
-/// The seconds that the message of a capture stays.
+/// The seconds that a toast with a link to a clip or an error stays.
 const TOAST_SECONDS: f64 = 8.0;
+
+/// The seconds that a toast with information stays.
+const INFO_TOAST_SECONDS: f64 = 4.0;
+
+/// The "What's new" text: the first line names the version, each other line is one change.
+const WHATS_NEW: &str = include_str!("whats_new.txt");
+
+/// The largest number of characters of the device name in the status bar.
+const MAX_DEVICE_NAME: usize = 20;
 
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
@@ -219,6 +231,28 @@ enum RenameTarget {
     Preset(sounder_plugin::Owner),
 }
 
+/// A short message at the bottom right for some seconds.
+#[derive(Debug, Clone)]
+struct Toast {
+    text: String,
+    kind: NoticeKind,
+    /// The clip that the "Open" link opens, or `None`: then a click opens the messages.
+    clip: Option<ClipRef>,
+    /// The time when the toast goes away, set in its first frame.
+    until: Option<f64>,
+}
+
+impl Toast {
+    /// The seconds that the toast stays.
+    fn seconds(&self) -> f64 {
+        if self.clip.is_some() || self.kind == NoticeKind::Error {
+            TOAST_SECONDS
+        } else {
+            INFO_TOAST_SECONDS
+        }
+    }
+}
+
 /// The state of the window.
 struct SounderApp {
     /// The controller. `None` after the window closed.
@@ -256,14 +290,16 @@ struct SounderApp {
     preset_tags: String,
     file: FileUi,
     settings: SettingsUi,
-    show_help: bool,
+    help: help::HelpUi,
+    palette: palette::PaletteUi,
+    /// Tells if the "What's new" window is open.
+    show_whats_new: bool,
     /// Tells if the window of the MIDI connections and key mappings is open.
     show_mappings: bool,
     /// Tells if the undo history window is open.
     show_history: bool,
-    /// The short message of the last capture with its clip, and the time
-    /// when it goes away.
-    toast: Option<(String, ClipRef, f64)>,
+    /// The short message at the bottom right.
+    toast: Option<Toast>,
     /// The text of the info view: from a control in the last frame, or `None`.
     info_text: Option<String>,
     /// The part of the window under the pointer in the last frame.
@@ -276,6 +312,9 @@ struct SounderApp {
 
 impl SounderApp {
     fn new(controller: Controller, settings: SettingsUi) -> Self {
+        let show_whats_new = window_from_env("whats_new")
+            || (settings.saved().whats_new_seen != whats_new_title()
+                && std::env::var_os("SOUNDER_SCREENSHOT").is_none());
         Self {
             controller: Some(controller),
             meters: MeterDisplay::new(),
@@ -300,7 +339,9 @@ impl SounderApp {
             preset_tags: String::new(),
             file: FileUi::default(),
             settings,
-            show_help: false,
+            help: help::HelpUi::with_open(window_from_env("help")),
+            palette: palette::PaletteUi::from_env(window_from_env("palette")),
+            show_whats_new,
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
             toast: None,
@@ -437,7 +478,14 @@ impl SounderApp {
         self.devices.show_channel(ChannelTarget::Track(track));
     }
 
+    /// Keep a message in the log and show it as a toast.
     fn add_notice(&mut self, notice: Notice) {
+        self.toast = Some(Toast {
+            text: notice.text.clone(),
+            kind: notice.kind,
+            clip: None,
+            until: None,
+        });
         if self.log.len() >= MAX_LOG {
             self.log.pop_front();
         }
@@ -935,36 +983,94 @@ impl SounderApp {
         }
     }
 
-    fn help_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_help;
-        egui::Window::new("Keyboard shortcuts")
+    /// Show the Help window. A click on a key runs its shortcut.
+    fn help_window(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+        file_request: &mut Option<FileRequest>,
+    ) {
+        if let Some(shortcut) = self.help.show(ctx) {
+            self.shortcut(shortcut, controller, actions, file_request);
+        }
+    }
+
+    /// Show the "What's new" window. Closing it keeps its title in the settings.
+    fn whats_new_window(&mut self, ctx: &egui::Context) {
+        self.show_whats_new |= std::mem::take(&mut self.help.whats_new);
+        if !self.show_whats_new {
+            return;
+        }
+        let mut open = true;
+        let mut ok = false;
+        egui::Window::new("What's new")
             .open(&mut open)
-            .default_size([520.0, 460.0])
+            .collapsible(false)
+            .default_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                        for binding in shortcuts::GLOBAL {
-                            ui.monospace(binding.keys);
-                            ui.label(binding.text);
-                            ui.end_row();
-                        }
+                ui.heading(whats_new_title());
+                for line in WHATS_NEW.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("•");
+                        ui.label(line);
                     });
-                    ui.separator();
-                    egui::Grid::new("local-shortcuts")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for (place, keys, text) in shortcuts::LOCAL {
-                                ui.weak(*place);
-                                ui.monospace(*keys);
-                                ui.label(*text);
-                                ui.end_row();
-                            }
-                        });
-                    ui.separator();
-                    ui.label("The user guide is in docs/user-guide.md.");
-                });
+                }
+                ui.separator();
+                ok = ui.button("OK").clicked();
             });
-        self.show_help = open;
+        if !open || ok {
+            self.show_whats_new = false;
+            let title = whats_new_title().to_owned();
+            if self.settings.saved().whats_new_seen != title {
+                self.update_settings(move |s| s.whats_new_seen = title.clone());
+            }
+        }
+    }
+
+    /// Show the command palette and run the command that the user chose.
+    fn palette(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        actions: &mut Vec<Action>,
+        file_request: &mut Option<FileRequest>,
+    ) {
+        let list = if self.palette.is_open() {
+            let selection = commands::Selection {
+                clip: self.editor.clip(),
+                timeline_clip: self.arrangement.selected_clip(),
+                track: self.selected_track,
+                device: self.devices.selected_device(),
+            };
+            commands::all(controller, selection)
+        } else {
+            Vec::new()
+        };
+        match self.palette.show(ctx, &list) {
+            Some(palette::Choice::Run(commands::Run::Shortcut(shortcut))) => {
+                self.shortcut(shortcut, controller, actions, file_request);
+            }
+            Some(palette::Choice::Run(commands::Run::Action(action))) => actions.push(action),
+            Some(palette::Choice::Run(commands::Run::Editor(command))) => {
+                self.editor.run(command);
+                self.show_detail(DetailTab::Clip);
+            }
+            Some(palette::Choice::Console(line)) => {
+                match crate::console_app::run_window_line(controller, &line) {
+                    Ok(()) => self.add_notice(Notice {
+                        kind: NoticeKind::Info,
+                        text: format!("Console: {line}"),
+                    }),
+                    Err(text) => self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    }),
+                }
+            }
+            Some(palette::Choice::Run(commands::Run::Console(_))) | None => {}
+        }
     }
 
     /// Do the action of a global shortcut.
@@ -1045,7 +1151,8 @@ impl SounderApp {
                 self.browser.focus_search();
             }
             Shortcut::Settings => self.settings.toggle(controller),
-            Shortcut::Help => self.show_help = !self.show_help,
+            Shortcut::Help => self.help.open = !self.help.open,
+            Shortcut::Palette => self.palette.toggle(),
             Shortcut::InfoView => {
                 let show = !self.settings.saved().show_info;
                 self.update_settings(move |s| s.show_info = show);
@@ -1064,9 +1171,12 @@ impl SounderApp {
                         .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
                     ui.label(format!(
                         "{} · {} Hz · {block} · {} · {} ch",
-                        device.name, device.sample_rate, device.format, device.channels
+                        short_text(&device.name, MAX_DEVICE_NAME),
+                        device.sample_rate,
+                        device.format,
+                        device.channels
                     ))
-                    .hint(device.id);
+                    .hint(format!("{} ({})", device.name, device.id));
                 }
                 None => {
                     ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
@@ -1122,7 +1232,33 @@ impl SounderApp {
             {
                 self.keyboard.enabled = !self.keyboard.enabled;
             }
+            let tool = if controller.learn_waiting().is_some() {
+                Some("MIDI learn: move a controller")
+            } else if controller.key_learn_waiting().is_some() {
+                Some("Key map: press a key")
+            } else {
+                self.editor.tool()
+            };
+            if let Some(tool) = tool {
+                ui.separator();
+                ui.colored_label(Color32::YELLOW, tool).hint(
+                    "The current tool. Esc ends a MIDI learn or a key map wait. \
+                     B ends Draw, Ctrl+Shift+E ends the step input.",
+                );
+            }
+            if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_track)
+            {
+                ui.separator();
+                ui.label(text);
+            }
             ui.separator();
+            if ui
+                .button("Commands")
+                .hint("Find and run any command (Ctrl+Shift+P)")
+                .clicked()
+            {
+                self.palette.toggle();
+            }
             let mapping =
                 controller.learn_waiting().is_some() || controller.key_learn_waiting().is_some();
             let label = if mapping { "Mappings …" } else { "Mappings" };
@@ -1155,7 +1291,7 @@ impl SounderApp {
                 self.settings.toggle(controller);
             }
             if ui.button("Help").hint("F1").clicked() {
-                self.show_help = !self.show_help;
+                self.help.open = !self.help.open;
             }
             if let Some(last) = self.log.back() {
                 ui.label(notice_text(last));
@@ -1164,35 +1300,65 @@ impl SounderApp {
     }
 
     /// Show a short message with an "Open" link to a clip for some seconds.
-    fn show_toast(&mut self, ctx: &egui::Context, text: String, clip: ClipRef) {
-        let until = ctx.input(|input| input.time) + TOAST_SECONDS;
-        self.toast = Some((text, clip, until));
+    fn show_toast(&mut self, text: String, clip: ClipRef) {
+        self.toast = Some(Toast {
+            text,
+            kind: NoticeKind::Info,
+            clip: Some(clip),
+            until: None,
+        });
     }
 
-    /// Show the message of the last capture at the bottom right, with an
-    /// "Open" link to its clip.
+    /// Show the toast at the bottom right. The "Open" link opens its clip. A
+    /// click on a toast without a clip opens the messages.
     fn toast_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let now = ctx.input(|input| input.time);
-        let Some((text, clip, until)) = self.toast.clone().filter(|toast| toast.2 > now) else {
-            self.toast = None;
+        let Some(toast) = &mut self.toast else {
             return;
         };
+        let until = *toast.until.get_or_insert(now + toast.seconds());
+        if until <= now {
+            self.toast = None;
+            return;
+        }
+        let toast = toast.clone();
         let mut close = false;
+        let mut open_log = false;
         egui::Area::new(egui::Id::unique("toast"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0))
             .order(Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(420.0);
                     ui.horizontal(|ui| {
-                        ui.label(&text);
-                        if ui.link("Open").clicked() {
-                            actions.push(Action::OpenEditor(clip));
-                            close = true;
+                        let notice = Notice {
+                            kind: toast.kind,
+                            text: toast.text.clone(),
+                        };
+                        let label = ui.add(
+                            egui::Label::new(notice_text(&notice))
+                                .wrap()
+                                .sense(egui::Sense::click()),
+                        );
+                        match toast.clip {
+                            Some(clip) => {
+                                if ui.link("Open").clicked() {
+                                    actions.push(Action::OpenEditor(clip));
+                                    close = true;
+                                }
+                            }
+                            None => {
+                                if label.on_hover_text("Click to see all messages").clicked() {
+                                    open_log = true;
+                                    close = true;
+                                }
+                            }
                         }
                         close |= ui.small_button("×").clicked();
                     });
                 });
             });
+        self.show_log |= open_log;
         if close {
             self.toast = None;
         } else {
@@ -1527,7 +1693,18 @@ impl eframe::App for SounderApp {
         self.rename_window(&ctx, &mut actions);
         self.toast_area(&ctx, &mut actions);
         self.log_window(&ctx);
-        self.help_window(&ctx);
+        self.help_window(&ctx, &controller, &mut actions, &mut file_request);
+        self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
+        self.whats_new_window(&ctx);
+        if let Some(text) = self.editor.take_message() {
+            match self.editor.clip() {
+                Some(clip) => self.show_toast(text, clip),
+                None => self.add_notice(Notice {
+                    kind: NoticeKind::Info,
+                    text,
+                }),
+            }
+        }
         tools::mappings_window(&ctx, &mut self.show_mappings, &controller, &mut actions);
         tools::history_window(&ctx, &mut self.show_history, &controller, &mut actions);
         // The info view of the next frame: the text of the control under the
@@ -1613,7 +1790,7 @@ impl eframe::App for SounderApp {
                             if let Some(&id) = ids.first() {
                                 let text =
                                     capture_text(&controller, ClipRef::Timeline(id), ids.len());
-                                self.show_toast(&ctx, text, ClipRef::Timeline(id));
+                                self.show_toast(text, ClipRef::Timeline(id));
                             }
                         }
                         Err(text) => self.add_notice(Notice {
@@ -1628,7 +1805,7 @@ impl eframe::App for SounderApp {
                     match controller.capture_midi_to_slot(track, scene) {
                         Ok(()) => {
                             let text = capture_text(&controller, clip, 1);
-                            self.show_toast(&ctx, text, clip);
+                            self.show_toast(text, clip);
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
@@ -1784,6 +1961,55 @@ fn capture_text(controller: &Controller, clip: ClipRef, count: usize) -> String 
     format!("Clip '{name}' {place}{more}")
 }
 
+/// Give at most `max` characters of a text. A longer text ends with "…".
+fn short_text(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+/// Give the first line of the "What's new" text: its title and version.
+fn whats_new_title() -> &'static str {
+    WHATS_NEW.lines().next().unwrap_or_default().trim()
+}
+
+/// Give the selected object for the status bar: "Clip: Chords · 4 bars", or
+/// "Track: Bass" without a clip in the editor. `None` without a selection.
+fn selection_text(
+    controller: &Controller,
+    clip: Option<ClipRef>,
+    track: Option<TrackId>,
+) -> Option<String> {
+    if let Some(clip) = clip
+        && let Some(name) = controller.clip_name(clip)
+    {
+        let ticks_per_bar = f64::from(controller.settings().time_signature.ticks_per_bar());
+        return Some(match controller.midi_clip(clip) {
+            Some((_, midi)) => {
+                let bars = midi.length() / ticks_per_bar;
+                let unit = if (bars - 1.0).abs() < 1e-9 {
+                    "bar"
+                } else {
+                    "bars"
+                };
+                format!("Clip: {name} · {} {unit}", trim_number(bars))
+            }
+            None => format!("Clip: {name}"),
+        });
+    }
+    let model = controller.project().track(track?)?;
+    Some(format!("Track: {}", model.name))
+}
+
+/// Give a number with at most two decimals and no trailing zeros, for example "4" or "1.5".
+fn trim_number(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 /// Give a message as colored text: errors are red.
 fn notice_text(notice: &Notice) -> RichText {
     match notice.kind {
@@ -1847,6 +2073,64 @@ fn mapped_keys(ctx: &egui::Context, controller: &Controller) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_text_cuts_long_names() {
+        assert_eq!(short_text("default", 28), "default");
+        assert_eq!(short_text("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn trim_number_drops_trailing_zeros() {
+        assert_eq!(trim_number(4.0), "4");
+        assert_eq!(trim_number(1.5), "1.5");
+        assert_eq!(trim_number(0.25), "0.25");
+    }
+
+    #[test]
+    fn selection_text_names_the_clip_or_the_track() {
+        let mut controller = crate::controller::offline_controller();
+        assert_eq!(selection_text(&controller, None, None), None);
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.add_scene("");
+        controller.insert_midi_clip(track, 0).unwrap();
+        let name = controller.project().track(track).unwrap().name.clone();
+        assert_eq!(
+            selection_text(&controller, None, Some(track)),
+            Some(format!("Track: {name}"))
+        );
+        let text = selection_text(&controller, Some(ClipRef::Slot(track, 0)), Some(track)).unwrap();
+        assert!(text.starts_with("Clip: "), "{text}");
+        assert!(text.ends_with(" · 1 bar"), "{text}");
+        controller.shutdown();
+    }
+
+    #[test]
+    fn whats_new_has_a_title_and_changes() {
+        assert!(whats_new_title().starts_with("Sounder"));
+        assert!(
+            WHATS_NEW
+                .lines()
+                .skip(1)
+                .filter(|l| !l.trim().is_empty())
+                .count()
+                >= 3
+        );
+    }
+
+    #[test]
+    fn errors_and_clip_toasts_stay_longer() {
+        let toast = |kind, clip| Toast {
+            text: String::new(),
+            kind,
+            clip,
+            until: None,
+        };
+        assert_eq!(toast(NoticeKind::Info, None).seconds(), INFO_TOAST_SECONDS);
+        assert_eq!(toast(NoticeKind::Error, None).seconds(), TOAST_SECONDS);
+        let clip = Some(ClipRef::Slot(TrackId(1), 0));
+        assert_eq!(toast(NoticeKind::Info, clip).seconds(), TOAST_SECONDS);
+    }
 
     #[test]
     fn keys_text_shows_octave_velocity_and_target() {

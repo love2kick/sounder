@@ -68,8 +68,42 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             return true;
         }
     };
+    if matches!(command, ConsoleCommand::Quit) {
+        if controller.is_dirty() && !*quit_warned {
+            *quit_warned = true;
+            println!(
+                "The project has unsaved changes. Type `save`, or `quit` again to stop without a save."
+            );
+            return true;
+        }
+        return false;
+    }
+    if let Err(message) = execute(controller, command) {
+        println!("{message}");
+    }
+    true
+}
 
-    let result = match command {
+/// Run one console line from the command palette of the window.
+///
+/// The answers of the commands that show lists go to the terminal. The
+/// notices of the controller show in the window.
+///
+/// # Errors
+///
+/// Gives the text of a parse error or of a failed command. `quit` is an
+/// error: the window closes Sounder.
+pub fn run_window_line(controller: &mut Controller, line: &str) -> Result<(), String> {
+    match console::parse(line)? {
+        None => Ok(()),
+        Some(ConsoleCommand::Quit) => Err("Close the window to stop Sounder.".to_owned()),
+        Some(command) => execute(controller, command),
+    }
+}
+
+/// Run one console command. The caller handles `quit`.
+fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(), String> {
+    match command {
         ConsoleCommand::Play => {
             controller.play();
             Ok(())
@@ -916,21 +950,8 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             controller.discard_recovery();
             Ok(())
         }
-        ConsoleCommand::Quit => {
-            if controller.is_dirty() && !*quit_warned {
-                *quit_warned = true;
-                println!(
-                    "The project has unsaved changes. Type `save`, or `quit` again to stop without a save."
-                );
-                return true;
-            }
-            return false;
-        }
-    };
-    if let Err(message) = result {
-        println!("{message}");
+        ConsoleCommand::Quit => Ok(()),
     }
-    true
 }
 
 fn print_info(controller: &Controller) {
@@ -1590,5 +1611,23 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
             Ok(())
         }
         EditCommand::ExternalInput(track, input) => controller.set_external_input(track, input),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::offline_controller;
+
+    #[test]
+    fn window_lines_run_commands_and_give_errors() {
+        let mut controller = offline_controller();
+        assert_eq!(run_window_line(&mut controller, "tempo 100"), Ok(()));
+        assert_eq!(controller.settings().tempo, 100.0);
+        assert_eq!(run_window_line(&mut controller, ""), Ok(()));
+        assert!(run_window_line(&mut controller, "quit").is_err());
+        assert!(run_window_line(&mut controller, "nosuchcommand").is_err());
+        assert!(run_window_line(&mut controller, "tempo 5").is_err());
+        controller.shutdown();
     }
 }

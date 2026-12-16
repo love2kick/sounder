@@ -729,6 +729,10 @@ impl Controller {
             length,
             offset: 0.0,
         });
+        self.notice(
+            NoticeKind::Info,
+            format!("Put '{name}' on the timeline at bar {bar}."),
+        );
         self.project.add_clip(track, name, None, content);
         self.rebuild_graph();
         Ok(())

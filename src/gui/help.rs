@@ -1,0 +1,194 @@
+//! The Help window (F1): the keys of each part of the window in tabs, a search
+//! field and the console commands.
+//!
+//! The keys of a global shortcut are a button: a click runs the shortcut.
+
+use eframe::egui::{self, Ui};
+
+use super::commands;
+use super::shortcuts::{self, Shortcut};
+
+/// The tab with all keys.
+const ALL: &str = "All";
+/// The tab of the global shortcuts.
+const GLOBAL: &str = "Global";
+/// The tab of the console commands.
+const CONSOLE: &str = "Console";
+
+/// The state of the Help window.
+#[derive(Debug)]
+pub struct HelpUi {
+    /// Tells if the window is open.
+    pub open: bool,
+    /// Tells if the user asked for the "What's new" window.
+    pub whats_new: bool,
+    tab: &'static str,
+    search: String,
+}
+
+impl Default for HelpUi {
+    fn default() -> Self {
+        Self {
+            open: false,
+            whats_new: false,
+            tab: ALL,
+            search: String::new(),
+        }
+    }
+}
+
+/// Give the tabs: all, global, the places of the local keys in their order, console.
+pub fn tabs() -> Vec<&'static str> {
+    let mut tabs = vec![ALL, GLOBAL];
+    for (place, _, _) in shortcuts::LOCAL {
+        if !tabs.contains(place) {
+            tabs.push(place);
+        }
+    }
+    tabs.push(CONSOLE);
+    tabs
+}
+
+/// Tell if each word of `search` is in one of the texts.
+fn matches(search: &str, texts: &[&str]) -> bool {
+    let all = texts.join(" ").to_lowercase();
+    search
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| all.contains(word))
+}
+
+impl HelpUi {
+    /// Make the state of a window that is open (`true`) or closed.
+    pub fn with_open(open: bool) -> Self {
+        Self {
+            open,
+            ..Self::default()
+        }
+    }
+
+    /// Show the window. Give the shortcut of a key button that the user clicked.
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<Shortcut> {
+        let mut open = self.open;
+        let mut run = None;
+        egui::Window::new("Help")
+            .open(&mut open)
+            .default_size([620.0, 480.0])
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for tab in tabs() {
+                        ui.selectable_value(&mut self.tab, tab, tab);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Search");
+                    ui.text_edit_singleline(&mut self.search);
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if self.tab == ALL || self.tab == GLOBAL {
+                        run = self.global_keys(ui);
+                    }
+                    if self.tab != GLOBAL && self.tab != CONSOLE {
+                        self.local_keys(ui);
+                    }
+                    if self.tab == ALL || self.tab == CONSOLE {
+                        self.console(ui);
+                    }
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            "Ctrl+Shift+P finds and runs any command. The user guide is in \
+                             docs/user-guide.md.",
+                        );
+                        self.whats_new |= ui.button("What's new").clicked();
+                    });
+                });
+            });
+        self.open = open && run.is_none();
+        run
+    }
+
+    /// Show the global shortcuts. A click on the keys runs the shortcut.
+    fn global_keys(&self, ui: &mut Ui) -> Option<Shortcut> {
+        let mut run = None;
+        egui::Grid::new("help global").striped(true).show(ui, |ui| {
+            for binding in shortcuts::GLOBAL {
+                if !matches(&self.search, &[binding.keys, binding.text, GLOBAL]) {
+                    continue;
+                }
+                if ui
+                    .button(egui::RichText::new(binding.keys).monospace())
+                    .on_hover_text("Click to run")
+                    .clicked()
+                {
+                    run = Some(binding.action);
+                }
+                ui.label(binding.text);
+                ui.end_row();
+            }
+        });
+        run
+    }
+
+    /// Show the keys of the views for the tab.
+    fn local_keys(&self, ui: &mut Ui) {
+        egui::Grid::new("help local").striped(true).show(ui, |ui| {
+            for (place, keys, text) in shortcuts::LOCAL {
+                if (self.tab != ALL && self.tab != *place)
+                    || !matches(&self.search, &[place, keys, text])
+                {
+                    continue;
+                }
+                if self.tab == ALL {
+                    ui.weak(*place);
+                }
+                ui.monospace(*keys);
+                ui.label(*text);
+                ui.end_row();
+            }
+        });
+    }
+
+    /// Show the console commands. They also run from the palette with `>`.
+    fn console(&self, ui: &mut Ui) {
+        ui.label("Console commands (type them in the palette after \">\", or start Sounder with --console):");
+        egui::Grid::new("help console")
+            .striped(true)
+            .show(ui, |ui| {
+                for entry in commands::console_entries(crate::console::HELP) {
+                    if !matches(&self.search, &[entry.section, entry.syntax, &entry.text]) {
+                        continue;
+                    }
+                    ui.weak(entry.section);
+                    ui.monospace(entry.syntax);
+                    ui.label(&entry.text);
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_have_each_place_once() {
+        let tabs = tabs();
+        assert_eq!(tabs[0], ALL);
+        assert_eq!(tabs.last(), Some(&CONSOLE));
+        assert!(tabs.contains(&"Clip editor"));
+        let mut unique = tabs.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), tabs.len());
+    }
+
+    #[test]
+    fn search_needs_all_words() {
+        assert!(matches("ctrl+u quant", &["Ctrl+U", "Quantize the notes"]));
+        assert!(!matches("ctrl+u loop", &["Ctrl+U", "Quantize the notes"]));
+        assert!(matches("", &["anything"]));
+    }
+}

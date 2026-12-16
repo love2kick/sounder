@@ -103,6 +103,9 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// The browser items that the user added last, the newest first (see `BrowserItem::key`).
     pub recent: Vec<String>,
+    /// The first line of the "What's new" text that the user saw last. Another
+    /// line opens the "What's new" window at the start.
+    pub whats_new_seen: String,
 }
 
 /// The largest number of items in the recent list of the browser.
@@ -145,6 +148,7 @@ impl Default for Settings {
             user_folders: Vec::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
+            whats_new_seen: String::new(),
         }
     }
 }

@@ -222,6 +222,10 @@ impl Controller {
             tags,
         };
         let path = presets::save(&root, &preset)?;
+        self.notice(
+            NoticeKind::Info,
+            format!("Saved the preset '{}'.", preset.name),
+        );
         self.preset_names.insert(owner, preset.name);
         Ok(path)
     }
