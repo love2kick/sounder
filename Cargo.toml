@@ -30,6 +30,7 @@ base64 = "0.23.1"
 clack-extensions = "0.2.0"
 clack-host = "0.2.0"
 clack-plugin = "0.2.0"
+flacenc = { version = "0.5.1", default-features = false }
 hound = "3.5.1"
 midir = "0.11.2"
 midly = { version = "0.5.3", default-features = false, features = ["std"] }

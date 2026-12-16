@@ -27,7 +27,7 @@ pub use automation::{
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
-pub use mapping::{LearnTarget, MidiMapping};
+pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note,
     Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes, legato_notes,

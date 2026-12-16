@@ -1,10 +1,11 @@
 //! The transport bar: play, stop, position, tempo, time signature, metronome and loop.
 
-use eframe::egui::{Button, ComboBox, DragValue, RichText, Ui};
+use eframe::egui::{Button, ComboBox, DragValue, Id, RichText, Ui};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
 use sounder_engine::EngineSettings;
 
 use super::actions::{Action, EditAction, loop_bars};
+use crate::gui::info::Hint;
 
 /// The denominators that the time signature menu offers.
 const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
@@ -41,19 +42,19 @@ pub fn show(
 ) {
     // A narrow window puts the last controls on a second line.
     ui.horizontal_wrapped(|ui| {
-        if ui.button("⏮").on_hover_text("Go to bar 1").clicked() {
+        if ui.button("⏮").hint("Go to bar 1").clicked() {
             actions.push(Action::ToStart);
         }
         if ui
             .add(Button::new("▶ Play").selected(settings.playing))
-            .on_hover_text("Play (Space)")
+            .hint("Play (Space)")
             .clicked()
         {
             actions.push(Action::Play);
         }
         if ui
             .button("■ Stop")
-            .on_hover_text("Stop. Click again to go to the start. (Space)")
+            .hint("Stop. Click again to go to the start. (Space)")
             .clicked()
         {
             actions.push(Action::Stop);
@@ -63,7 +64,7 @@ pub fn show(
         let signature = settings.time_signature;
         let position = MusicalPosition::from_ticks(settings.position, signature);
         ui.label(RichText::new(position.to_string()).monospace().size(20.0))
-            .on_hover_text("Position: bar.beat.tick");
+            .hint("Position: bar.beat.tick");
 
         ui.separator();
         let mut tempo = settings.tempo;
@@ -75,11 +76,19 @@ pub fn show(
                     .fixed_decimals(1)
                     .suffix(" BPM"),
             )
-            .on_hover_text("Tempo. Drag or double-click to type.")
+            .hint("Tempo. Drag or double-click to type.")
             .changed()
         {
             actions.push(Action::Tempo(tempo));
         }
+        if ui
+            .button("Tap")
+            .hint("Tap tempo: click two or more times in the beat to set the tempo")
+            .clicked()
+        {
+            actions.push(Action::TapTempo);
+        }
+        nudge_buttons(ui, actions);
 
         signature_controls(ui, signature, actions);
 
@@ -111,18 +120,18 @@ pub fn show(
                 }
             })
             .response
-            .on_hover_text("Metronome bars before a recording that starts from stop");
+            .hint("Metronome bars before a recording that starts from stop");
         if count_in != automation.count_in {
             actions.push(Action::Edit(EditAction::CountIn(count_in)));
         }
         let (mut punch_in, mut punch_out) = automation.punch;
         let changed_in = ui
             .toggle_value(&mut punch_in, "Punch in")
-            .on_hover_text("A recording keeps only the audio after the loop start")
+            .hint("A recording keeps only the audio after the loop start")
             .changed();
         let changed_out = ui
             .toggle_value(&mut punch_out, "Punch out")
-            .on_hover_text("A recording keeps only the audio before the loop end")
+            .hint("A recording keeps only the audio before the loop end")
             .changed();
         if changed_in || changed_out {
             actions.push(Action::Edit(EditAction::Punch(punch_in, punch_out)));
@@ -132,7 +141,7 @@ pub fn show(
         let mut overdub = automation.overdub;
         if ui
             .toggle_value(&mut overdub, "● Overdub")
-            .on_hover_text(
+            .hint(
                 "MIDI overdub: the armed MIDI tracks record their MIDI input into the \
                  session clips that play",
             )
@@ -142,7 +151,7 @@ pub fn show(
         }
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture"))
-            .on_hover_text(
+            .hint(
                 "Capture MIDI: make clips of the notes that the armed MIDI tracks played                  while the transport ran, with no recording (Ctrl+Shift+C)",
             )
             .clicked()
@@ -152,7 +161,7 @@ pub fn show(
         let mut write = automation.write;
         if ui
             .toggle_value(&mut write, "● Automation")
-            .on_hover_text(
+            .hint(
                 "Automation recording: while the transport plays, changes of volume, pan, \
                  mute, sends and device parameters write automation points",
             )
@@ -162,7 +171,7 @@ pub fn show(
         }
         if ui
             .add_enabled(automation.overrides, Button::new("Re-enable automation"))
-            .on_hover_text("Turn on again the lanes that a manual change turned off")
+            .hint("Turn on again the lanes that a manual change turned off")
             .clicked()
         {
             actions.push(Action::ReenableAutomation);
@@ -177,7 +186,7 @@ pub fn show(
         }
         if ui
             .button("MIDI…")
-            .on_hover_text("MIDI devices, computer keyboard, record quantization, MIDI learn")
+            .hint("MIDI devices, computer keyboard, record quantization, MIDI learn")
             .clicked()
         {
             actions.push(Action::OpenMidiWindow);
@@ -190,7 +199,7 @@ fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<A
     let mut denominator = signature.denominator();
     let mut changed = ui
         .add(DragValue::new(&mut numerator).range(1..=TimeSignature::MAX_NUMERATOR))
-        .on_hover_text("Beats in one bar")
+        .hint("Beats in one bar")
         .changed();
     ui.label("/");
     ComboBox::from_id_salt("denominator")
@@ -229,5 +238,26 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
         .changed();
     if start_changed || length_changed {
         actions.push(Action::LoopRange { start_bar, bars });
+    }
+}
+
+/// Show the nudge buttons: while the user holds one, the tempo is a little
+/// slower or faster. The release gives back the set tempo.
+fn nudge_buttons(ui: &mut Ui, actions: &mut Vec<Action>) {
+    let mut direction = 0;
+    for (label, value, text) in [
+        ("◀", -1, "Hold to play a little slower (nudge down)"),
+        ("▶", 1, "Hold to play a little faster (nudge up)"),
+    ] {
+        let response = ui.small_button(label).hint(text);
+        if response.is_pointer_button_down_on() {
+            direction = value;
+        }
+    }
+    let id = Id::unique("transport-nudge");
+    let previous = ui.data(|d| d.get_temp::<i8>(id).unwrap_or(0));
+    if direction != previous {
+        ui.data_mut(|d| d.insert_temp(id, direction));
+        actions.push(Action::Nudge(direction));
     }
 }

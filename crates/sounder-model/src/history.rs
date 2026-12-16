@@ -100,6 +100,16 @@ impl History {
         self.redo.last().map(|step| step.label.as_str())
     }
 
+    /// The labels of the undo steps, the oldest first.
+    pub fn undo_labels(&self) -> impl Iterator<Item = &str> {
+        self.undo.iter().map(|step| step.label.as_str())
+    }
+
+    /// The labels of the redo steps, the next redo first.
+    pub fn redo_labels(&self) -> impl Iterator<Item = &str> {
+        self.redo.iter().rev().map(|step| step.label.as_str())
+    }
+
     /// All stored project states. Use this for a change that must apply to
     /// each state, for example audio that a new import gives for a sample rate.
     pub fn states_mut(&mut self) -> impl Iterator<Item = &mut Project> {

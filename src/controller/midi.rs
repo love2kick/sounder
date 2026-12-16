@@ -35,6 +35,12 @@ pub(super) struct Learn {
     pub map: Vec<((u8, u8), LearnTarget)>,
     /// The last value of each controller (channel, controller number), for the buttons.
     pub values: HashMap<(u8, u8), u8>,
+    /// The target that waits for a computer key.
+    pub key_waiting: Option<LearnTarget>,
+    /// The key mappings: the key name and the target.
+    pub keys: Vec<(String, LearnTarget)>,
+    /// The on or off state of each mapped key for targets that are not buttons.
+    pub key_toggles: HashMap<String, bool>,
 }
 
 /// Give the parameter list of an instrument kind.
@@ -287,12 +293,14 @@ impl Controller {
 
     /// Wait for a MIDI controller to connect to `target`. The next controller message makes the connection.
     pub fn start_learn(&mut self, target: LearnTarget) {
+        self.learn.key_waiting = None;
         self.learn.waiting = Some(target);
     }
 
     /// Stop the wait of MIDI learn.
     pub fn cancel_learn(&mut self) {
         self.learn.waiting = None;
+        self.learn.key_waiting = None;
     }
 
     /// The target that waits for a MIDI controller, or `None`.
@@ -377,7 +385,7 @@ impl Controller {
     }
 
     /// Set the value of a target from a MIDI controller value from 0 to 127.
-    fn apply_control(&mut self, target: LearnTarget, value: u8) {
+    pub(super) fn apply_control(&mut self, target: LearnTarget, value: u8) {
         let result = match target {
             LearnTarget::Volume(channel) => {
                 self.set_channel(channel, ChannelParam::Volume(learned_volume(value)))
@@ -435,6 +443,13 @@ impl Controller {
             }
             LearnTarget::NextLocator => self.jump_to_locator(true).map(|_| ()),
             LearnTarget::PreviousLocator => self.jump_to_locator(false).map(|_| ()),
+            LearnTarget::LaunchSlot(track, scene) => {
+                // A learned button acts like a short press: trigger, gate and
+                // repeat slots start, and the release ends a gate.
+                self.press_slot(track, scene);
+                self.release_slot(track, scene);
+                Ok(())
+            }
         };
         if let Err(text) = result {
             tracing::debug!(text, "MIDI learn target not available");

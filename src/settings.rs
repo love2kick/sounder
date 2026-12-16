@@ -74,6 +74,8 @@ pub struct Settings {
     pub device_panel_height: f32,
     /// Tells if the browser is open.
     pub show_browser: bool,
+    /// Tells if the info view under the window shows what the control under the pointer does.
+    pub show_info: bool,
     /// The user folders with samples, kits and presets that the browser shows.
     pub user_folders: Vec<PathBuf>,
     /// The browser items that the user marked as favorites (see `BrowserItem::key`).
@@ -107,6 +109,7 @@ impl Default for Settings {
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             show_browser: true,
+            show_info: true,
             user_folders: Vec::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
@@ -263,6 +266,7 @@ mod tests {
             stream_threshold: 30.0,
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
+            show_info: false,
             user_folders: vec!["/music/samples".into()],
             favorites: vec!["effect:eq".into()],
             recent: vec!["instrument:synth".into()],

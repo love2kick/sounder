@@ -5,6 +5,7 @@ use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackModel};
 
 use super::actions::Action;
 use crate::controller::{Controller, KEYBOARD_PORT_NAME};
+use crate::gui::info::Hint;
 
 /// The names of the open MIDI ports, for the route menus.
 #[derive(Debug, Clone, Default)]
@@ -64,7 +65,7 @@ pub fn show(
     ui.horizontal(|ui| {
         if ui
             .add(Button::new("●").selected(track.armed))
-            .on_hover_text(
+            .hint(
                 "Arm: the track records its MIDI input. A click arms only this MIDI \
                  track, Ctrl+click arms more than one track.",
             )
@@ -83,7 +84,7 @@ pub fn show(
         ] {
             if ui
                 .add(Button::new(text).small().selected(track.monitor == monitor))
-                .on_hover_text(hover)
+                .hint(hover)
                 .clicked()
             {
                 actions.push(Action::Monitor(track.id, monitor));
@@ -127,7 +128,7 @@ fn input_route(
                 }
             })
             .response
-            .on_hover_text("The MIDI input port of the track");
+            .hint("The MIDI input port of the track");
         ComboBox::from_id_salt(("midi in channel", track.id.0))
             .width(width * 0.25)
             .selected_text(channel_text(route.channel))
@@ -189,7 +190,7 @@ fn output_route(
                 }
             })
             .response
-            .on_hover_text("Also send the MIDI events of the track to this port");
+            .hint("Also send the MIDI events of the track to this port");
         ui.add_enabled_ui(route.is_some(), |ui| {
             ComboBox::from_id_salt(("midi out channel", track.id.0))
                 .width(width * 0.25)

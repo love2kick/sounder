@@ -15,7 +15,7 @@ use sounder_model::{AudioInput, ChannelModel, Crossfade, Project, Sidechain, Tra
 
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
-use crate::project_io::{self, EXPORT_RATE, ExportRange, ExportRequest, memory_project};
+use crate::project_io::{self, EXPORT_RATE, ExportContent, ExportRange, ExportRequest};
 
 /// What a render of a track does with the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,18 +326,20 @@ impl Controller {
         let options = self.importer.options(rate);
         let request = ExportRequest {
             path: file.clone(),
+            file_type: sounder_io::export::FileType::Wav,
             format: sounder_io::export::WavFormat::Float32,
+            dither: false,
             range: ExportRange::Arrangement,
             tail_seconds: 0.0,
-            stems: false,
+            content: ExportContent::Mix,
         };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let (project, _) = memory_project(&project, settings.tempo, rate, &options);
             let progress = AtomicU32::new(0);
-            let result =
-                project_io::export(&project, &settings, &request, rate, &plugins, &progress)
-                    .map(|_| ());
+            let result = project_io::export(
+                &project, &settings, &request, rate, &plugins, &options, &progress,
+            )
+            .map(|_| ());
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(result);
         });

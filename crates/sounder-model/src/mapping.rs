@@ -1,4 +1,5 @@
-//! MIDI learn: connections from MIDI controllers to values of the project.
+//! MIDI learn and key mapping: connections from MIDI controllers and from
+//! computer keys to values of the project.
 
 use std::fmt;
 
@@ -36,6 +37,8 @@ pub enum LearnTarget {
     NextLocator,
     /// A button that jumps to the locator before the play position.
     PreviousLocator,
+    /// A button that launches the clip slot of a track (track, scene index).
+    LaunchSlot(TrackId, usize),
 }
 
 impl LearnTarget {
@@ -47,6 +50,7 @@ impl LearnTarget {
             }
             Self::Instrument(id, _) => id == track.id,
             Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
+            Self::LaunchSlot(id, _) => id == track.id,
             Self::LaunchScene(_)
             | Self::LaunchSelectedScene
             | Self::SceneUp
@@ -67,6 +71,7 @@ impl LearnTarget {
                 | Self::SceneDown
                 | Self::NextLocator
                 | Self::PreviousLocator
+                | Self::LaunchSlot(..)
         )
     }
 
@@ -95,6 +100,9 @@ impl fmt::Display for LearnTarget {
             Self::Crossfader => write!(f, "crossfader"),
             Self::NextLocator => write!(f, "jump to the next locator"),
             Self::PreviousLocator => write!(f, "jump to the previous locator"),
+            Self::LaunchSlot(track, scene) => {
+                write!(f, "launch of slot {} of track {track}", scene + 1)
+            }
         }
     }
 }
@@ -107,5 +115,14 @@ pub struct MidiMapping {
     /// The controller number from 0 to 127.
     pub controller: u8,
     /// The value that the controller changes.
+    pub target: LearnTarget,
+}
+
+/// A key mapping: a computer key and its target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyMapping {
+    /// The name of the key, as `egui` names it, for example `Q` or `F5`.
+    pub key: String,
+    /// The value that the key changes.
     pub target: LearnTarget,
 }

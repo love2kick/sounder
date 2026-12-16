@@ -1,0 +1,115 @@
+//! The info view: a strip that tells what the control under the pointer does.
+//!
+//! Controls give their text through [`Hint::hint`], which also shows the
+//! tooltip. Without a control under the pointer, the strip describes the part
+//! of the window under the pointer.
+
+use eframe::egui::{self, Context, Id, Response, RichText, Ui, WidgetText};
+
+/// A tooltip that also goes into the info view.
+pub trait Hint {
+    /// Show `text` as the tooltip, and in the info view while the pointer is on the control.
+    fn hint(self, text: impl Into<WidgetText>) -> Self;
+}
+
+impl Hint for Response {
+    fn hint(self, text: impl Into<WidgetText>) -> Self {
+        let text = text.into();
+        if self.hovered() {
+            set(&self.ctx, text.text());
+        }
+        self.on_hover_text(text)
+    }
+}
+
+fn id() -> Id {
+    Id::unique("sounder-info-view")
+}
+
+/// Set the text of the info view for this frame.
+pub fn set(ctx: &Context, text: &str) {
+    ctx.data_mut(|d| d.insert_temp(id(), text.to_owned()));
+}
+
+/// Take the text that a control set in this frame, or `None`.
+pub fn take(ctx: &Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp::<String>(id()))
+}
+
+/// The parts of the window that the info view describes when no control is under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    /// The transport bar.
+    Transport,
+    /// The browser.
+    Browser,
+    /// The device panel.
+    Devices,
+    /// The status bar.
+    Status,
+    /// The Session view.
+    Session,
+    /// The Arrangement view.
+    Arrangement,
+    /// The mixer.
+    Mixer,
+    /// The clip editor.
+    Clip,
+}
+
+impl Area {
+    /// The text of the info view for the area.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Transport => {
+                "Transport: play, stop, record, tempo and loop. Tap sets the tempo from your taps. \
+                 Hold ◀ or ▶ to nudge the tempo for a moment."
+            }
+            Self::Browser => {
+                "Browser: double-click an item to add it to the selected track, or drag it to a \
+                 track, a device chain, a slot or a pad. Ctrl+F searches."
+            }
+            Self::Devices => {
+                "Device panel: the instrument and the effects of the selected track. Drag a knob \
+                 up or down, Shift+drag for fine steps, double-click for the default value. \
+                 Right-click a knob for MIDI learn and key mapping."
+            }
+            Self::Status => {
+                "Status bar: audio device, CPU load, the computer keyboard, the mappings, \
+                 the undo history, the messages and the settings."
+            }
+            Self::Session => {
+                "Session view: tracks are columns, scenes are rows. Click ▶ in a slot to launch \
+                 the clip, click a scene to launch the row. Right-click for more."
+            }
+            Self::Arrangement => {
+                "Arrangement view: the timeline. Drag clips to move them, drag their edges to \
+                 trim them. Right-click the ruler for locators and tempo changes."
+            }
+            Self::Mixer => {
+                "Mixer: volume, pan, sends, mute and solo of each track, the return tracks \
+                 and the master. Right-click a fader for MIDI learn and key mapping."
+            }
+            Self::Clip => {
+                "Clip editor: draw, move and delete notes. Ctrl+A selects all notes. \
+                 The lanes below change velocity and controllers."
+            }
+        }
+    }
+}
+
+/// Show the info view: `text` from a control, or the text of `area`.
+pub fn show(ui: &mut Ui, text: Option<&str>, area: Option<Area>) {
+    let text = text.or(area.map(Area::text)).unwrap_or(
+        "Info view: move the pointer over a control to see what it does. F2 shows or hides it.",
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("ⓘ").strong());
+        ui.label(text);
+    });
+}
+
+/// Show the info view in a bottom panel of `ui`.
+pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>) {
+    egui::Panel::bottom("info-view").show(ui, |ui| show(ui, text, area));
+}

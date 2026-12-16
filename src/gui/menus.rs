@@ -15,6 +15,7 @@ use sounder_plugin::{Owner, PluginStatus};
 use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
 use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack, RenderMode};
+use crate::gui::info::Hint;
 
 /// The track colors. A track without a color uses the color of its position.
 pub const TRACK_COLORS: [Color32; 12] = [
@@ -190,7 +191,7 @@ fn instrument_items(
         && filter.is_empty()
         && ui
             .button("No instrument")
-            .on_hover_text("The notes go only to the MIDI output")
+            .hint("The notes go only to the MIDI output")
             .clicked()
     {
         actions.push(action(None));
@@ -222,7 +223,7 @@ pub fn effect_items(
             for kind in DeviceKind::MIDI_EFFECTS {
                 if ui
                     .button(kind.name())
-                    .on_hover_text("A MIDI effect changes the notes before the instrument")
+                    .hint("A MIDI effect changes the notes before the instrument")
                     .clicked()
                 {
                     actions.push(action(DeviceChoice::Builtin(kind)));
@@ -418,7 +419,7 @@ pub fn device_menu(
     }
     if ui
         .button("Group into a rack")
-        .on_hover_text("Put the device into a new rack (Ctrl+G)")
+        .hint("Put the device into a new rack (Ctrl+G)")
         .clicked()
     {
         actions.push(Action::GroupIntoRack(id));
@@ -486,7 +487,7 @@ fn routing_items(
     };
     if ui
         .button("Group track")
-        .on_hover_text("Put the track into a new group track")
+        .hint("Put the track into a new group track")
         .clicked()
     {
         push(ui, RoutingAction::Group(id));
@@ -508,7 +509,7 @@ fn routing_items(
         }
         if ui
             .button("Ungroup")
-            .on_hover_text("Remove the group track and keep its tracks")
+            .hint("Remove the group track and keep its tracks")
             .clicked()
         {
             push(ui, RoutingAction::Ungroup(id));
@@ -579,9 +580,7 @@ fn routing_items(
             }
         })
         .response
-        .on_hover_text(
-            "The channels of the audio input device that a recording of this track takes",
-        );
+        .hint("The channels of the audio input device that a recording of this track takes");
     }
     ui.menu_button("Crossfader", |ui| {
         for side in [
@@ -622,7 +621,7 @@ fn routing_items(
         for (mode, label, hint) in items {
             if ui
                 .add_enabled(!busy, Button::new(label))
-                .on_hover_text(hint)
+                .hint(hint)
                 .clicked()
             {
                 actions.push(Action::Routing(RoutingAction::Render(id, mode)));

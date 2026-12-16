@@ -8,6 +8,7 @@ use sounder_io::midi::MidiPort;
 use super::actions::Action;
 use super::keyboard::ComputerKeyboard;
 use crate::controller::{Controller, midi_inputs, midi_outputs};
+use crate::gui::info::Hint;
 
 /// The MIDI ports, read when the window opens and on "Refresh".
 #[derive(Debug, Default)]
@@ -53,7 +54,7 @@ pub fn window(
                 &mut keyboard.enabled,
                 "Computer keyboard plays the MIDI tracks",
             )
-            .on_hover_text(
+            .hint(
                 "Keys A to L: white keys. W E T Y U O P: black keys. Z X: octave. C V: velocity. \
                  A track gets the notes if its MIDI input is \"All ports\" or \"Computer keyboard\".",
             );
@@ -91,9 +92,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                     let following = follow == Some(port.name.as_str());
                     if ui
                         .selectable_label(following, "Follow clock")
-                        .on_hover_text(
-                            "Follow the tempo, start, stop and song position of this port",
-                        )
+                        .hint("Follow the tempo, start, stop and song position of this port")
                         .clicked()
                     {
                         let port = (!following).then(|| port.name.clone());
@@ -117,7 +116,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                     let clock = controller.clock_outputs().contains(&port.name);
                     if ui
                         .selectable_label(clock, "Clock")
-                        .on_hover_text("Send the MIDI clock, start, stop and the song position")
+                        .hint("Send the MIDI clock, start, stop and the song position")
                         .clicked()
                     {
                         actions.push(Action::ClockOutput(port.name.clone(), !clock));
@@ -170,7 +169,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     for ((channel, cc), target) in controller.learned() {
         ui.horizontal(|ui| {
             ui.label(format!("CC {cc} (channel {}) → {target}", channel + 1));
-            if ui.small_button("✕").on_hover_text("Remove").clicked() {
+            if ui.small_button("✕").hint("Remove").clicked() {
                 actions.push(Action::ForgetLearn(*target));
             }
         });

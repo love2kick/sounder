@@ -24,7 +24,6 @@ use sounder_model::{
 use super::{Controller, ImportKind, NoticeKind};
 use crate::project_io::{
     self, EXPORT_RATE, ExportRequest, ExportSummary, add_recent_project, autosave_path,
-    memory_project,
 };
 
 /// The time between two checks for an autosave.
@@ -182,6 +181,52 @@ impl Controller {
         Ok(())
     }
 
+    /// Save the project as the template `name` in the templates folder. The
+    /// project keeps its file. The template `Default` is the start of each new project.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the folder or the file cannot be written.
+    pub fn save_template(&mut self, name: &str) -> Result<PathBuf, String> {
+        let path = project_io::template_path(name);
+        let dir = project_io::templates_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
+        self.store_plugin_states();
+        let (file, warnings) = self.document(Some(&dir));
+        let text = file.to_text().map_err(|e| e.to_string())?;
+        write_atomic(&path, &text).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+        for warning in warnings {
+            self.notice(NoticeKind::Error, warning);
+        }
+        self.notice(
+            NoticeKind::Info,
+            format!("Saved the template {}.", path.display()),
+        );
+        Ok(path)
+    }
+
+    /// Start a new project from a template file. The project has no file.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the template cannot be read.
+    pub fn new_from_template(&mut self, path: &Path) -> Result<(), String> {
+        self.open_template(path, UNTITLED)?;
+        self.remove_autosave();
+        Ok(())
+    }
+
+    /// Start a new project: from the template `Default` if it exists, else empty.
+    pub fn new_default_project(&mut self) {
+        if let Some(path) = project_io::default_template() {
+            match self.new_from_template(&path) {
+                Ok(()) => return,
+                Err(message) => self.notice(NoticeKind::Error, message),
+            }
+        }
+        self.new_project();
+    }
+
     /// Start a new empty project. The audio device and the MIDI settings stay.
     pub fn new_project(&mut self) {
         let transport = transport_file(&sounder_engine::EngineSettings::default());
@@ -191,6 +236,7 @@ impl Controller {
             files: Vec::new(),
             samples: Vec::new(),
             midi_map: Vec::new(),
+            key_map: Vec::new(),
         });
         self.remove_autosave();
         self.set_project_file(None);
@@ -323,16 +369,13 @@ impl Controller {
         let (tx, rx) = mpsc::channel();
         let worker_progress = Arc::clone(&progress);
         thread::spawn(move || {
-            let (project, warnings) = memory_project(&project, settings.tempo, rate, &options);
-            for warning in &warnings {
-                tracing::warn!(warning, "Export");
-            }
             let result = project_io::export(
                 &project,
                 &settings,
                 &request,
                 rate,
                 &plugins,
+                &options,
                 &worker_progress,
             );
             // The receiver is gone only when Sounder stops.
@@ -353,6 +396,7 @@ impl Controller {
             base,
         );
         file.midi_map = self.midi_map();
+        file.key_map = self.key_map();
         (file, warnings)
     }
 
@@ -383,6 +427,7 @@ impl Controller {
             files,
             samples,
             midi_map,
+            key_map,
         } = loaded;
         if self.settings.playing {
             self.send(Command::Stop);
@@ -395,6 +440,7 @@ impl Controller {
         self.session.clear();
         self.record.clear();
         self.set_midi_map(&midi_map);
+        self.set_key_map(&key_map);
         self.automation.touches.clear();
         self.file.missing.clear();
         self.file.waiting.clear();
@@ -566,7 +612,7 @@ impl Controller {
                 self.notice(
                     NoticeKind::Info,
                     format!(
-                        "Exported {} ({:.1} s of audio each, {:.0}x real time).",
+                        "Exported {} ({:.1} s of audio, {:.0}x real time).",
                         files.join(", "),
                         summary.seconds,
                         summary.speed()

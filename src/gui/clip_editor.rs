@@ -41,6 +41,7 @@ use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use crate::controller::{ClipRef, Controller};
+use crate::gui::info::Hint;
 
 /// The width of the keyboard column in points.
 const KEY_WIDTH: f32 = 46.0;
@@ -561,7 +562,7 @@ fn toolbar(
                 }
             });
         ui.checkbox(&mut state.snap, "Snap")
-            .on_hover_text("Positions and lengths snap to the grid");
+            .hint("Positions and lengths snap to the grid");
         ui.separator();
         let targets: Vec<Note> = if state.selection.is_empty() {
             midi.notes().to_vec()
@@ -573,7 +574,7 @@ fn toolbar(
                 state.step(signature).is_some() && !targets.is_empty(),
                 Button::new("Quantize"),
             )
-            .on_hover_text("Move the selected notes (or all notes) toward the grid");
+            .hint("Move the selected notes (or all notes) toward the grid");
         ui.add(
             Slider::new(&mut state.strength, 0.0..=1.0)
                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
@@ -584,9 +585,9 @@ fn toolbar(
                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
                 .text("swing"),
         )
-        .on_hover_text("Move each second grid step later, up to half a step");
+        .hint("Move each second grid step later, up to half a step");
         ui.checkbox(&mut state.ends, "ends")
-            .on_hover_text("Also move the note ends to the grid");
+            .hint("Also move the note ends to the grid");
         if quantize.clicked()
             && let Some(step) = state.step(signature)
         {
@@ -628,12 +629,11 @@ fn second_toolbar(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
-        ui.toggle_value(&mut state.draw, "✏ Draw").on_hover_text(
-            "A click adds a note, a drag paints notes, a click on a note removes it",
-        );
+        ui.toggle_value(&mut state.draw, "✏ Draw")
+            .hint("A click adds a note, a drag paints notes, a click on a note removes it");
         ui.separator();
         ui.checkbox(&mut state.scale_on, "Scale")
-            .on_hover_text("Show the notes of the scale lighter");
+            .hint("Show the notes of the scale lighter");
         ComboBox::from_id_salt("editor root")
             .width(44.0)
             .selected_text(NOTE_NAMES[usize::from(state.root % 12)])
@@ -661,13 +661,13 @@ fn second_toolbar(
                 ui.selectable_value(&mut state.fold, Fold::Scale, "Fold: rows of the scale");
             });
         ui.checkbox(&mut state.ghosts, "Other clips")
-            .on_hover_text("Show the notes of the other clips of the track in grey");
+            .hint("Show the notes of the other clips of the track in grey");
         ui.separator();
         lane_menu(ui, state, midi);
         ui.separator();
         if ui
             .button("Legato")
-            .on_hover_text("Make each note end at the start of the next note")
+            .hint("Make each note end at the start of the next note")
             .clicked()
         {
             let notes = sounder_model::legato_notes(midi.notes(), midi.length());
@@ -675,7 +675,7 @@ fn second_toolbar(
         }
         if ui
             .button("Humanize")
-            .on_hover_text("Move the notes and change their velocities by chance")
+            .hint("Move the notes and change their velocities by chance")
             .clicked()
         {
             let seed = ui.input(|i| i.time.to_bits());
@@ -689,17 +689,17 @@ fn second_toolbar(
                 .range(0.0..=240.0)
                 .suffix(" ticks"),
         )
-        .on_hover_text("The largest time change of a humanize (960 ticks are a quarter note)");
+        .hint("The largest time change of a humanize (960 ticks are a quarter note)");
         ui.add(
             egui::DragValue::new(&mut state.humanize.1)
                 .range(0..=64)
                 .prefix("vel ±"),
         )
-        .on_hover_text("The largest velocity change of a humanize");
+        .hint("The largest velocity change of a humanize");
         ui.separator();
         if ui
             .button("Export MIDI…")
-            .on_hover_text("Save the clip as a standard MIDI file (.mid)")
+            .hint("Save the clip as a standard MIDI file (.mid)")
             .clicked()
         {
             actions.push(Action::OpenMidiExportDialog(clip));
@@ -743,7 +743,7 @@ fn lane_menu(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiClip) {
     );
     if ui
         .small_button("Show")
-        .on_hover_text("Show the lane of this controller number")
+        .hint("Show the lane of this controller number")
         .clicked()
     {
         state.lane = Lane::Control(ControlKind::Cc(state.cc));
@@ -1097,7 +1097,7 @@ fn note_area(
         let hit = hit.intersect(rect);
         let response = ui
             .interact(hit, Id::unique(("note", index)), Sense::click_and_drag())
-            .on_hover_text(format!(
+            .hint(format!(
                 "{} ({}), velocity {}, at {}",
                 note_name(note.pitch),
                 note.pitch,
@@ -1395,9 +1395,8 @@ fn velocity_lane(
         }
         actions.push(Action::SetNotes(clip, notes, "Velocity".into()));
     }
-    response.on_hover_text(
-        "Drag a bar up or down to set the velocity of the note and of the selected notes.",
-    );
+    response
+        .hint("Drag a bar up or down to set the velocity of the note and of the selected notes.");
 }
 
 /// The keys of the piano roll: delete, select all, copy, paste, duplicate and transpose.
@@ -1546,7 +1545,7 @@ fn clip_envelopes(
     ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Clip envelope").strong())
-                .on_hover_text("While the clip plays, its envelopes replace the arrangement automation of the track. They repeat with the clip.");
+                .hint("While the clip plays, its envelopes replace the arrangement automation of the track. They repeat with the clip.");
             let current = targets
                 .iter()
                 .find(|t| t.target == state.envelope_target)
@@ -1571,7 +1570,7 @@ fn clip_envelopes(
             let has_points = lane(lanes, state.envelope_target).is_some_and(|l| !l.envelope.is_empty());
             if ui
                 .add_enabled(has_points, Button::new("Clear"))
-                .on_hover_text("Remove the points of this envelope")
+                .hint("Remove the points of this envelope")
                 .clicked()
             {
                 actions.push(Action::ClearAutomation(owner, Some(state.envelope_target)));

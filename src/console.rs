@@ -13,12 +13,12 @@ use sounder_engine::{
 };
 use sounder_model::{
     AutomationOwner, AutomationTarget, ClipId, ExternalInput, FollowAction, FollowKind,
-    GrooveAmounts, Monitor, RackOwner, WarpMode,
+    GrooveAmounts, LearnTarget, Monitor, RackOwner, WarpMode,
 };
 
 use crate::controller::{ChainChange, ClipRef};
-use crate::project_io::{ExportRange, ExportRequest};
-use sounder_io::export::WavFormat;
+use crate::project_io::{ExportContent, ExportRange, ExportRequest};
+use sounder_io::export::{FileType, WavFormat};
 pub use sounder_plugin::Owner as PluginOwner;
 
 /// The help text for the console commands.
@@ -252,6 +252,20 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   learn <TRACK> <N>   Connect the next MIDI controller to instrument parameter N.
   learn off           Stop the wait of MIDI learn.
   learned             Show the MIDI learn connections.
+Key map and control:
+  mapkey <KEY> scene <SCENE>|selected|up|down  Connect a computer key to a scene button.
+  mapkey <KEY> slot <TRACK> <SCENE>   Connect a key to the launch of a clip slot.
+  mapkey <KEY> mute|solo <CHANNEL>    Connect a key to the mute or the solo of a channel.
+  mapkey <KEY> fx <DEVICE> <N>        Connect a key to parameter N of a device (lowest
+                      and highest value). KEY is a key name, for example `Q` or `F5`.
+  unmapkey <KEY>      Remove the mappings of a key.
+  keys                Show the key mappings.
+  presskey <KEY>      Act as if the key was pressed in the window.
+  tap                 One tap of tap tempo. Tap two or more times in the beat.
+  history [STEPS]     Show the undo history, or go back (negative) or forward (positive).
+  templates           Show the project templates.
+  savetemplate <NAME> Save the project as a template. `Default` starts each new project.
+  template <N>        Start a new project from template N.
 Test tone:
   freq <HZ>           Set the tone frequency (20 to 20000 Hz).
   vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
@@ -262,9 +276,12 @@ Project (a project file has the extension .sounder):
   open <PATH>         Open a project file.
   new                 Start a new empty project.
   collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
-  export [16|24|32f] [all|loop] [tail=SECONDS] [stems] <PATH>
-                      Render the arrangement (all) or the loop range to a WAV file. The default
-                      is 24-bit, all, a tail of 2 seconds. `stems` makes one file for each track.
+  export [16|24|32f] [all|loop|A-B] [dither] [tail=SECONDS] [stems|session] <PATH>
+                      Render the arrangement (all), the loop range or bars A to B. The path
+                      extension `.wav` or `.flac` gives the file type. The default is 24-bit,
+                      all, a tail of 2 seconds. `dither` adds TPDF dither to 16 and 24 bits.
+                      `stems` makes one file for each track, `session` one file for each
+                      clip of the Session view.
   missing             Show the audio files that the last load did not find.
   relink <N> <PATH>   Use another file for missing file N.
   skip                Forget the missing files. Their clips stay silent.
@@ -636,6 +653,24 @@ pub enum ConsoleCommand {
     LearnOff,
     /// Show the MIDI learn connections.
     Learned,
+    /// Connect a computer key to a target.
+    MapKey(String, LearnTarget),
+    /// Remove the mappings of a key.
+    UnmapKey(String),
+    /// Show the key mappings.
+    Keys,
+    /// Act as if a key was pressed in the window.
+    PressKey(String),
+    /// One tap of tap tempo.
+    Tap,
+    /// Show the undo history (`None`), or go back or forward by the steps.
+    History(Option<i32>),
+    /// Show the project templates.
+    Templates,
+    /// Save the project as a template.
+    SaveTemplate(String),
+    /// Start a new project from a template (index from 0).
+    Template(usize),
     /// Set the tone frequency in Hz.
     Frequency(f32),
     /// Set the tone volume as a linear gain.
@@ -777,10 +812,12 @@ fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
 fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
     let mut request = ExportRequest {
         path: PathBuf::new(),
+        file_type: FileType::Wav,
         format: WavFormat::default(),
+        dither: false,
         range: ExportRange::default(),
         tail_seconds: DEFAULT_EXPORT_TAIL,
-        stems: false,
+        content: ExportContent::Mix,
     };
     let mut rest = text.trim();
     loop {
@@ -790,7 +827,11 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         } else if let Some(range) = ExportRange::parse(word) {
             request.range = range;
         } else if word == "stems" {
-            request.stems = true;
+            request.content = ExportContent::Stems;
+        } else if word == "session" {
+            request.content = ExportContent::SessionClips;
+        } else if word == "dither" {
+            request.dither = true;
         } else if let Some(seconds) = word.strip_prefix("tail=") {
             request.tail_seconds = seconds
                 .parse::<f64>()
@@ -804,9 +845,13 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
     }
     let path = rest.trim_matches(|c| c == '"' || c == '\'');
     if path.is_empty() {
-        return Err("`export` needs the path of a WAV file.".into());
+        return Err("`export` needs the path of a WAV or FLAC file.".into());
     }
     request.path = PathBuf::from(path);
+    request.file_type = FileType::of_path(&request.path).unwrap_or_default();
+    if request.file_type == FileType::Flac && request.format == WavFormat::Float32 {
+        return Err("FLAC has no 32-bit float samples: use 16 or 24.".into());
+    }
     Ok(ConsoleCommand::Export(request))
 }
 
@@ -1414,6 +1459,31 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::Learn(parse_track(track)?, parse_param_index(index)?)
         }
         ("learned", []) => ConsoleCommand::Learned,
+        ("mapkey", [key, kind, rest @ ..]) => {
+            ConsoleCommand::MapKey(parse_key(key)?, parse_key_target(kind, rest)?)
+        }
+        ("unmapkey", [key]) => ConsoleCommand::UnmapKey(parse_key(key)?),
+        ("keys", []) => ConsoleCommand::Keys,
+        ("presskey", [key]) => ConsoleCommand::PressKey(parse_key(key)?),
+        ("tap", []) => ConsoleCommand::Tap,
+        ("history", []) => ConsoleCommand::History(None),
+        ("history", [steps]) => ConsoleCommand::History(Some(
+            steps
+                .parse()
+                .map_err(|_| format!("`{steps}` is not a number of steps, for example -2."))?,
+        )),
+        ("templates", []) => ConsoleCommand::Templates,
+        ("savetemplate", [_, ..]) => {
+            ConsoleCommand::SaveTemplate(line.trim()["savetemplate".len()..].trim().to_owned())
+        }
+        ("template", [index]) => {
+            let index: usize = parse_number(index)?;
+            ConsoleCommand::Template(
+                index
+                    .checked_sub(1)
+                    .ok_or("Template numbers start at 1. Type `templates` to see them.")?,
+            )
+        }
         ("freq", [hz]) => ConsoleCommand::Frequency(parse_frequency(hz)?),
         ("vol", [volume]) => ConsoleCommand::Volume(parse_gain(volume, 0.0)?),
         ("peak", []) => ConsoleCommand::Peak,
@@ -1450,6 +1520,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
+            | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
+            | "savetemplate" | "template"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
             | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
             | "autopoint" | "autodel" | "autoclear" | "autorec" | "reenable" | "project" | "new"
@@ -2092,6 +2164,46 @@ fn parse_scene(value: &str) -> Result<usize, String> {
         return Err("Scene numbers start at 1. Type `session` to see them.".into());
     }
     Ok(scene - 1)
+}
+
+/// Read a key name as `egui` names it, for example `q` (gives `Q`) or `F5`.
+fn parse_key(value: &str) -> Result<String, String> {
+    let name = if value.chars().count() == 1 {
+        value.to_uppercase()
+    } else {
+        value.to_owned()
+    };
+    eframe::egui::Key::from_name(&name)
+        .map(|key| key.name().to_owned())
+        .ok_or_else(|| format!("`{value}` is not a key name. Use for example `Q`, `5` or `F5`."))
+}
+
+/// Read the target of `mapkey`: `scene <SCENE>`, `slot <TRACK> <SCENE>`,
+/// `mute <CHANNEL>`, `solo <CHANNEL>` or `fx <DEVICE> <N>`.
+fn parse_key_target(kind: &str, words: &[&str]) -> Result<LearnTarget, String> {
+    Ok(match (kind, words) {
+        ("scene", [scene]) => match parse_scene_choice(scene)? {
+            SceneChoice::Index(scene) => LearnTarget::LaunchScene(scene),
+            SceneChoice::Selected => LearnTarget::LaunchSelectedScene,
+            SceneChoice::Up => LearnTarget::SceneUp,
+            SceneChoice::Down => LearnTarget::SceneDown,
+        },
+        ("slot", [track, scene]) => {
+            LearnTarget::LaunchSlot(parse_track(track)?, parse_scene(scene)?)
+        }
+        ("mute", [channel]) => LearnTarget::Mute(parse_target(channel)?),
+        ("solo", [channel]) => LearnTarget::Solo(parse_target(channel)?),
+        ("fx", [device, index]) => {
+            LearnTarget::Device(parse_device(device)?, parse_param_index(index)?)
+        }
+        _ => {
+            return Err(
+                "The target must be `scene <SCENE>`, `slot <TRACK> <SCENE>`, `mute <CHANNEL>`, \
+                 `solo <CHANNEL>` or `fx <DEVICE> <N>`."
+                    .into(),
+            );
+        }
+    })
 }
 
 /// Read a scene number, `selected`, `up` or `down`.
@@ -2950,6 +3062,39 @@ mod tests {
         );
         assert_eq!(parse("learn off"), Ok(Some(ConsoleCommand::LearnOff)));
         assert_eq!(parse("learned"), Ok(Some(ConsoleCommand::Learned)));
+        assert_eq!(
+            parse("mapkey q slot 2 3"),
+            Ok(Some(ConsoleCommand::MapKey(
+                "Q".into(),
+                LearnTarget::LaunchSlot(TrackId(2), 2)
+            )))
+        );
+        assert_eq!(
+            parse("mapkey F5 scene up"),
+            Ok(Some(ConsoleCommand::MapKey(
+                "F5".into(),
+                LearnTarget::SceneUp
+            )))
+        );
+        assert_eq!(
+            parse("mapkey 1 mute master"),
+            Ok(Some(ConsoleCommand::MapKey(
+                "1".into(),
+                LearnTarget::Mute(ChannelTarget::Master)
+            )))
+        );
+        assert!(parse("mapkey notakey scene 1").is_err());
+        assert!(parse("mapkey q volume 1").is_err());
+        assert_eq!(
+            parse("history -2"),
+            Ok(Some(ConsoleCommand::History(Some(-2))))
+        );
+        assert_eq!(
+            parse("savetemplate My set"),
+            Ok(Some(ConsoleCommand::SaveTemplate("My set".into())))
+        );
+        assert_eq!(parse("template 2"), Ok(Some(ConsoleCommand::Template(1))));
+        assert!(parse("template 0").is_err());
     }
 
     #[test]
@@ -3127,8 +3272,19 @@ mod tests {
         assert_eq!(request.format, WavFormat::Int16);
         assert_eq!(request.range, ExportRange::Loop);
         assert_eq!(request.tail_seconds, 0.5);
-        assert!(request.stems);
+        assert_eq!(request.content, ExportContent::Stems);
         assert_eq!(request.path, PathBuf::from("/tmp/a b.wav"));
+
+        let Ok(Some(ConsoleCommand::Export(request))) =
+            parse("export 16 5-8 dither session /tmp/x.flac")
+        else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.range, ExportRange::Bars(5, 8));
+        assert!(request.dither);
+        assert_eq!(request.file_type, FileType::Flac);
+        assert_eq!(request.content, ExportContent::SessionClips);
+        assert!(parse("export 32f x.flac").is_err());
 
         let Ok(Some(ConsoleCommand::Export(request))) = parse("export mix.wav") else {
             panic!("export must parse");
@@ -3136,7 +3292,8 @@ mod tests {
         assert_eq!(request.format, WavFormat::Int24);
         assert_eq!(request.range, ExportRange::Arrangement);
         assert_eq!(request.tail_seconds, DEFAULT_EXPORT_TAIL);
-        assert!(!request.stems);
+        assert_eq!(request.content, ExportContent::Mix);
+        assert!(!request.dither);
         assert!(parse("export 24").is_err());
         assert!(parse("export tail=99 x.wav").is_err());
     }

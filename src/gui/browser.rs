@@ -22,6 +22,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 use super::actions::Action;
 use crate::browser::{self, BrowserItem, Catalog, Category, Entry, ScanInput};
 use crate::controller::{Controller, Place};
+use crate::gui::info::Hint;
 use crate::settings::Settings;
 
 /// The width of the frame that marks a drop place, in points.
@@ -130,16 +131,12 @@ pub fn show(
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
         }
-        if ui
-            .small_button("✕")
-            .on_hover_text("Clear the search")
-            .clicked()
-        {
+        if ui.small_button("✕").hint("Clear the search").clicked() {
             state.search.clear();
         }
         if ui
             .small_button("⟳")
-            .on_hover_text("Read the folders and the presets again")
+            .hint("Read the folders and the presets again")
             .clicked()
         {
             state.rescan();
@@ -147,13 +144,9 @@ pub fn show(
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.preview, "Preview")
-            .on_hover_text("A click on a sample or a kit plays it once");
+            .hint("A click on a sample or a kit plays it once");
         if let Some(file) = controller.preview_file() {
-            if ui
-                .small_button("■")
-                .on_hover_text("Stop the preview")
-                .clicked()
-            {
+            if ui.small_button("■").hint("Stop the preview").clicked() {
                 actions.push(Action::StopPreview);
             }
             ui.weak(
@@ -308,7 +301,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 |ui| ui.selectable_label(selected, text),
             )
             .inner;
-        let response = response.on_hover_text(hover_text(entry));
+        let response = response.hint(hover_text(entry));
         if response.clicked() {
             self.state.selected = Some(key.clone());
             if self.state.preview && entry.item.can_preview() {
@@ -436,7 +429,7 @@ pub fn accept_drop(ui: &Ui, response: &Response, place: Place, actions: &mut Vec
 pub fn hot_swap_button(ui: &mut Ui, place: Place, name: &str, actions: &mut Vec<Action>) {
     if ui
         .add(Button::new("⇄").frame(false))
-        .on_hover_text("Hot-swap: double-click an item in the browser to replace this")
+        .hint("Hot-swap: double-click an item in the browser to replace this")
         .clicked()
     {
         actions.push(Action::HotSwap(place, name.to_owned()));

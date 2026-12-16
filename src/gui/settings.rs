@@ -12,6 +12,7 @@ use sounder_io::audio::{self, DeviceInfo, OutputRequest};
 use sounder_io::midi::MidiPort;
 
 use crate::controller::{Controller, midi_inputs, midi_outputs};
+use crate::gui::info::Hint;
 use crate::settings::{MAX_THREADS, Settings, Theme, suggested_threads};
 
 /// The block sizes that the window offers, in frames.
@@ -235,9 +236,8 @@ impl SettingsUi {
                 for port in &self.midi_outputs {
                     ui.horizontal(|ui| {
                         toggle_id(ui, &mut draft.midi_outputs, &port.id, &port.name);
-                        toggle_id(ui, &mut draft.clock_outputs, &port.name, "Clock").on_hover_text(
-                            "Send the MIDI clock, start, stop and the song position",
-                        );
+                        toggle_id(ui, &mut draft.clock_outputs, &port.name, "Clock")
+                            .hint("Send the MIDI clock, start, stop and the song position");
                     });
                 }
             });
@@ -278,7 +278,7 @@ impl SettingsUi {
             ui.label("Worker threads");
             ui.horizontal(|ui| {
                 ui.add(DragValue::new(&mut self.draft.threads).range(0..=MAX_THREADS))
-                    .on_hover_text(
+                    .hint(
                         "0: all tracks on the audio thread. More threads help with many \
                          tracks on a quiet system. On a busy system they can cause underruns.",
                     );
@@ -304,7 +304,7 @@ impl SettingsUi {
                 egui::TextEdit::singleline(&mut self.cache_text)
                     .hint_text("System temporary folder"),
             )
-            .on_hover_text("Sounder uses a new folder at the next start.");
+            .hint("Sounder uses a new folder at the next start.");
             ui.end_row();
         });
     }
@@ -328,7 +328,7 @@ impl SettingsUi {
             ui.horizontal(|ui| {
                 if ui
                     .small_button("✕")
-                    .on_hover_text("Remove the folder from the browser")
+                    .hint("Remove the folder from the browser")
                     .clicked()
                 {
                     remove = Some(index);
@@ -338,7 +338,7 @@ impl SettingsUi {
                     ui.label(text);
                 } else {
                     ui.colored_label(ui.visuals().error_fg_color, text)
-                        .on_hover_text("The folder does not exist.");
+                        .hint("The folder does not exist.");
                 }
             });
         }
@@ -463,7 +463,7 @@ fn device_combo(ui: &mut Ui, id: &str, devices: &[DeviceInfo], value: &mut Optio
                     device.name.clone()
                 };
                 ui.selectable_value(value, Some(device.id.clone()), label)
-                    .on_hover_text(&device.id);
+                    .hint(&device.id);
             }
         });
 }

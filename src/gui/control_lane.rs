@@ -17,6 +17,7 @@ use sounder_model::MidiClip;
 use super::actions::Action;
 use super::envelope::TimeAxis;
 use crate::controller::ClipRef;
+use crate::gui::info::Hint;
 
 /// The distance in points at which the pointer hits a point.
 const HIT: f32 = 6.0;
@@ -157,7 +158,7 @@ pub fn show(
             Some(index) => value_text(kind, points[index].value),
             None => value_text(kind, value_at(pointer.y)),
         };
-        response.clone().on_hover_text(format!(
+        response.clone().hint(format!(
             "{text}. Double-click: add or remove a value. Drag: move a value or draw values."
         ));
     }

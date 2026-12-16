@@ -83,6 +83,12 @@ pub enum Shortcut {
     Settings,
     /// Open or close the Help window with this list.
     Help,
+    /// Show or hide the info view.
+    InfoView,
+    /// Open or close the window of the MIDI connections and key mappings.
+    Mappings,
+    /// Open or close the undo history.
+    History,
 }
 
 /// One global shortcut: the key, the modifiers, the action and the text for the list.
@@ -157,6 +163,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::AutomationWrite,
         "Ctrl+Shift+A",
         "Automation recording on or off",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::M,
+        Shortcut::Mappings,
+        "Ctrl+Shift+M",
+        "MIDI and key mappings",
     ),
     bind(
         CMD,
@@ -323,6 +336,14 @@ pub const GLOBAL: &[Binding] = &[
         "Go to the previous locator",
     ),
     bind(CMD, Key::Comma, Shortcut::Settings, "Ctrl+,", "Settings"),
+    bind(CMD, Key::H, Shortcut::History, "Ctrl+H", "Undo history"),
+    bind(
+        NONE,
+        Key::F2,
+        Shortcut::InfoView,
+        "F2",
+        "Show or hide the info view",
+    ),
     bind(
         NONE,
         Key::F1,
@@ -422,7 +443,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     ("Piano", "Z, X", "Octave down, up"),
     ("Piano", "C, V", "Velocity down, up"),
-    ("MIDI learn", "Esc", "Cancel the learn"),
+    (
+        "MIDI learn, key map",
+        "Esc",
+        "Cancel the wait for a controller or a key",
+    ),
 ];
 
 /// Give the actions of the shortcuts that the user pressed in this frame.
@@ -516,6 +541,9 @@ mod tests {
             Shortcut::Search,
             Shortcut::Settings,
             Shortcut::Help,
+            Shortcut::InfoView,
+            Shortcut::Mappings,
+            Shortcut::History,
         ];
         for action in all {
             assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");

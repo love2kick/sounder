@@ -14,6 +14,7 @@ use super::devices::{plugin_status, preset_bar};
 use super::params::{self, ParamTarget};
 use super::{layouts, menus};
 use crate::controller::{Controller, LearnTarget, Place};
+use crate::gui::info::Hint;
 
 /// The size of the sample drop zone of the sampler in points.
 const DROP_SIZE: [f32; 2] = [260.0, 36.0];
@@ -64,13 +65,13 @@ pub fn show(
         collapsed =
             super::devices::collapse_toggle(ui, egui::Id::unique(("instrument", track.id.0)));
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
-            .on_hover_text("MIDI activity: lights up when a note starts");
+            .hint("MIDI activity: lights up when a note starts");
         let mut title = instrument.name().to_owned();
         if let Some(preset) = controller.preset_name(owner) {
             title = format!("{title} · {preset}");
         }
         ui.label(RichText::new(title).strong())
-            .on_hover_text("Click the box to select the instrument: Delete removes it.");
+            .hint("Click the box to select the instrument: Delete removes it.");
         if !collapsed {
             if instrument.plugin.is_some() {
                 plugin_status(ui, controller, owner, actions);
@@ -87,7 +88,7 @@ pub fn show(
                     .small()
                     .weak(),
             )
-            .on_hover_text("The number of voices that make sound");
+            .hint("The number of voices that make sound");
         }
         super::devices::output_meter(
             ui,
@@ -306,7 +307,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
             painter.rect_filled(key, 1.0, fill);
         }
     }
-    response.on_hover_text(
+    response.hint(
         "Click to play the instrument of this track. The colored keys play now.          Z and X change the octave of the computer keyboard.",
     );
 }
@@ -357,7 +358,7 @@ fn sample_zone(
         );
     });
     if response
-        .on_hover_text("Click to load a sample, or drop an audio file here")
+        .hint("Click to load a sample, or drop an audio file here")
         .clicked()
     {
         actions.push(Action::OpenSampleDialog(track.id, 0));

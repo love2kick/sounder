@@ -54,13 +54,17 @@ pub struct Cli {
     #[arg(long, value_name = "FORMAT", default_value = "24", value_parser = parse_format)]
     pub format: WavFormat,
 
-    /// The range of the export: all (the arrangement) or loop.
+    /// The range of the export: all (the arrangement), loop, or bars A-B (for example 5-8).
     #[arg(long, value_name = "RANGE", default_value = "all", value_parser = parse_range)]
     pub range: ExportRange,
 
     /// The tail of the export after the range, in seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 2.0, value_parser = parse_seconds)]
     pub tail: f64,
+
+    /// Add TPDF dither to 16-bit and 24-bit samples.
+    #[arg(long)]
+    pub dither: bool,
 
     /// Export one file for each track (stems) instead of the mix.
     #[arg(long)]
@@ -97,7 +101,7 @@ fn parse_format(value: &str) -> Result<WavFormat, String> {
 }
 
 fn parse_range(value: &str) -> Result<ExportRange, String> {
-    ExportRange::parse(value).ok_or_else(|| "the range must be all or loop".to_owned())
+    ExportRange::parse(value).ok_or_else(|| "the range must be all, loop or bars A-B".to_owned())
 }
 
 /// Read a number of seconds that is 0 or more.

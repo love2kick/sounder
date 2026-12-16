@@ -14,6 +14,7 @@ use super::actions::Action;
 use super::layouts;
 use super::params::{self, ParamTarget};
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
+use crate::gui::info::Hint;
 
 /// The size of a pad button.
 const PAD_SIZE: Vec2 = Vec2::new(78.0, 44.0);
@@ -161,9 +162,7 @@ fn pads(
                 }
                 super::browser::accept_drop(ui, &response, Place::Pad(track, pad), actions);
                 response
-                    .on_hover_text(
-                        "Click to play and select. Drop a sample here. Right-click for the menu.",
-                    )
+                    .hint("Click to play and select. Drop a sample here. Right-click for the menu.")
                     .context_menu(|ui| {
                         pad_menu(ui, track, instrument, pad, clipboard, clipboard_id, actions);
                     });
@@ -206,7 +205,7 @@ fn pad_menu(
     }
     if ui
         .button("Hot-swap sample")
-        .on_hover_text("Double-click a sample in the browser to load it into this pad")
+        .hint("Double-click a sample in the browser to load it into this pad")
         .clicked()
     {
         actions.push(Action::HotSwap(
@@ -305,7 +304,7 @@ fn pad_params(
     );
     ui.separator();
     ui.label(RichText::new(format!("Pad {} chain", pad + 1)).strong())
-        .on_hover_text(
+        .hint(
             "The effects of this pad. A device here sets the output of the pad to \"Pad chain\".",
         );
     ui.horizontal_top(|ui| {
@@ -448,7 +447,7 @@ pub fn step_view(
                 let row = settings.row_length(pitch, count);
                 let mut new_row = row;
                 ui.add(DragValue::new(&mut new_row).range(1..=count))
-                    .on_hover_text("The row length in steps. A shorter row repeats (polymeter).");
+                    .hint("The row length in steps. A shorter row repeats (polymeter).");
                 if new_row != row {
                     let mut new = settings.clone();
                     new.set_row_length(pitch, new_row, count);
@@ -558,7 +557,7 @@ fn step_cell(
         return;
     };
     response
-        .on_hover_text(format!(
+        .hint(format!(
             "Velocity {}, chance {} %, ratchet {}. Shift+click: accent. Right-click: settings.",
             step.velocity, step.chance, step.ratchet
         ))

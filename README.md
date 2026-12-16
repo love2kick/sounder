@@ -70,6 +70,14 @@ Quick start:
   instruments, effects, plugins, presets, drum kits and samples. Double-click
   an item or drag it to a track, a chain, a slot or a pad. Add your sample
   folders in Settings.
+- The info view above the status bar (F2) tells what the control under the
+  pointer does. "History" (Ctrl+H) shows the undo history.
+- Right-click a control → "MIDI learn" or "Map computer key". The window
+  "Mappings" (Ctrl+Shift+M) lists all connections.
+- File → "Save as template…" and "New from template". The template "Default"
+  starts each new project.
+- Export (Ctrl+Shift+R) to WAV or FLAC, with dither, for a bar range, as
+  stems or as one file for each session clip.
 
 ### Synth plugins
 
@@ -143,7 +151,9 @@ SOUNDER_SCREENSHOT=/tmp/shot.png SOUNDER_SCREENSHOT_DELAY=4 SOUNDER_SCREENSHOT_E
 ```
 
 The window saves its own content as a PNG file after the delay (default 3 s)
-and closes if `SOUNDER_SCREENSHOT_EXIT` is set.
+and closes if `SOUNDER_SCREENSHOT_EXIT` is set. `SOUNDER_VIEW=arrangement`
+(or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
+opens these windows at the start.
 
 ## Architecture
 
@@ -774,11 +784,26 @@ notes): a plugin host process with shared-memory audio.
 2. `sounder_engine::render` makes its own engine and render graph, plays from
    the range start, stops the transport at the exact range end and renders
    the tail. A block never crosses the range end.
-3. `sounder_io::export::WavExport` writes the WAV file into a temporary file
-   and renames it at the end. An export that stops early leaves no file.
-4. In the window and the console, the export runs in a worker thread. The
+3. `sounder_io::export::AudioExport` writes a WAV file (`WavExport`, through
+   `hound`) or a FLAC file (`FlacExport`, through `flacenc`, pure Rust,
+   Apache-2.0) into a temporary file and renames it at the end. An export
+   that stops early leaves no file. FLAC keeps the samples in memory and
+   encodes them at the end, with blocks of 4096 frames. `flacenc` puts the
+   size of a short last block into the minimum block size of STREAMINFO;
+   Sounder sets the minimum to 4096 again, because the format leaves out the
+   last block and `symphonia` does not read the stream otherwise.
+4. Dither (optional): TPDF noise of one step of the last bit, from a fixed
+   xorshift sequence, so an export gives the same file each time.
+5. Session clips: `project_io::session_jobs` makes one stem project for each
+   clip slot, with the clip on the timeline from tick 0 for one pass.
+6. In the window and the console, the export runs in a worker thread. The
    status bar shows the progress. The headless export (`--export`) runs in
    the main thread without an audio device.
+
+MP3: Sounder has no MP3 export. The MP3 encoders for Rust are under the
+LGPL or the GPL (`shine-rs`, `sori-mp3-enc`), need the LAME library on the
+system (`mp3lame-encoder`), or are new and not checked (`rusty_mp3`). The
+choice is open.
 
 ### Real-time safety check
 
@@ -802,7 +827,7 @@ for the engine without an audio device.
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/importer.rs`     | Background import of files and the disk thread |
-| `src/project_io.rs`   | Data folder, autosave paths, recent projects, collect, memory copy of a project, export of the mix and the stems |
+| `src/project_io.rs`   | Data folder, autosave paths, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
@@ -825,6 +850,9 @@ for the engine without an audio device.
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
 | `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`) |
+| `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
+| `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
+| `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
@@ -929,6 +957,10 @@ The documentation uses these terms. Each term has one meaning.
 | Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
 | Note       | A MIDI note in a clip: start, length, pitch, velocity and chance.      |
 | MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
+| Key mapping | A connection from a computer key to a parameter, a scene or a clip slot. |
+| Template   | A project file in the templates folder. A new project starts as a copy of it. |
+| Dither     | Low noise before the rounding to fewer bits. It removes the distortion of quiet signals. |
+| Info view  | The line above the status bar that tells what the control under the pointer does. |
 | Record quantization | The grid for the note starts of a recording.                   |
 | Piano roll | The editor of the notes of a MIDI clip: pitch from top to bottom, time from left to right. |
 | Quantize   | The move of notes toward a grid. The strength is the part of the way.   |

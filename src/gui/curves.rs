@@ -18,6 +18,7 @@ use sounder_ui::graphs::{self, FrequencyAxes};
 
 use super::actions::Action;
 use crate::controller::Controller;
+use crate::gui::info::Hint;
 
 /// The size of a curve in points.
 const PLOT_SIZE: [f32; 2] = [300.0, 110.0];
@@ -106,7 +107,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
         DeviceKind::Spectrum => {
             let (response, _) = graphs::frequency_plot(ui, size, EQ_RANGE, |_| EQ_RANGE.1, level);
             if spectrum.is_none() {
-                response.on_hover_text("Turn on the device to see the spectrum");
+                response.hint("Turn on the device to see the spectrum");
             }
         }
         DeviceKind::Tuner => {
@@ -194,7 +195,7 @@ fn eq_handles(
                 vec![(freq, new_hz), (gain, new_db)],
             ));
         }
-        response.on_hover_text(format!(
+        response.hint(format!(
             "{}: {}, {}\nDrag to change the frequency and the gain. Double-click: 0 dB.",
             band_name(label),
             infos[freq].format(hz),
@@ -243,7 +244,7 @@ fn filter_handle(
             ],
         ));
     }
-    response.on_hover_text(format!(
+    response.hint(format!(
         "Cutoff {}, resonance {}\nDrag left and right for the cutoff, up and down for the resonance.",
         infos[filter::CUTOFF].format(cutoff),
         infos[filter::RESONANCE].format(resonance)

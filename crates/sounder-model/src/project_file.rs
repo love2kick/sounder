@@ -59,7 +59,7 @@ use sounder_core::buffer::AudioBuffer;
 use crate::automation::AutomationLane;
 use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::DeviceModel;
-use crate::mapping::MidiMapping;
+use crate::mapping::{KeyMapping, MidiMapping};
 use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
 use crate::plugin::PluginRef;
 use crate::project::{
@@ -325,6 +325,9 @@ pub struct ProjectFile {
     /// The MIDI learn connections (version 4 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_map: Vec<MidiMapping>,
+    /// The key mappings. Older files have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_map: Vec<KeyMapping>,
     /// The crossfader position (version 7 and later).
     #[serde(default, skip_serializing_if = "is_center")]
     pub crossfader: f32,
@@ -378,6 +381,8 @@ pub struct LoadedProject {
     pub samples: Vec<(TrackId, usize, PathBuf)>,
     /// The MIDI learn connections.
     pub midi_map: Vec<MidiMapping>,
+    /// The key mappings.
+    pub key_map: Vec<KeyMapping>,
 }
 
 impl ProjectFile {
@@ -495,6 +500,7 @@ impl ProjectFile {
             scenes: project.scenes().to_vec(),
             tracks,
             midi_map: Vec::new(),
+            key_map: Vec::new(),
             crossfader: project.crossfader(),
             locators: project.song().locators.clone(),
             tempo_points: project.song().tempo.clone(),
@@ -697,6 +703,7 @@ impl ProjectFile {
             files,
             samples,
             midi_map: self.midi_map,
+            key_map: self.key_map,
         }
     }
 }
@@ -1415,6 +1422,10 @@ mod tests {
             controller: 20,
             target: crate::LearnTarget::LaunchScene(2),
         }];
+        file.key_map = vec![KeyMapping {
+            key: "Q".into(),
+            target: crate::LearnTarget::LaunchSlot(id, 1),
+        }];
         let text = file.to_text().unwrap();
         let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
         let track = loaded.project.track(id).unwrap();
@@ -1422,6 +1433,7 @@ mod tests {
         assert_eq!(track.monitor, Monitor::In);
         assert_eq!(track.midi_output.as_ref().unwrap().channel, 3);
         assert_eq!(loaded.midi_map, file.midi_map);
+        assert_eq!(loaded.key_map, file.key_map);
     }
 
     #[test]

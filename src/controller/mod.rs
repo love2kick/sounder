@@ -33,6 +33,7 @@ use crate::midi_io::MidiIo;
 
 mod automation;
 mod browser;
+mod control;
 mod devices;
 mod drums;
 mod edits;
@@ -157,6 +158,8 @@ pub struct Controller {
     /// The MIDI clock output and the clock follow.
     clock: routing::ClockState,
     learn: midi::Learn,
+    /// The tap tempo times and the tempo nudge.
+    tempo_tools: control::TempoTools,
     /// The undo and redo history of the project.
     history: History,
     /// The name of the last preset that each plugin loaded or saved.
@@ -205,6 +208,7 @@ impl Controller {
             record: midi_record::RecordState::default(),
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
+            tempo_tools: control::TempoTools::default(),
             history: History::new(),
             preset_names: HashMap::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
@@ -600,6 +604,9 @@ impl Controller {
             .ok_or_else(|| format!("No track {id}."))?;
         self.learn
             .map
+            .retain(|(_, target)| !target.belongs_to(&removed));
+        self.learn
+            .keys
             .retain(|(_, target)| !target.belongs_to(&removed));
         self.rebuild_graph();
         Ok(())

@@ -22,6 +22,7 @@ mod devices;
 mod drums;
 mod envelope;
 mod file;
+mod info;
 mod instrument;
 mod keyboard;
 mod layouts;
@@ -35,6 +36,7 @@ mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
+mod tools;
 mod transport;
 mod warp_view;
 
@@ -52,11 +54,12 @@ use sounder_model::PROJECT_EXTENSION;
 use crate::controller::{
     ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent,
 };
-use crate::project_io::ExportRequest;
+use crate::project_io::{ExportContent, ExportRequest};
 use actions::{AUDIO_EXTENSIONS, Action};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
 use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
+use info::Hint;
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::MeterDisplay;
@@ -158,6 +161,13 @@ impl View {
     }
 }
 
+/// Tell if `SOUNDER_WINDOWS` (names with commas, for example
+/// `mappings,history`) opens the window `name` at the start, for screenshots
+/// of the live checks.
+fn window_from_env(name: &str) -> bool {
+    std::env::var("SOUNDER_WINDOWS").is_ok_and(|names| names.split(',').any(|n| n.trim() == name))
+}
+
 /// What a file dialog is for.
 #[derive(Debug, Clone, PartialEq)]
 enum DialogTarget {
@@ -232,6 +242,14 @@ struct SounderApp {
     file: FileUi,
     settings: SettingsUi,
     show_help: bool,
+    /// Tells if the window of the MIDI connections and key mappings is open.
+    show_mappings: bool,
+    /// Tells if the undo history window is open.
+    show_history: bool,
+    /// The text of the info view: from a control in the last frame, or `None`.
+    info_text: Option<String>,
+    /// The part of the window under the pointer in the last frame.
+    info_area: Option<info::Area>,
     /// The browser panel.
     browser: browser::BrowserUi,
     /// The screenshot that `SOUNDER_SCREENSHOT` asks for, or `None`.
@@ -262,6 +280,10 @@ impl SounderApp {
             file: FileUi::default(),
             settings,
             show_help: false,
+            show_mappings: window_from_env("mappings"),
+            show_history: window_from_env("history"),
+            info_text: None,
+            info_area: None,
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
         }
@@ -321,16 +343,21 @@ impl SounderApp {
                     .set_file_name(format!("song.{PROJECT_EXTENSION}"))
                     .save_file()
                     .map(|file| vec![file]),
-                DialogTarget::Export(request) => rfd::FileDialog::new()
-                    .add_filter("WAV", &["wav"])
-                    .set_title(if request.stems {
-                        "Export stems: the files get the track names"
-                    } else {
-                        "Export the mix"
-                    })
-                    .set_file_name("export.wav")
-                    .save_file()
-                    .map(|file| vec![file]),
+                DialogTarget::Export(request) => {
+                    let extension = request.file_type.extension();
+                    rfd::FileDialog::new()
+                        .add_filter(request.file_type.to_string(), &[extension])
+                        .set_title(match request.content {
+                            ExportContent::Mix => "Export the mix",
+                            ExportContent::Stems => "Export stems: the files get the track names",
+                            ExportContent::SessionClips => {
+                                "Export the session clips: the files get the track and clip names"
+                            }
+                        })
+                        .set_file_name(format!("export.{extension}"))
+                        .save_file()
+                        .map(|file| vec![file])
+                }
                 DialogTarget::Relink(old) => audio
                     .set_title(format!("Find {}", old.display()))
                     .pick_file()
@@ -448,14 +475,7 @@ impl SounderApp {
                 })
             }
             DialogTarget::Export(request) => {
-                let path = if first
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-                {
-                    first
-                } else {
-                    first.with_extension("wav")
-                };
+                let path = first.with_extension(request.file_type.extension());
                 controller.start_export(ExportRequest { path, ..request })
             }
             DialogTarget::Relink(old) => controller.relink(&old, first),
@@ -511,6 +531,10 @@ impl SounderApp {
                 },
             ),
             FileRequest::ExportWindow => self.file.export.open = true,
+            FileRequest::NewFromTemplate(path) => {
+                self.ask_unsaved(ctx, controller, Pending::Template(path));
+            }
+            FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
         }
     }
 
@@ -556,7 +580,15 @@ impl SounderApp {
                 self.file.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Pending::New => controller.new_project(),
+            Pending::New => controller.new_default_project(),
+            Pending::Template(path) => {
+                if let Err(text) = controller.new_from_template(&path) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    });
+                }
+            }
             Pending::Open(None) => self.open_file_dialog(ctx, DialogTarget::OpenProject),
             Pending::Open(Some(path)) => {
                 if let Err(text) = controller.open_project(&path) {
@@ -575,12 +607,22 @@ impl SounderApp {
             let form = &self.file.export;
             let request = ExportRequest {
                 path: PathBuf::new(),
+                file_type: form.file_type,
                 format: form.format,
-                range: form.range,
+                dither: form.dither,
+                range: form.range(),
                 tail_seconds: form.tail_seconds,
-                stems: form.stems,
+                content: form.content,
             };
             self.open_file_dialog(ctx, DialogTarget::Export(request));
+        }
+        if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
+            && let Err(text) = controller.save_template(&name)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
         }
         if self.file.pending.is_some() {
             let name = controller.project_name().to_owned();
@@ -832,6 +874,12 @@ impl SounderApp {
             }
             Shortcut::Settings => self.settings.toggle(controller),
             Shortcut::Help => self.show_help = !self.show_help,
+            Shortcut::InfoView => {
+                let show = !self.settings.saved().show_info;
+                self.update_settings(move |s| s.show_info = show);
+            }
+            Shortcut::Mappings => self.show_mappings = !self.show_mappings,
+            Shortcut::History => self.show_history = !self.show_history,
         }
     }
 
@@ -846,7 +894,7 @@ impl SounderApp {
                         "{} · {} Hz · {block} · {} · {} ch",
                         device.name, device.sample_rate, device.format, device.channels
                     ))
-                    .on_hover_text(device.id);
+                    .hint(device.id);
                 }
                 None => {
                     ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
@@ -864,7 +912,7 @@ impl SounderApp {
             } else {
                 ui.label(text)
             };
-            label.on_hover_text(
+            label.hint(
                 "The engine processing time as a part of the audio time. \
                  At 100 % the output has gaps.",
             );
@@ -894,7 +942,7 @@ impl SounderApp {
             );
             if ui
                 .selectable_label(self.keyboard.enabled, text)
-                .on_hover_text(
+                .hint(
                     "The computer keyboard plays the armed track: A to K are the notes, \
                      Z and X change the octave, C and V the velocity. Click to turn it on or off.",
                 )
@@ -903,13 +951,38 @@ impl SounderApp {
                 self.keyboard.enabled = !self.keyboard.enabled;
             }
             ui.separator();
+            let mapping =
+                controller.learn_waiting().is_some() || controller.key_learn_waiting().is_some();
+            let label = if mapping { "Mappings …" } else { "Mappings" };
+            if ui
+                .selectable_label(self.show_mappings, label)
+                .hint("All MIDI connections and key mappings (Ctrl+Shift+M)")
+                .clicked()
+            {
+                self.show_mappings = !self.show_mappings;
+            }
+            if ui
+                .selectable_label(self.show_history, "History")
+                .hint("The undo history: go back to an earlier state (Ctrl+H)")
+                .clicked()
+            {
+                self.show_history = !self.show_history;
+            }
+            let show_info = self.settings.saved().show_info;
+            if ui
+                .selectable_label(show_info, "Info")
+                .hint("Show or hide the info view (F2)")
+                .clicked()
+            {
+                self.update_settings(move |s| s.show_info = !show_info);
+            }
             if ui.button("Messages").clicked() {
                 self.show_log = !self.show_log;
             }
-            if ui.button("Settings").on_hover_text("Ctrl+,").clicked() {
+            if ui.button("Settings").hint("Ctrl+,").clicked() {
                 self.settings.toggle(controller);
             }
-            if ui.button("Help").on_hover_text("F1").clicked() {
+            if ui.button("Help").hint("F1").clicked() {
                 self.show_help = !self.show_help;
             }
             if let Some(last) = self.log.back() {
@@ -976,11 +1049,17 @@ impl eframe::App for SounderApp {
             (files, input.pointer.latest_pos())
         });
         if !ctx.egui_wants_keyboard_input() {
+            // Mapped keys and a waiting key mapping get the keys before the
+            // shortcuts and the piano.
+            for key in mapped_keys(&ctx, &controller) {
+                actions.push(Action::PressKey(key));
+            }
             for shortcut in ctx.input_mut(shortcuts::pressed) {
                 self.shortcut(shortcut, &controller, &mut actions, &mut file_request);
             }
             if ctx.input(|input| input.key_pressed(Key::Escape))
-                && controller.learn_waiting().is_some()
+                && (controller.learn_waiting().is_some()
+                    || controller.key_learn_waiting().is_some())
             {
                 actions.push(Action::CancelLearn);
             }
@@ -1008,24 +1087,30 @@ impl eframe::App for SounderApp {
         };
         ctx.data_mut(|d| d.insert_temp(instrument::keys_state_id(), keys_state));
 
-        egui::Panel::top("transport").show(ui, |ui| {
-            if let Some(request) = file::menu(ui, &mut self.file) {
-                file_request = Some(request);
-            }
-            let automation = transport::RecordButtons {
-                write: controller.automation_write(),
-                overrides: controller.has_automation_overrides(),
-                overdub: controller.overdub(),
-                count_in: controller.count_in(),
-                punch: controller.punch(),
-                can_capture: controller.can_capture(),
-            };
-            transport::show(ui, controller.settings(), automation, &mut actions);
-            ui.add_space(4.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
+        let transport_rect = egui::Panel::top("transport")
+            .show(ui, |ui| {
+                if let Some(request) = file::menu(ui, &mut self.file) {
+                    file_request = Some(request);
+                }
+                let automation = transport::RecordButtons {
+                    write: controller.automation_write(),
+                    overrides: controller.has_automation_overrides(),
+                    overdub: controller.overdub(),
+                    count_in: controller.count_in(),
+                    punch: controller.punch(),
+                    can_capture: controller.can_capture(),
+                };
+                transport::show(ui, controller.settings(), automation, &mut actions);
+                ui.add_space(4.0);
+            })
+            .response
+            .rect;
+        let status = egui::Panel::bottom("status").show(ui, |ui| {
             self.status_bar(ui, &controller);
         });
+        if self.settings.saved().show_info {
+            info::panel(ui, self.info_text.as_deref(), self.info_area);
+        }
         let panel = egui::Panel::bottom("devices")
             .resizable(true)
             .default_size(self.settings.device_panel_height())
@@ -1065,8 +1150,9 @@ impl eframe::App for SounderApp {
                 text: error,
             });
         }
+        let mut browser_rect = None;
         if self.settings.saved().show_browser {
-            egui::Panel::left("browser")
+            let browser = egui::Panel::left("browser")
                 .resizable(true)
                 .default_size(BROWSER_WIDTH)
                 .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART)
@@ -1081,27 +1167,28 @@ impl eframe::App for SounderApp {
                         &mut actions,
                     );
                 });
+            browser_rect = Some(browser.response.rect);
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 let shown = self.settings.saved().show_browser;
                 if ui
                     .selectable_label(shown, "☰ Browser")
-                    .on_hover_text("Show or hide the browser (Ctrl+Alt+B)")
+                    .hint("Show or hide the browser (Ctrl+Alt+B)")
                     .clicked()
                 {
                     actions.push(Action::ShowBrowser(!shown));
                 }
                 ui.separator();
                 ui.selectable_value(&mut self.view, View::Session, "Session")
-                    .on_hover_text("The grid of clip slots (Tab)");
+                    .hint("The grid of clip slots (Tab)");
                 ui.selectable_value(&mut self.view, View::Arrangement, "Arrangement")
-                    .on_hover_text("The timeline with the clips of each track (Tab)");
+                    .hint("The timeline with the clips of each track (Tab)");
                 ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
-                    .on_hover_text("The channel strips (Tab)");
+                    .hint("The channel strips (Tab)");
                 if self.editor.clip().is_some() {
                     ui.selectable_value(&mut self.view, View::Clip, "Clip")
-                        .on_hover_text("The clip editor: notes and clip envelopes");
+                        .hint("The clip editor: notes and clip envelopes");
                 }
             });
             ui.separator();
@@ -1190,6 +1277,29 @@ impl eframe::App for SounderApp {
         self.rename_window(&ctx, &mut actions);
         self.log_window(&ctx);
         self.help_window(&ctx);
+        tools::mappings_window(&ctx, &mut self.show_mappings, &controller, &mut actions);
+        tools::history_window(&ctx, &mut self.show_history, &controller, &mut actions);
+        // The info view of the next frame: the text of the control under the
+        // pointer, or the part of the window under the pointer.
+        self.info_text = info::take(&ctx);
+        self.info_area = ctx.pointer_hover_pos().map(|position| {
+            if transport_rect.contains(position) {
+                info::Area::Transport
+            } else if status.response.rect.contains(position) {
+                info::Area::Status
+            } else if panel_rect.contains(position) {
+                info::Area::Devices
+            } else if browser_rect.is_some_and(|rect| rect.contains(position)) {
+                info::Area::Browser
+            } else {
+                match self.view {
+                    View::Session => info::Area::Session,
+                    View::Arrangement => info::Area::Arrangement,
+                    View::Mixer => info::Area::Mixer,
+                    View::Clip => info::Area::Clip,
+                }
+            }
+        });
         self.settings.show(&ctx, &mut controller);
         if let Some(request) = file_request {
             self.file_request(&ctx, &mut controller, request);
@@ -1361,6 +1471,40 @@ fn drop_overlay(ctx: &egui::Context) {
         egui::FontId::proportional(24.0),
         Color32::WHITE,
     );
+}
+
+/// Give the names of the keys that were pressed in this frame without a
+/// modifier and that have a key mapping, or all such keys while a key
+/// mapping waits. The keys are taken out of the input: the shortcuts and the
+/// piano do not get them. Esc is never mapped: it stops the wait.
+fn mapped_keys(ctx: &egui::Context, controller: &Controller) -> Vec<String> {
+    let waiting = controller.key_learn_waiting().is_some();
+    let pressed: Vec<Key> = ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() && *key != Key::Escape => Some(*key),
+                _ => None,
+            })
+            .collect()
+    });
+    let mut keys = Vec::new();
+    for key in pressed {
+        let name = key.name();
+        let mapped = controller.key_mappings().iter().any(|(k, _)| k == name);
+        if waiting || mapped {
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+            keys.push(name.to_owned());
+        }
+    }
+    keys
 }
 
 #[cfg(test)]

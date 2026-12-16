@@ -30,6 +30,7 @@ use sounder_ui::knob::{self, KNOB_CELL, KnobText};
 use super::actions::Action;
 use super::layouts::Layout as HandLayout;
 use crate::controller::{Controller, LearnTarget};
+use crate::gui::info::Hint;
 
 /// The time in seconds after a click before the text field opens. A second
 /// click in this time is a double click (reset) instead.
@@ -168,14 +169,10 @@ pub fn show_device<L, A>(
                             ui.selectable_value(&mut tab, n, name(n));
                         }
                     });
-                if ui
-                    .small_button("◀")
-                    .on_hover_text("Previous section")
-                    .clicked()
-                {
+                if ui.small_button("◀").hint("Previous section").clicked() {
                     tab = tab.checked_sub(1).unwrap_or(sections.len() - 1);
                 }
-                if ui.small_button("▶").on_hover_text("Next section").clicked() {
+                if ui.small_button("▶").hint("Next section").clicked() {
                     tab = (tab + 1) % sections.len();
                 }
             }
@@ -324,7 +321,7 @@ where
                     egui::vec2(ENVELOPE_SIZE[0], ENVELOPE_SIZE[1]),
                     positions,
                 )
-                .on_hover_text("The shape of the envelope: attack, decay, sustain, release");
+                .hint("The shape of the envelope: attack, decay, sustain, release");
             }
             Grid::new(self.id_salt.with(section.name))
                 .num_columns(columns)
@@ -464,7 +461,7 @@ fn continuous(
                 .request_repaint_after(std::time::Duration::from_secs_f64(TYPE_DELAY));
         }
     }
-    response.on_hover_text(format!(
+    response.hint(format!(
         "{}: {}\nDrag up or down, Shift + drag for fine steps. Click to type a value. \
          Double-click: default value. Right-click: more.",
         info.name,
@@ -494,10 +491,15 @@ fn stepped(
         format!("{name} · {mark}")
     };
     cell(ui, &label, |ui| {
+        let width = KNOB_CELL.x - 4.0;
         ComboBox::from_id_salt(id)
-            .width(KNOB_CELL.x - 4.0)
+            .width(width)
             .truncate()
-            .selected_text(info.format(value))
+            .selected_text(fit_step_text(
+                ui,
+                &info.format(value),
+                width - STEP_ICON_WIDTH,
+            ))
             .show_ui(ui, |ui| {
                 for (n, step_name) in info.steps.iter().enumerate() {
                     if ui.selectable_value(&mut step, n, *step_name).changed() {
@@ -506,8 +508,60 @@ fn stepped(
                 }
             })
             .response
-            .on_hover_text(info.name)
+            .hint(format!("{}: {}", info.name, info.format(value)))
     })
+}
+
+/// The width of the arrow and the margins of a step menu in points.
+const STEP_ICON_WIDTH: f32 = 20.0;
+
+/// The font sizes that a step menu tries, the largest first.
+const STEP_FONT_SIZES: [f32; 3] = [12.0, 11.0, 10.0];
+
+/// Give the text of a step menu that fits into `width` points: the full name
+/// at the largest size that fits, else a short form (see [`abbreviate_step`]).
+/// The menu shows the full names, and the tooltip too.
+fn fit_step_text(ui: &Ui, text: &str, width: f32) -> RichText {
+    let fits = |text: &str, size: f32| {
+        let galley = ui.painter().layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(size),
+            egui::Color32::WHITE,
+        );
+        galley.size().x <= width
+    };
+    let short = abbreviate_step(text);
+    for candidate in [text, short.as_str()] {
+        for size in STEP_FONT_SIZES {
+            if fits(candidate, size) {
+                return RichText::new(candidate).size(size);
+            }
+        }
+    }
+    RichText::new(short).size(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1])
+}
+
+/// Give a short form of a step name: note values lose their spaces and long
+/// words (`1/8 dotted` gives `1/8d`, `1/4 triplet` gives `1/4t`), other words
+/// after the first one become their first three letters (`Sample and hold`
+/// gives `Sample and hol`).
+fn abbreviate_step(text: &str) -> String {
+    let mut words = text.split_whitespace();
+    let Some(first) = words.next() else {
+        return String::new();
+    };
+    let mut short = first.to_owned();
+    for word in words {
+        match word {
+            "dotted" => short.push('d'),
+            "triplet" => short.push('t'),
+            _ => {
+                short.push(' ');
+                short.extend(word.chars().take(3));
+            }
+        }
+    }
+    short
 }
 
 /// Show a knob cell with a name and the contents below it. Give the response of the contents.
@@ -559,7 +613,7 @@ fn control_menu(
         }
     } else if ui
         .button("MIDI learn")
-        .on_hover_text("Then move a controller on your MIDI device")
+        .hint("Then move a controller on your MIDI device")
         .clicked()
     {
         actions.push(Action::Learn(learn));
@@ -571,6 +625,35 @@ fn control_menu(
             .clicked()
     {
         actions.push(Action::ForgetLearn(learn));
+        ui.close();
+    }
+    key_items(ui, controller, learn, actions);
+}
+
+/// Show the key mapping items of a target: map a computer key, and remove the mapping.
+pub(super) fn key_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: LearnTarget,
+    actions: &mut Vec<Action>,
+) {
+    if controller.key_learn_waiting() == Some(target) {
+        if ui.button("Cancel key mapping").clicked() {
+            actions.push(Action::CancelLearn);
+            ui.close();
+        }
+    } else if ui
+        .button("Map computer key")
+        .hint("Then press a key. The key works when no text field has the focus.")
+        .clicked()
+    {
+        actions.push(Action::LearnKey(target));
+        ui.close();
+    }
+    if let Some(key) = controller.mapped_key(target)
+        && ui.button(format!("Remove key mapping ({key})")).clicked()
+    {
+        actions.push(Action::ForgetKey(target));
         ui.close();
     }
 }
@@ -619,13 +702,20 @@ fn learned_cc(controller: &Controller, target: LearnTarget) -> Option<u8> {
         .map(|((_, cc), _)| *cc)
 }
 
-/// Give the MIDI learn mark of a control: `CC 74` for a connection, `…`
-/// while learn waits, else empty.
+/// Give the mapping mark of a control: `CC 74` for a MIDI connection,
+/// `Key Q` for a key mapping, `…` while learn waits, else empty.
 fn learn_mark(controller: &Controller, target: LearnTarget) -> String {
-    if controller.learn_waiting() == Some(target) {
-        "…".to_owned()
-    } else {
-        learned_cc(controller, target).map_or_else(String::new, |cc| format!("CC {cc}"))
+    if controller.learn_waiting() == Some(target) || controller.key_learn_waiting() == Some(target)
+    {
+        return "…".to_owned();
+    }
+    let cc = learned_cc(controller, target).map(|cc| format!("CC {cc}"));
+    let key = controller
+        .mapped_key(target)
+        .map(|key| format!("Key {key}"));
+    match (cc, key) {
+        (Some(cc), Some(key)) => format!("{cc} · {key}"),
+        (cc, key) => cc.or(key).unwrap_or_default(),
     }
 }
 

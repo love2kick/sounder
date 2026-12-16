@@ -694,6 +694,85 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             }
             Ok(())
         }
+        ConsoleCommand::MapKey(key, target) => {
+            controller.start_key_learn(target);
+            controller.press_key(&key);
+            Ok(())
+        }
+        ConsoleCommand::UnmapKey(key) => {
+            let targets: Vec<_> = controller
+                .key_mappings()
+                .iter()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, t)| *t)
+                .collect();
+            for target in &targets {
+                controller.forget_key(*target);
+            }
+            if targets.is_empty() {
+                Err(format!("The key {key} has no mapping."))
+            } else {
+                Ok(())
+            }
+        }
+        ConsoleCommand::Keys => {
+            if controller.key_mappings().is_empty() {
+                println!("No key mappings.");
+            }
+            for (key, target) in controller.key_mappings() {
+                println!("Key {key} controls the {target}.");
+            }
+            Ok(())
+        }
+        ConsoleCommand::PressKey(key) => {
+            if !controller.press_key(&key) {
+                println!("The key {key} has no mapping.");
+            }
+            Ok(())
+        }
+        ConsoleCommand::Tap => {
+            match controller.tap_tempo(std::time::Instant::now()) {
+                Some(bpm) => println!("Tempo {bpm:.2} BPM."),
+                None => println!("Tap again in the beat."),
+            }
+            Ok(())
+        }
+        ConsoleCommand::History(None) => {
+            let (undo, redo) = controller.history_labels();
+            if undo.is_empty() && redo.is_empty() {
+                println!("The undo history is empty.");
+            }
+            // The number is the argument of `history` that goes to the state
+            // before an undo step, or after a redo step.
+            for (index, label) in undo.iter().enumerate() {
+                println!("{:>4}  {label}", index as i64 - undo.len() as i64);
+            }
+            println!("   ▶  (now)");
+            for (index, label) in redo.iter().enumerate() {
+                println!("{:>+4}  {label} (redo)", index + 1);
+            }
+            Ok(())
+        }
+        ConsoleCommand::History(Some(steps)) => {
+            let done = controller.step_history(steps);
+            println!("{done} step(s).");
+            Ok(())
+        }
+        ConsoleCommand::Templates => {
+            let templates = crate::project_io::templates();
+            if templates.is_empty() {
+                println!("No templates. Use `savetemplate <NAME>`.");
+            }
+            for (index, path) in templates.iter().enumerate() {
+                println!("{:>3}  {}", index + 1, path.display());
+            }
+            Ok(())
+        }
+        ConsoleCommand::SaveTemplate(name) => controller.save_template(&name).map(|_| ()),
+        ConsoleCommand::Template(index) => match crate::project_io::templates().get(index) {
+            Some(path) => controller.new_from_template(path),
+            None => Err("No such template. Type `templates` to see them.".into()),
+        },
         ConsoleCommand::Frequency(hz) => {
             controller.set_tone_frequency(hz);
             Ok(())
@@ -745,7 +824,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::Save(path) => controller.save_project(path).map(|_| ()),
         ConsoleCommand::Open(path) => controller.open_project(&path),
         ConsoleCommand::New => {
-            controller.new_project();
+            controller.new_default_project();
             println!("New project.");
             Ok(())
         }

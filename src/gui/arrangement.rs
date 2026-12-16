@@ -42,6 +42,7 @@ use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
+use crate::gui::info::Hint;
 
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
@@ -542,7 +543,7 @@ fn toolbar(
         });
         if ui
             .add(record)
-            .on_hover_text(
+            .hint(
                 "Arrangement recording: the audio input goes to the armed audio tracks, \
                  and the session clips that play go to the timeline",
             )
@@ -569,32 +570,24 @@ fn toolbar(
                     ui.selectable_value(&mut state.snap, value, text);
                 }
             });
-        if ui
-            .button("−")
-            .on_hover_text("Zoom out (Ctrl + wheel)")
-            .clicked()
-        {
+        if ui.button("−").hint("Zoom out (Ctrl + wheel)").clicked() {
             state.zoom_out();
         }
-        if ui
-            .button("+")
-            .on_hover_text("Zoom in (Ctrl + wheel)")
-            .clicked()
-        {
+        if ui.button("+").hint("Zoom in (Ctrl + wheel)").clicked() {
             state.zoom_in();
         }
         ui.toggle_value(&mut state.follow, "Follow")
-            .on_hover_text("Scroll with the play head");
+            .hint("Scroll with the play head");
         if ui
             .button("Fit")
-            .on_hover_text("Zoom to the full arrangement (Ctrl+0)")
+            .hint("Zoom to the full arrangement (Ctrl+0)")
             .clicked()
         {
             state.zoom_to_fit(controller);
         }
         if ui
             .button("Fit selection")
-            .on_hover_text("Zoom to the selected clips (Ctrl+Shift+0)")
+            .hint("Zoom to the selected clips (Ctrl+Shift+0)")
             .clicked()
         {
             state.zoom_to_selection(controller);
@@ -603,26 +596,26 @@ fn toolbar(
         let (mut tempo, mut channels) = shown;
         if ui
             .toggle_value(&mut tempo, "Tempo")
-            .on_hover_text("Show the tempo map under the ruler")
+            .hint("Show the tempo map under the ruler")
             .changed()
         {
             state.tempo_lane = Some(tempo);
         }
         if ui
             .toggle_value(&mut channels, "Mixer lanes")
-            .on_hover_text("Show the automation of the return tracks and the master")
+            .hint("Show the automation of the return tracks and the master")
             .changed()
         {
             state.channel_lanes = Some(channels);
         }
         ui.toggle_value(&mut state.lanes.draw, "✏ Draw")
-            .on_hover_text("Draw mode: a drag on an automation lane draws points on the grid");
+            .hint("Draw mode: a drag on an automation lane draws points on the grid");
         groove_menu(ui, controller, state, actions);
         ui.separator();
         let undo = controller.undo_label();
         if ui
             .add_enabled(undo.is_some(), Button::new("↶ Undo"))
-            .on_hover_text(undo.map_or("Nothing to undo".to_owned(), |l| {
+            .hint(undo.map_or("Nothing to undo".to_owned(), |l| {
                 format!("Undo: {l} (Ctrl+Z)")
             }))
             .clicked()
@@ -632,7 +625,7 @@ fn toolbar(
         let redo = controller.redo_label();
         if ui
             .add_enabled(redo.is_some(), Button::new("↷ Redo"))
-            .on_hover_text(redo.map_or("Nothing to redo".to_owned(), |l| {
+            .hint(redo.map_or("Nothing to redo".to_owned(), |l| {
                 format!("Redo: {l} (Ctrl+Shift+Z)")
             }))
             .clicked()
@@ -660,25 +653,25 @@ fn selected_clip_controls(
     let tempo = settings.tempo;
     let start = MusicalPosition::from_ticks(clip.start(), signature);
     ui.label(RichText::new(format!("{} {}", clip.id, clip.name)).strong())
-        .on_hover_text(format!("Start {start}"));
+        .hint(format!("Start {start}"));
     if ui
         .button("Split")
-        .on_hover_text("Split the clip at the play position (S or Ctrl+E)")
+        .hint("Split the clip at the play position (S or Ctrl+E)")
         .clicked()
     {
         actions.push(Action::SplitClip(clip.id, settings.position));
     }
-    if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
+    if ui.button("Duplicate").hint("Ctrl+D").clicked() {
         actions.push(Action::DuplicateClip(clip.id));
     }
-    if ui.button("Delete").on_hover_text("Delete key").clicked() {
+    if ui.button("Delete").hint("Delete key").clicked() {
         actions.push(Action::DeleteClip(clip.id));
     }
     let ticks_per_bar = f64::from(signature.ticks_per_bar());
     let mut looped = clip.is_looped();
     if ui
         .checkbox(&mut looped, "Loop")
-        .on_hover_text("Repeat the clip content in the clip length")
+        .hint("Repeat the clip content in the clip length")
         .changed()
     {
         let length = (clip.length(tempo) / ticks_per_bar).ceil().max(1.0) * ticks_per_bar;
@@ -689,7 +682,7 @@ fn selected_clip_controls(
         let mut bpm = audio.warp.unwrap_or(tempo);
         let changed = ui
             .checkbox(&mut warp, "Warp")
-            .on_hover_text("Follow the project tempo. Set the original tempo of the file.")
+            .hint("Follow the project tempo. Set the original tempo of the file.")
             .changed();
         let bpm_changed = ui
             .add_enabled(
@@ -700,14 +693,14 @@ fn selected_clip_controls(
                     .fixed_decimals(1)
                     .suffix(" BPM"),
             )
-            .on_hover_text("The original tempo of the file")
+            .hint("The original tempo of the file")
             .changed();
         if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
         }
         if audio.needs_render() && !audio.is_rendered(controller.clip_tempo(clip.start())) {
             ui.spinner()
-                .on_hover_text("The render for the tempo and the settings is in progress");
+                .hint("The render for the tempo and the settings is in progress");
         }
         audio_controls(ui, clip.id, audio, actions);
     }
@@ -725,13 +718,13 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
             }
         })
         .response
-        .on_hover_text("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
+        .hint("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
     if mode != audio.warp_mode {
         actions.push(Action::Edit(EditAction::WarpMode(id, mode)));
     }
     if ui
         .button("Tempo?")
-        .on_hover_text("Find the tempo of the audio and turn warp on with it")
+        .hint("Find the tempo of the audio and turn warp on with it")
         .clicked()
     {
         actions.push(Action::Edit(EditAction::DetectTempo(id)));
@@ -747,7 +740,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
                 .fixed_decimals(1)
                 .suffix(" dB"),
         )
-        .on_hover_text("Clip gain");
+        .hint("Clip gain");
     if gain.drag_stopped() || gain.lost_focus() {
         actions.push(Action::Edit(EditAction::Gain(id, db)));
     }
@@ -760,7 +753,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
                 .fixed_decimals(0)
                 .suffix(" st"),
         )
-        .on_hover_text("Transpose in semitones. The audio renders again in the background.");
+        .hint("Transpose in semitones. The audio renders again in the background.");
     if (transpose.drag_stopped() || transpose.lost_focus()) && semitones.round() != audio.transpose
     {
         actions.push(Action::Edit(EditAction::Transpose(id, semitones.round())));
@@ -768,7 +761,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
     let mut reverse = params.reverse;
     if ui
         .checkbox(&mut reverse, "Rev")
-        .on_hover_text("Play the clip backwards")
+        .hint("Play the clip backwards")
         .changed()
     {
         actions.push(Action::Edit(EditAction::Reverse(id, reverse)));
@@ -784,7 +777,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
                 .prefix("in ")
                 .suffix(" ms"),
         )
-        .on_hover_text("Fade at the clip start");
+        .hint("Fade at the clip start");
     let b = ui
         .add(
             DragValue::new(&mut fade_out)
@@ -794,7 +787,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
                 .prefix("out ")
                 .suffix(" ms"),
         )
-        .on_hover_text("Fade at the clip end");
+        .hint("Fade at the clip end");
     if a.drag_stopped() || a.lost_focus() || b.drag_stopped() || b.lost_focus() {
         actions.push(Action::Edit(EditAction::Fades(id, fade_in, fade_out)));
     }
@@ -809,7 +802,7 @@ fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &
                     .prefix("seam ")
                     .suffix(" ms"),
             )
-            .on_hover_text("Crossfade at the loop seam into the audio before the loop start");
+            .hint("Crossfade at the loop seam into the audio before the loop start");
         if response.drag_stopped() || response.lost_focus() {
             actions.push(Action::Edit(EditAction::SeamFade(id, seam)));
         }
@@ -931,7 +924,7 @@ fn take_lanes(
                 Id::unique(("take lane", track.id, number)),
                 Sense::click_and_drag(),
             )
-            .on_hover_text(
+            .hint(
                 "Drag over a range to use it on the timeline. Click a take clip to use all of it.",
             );
         let snap = |x: f32| state.snapped(state.tick_of(x), signature);
@@ -1108,7 +1101,7 @@ fn channel_header(
                 });
         })
         .response
-        .on_hover_text("Add an automation lane")
+        .hint("Add an automation lane")
     });
 }
 
@@ -1305,7 +1298,7 @@ fn ruler(
             Id::unique("arrangement ruler"),
             Sense::click_and_drag(),
         )
-        .on_hover_text(
+        .hint(
             "Click: go to the position. Drag: set the loop range. \
              Right-click: add a locator or a time signature change.",
         );
@@ -1428,7 +1421,7 @@ fn locators(
                 Id::unique(("locator", index)),
                 Sense::click_and_drag(),
             )
-            .on_hover_text(format!(
+            .hint(format!(
                 "{}: click to go there, drag to move, right-click to rename or remove",
                 locator.name
             ));
@@ -1530,7 +1523,7 @@ fn tempo_lane(
             false,
         ));
     }
-    background.on_hover_text(
+    background.hint(
         "Tempo map. Double-click to add a tempo point. Drag a point to move it. \
          Right-click a point for the ramp.",
     );
@@ -1553,7 +1546,7 @@ fn tempo_lane(
                 Id::unique(("tempo point", index)),
                 Sense::click_and_drag(),
             )
-            .on_hover_text(format!("{bpm:.1} BPM"));
+            .hint(format!("{bpm:.1} BPM"));
         if response.drag_started() {
             state.tempo_drag = Some((index, point.tick, point.tempo));
         }
@@ -1623,17 +1616,13 @@ fn groove_menu(
                 ui.label(&groove.name);
                 if ui
                     .add_enabled(clip.is_some(), Button::new("Commit"))
-                    .on_hover_text("Write the groove into the notes of the selected MIDI clip")
+                    .hint("Write the groove into the notes of the selected MIDI clip")
                     .clicked()
                     && let Some(clip) = clip
                 {
                     actions.push(Action::CommitGroove(index, clip, state.groove));
                 }
-                if ui
-                    .small_button("✕")
-                    .on_hover_text("Remove the groove")
-                    .clicked()
-                {
+                if ui.small_button("✕").hint("Remove the groove").clicked() {
                     actions.push(Action::RemoveGroove(index));
                 }
             });
@@ -1648,7 +1637,7 @@ fn groove_menu(
                 clip.is_some(),
                 Button::new("Extract from the selected clip"),
             )
-            .on_hover_text("Make a groove of 16 sixteenth notes from the notes of the clip")
+            .hint("Make a groove of 16 sixteenth notes from the notes of the clip")
             .clicked()
             && let Some(clip) = clip
         {
@@ -1665,7 +1654,7 @@ fn groove_menu(
         });
     })
     .response
-    .on_hover_text("The groove pool: swing and timing patterns for MIDI clips");
+    .hint("The groove pool: swing and timing patterns for MIDI clips");
 }
 
 /// The track headers: name, arm, mute and solo.
@@ -1795,7 +1784,7 @@ fn track_headers(
                 let text = if track.routing.folded { "▸" } else { "▾" };
                 if ui
                     .put(fold, Button::new(text))
-                    .on_hover_text("Fold or unfold the tracks of the group")
+                    .hint("Fold or unfold the tracks of the group")
                     .clicked()
                 {
                     actions.push(Action::Routing(super::actions::RoutingAction::Fold(
@@ -1824,7 +1813,7 @@ fn track_headers(
         };
         if ui
             .put(button(10.0), Button::new("●").selected(track.armed))
-            .on_hover_text(if track.is_midi() {
+            .hint(if track.is_midi() {
                 "Arm: the track records its MIDI input. Ctrl+click arms more than one track."
             } else {
                 "Arm: the arrangement recording records the audio input here"
@@ -1836,7 +1825,7 @@ fn track_headers(
         let target = ChannelTarget::Track(track.id);
         if ui
             .put(button(42.0), Button::new("M").selected(track.channel.mute))
-            .on_hover_text("Mute")
+            .hint("Mute")
             .clicked()
         {
             actions.push(Action::Channel(
@@ -1846,7 +1835,7 @@ fn track_headers(
         }
         if ui
             .put(button(74.0), Button::new("S").selected(track.channel.solo))
-            .on_hover_text("Solo")
+            .hint("Solo")
             .clicked()
         {
             actions.push(Action::Channel(
@@ -1874,7 +1863,7 @@ fn track_headers(
                     });
             })
             .response
-            .on_hover_text("Add an automation lane")
+            .hint("Add an automation lane")
         });
     }
 }
@@ -1924,7 +1913,7 @@ fn lane_headers(
         );
         if ui
             .put(remove, Button::new("✕"))
-            .on_hover_text(format!("Remove the lane \"{name}\" and its points"))
+            .hint(format!("Remove the lane \"{name}\" and its points"))
             .clicked()
         {
             actions.push(Action::RemoveAutomationLane(owner, lane.target));
@@ -2001,7 +1990,7 @@ fn clip_block(
             Id::unique(("timeline clip", clip.id)),
             Sense::click_and_drag(),
         )
-        .on_hover_text(format!(
+        .hint(format!(
             "{} {}: {} to {}",
             clip.id,
             clip.name,
@@ -2173,7 +2162,7 @@ fn clip_block(
         let tempo = settings.tempo;
         if ui
             .button("Consolidate")
-            .on_hover_text("Join the clips in the range of this clip into one clip (Ctrl+J)")
+            .hint("Join the clips in the range of this clip into one clip (Ctrl+J)")
             .clicked()
         {
             let action = EditAction::Consolidate(track.id, clip.start(), clip.end(tempo));
@@ -2186,7 +2175,7 @@ fn clip_block(
             }
             if ui
                 .button("Crossfade into next clip")
-                .on_hover_text("A crossfade of one beat into the next audio clip on this track")
+                .hint("A crossfade of one beat into the next audio clip on this track")
                 .clicked()
             {
                 let beat = f64::from(signature.ticks_per_beat());
@@ -2211,7 +2200,7 @@ fn clip_block(
             });
             if ui
                 .button("Drums to MIDI")
-                .on_hover_text(
+                .hint(
                     "Put the kick, snare and hi-hat hits of this clip as notes on a new drum track",
                 )
                 .clicked()

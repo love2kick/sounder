@@ -32,8 +32,9 @@ use tracing_subscriber::EnvFilter;
 
 use crate::controller::Controller;
 use crate::importer::Importer;
-use crate::project_io::ExportRequest;
+use crate::project_io::{ExportContent, ExportRequest};
 use crate::settings::Settings;
+use sounder_io::export::FileType;
 
 /// The log filter when `RUST_LOG` is not set.
 const DEFAULT_LOG_FILTER: &str = "info";
@@ -110,7 +111,16 @@ fn main() -> anyhow::Result<()> {
                 tracing::warn!(message, "Cannot open the project");
             }
         }
-        None if audio_files.is_empty() && !cli.no_demo => load_demo(&mut controller),
+        None if audio_files.is_empty() => match project_io::default_template() {
+            // A default template replaces the demo at the start.
+            Some(template) => {
+                if let Err(message) = controller.new_from_template(&template) {
+                    tracing::warn!(message, "Cannot open the default template");
+                }
+            }
+            None if !cli.no_demo => load_demo(&mut controller),
+            None => {}
+        },
         None => {}
     }
     controller.set_recovery(recovery);
@@ -202,25 +212,27 @@ fn export_headless(
         cache_dir: cache_dir.clone(),
         stream_threshold: u64::MAX,
     };
-    let (memory, warnings) =
-        project_io::memory_project(&loaded.project, settings.tempo, cli.export_rate, &options);
-    for warning in warnings {
-        eprintln!("Warning: {warning}");
-    }
     let request = ExportRequest {
         path: path.to_owned(),
+        file_type: FileType::of_path(path).unwrap_or_default(),
         format: cli.format,
+        dither: cli.dither,
         range: cli.range,
         tail_seconds: cli.tail,
-        stems: cli.stems,
+        content: if cli.stems {
+            ExportContent::Stems
+        } else {
+            ExportContent::Mix
+        },
     };
     let plugins = controller::scan_catalog(Some(&controller::scan_cache_file(&cache_dir)), false);
     let summary = project_io::export(
-        &memory,
+        &loaded.project,
         &settings,
         &request,
         cli.export_rate,
         &plugins,
+        &options,
         &AtomicU32::new(0),
     )
     .map_err(anyhow::Error::msg)?;
@@ -228,7 +240,7 @@ fn export_headless(
         println!("{}", file.display());
     }
     println!(
-        "Exported {} file(s): {:.2} s of audio each, {} at {} Hz, in {:.2} s ({:.0}x real time).",
+        "Exported {} file(s): {:.2} s of audio, {} at {} Hz, in {:.2} s ({:.0}x real time).",
         summary.files.len(),
         summary.seconds,
         cli.format,

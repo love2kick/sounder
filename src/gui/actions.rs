@@ -249,6 +249,18 @@ pub enum Action {
     CancelLearn,
     /// Remove the MIDI controller connection of a target.
     ForgetLearn(LearnTarget),
+    /// Wait for a computer key for a target.
+    LearnKey(LearnTarget),
+    /// Remove the key mapping of a target.
+    ForgetKey(LearnTarget),
+    /// A press of a mapped key, or of a key for a waiting key mapping (the key name).
+    PressKey(String),
+    /// One tap of tap tempo.
+    TapTempo,
+    /// Nudge the tempo: 1 faster, -1 slower, 0 back to the set tempo.
+    Nudge(i8),
+    /// Go back (negative) or forward (positive) in the undo history.
+    StepHistory(i32),
     /// Insert an effect device at a position (from 0) in the chain of a channel, or at the end (`None`).
     InsertDevice(ChannelTarget, Option<usize>, DeviceChoice),
     /// Put a new effect device in the place of a device.
@@ -589,6 +601,18 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::Learn(target) => controller.start_learn(target),
         Action::CancelLearn => controller.cancel_learn(),
         Action::ForgetLearn(target) => controller.forget_learn(target),
+        Action::LearnKey(target) => controller.start_key_learn(target),
+        Action::ForgetKey(target) => controller.forget_key(target),
+        Action::PressKey(key) => {
+            controller.press_key(&key);
+        }
+        Action::TapTempo => {
+            controller.tap_tempo(std::time::Instant::now());
+        }
+        Action::Nudge(direction) => controller.nudge(direction),
+        Action::StepHistory(steps) => {
+            controller.step_history(steps);
+        }
         Action::InsertDevice(target, position, choice) => {
             controller.insert_device(target, position, &choice)?;
         }

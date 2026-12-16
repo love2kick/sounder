@@ -14,6 +14,7 @@ use super::actions::Action;
 use super::params::{self, MacroSource, ParamTarget};
 use super::{layouts, menus};
 use crate::controller::{ChainChange, Controller};
+use crate::gui::info::Hint;
 
 /// Show the chains of a rack under the rack knobs. `midi` tells if the rack is a MIDI rack.
 pub fn show(
@@ -85,9 +86,7 @@ fn chain_list(
                 let change = |change| Action::ChangeChain(owner, index, change);
                 let name = ui
                     .selectable_label(*selected == index, &chain.name)
-                    .on_hover_text(
-                        "Click to show the devices of the chain. Right-click to rename it.",
-                    );
+                    .hint("Click to show the devices of the chain. Right-click to rename it.");
                 if name.clicked() {
                     *selected = index;
                 }
@@ -109,14 +108,14 @@ fn chain_list(
                 ui.horizontal(|ui| {
                     if ui
                         .add(Button::new("M").small().selected(chain.mute))
-                        .on_hover_text("Mute the chain")
+                        .hint("Mute the chain")
                         .clicked()
                     {
                         actions.push(change(ChainChange::Mute(!chain.mute)));
                     }
                     if ui
                         .add(Button::new("S").small().selected(chain.solo))
-                        .on_hover_text("Solo: only the soloed chains play")
+                        .hint("Solo: only the soloed chains play")
                         .clicked()
                     {
                         actions.push(change(ChainChange::Solo(!chain.solo)));
@@ -137,7 +136,7 @@ fn chain_list(
                 let mut pan = chain.pan;
                 if ui
                     .add(DragValue::new(&mut pan).range(-1.0..=1.0).speed(0.01))
-                    .on_hover_text("Pan: -1 is left, 1 is right")
+                    .hint("Pan: -1 is left, 1 is right")
                     .changed()
                 {
                     actions.push(change(ChainChange::Pan(pan)));
@@ -155,7 +154,7 @@ fn chain_list(
                 }
                 if ui
                     .add(Button::new("✕").frame(false))
-                    .on_hover_text("Remove the chain and its devices")
+                    .hint("Remove the chain and its devices")
                     .clicked()
                 {
                     actions.push(Action::RemoveChain(owner, index));
@@ -166,7 +165,7 @@ fn chain_list(
     if rack.chains.len() < sounder_model::rack::MAX_CHAINS
         && ui
             .button("+ Chain")
-            .on_hover_text("Add a chain: all chains get the same input")
+            .hint("Add a chain: all chains get the same input")
             .clicked()
     {
         actions.push(Action::AddChain(owner));
@@ -235,7 +234,7 @@ fn mappings(
                         }
                         if ui
                             .add(Button::new("✕").frame(false))
-                            .on_hover_text("Remove the mapping")
+                            .hint("Remove the mapping")
                             .clicked()
                         {
                             actions.push(Action::UnmapMacro(owner, index));
@@ -360,7 +359,7 @@ pub fn chain_devices(
         effects(ui, controller, chain, None, midi, actions);
     })
     .response
-    .on_hover_text("Add a device to the end of the chain");
+    .hint("Add a device to the end of the chain");
 }
 
 /// Show the effects that a chain takes: MIDI effects in a MIDI rack, else audio effects.

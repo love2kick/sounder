@@ -1,5 +1,5 @@
 //! Project files on disk: the data folder, autosave files, recent projects,
-//! and the export of the mix and the stems.
+//! templates, and the export of the mix, the stems and the session clips.
 //!
 //! The export renders a copy of the project with all audio in memory (see
 //! [`memory_project`]) through its own engine ([`sounder_engine::render_with`]),
@@ -22,9 +22,12 @@ use std::time::{Instant, SystemTime};
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
-use sounder_io::export::{WavExport, WavFormat};
+use sounder_io::export::{AudioExport, FileType, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
-use sounder_model::{ClipModel, PROJECT_EXTENSION, Project, SlotClip, TimelineContent};
+use sounder_model::{
+    AudioTimelineClip, ClipModel, MidiArrangementClip, PROJECT_EXTENSION, Project, SlotClip,
+    TimelineContent,
+};
 use sounder_plugin::{Catalog, PluginHost};
 
 /// The file name extension of an autosave file, after the project extension.
@@ -91,6 +94,53 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
         name.push(PROJECT_EXTENSION);
         PathBuf::from(name)
     }
+}
+
+/// The name of the template that a new project uses.
+pub const DEFAULT_TEMPLATE: &str = "Default";
+
+/// The name of the templates folder in the data folder.
+const TEMPLATES_DIR: &str = "templates";
+
+/// Give the templates folder: `templates` in the data folder.
+pub fn templates_dir() -> PathBuf {
+    data_dir().join(TEMPLATES_DIR)
+}
+
+/// Give the file of the template `name` in the templates folder. Characters
+/// that are not allowed in file names become `_`.
+pub fn template_path(name: &str) -> PathBuf {
+    let name: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = if name.is_empty() { "Template" } else { &name };
+    templates_dir().join(format!("{name}.{PROJECT_EXTENSION}"))
+}
+
+/// Give the templates in the templates folder, sorted by name.
+pub fn templates() -> Vec<PathBuf> {
+    let mut list: Vec<PathBuf> = fs::read_dir(templates_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == PROJECT_EXTENSION))
+        .collect();
+    list.sort();
+    list
+}
+
+/// Give the default template if it exists.
+pub fn default_template() -> Option<PathBuf> {
+    Some(template_path(DEFAULT_TEMPLATE)).filter(|path| path.is_file())
 }
 
 /// Give the recent projects, the newest first. Files that do not exist are left out.
@@ -372,15 +422,21 @@ pub enum ExportRange {
     Arrangement,
     /// The loop range of the transport.
     Loop,
+    /// From the start of the first bar to the end of the last bar (bars from 1).
+    Bars(u64, u64),
 }
 
 impl ExportRange {
-    /// Read a short name: `all` (or `arrangement`) or `loop`.
+    /// Read a range: `all` (or `arrangement`), `loop`, or bars `5-8`.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "all" | "arrangement" => Some(Self::Arrangement),
             "loop" => Some(Self::Loop),
-            _ => None,
+            _ => {
+                let (first, last) = text.split_once('-')?;
+                let (first, last) = (first.trim().parse().ok()?, last.trim().parse().ok()?);
+                (first >= 1 && last >= first).then_some(Self::Bars(first, last))
+            }
         }
     }
 }
@@ -388,16 +444,34 @@ impl ExportRange {
 /// The settings of an export.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportRequest {
-    /// The WAV file of the mix. The stems go next to it: `<name>-01-<track>.wav`.
+    /// The file of the mix. The stems and the session clips go next to it:
+    /// `<name>-01-<track>.<ext>` and `<name>-<track>-S1-<clip>.<ext>`.
     pub path: PathBuf,
+    /// The file type.
+    pub file_type: FileType,
     /// The sample format.
     pub format: WavFormat,
-    /// The range.
+    /// Tells if integer formats get TPDF dither.
+    pub dither: bool,
+    /// The range. Session clips ignore it: each file has the length of its clip.
     pub range: ExportRange,
     /// The tail after the range in seconds: the end of the reverb and the delay.
     pub tail_seconds: f64,
-    /// Tells if the export makes one file for each track instead of the mix.
-    pub stems: bool,
+    /// What the export renders.
+    pub content: ExportContent,
+}
+
+/// What an export renders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportContent {
+    /// One file with the mix of the arrangement.
+    #[default]
+    Mix,
+    /// One file for each track (stems).
+    Stems,
+    /// One file for each clip of the Session view: the clip plays one time on
+    /// its track, with the effects of the track.
+    SessionClips,
 }
 
 /// The result of an export.
@@ -405,7 +479,7 @@ pub struct ExportRequest {
 pub struct ExportSummary {
     /// The files that the export wrote.
     pub files: Vec<PathBuf>,
-    /// The length of the audio in each file, in seconds.
+    /// The length of the audio in all files, in seconds.
     pub seconds: f64,
     /// The time that the export took, in seconds.
     pub elapsed: f64,
@@ -414,98 +488,200 @@ pub struct ExportSummary {
 impl ExportSummary {
     /// The speed of the export as a multiple of real time.
     pub fn speed(&self) -> f64 {
-        let files = self.files.len().max(1) as f64;
-        self.seconds * files / self.elapsed.max(1e-6)
+        self.seconds / self.elapsed.max(1e-6)
     }
 }
 
-/// Export the arrangement of a project with all audio in memory (see [`memory_project`]).
+/// One file of an export: the path, the project to render and the range in ticks.
+struct ExportJob {
+    path: PathBuf,
+    project: Project,
+    start: f64,
+    end: f64,
+}
+
+/// Export a project. The audio of each rendered project loads into memory
+/// first (see [`memory_project`]).
 ///
 /// `progress` gets the part of the work that is done as `f32` bits, from 0 to 1.
 ///
 /// # Errors
 ///
-/// Gives a message if the range is empty or a file cannot be written.
+/// Gives a message if the range is empty, there is nothing to export, or a
+/// file cannot be written.
 pub fn export(
     project: &Project,
     settings: &EngineSettings,
     request: &ExportRequest,
     sample_rate: u32,
     plugins: &Catalog,
+    options: &ImportOptions,
     progress: &AtomicU32,
 ) -> Result<ExportSummary, String> {
     let started = Instant::now();
-    let (start, end) = match request.range {
-        ExportRange::Arrangement => (0.0, project.arrangement_end(settings.tempo)),
-        ExportRange::Loop => (settings.loop_range.start(), settings.loop_range.end()),
-    };
-    if end <= start {
-        return Err("The arrangement is empty: there is nothing to export.".into());
-    }
-    let mut render_settings = RenderSettings {
-        sample_rate,
-        start,
-        end,
-        tail_seconds: request.tail_seconds,
-        limiter: true,
-    };
-    let timeline = project.song().timeline(
-        f64::from(sample_rate),
-        settings.tempo,
-        settings.time_signature,
-    );
-    let seconds = (render_settings.range_frames_in(&timeline) + render_settings.tail_frames())
-        as f64
-        / f64::from(sample_rate);
-
-    let jobs: Vec<(PathBuf, Project)> = if request.stems {
-        render_settings.limiter = false;
-        let tracks = project.tracks();
-        tracks
-            .iter()
-            .enumerate()
-            .map(|(index, track)| {
-                (
-                    stem_path(&request.path, index + 1, &track.name),
-                    stem_project(project, track.id),
-                )
-            })
-            .collect()
-    } else {
-        vec![(request.path.clone(), project.clone())]
-    };
-    if jobs.is_empty() {
-        return Err("The project has no tracks: there are no stems.".into());
-    }
-
+    let jobs = export_jobs(project, settings, request)?;
     let count = jobs.len() as f32;
     let mut files = Vec::new();
-    for (index, (path, job)) in jobs.iter().enumerate() {
-        let mut wav = WavExport::create(path, request.format, sample_rate, EXPORT_CHANNELS)
-            .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    let mut seconds = 0.0;
+    for (index, job) in jobs.into_iter().enumerate() {
+        let (memory, warnings) = memory_project(&job.project, settings.tempo, sample_rate, options);
+        for warning in &warnings {
+            tracing::warn!(warning, "Export");
+        }
+        let render_settings = RenderSettings {
+            sample_rate,
+            start: job.start,
+            end: job.end,
+            tail_seconds: request.tail_seconds,
+            limiter: request.content == ExportContent::Mix,
+        };
+        let timeline = memory.song().timeline(
+            f64::from(sample_rate),
+            settings.tempo,
+            settings.time_signature,
+        );
+        seconds += (render_settings.range_frames_in(&timeline) + render_settings.tail_frames())
+            as f64
+            / f64::from(sample_rate);
+        let path = &job.path;
+        let error = |e: std::io::Error| format!("Cannot write {}: {e}", path.display());
+        let mut file = AudioExport::create(
+            path,
+            request.file_type,
+            request.format,
+            request.dither,
+            sample_rate,
+            EXPORT_CHANNELS,
+        )
+        .map_err(error)?;
         // The export has its own plugin instances: the live engine keeps its instances.
         let mut host = PluginHost::new(plugins.clone());
         render_with(
-            job,
+            &memory,
             settings,
             &render_settings,
             &mut host,
-            |block| wav.write(block),
+            |block| file.write(block),
             |done| {
                 let total = (index as f32 + done) / count;
                 progress.store(total.to_bits(), Ordering::Relaxed);
             },
         )
-        .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-        wav.finish()
-            .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-        files.push(path.clone());
+        .map_err(error)?;
+        file.finish().map_err(error)?;
+        files.push(job.path);
     }
     Ok(ExportSummary {
         files,
         seconds,
         elapsed: started.elapsed().as_secs_f64(),
     })
+}
+
+/// Give the range of an export in ticks.
+fn range_ticks(project: &Project, settings: &EngineSettings, range: ExportRange) -> (f64, f64) {
+    match range {
+        ExportRange::Arrangement => (0.0, project.arrangement_end(settings.tempo)),
+        ExportRange::Loop => (settings.loop_range.start(), settings.loop_range.end()),
+        ExportRange::Bars(first, last) => {
+            let timeline = project.song().timeline(
+                f64::from(EXPORT_RATE),
+                settings.tempo,
+                settings.time_signature,
+            );
+            (timeline.bar_tick(first), timeline.bar_tick(last + 1))
+        }
+    }
+}
+
+/// Give the files of an export.
+fn export_jobs(
+    project: &Project,
+    settings: &EngineSettings,
+    request: &ExportRequest,
+) -> Result<Vec<ExportJob>, String> {
+    let extension = request.file_type.extension();
+    let path = request.path.with_extension(extension);
+    let (start, end) = range_ticks(project, settings, request.range);
+    let jobs: Vec<ExportJob> = match request.content {
+        ExportContent::Mix => {
+            vec![ExportJob {
+                path,
+                project: project.clone(),
+                start,
+                end,
+            }]
+        }
+        ExportContent::Stems => project
+            .tracks()
+            .iter()
+            .enumerate()
+            .map(|(index, track)| ExportJob {
+                path: stem_path(&path, &format!("{:02}-{}", index + 1, track.name)),
+                project: stem_project(project, track.id),
+                start,
+                end,
+            })
+            .collect(),
+        ExportContent::SessionClips => session_jobs(project, settings.tempo, &path),
+    };
+    if request.content != ExportContent::SessionClips && end <= start {
+        return Err("The range is empty: there is nothing to export.".into());
+    }
+    if jobs.is_empty() {
+        return Err(match request.content {
+            ExportContent::SessionClips => "The Session view has no clips.".into(),
+            _ => "The project has no tracks: there are no stems.".into(),
+        });
+    }
+    Ok(jobs)
+}
+
+/// Give one export job for each clip of the Session view: the stem project of
+/// its track, with only that clip on the timeline from tick 0, for one pass.
+fn session_jobs(project: &Project, tempo: f64, mix: &Path) -> Vec<ExportJob> {
+    let mut jobs = Vec::new();
+    for track in project.tracks() {
+        for (scene, slot) in track.slots.iter().enumerate() {
+            let Some(slot) = slot else {
+                continue;
+            };
+            let mut job = stem_project(project, track.id);
+            if let Some(model) = job.track_mut(track.id) {
+                model.clips.clear();
+                model.automation.clear();
+            }
+            let content = match &slot.clip {
+                SlotClip::Audio(clip) => {
+                    let mut clip = clip.clone();
+                    clip.params.start = 0.0;
+                    clip.params.looped = false;
+                    TimelineContent::Audio(AudioTimelineClip::new(clip))
+                }
+                SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
+                    clip: Arc::clone(clip),
+                    start: 0.0,
+                    length: clip.length(),
+                    offset: 0.0,
+                }),
+            };
+            let Some(id) = job.add_clip(track.id, slot.name.clone(), slot.file.clone(), content)
+            else {
+                continue;
+            };
+            let end = job.clip(id).map_or(0.0, |(_, c)| c.end(tempo));
+            if end <= 0.0 {
+                continue;
+            }
+            jobs.push(ExportJob {
+                path: stem_path(mix, &format!("{}-S{}-{}", track.name, scene + 1, slot.name)),
+                project: job,
+                start: 0.0,
+                end,
+            });
+        }
+    }
+    jobs
 }
 
 /// Give the project of the stem of one track: only that track, without master effects.
@@ -532,12 +708,14 @@ fn stem_project(project: &Project, keep: sounder_engine::TrackId) -> Project {
     stem
 }
 
-/// Give the file of a stem: `<dir>/<name>-<NN>-<track>.wav` for the mix file `<dir>/<name>.wav`.
-fn stem_path(mix: &Path, number: usize, track: &str) -> PathBuf {
+/// Give the file of a part of an export: `<dir>/<name>-<part>.<ext>` for the
+/// mix file `<dir>/<name>.<ext>`. Characters other than letters, digits and
+/// `-` in `part` become `_`.
+fn stem_path(mix: &Path, part: &str) -> PathBuf {
     let stem = mix
         .file_stem()
         .map_or_else(|| "export".to_owned(), |s| s.to_string_lossy().into_owned());
-    let track: String = track
+    let part: String = part
         .chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' {
@@ -547,7 +725,10 @@ fn stem_path(mix: &Path, number: usize, track: &str) -> PathBuf {
             }
         })
         .collect();
-    mix.with_file_name(format!("{stem}-{number:02}-{track}.wav"))
+    let extension = mix
+        .extension()
+        .map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    mix.with_file_name(format!("{stem}-{part}{extension}"))
 }
 
 #[cfg(test)]
@@ -634,10 +815,61 @@ mod tests {
     }
 
     #[test]
+    fn template_names_are_safe_file_names() {
+        let path = template_path("My / set");
+        assert_eq!(path.file_name().unwrap(), "My _ set.sounder");
+        assert!(path.starts_with(templates_dir()));
+        assert_eq!(template_path("  ").file_name().unwrap(), "Template.sounder");
+    }
+
+    #[test]
+    fn export_ranges_parse_and_give_ticks() {
+        assert_eq!(ExportRange::parse("5-8"), Some(ExportRange::Bars(5, 8)));
+        assert_eq!(ExportRange::parse("8-5"), None);
+        assert_eq!(ExportRange::parse("0-2"), None);
+        let project = Project::new();
+        let settings = EngineSettings::default();
+        let bar = f64::from(settings.time_signature.ticks_per_bar());
+        assert_eq!(
+            range_ticks(&project, &settings, ExportRange::Bars(5, 8)),
+            (4.0 * bar, 8.0 * bar)
+        );
+    }
+
+    #[test]
+    fn session_jobs_play_each_slot_clip_one_time() {
+        use sounder_model::{MidiClip, SlotModel};
+
+        let mut project = Project::new();
+        project.add_scene("a");
+        project.add_scene("b");
+        let keys = project.add_midi_track("Keys", None);
+        let other = project.add_track("Drums");
+        let clip = Arc::new(MidiClip::new(Vec::new(), 3_840.0, true));
+        project.set_slot(
+            keys,
+            1,
+            Some(SlotModel::new("Riff", None, SlotClip::Midi(clip))),
+        );
+        let jobs = session_jobs(&project, 120.0, Path::new("/out/set.flac"));
+        assert_eq!(jobs.len(), 1);
+        let job = &jobs[0];
+        assert_eq!(job.path, PathBuf::from("/out/set-Keys-S2-Riff.flac"));
+        assert_eq!((job.start, job.end), (0.0, 3_840.0));
+        // Only the track of the clip, with only that clip on its timeline.
+        assert!(job.project.track(other).is_none());
+        assert_eq!(job.project.track(keys).unwrap().clips.len(), 1);
+    }
+
+    #[test]
     fn stem_paths_follow_the_mix_name() {
         assert_eq!(
-            stem_path(Path::new("/out/song.wav"), 3, "Bass / Sub"),
+            stem_path(Path::new("/out/song.wav"), "03-Bass / Sub"),
             PathBuf::from("/out/song-03-Bass___Sub.wav")
+        );
+        assert_eq!(
+            stem_path(Path::new("/out/song.flac"), "Keys-S2-Riff"),
+            PathBuf::from("/out/song-Keys-S2-Riff.flac")
         );
     }
 }

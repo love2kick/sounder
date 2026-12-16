@@ -33,6 +33,7 @@ use sounder_model::{FollowAction, FollowKind, SceneModel, SlotState, TrackModel}
 use super::actions::Action;
 use super::menus;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
+use crate::gui::info::Hint;
 
 /// The width of a slot cell in points.
 const CELL_WIDTH: f32 = 130.0;
@@ -193,7 +194,7 @@ fn grid(
                 for track in project.tracks().iter().filter(|t| !project.is_hidden(t.id)) {
                     if ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
-                        .on_hover_text("Stop the session clip of this track at the next grid step")
+                        .hint("Stop the session clip of this track at the next grid step")
                         .clicked()
                     {
                         actions.push(Action::StopClips(Some(track.id)));
@@ -223,7 +224,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             });
         if ui
             .button("■ Stop all clips")
-            .on_hover_text("Stop the session clips of all tracks at the next grid step")
+            .hint("Stop the session clips of all tracks at the next grid step")
             .clicked()
         {
             actions.push(Action::StopClips(None));
@@ -232,7 +233,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         let back = Button::new("Back to arrangement").selected(off);
         if ui
             .add_enabled(off, back)
-            .on_hover_text("Stop all session clips and play the arrangement clips again")
+            .hint("Stop all session clips and play the arrangement clips again")
             .clicked()
         {
             actions.push(Action::BackToArrangement);
@@ -242,7 +243,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         }
         if ui
             .button("Capture")
-            .on_hover_text(
+            .hint(
                 "Capture and insert scene: a new scene below the selected scene gets the clips that play now",
             )
             .clicked()
@@ -251,11 +252,11 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         }
         ui.menu_button("Scene keys", |ui| scene_keys_menu(ui, controller, actions))
             .response
-            .on_hover_text("The keys and the MIDI buttons for the scene launch and the scene selection");
+            .hint("The keys and the MIDI buttons for the scene launch and the scene selection");
         ui.separator();
         ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
             .response
-            .on_hover_text("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
+            .hint("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
     });
 }
 
@@ -301,6 +302,7 @@ pub(super) fn learn_items(
         actions.push(Action::ForgetLearn(target));
         ui.close();
     }
+    super::params::key_items(ui, controller, target, actions);
 }
 
 /// The keys of the Session view: scene selection, scene launch and the
@@ -401,10 +403,10 @@ fn scene_cell(
             }
             let launch = ui
                 .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
-                .on_hover_text("Launch all clips of the scene. A track with an empty slot stops.");
+                .hint("Launch all clips of the scene. A track with an empty slot stops.");
             let name = ui
                 .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 8.0, CELL_HEIGHT], name)
-                .on_hover_text(scene_hover(controller, model));
+                .hint(scene_hover(controller, model));
             (launch, name)
         })
         .inner;
@@ -571,7 +573,7 @@ fn track_header(
                     let fold = if track.routing.folded { "▸" } else { "▾" };
                     if ui
                         .small_button(fold)
-                        .on_hover_text("Fold or unfold the tracks of the group")
+                        .hint("Fold or unfold the tracks of the group")
                         .clicked()
                     {
                         actions.push(Action::Routing(super::actions::RoutingAction::Fold(
@@ -610,19 +612,17 @@ fn header_contents(
         });
         if ui
             .selectable_label(track.armed, arm)
-            .on_hover_text(
-                "Arm: the track records its MIDI input. Ctrl+click arms more than one track.",
-            )
+            .hint("Arm: the track records its MIDI input. Ctrl+click arms more than one track.")
             .clicked()
         {
             actions.push(super::routing::arm_action(ui, track));
         }
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
-            .on_hover_text("MIDI activity: lights up when a note starts");
+            .hint("MIDI activity: lights up when a note starts");
     }
     // A selectable label takes the clicks: the header background must get them.
     ui.add(Label::new(text).truncate().selectable(false))
-        .on_hover_text(hover);
+        .hint(hover);
 }
 
 /// Show one slot cell with its menu. Give the response that presses the slot
@@ -660,10 +660,10 @@ fn slot_cell(
                     }
                     let press = ui
                         .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
-                        .on_hover_text(launch_hover(slot_state));
+                        .hint(launch_hover(slot_state));
                     let name = ui
                         .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name)
-                        .on_hover_text(slot_hover(slot, slot_state));
+                        .hint(slot_hover(slot, slot_state));
                     (press, Some(name))
                 }
                 None => {
@@ -686,7 +686,7 @@ fn slot_cell(
                     };
                     let press = ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], button)
-                        .on_hover_text(hover);
+                        .hint(hover);
                     (press, None)
                 }
             }
@@ -783,16 +783,23 @@ fn slot_menu(
         }
         if ui
             .button("Launch settings…")
-            .on_hover_text("Launch grid, legato, velocity and follow action of the clip")
+            .hint("Launch grid, legato, velocity and follow action of the clip")
             .clicked()
         {
             state.launch_window = Some((track, scene));
             ui.close();
         }
+        learn_items(
+            ui,
+            controller,
+            LearnTarget::LaunchSlot(track, scene),
+            "MIDI learn: launch this slot",
+            actions,
+        );
         if slot.clip.midi().is_some()
             && ui
                 .button("Put on timeline (bar 1, 4 times)")
-                .on_hover_text("Copy the clip to the arrangement of the track")
+                .hint("Copy the clip to the arrangement of the track")
                 .clicked()
         {
             actions.push(Action::PutOnTimeline(track, scene));
@@ -836,7 +843,7 @@ fn slot_menu(
     if slot.is_some()
         && ui
             .button("Edit clip…")
-            .on_hover_text("Open the clip editor: the notes of a MIDI clip and the clip envelopes")
+            .hint("Open the clip editor: the notes of a MIDI clip and the clip envelopes")
             .clicked()
     {
         actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
@@ -972,19 +979,17 @@ fn launch_window(
                     });
             })
             .response
-            .on_hover_text("A scene launch always uses the global launch grid");
+            .hint("A scene launch always uses the global launch grid");
             changed |= ui
                 .checkbox(&mut launch.legato, "Legato")
-                .on_hover_text("The clip starts at the play position of the clip that it replaces")
+                .hint("The clip starts at the play position of the clip that it replaces")
                 .changed();
             ui.horizontal(|ui| {
                 ui.label("Velocity");
                 let mut percent = launch.velocity * 100.0;
                 if ui
                     .add(Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
-                    .on_hover_text(
-                        "How much the launch velocity (from a MIDI button) sets the clip volume",
-                    )
+                    .hint("How much the launch velocity (from a MIDI button) sets the clip volume")
                     .changed()
                 {
                     launch.velocity = percent / 100.0;
@@ -1018,9 +1023,7 @@ fn follow_editor(
     let mut value = follow.unwrap_or_default();
     let mut changed = ui
         .checkbox(&mut on, "Follow action")
-        .on_hover_text(
-            "After the time, action A or action B launches another clip or scene by itself",
-        )
+        .hint("After the time, action A or action B launches another clip or scene by itself")
         .changed();
     ui.add_enabled_ui(on, |ui| {
         egui::Grid::new("follow").num_columns(2).show(ui, |ui| {
@@ -1044,7 +1047,7 @@ fn follow_editor(
             ui.horizontal(|ui| {
                 changed |= ui
                     .checkbox(&mut value.linked, "Linked")
-                    .on_hover_text(format!("The time is {linked_text}"))
+                    .hint(format!("The time is {linked_text}"))
                     .changed();
                 ui.add_enabled_ui(!value.linked, |ui| {
                     changed |= follow_time(ui, &mut value.time, signature);

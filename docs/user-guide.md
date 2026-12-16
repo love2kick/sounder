@@ -106,7 +106,7 @@ The tracks show "Loading..." until their files are ready.
 
 ## 3. The window
 
-The window has five parts:
+The window has six parts:
 
 1. The transport bar at the top.
 2. The browser at the left: instruments, effects, plugins, presets, drum
@@ -121,9 +121,12 @@ The window has five parts:
 4. The device panel above the status bar: the devices of one channel (see
    [Effects and plugins](#9-effects-and-plugins)). Drag its top edge to make
    it higher or lower. Sounder keeps the height in the settings.
-5. The status bar at the bottom: the audio device, the CPU load, the
+5. The info view above the status bar: it tells what the control under the
+   pointer does. See [Info view](#info-view) below.
+6. The status bar at the bottom: the audio device, the CPU load, the
    underruns, the files in progress, the computer keyboard item, the buttons
-   "Messages", "Settings" and "Help", and the last message.
+   "Mappings", "History", "Info", "Messages", "Settings" and "Help", and the
+   last message.
 
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
@@ -144,6 +147,8 @@ Transport bar, from left to right:
 | Stop             | Stop. Click again to go to bar 1.                               |
 | Position         | The play position as bar.beat.tick.                             |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
+| Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
+| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "from bar" and "length" set the loop range. |
@@ -177,6 +182,63 @@ Other actions:
   the tracks, the scenes and the clip slots. Undo does not change the
   transport (tempo, loop) and the arm state.
 - Click "Messages" in the status bar to see all messages. Errors are red.
+- Click "History" in the status bar (or press Ctrl+H) to see the undo
+  history. See [Undo history](#undo-history) below.
+
+### Info view
+
+The info view is the line above the status bar. It tells what the control
+under the pointer does: the same text as the tooltip. A knob also shows its
+value and the mouse gestures. Without a control under the pointer, the info
+view tells what the part of the window under the pointer does (transport
+bar, browser, view, device panel, status bar).
+
+Press F2, or click "Info" in the status bar, to show or hide the info view.
+Sounder keeps the setting.
+
+### Undo history
+
+The window "Undo history" (Ctrl+H, or "History" in the status bar) lists
+the edits of the project, the oldest first. The selected entry is the
+current state. Edits in gray and italics are redo steps.
+
+- Click an entry to go back or forward to the state after that edit. Sounder
+  does the undo or redo steps one after the other.
+- Click "Start" to go back to the state of the opened project.
+- The history has at most 200 steps. Opening a project clears it.
+
+### Mappings: MIDI learn and key map
+
+Sounder connects MIDI controllers and computer keys to controls:
+
+- **MIDI learn**: right-click a knob, a fader, a pan control, a mute or solo
+  button, a scene or a clip slot, then click "MIDI learn". Move a controller
+  or press a button on your MIDI device.
+- **Key map**: right-click the same controls, then click "Map computer key".
+  Press a key on the computer keyboard. Letters, digits, the function keys
+  and other keys without Ctrl, Alt or Shift are possible. Esc stops the wait.
+
+A mapped key acts in all views when no text field has the focus:
+
+| Target                         | A press of the key                         |
+|--------------------------------|--------------------------------------------|
+| Scene, scene up, scene down, selected scene | Launches or selects the scene, as a MIDI button. |
+| Clip slot                      | Launches the clip (a short press).         |
+| Mute, solo                     | Switches it on, the next press switches it off. |
+| Knob, fader, pan, crossfader   | Sets the highest value, the next press the lowest value. |
+
+A mapped key goes to its mapping first: the shortcuts and the computer
+keyboard piano do not get it. Thus a mapping for the key A stops the piano
+note of that key.
+
+The knobs show their connections under the name, for example `CC 74` or
+`Key Q`. The window "Mappings" (Ctrl+Shift+M, or "Mappings" in the status
+bar) lists all MIDI connections and key mappings with their targets. Click
+✕ to remove one. While Sounder waits for a controller or a key, the window
+tells which target waits, and the status bar button shows "Mappings …".
+
+The project file keeps the MIDI connections and the key mappings. A removed
+track removes its mappings.
 
 ### Right-click menus
 
@@ -1546,8 +1608,8 @@ it in a text editor.
 - The file keeps the tracks, the timeline clips, the clip slots, the scenes,
   the MIDI clips, the devices, the automation, the mixer and the transport
   settings (tempo, time signature, loop, metronome, launch grid, warp).
-- The file does not keep the audio, the undo history, the play position or
-  the MIDI learn connections.
+- The file also keeps the MIDI learn connections and the key mappings.
+- The file does not keep the audio, the undo history or the play position.
 - Each audio clip keeps the path of its file. A file in the project folder
   (or in a folder below it) gets a relative path. Other files get an absolute
   path.
@@ -1560,17 +1622,19 @@ The File menu (in the window) and the shortcuts:
 
 | Item                | Shortcut     | Function |
 |---------------------|--------------|----------|
-| New                 | Ctrl+N       | Start a new empty project. |
+| New from template   |              | Start a new project from a template. See "Templates" below. |
+| New                 | Ctrl+N       | Start a new project: from the template "Default" if it exists, else empty. |
 | Open…               | Ctrl+O       | Open a project file. |
 | Open recent         |              | Open one of the last 8 projects. |
 | Save                | Ctrl+S       | Save the project. A project without a file asks for a file. |
 | Save as…            | Ctrl+Shift+S | Save the project to a new file. |
 | Collect and save…   |              | Copy all audio files into the `audio` folder next to the new project file, then save. The source files do not change. |
-| Export…             | Ctrl+Shift+R | Render the mix or the stems to WAV. |
+| Save as template…   |              | Save the project as a template. See "Templates" below. |
+| Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV or FLAC. |
 
 - The window title shows the project name. `*` shows unsaved changes.
-- Before New, Open and the close of the window, Sounder asks about unsaved
-  changes: "Save", "Do not save" or "Cancel".
+- Before New, New from template, Open and the close of the window, Sounder
+  asks about unsaved changes: "Save", "Do not save" or "Cancel".
 - If a file of the project is missing, the window "Missing files" shows it.
   Its clips are silent. "Relink…" uses another file for all clips of the
   missing file. "Skip" keeps the clips silent; a save keeps their paths.
@@ -1588,22 +1652,54 @@ Autosave and recovery:
   `recover` or `discard`.
 - A recovered project has unsaved changes until you save it.
 
+Templates:
+
+- A template is a project file in the `templates` folder of the data folder.
+  "Save as template…" asks for a name and saves the project there. The
+  project keeps its own file.
+- "New from template" lists the templates. The new project has the tracks,
+  the devices, the clips and the settings of the template, and no file: a
+  save asks for a new file.
+- The template with the name "Default" (the check box "Use it for each new
+  project" in the window) is the start of each new project (Ctrl+N). Without
+  project files on the command line, Sounder also starts with it instead of
+  the demo. To stop this, delete `templates/Default.sounder` in the data
+  folder.
+
 Export:
 
-- The export renders the arrangement offline, through its own engine, faster
-  than real time (about 20 times for the demo). It does not use the audio
-  device and does not stop the playback.
-- Range: the arrangement (from bar 1 to the end of the last clip) or the loop
-  range. The tail continues after the range, for the end of the reverb and
+- The export renders offline, through its own engine, faster than real time
+  (about 20 times for the demo). It does not use the audio device and does
+  not stop the playback.
+- File type: WAV or FLAC (lossless compression). The file dialog gives the
+  extension.
+- Formats: 16-bit, 24-bit and 32-bit float. FLAC has only 16-bit and 24-bit.
+  Integer formats clip at full scale.
+- Dither: "TPDF dither" adds low noise (one step of the last bit) before the
+  rounding to 16 or 24 bits. Use it for the last export of a mix to 16 bits.
+  The dither is the same in each export of the same project.
+- Range: the arrangement (from bar 1 to the end of the last clip), the loop
+  range, or bars ("Bars 5 to 8" renders from the start of bar 5 to the end of
+  bar 8). The tail continues after the range, for the end of the reverb and
   the delay. At the range end, the clips stop. Clip slots do not play.
-- Formats: 16-bit, 24-bit and 32-bit float WAV. Integer formats clip at full
-  scale. The 16-bit export has no dither.
-- Stems: one file for each track, `<name>-<NN>-<track>.wav` next to the mix
-  file. A stem has its track only, with its effects, its sends and the return
-  tracks that it feeds. The master volume and pan apply. The master effects
-  and the limiter do not apply. Thus the stems add up to the mix if the master
-  has no effects and the limiter does not reduce the level.
+- Files:
+  - The mix: one file.
+  - Stems: one file for each track, `<name>-<NN>-<track>.wav` next to the mix
+    file. A stem has its track only, with its effects, its sends and the
+    return tracks that it feeds. The master volume and pan apply. The master
+    effects and the limiter do not apply. Thus the stems add up to the mix if
+    the master has no effects and the limiter does not reduce the level.
+  - Session clips: one file for each clip of the Session view,
+    `<name>-<track>-S<scene>-<clip>.wav`. The clip plays one time from its
+    start on its track, with the effects, the sends and the return tracks of
+    the track, as a stem. The file has the length of the clip plus the tail.
+    The range is not used. The clip envelopes and the follow actions do not
+    apply.
 - The export loads all audio into memory, also files that stream from disk.
+  A FLAC file stays in memory until the end of the export: about 4 bytes for
+  each sample (2 MB for one minute of stereo at 48 kHz).
+- MP3 is not available. The section "Offline render and export" of the
+  README gives the reason.
 
 ## 12. Settings
 
@@ -1691,10 +1787,20 @@ the focus.
 | Ctrl+= (or Ctrl++), Ctrl+- | Zoom in, zoom out on the timeline.   |
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the list of shortcuts.                      |
-| Esc            | Stop the wait of MIDI learn.                     |
+| Ctrl+0, Ctrl+Shift+0 | Zoom to the full arrangement, zoom to the selected clips. |
+| Ctrl+Shift+C   | Capture MIDI: make clips of the notes that you played. |
+| Ctrl+K         | Add a locator at the play position.              |
+| Ctrl+Right, Ctrl+Left | Go to the next locator, to the previous locator. |
+| Ctrl+Shift+M   | Open the window of the MIDI connections and key mappings. |
+| Ctrl+H         | Open the undo history.                           |
+| F2             | Show or hide the info view.                      |
+| Esc            | Stop the wait of MIDI learn or of a key mapping. |
 | Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip is selected, in the Session view only when no slot is selected. |
 | Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
 | Ctrl+G     | With a selected device: put the device into a new rack. |
+
+Keys with a key mapping (see [Mappings](#mappings-midi-learn-and-key-map))
+go to their mapping first, before these shortcuts.
 
 The views have more keys: see [Session view](#4-session-view), [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in
@@ -1717,9 +1823,10 @@ shortcuts.
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. Without this flag, the settings give the value (default 60 seconds). |
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
 | `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, Sounder opens the demo project. |
-| `--export <PATH>`      | Render the project (or the demo) to this WAV file and stop. Sounder opens no audio device. |
+| `--export <PATH>`      | Render the project (or the demo) to this WAV or FLAC file (from the extension) and stop. Sounder opens no audio device. |
 | `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
-| `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default) or `loop`. |
+| `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default), `loop`, or bars such as `5-8`. |
+| `--dither`             | Add TPDF dither to 16-bit and 24-bit samples. |
 | `--tail <SECONDS>`     | The time after the range for the end of the reverb and the delay. The default is 2 seconds. |
 | `--stems`              | Export one file for each track instead of the mix. |
 | `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. |
@@ -1948,6 +2055,20 @@ MIDI:
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
 | `learned`                        | Show the MIDI learn connections.                          |
 
+Key map and control (KEY is a key name such as `Q`, `5` or `F5`):
+
+| Command                                   | Function                                         |
+|-------------------------------------------|--------------------------------------------------|
+| `mapkey <KEY> scene <SCENE>\|selected\|up\|down` | Connect a key to a scene launch or to the scene selection. |
+| `mapkey <KEY> slot <TRACK> <SCENE>`       | Connect a key to the launch of a clip slot.      |
+| `mapkey <KEY> mute\|solo <CHANNEL>`        | Connect a key to the mute or the solo of a channel. |
+| `mapkey <KEY> fx <DEVICE> <N>`            | Connect a key to parameter N of a device: highest, then lowest value. |
+| `unmapkey <KEY>`                          | Remove the mappings of a key.                    |
+| `keys`                                    | Show the key mappings.                           |
+| `presskey <KEY>`                          | Act as if the key was pressed in the window.     |
+| `tap`                                     | One tap of tap tempo.                            |
+| `history`, `history <STEPS>`              | Show the undo history, or go back (`-2`) or forward (`1`) by steps. The list shows the number for each entry. |
+
 Notes (CLIP is a timeline clip such as `c3`, or a slot `TRACK:SCENE` such as `10:2`.
 POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 
@@ -1989,9 +2110,12 @@ Project:
 | `project`                  | Show the project file and tell if there are unsaved changes. |
 | `save`, `save <PATH>`      | Save the project, or save it to a new file. The path can have spaces. |
 | `open <PATH>`              | Open a project file.                                      |
-| `new`                      | Start a new empty project.                                |
+| `new`                      | Start a new project: from the template `Default` if it exists, else empty. |
+| `templates`                | Show the project templates.                               |
+| `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
+| `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
-| `export [16\|24\|32f] [all\|loop] [tail=SECONDS] [stems] <PATH>` | Render to WAV. The defaults are 24-bit, all and a tail of 2 seconds. |
+| `export [16\|24\|32f] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] <PATH>` | Render to WAV or FLAC (from the extension of PATH). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |

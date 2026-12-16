@@ -23,6 +23,7 @@ use super::actions::{Action, RoutingAction};
 use super::menus;
 use super::routing::{self, PortNames};
 use crate::controller::{Controller, CpuLoad, LearnTarget, Place, percent};
+use crate::gui::info::Hint;
 
 /// The width of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
@@ -177,11 +178,11 @@ fn title(ui: &mut Ui, name: RichText, hover: &str, removable: bool) -> bool {
     let mut remove = false;
     ui.horizontal(|ui| {
         if removable {
-            remove = ui.small_button("✕").on_hover_text("Remove").clicked();
+            remove = ui.small_button("✕").hint("Remove").clicked();
         }
         // A selectable label takes the clicks: the strip background must get them.
         ui.add(Label::new(name).truncate().selectable(false))
-            .on_hover_text(hover);
+            .hint(hover);
     });
     remove
 }
@@ -223,7 +224,7 @@ fn track_strip(
                 let fold = if track.routing.folded { "▸" } else { "▾" };
                 if ui
                     .small_button(fold)
-                    .on_hover_text("Fold or unfold the tracks of the group")
+                    .hint("Fold or unfold the tracks of the group")
                     .clicked()
                 {
                     actions.push(Action::Routing(RoutingAction::Fold(
@@ -247,7 +248,7 @@ fn track_strip(
         device_list(ui, track, actions);
         ui.weak(clips_text(track, signature));
         ui.weak(format!("CPU {}", percent(load.track(track.id))))
-            .on_hover_text("The processing time of the track as a part of the audio time");
+            .hint("The processing time of the track as a part of the audio time");
         ui.separator();
         for ret in returns {
             let send = track.sends.iter().find(|s| s.target == ret.id);
@@ -255,11 +256,11 @@ fn track_strip(
             let mut pre_fader = send.is_some_and(|s| s.pre_fader);
             ui.horizontal(|ui| {
                 ui.label(ret.id.to_string())
-                    .on_hover_text(format!("Send to {}", ret.name));
+                    .hint(format!("Send to {}", ret.name));
                 let mut changed = level_slider(ui, &mut level, SEND_WIDTH).changed();
                 changed |= ui
                     .checkbox(&mut pre_fader, "pre")
-                    .on_hover_text("Pre-fader send")
+                    .hint("Pre-fader send")
                     .changed();
                 if changed {
                     actions.push(Action::Send {
@@ -289,7 +290,7 @@ fn audio_controls(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
         ui.label(RichText::new("Audio").italics());
         if ui
             .add(Button::new("● Arm").selected(track.armed))
-            .on_hover_text("The arrangement recording puts the audio input on this track")
+            .hint("The arrangement recording puts the audio input on this track")
             .clicked()
         {
             actions.push(Action::Arm(track.id, !track.armed));
@@ -331,7 +332,7 @@ fn midi_controls(
 ) {
     ui.horizontal(|ui| {
         sounder_ui::widgets::activity_dot(ui, view.activity)
-            .on_hover_text("MIDI activity: lights up when a note starts");
+            .hint("MIDI activity: lights up when a note starts");
         ui.label(RichText::new(name).italics());
     });
     routing::show(ui, view.track, ports, STRIP_WIDTH, actions);
@@ -370,19 +371,19 @@ fn master_strip(
         ui.horizontal(|ui| {
             ui.label("A");
             let slider = Slider::new(&mut position, -1.0..=1.0).show_value(false);
-            let response = ui
-                .add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
-                .on_hover_text(if automated.is_some() {
-                    "The crossfader. Automation moves it now"
-                } else {
-                    "The crossfader. Double-click for the center. Right-click for MIDI learn"
-                });
+            let response =
+                ui.add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
+                    .hint(if automated.is_some() {
+                        "The crossfader. Automation moves it now"
+                    } else {
+                        "The crossfader. Double-click for the center. Right-click for MIDI learn"
+                    });
             if response.double_clicked() {
                 actions.push(Action::Routing(RoutingAction::Crossfader(0.0)));
             } else if response.changed() {
                 actions.push(Action::Routing(RoutingAction::Crossfader(position)));
             }
-            learn_menu(&response, LearnTarget::Crossfader, actions);
+            learn_menu(&response, controller, LearnTarget::Crossfader, actions);
             ui.label("B");
         });
         channel_controls(
@@ -421,23 +422,23 @@ fn channel_controls(
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
     }
-    learn_menu(&response, LearnTarget::Pan(target), actions);
+    learn_menu(&response, controller, LearnTarget::Pan(target), actions);
     ui.horizontal(|ui| {
         let response = ui
             .add(Button::new("M").selected(channel.mute))
-            .on_hover_text("Mute. Right-click for MIDI learn.");
+            .hint("Mute. Right-click for MIDI learn.");
         if response.clicked() {
             actions.push(Action::Channel(target, ChannelParam::Mute(!channel.mute)));
         }
-        learn_menu(&response, LearnTarget::Mute(target), actions);
+        learn_menu(&response, controller, LearnTarget::Mute(target), actions);
         if has_solo {
             let response = ui
                 .add(Button::new("S").selected(channel.solo))
-                .on_hover_text("Solo. Right-click for MIDI learn.");
+                .hint("Solo. Right-click for MIDI learn.");
             if response.clicked() {
                 actions.push(Action::Channel(target, ChannelParam::Solo(!channel.solo)));
             }
-            learn_menu(&response, LearnTarget::Solo(target), actions);
+            learn_menu(&response, controller, LearnTarget::Solo(target), actions);
         }
     });
     ui.horizontal(|ui| {
@@ -454,24 +455,22 @@ fn channel_controls(
         if response.changed() {
             actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
         }
-        learn_menu(&response, LearnTarget::Volume(target), actions);
+        learn_menu(&response, controller, LearnTarget::Volume(target), actions);
         let sides = meters.get(&target).copied().unwrap_or_default();
         stereo_meter(ui, &sides, FADER_HEIGHT);
     });
     ui.label(db_text(auto_volume.unwrap_or(channel.volume)));
 }
 
-/// Add a context menu with MIDI learn to a control.
-fn learn_menu(response: &Response, target: LearnTarget, actions: &mut Vec<Action>) {
+/// Add a context menu with MIDI learn and key mapping to a control.
+fn learn_menu(
+    response: &Response,
+    controller: &Controller,
+    target: LearnTarget,
+    actions: &mut Vec<Action>,
+) {
     response.context_menu(|ui| {
-        if ui.button("MIDI learn").clicked() {
-            actions.push(Action::Learn(target));
-            ui.close();
-        }
-        if ui.button("Remove MIDI connection").clicked() {
-            actions.push(Action::ForgetLearn(target));
-            ui.close();
-        }
+        super::session::learn_items(ui, controller, target, "MIDI learn", actions);
     });
 }
 
@@ -494,7 +493,7 @@ fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
                     .truncate()
                     .sense(Sense::click()),
             )
-            .on_hover_text("Click to show the device in the device panel")
+            .hint("Click to show the device in the device panel")
             .clicked()
         {
             actions.push(Action::SelectDevice(
@@ -519,7 +518,7 @@ pub fn drag_handle(ui: &mut Ui, track: TrackId) {
         },
     )
     .response
-    .on_hover_text("Drag the track to a new position");
+    .hint("Drag the track to a new position");
 }
 
 /// Accept a dropped track on the strip or header of the track at `index`:
@@ -563,14 +562,12 @@ fn routing_row(
         .and_then(|id| project.track(id))
         .map_or_else(|| "Master".to_owned(), |t| t.name.clone());
     ui.weak(format!("→ {output}"))
-        .on_hover_text("The output of the track. Right-click the strip → Routing → Output");
+        .hint("The output of the track. Right-click the strip → Routing → Output");
     if let Some(input) = track.routing.audio_input
         && let Some(source) = project.track(input.track)
     {
         ui.weak(format!("← {} ({})", source.name, input.tap.label()))
-            .on_hover_text(
-                "The audio input from another track. It plays with monitor In or when armed",
-            );
+            .hint("The audio input from another track. It plays with monitor In or when armed");
     }
     ui.horizontal(|ui| {
         let mut delay = track.routing.delay_ms;
@@ -582,7 +579,7 @@ fn routing_row(
                     .speed(0.1)
                     .suffix(" ms"),
             )
-            .on_hover_text("Track delay: a positive value plays later, a negative value earlier");
+            .hint("Track delay: a positive value plays later, a negative value earlier");
         if response.drag_stopped() || (response.changed() && !response.dragged()) {
             actions.push(Action::Routing(RoutingAction::Delay(track.id, delay)));
         }
@@ -590,7 +587,7 @@ fn routing_row(
             let on = track.routing.crossfade == side;
             if ui
                 .add(Button::new(side.label()).selected(on))
-                .on_hover_text("Put the track on this side of the crossfader")
+                .hint("Put the track on this side of the crossfader")
                 .clicked()
             {
                 let new = if on {

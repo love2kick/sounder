@@ -33,6 +33,7 @@ use super::params::{self, ParamTarget};
 use super::{curves, instrument, layouts, menus, racks};
 use crate::browser::BrowserItem;
 use crate::controller::{Controller, LearnTarget, Place, percent};
+use crate::gui::info::Hint;
 
 /// The size of the "+" button at the end of the chain in points.
 const ADD_SIZE: [f32; 2] = [56.0, 56.0];
@@ -140,7 +141,7 @@ pub fn show(
                 }
             })
             .response
-            .on_hover_text("The channel that the device panel shows");
+            .hint("The channel that the device panel shows");
         if selected != target {
             panel.channel = Some(selected);
             panel.selected = None;
@@ -330,11 +331,7 @@ pub fn collapse_toggle(ui: &mut Ui, id: Id) -> bool {
     } else {
         "Show only the title bar"
     };
-    if ui
-        .add(Button::new(icon).frame(false))
-        .on_hover_text(hover)
-        .clicked()
-    {
+    if ui.add(Button::new(icon).frame(false)).hint(hover).clicked() {
         collapsed = !collapsed;
         ui.data_mut(|d| d.insert_temp(id, collapsed));
     }
@@ -431,7 +428,7 @@ fn add_target(
     ui.vertical(|ui| {
         let button = ui
             .add_sized(ADD_SIZE, Button::new(RichText::new("+").size(26.0)))
-            .on_hover_text(
+            .hint(
                 "Add an effect at the end of the chain. Drop a device here to move it to the end.",
             );
         if empty {
@@ -579,7 +576,7 @@ pub(crate) fn device_box(
         });
         if ui
             .selectable_label(on, power)
-            .on_hover_text(if on {
+            .hint(if on {
                 "The device is on. Click to turn it off (bypass)."
             } else {
                 "The device is off (bypass). Click to turn it on."
@@ -598,21 +595,20 @@ pub(crate) fn device_box(
             |ui| ui.label(title),
         )
         .response
-        .on_hover_text(
+        .hint(
             "Drag to move the device: in the chain, to the + or to a track header. \
              Ctrl at the drop makes a copy. Right-click for more.",
         );
         if let Some(side) = device.sidechain
             && let Some(source) = controller.project().track(side.track)
         {
-            ui.weak(format!("SC ← {}", source.name))
-                .on_hover_text(format!(
-                    "Side-chain: the signal of track {} {} ({}) controls the device. \
+            ui.weak(format!("SC ← {}", source.name)).hint(format!(
+                "Side-chain: the signal of track {} {} ({}) controls the device. \
                  Right-click → Side-chain to change it.",
-                    source.id,
-                    source.name,
-                    side.tap.label()
-                ));
+                source.id,
+                source.name,
+                side.tap.label()
+            ));
         }
         if !collapsed {
             if device.plugin.is_some() {
@@ -635,7 +631,7 @@ pub(crate) fn device_box(
         );
         if ui
             .add(Button::new("✕").frame(false))
-            .on_hover_text("Remove the device (Delete)")
+            .hint("Remove the device (Delete)")
             .clicked()
         {
             actions.push(Action::RemoveDevice(device.id));
@@ -651,7 +647,7 @@ pub(crate) fn device_box(
         ui.horizontal(|ui| {
             ui.small("GR");
             sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH)
-                .on_hover_text("The gain reduction of the device (0 to -24 dB)");
+                .hint("The gain reduction of the device (0 to -24 dB)");
             ui.small(format!("{reduction:.1} dB"));
         });
     }
@@ -710,9 +706,9 @@ pub fn output_meter(ui: &mut Ui, peak: f32, load: f32) {
         "silence".to_owned()
     };
     let hover = format!("Output peak: {level}\nCPU load: {}", percent(load));
-    sounder_ui::widgets::device_meter(ui, peak, METER_WIDTH).on_hover_text(&hover);
+    sounder_ui::widgets::device_meter(ui, peak, METER_WIDTH).hint(&hover);
     ui.label(RichText::new(percent(load)).small().weak())
-        .on_hover_text(hover);
+        .hint(hover);
 }
 
 /// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.
@@ -742,7 +738,7 @@ pub fn plugin_menu(
         ui.weak("No plugins found.");
     }
     for plugin in plugins {
-        let button = ui.button(&plugin.name).on_hover_text(format!(
+        let button = ui.button(&plugin.name).hint(format!(
             "{} {}\n{}",
             plugin.vendor,
             plugin.version,
@@ -764,7 +760,7 @@ pub fn plugin_menu(
             !controller.plugin_scan_running(),
             eframe::egui::Button::new(text),
         )
-        .on_hover_text("Search the CLAP folders again")
+        .hint("Search the CLAP folders again")
         .clicked()
     {
         actions.push(Action::RescanPlugins);
@@ -781,7 +777,7 @@ pub fn plugin_status(
     match controller.plugin_status(owner) {
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
-                .on_hover_text(format!(
+                .hint(format!(
                     "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
                 ));
         }
@@ -789,7 +785,7 @@ pub fn plugin_status(
             if controller.plugin_has_window(owner)
                 && ui
                     .button("Open window")
-                    .on_hover_text("Open the window of the plugin")
+                    .hint("Open the window of the plugin")
                     .clicked()
             {
                 actions.push(Action::OpenPluginWindow(owner));
@@ -822,20 +818,16 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
         }
     })
     .response
-    .on_hover_text("Load a preset of the device");
-    if ui
-        .small_button("◀")
-        .on_hover_text("Previous preset")
-        .clicked()
-    {
+    .hint("Load a preset of the device");
+    if ui.small_button("◀").hint("Previous preset").clicked() {
         actions.push(Action::StepPreset(owner, -1));
     }
-    if ui.small_button("▶").on_hover_text("Next preset").clicked() {
+    if ui.small_button("▶").hint("Next preset").clicked() {
         actions.push(Action::StepPreset(owner, 1));
     }
     if ui
         .small_button("Save…")
-        .on_hover_text("Save the state of the device as a user preset")
+        .hint("Save the state of the device as a user preset")
         .clicked()
     {
         actions.push(Action::OpenSavePreset(owner));
@@ -843,14 +835,14 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
     if controller.is_fm6(owner) {
         if ui
             .small_button("Import .syx…")
-            .on_hover_text("Import a SysEx voice or a bank of 32 voices as user presets")
+            .hint("Import a SysEx voice or a bank of 32 voices as user presets")
             .clicked()
         {
             actions.push(Action::OpenSysexDialog(owner, false));
         }
         if ui
             .small_button("Export .syx…")
-            .on_hover_text("Save the current voice as a SysEx file")
+            .hint("Save the current voice as a SysEx file")
             .clicked()
         {
             actions.push(Action::OpenSysexDialog(owner, true));

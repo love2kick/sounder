@@ -16,6 +16,7 @@ use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, MAX_CURV
 
 use super::actions::Action;
 use crate::controller::ValueScale;
+use crate::gui::info::Hint;
 
 /// The radius of a point in points.
 const POINT_RADIUS: f32 = 4.0;
@@ -373,7 +374,7 @@ fn lane_background(
         "Double-click to add a point. Drag a point to move it. Ctrl+click selects points, \
          Shift+drag selects a range, Alt+drag on a segment bends it."
     };
-    background.on_hover_text(if lane.overridden {
+    background.hint(if lane.overridden {
         format!("Off: a manual change overrides this lane. {help}")
     } else {
         help.to_owned()
@@ -427,7 +428,7 @@ fn lane_point(
             Id::unique(("lane point", owner, target, index)),
             Sense::click_and_drag(),
         )
-        .on_hover_text(scale.format(shown.1));
+        .hint(scale.format(shown.1));
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }

@@ -7,9 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Ui};
-use sounder_io::export::WavFormat;
+use sounder_io::export::{FileType, WavFormat};
 
-use crate::project_io::ExportRange;
+use crate::gui::info::Hint;
+use crate::project_io::{ExportContent, ExportRange};
 
 /// The longest export tail in seconds.
 const MAX_TAIL_SECONDS: f64 = 60.0;
@@ -31,6 +32,10 @@ pub enum FileRequest {
     Collect,
     /// Show the export settings.
     ExportWindow,
+    /// Start a new project from a template file.
+    NewFromTemplate(PathBuf),
+    /// Ask for a name and save the project as a template.
+    SaveTemplate,
 }
 
 /// An action that waits for the answer about unsaved changes.
@@ -42,6 +47,8 @@ pub enum Pending {
     New,
     /// Open a project: this file, or a file from the dialog (`None`).
     Open(Option<PathBuf>),
+    /// Start a new project from a template file.
+    Template(PathBuf),
 }
 
 /// The answer about unsaved changes.
@@ -64,29 +71,61 @@ pub enum MissingAnswer {
     Skip,
 }
 
+/// The range choice of the export window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeChoice {
+    /// The arrangement.
+    #[default]
+    Arrangement,
+    /// The loop range.
+    Loop,
+    /// The bars of [`ExportForm::bars`].
+    Bars,
+}
+
 /// The export settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportForm {
     /// Tells if the export window is open.
     pub open: bool,
+    /// The file type.
+    pub file_type: FileType,
     /// The sample format.
     pub format: WavFormat,
-    /// The range.
-    pub range: ExportRange,
+    /// Tells if integer formats get dither.
+    pub dither: bool,
+    /// The range choice.
+    pub range: RangeChoice,
+    /// The first and the last bar of the bar range (from 1).
+    pub bars: (u64, u64),
     /// The tail after the range in seconds.
     pub tail_seconds: f64,
-    /// Tells if the export makes one file for each track.
-    pub stems: bool,
+    /// What the export renders.
+    pub content: ExportContent,
 }
 
 impl Default for ExportForm {
     fn default() -> Self {
         Self {
             open: false,
+            file_type: FileType::default(),
             format: WavFormat::default(),
-            range: ExportRange::default(),
+            dither: false,
+            range: RangeChoice::default(),
+            bars: (1, 4),
             tail_seconds: crate::console::DEFAULT_EXPORT_TAIL,
-            stems: false,
+            content: ExportContent::default(),
+        }
+    }
+}
+
+impl ExportForm {
+    /// The export range of the form.
+    pub fn range(&self) -> ExportRange {
+        match self.range {
+            RangeChoice::Arrangement => ExportRange::Arrangement,
+            RangeChoice::Loop => ExportRange::Loop,
+            RangeChoice::Bars => ExportRange::Bars(self.bars.0, self.bars.1.max(self.bars.0)),
         }
     }
 }
@@ -104,6 +143,10 @@ pub struct FileUi {
     pub title: String,
     /// The recent projects, read when the menu opens.
     pub recent: Vec<PathBuf>,
+    /// The templates, read when the menu opens.
+    pub templates: Vec<PathBuf>,
+    /// The name in the "Save as template" window while it is open.
+    pub template_name: Option<String>,
 }
 
 /// Give the window title: the project name, with `*` for unsaved changes.
@@ -117,6 +160,20 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
     let mut request = None;
     egui::MenuBar::new().ui(ui, |ui| {
         let response = ui.menu_button("File", |ui| {
+            ui.menu_button("New from template", |ui| {
+                if file.templates.is_empty() {
+                    ui.weak("No templates. Use \"Save as template…\".");
+                }
+                for path in &file.templates {
+                    if ui
+                        .button(template_label(path))
+                        .hint(path.display().to_string())
+                        .clicked()
+                    {
+                        request = Some(FileRequest::NewFromTemplate(path.clone()));
+                    }
+                }
+            });
             let mut item = |ui: &mut Ui, label: &str, shortcut: &str, value: FileRequest| {
                 let button = egui::Button::new(label).shortcut_text(shortcut);
                 if ui.add(button).clicked() {
@@ -132,7 +189,7 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
                 for path in &file.recent {
                     if ui
                         .button(path_label(path))
-                        .on_hover_text(path.display().to_string())
+                        .hint(path.display().to_string())
                         .clicked()
                     {
                         request = Some(FileRequest::OpenPath(path.clone()));
@@ -149,11 +206,13 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi) -> Option<FileRequest> {
             item(ui, "Save", "Ctrl+S", FileRequest::Save);
             item(ui, "Save as…", "Ctrl+Shift+S", FileRequest::SaveAs);
             item(ui, "Collect and save…", "", FileRequest::Collect);
+            item(ui, "Save as template…", "", FileRequest::SaveTemplate);
             ui.separator();
             item(ui, "Export…", "", FileRequest::ExportWindow);
         });
         if response.response.clicked() {
             file.recent = crate::project_io::recent_projects();
+            file.templates = crate::project_io::templates();
         }
     });
     request
@@ -165,6 +224,58 @@ fn path_label(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// Give the name of a template for a menu: the file name without the extension.
+fn template_label(path: &Path) -> String {
+    path.file_stem().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// Show the "Save as template" window. Gives the name when the user pushes "Save".
+pub fn template_window(ctx: &egui::Context, name: &mut Option<String>) -> Option<String> {
+    let mut result = None;
+    let mut close = false;
+    if let Some(text) = name.as_mut() {
+        egui::Modal::new(egui::Id::unique("save-template")).show(ctx, |ui| {
+            ui.heading("Save as template");
+            ui.label("The template keeps the tracks, devices, clips and settings of this project.");
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                ui.text_edit_singleline(text).request_focus();
+            });
+            let mut default = text == crate::project_io::DEFAULT_TEMPLATE;
+            if ui
+                .checkbox(
+                    &mut default,
+                    "Use it for each new project (the name \"Default\")",
+                )
+                .changed()
+            {
+                *text = if default {
+                    crate::project_io::DEFAULT_TEMPLATE.to_owned()
+                } else {
+                    String::new()
+                };
+            }
+            ui.horizontal(|ui| {
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.button("Save").clicked() || enter) && !text.trim().is_empty() {
+                    result = Some(text.trim().to_owned());
+                    close = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    }
+    if close {
+        *name = None;
+    }
+    result
 }
 
 /// Show the export window. Gives `true` when the user pushes "Export…".
@@ -179,19 +290,75 @@ pub fn export_window(ctx: &egui::Context, form: &mut ExportForm, running: Option
         .collapsible(false)
         .show(ctx, |ui| {
             egui::Grid::new("export").num_columns(2).show(ui, |ui| {
-                ui.label("Format");
+                ui.label("File type");
                 ui.horizontal(|ui| {
-                    for format in WavFormat::ALL {
-                        ui.selectable_value(&mut form.format, format, format.to_string());
+                    for file_type in FileType::ALL {
+                        ui.selectable_value(&mut form.file_type, file_type, file_type.to_string());
                     }
                 });
                 ui.end_row();
-                ui.label("Range");
+                ui.label("Format");
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut form.range, ExportRange::Arrangement, "Arrangement")
-                        .on_hover_text("From the start to the end of the last clip");
-                    ui.selectable_value(&mut form.range, ExportRange::Loop, "Loop")
-                        .on_hover_text("The loop range of the transport");
+                    for format in WavFormat::ALL {
+                        let allowed =
+                            form.file_type == FileType::Wav || format != WavFormat::Float32;
+                        ui.add_enabled_ui(allowed, |ui| {
+                            ui.selectable_value(&mut form.format, format, format.to_string())
+                        })
+                        .response
+                        .on_disabled_hover_text("FLAC has no float samples");
+                    }
+                });
+                if form.file_type == FileType::Flac && form.format == WavFormat::Float32 {
+                    form.format = WavFormat::Int24;
+                }
+                ui.end_row();
+                ui.label("Dither");
+                ui.add_enabled(
+                    form.format != WavFormat::Float32,
+                    egui::Checkbox::new(&mut form.dither, "TPDF dither"),
+                )
+                .hint(
+                    "Add low noise before the rounding to 16 or 24 bits. \
+                     Use it for the last export of a mix to 16 bits.",
+                );
+                ui.end_row();
+                ui.label("Files");
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut form.content, ExportContent::Mix, "The mix");
+                    ui.radio_value(
+                        &mut form.content,
+                        ExportContent::Stems,
+                        "One file for each track (stems)",
+                    )
+                    .hint(
+                        "Stems have no master effects and no limiter: together they give the mix",
+                    );
+                    ui.radio_value(
+                        &mut form.content,
+                        ExportContent::SessionClips,
+                        "One file for each session clip",
+                    )
+                    .hint(
+                        "Each clip of the Session view plays one time with the effects of its track",
+                    );
+                });
+                ui.end_row();
+                ui.label("Range");
+                ui.add_enabled_ui(form.content != ExportContent::SessionClips, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut form.range, RangeChoice::Arrangement, "Arrangement")
+                            .hint("From the start to the end of the last clip");
+                        ui.selectable_value(&mut form.range, RangeChoice::Loop, "Loop")
+                            .hint("The loop range of the transport");
+                        ui.selectable_value(&mut form.range, RangeChoice::Bars, "Bars");
+                        if form.range == RangeChoice::Bars {
+                            ui.add(egui::DragValue::new(&mut form.bars.0).range(1..=9_999));
+                            ui.label("to");
+                            let first = form.bars.0;
+                            ui.add(egui::DragValue::new(&mut form.bars.1).range(first..=9_999));
+                        }
+                    });
                 });
                 ui.end_row();
                 ui.label("Tail");
@@ -201,13 +368,7 @@ pub fn export_window(ctx: &egui::Context, form: &mut ExportForm, running: Option
                         .speed(0.1)
                         .suffix(" s"),
                 )
-                .on_hover_text("The time after the range for the end of the reverb and the delay");
-                ui.end_row();
-                ui.label("Files");
-                ui.checkbox(&mut form.stems, "One file for each track (stems)")
-                    .on_hover_text(
-                        "Stems have no master effects and no limiter: together they give the mix",
-                    );
+                .hint("The time after the range for the end of the reverb and the delay");
                 ui.end_row();
             });
             ui.separator();
@@ -293,7 +454,7 @@ pub fn missing_window(ctx: &egui::Context, files: &[PathBuf]) -> Option<MissingA
             ui.add_space(4.0);
             if ui
                 .button("Skip")
-                .on_hover_text("Keep the clips silent. A save keeps their paths.")
+                .hint("Keep the clips silent. A save keeps their paths.")
                 .clicked()
             {
                 answer = Some(MissingAnswer::Skip);
@@ -315,13 +476,18 @@ mod tests {
     #[test]
     fn path_label_is_the_file_name() {
         assert_eq!(path_label(Path::new("/music/song.sounder")), "song.sounder");
+        assert_eq!(template_label(Path::new("/t/Default.sounder")), "Default");
     }
 
     #[test]
     fn export_form_defaults() {
-        let form = ExportForm::default();
+        let mut form = ExportForm::default();
         assert_eq!(form.format, WavFormat::Int24);
-        assert_eq!(form.range, ExportRange::Arrangement);
-        assert!(!form.open && !form.stems);
+        assert_eq!(form.range(), ExportRange::Arrangement);
+        assert_eq!(form.content, ExportContent::Mix);
+        assert!(!form.open && !form.dither);
+        form.range = RangeChoice::Bars;
+        form.bars = (5, 3);
+        assert_eq!(form.range(), ExportRange::Bars(5, 5));
     }
 }
