@@ -22,8 +22,7 @@ use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
-    Expression, Glide, SynthDef, SynthEngine, db_to_gain, export_synth, note_frequency,
-    set_smoothed,
+    Expression, Glide, SynthDef, SynthEngine, db_to_gain, note_frequency, set_smoothed,
 };
 
 use crate::arp::{ArpEvent, ArpMode, ArpSettings, Arpeggiator, HeldKeys, Priority};
@@ -558,8 +557,6 @@ impl SynthDef for Mono {
         MonoEngine::new(sample_rate)
     }
 }
-
-export_synth!(Mono);
 
 /// The time of the cutoff and volume ramps in seconds.
 const RAMP_SECONDS: f32 = 0.02;

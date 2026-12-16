@@ -56,7 +56,9 @@ pub fn db_to_gain(db: f32) -> f32 {
 
 /// Export the CLAP entry of the synth `$def` (a type that implements [`SynthDef`]).
 ///
-/// Use it one time in the library of a plugin crate (`crate-type = ["cdylib", "rlib"]`).
+/// Use it one time in a `cdylib` crate of its own (the `crates/sounder-<name>-clap` crates). A
+/// library that other crates link must not use it: the `clap_entry` symbols of
+/// two synths clash in one program.
 #[macro_export]
 macro_rules! export_synth {
     ($def:ty) => {

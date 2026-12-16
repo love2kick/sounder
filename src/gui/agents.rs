@@ -61,12 +61,9 @@ impl AgentsUi {
     /// Make the state for the allowed folders of the settings.
     pub fn new(settings: &Settings) -> Self {
         Self {
-            agent: Agent::new(
-                Roots {
-                    allowed: settings.agent_paths.clone(),
-                },
-                None,
-            ),
+            agent: Agent::new(Roots {
+                allowed: settings.agent_paths.clone(),
+            }),
             running: None,
             failed: None,
             show_panel: false,

@@ -18,7 +18,7 @@ use clack_host::prelude::PluginEntry;
 use serde::{Deserialize, Serialize};
 use sounder_model::PluginFormat;
 
-use crate::{PluginError, load_entry, vst3};
+use crate::{PluginError, builtin, load_entry, vst3};
 
 /// The command line flag that makes the program scan one file and stop. It
 /// scans CLAP and VST3 files.
@@ -69,6 +69,7 @@ pub struct ScanError {
 pub struct Catalog {
     plugins: Vec<PluginInfo>,
     errors: Vec<ScanError>,
+    duplicates: Vec<PathBuf>,
 }
 
 impl Catalog {
@@ -76,7 +77,7 @@ impl Catalog {
     pub fn from_plugins(plugins: Vec<PluginInfo>) -> Self {
         Self {
             plugins,
-            errors: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -88,6 +89,11 @@ impl Catalog {
     /// The files that the scan could not read.
     pub fn errors(&self) -> &[ScanError] {
         &self.errors
+    }
+
+    /// The plugin files that Sounder does not use: their plugins are built-in plugins.
+    pub fn duplicates(&self) -> &[PathBuf] {
+        &self.duplicates
     }
 
     /// Find a plugin by its ID.
@@ -261,6 +267,21 @@ pub fn describe_entry(entry: &PluginEntry, path: &Path) -> Result<Vec<PluginInfo
     Ok(plugins)
 }
 
+/// Give the descriptions of the built-in plugins. A plugin that fails is logged and left out.
+fn builtin_plugins() -> Vec<PluginInfo> {
+    builtin::plugins()
+        .iter()
+        .filter_map(|plugin| {
+            let path = plugin.path();
+            let described = load_entry(path).and_then(|entry| describe_entry(&entry, path));
+            described
+                .inspect_err(|error| tracing::error!(%error, "A built-in plugin did not load"))
+                .ok()
+        })
+        .flatten()
+        .collect()
+}
+
 /// Scan one file and give the result as text for the parent process.
 ///
 /// The program calls this for [`SCAN_FLAG`] and writes the text to its output.
@@ -344,10 +365,21 @@ pub fn scan_with(
         write_cache(path, &entries);
     }
 
-    let mut catalog = Catalog::default();
+    let mut catalog = Catalog {
+        plugins: builtin_plugins(),
+        ..Catalog::default()
+    };
     for entry in entries {
         match entry.result {
-            Ok(plugins) => catalog.plugins.extend(plugins),
+            Ok(plugins) => {
+                let (copies, plugins): (Vec<_>, Vec<_>) = plugins
+                    .into_iter()
+                    .partition(|p| catalog.plugins.iter().any(|b| b.id == p.id));
+                if !copies.is_empty() {
+                    catalog.duplicates.push(entry.path);
+                }
+                catalog.plugins.extend(plugins);
+            }
             Err(message) => catalog.errors.push(ScanError {
                 path: entry.path,
                 message,

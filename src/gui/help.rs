@@ -75,6 +75,7 @@ impl HelpUi {
             .open(&mut open)
             .default_size([620.0, 480.0])
             .show(ctx, |ui| {
+                ui.weak(format!("Sounder {}", env!("CARGO_PKG_VERSION")));
                 ui.horizontal_wrapped(|ui| {
                     for tab in tabs() {
                         ui.selectable_value(&mut self.tab, tab, tab);

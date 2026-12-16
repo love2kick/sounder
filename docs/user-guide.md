@@ -37,9 +37,9 @@ tells developers how Sounder works inside.
 
 The folder has the program, the `demo`, `plugins` and `presets` folders and
 this guide. Keep these folders next to the program: Sounder finds the demo
-project, its synth plugins and their factory presets there. The samples of
-the Workstation synth are in `plugins/Workstation.samples`: keep this folder
-next to `Workstation.clap`.
+project, the factory presets and the samples of the Workstation synth
+(`plugins/Workstation.samples`) there. The synths of Sounder are part of the
+program. The `.clap` files in `plugins` are for other hosts.
 
 The program needs these system libraries. Most desktops have them:
 
@@ -53,9 +53,10 @@ The program needs these system libraries. Most desktops have them:
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Build and start: `cargo run --release`.
-4. To use the synth plugins of Sounder (Sketch, Mono, Supernova, FM6 and Workstation), build them
-   first: `scripts/build-plugins.sh release`. The script puts them into
-   `target/release/plugins`, and Sounder finds them there.
+4. The synths of Sounder (Sketch, Mono, Supernova, FM6 and Workstation) are
+   part of the program. No extra build step is necessary. To use them in
+   another host, build the `.clap` files: `scripts/build-plugins.sh release`.
+   The script puts them into `target/release/plugins`.
 
 To make a package like the release package, run `scripts/package.sh`. The
 package is in `target/package`.
@@ -224,7 +225,8 @@ The list has these commands:
 - All console commands (see [Console commands](#console-commands)). A console
   command puts its name into the field after `>`. Type the arguments, then
   press Enter. A text that starts with `>` runs as a console line, for example
-  `> tempo 128`. Lists and other answers of the console go to the terminal.
+  `> tempo 128`. A command with an answer (for example `tracks`, `pos` or
+  `info`) opens a window with the answer.
 
 ### Messages and toasts
 
@@ -358,7 +360,7 @@ field. Drag its right edge to make it wider.
 |---------------|--------------------------------------------------------------------|
 | Favorites     | The items that you marked (right-click → "Add to favorites"). A favorite has a ★. |
 | Recent        | The items that you added last, the newest first.                   |
-| Instruments   | Synth, Sampler, Drum machine, Instrument rack, Synth (classic). The Sounder synth plugins are in the subgroup "Sounder synths". If they are not built, a line gives the build command with a "Copy the command" button. |
+| Instruments   | Synth, Sampler, Drum machine, Instrument rack, Synth (classic). The Sounder synth plugins are in the subgroup "Sounder synths". They are part of the program. |
 | MIDI effects  | Arpeggiator, Chord, Scale, Note length, Velocity, Random.          |
 | Audio effects | EQ, Compressor, Delay, Reverb, Filter, Utility.                    |
 | Plugins       | The CLAP instruments and effects, with the vendor.                 |
@@ -1626,9 +1628,9 @@ The instrument box of a MIDI track has two rows under its title:
 Sounder hosts CLAP plugins: effects in a device chain and instruments on
 MIDI tracks.
 
-- At the start, Sounder searches these folders and their sub-folders for
-  `.clap` files: the `plugins` folder next to the program (the synth plugins
-  of Sounder), the folders in `CLAP_PATH`, then `~/.clap`,
+- The synths of Sounder are built in: they need no file. At the start,
+  Sounder searches these folders and their sub-folders for `.clap` files:
+  the folders in `CLAP_PATH`, then `~/.clap`,
   `/usr/lib/clap` and `/usr/local/lib/clap` (Linux). On macOS:
   `~/Library/Audio/Plug-Ins/CLAP` and `/Library/Audio/Plug-Ins/CLAP`. On
   Windows: `%COMMONPROGRAMFILES%\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
@@ -1751,7 +1753,10 @@ Presets:
 - A preset load is one undo step. The preset name shows in the menu until
   Sounder stops.
 
-Synth plugins of Sounder:
+Synth plugins of Sounder. They are part of the program: they are always in
+the browser, and a project with them opens on each computer with Sounder.
+Settings → Plugins shows a `.clap` file of one of these synths in a plugin
+folder as "Not used".
 
 | Plugin | Sound |
 |--------|-------|
@@ -2015,7 +2020,7 @@ programs do not play.
 start with "Combi"). Load them in the preset bar of the device panel.
 
 **Samples.** The samples are in `plugins/Workstation.samples` next to the
-plugin file (in the package and after `scripts/build-plugins.sh`). If
+program (in the package and after `scripts/build-plugins.sh`). If
 Workstation does not find this folder, it uses the `samples` folder of its
 source code. Without samples, Workstation plays silence. The samples are CC0
 recordings of the VSCO 2 Community Edition and synthesized sounds, not the
@@ -2746,7 +2751,10 @@ command in their MCP configuration, for example:
 { "mcpServers": { "sounder": { "command": "/path/to/sounder", "args": ["--mcp"] } } }
 ```
 
-`--mcp` needs Linux or macOS.
+`--mcp` works on Linux and macOS. The Windows build has the mode too, but it
+is not tested. On Windows, a plugin that writes text to the standard output
+can break the connection: if the agent loses the connection, use the server
+in the window.
 
 **With the window.** You see what the agent does, and you can undo it.
 

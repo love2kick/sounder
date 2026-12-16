@@ -268,6 +268,8 @@ struct SounderApp {
     /// All messages for the user, the newest last.
     log: VecDeque<Notice>,
     show_log: bool,
+    /// The last console line of the palette with a printed answer, and the answer.
+    console_answer: Option<(String, String)>,
     /// The result of an open file dialog.
     dialog: Option<Receiver<DialogResult>>,
     view: View,
@@ -333,6 +335,7 @@ impl SounderApp {
             last_frame: Instant::now(),
             log: VecDeque::new(),
             show_log: false,
+            console_answer: None,
             dialog: None,
             view: View::from_env(),
             session: SessionUi::default(),
@@ -1088,7 +1091,10 @@ impl SounderApp {
             }
             Some(palette::Choice::Console(line)) => {
                 match crate::console_app::run_window_line(controller, &line) {
-                    Ok(()) => self.add_notice(Notice {
+                    Ok(answer) if !answer.trim().is_empty() => {
+                        self.console_answer = Some((line, answer));
+                    }
+                    Ok(_) => self.add_notice(Notice {
                         kind: NoticeKind::Info,
                         text: format!("Console: {line}"),
                     }),
@@ -1394,6 +1400,26 @@ impl SounderApp {
             self.toast = None;
         } else {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+        }
+    }
+
+    /// Show the printed answer of the last console line of the palette.
+    fn console_window(&mut self, ctx: &egui::Context) {
+        let Some((line, answer)) = &self.console_answer else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(format!("> {line}"))
+            .id(egui::Id::unique("console answer"))
+            .open(&mut open)
+            .default_size([560.0, 320.0])
+            .show(ctx, |ui| {
+                egui::ScrollArea::both().show(ui, |ui| {
+                    ui.label(egui::RichText::new(answer).monospace());
+                });
+            });
+        if !open {
+            self.console_answer = None;
         }
     }
 
@@ -1737,6 +1763,7 @@ impl eframe::App for SounderApp {
         self.rename_window(&ctx, &mut actions);
         self.toast_area(&ctx, &mut actions);
         self.log_window(&ctx);
+        self.console_window(&ctx);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
         self.whats_new_window(&ctx);
@@ -1791,8 +1818,10 @@ impl eframe::App for SounderApp {
         );
         self.show_midi = show_midi;
         drop_overlay(&ctx);
-        if let Some(shot) = &mut self.screenshot {
-            shot.update(&ctx);
+        if let Some(shot) = &mut self.screenshot
+            && shot.update(&ctx)
+        {
+            self.file.allow_close = true;
         }
 
         for action in actions {

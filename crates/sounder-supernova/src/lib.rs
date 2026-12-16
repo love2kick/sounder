@@ -30,7 +30,7 @@ use sounder_synths::arp::{self, ArpEvent, ArpMode, ArpSettings, Arpeggiator, Hel
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
-    export_synth, note_frequency, set_smoothed,
+    note_frequency, set_smoothed,
 };
 
 use crate::filter::{FilterType, VoiceFilter};
@@ -817,8 +817,6 @@ impl SynthDef for Supernova {
         SupernovaEngine::new(sample_rate)
     }
 }
-
-export_synth!(Supernova);
 
 /// The time of the cutoff and volume ramps in seconds.
 const RAMP_SECONDS: f32 = 0.02;

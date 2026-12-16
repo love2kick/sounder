@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use sounder_dsp::{Adsr, Lfo, LfoShape, TransportInfo, constant_power_pan};
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
-use sounder_synths::{Expression, SynthDef, SynthEngine, db_to_gain, export_synth};
+use sounder_synths::{Expression, SynthDef, SynthEngine, db_to_gain};
 
 use crate::effects::{EFFECT_TYPES, EffectSlot, ROUTINGS, process_pair};
 use crate::programs::{PROGRAMS, TIMBRE_STEPS};
@@ -354,8 +354,6 @@ impl SynthDef for Workstation {
         samples::set_bundle_path(path);
     }
 }
-
-export_synth!(Workstation);
 
 /// Give the state text of a factory preset (a program or a combi).
 pub fn preset_state(changes: &[(u32, f64)]) -> String {

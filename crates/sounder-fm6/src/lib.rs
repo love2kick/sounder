@@ -25,7 +25,7 @@ use sounder_dsp::{SmoothedValue, TransportInfo};
 use sounder_synths::params::{ParamSpec, encode_extra, encode_state};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
-    export_synth, note_frequency, set_smoothed,
+    note_frequency, set_smoothed,
 };
 
 use crate::algorithms::{ALGORITHMS, Operators, feedback_amount};
@@ -388,8 +388,6 @@ impl SynthDef for Fm6 {
         Fm6Engine::new(sample_rate)
     }
 }
-
-export_synth!(Fm6);
 
 /// The number of frames between two updates of the envelopes, pitches and gains.
 const CONTROL_FRAMES: usize = 16;

@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "UNLICENSED"
@@ -93,6 +93,11 @@ sounder-io.workspace = true
 sounder-plugin.workspace = true
 sounder-ui.workspace = true
 sounder-fm6.workspace = true
+sounder-mono.workspace = true
+sounder-sketch.workspace = true
+sounder-supernova.workspace = true
+sounder-synths.workspace = true
+sounder-workstation.workspace = true
 
 anyhow.workspace = true
 rtrb.workspace = true

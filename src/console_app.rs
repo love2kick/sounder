@@ -25,9 +25,9 @@ const TICK: Duration = Duration::from_millis(50);
 /// Run the console until the user types `quit` or closes the console input.
 pub fn run(mut controller: Controller) {
     let lines = spawn_console_reader();
-    println!("Type `help` to see the commands.");
+    say!("Type `help` to see the commands.");
     if let Some(autosave) = controller.recovery() {
-        println!(
+        say!(
             "Sounder did not stop correctly. An autosave exists: {}. Type `recover` to open it, or `discard` to delete it.",
             autosave.display()
         );
@@ -52,8 +52,8 @@ pub fn run(mut controller: Controller) {
 fn print_notices(controller: &mut Controller) {
     for notice in controller.take_notices() {
         match notice.kind {
-            NoticeKind::Info => println!("{}", notice.text),
-            NoticeKind::Error => println!("Error: {}", notice.text),
+            NoticeKind::Info => say!("{}", notice.text),
+            NoticeKind::Error => say!("Error: {}", notice.text),
         }
     }
 }
@@ -64,14 +64,14 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         Ok(Some(command)) => command,
         Ok(None) => return true,
         Err(message) => {
-            println!("{message}");
+            say!("{message}");
             return true;
         }
     };
     if matches!(command, ConsoleCommand::Quit) {
         if controller.is_dirty() && !*quit_warned {
             *quit_warned = true;
-            println!(
+            say!(
                 "The project has unsaved changes. Type `save`, or `quit` again to stop without a save."
             );
             return true;
@@ -79,25 +79,28 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         return false;
     }
     if let Err(message) = execute(controller, command) {
-        println!("{message}");
+        say!("{message}");
     }
     true
 }
 
 /// Run one console line from the command palette of the window.
 ///
-/// The answers of the commands that show lists go to the terminal. The
+/// Gives the printed answer of the command (empty for most commands). The
 /// notices of the controller show in the window.
 ///
 /// # Errors
 ///
 /// Gives the text of a parse error or of a failed command. `quit` is an
 /// error: the window closes Sounder.
-pub fn run_window_line(controller: &mut Controller, line: &str) -> Result<(), String> {
+pub fn run_window_line(controller: &mut Controller, line: &str) -> Result<String, String> {
     match console::parse(line)? {
-        None => Ok(()),
+        None => Ok(String::new()),
         Some(ConsoleCommand::Quit) => Err("Close the window to stop Sounder.".to_owned()),
-        Some(command) => execute(controller, command),
+        Some(command) => {
+            let (result, text) = crate::console_out::capture(|| execute(controller, command));
+            result.map(|()| text)
+        }
     }
 }
 
@@ -140,7 +143,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Load(path) => {
             let text = format!("Loading {} ...", path.display());
-            controller.load(path).map(|()| println!("{text}"))
+            controller.load(path).map(|()| say!("{text}"))
         }
         ConsoleCommand::Tracks => {
             views::print_tracks(
@@ -153,14 +156,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Remove(id) => controller.remove_track(id),
         ConsoleCommand::AudioTrack => controller
             .add_track(NewTrack::Audio, None)
-            .map(|id| println!("Track {id}: audio.")),
+            .map(|id| say!("Track {id}: audio.")),
         ConsoleCommand::DuplicateTrack(id) => controller
             .duplicate_track(id)
-            .map(|copy| println!("Track {copy}: a copy of track {id}.")),
+            .map(|copy| say!("Track {copy}: a copy of track {id}.")),
         ConsoleCommand::Rename(id, name) => controller.rename_track(id, &name),
         ConsoleCommand::GroupTracks(tracks) => controller
             .group_tracks(&tracks)
-            .map(|id| println!("Track {id}: a group track.")),
+            .map(|id| say!("Track {id}: a group track.")),
         ConsoleCommand::Ungroup(group) => controller.ungroup(group),
         ConsoleCommand::Fold(group, folded) => controller.set_folded(group, folded),
         ConsoleCommand::Output(track, output) => controller.set_track_output(track, output),
@@ -205,21 +208,21 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 SceneChoice::Up => controller.move_scene_selection(-1),
                 SceneChoice::Down => controller.move_scene_selection(1),
             }
-            println!("Scene {} is selected.", controller.selected_scene() + 1);
+            say!("Scene {} is selected.", controller.selected_scene() + 1);
             Ok(())
         }
         ConsoleCommand::InsertScene(scene) => controller
             .insert_scene(scene)
-            .map(|index| println!("Scene {} inserted.", index + 1)),
+            .map(|index| say!("Scene {} inserted.", index + 1)),
         ConsoleCommand::DuplicateScene(scene) => controller
             .duplicate_scene(scene)
-            .map(|copy| println!("Scene {}: a copy of scene {}.", copy + 1, scene + 1)),
+            .map(|copy| say!("Scene {}: a copy of scene {}.", copy + 1, scene + 1)),
         ConsoleCommand::MoveScene(from, to) => controller.move_scene(from, to),
         ConsoleCommand::RemoveScene(scene) => controller.remove_scene(scene),
         ConsoleCommand::RenameScene(scene, name) => controller.rename_scene(scene, &name),
         ConsoleCommand::CaptureScene => controller
             .capture_scene()
-            .map(|scene| println!("Scene {} has the clips that play.", scene + 1)),
+            .map(|scene| say!("Scene {} has the clips that play.", scene + 1)),
         ConsoleCommand::Scenes => {
             views::print_scenes(controller);
             Ok(())
@@ -253,7 +256,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::PasteSlot(track, scene) => controller.paste_slot(track, scene),
         ConsoleCommand::DuplicateSlot(track, scene) => controller
             .duplicate_slot(track, scene)
-            .map(|copy| println!("The copy is in scene {}.", copy + 1)),
+            .map(|copy| say!("The copy is in scene {}.", copy + 1)),
         ConsoleCommand::MoveSlot(from, to, copy) => controller.move_slot(from, to, copy),
         ConsoleCommand::LearnScene(choice) => {
             let target = match choice {
@@ -263,7 +266,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 SceneChoice::Down => controller::LearnTarget::SceneDown,
             };
             controller.start_learn(target);
-            println!("Press a MIDI button for the {target}.");
+            say!("Press a MIDI button for the {target}.");
             Ok(())
         }
         ConsoleCommand::StopClip(track) => {
@@ -280,14 +283,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::AddScene(name) => {
             let scene = controller.add_scene(&name);
-            println!("Scene {} added.", scene + 1);
+            say!("Scene {} added.", scene + 1);
             Ok(())
         }
         ConsoleCommand::LoadSlot(track, scene, path) => {
             let text = format!("Loading {} ...", path.display());
             controller
                 .load_into_slot(path, track, scene, true)
-                .map(|()| println!("{text}"))
+                .map(|()| say!("{text}"))
         }
         ConsoleCommand::SlotMode(track, scene, mode) => {
             controller.set_slot_mode(track, scene, mode)
@@ -304,7 +307,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             let text = format!("Loading {} ...", path.display());
             controller
                 .add_clip_from_file(track, path, start)
-                .map(|()| println!("{text}"))
+                .map(|()| say!("{text}"))
         }
         ConsoleCommand::Move(id, position, track) => {
             let start = position.ticks(controller.settings().time_signature);
@@ -322,17 +325,17 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             let at = position.ticks(controller.settings().time_signature);
             controller
                 .split_clip(id, at)
-                .map(|right| println!("New clip {right}."))
+                .map(|right| say!("New clip {right}."))
         }
         ConsoleCommand::Duplicate(id) => controller
             .duplicate_clip(id)
-            .map(|copy| println!("New clip {copy}.")),
+            .map(|copy| say!("New clip {copy}.")),
         ConsoleCommand::Copy(id) => controller.copy_clip(id),
         ConsoleCommand::Paste(track, position) => {
             let at = position.ticks(controller.settings().time_signature);
             controller
                 .paste_clip(track, at)
-                .map(|copy| println!("New clip {copy}."))
+                .map(|copy| say!("New clip {copy}."))
         }
         ConsoleCommand::Delete(id) => controller.delete_clip(id),
         ConsoleCommand::ClipLoop(id, bars) => {
@@ -351,8 +354,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Scale(None) => {
             match controller.project().song().scale {
-                Some(scale) => println!("Project scale: {}", scale.name()),
-                None => println!("The project has no scale. The tools use C major."),
+                Some(scale) => say!("Project scale: {}", scale.name()),
+                None => say!("The project has no scale. The tools use C major."),
             }
             Ok(())
         }
@@ -426,7 +429,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::ExportMidi(clip, path) => controller
             .export_midi_clip(clip, &path)
-            .map(|path| println!("Saved {}.", path.display())),
+            .map(|path| say!("Saved {}.", path.display())),
         ConsoleCommand::LoadKit(track, path) => controller.load_kit(track, &path),
         ConsoleCommand::SaveKit(track, path) => controller.save_kit(track, &path),
         ConsoleCommand::NewClip(track, scene) => controller.insert_midi_clip(track, scene),
@@ -454,8 +457,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.reenable_automation();
             Ok(())
         }
-        ConsoleCommand::Undo => controller.undo().map(|label| println!("Undo: {label}.")),
-        ConsoleCommand::Redo => controller.redo().map(|label| println!("Redo: {label}.")),
+        ConsoleCommand::Undo => controller.undo().map(|label| say!("Undo: {label}.")),
+        ConsoleCommand::Redo => controller.redo().map(|label| say!("Redo: {label}.")),
         ConsoleCommand::ArrangementRecord(on) => controller.set_arrangement_record(on),
         ConsoleCommand::Gain(target, gain) => {
             controller.set_channel(target, ChannelParam::Volume(gain))
@@ -474,7 +477,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 .return_track(id)
                 .map(|r| r.name.clone())
                 .unwrap_or_default();
-            println!("Return track {id}: {name}.");
+            say!("Return track {id}: {name}.");
             Ok(())
         }
         ConsoleCommand::RemoveReturn(id) => controller.remove_return(id),
@@ -487,12 +490,12 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Fx(target) => views::print_fx(controller.project(), target),
         ConsoleCommand::AddFx(target, kind) => controller
             .insert_device(target, None, &DeviceChoice::Builtin(kind))
-            .map(|id| println!("Device {id}: {} on {target}.", kind.name())),
+            .map(|id| say!("Device {id}: {} on {target}.", kind.name())),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
         ConsoleCommand::Rack(owner) => views::print_rack(controller.project(), owner),
         ConsoleCommand::AddChain(owner) => controller
             .add_rack_chain(owner)
-            .map(|index| println!("Chain {} added.", index + 1)),
+            .map(|index| say!("Chain {} added.", index + 1)),
         ConsoleCommand::RemoveChain(owner, index) => controller.remove_rack_chain(owner, index),
         ConsoleCommand::ChainFx(owner, chain, kind) => controller
             .insert_chain_device(
@@ -500,7 +503,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 None,
                 &DeviceChoice::Builtin(kind),
             )
-            .map(|id| println!("Device {id}: {} in chain {}.", kind.name(), chain + 1)),
+            .map(|id| say!("Device {id}: {} in chain {}.", kind.name(), chain + 1)),
         ConsoleCommand::ChainSet(owner, chain, change) => {
             controller.change_rack_chain(owner, chain, change)
         }
@@ -511,7 +514,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 sounder_model::MacroTarget::Device(device, param),
             )
             .map(|()| {
-                println!(
+                say!(
                     "Macro {} controls parameter {} of {device}.",
                     index + 1,
                     param + 1
@@ -519,14 +522,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             }),
         ConsoleCommand::Group(id) => controller
             .group_into_rack(id)
-            .map(|rack| println!("Rack {rack} holds {id}.")),
+            .map(|rack| say!("Rack {rack} holds {id}.")),
         ConsoleCommand::PadFx(track, pad, kind) => controller
             .insert_chain_device(
                 sounder_model::ChainRef::Pad(track, pad),
                 None,
                 &DeviceChoice::Builtin(kind),
             )
-            .map(|id| println!("Device {id}: {} on pad {}.", kind.name(), pad + 1)),
+            .map(|id| say!("Device {id}: {} on pad {}.", kind.name(), pad + 1)),
         ConsoleCommand::Browse(query) => {
             let catalog = browse_catalog(controller);
             let mut found = 0;
@@ -538,7 +541,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     } else {
                         format!("{} / ", entry.group)
                     };
-                    println!(
+                    say!(
                         "{:>4}  {:<13} {group}{}",
                         number + 1,
                         category_name(&catalog, entry.category),
@@ -546,7 +549,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     );
                 }
             }
-            println!("{found} entries.");
+            say!("{found} entries.");
             Ok(())
         }
         ConsoleCommand::AddItem(number, track) => {
@@ -554,7 +557,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 let place = track.map_or(Place::NewTrack, Place::Track);
                 controller
                     .use_item(&item, place)
-                    .map(|()| println!("Done: {}.", item.key()))
+                    .map(|()| say!("Done: {}.", item.key()))
             })
         }
         ConsoleCommand::PreviewItem(number) => {
@@ -577,7 +580,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             plugin_id(controller, &plugin).and_then(|id| {
                 controller
                     .insert_device(target, None, &DeviceChoice::Plugin(id.clone()))
-                    .map(|device| println!("Device {device}: {id} on {target}."))
+                    .map(|device| say!("Device {device}: {id} on {target}."))
             })
         }
         ConsoleCommand::PluginTrack(plugin) => plugin_id(controller, &plugin).and_then(|id| {
@@ -586,7 +589,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     NewTrack::Midi(Some(InstrumentChoice::Plugin(id.clone()))),
                     None,
                 )
-                .map(|track| println!("Track {track}: {id} (armed)."))
+                .map(|track| say!("Track {track}: {id} (armed)."))
         }),
         ConsoleCommand::DeviceWindow(id) => {
             controller.open_plugin_window(sounder_plugin::Owner::Device(id))
@@ -597,19 +600,19 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             } else {
                 "the Sounder process"
             };
-            println!("The plugin runs in {place}.");
+            say!("The plugin runs in {place}.");
         }),
         ConsoleCommand::RestartPlugin(owner) => controller
             .restart_plugin(owner)
-            .map(|()| println!("The plugin starts again.")),
+            .map(|()| say!("The plugin starts again.")),
         ConsoleCommand::Presets(owner) => {
             let list = controller.presets(owner);
             if list.is_empty() {
-                println!("The device has no presets.");
+                say!("The device has no presets.");
             }
             for (number, entry) in list.iter().enumerate() {
                 let kind = if entry.factory { "factory" } else { "user" };
-                println!("{:>3}  {} ({kind})", number + 1, entry.name);
+                say!("{:>3}  {} ({kind})", number + 1, entry.name);
             }
             Ok(())
         }
@@ -618,48 +621,46 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             match list.get(number - 1) {
                 Some(entry) => controller
                     .load_preset(owner, &entry.path)
-                    .map(|()| println!("Loaded the preset {}.", entry.name)),
+                    .map(|()| say!("Loaded the preset {}.", entry.name)),
                 None => Err(format!("The device has {} presets.", list.len())),
             }
         }
         ConsoleCommand::SavePreset(owner, name) => controller
             .save_preset(owner, &name, Vec::new())
-            .map(|path| println!("Saved {}.", path.display())),
+            .map(|path| say!("Saved {}.", path.display())),
         ConsoleCommand::ImportSysex(owner, path) => {
             controller.import_sysex(owner, &path).map(|count| {
-                println!("Imported {count} voices as presets. The first voice is loaded.");
+                say!("Imported {count} voices as presets. The first voice is loaded.");
             })
         }
         ConsoleCommand::ExportSysex(owner, path) => controller
             .export_sysex(owner, &path)
-            .map(|()| println!("Saved {}.", path.display())),
+            .map(|()| say!("Saved {}.", path.display())),
         ConsoleCommand::VstPreset(owner, true, path) => controller
             .import_vstpreset(owner, &path)
-            .map(|()| println!("Loaded {}.", path.display())),
+            .map(|()| say!("Loaded {}.", path.display())),
         ConsoleCommand::VstPreset(owner, false, path) => controller
             .export_vstpreset(owner, &path)
-            .map(|()| println!("Saved {}.", path.display())),
+            .map(|()| say!("Saved {}.", path.display())),
         ConsoleCommand::InstrumentWindow(track) => {
             controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
         }
         ConsoleCommand::MoveFx(id, position) => controller.move_device(id, position),
         ConsoleCommand::MoveFxTo(id, target) => controller
             .move_device_to(id, target, None, false)
-            .map(|new| println!("Device {new} on {target}.")),
+            .map(|new| say!("Device {new} on {target}.")),
         ConsoleCommand::DupFx(id) => controller
             .duplicate_device(id)
-            .map(|new| println!("Device {new}: a copy of {id}.")),
-        ConsoleCommand::CopyFx(id) => controller
-            .copy_device(id)
-            .map(|()| println!("Copied {id}.")),
+            .map(|new| say!("Device {new}: a copy of {id}.")),
+        ConsoleCommand::CopyFx(id) => controller.copy_device(id).map(|()| say!("Copied {id}.")),
         ConsoleCommand::PasteFx(target) => controller
             .paste_device(target, None)
-            .map(|new| println!("Device {new} on {target}.")),
+            .map(|new| say!("Device {new} on {target}.")),
         ConsoleCommand::Favorite(id, index) => controller
             .toggle_favorite(sounder_plugin::Owner::Device(id), index)
             .map(|on| {
                 let state = if on { "a favorite" } else { "not a favorite" };
-                println!("Parameter {} of {id} is {state} now.", index + 1);
+                say!("Parameter {} of {id} is {state} now.", index + 1);
             }),
         ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
         ConsoleCommand::FxParam(id, index, value) => {
@@ -670,14 +671,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     .and_then(|d| sounder_engine::model_params(d).get(index))
                     .map(|info| format!("{}: {}", info.name, info.format(value)));
                 if let Some(text) = text {
-                    println!("{text}");
+                    say!("{text}");
                 }
             })
         }
         ConsoleCommand::LearnFx(id, index) => match controller.project().device(id) {
             Some(device) if index < sounder_engine::model_params(device).len() => {
                 controller.start_learn(controller::LearnTarget::Device(id, index));
-                println!("Move a MIDI controller. `learn off` stops the wait.");
+                say!("Move a MIDI controller. `learn off` stops the wait.");
                 Ok(())
             }
             Some(_) => Err(format!("Device {id} has no parameter {}.", index + 1)),
@@ -703,7 +704,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     Some(kind) => (kind.label(), ""),
                     None => ("no instrument", ""),
                 };
-                println!("Track {id}: {label} (armed).{hint}");
+                say!("Track {id}: {label} (armed).{hint}");
             }),
         ConsoleCommand::MidiDevices => views::print_midi_ports(controller),
         ConsoleCommand::MidiIn(port, open) => open_port(controller, port, open, true),
@@ -743,7 +744,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::Record(track, scene) => controller.record_slot(track, scene).map(|()| {
-            println!(
+            say!(
                 "Recording starts at the next grid step. `launch {track} {}` ends it.",
                 scene + 1
             )
@@ -762,14 +763,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     .and_then(|t| t.instrument.as_ref())
                     .and_then(|i| sounder_engine::instrument_model_params(i).get(index));
                 if let Some(info) = info {
-                    println!("{}: {}", info.name, info.format(value));
+                    say!("{}: {}", info.name, info.format(value));
                 }
             }),
         ConsoleCommand::Sample(track, index, path) => {
             let text = format!("Loading {} ...", path.display());
             controller
                 .load_sample(track, index, path)
-                .map(|()| println!("{text}"))
+                .map(|()| say!("{text}"))
         }
         ConsoleCommand::ToTimeline(track, scene, bar, times) => {
             controller.put_on_timeline(track, scene, bar, times)
@@ -777,7 +778,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Learn(track, index) => {
             let target = controller::LearnTarget::Instrument(track, index);
             controller.start_learn(target);
-            println!("Move a MIDI controller for the {target}.");
+            say!("Move a MIDI controller for the {target}.");
             Ok(())
         }
         ConsoleCommand::LearnOff => {
@@ -786,10 +787,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Learned => {
             if controller.learned().is_empty() {
-                println!("No MIDI learn connections.");
+                say!("No MIDI learn connections.");
             }
             for ((channel, cc), target) in controller.learned() {
-                println!("CC {cc} (channel {}) controls the {target}.", channel + 1);
+                say!("CC {cc} (channel {}) controls the {target}.", channel + 1);
             }
             Ok(())
         }
@@ -816,54 +817,54 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Keys => {
             if controller.key_mappings().is_empty() {
-                println!("No key mappings.");
+                say!("No key mappings.");
             }
             for (key, target) in controller.key_mappings() {
-                println!("Key {key} controls the {target}.");
+                say!("Key {key} controls the {target}.");
             }
             Ok(())
         }
         ConsoleCommand::PressKey(key) => {
             if !controller.press_key(&key) {
-                println!("The key {key} has no mapping.");
+                say!("The key {key} has no mapping.");
             }
             Ok(())
         }
         ConsoleCommand::Tap => {
             match controller.tap_tempo(std::time::Instant::now()) {
-                Some(bpm) => println!("Tempo {bpm:.2} BPM."),
-                None => println!("Tap again in the beat."),
+                Some(bpm) => say!("Tempo {bpm:.2} BPM."),
+                None => say!("Tap again in the beat."),
             }
             Ok(())
         }
         ConsoleCommand::History(None) => {
             let (undo, redo) = controller.history_labels();
             if undo.is_empty() && redo.is_empty() {
-                println!("The undo history is empty.");
+                say!("The undo history is empty.");
             }
             // The number is the argument of `history` that goes to the state
             // before an undo step, or after a redo step.
             for (index, label) in undo.iter().enumerate() {
-                println!("{:>4}  {label}", index as i64 - undo.len() as i64);
+                say!("{:>4}  {label}", index as i64 - undo.len() as i64);
             }
-            println!("   ▶  (now)");
+            say!("   ▶  (now)");
             for (index, label) in redo.iter().enumerate() {
-                println!("{:>+4}  {label} (redo)", index + 1);
+                say!("{:>+4}  {label} (redo)", index + 1);
             }
             Ok(())
         }
         ConsoleCommand::History(Some(steps)) => {
             let done = controller.step_history(steps);
-            println!("{done} step(s).");
+            say!("{done} step(s).");
             Ok(())
         }
         ConsoleCommand::Templates => {
             let templates = crate::project_io::templates();
             if templates.is_empty() {
-                println!("No templates. Use `savetemplate <NAME>`.");
+                say!("No templates. Use `savetemplate <NAME>`.");
             }
             for (index, path) in templates.iter().enumerate() {
-                println!("{:>3}  {}", index + 1, path.display());
+                say!("{:>3}  {}", index + 1, path.display());
             }
             Ok(())
         }
@@ -883,7 +884,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Peak => {
             controller.tick();
             let (peak, limiter) = controller.take_peak();
-            println!(
+            say!(
                 "Peak: {:.1} dBFS, limiter: {:.1} dB",
                 gain_to_db(peak),
                 gain_to_db(limiter)
@@ -900,12 +901,12 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Devices => {
             if let Err(error) = print_devices() {
-                println!("Cannot read the devices: {error}");
+                say!("Cannot read the devices: {error}");
             }
             Ok(())
         }
         ConsoleCommand::Help => {
-            println!("{}", console::HELP);
+            say!("{}", console::HELP);
             Ok(())
         }
         ConsoleCommand::ProjectInfo => {
@@ -917,14 +918,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             } else {
                 "saved"
             };
-            println!("Project: {} ({file}), {state}.", controller.project_name());
+            say!("Project: {} ({file}), {state}.", controller.project_name());
             Ok(())
         }
         ConsoleCommand::Save(path) => controller.save_project(path).map(|_| ()),
         ConsoleCommand::Open(path) => controller.open_project(&path),
         ConsoleCommand::New => {
             controller.new_default_project();
-            println!("New project.");
+            say!("New project.");
             Ok(())
         }
         ConsoleCommand::Collect(path) => controller.collect_and_save(path).map(|_| ()),
@@ -932,10 +933,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Missing => {
             let missing = controller.missing_files();
             if missing.is_empty() {
-                println!("No missing files.");
+                say!("No missing files.");
             }
             for (index, file) in missing.iter().enumerate() {
-                println!("{:>3}  {}", index + 1, file.display());
+                say!("{:>3}  {}", index + 1, file.display());
             }
             Ok(())
         }
@@ -962,24 +963,24 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
 
 fn print_info(controller: &Controller) {
     let Some(device) = controller.device_info() else {
-        println!("The audio output does not run.");
+        say!("The audio output does not run.");
         return;
     };
     let block = device
         .block_size
         .map_or_else(|| "set by the driver".to_owned(), |f| format!("{f} frames"));
     let tone = controller.settings().tone;
-    println!("Device:      {} ({})", device.name, device.id);
-    println!("Sample rate: {} Hz", device.sample_rate);
-    println!("Channels:    {}", device.channels);
-    println!("Format:      {}", device.format);
-    println!("Block size:  {block}");
-    println!("Underruns:   {}", controller.xruns());
-    println!(
+    say!("Device:      {} ({})", device.name, device.id);
+    say!("Sample rate: {} Hz", device.sample_rate);
+    say!("Channels:    {}", device.channels);
+    say!("Format:      {}", device.format);
+    say!("Block size:  {block}");
+    say!("Underruns:   {}", controller.xruns());
+    say!(
         "Threads:     {} worker(s) + audio thread",
         controller.threads()
     );
-    println!(
+    say!(
         "Tone:        {} Hz, {:.1} dB",
         tone.frequency,
         gain_to_db(tone.volume)
@@ -989,7 +990,7 @@ fn print_info(controller: &Controller) {
 /// Show the CPU load of the engine (mean and peak over the last half second) and of each track.
 fn print_cpu(controller: &Controller) {
     let load = controller.cpu_load();
-    println!(
+    say!(
         "Engine: {} (peak {}), {} worker thread(s)",
         percent(load.average),
         percent(load.peak),
@@ -999,11 +1000,11 @@ fn print_cpu(controller: &Controller) {
     for track in project.tracks() {
         let id = track.id.to_string();
         let track_load = percent(load.track(track.id));
-        println!("{id:>4}  {track_load:>7}  {}", track.name);
+        say!("{id:>4}  {track_load:>7}  {}", track.name);
         if let (Some(instrument), Some(status)) =
             (&track.instrument, controller.instrument_status(track.id))
         {
-            println!(
+            say!(
                 "      {:>7}  {} (peak {}, {})",
                 percent(status.load),
                 instrument.name(),
@@ -1014,10 +1015,10 @@ fn print_cpu(controller: &Controller) {
         print_device_loads(controller, ChannelTarget::Track(track.id));
     }
     for ret in project.returns() {
-        println!("{:>4}  {:>7}  {}", ret.id.to_string(), "", ret.name);
+        say!("{:>4}  {:>7}  {}", ret.id.to_string(), "", ret.name);
         print_device_loads(controller, ChannelTarget::Return(ret.id));
     }
-    println!("{:>4}  {:>7}  Master", "", "");
+    say!("{:>4}  {:>7}  Master", "", "");
     print_device_loads(controller, ChannelTarget::Master);
 }
 
@@ -1032,7 +1033,7 @@ fn print_device_loads(controller: &Controller, target: ChannelTarget) {
         } else {
             String::new()
         };
-        println!(
+        say!(
             "      {:>7}  {} {} (peak {}{reduction})",
             percent(status.load),
             device.id,
@@ -1055,11 +1056,11 @@ fn peak_text(peak: f32) -> String {
 pub fn print_devices() -> anyhow::Result<()> {
     let devices = controller::output_devices()?;
     if devices.is_empty() {
-        println!("No output devices.");
+        say!("No output devices.");
     }
     for device in devices {
         let mark = if device.is_default { "*" } else { " " };
-        println!("{mark} {}  {}", device.id, device.name);
+        say!("{mark} {}  {}", device.id, device.name);
     }
     Ok(())
 }
@@ -1167,7 +1168,7 @@ fn open_port(
         (false, true) => controller.open_midi_output(&port.id)?,
         (false, false) => controller.close_midi_output(&port.id),
     }
-    println!(
+    say!(
         "MIDI {} {}: {}.",
         if input { "input" } else { "output" },
         if open { "open" } else { "closed" },
@@ -1201,7 +1202,7 @@ fn generate(
     let start = from.map_or(0.0, |p| p.ticks(signature));
     let end = to.map_or(midi.length(), |p| p.ticks(signature));
     let notes = controller.generate_notes(clip, generator, start, end, !add)?;
-    println!("{} new notes.", notes.len());
+    say!("{} new notes.", notes.len());
     Ok(())
 }
 
@@ -1234,7 +1235,7 @@ fn transform(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |time| time.as_nanos() as u64);
     let changed = controller.apply_note_tool(clip, group.as_deref(), tool, seed)?;
-    println!("{}: {} notes.", tool.label(), changed.len());
+    say!("{}: {} notes.", tool.label(), changed.len());
     Ok(())
 }
 
@@ -1351,9 +1352,9 @@ fn print_routing(controller: &Controller) {
                 ));
             }
         }
-        println!("{line}");
+        say!("{line}");
     }
-    println!("Crossfader: {:+.2}", controller.crossfader());
+    say!("Crossfader: {:+.2}", controller.crossfader());
 }
 
 /// Run an audio edit, a take command or a recording setting.
@@ -1371,10 +1372,10 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         SongCommand::Locators => {
             let song = controller.project().song();
             if song.locators.is_empty() {
-                println!("No locators. Type `loc <POSITION> [NAME]` to add one.");
+                say!("No locators. Type `loc <POSITION> [NAME]` to add one.");
             }
             for (n, locator) in song.locators.iter().enumerate() {
-                println!(
+                say!(
                     "  {}: {} at {}",
                     n + 1,
                     locator.name,
@@ -1385,7 +1386,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         }
         SongCommand::AddLocator(position, name) => {
             let index = controller.add_locator(ticks(position), &name);
-            println!("Locator {} added.", index + 1);
+            say!("Locator {} added.", index + 1);
             Ok(())
         }
         SongCommand::RemoveLocator(index) => controller.remove_locator(index),
@@ -1406,13 +1407,14 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         SongCommand::TempoMap => {
             let song = controller.project().song();
             let settings = controller.settings();
-            println!(
+            say!(
                 "Start: {:.2} BPM, {}",
-                settings.tempo, settings.time_signature
+                settings.tempo,
+                settings.time_signature
             );
             for (n, point) in song.tempo.iter().enumerate() {
                 let ramp = if point.ramp { " (ramp to next)" } else { "" };
-                println!(
+                say!(
                     "  tempo {}: {:.2} BPM at {}{ramp}",
                     n + 1,
                     point.tempo,
@@ -1420,7 +1422,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
                 );
             }
             for (n, change) in song.signatures.iter().enumerate() {
-                println!(
+                say!(
                     "  signature {}: {}/{} at {}",
                     n + 1,
                     change.numerator,
@@ -1428,7 +1430,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
                     timeline.position(change.tick)
                 );
             }
-            println!(
+            say!(
                 "Tempo at the play position: {:.2} BPM",
                 controller.tempo_at_position()
             );
@@ -1436,26 +1438,26 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         }
         SongCommand::CaptureMidi => {
             let count = controller.capture_midi()?.len();
-            println!("Captured {count} clip(s).");
+            say!("Captured {count} clip(s).");
             Ok(())
         }
         SongCommand::Grooves => {
             let song = controller.project().song();
-            println!("Groove pool:");
+            say!("Groove pool:");
             if song.grooves.is_empty() {
-                println!("  (empty)");
+                say!("  (empty)");
             }
             for (n, groove) in song.grooves.iter().enumerate() {
-                println!(
+                say!(
                     "  {}: {} ({} steps)",
                     n + 1,
                     groove.name,
                     groove.timing.len()
                 );
             }
-            println!("Factory grooves (`groove add <N>`):");
+            say!("Factory grooves (`groove add <N>`):");
             for (n, groove) in sounder_model::Groove::factory().iter().enumerate() {
-                println!("  {}: {}", n + 1, groove.name);
+                say!("  {}: {}", n + 1, groove.name);
             }
             Ok(())
         }
@@ -1467,7 +1469,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
                 grid,
                 steps,
             )?;
-            println!("Groove {} added to the pool.", index + 1);
+            say!("Groove {} added to the pool.", index + 1);
             Ok(())
         }
         SongCommand::CommitGroove(index, clip, amounts) => {
@@ -1479,7 +1481,7 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         SongCommand::DuplicateClips(clips) => {
             let copies = controller.duplicate_clips(&clips);
             let names: Vec<String> = copies.iter().map(ToString::to_string).collect();
-            println!("Copies: {}", names.join(" "));
+            say!("Copies: {}", names.join(" "));
             Ok(())
         }
         SongCommand::DeleteClips(clips) => {
@@ -1505,14 +1507,14 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
             };
             let rate = f64::from(audio.clip.sample_rate);
             match (audio.warp, audio.markers.is_empty()) {
-                (None, _) => println!("Warp is off. Mode {}.", audio.warp_mode.name()),
+                (None, _) => say!("Warp is off. Mode {}.", audio.warp_mode.name()),
                 (Some(bpm), true) => {
-                    println!("Warp {bpm} BPM, {}, no markers.", audio.warp_mode.name())
+                    say!("Warp {bpm} BPM, {}, no markers.", audio.warp_mode.name())
                 }
                 (Some(bpm), false) => {
-                    println!("Warp {bpm} BPM, {}:", audio.warp_mode.name());
+                    say!("Warp {bpm} BPM, {}:", audio.warp_mode.name());
                     for (n, marker) in audio.markers.iter().enumerate() {
-                        println!(
+                        say!(
                             "  {}: {:.3} s at beat {:.3}",
                             n + 1,
                             marker.frame as f64 / rate,
@@ -1535,7 +1537,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
             let frame = (seconds.max(0.0) * f64::from(rate)).round() as u64;
             controller
                 .add_warp_marker(id, frame)
-                .map(|index| println!("Marker {}.", index + 1))
+                .map(|index| say!("Marker {}.", index + 1))
         }
         EditCommand::MoveMarker(id, index, beats) => {
             controller.move_warp_marker(id, index, beats * quarter)
@@ -1543,7 +1545,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
         EditCommand::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
         EditCommand::DetectTempo(id) => controller
             .detect_tempo(id)
-            .map(|bpm| println!("Tempo {bpm} BPM. Warp is on.")),
+            .map(|bpm| say!("Tempo {bpm} BPM. Warp is on.")),
         EditCommand::Transients(id) => {
             let rate = controller
                 .project()
@@ -1558,7 +1560,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
                 .iter()
                 .map(|&f| format!("{:.3}", f as f64 / rate))
                 .collect();
-            println!("{} transients (s): {}", found.len(), times.join(" "));
+            say!("{} transients (s): {}", found.len(), times.join(" "));
             Ok(())
         }
         EditCommand::Gain(id, db) => controller.set_clip_gain(id, db),
@@ -1587,7 +1589,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
                 .track(track)
                 .ok_or_else(|| format!("No track {track}."))?;
             if model.takes.is_empty() {
-                println!("Track {track} has no takes.");
+                say!("Track {track} has no takes.");
             }
             let tempo = controller.settings().tempo;
             for (n, lane) in model.takes.iter().enumerate() {
@@ -1596,7 +1598,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
                     .iter()
                     .map(|c| format!("{} {:.0}-{:.0}", c.name, c.start(), c.end(tempo)))
                     .collect();
-                println!("  {}: {} ({})", n + 1, lane.name, clips.join(", "));
+                say!("  {}: {} ({})", n + 1, lane.name, clips.join(", "));
             }
             Ok(())
         }
@@ -1628,9 +1630,15 @@ mod tests {
     #[test]
     fn window_lines_run_commands_and_give_errors() {
         let mut controller = offline_controller();
-        assert_eq!(run_window_line(&mut controller, "tempo 100"), Ok(()));
+        assert_eq!(
+            run_window_line(&mut controller, "tempo 100"),
+            Ok(String::new())
+        );
         assert_eq!(controller.settings().tempo, 100.0);
-        assert_eq!(run_window_line(&mut controller, ""), Ok(()));
+        assert_eq!(run_window_line(&mut controller, ""), Ok(String::new()));
+        // The answer of a list command comes back as text, not on the terminal.
+        let answer = run_window_line(&mut controller, "pos").unwrap();
+        assert!(answer.contains("Tempo:     100 BPM"), "{answer}");
         assert!(run_window_line(&mut controller, "quit").is_err());
         assert!(run_window_line(&mut controller, "nosuchcommand").is_err());
         assert!(run_window_line(&mut controller, "tempo 5").is_err());

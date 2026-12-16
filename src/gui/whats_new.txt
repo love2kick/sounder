@@ -1,4 +1,6 @@
-Sounder 0.1.0 · v4.0 preview (2026-12-16)
+Sounder 0.5.0 (2026-12-16)
+The synths Sketch, Mono, Supernova, FM6 and Workstation are built in: no build step, always in the browser.
+Console lines in the command palette show their answer in a window.
 The clip editor is in the bottom area: the "Clip" tab next to "Devices" (Ctrl+4, Ctrl+5, Shift+Tab).
 The piano roll has an Auto grid, triplets, row zoom, line drags in the velocity lane and right-click menus.
 New MIDI tools: Transform and Generate menus, note chance and mute, the project scale, step input (Ctrl+Shift+E).

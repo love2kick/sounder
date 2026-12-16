@@ -74,16 +74,9 @@ pub struct Handled {
     pub window_call: Option<Call>,
 }
 
-/// The output of the console commands: the standard output in the `--mcp` mode.
-pub trait ConsoleOutput {
-    /// Run `run` and give the text that it printed.
-    fn collect(&self, run: &mut dyn FnMut()) -> String;
-}
-
 /// The state of the tools on the controller thread.
 pub struct Agent {
     roots: Roots,
-    output: Option<Box<dyn ConsoleOutput>>,
     log: VecDeque<LogLine>,
     last_call: Option<Instant>,
     catalog: Option<Catalog>,
@@ -95,13 +88,10 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Make the agent state. `roots` gives the allowed folders, `output`
-    /// collects the printed answers of console commands (`None`: they go to
-    /// the terminal).
-    pub fn new(roots: Roots, output: Option<Box<dyn ConsoleOutput>>) -> Self {
+    /// Make the agent state. `roots` gives the allowed folders.
+    pub fn new(roots: Roots) -> Self {
         Self {
             roots,
-            output,
             log: VecDeque::new(),
             last_call: None,
             catalog: None,
@@ -454,20 +444,8 @@ impl Agent {
         for path in command.paths() {
             self.path(c, &path.to_string_lossy())?;
         }
-        let mut result = Ok(());
-        let mut command = Some(command);
-        let mut run = || {
-            if let Some(command) = command.take() {
-                result = crate::console_app::execute(c, command);
-            }
-        };
-        let printed = match &self.output {
-            Some(output) => output.collect(&mut run),
-            None => {
-                run();
-                String::new()
-            }
-        };
+        let (result, printed) =
+            crate::console_out::capture(|| crate::console_app::execute(c, command));
         result.map(|()| json!(printed.trim_end()))
     }
 }
@@ -1211,7 +1189,7 @@ mod tests {
     #[test]
     fn log_keeps_the_undo_depth_and_pause_blocks_calls() {
         let mut c = crate::controller::offline_controller();
-        let mut agent = Agent::new(Roots::default(), None);
+        let mut agent = Agent::new(Roots::default());
         let start = c.history_depth();
         let answer = call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
         assert!(matches!(answer, Answer::Json(_)), "{answer:?}");

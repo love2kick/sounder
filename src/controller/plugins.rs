@@ -1,9 +1,12 @@
-//! External plugins (CLAP): the scan, plugin devices and plugin instruments,
+//! Plugins (CLAP and VST3): the scan, plugin devices and plugin instruments,
 //! plugin windows and the plugin callbacks.
 //!
 //! The scan runs in a worker thread, and each plugin file loads in a child
 //! process during the scan (see `sounder_plugin::catalog`). Thus a plugin that
 //! crashes at load time does not stop Sounder.
+//!
+//! The Sounder synths are part of the program ([`register_builtin_synths`]):
+//! they need no plugin file and no build step.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -12,7 +15,8 @@ use std::time::Duration;
 
 use sounder_engine::ChannelTarget;
 use sounder_plugin::catalog::{self, Scanner};
-use sounder_plugin::{Catalog, Owner, PluginStatus};
+use sounder_plugin::{BuiltinPlugin, Catalog, Owner, PluginStatus, builtin};
+use sounder_synths::SynthEntry;
 
 use super::{Controller, NoticeKind};
 
@@ -94,8 +98,7 @@ fn scan_catalog_with(
             return Catalog::default();
         }
     };
-    let mut folders = catalog::standard_folders();
-    folders.extend(bundled_folder());
+    let folders = catalog::standard_folders();
     let again = |path: &std::path::Path| match rescan {
         Rescan::Changed => false,
         Rescan::All => true,
@@ -104,12 +107,26 @@ fn scan_catalog_with(
     catalog::scan_with(&folders, &scanner, cache, &again, progress)
 }
 
-/// Give the folder of the plugins that come with Sounder: `plugins` next to
-/// the program. `scripts/build-plugins.sh` fills it in the build folder, and
-/// the package has it next to the program.
-fn bundled_folder() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok()?;
-    Some(program.parent()?.join("plugins"))
+/// Register the Sounder synths as built-in plugins.
+///
+/// Call it one time at the start of each Sounder process, also of a plugin
+/// child process. The plugin path of a synth is `plugins/<Name>.clap` next to
+/// the program: no file must be there, but the Workstation finds its samples
+/// next to this path in the package (`plugins/Workstation.samples`), else in
+/// the source tree.
+pub fn register_builtin_synths() {
+    let folder = std::env::current_exe()
+        .ok()
+        .and_then(|program| Some(program.parent()?.join("plugins")))
+        .unwrap_or_else(|| PathBuf::from("plugins"));
+    let path = |name: &str| folder.join(format!("{name}.clap"));
+    builtin::register(vec![
+        BuiltinPlugin::new::<SynthEntry<sounder_sketch::Sketch>>(path("Sketch")),
+        BuiltinPlugin::new::<SynthEntry<sounder_mono::Mono>>(path("Mono")),
+        BuiltinPlugin::new::<SynthEntry<sounder_supernova::Supernova>>(path("Supernova")),
+        BuiltinPlugin::new::<SynthEntry<sounder_fm6::Fm6>>(path("FM6")),
+        BuiltinPlugin::new::<SynthEntry<sounder_workstation::Workstation>>(path("Workstation")),
+    ]);
 }
 
 /// Give the scan cache file in the cache folder `cache_dir`.
@@ -392,6 +409,58 @@ impl Controller {
         }
         for message in self.plugins.take_messages() {
             self.notice(NoticeKind::Error, message);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::PluginProvider;
+    use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
+    use sounder_plugin::PluginHost;
+
+    use super::*;
+
+    /// The five Sounder synths: ID and name.
+    const SYNTHS: [(&str, &str); 5] = [
+        (sounder_sketch::ID, "Sketch"),
+        (sounder_mono::ID, "Mono"),
+        (sounder_supernova::ID, "Supernova"),
+        (sounder_fm6::ID, "FM6"),
+        (sounder_workstation::ID, "Workstation"),
+    ];
+
+    #[test]
+    fn builtin_synths_are_in_the_catalog_and_play_without_plugin_files() {
+        register_builtin_synths();
+        let empty =
+            std::env::temp_dir().join(format!("sounder-test-no-plugins-{}", std::process::id()));
+        let catalog = catalog::scan(&[empty], &Scanner::InProcess, None, false);
+        let mut host = PluginHost::new(catalog);
+        for (index, (id, name)) in SYNTHS.into_iter().enumerate() {
+            let info = host
+                .catalog()
+                .find(id)
+                .expect("the synth is in the catalog");
+            assert_eq!(info.name, name);
+            assert!(info.is_instrument());
+            assert!(builtin::is_builtin(&info.path), "{}", info.path.display());
+            let (plugin, params) = host.describe(id).expect("the synth describes itself");
+            let model = InstrumentModel {
+                kind: InstrumentKind::Plugin,
+                params,
+                samples: Vec::new(),
+                plugin: Some(plugin),
+                rack: None,
+                pad_chains: Vec::new(),
+            };
+            let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
+            synth.note_on(60, 110);
+            let peak = (0..24_000).fold(0.0_f32, |peak, _| {
+                let (left, right) = synth.next_frame();
+                peak.max(left.abs()).max(right.abs())
+            });
+            assert!(peak > 0.01, "{name} peak {peak}");
         }
     }
 }

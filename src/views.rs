@@ -29,10 +29,10 @@ pub fn print_position(settings: &EngineSettings) {
     let loop_end = MusicalPosition::from_ticks(range.end(), signature);
     let loop_state = if settings.loop_enabled { "on" } else { "off" };
     let metronome = if settings.metronome { "on" } else { "off" };
-    println!("Position:  {position} ({state})");
-    println!("Tempo:     {} BPM, {signature}", settings.tempo);
-    println!("Loop:      {loop_start} to {loop_end} ({loop_state})");
-    println!("Metronome: {metronome}");
+    say!("Position:  {position} ({state})");
+    say!("Tempo:     {} BPM, {signature}", settings.tempo);
+    say!("Loop:      {loop_start} to {loop_end} ({loop_state})");
+    say!("Metronome: {metronome}");
 }
 
 /// Show the clip slots: one column for each track, one row for each scene.
@@ -42,7 +42,7 @@ pub fn print_position(settings: &EngineSettings) {
 pub fn print_session(controller: &Controller) {
     let project = controller.project();
     let settings = controller.settings();
-    println!(
+    say!(
         "Launch grid: {}. Arrangement: {}.",
         settings.launch_quantization,
         if controller.is_off_arrangement() {
@@ -52,14 +52,14 @@ pub fn print_session(controller: &Controller) {
         }
     );
     if project.scenes().is_empty() {
-        println!("No scenes. Type `addscene` to add one.");
+        say!("No scenes. Type `addscene` to add one.");
         return;
     }
     let mut header = format!("{:<SESSION_COLUMN$}", "Scene");
     for track in project.tracks() {
         header.push_str(&cell(&format!("{} {}", track.id, track.name)));
     }
-    println!("{header}");
+    say!("{header}");
     for (index, scene) in project.scenes().iter().enumerate() {
         let mark = if index == controller.selected_scene() {
             ">"
@@ -76,7 +76,7 @@ pub fn print_session(controller: &Controller) {
             };
             row.push_str(&cell(&text));
         }
-        println!("{row}");
+        say!("{row}");
     }
 }
 
@@ -88,7 +88,7 @@ pub fn print_scenes(controller: &Controller) {
     let status = controller.scene_status();
     let scene_name =
         |scene: Option<usize>| scene.map_or("none".to_owned(), |s| (s + 1).to_string());
-    println!(
+    say!(
         "Selected scene: {}. Playing: {}. Queued: {}.",
         controller.selected_scene() + 1,
         scene_name(status.playing),
@@ -102,7 +102,7 @@ pub fn print_scenes(controller: &Controller) {
         let follow = scene
             .follow
             .map_or("-".to_owned(), |f| follow_text(&f, signature));
-        println!(
+        say!(
             "{:<4}{:<18}tempo {tempo:<10}sig {sig:<6}follow {follow}",
             index + 1,
             scene.name
@@ -128,7 +128,7 @@ pub fn print_scenes(controller: &Controller) {
                 parts.push(format!("follow {}", follow_text(follow, signature)));
             }
             if !parts.is_empty() {
-                println!(
+                say!(
                     "Slot {}:{} {}: {}",
                     track.id,
                     index + 1,
@@ -214,7 +214,7 @@ pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize
             1 => "1 timeline clip".to_owned(),
             count => format!("{count} timeline clips"),
         };
-        println!(
+        say!(
             "{:>3}  {}  {kind}{}{}, {clips}",
             track.id,
             track.name,
@@ -227,10 +227,10 @@ pub fn print_tracks(project: &Project, _signature: TimeSignature, pending: usize
         );
     }
     if project.tracks().is_empty() {
-        println!("No tracks. Type `load <PATH>` to load an audio file.");
+        say!("No tracks. Type `load <PATH>` to load an audio file.");
     }
     if pending > 0 {
-        println!("Files in progress: {pending}.");
+        say!("Files in progress: {pending}.");
     }
 }
 
@@ -272,14 +272,16 @@ pub fn print_clips(project: &Project, settings: &EngineSettings) {
                 TimelineContent::Midi(midi) => format!("MIDI, {} notes", midi.clip.notes().len()),
             };
             let looped = if clip.is_looped() { ", looped" } else { "" };
-            println!(
+            say!(
                 "{:>4}  track {}  {start} to {end} ({bars:.2} bars{looped})  {}  {detail}",
-                clip.id, track.id, clip.name
+                clip.id,
+                track.id,
+                clip.name
             );
         }
     }
     if empty {
-        println!("No timeline clips.");
+        say!("No timeline clips.");
     }
 }
 
@@ -294,7 +296,7 @@ pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
             MusicalPosition::from_ticks(start, signature)
         ),
     };
-    println!(
+    say!(
         "{} notes, clip length {bars:.2} bars{loop_text}",
         clip.notes().len(),
     );
@@ -309,7 +311,7 @@ pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
         if note.muted {
             extra += "  muted";
         }
-        println!(
+        say!(
             "{:>4}  {}  {:>6} ticks  {:<4} ({})  velocity {}{extra}",
             index + 1,
             MusicalPosition::from_ticks(note.start, signature),
@@ -329,7 +331,7 @@ pub fn print_steps(controller: &Controller, clip: ClipRef) -> Result<(), String>
         .midi_clip(clip)
         .ok_or("The clip is not a MIDI clip.")?;
     let count = settings.count(midi.length());
-    println!(
+    say!(
         "{count} steps of {} ticks, swing {:.0} %",
         settings.step,
         settings.swing * 100.0
@@ -343,7 +345,7 @@ pub fn print_steps(controller: &Controller, clip: ClipRef) -> Result<(), String>
             })
             .collect();
         if row.contains(['x', 'X']) {
-            println!(
+            say!(
                 "pad {:>2} {:<4} {row}",
                 pad + 1,
                 sounder_dsp::param::note_name(*pitch)
@@ -361,7 +363,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
         .ok_or_else(|| format!("No {owner}."))?;
     let signature = controller.settings().time_signature;
     if lanes.is_empty() {
-        println!("The {owner} has no automation lanes.");
+        say!("The {owner} has no automation lanes.");
     }
     for lane in lanes {
         let info = controller.target_info(owner.channel(), lane.target);
@@ -373,7 +375,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
         } else {
             ""
         };
-        println!("{} [{}]{state}", name, lane.target);
+        say!("{} [{}]{state}", name, lane.target);
         for (index, point) in lane.envelope.points().iter().enumerate() {
             let value = info
                 .as_ref()
@@ -383,7 +385,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
             } else {
                 format!("  curve {:+.2}", point.curve)
             };
-            println!(
+            say!(
                 "  {:>3}  {}  {value}{curve}",
                 index + 1,
                 MusicalPosition::from_ticks(point.tick, signature)
@@ -426,7 +428,7 @@ pub fn print_mixer(project: &Project) {
         } else {
             format!(", sends: {}", sends.join("; "))
         };
-        println!(
+        say!(
             "{:>6}  {:<20} {}{sends}{devices}",
             track.id,
             track.name,
@@ -434,7 +436,7 @@ pub fn print_mixer(project: &Project) {
         );
     }
     for ret in project.returns() {
-        println!(
+        say!(
             "{:>6}  {:<20} {}{}",
             ret.id,
             ret.name,
@@ -442,7 +444,7 @@ pub fn print_mixer(project: &Project) {
             device_names(&ret.devices)
         );
     }
-    println!(
+    say!(
         "{:>6}  {:<20} {}{}",
         "master",
         "Master",
@@ -464,9 +466,12 @@ pub fn print_meters(project: &Project, meters: &Meters) {
                 .map(|r| ChannelTarget::Return(r.id)),
         )
         .chain([ChannelTarget::Master]);
-    println!(
+    say!(
         "{:>6}  {:>14}  {:>14}  {:>14}",
-        "", "peak L/R dB", "RMS L/R dB", "hold L/R dB"
+        "",
+        "peak L/R dB",
+        "RMS L/R dB",
+        "hold L/R dB"
     );
     for target in targets {
         let levels = meters.levels.get(&target).copied().unwrap_or_default();
@@ -478,7 +483,7 @@ pub fn print_meters(project: &Project, meters: &Meters) {
                 gain_to_db(values[1])
             )
         };
-        println!(
+        say!(
             "{:>6}  {:>14}  {:>14}  {:>14}",
             target.to_string(),
             pair(levels.peak),
@@ -509,7 +514,7 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
         .devices(target)
         .ok_or_else(|| format!("No channel {target}."))?;
     if devices.is_empty() {
-        println!("No devices on {target}. Type `addfx {target} <KIND>` to add one.");
+        say!("No devices on {target}. Type `addfx {target} <KIND>` to add one.");
     }
     for (position, device) in devices.iter().enumerate() {
         let off = if device.bypass { ", bypass" } else { "" };
@@ -518,7 +523,7 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
         } else {
             ""
         };
-        println!(
+        say!(
             "{}. {} {}{off}{process}",
             position + 1,
             device.id,
@@ -535,7 +540,7 @@ pub fn print_rack(project: &Project, owner: sounder_model::RackOwner) -> Result<
         .rack(owner)
         .ok_or("No rack. Type a rack device (d3) or a track with an instrument rack.")?;
     if rack.chains.is_empty() {
-        println!("The rack has no chains. Type `addchain` to add one.");
+        say!("The rack has no chains. Type `addchain` to add one.");
     }
     for (index, chain) in rack.chains.iter().enumerate() {
         let mut flags = String::new();
@@ -545,7 +550,7 @@ pub fn print_rack(project: &Project, owner: sounder_model::RackOwner) -> Result<
         if chain.solo {
             flags.push_str(", solo");
         }
-        println!(
+        say!(
             "Chain {} {}: {:.1} dB, pan {:.2}, keys {}-{}, velocity {}-{}, select {}-{}{flags}",
             index + 1,
             chain.name,
@@ -559,15 +564,15 @@ pub fn print_rack(project: &Project, owner: sounder_model::RackOwner) -> Result<
             chain.selector.high,
         );
         if let Some(instrument) = &chain.instrument {
-            println!("   instrument: {}", instrument.name());
+            say!("   instrument: {}", instrument.name());
         }
         for device in &chain.devices {
             let off = if device.bypass { ", bypass" } else { "" };
-            println!("   {} {}{off}", device.id, device.name());
+            say!("   {} {}{off}", device.id, device.name());
         }
     }
     for map in &rack.maps {
-        println!(
+        say!(
             "{} -> {:?} from {} to {}",
             rack.macro_name(map.index),
             map.target,
@@ -584,7 +589,7 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
         .track(track)
         .and_then(|t| t.instrument.as_ref())
         .ok_or_else(|| format!("Track {track} has no instrument."))?;
-    println!("Track {track}: {}", instrument.name());
+    say!("Track {track}: {}", instrument.name());
     print_param_list(instrument_model_params(instrument), &instrument.params);
     Ok(())
 }
@@ -592,7 +597,7 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
 /// Show the known plugins with their numbers, and the files that the scan could not read.
 pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
     if catalog.plugins().is_empty() {
-        println!(
+        say!(
             "No plugins found. Put CLAP plugins in ~/.clap or CLAP_PATH and VST3 plugins in ~/.vst3 or VST3_PATH, then type `rescan`."
         );
     }
@@ -602,7 +607,7 @@ pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
         } else {
             "effect"
         };
-        println!(
+        say!(
             "{:>3}  {}  ({} {kind}, {} {})  {}",
             index + 1,
             plugin.name,
@@ -613,7 +618,7 @@ pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
         );
     }
     for error in catalog.errors() {
-        println!(
+        say!(
             "     not loaded: {} ({})",
             error.path.display(),
             error.message
@@ -635,7 +640,7 @@ fn print_param_list(params: &[ParamInfo], values: &[f32]) {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        println!(
+        say!(
             "{:>3}  {:<15} {:<12} ({range})",
             index + 1,
             info.name,
@@ -648,13 +653,13 @@ fn print_param_list(params: &[ParamInfo], values: &[f32]) {
 pub fn print_midi_ports(controller: &Controller) -> Result<(), String> {
     let inputs = midi_inputs()?;
     let outputs = midi_outputs()?;
-    println!("MIDI inputs:");
+    say!("MIDI inputs:");
     for (index, port) in inputs.iter().enumerate() {
-        println!("{:>3}  {}", index + 1, port.name);
+        say!("{:>3}  {}", index + 1, port.name);
     }
-    println!("MIDI outputs:");
+    say!("MIDI outputs:");
     for (index, port) in outputs.iter().enumerate() {
-        println!("{:>3}  {}", index + 1, port.name);
+        say!("{:>3}  {}", index + 1, port.name);
     }
     let names = |ports: Vec<sounder_io::midi::MidiPort>| {
         let names: Vec<String> = ports.into_iter().map(|p| p.name).collect();
@@ -664,16 +669,16 @@ pub fn print_midi_ports(controller: &Controller) -> Result<(), String> {
             names.join(", ")
         }
     };
-    println!(
+    say!(
         "Open inputs: {}. Open outputs: {}.",
         names(controller.midi_input_ports()),
         names(controller.midi_output_ports()),
     );
     if !controller.clock_outputs().is_empty() {
-        println!("MIDI clock to: {}.", controller.clock_outputs().join(", "));
+        say!("MIDI clock to: {}.", controller.clock_outputs().join(", "));
     }
     if let Some(port) = controller.clock_follow() {
-        println!("Follows the MIDI clock of: {port}.");
+        say!("Follows the MIDI clock of: {port}.");
     }
     Ok(())
 }

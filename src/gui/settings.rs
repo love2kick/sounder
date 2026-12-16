@@ -715,8 +715,9 @@ fn option_combo(
         });
 }
 
-/// Show the plugin scan: the progress, "Scan all again" and the files that
-/// failed with the reason and "Scan again".
+/// Show the plugin scan: the progress, "Scan all again", the files that Sounder
+/// does not use (copies of the built-in synths) and the files that failed
+/// with the reason and "Scan again".
 fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
     ui.strong("Plugins");
     let running = controller.plugin_scan_running();
@@ -729,8 +730,11 @@ fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
             PluginFormat::Vst3 => (c, v + 1),
         });
     let failed = catalog.errors().to_vec();
+    let duplicates = catalog.duplicates().to_vec();
     ui.horizontal(|ui| {
-        ui.label(format!("{clap} CLAP and {vst3} VST3 plugins."));
+        ui.label(format!(
+            "{clap} CLAP and {vst3} VST3 plugins. The Sounder synths are built in."
+        ));
         if ui
             .add_enabled(!running, egui::Button::new("Scan all again"))
             .on_hover_text("Read all plugin files again, also the files that did not change")
@@ -741,6 +745,12 @@ fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
     });
     if running {
         super::browser::scan_line(ui, controller.plugin_scan_progress());
+    }
+    for path in &duplicates {
+        ui.weak(format!(
+            "Not used: {} (Sounder has this synth built in)",
+            path.display()
+        ));
     }
     if failed.is_empty() {
         ui.weak("No plugin file failed.");

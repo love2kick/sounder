@@ -13,7 +13,7 @@ use sounder_dsp::{
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
-    export_synth, note_frequency, set_smoothed,
+    note_frequency, set_smoothed,
 };
 
 /// The number of voices.
@@ -167,8 +167,6 @@ impl SynthDef for Sketch {
         SketchEngine::new(sample_rate)
     }
 }
-
-export_synth!(Sketch);
 
 /// The rate of the mod wheel vibrato in Hz.
 const VIBRATO_RATE: f32 = 5.5;

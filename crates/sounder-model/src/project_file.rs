@@ -318,6 +318,10 @@ pub struct ProjectFile {
     pub format: String,
     /// The format version.
     pub version: u32,
+    /// The program that wrote the file, for example `Sounder 0.5.0`. Older
+    /// files have none. Sounder does not read it: it is for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_by: Option<String>,
     /// The transport settings.
     pub transport: TransportFile,
     /// The master channel.
@@ -506,6 +510,7 @@ impl ProjectFile {
         let file = Self {
             format: FORMAT_NAME.to_owned(),
             version: FORMAT_VERSION,
+            saved_by: Some(format!("Sounder {}", env!("CARGO_PKG_VERSION"))),
             transport,
             master: *project.master(),
             master_devices: project

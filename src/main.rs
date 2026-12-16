@@ -1,5 +1,7 @@
 //! Sounder application: starts the threads and connects the crates.
 
+#[macro_use]
+mod console_out;
 mod audio_edit;
 mod browser;
 mod cli;
@@ -51,6 +53,7 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 
 fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
+    controller::register_builtin_synths();
     if let Some(file) = &cli.clap_scan {
         // A child process of the plugin scan: the output is the result only, without logs.
         println!("{}", sounder_plugin::catalog::scan_output(file));
@@ -278,9 +281,14 @@ fn load_demo(controller: &mut Controller) {
 /// Configure the global log output.
 ///
 /// The `RUST_LOG` environment variable sets the filter, for example
-/// `RUST_LOG=sounder_engine=debug`. Without it, the filter is `info`.
+/// `RUST_LOG=sounder_engine=debug`. Without it, the filter is `info`. The log
+/// goes to the standard error: the standard output is for the console answers,
+/// the scan results of a child process and the MCP messages.
 fn init_logging() {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
 }

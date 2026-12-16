@@ -1,0 +1,8 @@
+//! The CLAP plugin file of the FM6 synth (`FM6.clap`).
+//!
+//! The synth code is in `sounder-fm6`. Sounder links that crate and has the
+//! synth built in. This crate only exports the CLAP entry for other hosts: a
+//! `clap_entry` symbol in the `sounder-fm6` library would clash with the
+//! entries of the other synths in the Sounder program.
+
+sounder_synths::export_synth!(sounder_fm6::Fm6);

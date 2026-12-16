@@ -1,5 +1,6 @@
 //! Plugin host of Sounder. The plugin formats are CLAP and VST3.
 //!
+//! - [`builtin`] has the plugins that are part of the program (the Sounder synths).
 //! - [`catalog`] finds the plugin files and reads their plugin descriptions.
 //! - [`PluginHost`] makes plugin instances on the UI thread and gives their
 //!   processors to the render graph (it is a [`sounder_engine::PluginProvider`]).
@@ -13,6 +14,7 @@
 //! Rust cannot check), the VST3 COM calls and the map of the shared memory of
 //! a plugin process.
 
+pub mod builtin;
 pub mod catalog;
 mod clap_runner;
 mod host;
@@ -24,6 +26,7 @@ use std::path::Path;
 
 use clack_host::prelude::PluginEntry;
 
+pub use builtin::BuiltinPlugin;
 pub use catalog::{Catalog, PluginInfo, SCAN_FLAG, ScanError, ScanProgress, Scanner};
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, SounderHost};
 pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
@@ -43,12 +46,15 @@ pub enum PluginError {
     NoWindow,
 }
 
-/// Load a plugin file.
+/// Load a plugin file, or make the entry of the built-in plugin at `path`.
 ///
 /// # Errors
 ///
 /// Gives an error if the file is not a CLAP plugin or its entry fails.
 pub(crate) fn load_entry(path: &Path) -> Result<PluginEntry, PluginError> {
+    if let Some(entry) = builtin::load(path) {
+        return entry;
+    }
     // SAFETY: a CLAP file is foreign code. Loading it runs its initializers and
     // its `clap_entry.init`. Rust cannot check this code: a broken plugin can
     // crash the process. Sounder reduces the risk: the scan loads unknown files

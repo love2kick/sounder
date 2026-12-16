@@ -1,0 +1,18 @@
+[package]
+name = "sounder-fm6-clap"
+description = "The CLAP plugin file of the FM6 synth, for other hosts. Sounder has FM6 built in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sounder-fm6.workspace = true
+sounder-synths.workspace = true
+
+[lints]
+workspace = true

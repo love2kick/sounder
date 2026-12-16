@@ -3,7 +3,9 @@
 //! Set `SOUNDER_SCREENSHOT=<file.png>` to save the window content as a PNG
 //! file. The window takes the picture `SOUNDER_SCREENSHOT_DELAY` seconds after
 //! the start (default 3). With `SOUNDER_SCREENSHOT_EXIT=1` the window closes
-//! after the file is written. egui reads the pixels of its own frame, so other
+//! after the file is written. A project with unsaved changes then asks for a
+//! save first. `SOUNDER_SCREENSHOT_EXIT=discard` closes without the question
+//! and loses the changes. egui reads the pixels of its own frame, so other
 //! windows that cover Sounder are never in the picture.
 //!
 //! Two more variables prepare the window for the picture:
@@ -31,11 +33,32 @@ use crate::controller::{ClipRef, Controller};
 /// The default time from the start to the screenshot.
 const DEFAULT_DELAY: Duration = Duration::from_secs(3);
 
+/// How the window closes after a screenshot (`SOUNDER_SCREENSHOT_EXIT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    /// Close, with the save question for unsaved changes.
+    Close,
+    /// Close without the save question.
+    Discard,
+}
+
+impl Exit {
+    /// Read the value of `SOUNDER_SCREENSHOT_EXIT`: `discard`, or any other text for a close.
+    fn parse(text: &str) -> Self {
+        if text.trim().eq_ignore_ascii_case("discard") {
+            Self::Discard
+        } else {
+            Self::Close
+        }
+    }
+}
+
 /// A screenshot that waits for its time.
 pub struct Screenshot {
     path: PathBuf,
     at: Instant,
-    exit: bool,
+    /// How the window closes after the picture, or `None` (it stays open).
+    exit: Option<Exit>,
     requested: bool,
     /// Set by the screenshot callback when the file is written.
     done: Arc<AtomicBool>,
@@ -53,7 +76,9 @@ impl Screenshot {
         Some(Self {
             path,
             at: Instant::now() + delay,
-            exit: std::env::var_os("SOUNDER_SCREENSHOT_EXIT").is_some(),
+            exit: std::env::var("SOUNDER_SCREENSHOT_EXIT")
+                .ok()
+                .map(|text| Exit::parse(&text)),
             requested: false,
             done: Arc::new(AtomicBool::new(false)),
         })
@@ -61,11 +86,13 @@ impl Screenshot {
 
     /// Ask egui for the picture when the time comes, and close the window
     /// after the file is written if the user asked for it.
-    pub fn update(&mut self, ctx: &egui::Context) {
+    ///
+    /// Gives `true` when the window closes without the save question.
+    pub fn update(&mut self, ctx: &egui::Context) -> bool {
         if !self.requested {
             if Instant::now() < self.at {
                 ctx.request_repaint_after(Duration::from_millis(100));
-                return;
+                return false;
             }
             self.requested = true;
             let path = self.path.clone();
@@ -79,12 +106,16 @@ impl Screenshot {
                 done.store(true, Ordering::Release);
             });
         }
-        if self.done.load(Ordering::Acquire) {
-            if self.exit {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        } else {
+        if !self.done.load(Ordering::Acquire) {
             ctx.request_repaint_after(Duration::from_millis(50));
+            return false;
+        }
+        match self.exit {
+            Some(exit) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                exit == Exit::Discard
+            }
+            None => false,
         }
     }
 }
@@ -181,4 +212,16 @@ pub fn encode_png(image: &ColorImage) -> Result<Vec<u8>, String> {
         .and_then(|mut writer| writer.write_image_data(&pixels))
         .map_err(|e| format!("cannot encode the screenshot: {e}"))?;
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_discard_needs_the_word() {
+        assert_eq!(Exit::parse("discard"), Exit::Discard);
+        assert_eq!(Exit::parse(" Discard "), Exit::Discard);
+        assert_eq!(Exit::parse("1"), Exit::Close);
+    }
 }

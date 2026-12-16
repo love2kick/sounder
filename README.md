@@ -45,6 +45,10 @@ cargo run --release -- --console                 # text commands in the console
 cargo run --release -- song.sounder --export mix.wav   # render to WAV and stop, no audio device
 ```
 
+The five Sounder synths (Sketch, Mono, Supernova, FM6 and Workstation) are
+part of the program. After `cargo run` they are in the browser under
+"Instruments → Sounder synths". No extra build step is necessary.
+
 ## Usage
 
 The user guide is in [`docs/user-guide.md`](docs/user-guide.md): the window,
@@ -84,12 +88,18 @@ Quick start:
 
 ### Synth plugins
 
-The synth plugins of Sounder are CLAP plugins in the workspace. Each synth is
-a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
+The synths of Sounder are CLAP plugins in the workspace. Each synth has two
+crates: `sounder-<name>` (a library with the sound, on `sounder-synths`) and
+`sounder-<name>-clap` (a `cdylib` with only `export_synth!`, the plugin file
+for other hosts). The Sounder program links the libraries and registers them
+as built-in plugins (`register_builtin_synths` in `src/controller/plugins.rs`):
+it does not load their `.clap` files. Two `clap_entry` symbols in one program
+do not link, so the libraries must not call `export_synth!`.
 
 1. Write the parameter list (`ParamSpec`, stable IDs) and the sound
    (`SynthEngine`: `note_on`, `note_off`, `set_param`, `render`).
-2. Describe the plugin (`SynthDef`) and call `export_synth!`.
+2. Describe the plugin (`SynthDef`). Call `export_synth!` in the `-clap` crate,
+   and add the synth to `register_builtin_synths`.
 3. The shared code does the CLAP part: parameters and their text, the state
    (UTF-8 text, `sounder-synth 1` and one `ID value` line for each
    parameter), events at the exact frame, the sustain pedal, the transport.
@@ -103,15 +113,15 @@ a crate with `crate-type = ["cdylib", "rlib"]` that uses `sounder-synths`:
    aliasing, bad samples) and through the CLAP host (`sounder-plugin`
    tests). Add a `criterion` benchmark.
 
-Build the plugins and put them where Sounder finds them:
+Build the plugin files for other hosts:
 
 ```sh
 scripts/build-plugins.sh release    # target/release/plugins/<Name>.clap
-cargo run --release                 # scans target/release/plugins
 ```
 
-Sounder scans the `plugins` folder next to the program in addition to the
-standard CLAP folders. The factory presets are files in `presets/<plugin ID>/`.
+Sounder does not scan the `plugins` folder next to the program. A `.clap`
+file of a Sounder synth in a CLAP folder is "Not used" (Settings → Plugins):
+the built-in synth plays. The factory presets are files in `presets/<plugin ID>/`.
 A test of each synth compares them with the presets in the code. Run
 `SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again.
 
@@ -128,7 +138,7 @@ scripts/package.sh          # target/package/sounder-<version>-<os>-<arch>.tar.g
 ```
 
 The package has the program (built with the `dist` profile: thin LTO, one
-codegen unit, no symbols), the synth plugins (`plugins/`), the factory
+codegen unit, no symbols), the synth plugin files for other hosts and the Workstation samples (`plugins/`), the factory
 presets (`presets/`), the `demo` folder, `README.md` and the user guide.
 Extract it and start `./sounder` in the extracted folder.
 
@@ -154,7 +164,9 @@ SOUNDER_SCREENSHOT=/tmp/shot.png SOUNDER_SCREENSHOT_DELAY=4 SOUNDER_SCREENSHOT_E
 ```
 
 The window saves its own content as a PNG file after the delay (default 3 s)
-and closes if `SOUNDER_SCREENSHOT_EXIT` is set. `SOUNDER_VIEW=arrangement`
+and closes if `SOUNDER_SCREENSHOT_EXIT` is set. With unsaved changes the
+window asks for a save first. `SOUNDER_SCREENSHOT_EXIT=discard` closes without
+the question and loses the changes. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings` and `agent` (the agent panel).

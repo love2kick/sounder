@@ -63,7 +63,7 @@ pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::RenderMode;
-pub use plugins::{Rescan, ScanState, scan_cache_file, scan_catalog};
+pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
 pub use racks::ChainChange;
 pub use routing::KEYBOARD_PORT_NAME;
