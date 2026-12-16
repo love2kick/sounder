@@ -191,6 +191,10 @@ pub enum Action {
     SlotLoop(TrackId, usize, bool),
     /// Set a parameter of the instrument of a track (track, parameter index, value).
     InstrumentParam(TrackId, usize, f32),
+    /// Set more than one instrument parameter in one undo step (track, index and value pairs).
+    InstrumentParams(TrackId, Vec<(usize, f32)>),
+    /// Show the output of the instrument of a track in the synth scope, or of no instrument.
+    InstrumentScope(Option<TrackId>),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
@@ -290,7 +294,7 @@ pub enum Action {
     /// Open the window that saves the state of a plugin as a user preset.
     OpenSavePreset(Owner),
     /// Save the state of a plugin as a user preset with this name.
-    SavePreset(Owner, String),
+    SavePreset(Owner, String, Vec<String>),
     /// Open the file dialog that imports (`false`) or exports (`true`) an FM6 SysEx voice.
     OpenSysexDialog(Owner, bool),
     /// Remove an effect device.
@@ -610,6 +614,10 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::InstrumentParam(track, index, value) => {
             controller.set_instrument_param(track, index, value)?;
         }
+        Action::InstrumentParams(track, changes) => {
+            controller.set_instrument_params(track, &changes)?;
+        }
+        Action::InstrumentScope(track) => controller.set_instrument_scope(track),
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
         Action::ClearSample(track, index) => controller.clear_sample(track, index)?,
         Action::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
@@ -672,8 +680,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RestartPlugin(owner) => controller.restart_plugin(owner)?,
         Action::LoadPreset(owner, path) => controller.load_preset(owner, &path)?,
         Action::StepPreset(owner, step) => controller.step_preset(owner, step)?,
-        Action::SavePreset(owner, name) => {
-            controller.save_preset(owner, &name)?;
+        Action::SavePreset(owner, name, tags) => {
+            controller.save_preset(owner, &name, tags)?;
         }
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,

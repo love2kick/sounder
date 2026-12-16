@@ -543,6 +543,11 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   `exp2`, `tan_pi`, `sin_cycles` and `tanh` of the voices. The wavetables
   (`wavetable`) come from harmonic spectra with an inverse FFT, with ten
   band-limited copies of each wave.
+- The synth panel (`src/gui/synth_panel.rs`) reads the pictures from
+  `synth2::display` (wave cycle, filter response, LFO shape, used matrix
+  slots) in the UI thread. The scope and the spectrum of the filter page come
+  from the instrument scope queue (`Command::SetInstrumentScope`,
+  `EngineHandle::read_instrument_scope`): one track at a time, lock-free.
 - The shared filters are in `sounder_dsp::filter`: `Svf`, `StackedSvf` (12
   and 24 dB, also the filter of Supernova), `Ladder` and `Formant`. The
   glide (`sounder_dsp::glide`) is shared with the synth plugins.
@@ -934,7 +939,8 @@ for the engine without an audio device.
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
 | `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
-| `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`) |
+| `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
+| `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |

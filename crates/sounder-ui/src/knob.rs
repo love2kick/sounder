@@ -123,6 +123,31 @@ pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> 
     response
 }
 
+/// Paint the modulation range of a knob in `rect` (the rectangle of the
+/// [`knob`] response): an arc outside the dial from `position` to `position +
+/// amount`, in the color of the source. Each ring of the same knob goes
+/// `ring` steps further out (from 0).
+pub fn modulation_ring(
+    ui: &Ui,
+    rect: egui::Rect,
+    position: f32,
+    amount: f32,
+    color: Color32,
+    ring: usize,
+) {
+    let center = Pos2::new(rect.center().x, rect.top() + 14.0 + RADIUS + 2.0);
+    let radius = RADIUS + 4.0 + 2.5 * ring as f32;
+    let from = position.clamp(0.0, 1.0);
+    let to = (position + amount).clamp(0.0, 1.0);
+    ui.painter_at(rect).add(arc(
+        center,
+        radius,
+        angle(from),
+        angle(to),
+        Stroke::new(2.0, color),
+    ));
+}
+
 /// Give the change of the position (0 to 1) from the drag of this frame.
 /// `fine` moves at [`FINE`] of the normal speed.
 pub fn drag_delta(response: &Response, fine: bool) -> f32 {

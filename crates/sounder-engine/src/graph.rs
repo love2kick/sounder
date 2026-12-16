@@ -294,6 +294,8 @@ struct TrackNode {
     busy_nanos: u64,
     /// The instrument meter of the current meter interval.
     instrument_meter: InstrumentMeter,
+    /// The queue of the instrument scope, if this track has it.
+    instrument_scope: Option<Producer<f32>>,
     /// The transport generation of the last transport report to the devices.
     transport_generation: u64,
     /// Tells if the track must run on the audio thread: it has a plugin.
@@ -569,6 +571,7 @@ pub fn compile_with(
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
                 busy_nanos: 0,
                 instrument_meter: InstrumentMeter::default(),
+                instrument_scope: None,
                 transport_generation: u64::MAX,
                 audio_thread_only,
                 output_track: route.output,
@@ -1208,6 +1211,32 @@ impl RenderGraph {
         self.chains_mut().find_map(DeviceChain::take_scope)
     }
 
+    /// Send the output of the instrument of `track` to the instrument scope queue `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Gives the queue back if the graph has no such track.
+    pub(crate) fn set_instrument_scope(
+        &mut self,
+        track: TrackId,
+        scope: Producer<f32>,
+    ) -> Result<(), Producer<f32>> {
+        match self.track_mut(track) {
+            Some(node) => {
+                node.instrument_scope = Some(scope);
+                Ok(())
+            }
+            None => Err(scope),
+        }
+    }
+
+    /// Take the instrument scope queue back from the track that has it.
+    pub(crate) fn take_instrument_scope(&mut self) -> Option<Producer<f32>> {
+        self.tracks
+            .iter_mut()
+            .find_map(|t| t.instrument_scope.take())
+    }
+
     /// Give the recordings that ended. `report` gives `false` if it cannot take more now.
     pub(crate) fn take_recordings(
         &mut self,
@@ -1824,6 +1853,10 @@ impl TrackNode {
         self.notes.clear();
         let meter = &mut self.instrument_meter;
         meter.peak = meter.peak.max(inst_left.abs()).max(inst_right.abs());
+        if let Some(scope) = &mut self.instrument_scope {
+            // A full queue drops the sample: the scope shows the newest samples.
+            let _ = scope.push(0.5 * (inst_left + inst_right));
+        }
         let mut left = arr_left * level + session_left + inst_left;
         let mut right = arr_right * level + session_right + inst_right;
         if self.source_delay.frames() > 0 {

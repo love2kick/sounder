@@ -299,6 +299,96 @@ impl Formant {
     }
 }
 
+/// A complex number for the response curves: real and imaginary part.
+type Complex = (f64, f64);
+
+fn mul(a: Complex, b: Complex) -> Complex {
+    (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+}
+
+fn div(a: Complex, b: Complex) -> Complex {
+    let den = b.0 * b.0 + b.1 * b.1;
+    ((a.0 * b.0 + a.1 * b.1) / den, (a.1 * b.0 - a.0 * b.1) / den)
+}
+
+/// Give the analog frequency `w` of `hz` for a filter at `cutoff`: the filters
+/// are bilinear transforms with a prewarped cutoff, so the analog response at
+/// this `w` is exact.
+fn warped(hz: f32, cutoff: f32, rate: f32) -> f64 {
+    let cutoff = f64::from(cutoff.clamp(10.0, rate * MAX_CUTOFF_RATIO));
+    let rate = f64::from(rate);
+    (std::f64::consts::PI * f64::from(hz).min(rate * 0.499) / rate).tan()
+        / (std::f64::consts::PI * cutoff / rate).tan()
+}
+
+/// Give the complex response of one state variable filter tap with the damping `k` at `w`.
+fn svf_response(tap: SvfTap, w: f64, k: f64) -> Complex {
+    // H(jw) = N / (1 - w^2 + j k w). The numerators: low 1, band j w, high -w^2, notch 1 - w^2.
+    let numerator = match tap {
+        SvfTap::Low => (1.0, 0.0),
+        SvfTap::Band => (0.0, w),
+        SvfTap::High => (-w * w, 0.0),
+        SvfTap::Notch => (1.0 - w * w, 0.0),
+    };
+    div(numerator, (1.0 - w * w, k * w))
+}
+
+/// Give the level of a complex response in dB.
+fn level_db(h: Complex) -> f32 {
+    (10.0 * (h.0 * h.0 + h.1 * h.1).max(1e-12).log10()) as f32
+}
+
+impl StackedSvf {
+    /// Give the gain in dB at `hz` of the filter with `tap`, `steep`, `cutoff`
+    /// in Hz and `resonance` (0 to 1). The user interface draws the curve with it.
+    pub fn response_db(
+        tap: SvfTap,
+        steep: bool,
+        hz: f32,
+        cutoff: f32,
+        resonance: f32,
+        rate: f32,
+    ) -> f32 {
+        let w = warped(hz, cutoff, rate);
+        let mut h = svf_response(tap, w, f64::from(damping(resonance)));
+        if steep {
+            h = mul(h, svf_response(tap, w, 2.0));
+        }
+        level_db(h)
+    }
+}
+
+impl Ladder {
+    /// Give the gain in dB at `hz` of the ladder with `cutoff` in Hz and
+    /// `resonance` (0 to 1), without the soft clip.
+    pub fn response_db(hz: f32, cutoff: f32, resonance: f32, rate: f32) -> f32 {
+        let w = warped(hz, cutoff, rate);
+        let k = f64::from(resonance.clamp(0.0, 1.0) * LADDER_MAX_FEEDBACK);
+        let pole = (1.0, w);
+        let four = mul(mul(pole, pole), mul(pole, pole));
+        level_db(div((1.0 + 0.5 * k, 0.0), (four.0 + k, four.1)))
+    }
+}
+
+impl Formant {
+    /// Give the gain in dB at `hz` of the formant filter at `vowel` (0 to 1)
+    /// with `resonance` (0 to 1).
+    pub fn response_db(hz: f32, vowel: f32, resonance: f32, rate: f32) -> f32 {
+        let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
+        let index = (position as usize).min(VOWELS.len() - 2);
+        let t = position - index as f32;
+        let k = 1.0 / (4.0 + 16.0 * resonance.clamp(0.0, 1.0));
+        let mut sum = (0.0, 0.0);
+        for (a, b) in VOWELS[index].iter().zip(&VOWELS[index + 1]) {
+            let frequency = a.0 + (b.0 - a.0) * t;
+            let level = f64::from((a.1 + (b.1 - a.1) * t) * k * 4.0);
+            let h = svf_response(SvfTap::Band, warped(hz, frequency, rate), f64::from(k));
+            sum = (sum.0 + h.0 * level, sum.1 + h.1 * level);
+        }
+        level_db(sum)
+    }
+}
+
 /// Give 0 for a value that is so small that it would become subnormal.
 fn flush(value: f32) -> f32 {
     if value.abs() < 1e-20 { 0.0 } else { value }

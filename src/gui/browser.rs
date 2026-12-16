@@ -1,7 +1,11 @@
 //! The browser: a side panel with all instruments, effects, plugins, presets,
 //! drum kits and samples, with a search field.
 //!
-//! - A click selects an item. With "Preview" on, a click on a sample or a kit plays it.
+//! - A click selects an item. With "Preview" on, a click on a sample or a kit
+//!   plays it. A click on a preset of the instrument of the selected track
+//!   loads it and plays a short phrase: the note C4 for one beat, or a chord
+//!   for a pad.
+//! - A search for a tag (for example `bass`) finds the presets with that tag.
 //! - A double-click adds the item to the selected track (an effect or a preset
 //!   to the channel of the device panel), or replaces the device of a hot-swap.
 //! - Drag an item to a track header, a place in the device chain, a clip slot,
@@ -49,6 +53,8 @@ pub struct BrowserUi {
     hot_swap: Option<(Place, String)>,
     /// Tells if a click on a sample or a kit plays it.
     preview: bool,
+    /// The notes of a preset preview that end at a time (track, pitches, `egui` time in seconds).
+    preview_notes: Option<(TrackId, Vec<u8>, f64)>,
 }
 
 impl BrowserUi {
@@ -116,6 +122,16 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     state.update_catalog(ui, controller, settings);
+    end_preview_notes(ui, state, actions);
+    let preset_target = track.and_then(|track| {
+        controller
+            .preset_id(sounder_plugin::Owner::Instrument(track))
+            .map(|id| PresetTarget {
+                track,
+                device: id,
+                beat: 60.0 / controller.settings().tempo,
+            })
+    });
     ui.horizontal(|ui| {
         ui.heading("Browser");
         if state.scan.is_some() {
@@ -125,7 +141,7 @@ pub fn show(
     ui.horizontal(|ui| {
         let search = ui.add(
             TextEdit::singleline(&mut state.search)
-                .hint_text("Search (Ctrl+F)")
+                .hint_text("Search or tag (Ctrl+F)")
                 .desired_width(ui.available_width() - 70.0),
         );
         if std::mem::take(&mut state.focus_search) {
@@ -143,8 +159,10 @@ pub fn show(
         }
     });
     ui.horizontal(|ui| {
-        ui.checkbox(&mut state.preview, "Preview")
-            .hint("A click on a sample or a kit plays it once");
+        ui.checkbox(&mut state.preview, "Preview").hint(
+            "A click on a sample or a kit plays it once. A click on a preset of the \
+             instrument of the selected track loads it and plays a note.",
+        );
         if let Some(file) = controller.preview_file() {
             if ui.small_button("■").hint("Stop the preview").clicked() {
                 actions.push(Action::StopPreview);
@@ -182,6 +200,7 @@ pub fn show(
                 settings,
                 actions,
                 place: &place,
+                preset_target: preset_target.as_ref(),
             };
             let favorites: Vec<Entry> = settings
                 .favorites
@@ -226,6 +245,13 @@ pub fn show(
                     && !rows.state.catalog.has_sounder_synths()
                 {
                     ui.weak(crate::browser::SYNTHS_HINT);
+                    if ui
+                        .small_button("Copy the command")
+                        .hint(crate::browser::BUILD_SYNTHS)
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(crate::browser::BUILD_SYNTHS.to_owned());
+                    }
                 }
             }
             if rows.settings.user_folders.is_empty() {
@@ -235,12 +261,39 @@ pub fn show(
         });
 }
 
+/// The instrument of the selected track, for the preview of its presets.
+struct PresetTarget {
+    track: TrackId,
+    /// The preset ID of the instrument.
+    device: String,
+    /// The length of one beat in seconds.
+    beat: f64,
+}
+
+/// End the notes of a preset preview when their time is over.
+fn end_preview_notes(ui: &Ui, state: &mut BrowserUi, actions: &mut Vec<Action>) {
+    let Some((track, pitches, end)) = &state.preview_notes else {
+        return;
+    };
+    let now = ui.input(|i| i.time);
+    if now < *end {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(*end - now));
+        return;
+    }
+    for pitch in pitches {
+        actions.push(Action::PreviewNote(*track, *pitch, 0));
+    }
+    state.preview_notes = None;
+}
+
 /// The rows of the browser and what they need.
 struct Rows<'a, F> {
     state: &'a mut BrowserUi,
     settings: &'a Settings,
     actions: &'a mut Vec<Action>,
     place: &'a F,
+    preset_target: Option<&'a PresetTarget>,
 }
 
 impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
@@ -313,6 +366,9 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             if self.state.preview && entry.item.can_preview() {
                 self.actions.push(Action::PreviewItem(entry.item.clone()));
             }
+            if self.state.preview {
+                self.preview_preset(ui, entry);
+            }
         }
         if response.double_clicked() {
             let place = (self.place)(&entry.item, &self.state.hot_swap);
@@ -347,6 +403,42 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 ui.close();
             }
         });
+    }
+}
+
+impl<F> Rows<'_, F> {
+    /// Load a preset of the instrument of the selected track and play a
+    /// short phrase: C4 for one beat, or a chord for two beats for a pad.
+    fn preview_preset(&mut self, ui: &Ui, entry: &Entry) {
+        let (BrowserItem::Preset { device, path }, Some(target)) =
+            (&entry.item, self.preset_target)
+        else {
+            return;
+        };
+        if *device != target.device {
+            return;
+        }
+        let track = target.track;
+        if let Some((old, pitches, _)) = self.state.preview_notes.take() {
+            for pitch in pitches {
+                self.actions.push(Action::PreviewNote(old, pitch, 0));
+            }
+        }
+        let pad = entry.tags.iter().any(|tag| tag == "pad");
+        let (pitches, beats) = if pad {
+            (vec![60, 64, 67], 2.0)
+        } else {
+            (vec![60], 1.0)
+        };
+        self.actions.push(Action::LoadPreset(
+            sounder_plugin::Owner::Instrument(track),
+            path.clone(),
+        ));
+        for pitch in &pitches {
+            self.actions.push(Action::PreviewNote(track, *pitch, 100));
+        }
+        let end = ui.input(|i| i.time) + target.beat * beats;
+        self.state.preview_notes = Some((track, pitches, end));
     }
 }
 

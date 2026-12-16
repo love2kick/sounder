@@ -165,6 +165,10 @@ pub enum Command {
     /// ([`EngineHandle::read_scope`]), or stop it (`None`). The engine keeps
     /// the device after each graph swap.
     SetScope(Option<DeviceId>),
+    /// Send the output of the instrument of a track to the instrument scope
+    /// queue ([`EngineHandle::read_instrument_scope`]), or stop it (`None`).
+    /// The engine keeps the track after each graph swap.
+    SetInstrumentScope(Option<TrackId>),
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
@@ -322,6 +326,7 @@ pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
     scope: Consumer<f32>,
+    instrument_scope: Consumer<f32>,
     returned: Consumer<Box<RenderGraph>>,
     midi_input: Option<Producer<TimedMidi>>,
     midi_output: Option<Consumer<TimedMidi>>,
@@ -350,6 +355,19 @@ impl EngineHandle {
     pub fn read_scope(&mut self, out: &mut Vec<f32>) {
         let count = self.scope.slots();
         if let Ok(chunk) = self.scope.read_chunk(count) {
+            let (first, second) = chunk.as_slices();
+            out.extend_from_slice(first);
+            out.extend_from_slice(second);
+            chunk.commit_all();
+        }
+    }
+
+    /// Move all samples of the instrument scope queue to the end of `out`.
+    ///
+    /// The samples are the mono output of the instrument of [`Command::SetInstrumentScope`].
+    pub fn read_instrument_scope(&mut self, out: &mut Vec<f32>) {
+        let count = self.instrument_scope.slots();
+        if let Ok(chunk) = self.instrument_scope.read_chunk(count) {
             let (first, second) = chunk.as_slices();
             out.extend_from_slice(first);
             out.extend_from_slice(second);
@@ -423,6 +441,10 @@ pub struct Engine {
     scope: Option<Producer<f32>>,
     /// The device whose output goes to the spectrum queue.
     scope_device: Option<DeviceId>,
+    /// The instrument scope queue while no track has it.
+    instrument_scope: Option<Producer<f32>>,
+    /// The track whose instrument fills the instrument scope queue.
+    scope_track: Option<TrackId>,
 }
 
 impl Engine {
@@ -437,6 +459,7 @@ impl Engine {
         let (midi_input_tx, midi_input_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
         let (midi_output_tx, midi_output_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
         let (scope_tx, scope_rx) = RingBuffer::new(SCOPE_CAPACITY);
+        let (instrument_scope_tx, instrument_scope_rx) = RingBuffer::new(SCOPE_CAPACITY);
         let ramp = SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate);
         let max_frequency = MAX_FREQUENCY.min(sample_rate * MAX_FREQUENCY_RATIO);
         let tone = settings.tone;
@@ -501,6 +524,8 @@ impl Engine {
             returned: returned_tx,
             scope: Some(scope_tx),
             scope_device: None,
+            instrument_scope: Some(instrument_scope_tx),
+            scope_track: None,
         };
         engine.volume.set_target(tone.volume.clamp(0.0, 1.0));
 
@@ -508,6 +533,7 @@ impl Engine {
             commands: command_tx,
             status: status_rx,
             scope: scope_rx,
+            instrument_scope: instrument_scope_rx,
             returned: returned_rx,
             midi_input: Some(midi_input_tx),
             midi_output: Some(midi_output_rx),
@@ -749,6 +775,14 @@ impl Engine {
         };
     }
 
+    /// Give the instrument scope queue to the instrument of the scope track, or keep it.
+    fn place_instrument_scope(&mut self, scope: Producer<f32>) {
+        self.instrument_scope = match self.scope_track {
+            Some(track) => self.graph.set_instrument_scope(track, scope).err(),
+            None => Some(scope),
+        };
+    }
+
     /// Apply all commands that are in the queue now.
     fn apply_commands(&mut self) {
         while let Ok(command) = self.commands.pop() {
@@ -789,6 +823,12 @@ impl Engine {
                     if let Some(scope) = old.take_scope().or_else(|| self.graph.take_scope()) {
                         self.place_scope(scope);
                     }
+                    if let Some(scope) = old
+                        .take_instrument_scope()
+                        .or_else(|| self.graph.take_instrument_scope())
+                    {
+                        self.place_instrument_scope(scope);
+                    }
                     self.return_graph(old);
                     self.transport.set_changes(self.graph.tempo_changes());
                     match self.graph.scene_map() {
@@ -804,6 +844,16 @@ impl Engine {
                     self.scope_device = device;
                     if let Some(scope) = self.scope.take().or_else(|| self.graph.take_scope()) {
                         self.place_scope(scope);
+                    }
+                }
+                Command::SetInstrumentScope(track) => {
+                    self.scope_track = track;
+                    if let Some(scope) = self
+                        .instrument_scope
+                        .take()
+                        .or_else(|| self.graph.take_instrument_scope())
+                    {
+                        self.place_instrument_scope(scope);
                     }
                 }
                 Command::SetSend {
@@ -1543,6 +1593,37 @@ mod tests {
         last_stereo_frame(&mut engine, 2);
         samples.clear();
         handle.read_scope(&mut samples);
+        assert!(samples.is_empty());
+    }
+
+    #[test]
+    fn instrument_scope_sends_instrument_output_and_follows_swaps() {
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let project = synth_project();
+        let track = project.tracks()[0].id;
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle
+            .send(Command::SetInstrumentScope(Some(track)))
+            .unwrap();
+        handle.send(Command::TrackNote(track, 60, 100)).unwrap();
+        last_stereo_frame(&mut engine, 4);
+        let mut samples = Vec::new();
+        handle.read_instrument_scope(&mut samples);
+        assert_eq!(samples.len(), 4 * BLOCK_FRAMES);
+        assert!(samples.iter().any(|s| s.abs() > 1e-3));
+
+        handle
+            .send(Command::SwapGraph(crate::graph::compile(&project, 48_000)))
+            .unwrap();
+        last_stereo_frame(&mut engine, 2);
+        samples.clear();
+        handle.read_instrument_scope(&mut samples);
+        assert_eq!(samples.len(), 2 * BLOCK_FRAMES);
+
+        handle.send(Command::SetInstrumentScope(None)).unwrap();
+        last_stereo_frame(&mut engine, 2);
+        samples.clear();
+        handle.read_instrument_scope(&mut samples);
         assert!(samples.is_empty());
     }
 

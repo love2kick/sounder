@@ -589,7 +589,7 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
             }
         }
         ConsoleCommand::SavePreset(owner, name) => controller
-            .save_preset(owner, &name)
+            .save_preset(owner, &name, Vec::new())
             .map(|path| println!("Saved {}.", path.display())),
         ConsoleCommand::ImportSysex(owner, path) => {
             controller.import_sysex(owner, &path).map(|count| {

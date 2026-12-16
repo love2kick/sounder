@@ -1,0 +1,1022 @@
+//! The panel of the built-in synth (version 2) in the instrument box, and the
+//! preset header of the built-in synths.
+//!
+//! The panel has a page for each part of the synth: Osc, Mix, Filter, Env,
+//! LFO, Matrix, FX and Voice. The tabs in the first row select the page. A
+//! scope next to the piano strip shows the output of the synth (see [`scope`]).
+//!
+//! - Osc: one cycle of each oscillator. A drag left or right on the picture
+//!   changes the shape (the pulse width or the table position).
+//! - Filter: the curve of both filters over the spectrum of the synth
+//!   output. The handle moves the cutoff and the resonance of filter 1.
+//! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
+//! - LFO: the shape of each LFO with a moving dot while the transport plays.
+//! - Matrix: a table of the used slots: source, target, amount.
+//!
+//! A knob that the matrix modulates shows a ring outside the dial: the range
+//! of the modulation in the color of the source. A right-click on a knob
+//! gives "Modulate with…". A drag of a source badge (above each page) onto a
+//! knob adds a matrix slot with 50 %.
+//!
+//! The preset header shows the preset name (a dot after it when the values
+//! differ from the preset), the category and the tags, and the buttons to
+//! step in the category, save, init, a random preset and the A/B compare.
+
+use eframe::egui::{
+    self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Stroke,
+    StrokeKind, Ui, pos2, vec2,
+};
+use sounder_dsp::ParamInfo;
+use sounder_dsp::synth2::{self as s2, Modulation};
+use sounder_engine::TrackId;
+use sounder_plugin::Owner;
+use sounder_ui::graphs;
+use sounder_ui::knob::{self, KNOB_CELL};
+
+use super::actions::Action;
+use super::params::{Knobs, ParamTarget};
+use crate::browser::category_title;
+use crate::controller::{Controller, LearnTarget};
+use crate::gui::info::Hint;
+use crate::presets::{self, PresetEntry};
+
+/// The pages of the panel.
+const PAGES: [&str; 8] = [
+    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice",
+];
+
+/// The index of the matrix page: it has no source badges.
+const MATRIX_PAGE: usize = 5;
+
+/// The sources of the badges: the most used sources.
+const BADGES: [usize; 9] = [
+    s2::SRC_FILTER_ENV,
+    s2::SRC_MOD_ENV,
+    s2::SRC_LFO1,
+    s2::SRC_LFO1 + 1,
+    s2::SRC_VELOCITY,
+    s2::SRC_KEY,
+    s2::SRC_MOD_WHEEL,
+    s2::SRC_AFTERTOUCH,
+    s2::SRC_RANDOM,
+];
+
+/// The width of a knob column in points (a knob and the grid spacing).
+const COLUMN: f32 = KNOB_CELL.x + 4.0;
+
+/// The height of the wave, envelope and LFO pictures in points.
+const PICTURE_HEIGHT: f32 = 36.0;
+
+/// The size of the filter plot in points.
+const FILTER_PLOT: [f32; 2] = [240.0, 120.0];
+
+/// The dB range of the filter plot.
+const FILTER_RANGE: (f32, f32) = (24.0, -48.0);
+
+/// The part of the filter plot height that the resonance handle uses, from the bottom.
+const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);
+
+/// The size of the scope in points.
+const SCOPE_SIZE: [f32; 2] = [160.0, 38.0];
+
+/// The number of samples that the scope shows (about 21 ms at 48 kHz).
+const SCOPE_SAMPLES: usize = 1024;
+
+/// The number of points of a wave or LFO picture.
+const PICTURE_POINTS: usize = 128;
+
+/// The time in seconds that a preset list stays in the cache before a new read.
+const CATALOG_SECONDS: f64 = 3.0;
+
+/// The amount of a new matrix slot.
+const NEW_AMOUNT: f32 = 0.5;
+
+/// The payload of a drag of a source badge: the source step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModSource(usize);
+
+/// Give the color of a modulation source.
+fn source_color(source: usize) -> Color32 {
+    match source {
+        s2::SRC_AMP_ENV..=s2::SRC_MOD_ENV => Color32::from_rgb(240, 160, 60),
+        s2::SRC_LFO1 | 5 => Color32::from_rgb(80, 200, 140),
+        s2::SRC_VELOCITY | s2::SRC_KEY => Color32::from_rgb(180, 130, 240),
+        s2::SRC_MOD_WHEEL..=s2::SRC_NOTE_SLIDE => Color32::from_rgb(90, 170, 240),
+        s2::SRC_RANDOM => Color32::from_rgb(230, 110, 140),
+        _ => Color32::from_rgb(200, 200, 90),
+    }
+}
+
+/// Give the action that puts `source` on parameter `index` in the first free
+/// slot with [`NEW_AMOUNT`], or `None` if no slot is free or the matrix
+/// cannot modulate the parameter.
+fn add_slot(track: TrackId, values: &[f32], source: usize, index: usize) -> Option<Action> {
+    let slot = s2::free_slot(values)?;
+    let target = s2::target_step(index)?;
+    Some(Action::InstrumentParams(
+        track,
+        vec![
+            (s2::slot_param(slot, s2::SOURCE), source as f32),
+            (s2::slot_param(slot, s2::TARGET), target as f32),
+            (s2::slot_param(slot, s2::AMOUNT), NEW_AMOUNT),
+        ],
+    ))
+}
+
+/// Give the action that clears matrix slot `slot`.
+fn clear_slot(track: TrackId, slot: usize) -> Action {
+    Action::InstrumentParams(
+        track,
+        vec![
+            (s2::slot_param(slot, s2::SOURCE), 0.0),
+            (s2::slot_param(slot, s2::TARGET), 0.0),
+            (s2::slot_param(slot, s2::AMOUNT), 0.0),
+        ],
+    )
+}
+
+/// Show the items "Modulate with…" and "Remove … modulation" in the right-click menu of a knob.
+fn modulate_menu(
+    ui: &mut Ui,
+    track: TrackId,
+    values: &[f32],
+    index: usize,
+    actions: &mut Vec<Action>,
+) {
+    if s2::target_step(index).is_none() {
+        return;
+    }
+    ui.separator();
+    let free = s2::free_slot(values).is_some();
+    ui.add_enabled_ui(free, |ui| {
+        ui.menu_button("Modulate with…", |ui| {
+            for (source, name) in s2::SOURCE_NAMES.iter().enumerate().skip(1) {
+                if ui.button(*name).clicked() {
+                    actions.extend(add_slot(track, values, source, index));
+                    ui.close();
+                }
+            }
+        })
+    })
+    .response
+    .on_disabled_hover_text("All 16 slots of the matrix are in use");
+    for modulation in s2::modulations(values).filter(|m| m.target == index) {
+        let text = format!("Remove {} modulation", s2::SOURCE_NAMES[modulation.source]);
+        if ui.button(text).clicked() {
+            actions.push(clear_slot(track, modulation.slot));
+            ui.close();
+        }
+    }
+}
+
+/// Show the panel of the synth version 2 of `track` with the parameter `values` (all of them).
+pub fn show(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: TrackId,
+    values: &[f32],
+    actions: &mut Vec<Action>,
+) {
+    if controller.instrument_wave(track).is_none() {
+        actions.push(Action::InstrumentScope(Some(track)));
+    }
+    let target = ParamTarget {
+        learn: |index| Some(LearnTarget::Instrument(track, index)),
+        action: |index, value| Action::InstrumentParam(track, index, value),
+        favorites_of: None,
+        favorites: Vec::new(),
+        mapping: None,
+    };
+    let menu = |ui: &mut Ui, index: usize, actions: &mut Vec<Action>| {
+        modulate_menu(ui, track, values, index, actions);
+    };
+    let knobs = Knobs::new(
+        controller,
+        Id::unique(("synth2", track.0)),
+        &s2::PARAMS,
+        values,
+        &target,
+    )
+    .with_menu(&menu);
+    let panel = Panel {
+        controller,
+        track,
+        values,
+        knobs: &knobs,
+        modulations: s2::modulations(values).collect(),
+    };
+    let page_id = page_id(track);
+    let mut page = ui.data(|d| d.get_temp::<usize>(page_id)).unwrap_or(0);
+    ui.horizontal(|ui| {
+        for (n, name) in PAGES.iter().enumerate() {
+            if ui.selectable_label(page == n, *name).clicked() {
+                page = n;
+            }
+        }
+        if page != MATRIX_PAGE {
+            ui.separator();
+            badges(ui);
+        }
+    });
+    match page {
+        0 => panel.osc_page(ui, actions),
+        1 => panel.mix_page(ui, actions),
+        2 => panel.filter_page(ui, actions),
+        3 => panel.env_page(ui, actions),
+        4 => panel.lfo_page(ui, actions),
+        MATRIX_PAGE => panel.matrix_page(ui, actions),
+        6 => panel.fx_page(ui, actions),
+        _ => panel.voice_page(ui, actions),
+    }
+    ui.data_mut(|d| d.insert_temp(page_id, page));
+}
+
+/// Show page `page` (an index of [`PAGES`]) of the synth panel of `track`.
+pub fn set_page(ctx: &egui::Context, track: TrackId, page: usize) {
+    ctx.data_mut(|d| d.insert_temp(page_id(track), page.min(PAGES.len() - 1)));
+}
+
+/// Give the ID of the selected page of the panel of `track`.
+fn page_id(track: TrackId) -> Id {
+    Id::unique(("synth2 page", track.0))
+}
+
+/// Show the source badges in the current row: drag one onto a knob to modulate it.
+fn badges(ui: &mut Ui) {
+    ui.label(RichText::new("Drag to a knob:").small().weak());
+    {
+        for source in BADGES {
+            let name = s2::SOURCE_NAMES[source];
+            ui.dnd_drag_source(Id::unique(("mod badge", source)), ModSource(source), |ui| {
+                ui.label(
+                    RichText::new(name)
+                        .small()
+                        .color(Color32::BLACK)
+                        .background_color(source_color(source)),
+                )
+            })
+            .response
+            .hint(format!(
+                "Drag {name} onto a knob: a new slot of the matrix modulates the knob with 50 %"
+            ));
+        }
+    }
+}
+
+/// The synth of one track and its controls, for the pages.
+struct Panel<'a, L, A> {
+    controller: &'a Controller,
+    track: TrackId,
+    values: &'a [f32],
+    knobs: &'a Knobs<'a, L, A>,
+    modulations: Vec<Modulation>,
+}
+
+impl<L, A> Panel<'_, L, A>
+where
+    L: Fn(usize) -> Option<LearnTarget>,
+    A: Fn(usize, f32) -> Action,
+{
+    /// Show the knob of parameter `index` with its modulation rings. A source badge dropped on it adds a slot.
+    fn knob(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
+        let Some(response) = self.knobs.control(ui, index, section, actions) else {
+            return;
+        };
+        let info = &s2::PARAMS[index];
+        if info.steps.is_empty() {
+            let position = info.to_normalized(self.values[index]);
+            let rings = self.modulations.iter().filter(|m| m.target == index);
+            for (ring, modulation) in rings.enumerate() {
+                knob::modulation_ring(
+                    ui,
+                    response.rect,
+                    position,
+                    modulation.amount,
+                    source_color(modulation.source),
+                    ring,
+                );
+            }
+        }
+        if s2::target_step(index).is_none() {
+            return;
+        }
+        if response.dnd_hover_payload::<ModSource>().is_some() {
+            ui.painter().rect_stroke(
+                response.rect,
+                3.0,
+                Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                StrokeKind::Inside,
+            );
+        }
+        if let Some(source) = response.dnd_release_payload::<ModSource>() {
+            actions.extend(add_slot(self.track, self.values, source.0, index));
+        }
+    }
+
+    /// Show the knobs of `params` in a grid of `columns` columns.
+    fn grid(
+        &self,
+        ui: &mut Ui,
+        section: &str,
+        params: impl IntoIterator<Item = usize>,
+        columns: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        egui::Grid::new(("synth2 grid", self.track.0, section))
+            .num_columns(columns)
+            .spacing([4.0, 2.0])
+            .show(ui, |ui| {
+                for (n, index) in params.into_iter().enumerate() {
+                    self.knob(ui, index, section, actions);
+                    if (n + 1) % columns == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+    }
+
+    /// Show a section: a header and a grid of knobs.
+    fn section(
+        &self,
+        ui: &mut Ui,
+        name: &str,
+        params: impl IntoIterator<Item = usize>,
+        columns: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(name).small().strong());
+            self.grid(ui, name, params, columns, actions);
+        });
+    }
+
+    fn osc_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            for osc in 0..s2::OSCILLATORS {
+                if osc > 0 {
+                    ui.separator();
+                }
+                let name = format!("Osc {}", osc + 1);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&name).small().strong());
+                    self.wave_picture(ui, osc, actions);
+                    let params = (0..s2::OSC_PARAMS).map(|offset| s2::osc_param(osc, offset));
+                    self.grid(ui, &name, params, 4, actions);
+                });
+            }
+        });
+    }
+
+    /// Show one cycle of oscillator `osc`. A horizontal drag changes its shape.
+    fn wave_picture(&self, ui: &mut Ui, osc: usize, actions: &mut Vec<Action>) {
+        let mut samples = [0.0; PICTURE_POINTS];
+        s2::wave_cycle(self.values, osc, &mut samples);
+        let shape = s2::osc_param(osc, s2::SHAPE);
+        let response = graphs::cycle(ui, vec2(COLUMN * 4.0, PICTURE_HEIGHT), &samples, None)
+            .hint("One cycle of the wave. Drag left or right: the shape (the pulse width or the table position).");
+        let delta = response.drag_delta().x / (COLUMN * 4.0);
+        if response.dragged() && delta != 0.0 {
+            let value = (self.values[shape] + delta).clamp(0.0, 1.0);
+            actions.push(Action::InstrumentParam(self.track, shape, value));
+        }
+    }
+
+    fn mix_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            self.section(ui, "Mixer", s2::HARD_SYNC..=s2::NOISE_TYPE, 4, actions);
+            ui.separator();
+            self.section(
+                ui,
+                "Unison",
+                s2::UNISON_VOICES..=s2::UNISON_BLEND,
+                2,
+                actions,
+            );
+        });
+    }
+
+    fn filter_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            self.filter_plot(ui, actions);
+            ui.separator();
+            let first = s2::FILTER1;
+            self.section(ui, "Filter 1", first..first + s2::FILTER_PARAMS, 3, actions);
+            ui.separator();
+            let second = s2::FILTER2;
+            self.section(ui, "Filter 2", second..=s2::FILTER_BALANCE, 4, actions);
+        });
+    }
+
+    /// Show the curve of the filters over the spectrum of the synth, with the handle of filter 1.
+    fn filter_plot(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let rate = self.controller.sample_rate().unwrap_or(48_000) as f32;
+        let spectrum = self.controller.instrument_spectrum(self.track);
+        let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
+        let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
+        let (_, axes) = graphs::frequency_plot(
+            ui,
+            vec2(FILTER_PLOT[0], FILTER_PLOT[1]),
+            FILTER_RANGE,
+            |hz| s2::filter_response_db(self.values, hz, rate),
+            level,
+        );
+        let cutoff = s2::FILTER1 + s2::CUTOFF;
+        let resonance = s2::FILTER1 + s2::RESONANCE;
+        let (low, high) = RESONANCE_SPAN;
+        let rect = axes.rect;
+        let y = rect.bottom() - rect.height() * (low + (high - low) * self.values[resonance]);
+        let center = pos2(axes.x(self.values[cutoff]), y);
+        let handle = ui
+            .interact(
+                Rect::from_center_size(center, vec2(16.0, 16.0)),
+                Id::unique(("synth2 filter handle", self.track.0)),
+                Sense::drag(),
+            )
+            .hint("Filter 1: drag left and right for the cutoff, up and down for the resonance");
+        if handle.dragged()
+            && let Some(pointer) = handle.interact_pointer_pos()
+        {
+            let fraction = (rect.bottom() - pointer.y) / rect.height();
+            let value = ((fraction - low) / (high - low)).clamp(0.0, 1.0);
+            actions.push(Action::InstrumentParams(
+                self.track,
+                vec![(cutoff, axes.hz(pointer.x)), (resonance, value)],
+            ));
+        }
+        let active = handle.hovered() || handle.dragged();
+        ui.painter()
+            .circle_filled(center, 5.0, graphs::handle_color(ui, active));
+    }
+
+    fn env_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            for (n, (name, first, count)) in [
+                ("Amp", s2::AMP_ENV, s2::ENV_PARAMS + 1),
+                ("Filter env", s2::FILTER_ENV, s2::ENV_PARAMS),
+                ("Mod env", s2::MOD_ENV, s2::ENV_PARAMS),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if n > 0 {
+                    ui.separator();
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(name).small().strong());
+                    self.knobs.envelope(
+                        ui,
+                        vec2(COLUMN * 4.0, PICTURE_HEIGHT),
+                        [s2::ATTACK, s2::DECAY, s2::SUSTAIN, s2::RELEASE].map(|o| first + o),
+                        actions,
+                    );
+                    self.grid(ui, name, first..first + count, 4, actions);
+                });
+            }
+        });
+    }
+
+    fn lfo_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let settings = self.controller.settings();
+        ui.horizontal_top(|ui| {
+            for lfo in 0..2 {
+                if lfo > 0 {
+                    ui.separator();
+                }
+                let name = format!("LFO {}", lfo + 1);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&name).small().strong());
+                    let samples: Vec<f32> = (0..PICTURE_POINTS)
+                        .map(|n| s2::lfo_value(self.values, lfo, n as f32 / PICTURE_POINTS as f32))
+                        .collect();
+                    // The dot runs at the rate of the LFO while the transport plays.
+                    let marker = settings.playing.then(|| {
+                        ui.ctx().request_repaint();
+                        let hz = s2::lfo_cycle_hz(self.values, lfo, settings.tempo);
+                        (ui.input(|i| i.time) * f64::from(hz)).fract() as f32
+                    });
+                    graphs::cycle(ui, vec2(COLUMN * 3.0, PICTURE_HEIGHT), &samples, marker)
+                        .hint("The shape of the LFO. The dot moves at its rate while the transport plays.");
+                    let first = s2::LFO1 + lfo * s2::LFO_PARAMS;
+                    self.grid(ui, &name, first..first + s2::LFO_PARAMS, 3, actions);
+                });
+            }
+        });
+    }
+
+    /// Show the used slots of the matrix in a table, and a button for a new slot.
+    fn matrix_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let track = self.track;
+        let used: Vec<usize> = (0..s2::SLOTS)
+            .filter(|&slot| {
+                self.values[s2::slot_param(slot, s2::SOURCE)] > 0.5
+                    || self.values[s2::slot_param(slot, s2::TARGET)] > 0.5
+            })
+            .collect();
+        ScrollArea::vertical()
+            .id_salt(("synth2 matrix", track.0))
+            .max_height(190.0)
+            .show(ui, |ui| {
+                egui::Grid::new(("synth2 matrix grid", track.0))
+                    .num_columns(5)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for header in ["Slot", "Source", "Target", "Amount", ""] {
+                            ui.label(RichText::new(header).small().strong());
+                        }
+                        ui.end_row();
+                        for slot in used {
+                            self.matrix_row(ui, slot, actions);
+                            ui.end_row();
+                        }
+                    });
+            });
+        let free = s2::free_slot(self.values);
+        if ui
+            .add_enabled(free.is_some(), Button::new("+ Slot"))
+            .hint("Add a slot: LFO 1 on the cutoff of filter 1. Change the source and the target in the table.")
+            .clicked()
+            && let Some(slot) = free
+        {
+            actions.push(Action::InstrumentParams(
+                track,
+                vec![
+                    (s2::slot_param(slot, s2::SOURCE), s2::SRC_LFO1 as f32),
+                    (
+                        s2::slot_param(slot, s2::TARGET),
+                        s2::target_step(s2::FILTER1 + s2::CUTOFF).unwrap_or(0) as f32,
+                    ),
+                    (s2::slot_param(slot, s2::AMOUNT), 0.25),
+                ],
+            ));
+        }
+    }
+
+    /// Show one row of the matrix table.
+    fn matrix_row(&self, ui: &mut Ui, slot: usize, actions: &mut Vec<Action>) {
+        let track = self.track;
+        let source = s2::slot_param(slot, s2::SOURCE);
+        let target = s2::slot_param(slot, s2::TARGET);
+        let amount = s2::slot_param(slot, s2::AMOUNT);
+        ui.label(format!("{}", slot + 1));
+        for (index, names, width) in [
+            (source, s2::SOURCE_NAMES, 110.0),
+            (target, s2::TARGET_NAMES, 140.0),
+        ] {
+            let current = self.values[index] as usize;
+            ComboBox::from_id_salt(("synth2 slot", track.0, index))
+                .width(width)
+                .selected_text(names.get(current).copied().unwrap_or("Off"))
+                .show_ui(ui, |ui| {
+                    for (step, name) in names.iter().enumerate() {
+                        if ui.selectable_label(step == current, *name).clicked() {
+                            actions.push(Action::InstrumentParam(track, index, step as f32));
+                        }
+                    }
+                });
+        }
+        let mut value = self.values[amount];
+        ui.horizontal(|ui| {
+            let slider = ui.add(Slider::new(&mut value, -1.0..=1.0).show_value(false));
+            if slider.changed() {
+                actions.push(Action::InstrumentParam(track, amount, value));
+            }
+            if slider.double_clicked() {
+                actions.push(Action::InstrumentParam(track, amount, 0.0));
+            }
+            ui.label(format!("{:+.0} %", value * 100.0));
+        });
+        if ui.small_button("🗑").hint("Clear the slot").clicked() {
+            actions.push(clear_slot(track, slot));
+        }
+    }
+
+    fn fx_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            self.section(ui, "Drive", s2::DRIVE_ON..=s2::DRIVE_AMOUNT, 1, actions);
+            ui.separator();
+            self.section(ui, "Chorus", s2::CHORUS_ON..=s2::CHORUS_MIX, 2, actions);
+            ui.separator();
+            self.section(ui, "Delay", s2::DELAY_ON..=s2::DELAY_MIX, 3, actions);
+            ui.separator();
+            self.section(ui, "Reverb", s2::REVERB_ON..=s2::REVERB_MIX, 2, actions);
+        });
+    }
+
+    fn voice_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            self.section(ui, "Voice", s2::VOICE_MODE..=s2::TRANSPOSE, 3, actions);
+            ui.separator();
+            self.section(ui, "Output", s2::OVERSAMPLE..=s2::VOLUME, 1, actions);
+            ui.separator();
+            let macros = s2::MACRO1..s2::MACRO1 + s2::MACROS;
+            self.section(ui, "Macros", macros, 4, actions);
+        });
+    }
+}
+
+/// Show the scope of the synth of `track`: about 20 ms of its output from a
+/// rising zero crossing.
+pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
+    let wave = controller.instrument_wave(track).unwrap_or_default();
+    let start = wave.len().checked_sub(SCOPE_SAMPLES + 1).and_then(|last| {
+        (0..last)
+            .rev()
+            .find(|&i| wave[i] <= 0.0 && wave[i + 1] > 0.0)
+    });
+    let window = match start {
+        Some(start) => &wave[start..start + SCOPE_SAMPLES],
+        None => &wave[wave.len().saturating_sub(SCOPE_SAMPLES)..],
+    };
+    let step = (window.len() / PICTURE_POINTS).max(1);
+    let points: Vec<f32> = window.iter().step_by(step).copied().collect();
+    graphs::cycle(ui, vec2(SCOPE_SIZE[0], SCOPE_SIZE[1]), &points, None)
+        .hint("The output of the synth: about 20 ms from a rising zero crossing");
+    if controller.settings().playing || !wave.is_empty() {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The presets of a device with their tags, and the time of the read.
+#[derive(Clone)]
+struct Catalog {
+    at: f64,
+    entries: Vec<(PresetEntry, Vec<String>)>,
+}
+
+/// Give the presets of the device of `owner` with their tags. The list stays
+/// in a cache for [`CATALOG_SECONDS`], so the files are not read in each frame.
+fn catalog(ui: &Ui, controller: &Controller, owner: Owner) -> Vec<(PresetEntry, Vec<String>)> {
+    let id = Id::unique(("preset catalog", owner));
+    let now = ui.input(|i| i.time);
+    if let Some(cached) = ui
+        .data(|d| d.get_temp::<Catalog>(id))
+        .filter(|c| now - c.at < CATALOG_SECONDS)
+    {
+        return cached.entries;
+    }
+    let entries: Vec<_> = controller
+        .presets(owner)
+        .into_iter()
+        .map(|entry| {
+            let tags = presets::read(&entry.path)
+                .map(|preset| preset.tags)
+                .unwrap_or_default();
+            (entry, tags)
+        })
+        .collect();
+    ui.data_mut(|d| {
+        d.insert_temp(
+            id,
+            Catalog {
+                at: now,
+                entries: entries.clone(),
+            },
+        );
+    });
+    entries
+}
+
+/// The current preset of a device: its file, tags and values.
+#[derive(Clone)]
+struct CurrentPreset {
+    at: f64,
+    name: String,
+    factory: bool,
+    tags: Vec<String>,
+    values: Vec<f32>,
+}
+
+/// Give the current preset of the device of `owner`, or `None` if it has no preset.
+fn current_preset(
+    ui: &Ui,
+    controller: &Controller,
+    owner: Owner,
+    infos: &[ParamInfo],
+) -> Option<CurrentPreset> {
+    let name = controller.preset_name(owner)?;
+    let id = Id::unique(("preset current", owner));
+    let now = ui.input(|i| i.time);
+    if let Some(cached) = ui
+        .data(|d| d.get_temp::<CurrentPreset>(id))
+        .filter(|c| c.name == name && now - c.at < CATALOG_SECONDS)
+    {
+        return Some(cached);
+    }
+    let (entry, tags) = catalog(ui, controller, owner)
+        .into_iter()
+        .find(|(entry, _)| entry.name == name)?;
+    let values = presets::read(&entry.path)
+        .ok()
+        .and_then(|preset| preset.state)
+        .and_then(|state| presets::decode_values(infos, &state).ok())
+        .unwrap_or_default();
+    let current = CurrentPreset {
+        at: now,
+        name: entry.name,
+        factory: entry.factory,
+        tags,
+        values,
+    };
+    ui.data_mut(|d| d.insert_temp(id, current.clone()));
+    Some(current)
+}
+
+/// Tell if the `values` differ from the values of a preset.
+fn edited(preset: &[f32], values: &[f32]) -> bool {
+    !preset.is_empty()
+        && preset
+            .iter()
+            .zip(values)
+            .any(|(a, b)| (a - b).abs() > 1e-6 * a.abs().max(1.0))
+}
+
+/// The two states of the A/B compare: the state that does not play now.
+#[derive(Clone, Default)]
+struct Compare {
+    /// Tells if B plays now.
+    b: bool,
+    /// The values of the other state. `None` until the first swap: then B is a copy of A.
+    other: Option<Vec<f32>>,
+}
+
+/// Show the preset header of a built-in instrument: the preset menu by
+/// category, the category and tags, the step buttons in the category, Save,
+/// Save as, Init, Random and the A/B compare.
+pub fn preset_header(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: TrackId,
+    infos: &'static [ParamInfo],
+    values: &[f32],
+    actions: &mut Vec<Action>,
+) {
+    let owner = Owner::Instrument(track);
+    let current = current_preset(ui, controller, owner, infos);
+    let changed = current.as_ref().is_some_and(|c| edited(&c.values, values));
+    let title = match (&current, controller.preset_name(owner)) {
+        (Some(c), _) if changed => format!("{} •", c.name),
+        (Some(c), _) => c.name.clone(),
+        (None, Some(name)) => name.to_owned(),
+        (None, None) => "Presets".to_owned(),
+    };
+    let category = current.as_ref().and_then(|c| c.tags.first().cloned());
+    ui.horizontal(|ui| {
+        ui.menu_button(title, |ui| preset_menu(ui, controller, owner, actions))
+            .response
+            .hint(if changed {
+                "The preset menu. The dot: the values differ from the preset."
+            } else {
+                "The preset menu, by category"
+            });
+        if let Some(c) = &current {
+            for (n, tag) in c.tags.iter().enumerate() {
+                let text = if n == 0 {
+                    category_title(tag)
+                } else {
+                    tag.clone()
+                };
+                chip(ui, &text, n == 0);
+            }
+        }
+        for (text, step, hint) in [
+            ("◀", -1, "Previous preset of the category"),
+            ("▶", 1, "Next preset of the category"),
+        ] {
+            if ui.small_button(text).hint(hint).clicked() {
+                let list = in_category(&catalog(ui, controller, owner), category.as_deref());
+                let name = controller.preset_name(owner);
+                let index = list.iter().position(|e| Some(e.name.as_str()) == name);
+                let next = match index {
+                    Some(index) => (index as isize + step).rem_euclid(list.len() as isize) as usize,
+                    None => 0,
+                };
+                if let Some(entry) = list.get(next) {
+                    actions.push(Action::LoadPreset(owner, entry.path.clone()));
+                }
+            }
+        }
+        let user = current.as_ref().filter(|c| !c.factory);
+        if ui
+            .add_enabled(user.is_some(), Button::new("Save").small())
+            .hint("Save the changes into the user preset")
+            .on_disabled_hover_text("A factory preset does not change: use Save as")
+            .clicked()
+            && let Some(c) = user
+        {
+            actions.push(Action::SavePreset(owner, c.name.clone(), c.tags.clone()));
+        }
+        if ui
+            .small_button("Save as…")
+            .hint("Save the state as a new user preset with a name and tags")
+            .clicked()
+        {
+            actions.push(Action::OpenSavePreset(owner));
+        }
+        if ui
+            .small_button("Init")
+            .hint("Load the default values")
+            .clicked()
+        {
+            let list = catalog(ui, controller, owner);
+            match list.iter().find(|(e, _)| e.factory && e.name == "Init") {
+                Some((entry, _)) => actions.push(Action::LoadPreset(owner, entry.path.clone())),
+                None => actions.push(Action::InstrumentParams(
+                    track,
+                    infos.iter().map(|p| p.default).enumerate().collect(),
+                )),
+            }
+        }
+        if ui
+            .small_button("Random")
+            .hint("Load a random preset of the same category")
+            .clicked()
+        {
+            let list = catalog(ui, controller, owner);
+            let mut choices = in_category(&list, category.as_deref());
+            choices.retain(|e| Some(e.name.as_str()) != controller.preset_name(owner));
+            if !choices.is_empty() {
+                let seed = (ui.input(|i| i.time) * 1e6) as usize;
+                actions.push(Action::LoadPreset(
+                    owner,
+                    choices[seed % choices.len()].path.clone(),
+                ));
+            }
+        }
+        compare(ui, track, values, actions);
+    });
+}
+
+/// Show the A/B compare: two buttons that swap the states and a copy button.
+fn compare(ui: &mut Ui, track: TrackId, values: &[f32], actions: &mut Vec<Action>) {
+    let id = Id::unique(("preset compare", track.0));
+    let mut state = ui.data(|d| d.get_temp::<Compare>(id)).unwrap_or_default();
+    for (b, text) in [(false, "A"), (true, "B")] {
+        if ui
+            .add(Button::new(text).small().selected(state.b == b))
+            .hint("A/B compare: two states of the synth. A click on the other one swaps them.")
+            .clicked()
+            && state.b != b
+        {
+            let other = state.other.take().unwrap_or_else(|| values.to_vec());
+            let changes: Vec<(usize, f32)> = other
+                .iter()
+                .enumerate()
+                .filter(|(index, value)| values.get(*index) != Some(value))
+                .map(|(index, value)| (index, *value))
+                .collect();
+            if !changes.is_empty() {
+                actions.push(Action::InstrumentParams(track, changes));
+            }
+            state.other = Some(values.to_vec());
+            state.b = b;
+        }
+    }
+    let (from, to) = if state.b { ("B", "A") } else { ("A", "B") };
+    if ui
+        .small_button(format!("{from}→{to}"))
+        .hint(format!("Copy {from} to {to}"))
+        .clicked()
+    {
+        state.other = Some(values.to_vec());
+    }
+    ui.data_mut(|d| d.insert_temp(id, state));
+}
+
+/// Show a small chip with a tag. The `strong` chip is the category.
+fn chip(ui: &mut Ui, text: &str, strong: bool) {
+    let visuals = ui.visuals();
+    let (fill, color) = if strong {
+        (visuals.selection.bg_fill, visuals.strong_text_color())
+    } else {
+        (visuals.widgets.inactive.bg_fill, visuals.text_color())
+    };
+    ui.label(
+        RichText::new(text)
+            .small()
+            .color(color)
+            .background_color(fill),
+    );
+}
+
+/// Give the presets of a category (the first tag), or all presets for `None`.
+fn in_category(list: &[(PresetEntry, Vec<String>)], category: Option<&str>) -> Vec<PresetEntry> {
+    list.iter()
+        .filter(|(_, tags)| category.is_none_or(|c| tags.first().map(String::as_str) == Some(c)))
+        .map(|(entry, _)| entry.clone())
+        .collect()
+}
+
+/// The categories of the presets in the order of the menu.
+const CATEGORIES: [&str; 9] = [
+    "init", "bass", "lead", "pad", "keys", "pluck", "arp", "fx", "drums",
+];
+
+/// Show the preset menu: a submenu for each category, the presets without a
+/// category, and the user presets without a category in "User".
+fn preset_menu(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
+    let list = catalog(ui, controller, owner);
+    if list.is_empty() {
+        ui.weak("No presets");
+        return;
+    }
+    let mut categories: Vec<&str> = CATEGORIES.to_vec();
+    for (_, tags) in &list {
+        if let Some(tag) = tags.first()
+            && !categories.contains(&tag.as_str())
+        {
+            categories.push(tag);
+        }
+    }
+    let mut load = |ui: &mut Ui, entry: &PresetEntry| {
+        if ui.button(&entry.name).clicked() {
+            actions.push(Action::LoadPreset(owner, entry.path.clone()));
+            ui.close();
+        }
+    };
+    for category in categories {
+        let entries = in_category(&list, Some(category));
+        match entries.as_slice() {
+            [] => {}
+            // A category with one preset (Init) needs no submenu.
+            [entry] => load(ui, entry),
+            _ => {
+                ui.menu_button(category_title(category), |ui| {
+                    for entry in &entries {
+                        load(ui, entry);
+                    }
+                });
+            }
+        }
+    }
+    let plain = |factory: bool| {
+        list.iter()
+            .filter(move |(entry, tags)| tags.is_empty() && entry.factory == factory)
+            .map(|(entry, _)| entry)
+    };
+    for entry in plain(true) {
+        load(ui, entry);
+    }
+    let user: Vec<&PresetEntry> = plain(false).collect();
+    if !user.is_empty() {
+        ui.menu_button("User", |ui| {
+            for entry in user {
+                load(ui, entry);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn entry(name: &str) -> PresetEntry {
+        PresetEntry {
+            name: name.to_owned(),
+            path: PathBuf::from(name),
+            factory: true,
+        }
+    }
+
+    #[test]
+    fn categories_filter_by_the_first_tag() {
+        let list = vec![
+            (entry("Sub"), vec!["bass".to_owned(), "deep".to_owned()]),
+            (entry("Lead"), vec!["lead".to_owned(), "bass".to_owned()]),
+            (entry("Plain"), Vec::new()),
+        ];
+        let names =
+            |c| -> Vec<String> { in_category(&list, c).into_iter().map(|e| e.name).collect() };
+        assert_eq!(names(Some("bass")), ["Sub"]);
+        assert_eq!(names(None).len(), 3);
+    }
+
+    #[test]
+    fn edited_compares_with_a_tolerance() {
+        assert!(!edited(&[1.0, 1000.0], &[1.0, 1000.0001]));
+        assert!(edited(&[1.0, 2.0], &[1.0, 2.5]));
+        // No preset values: nothing to compare.
+        assert!(!edited(&[], &[1.0]));
+    }
+
+    #[test]
+    fn a_slot_goes_into_the_first_free_place() {
+        let values: Vec<f32> = s2::PARAMS.iter().map(|p| p.default).collect();
+        let Some(Action::InstrumentParams(track, changes)) =
+            add_slot(TrackId(2), &values, s2::SRC_LFO1, s2::FILTER2 + s2::CUTOFF)
+        else {
+            panic!("no slot");
+        };
+        assert_eq!(track, TrackId(2));
+        // The defaults use slots 1 to 3.
+        assert_eq!(
+            changes[0],
+            (s2::slot_param(3, s2::SOURCE), s2::SRC_LFO1 as f32)
+        );
+        assert_eq!(changes[2].1, NEW_AMOUNT);
+        // The volume is not a target.
+        assert!(add_slot(TrackId(2), &values, s2::SRC_LFO1, s2::VOLUME).is_none());
+    }
+}

@@ -15,7 +15,8 @@
 //! parameters in a row above the tabs.
 //!
 //! A section with an attack, a decay, a sustain and a release parameter of
-//! one envelope shows the envelope shape above its knobs.
+//! one envelope shows the envelope shape above its knobs. A drag on the
+//! shape changes the parameters (see [`sounder_ui::graphs::envelope_editor`]).
 
 use eframe::egui::{
     self, Align, ComboBox, Grid, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
@@ -127,13 +128,7 @@ pub fn show_device<L, A>(
     let all: Vec<f32> = (0..infos.len())
         .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
         .collect();
-    let knobs = Knobs {
-        controller,
-        id_salt: Id::unique(id_salt),
-        infos,
-        values: &all,
-        target,
-    };
+    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target);
     let sections = sections(infos, layout);
     if !target.favorites.is_empty() {
         let favorites = Section {
@@ -287,20 +282,95 @@ pub fn short_name<'a>(name: &'a str, section: &str) -> std::borrow::Cow<'a, str>
     }
 }
 
+/// Show more items in the right-click menu of a control: the menu, the
+/// parameter index and the actions.
+pub type ExtraMenu<'a> = &'a dyn Fn(&mut Ui, usize, &mut Vec<Action>);
+
 /// The parameters and targets of one device, for the knob sections.
-struct Knobs<'a, L, A> {
+pub struct Knobs<'a, L, A> {
     controller: &'a Controller,
     id_salt: Id,
     infos: &'a [ParamInfo],
     values: &'a [f32],
     target: &'a ParamTarget<L, A>,
+    extra_menu: Option<ExtraMenu<'a>>,
 }
 
-impl<L, A> Knobs<'_, L, A>
+impl<'a, L, A> Knobs<'a, L, A>
 where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    /// Make the controls of a device with all its `values` (one for each parameter).
+    pub fn new(
+        controller: &'a Controller,
+        id_salt: Id,
+        infos: &'a [ParamInfo],
+        values: &'a [f32],
+        target: &'a ParamTarget<L, A>,
+    ) -> Self {
+        Self {
+            controller,
+            id_salt,
+            infos,
+            values,
+            target,
+            extra_menu: None,
+        }
+    }
+
+    /// Add the items of `menu` to the right-click menu of each control.
+    pub fn with_menu(mut self, menu: ExtraMenu<'a>) -> Self {
+        self.extra_menu = Some(menu);
+        self
+    }
+
+    /// Show the envelope graph with handles of the attack, decay, sustain and
+    /// release parameters `stages`. A parameter `<name> curve` next to the
+    /// attack parameter `<name> attack` gets the curve drag.
+    pub fn envelope(
+        &self,
+        ui: &mut Ui,
+        size: egui::Vec2,
+        stages: [usize; 4],
+        actions: &mut Vec<Action>,
+    ) {
+        let positions = stages.map(|i| self.infos[i].to_normalized(self.values[i]));
+        let attack = self.infos[stages[0]].name;
+        let curve = attack
+            .strip_suffix("attack")
+            .or_else(|| attack.strip_suffix("Attack"))
+            .and_then(|prefix| {
+                self.infos
+                    .iter()
+                    .position(|p| p.name.eq_ignore_ascii_case(&format!("{prefix}curve")))
+            });
+        let (response, edit) =
+            sounder_ui::graphs::envelope_editor(ui, size, positions, curve.map(|i| self.values[i]));
+        response.hint(if curve.is_some() {
+            "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
+             the end for the release. Drag up or down inside the shape for the curve."
+        } else {
+            "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
+             the end for the release."
+        });
+        match edit {
+            Some(sounder_ui::graphs::EnvelopeEdit::Stage(stage, position)) => {
+                let index = stages[stage];
+                actions.push((self.target.action)(
+                    index,
+                    self.infos[index].from_normalized(position),
+                ));
+            }
+            Some(sounder_ui::graphs::EnvelopeEdit::Curve(value)) => {
+                if let Some(index) = curve {
+                    actions.push((self.target.action)(index, value));
+                }
+            }
+            None => {}
+        }
+    }
+
     /// Show one section: the header (if `header`) and a grid of knobs in `columns` columns.
     fn section(
         &self,
@@ -315,13 +385,12 @@ where
                 ui.label(RichText::new(section.name).small().strong());
             }
             for stages in envelopes(self.infos, &section.params) {
-                let positions = stages.map(|i| self.infos[i].to_normalized(self.values[i]));
-                sounder_ui::graphs::envelope(
+                self.envelope(
                     ui,
                     egui::vec2(ENVELOPE_SIZE[0], ENVELOPE_SIZE[1]),
-                    positions,
-                )
-                .hint("The shape of the envelope: attack, decay, sustain, release");
+                    stages,
+                    actions,
+                );
             }
             Grid::new(self.id_salt.with(section.name))
                 .num_columns(columns)
@@ -338,10 +407,16 @@ where
     }
 
     /// Show the control of parameter `index`: a knob, or a menu for steps.
-    fn control(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
-        let Some(info) = self.infos.get(index) else {
-            return;
-        };
+    /// `section` is the name that the label leaves out. Give the response of
+    /// the control, or `None` if the parameter does not exist.
+    pub fn control(
+        &self,
+        ui: &mut Ui,
+        index: usize,
+        section: &str,
+        actions: &mut Vec<Action>,
+    ) -> Option<Response> {
+        let info = self.infos.get(index)?;
         let value = self.values[index];
         let id = self.id_salt.with(index);
         let learn = (self.target.learn)(index);
@@ -365,6 +440,9 @@ where
         let mapping = self.target.mapping;
         response.context_menu(|ui| {
             control_menu(ui, self.controller, id, info, learn, &action, actions);
+            if let Some(menu) = self.extra_menu {
+                menu(ui, index, actions);
+            }
             if let Some((owner, source)) = mapping {
                 macro_menu(ui, self.controller, owner, source.target(index), actions);
             }
@@ -380,6 +458,7 @@ where
                 }
             }
         });
+        Some(response)
     }
 }
 

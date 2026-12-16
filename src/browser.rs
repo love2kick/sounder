@@ -199,6 +199,12 @@ const SOUNDER_PLUGIN_PREFIX: &str = "org.sounder.";
 /// The start of the plugin IDs of the test plugins.
 const TEST_PLUGIN_PREFIX: &str = "org.sounder.test.";
 
+/// The subgroup of the Sounder synth plugins in the instruments.
+pub const SOUNDER_SYNTHS: &str = "Sounder synths";
+
+/// The command that builds the Sounder synth plugins.
+pub const BUILD_SYNTHS: &str = "scripts/build-plugins.sh release";
+
 /// The text of the browser when no Sounder synth plugin is found.
 pub const SYNTHS_HINT: &str = "More synths: Sketch, Mono, Supernova, FM6 and Workstation. \
      Build them with `scripts/build-plugins.sh release`, then rescan the plugins.";
@@ -270,9 +276,15 @@ pub fn scan(input: &ScanInput) -> Catalog {
     let mut plugins: Vec<&PluginInfo> = input.plugins.iter().collect();
     plugins.sort_by_key(|p| p.name.to_lowercase());
     for plugin in plugins {
+        let sounder = plugin.id.starts_with(SOUNDER_PLUGIN_PREFIX)
+            && !plugin.id.starts_with(TEST_PLUGIN_PREFIX);
         let (group, item) = if plugin.is_instrument() {
             (
-                "Instruments",
+                if sounder {
+                    SOUNDER_SYNTHS
+                } else {
+                    "Instruments"
+                },
                 BrowserItem::Instrument(InstrumentChoice::Plugin(plugin.id.clone())),
             )
         } else {
@@ -287,7 +299,12 @@ pub fn scan(input: &ScanInput) -> Catalog {
                 .trim()
                 .to_owned(),
             group: group.to_owned(),
-            category: Category::Plugins,
+            // The Sounder synths are next to the built-in instruments.
+            category: if group == SOUNDER_SYNTHS {
+                Category::Instruments
+            } else {
+                Category::Plugins
+            },
             item,
             tags: Vec::new(),
         });
@@ -427,7 +444,21 @@ pub fn preset_device(id: &str, plugins: &[PluginInfo]) -> String {
         .map_or_else(|| id.to_owned(), |p| p.name.clone())
 }
 
-/// Make the entries of the factory and user presets: one subgroup for each device.
+/// Give the name for people of a preset category (the first tag of a
+/// preset): `fx` gives `FX`, `bass` gives `Bass`.
+pub fn category_title(tag: &str) -> String {
+    if tag.eq_ignore_ascii_case("fx") {
+        return "FX".to_owned();
+    }
+    let mut chars = tag.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Make the entries of the factory and user presets: one subgroup for each
+/// device, or for each category of a device when the presets have tags.
 fn preset_entries(input: &ScanInput) -> Vec<Entry> {
     let mut entries = Vec::new();
     let roots = [
@@ -460,16 +491,21 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
                 continue;
             };
             let device = preset.plugin_id;
-            let group = preset_device(&device, &input.plugins);
+            let device_name = preset_device(&device, &input.plugins);
             for entry in presets::list(&device, Some(root), None) {
                 // A preset that cannot be read has no tags: it still shows.
                 let tags = presets::read(&entry.path)
                     .map(|preset| preset.tags)
                     .unwrap_or_default();
+                // The first tag is the category: the presets of a device show in a subgroup for each.
+                let group = match tags.first() {
+                    Some(tag) => format!("{device_name} · {}", category_title(tag)),
+                    None => device_name.clone(),
+                };
                 entries.push(Entry {
                     name: entry.name,
                     detail: origin.to_owned(),
-                    group: group.clone(),
+                    group,
                     category: Category::Presets,
                     item: BrowserItem::Preset {
                         device: device.clone(),
@@ -614,6 +650,20 @@ mod tests {
             ..ScanInput::default()
         });
         assert!(with_synth.has_sounder_synths());
+        // The Sounder synths are next to the built-in instruments, the test plugins are not.
+        let mono = with_synth
+            .category(Category::Instruments)
+            .find(|e| e.name == "Mono")
+            .unwrap();
+        assert_eq!(mono.group, SOUNDER_SYNTHS);
+        assert!(
+            !with_synth
+                .category(Category::Instruments)
+                .any(|e| e.name == "Sine")
+        );
+        assert_eq!(category_title("fx"), "FX");
+        assert_eq!(category_title("bass"), "Bass");
+        assert_eq!(category_title(""), "");
         assert_eq!(
             plugins[1].item,
             BrowserItem::Instrument(InstrumentChoice::Plugin("org.a.syn".into()))
@@ -629,6 +679,12 @@ mod tests {
                 .category(Category::Presets)
                 .any(|e| e.group == "Reverb")
         );
+        // The presets of the synth have a subgroup for each category (the first tag).
+        let bass = catalog
+            .category(Category::Presets)
+            .find(|e| e.name == "Sub bass")
+            .unwrap();
+        assert_eq!(bass.group, "Synth · Bass");
         assert!(catalog.category(Category::Kits).any(|e| e.name == "drums"));
         assert!(
             catalog

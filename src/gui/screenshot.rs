@@ -13,6 +13,9 @@
 //!   slot clip on a drum track), `timeline` (the first MIDI clip on the
 //!   timeline) or `<track>:<scene>` (for example `3:1`).
 //! - `SOUNDER_PLAY=1` starts to play: the scene of the slot clip, else the arrangement.
+//! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
+//!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) of the synth of the
+//!   track of the `SOUNDER_CLIP` slot clip.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,6 +94,8 @@ pub struct Startup {
     pub clip: Option<String>,
     /// Tells if `SOUNDER_PLAY` asks to play.
     pub play: bool,
+    /// The synth page of `SOUNDER_SYNTH_PAGE`, or `None`.
+    pub synth_page: Option<usize>,
 }
 
 impl Startup {
@@ -98,7 +103,14 @@ impl Startup {
     pub fn from_env() -> Option<Self> {
         let clip = std::env::var("SOUNDER_CLIP").ok();
         let play = std::env::var_os("SOUNDER_PLAY").is_some();
-        (clip.is_some() || play).then_some(Self { clip, play })
+        let synth_page = std::env::var("SOUNDER_SYNTH_PAGE")
+            .ok()
+            .and_then(|page| page.parse().ok());
+        (clip.is_some() || play || synth_page.is_some()).then_some(Self {
+            clip,
+            play,
+            synth_page,
+        })
     }
 
     /// Find the clip of the choice in the project, or `None`.

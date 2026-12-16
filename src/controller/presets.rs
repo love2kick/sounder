@@ -162,12 +162,33 @@ impl Controller {
         self.load_preset(owner, &list[next].path)
     }
 
-    /// Save the current state of the device of `owner` as the user preset `name`.
+    /// Give the tags of the current preset of the device of `owner`: the
+    /// tags of the preset file with the name of [`Controller::preset_name`].
+    /// Reads the preset files: call it for a user action, not in each frame.
+    pub fn preset_tags(&self, owner: Owner) -> Vec<String> {
+        let Some(name) = self.preset_name(owner) else {
+            return Vec::new();
+        };
+        self.presets(owner)
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .and_then(|entry| presets::read(&entry.path).ok())
+            .map(|preset| preset.tags)
+            .unwrap_or_default()
+    }
+
+    /// Save the current state of the device of `owner` as the user preset
+    /// `name` with `tags` (the first tag is the category in the browser).
     ///
     /// # Errors
     ///
     /// Gives a message if a plugin does not run or has no state, or the file cannot be written.
-    pub fn save_preset(&mut self, owner: Owner, name: &str) -> Result<PathBuf, String> {
+    pub fn save_preset(
+        &mut self,
+        owner: Owner,
+        name: &str,
+        tags: Vec<String>,
+    ) -> Result<PathBuf, String> {
         let plugin_id = self.preset_id(owner).ok_or("The device does not exist.")?;
         let state = if self.owner_plugin_id(owner).is_some() {
             self.plugins
@@ -198,7 +219,7 @@ impl Controller {
             name: name.trim().to_owned(),
             state: Some(state),
             rack,
-            tags: Vec::new(),
+            tags,
         };
         let path = presets::save(&root, &preset)?;
         self.preset_names.insert(owner, preset.name);

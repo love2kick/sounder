@@ -1,4 +1,4 @@
-//! Graphs of the device panel: envelope shapes and frequency plots.
+//! Graphs of the device panel: envelope shapes, frequency plots and wave cycles.
 //!
 //! A frequency plot has a log frequency axis from 20 Hz to 20 kHz and a
 //! linear dB axis. The caller gives the curve as a function of the
@@ -153,6 +153,204 @@ pub fn envelope(ui: &mut Ui, size: Vec2, stages: [f32; 4]) -> Response {
     response
 }
 
+/// A change that the user makes on an envelope graph with handles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EnvelopeEdit {
+    /// A new knob position (0 to 1) of a stage: 0 attack, 1 decay, 2 sustain, 3 release.
+    Stage(usize, f32),
+    /// A new curve value from -1 to 1.
+    Curve(f32),
+}
+
+/// The handle that a drag on an envelope graph moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnvelopeHandle {
+    Attack,
+    DecaySustain,
+    Release,
+    Curve,
+}
+
+/// The x positions of the corners of an envelope graph: start, peak, end of
+/// the decay, end of the sustain hold, end of the release.
+fn envelope_corners(rect: Rect, [attack, decay, _, release]: [f32; 4]) -> [f32; 5] {
+    let unit = rect.width() / 4.0;
+    let x0 = rect.left() + 1.0;
+    let x1 = x0 + unit * (0.05 + 0.95 * attack);
+    let x2 = x1 + unit * (0.05 + 0.95 * decay);
+    let x3 = x2 + unit * 0.8;
+    [x0, x1, x2, x3, x3 + unit * (0.05 + 0.95 * release)]
+}
+
+/// Give the stage position (0 to 1) of a corner at `x`, `from` the corner before it.
+fn stage_at(rect: Rect, from: f32, x: f32) -> f32 {
+    (((x - from) / (rect.width() / 4.0) - 0.05) / 0.95).clamp(0.0, 1.0)
+}
+
+/// Give the curve point at `t` (0 to 1) of a segment: a positive `curve`
+/// bends the segment up (fast start), a negative one down.
+fn bend(t: f32, curve: f32) -> f32 {
+    t.powf(2.0_f32.powf(-2.0 * curve))
+}
+
+/// Show an envelope graph with handles: drag the peak for the attack, the
+/// corner after the decay for the decay and the sustain, the end for the
+/// release, and the inside of the graph up or down for the curve (if `curve`
+/// is `Some`). Give the response and the change of this frame.
+///
+/// `stages` has the attack, decay, sustain and release as knob positions from 0 to 1.
+pub fn envelope_editor(
+    ui: &mut Ui,
+    size: Vec2,
+    stages: [f32; 4],
+    curve: Option<f32>,
+) -> (Response, Option<EnvelopeEdit>) {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let stages = stages.map(|s| s.clamp(0.0, 1.0));
+    let corners = envelope_corners(rect, stages);
+    let level = |value: f32| rect.bottom() - 2.0 - (rect.height() - 4.0) * value;
+    let sustain = stages[2];
+    let handles = [
+        (EnvelopeHandle::Attack, pos2(corners[1], level(1.0))),
+        (
+            EnvelopeHandle::DecaySustain,
+            pos2(corners[2], level(sustain)),
+        ),
+        (EnvelopeHandle::Release, pos2(corners[4], level(0.0))),
+    ];
+    let id = response.id.with("handle");
+    let pointer = response.interact_pointer_pos();
+    if response.drag_started()
+        && let Some(position) = pointer
+    {
+        let near = handles
+            .iter()
+            .map(|(h, at)| (*h, at.distance(position)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, distance)| *distance < 12.0)
+            .map(|(h, _)| h)
+            .or(curve.map(|_| EnvelopeHandle::Curve));
+        ui.data_mut(|d| d.insert_temp(id, near));
+    }
+    let active: Option<EnvelopeHandle> = ui.data(|d| d.get_temp(id)).flatten();
+    let mut edit = None;
+    if response.dragged()
+        && let (Some(handle), Some(position)) = (active, pointer)
+    {
+        edit = Some(match handle {
+            EnvelopeHandle::Attack => {
+                EnvelopeEdit::Stage(0, stage_at(rect, corners[0], position.x))
+            }
+            EnvelopeHandle::DecaySustain => {
+                let decay = stage_at(rect, corners[1], position.x);
+                let level =
+                    ((rect.bottom() - 2.0 - position.y) / (rect.height() - 4.0)).clamp(0.0, 1.0);
+                // One drag moves both: the axis with the larger move wins in this frame.
+                let delta = response.drag_delta();
+                if delta.x.abs() >= delta.y.abs() {
+                    EnvelopeEdit::Stage(1, decay)
+                } else {
+                    EnvelopeEdit::Stage(2, level)
+                }
+            }
+            EnvelopeHandle::Release => {
+                EnvelopeEdit::Stage(3, stage_at(rect, corners[3], position.x))
+            }
+            EnvelopeHandle::Curve => {
+                let value = curve.unwrap_or(0.0) - response.drag_delta().y / 80.0;
+                EnvelopeEdit::Curve(value.clamp(-1.0, 1.0))
+            }
+        });
+    }
+    if response.drag_stopped() {
+        ui.data_mut(|d| d.remove::<Option<EnvelopeHandle>>(id));
+    }
+
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+    let amount = curve.unwrap_or(0.0);
+    let mut points = Vec::with_capacity(50);
+    let segment = |points: &mut Vec<Pos2>, x: (f32, f32), y: (f32, f32), rising: bool| {
+        for n in 0..=16 {
+            let t = n as f32 / 16.0;
+            // A rising segment bends the other way, so a positive curve is fast at both.
+            let shaped = if rising {
+                1.0 - bend(1.0 - t, amount)
+            } else {
+                bend(t, -amount)
+            };
+            points.push(pos2(x.0 + (x.1 - x.0) * t, y.0 + (y.1 - y.0) * shaped));
+        }
+    };
+    segment(
+        &mut points,
+        (corners[0], corners[1]),
+        (level(0.0), level(1.0)),
+        true,
+    );
+    segment(
+        &mut points,
+        (corners[1], corners[2]),
+        (level(1.0), level(sustain)),
+        false,
+    );
+    points.push(pos2(corners[3], level(sustain)));
+    segment(
+        &mut points,
+        (corners[3], corners[4]),
+        (level(sustain), level(0.0)),
+        false,
+    );
+    let color = visuals.selection.stroke.color;
+    painter.add(Shape::line(points, Stroke::new(1.5, color)));
+    if response.hovered() || response.dragged() {
+        for (handle, at) in handles {
+            painter.circle_filled(at, 4.0, handle_color(ui, active == Some(handle)));
+        }
+    }
+    (response, edit)
+}
+
+/// Show one cycle of a wave in `size`: `samples` from -1 to 1 over the
+/// width, a center line, and a dot at `marker` (0 to 1 of the width) if it
+/// is `Some`. The response senses clicks and drags.
+pub fn cycle(ui: &mut Ui, size: Vec2, samples: &[f32], marker: Option<f32>) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+    let grid = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+    let middle = rect.center().y;
+    painter.line_segment(
+        [pos2(rect.left(), middle), pos2(rect.right(), middle)],
+        grid,
+    );
+    if samples.is_empty() {
+        return response;
+    }
+    let half = rect.height() / 2.0 - 3.0;
+    let y = |value: f32| middle - half * value.clamp(-1.2, 1.2) / 1.2;
+    let last = (samples.len() - 1).max(1) as f32;
+    let points: Vec<Pos2> = samples
+        .iter()
+        .enumerate()
+        .map(|(n, value)| pos2(rect.left() + rect.width() * n as f32 / last, y(*value)))
+        .collect();
+    let color = visuals.selection.stroke.color;
+    painter.add(Shape::line(points, Stroke::new(1.5, color)));
+    if let Some(at) = marker {
+        let at = at.rem_euclid(1.0);
+        let index = ((at * last).round() as usize).min(samples.len() - 1);
+        painter.circle_filled(
+            pos2(rect.left() + rect.width() * at, y(samples[index])),
+            3.5,
+            visuals.strong_text_color(),
+        );
+    }
+    response
+}
+
 /// Give a color for a filled handle of a plot: the selection color, or a
 /// stronger one while the handle is active.
 pub fn handle_color(ui: &Ui, active: bool) -> Color32 {
@@ -187,6 +385,20 @@ mod tests {
         for hz in [50.0, 440.0, 9_000.0] {
             assert!((axes.hz(axes.x(hz)) - hz).abs() / hz < 1e-3);
         }
+    }
+
+    #[test]
+    fn envelope_stage_positions_come_back_from_corners() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 50.0));
+        let stages = [0.3, 0.6, 0.5, 0.8];
+        let corners = envelope_corners(rect, stages);
+        assert!((stage_at(rect, corners[0], corners[1]) - 0.3).abs() < 1e-4);
+        assert!((stage_at(rect, corners[1], corners[2]) - 0.6).abs() < 1e-4);
+        assert!((stage_at(rect, corners[3], corners[4]) - 0.8).abs() < 1e-4);
+        assert_eq!(stage_at(rect, corners[0], -50.0), 0.0);
+        // A curve of 0 is a straight line, a positive curve is above it.
+        assert!((bend(0.5, 0.0) - 0.5).abs() < 1e-6);
+        assert!(bend(0.5, 1.0) > 0.5);
     }
 
     #[test]

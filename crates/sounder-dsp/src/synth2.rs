@@ -2272,5 +2272,11 @@ pub fn classic_param_map(classic: usize) -> Option<usize> {
     })
 }
 
+mod display;
+pub use display::{
+    Modulation, filter_response_db, free_slot, lfo_cycle_hz, lfo_value, modulations, target_step,
+    wave_cycle,
+};
+
 #[cfg(test)]
 mod tests;

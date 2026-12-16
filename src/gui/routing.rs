@@ -1,6 +1,6 @@
 //! The MIDI controls of a MIDI track: arm, monitor, input route and output route.
 
-use eframe::egui::{Button, ComboBox, Ui};
+use eframe::egui::{Button, ComboBox, RichText, Ui};
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackModel};
 
 use super::actions::Action;
@@ -51,6 +51,54 @@ pub fn arm_action(ui: &Ui, track: &TrackModel) -> Action {
 /// Give the text of a channel from 0 to 15, or of all channels.
 fn channel_text(channel: Option<u8>) -> String {
     channel.map_or_else(|| "All ch.".to_owned(), |c| format!("Ch. {}", c + 1))
+}
+
+/// Give the short text of the MIDI routes of a track, for example
+/// `In: All · Ch. 1 · Out: None`.
+pub fn summary(track: &TrackModel) -> String {
+    let route = &track.midi_input;
+    let port = route.port.as_deref().unwrap_or("All");
+    let channel = if route.mpe {
+        "MPE".to_owned()
+    } else {
+        channel_text(route.channel)
+    };
+    let output = match &track.midi_output {
+        None => "None".to_owned(),
+        Some(out) => format!(
+            "{} {}",
+            out.port.as_deref().unwrap_or("All"),
+            channel_text(Some(out.channel))
+        ),
+    };
+    format!("In: {port} · {channel} · Out: {output}")
+}
+
+/// Show the arm button and one button with the [`summary`] of the routes.
+/// The button opens the full controls of [`show`] in a popover.
+pub fn compact(ui: &mut Ui, track: &TrackModel, ports: &PortNames, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        if ui
+            .add(Button::new("●").selected(track.armed))
+            .hint("Arm: the track records its MIDI input. Ctrl+click arms more than one track.")
+            .clicked()
+        {
+            actions.push(arm_action(ui, track));
+        }
+        let monitor = match track.monitor {
+            Monitor::In => "Monitor In",
+            Monitor::Auto => "Monitor Auto",
+            Monitor::Off => "Monitor Off",
+        };
+        ui.menu_button(
+            RichText::new(format!("{} · {monitor}", summary(track))).small(),
+            |ui| show(ui, track, ports, 110.0, actions),
+        )
+        .response
+        .hint(
+            "The MIDI input, the monitor and the MIDI output of the track. Click to change them.",
+        );
+    });
 }
 
 /// Show the arm, the monitor buttons and the MIDI routes of a MIDI track.

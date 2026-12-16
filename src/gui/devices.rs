@@ -159,6 +159,8 @@ pub fn show(
     });
 
     // The chain scrolls inside the panel: the panel keeps the height that the user set.
+    // Solid scroll bars show that more of the chain is below or to the right.
+    ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
     ScrollArea::both()
         .id_salt("device_chain")
         .auto_shrink([false, false])

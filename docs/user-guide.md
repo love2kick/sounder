@@ -296,11 +296,11 @@ field. Drag its right edge to make it wider.
 |---------------|--------------------------------------------------------------------|
 | Favorites     | The items that you marked (right-click → "Add to favorites"). A favorite has a ★. |
 | Recent        | The items that you added last, the newest first.                   |
-| Instruments   | Synth, Sampler, Drum machine, Instrument rack, Synth (classic).    |
+| Instruments   | Synth, Sampler, Drum machine, Instrument rack, Synth (classic). The Sounder synth plugins are in the subgroup "Sounder synths". If they are not built, a line gives the build command with a "Copy the command" button. |
 | MIDI effects  | Arpeggiator, Chord, Scale, Note length, Velocity, Random.          |
 | Audio effects | EQ, Compressor, Delay, Reverb, Filter, Utility.                    |
 | Plugins       | The CLAP instruments and effects, with the vendor.                 |
-| Presets       | The factory presets and your presets, in one group for each device. |
+| Presets       | The factory presets and your presets, in one group for each device. Presets with tags are in one group for each category (the first tag), for example "Synth · Bass". |
 | Drum kits     | The kit files of Sounder and of your folders.                      |
 | Samples       | The audio and MIDI files of Sounder (the demo).                    |
 | Your folders  | One section for each folder in the settings, with its subfolders.  |
@@ -328,6 +328,12 @@ Use an item:
 
 - Right-click: add to the selected track, add to a new track, preview, add
   to or remove from the favorites.
+- Preview of presets: turn on "Preview" and select a track. A click on a
+  preset of the instrument of that track loads the preset and plays C4 for
+  one beat (a chord for two beats for a pad). Undo goes back to the old
+  sound.
+- Tags: type a tag (for example `bass`, `warm` or `mpe`) in the search field
+  to see the presets with that tag.
 - Type in the search field (Ctrl+F) to show only the items that contain all
   words. The search also finds the device of a preset and the folder of a
   sample, for example `bass sketch` or `drums kick`.
@@ -1130,8 +1136,54 @@ values as MIDI on channel 1.
 
 ### Synth
 
-The synth is the built-in instrument of new MIDI tracks. Its parameter groups
-are the sections of the device box:
+The synth is the built-in instrument of new MIDI tracks.
+
+The instrument box of the synth has these rows:
+
+1. The title: the name, the preset, the voices that play and the unison
+   copies of each voice ("4 voices · 2 unison"), the output meter.
+2. The preset header and the MIDI routes:
+   - The preset menu has a submenu for each category. A dot after the name
+     ("Warm pad •") tells that you changed the sound after the load.
+   - The chips show the category and the tags of the preset.
+   - ◀ and ▶ load the previous or next preset of the same category.
+   - "Save" writes your changes into your preset (a factory preset does not
+     change). "Save as…" asks for a name and tags. The first tag is the
+     category.
+   - "Init" loads the default sound. "Random" loads a random preset of the
+     same category.
+   - A and B: two states for a compare. Click the other letter to hear the
+     other state. B starts as a copy of A. "A→B" copies the state that plays
+     to the other one.
+   - The button with "In: … · Out: …" opens the MIDI input, the monitor and
+     the MIDI output of the track. The mixer strip has the same controls.
+3. The piano strip and the scope: the output of the synth, about 20 ms.
+4. The page tabs (Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) and the
+   source badges.
+5. The page.
+
+| Page   | What it shows |
+|--------|---------------|
+| Osc    | The three oscillators side by side. The picture shows one cycle of the wave. Drag left or right on it to change the shape (the pulse width or the table position). |
+| Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
+| Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. |
+| Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
+| LFO    | The shape of each LFO. While the transport plays, a dot moves at the rate of the LFO. |
+| Matrix | The used slots of the matrix: source, target, amount and a trash button. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
+| FX     | Drive, chorus, delay and reverb. |
+| Voice  | The voice mode, glide, polyphony, bend range, transpose, the output and the macros. |
+
+Modulation on the knobs:
+
+- A knob that the matrix modulates has a colored ring outside the dial: the
+  range of the modulation, in the color of the source (orange: envelopes,
+  green: LFOs, purple: velocity and key, blue: controllers, red: random).
+- Drag a source badge (above the page) onto a knob: a free slot of the
+  matrix modulates the knob with 50 %.
+- Right-click a knob → "Modulate with…" → a source does the same.
+  "Remove … modulation" clears the slot.
+
+The parameter groups of the synth:
 
 | Section    | Parameters |
 |------------|------------|
@@ -1168,6 +1220,10 @@ MPE controller or the aftertouch of a keyboard opens the filter at once.
   `bass` or `mpe`) in the search field of the browser.
 
 ### Synth (classic)
+
+The classic synth has the same preset header as the synth. Its envelope
+shapes have handles too: drag the points to change the times and the
+sustain.
 
 The classic synth is the synth of Sounder before version 4. Projects that use
 it keep it and sound the same. Right-click the instrument box → "Convert to
@@ -1393,7 +1449,7 @@ What the boxes show:
 | Auto filter curve  | The response at the cutoff of the knob, without the LFO and the envelope. |
 | Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
 | Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
-| Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. |
+| Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. If the envelope has a curve parameter, drag up or down inside the shape. |
 | Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play (built-in instruments), the output meter and the CPU load. |
 
 The track headers in the Session view and the Arrangement view, and the

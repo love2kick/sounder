@@ -2,7 +2,9 @@
 //! instrument of a MIDI track, and the sample of a sampler.
 //!
 //! The title bar shows the MIDI activity of the track, the number of voices
-//! that play, the output peak and the CPU load of the instrument.
+//! that play, the output peak and the CPU load of the instrument. The
+//! built-in synths have a preset header below it, and the synth version 2
+//! has its own panel (see [`super::synth_panel`]).
 
 use eframe::egui::{self, Pos2, Rect, RichText, Sense, Ui, vec2};
 use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
@@ -75,7 +77,7 @@ pub fn show(
         if !collapsed {
             if instrument.plugin.is_some() {
                 plugin_status(ui, controller, owner, actions);
-            } else {
+            } else if !has_preset_header(instrument.kind) {
                 preset_bar(ui, controller, owner, actions);
             }
         }
@@ -83,12 +85,16 @@ pub fn show(
         // A plugin does not tell its voices.
         if instrument.plugin.is_none() {
             let voices = status.map_or(0, |s| s.voices);
-            ui.label(
-                RichText::new(crate::views::voices_text(voices))
-                    .small()
-                    .weak(),
-            )
-            .hint("The number of voices that make sound");
+            let mut text = crate::views::voices_text(voices);
+            if instrument.kind == InstrumentKind::Synth2 {
+                let unison = instrument
+                    .params
+                    .get(sounder_dsp::synth2::UNISON_VOICES)
+                    .map_or(1, |step| *step as usize + 1);
+                text = format!("{text} · {unison} unison");
+            }
+            ui.label(RichText::new(text).small().weak())
+                .hint("The number of voices that make sound, and the unison copies of each voice");
         }
         super::devices::output_meter(
             ui,
@@ -102,8 +108,29 @@ pub fn show(
     if collapsed {
         return;
     }
-    input_controls(ui, controller, track, actions);
-    piano(ui, track.id, track.armed, actions);
+    if has_preset_header(instrument.kind) {
+        // One row for the presets and the routes keeps the box low.
+        ui.horizontal(|ui| {
+            super::synth_panel::preset_header(
+                ui,
+                controller,
+                track.id,
+                instrument_model_params(instrument),
+                &instrument.params,
+                actions,
+            );
+            ui.separator();
+            input_controls(ui, controller, track, actions);
+        });
+    } else {
+        input_controls(ui, controller, track, actions);
+    }
+    ui.horizontal(|ui| {
+        piano(ui, track.id, track.armed, actions);
+        if instrument.kind == InstrumentKind::Synth2 {
+            super::synth_panel::scope(ui, controller, track.id);
+        }
+    });
     if instrument.kind == InstrumentKind::Drums {
         super::drums::show(ui, controller, track.id, instrument, actions);
         return;
@@ -118,6 +145,20 @@ pub fn show(
     }
 
     let id = track.id;
+    if instrument.kind == InstrumentKind::Synth2 {
+        let infos = instrument_model_params(instrument);
+        let values: Vec<f32> = (0..infos.len())
+            .map(|index| {
+                instrument
+                    .params
+                    .get(index)
+                    .copied()
+                    .unwrap_or(infos[index].default)
+            })
+            .collect();
+        super::synth_panel::show(ui, controller, id, &values, actions);
+        return;
+    }
     let favorites = instrument
         .plugin
         .as_ref()
@@ -162,22 +203,19 @@ pub fn show(
     }
 }
 
-/// Show the arm, the monitor buttons and the MIDI routes of the track in one row.
+/// Show the arm button and the MIDI routes of the track in one row (the mixer strip has the full controls).
 fn input_controls(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
     actions: &mut Vec<Action>,
 ) {
-    ui.horizontal(|ui| {
-        super::routing::show(
-            ui,
-            track,
-            &super::routing::PortNames::of(controller),
-            110.0,
-            actions,
-        );
-    });
+    super::routing::compact(
+        ui,
+        track,
+        &super::routing::PortNames::of(controller),
+        actions,
+    );
 }
 
 /// The state of the computer keyboard for the piano strip.
@@ -363,4 +401,9 @@ fn sample_zone(
     {
         actions.push(Action::OpenSampleDialog(track.id, 0));
     }
+}
+
+/// Tell if a built-in instrument has the preset header of the synths instead of the preset bar.
+fn has_preset_header(kind: InstrumentKind) -> bool {
+    matches!(kind, InstrumentKind::Synth | InstrumentKind::Synth2)
 }

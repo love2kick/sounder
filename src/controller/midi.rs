@@ -130,6 +130,38 @@ impl Controller {
             "Instrument parameter",
             Some(&format!("instrument {track} {index}")),
         );
+        self.apply_instrument_param(track, index, value)
+    }
+
+    /// Set more than one parameter of the instrument of a track in one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no instrument or a parameter does not exist.
+    pub fn set_instrument_params(
+        &mut self,
+        track: TrackId,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
+        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
+            return Err(format!("Track {track} is not a MIDI track."));
+        }
+        let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
+        let key = format!("instrument {track} {}", indices.join(" "));
+        self.checkpoint("Instrument parameters", Some(&key));
+        for &(index, value) in changes {
+            self.apply_instrument_param(track, index, value)?;
+        }
+        Ok(())
+    }
+
+    /// Change an instrument parameter without an undo step. Give the clamped value.
+    fn apply_instrument_param(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        value: f32,
+    ) -> Result<f32, String> {
         let instrument = self
             .project
             .track_mut(track)

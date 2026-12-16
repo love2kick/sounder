@@ -38,6 +38,7 @@ mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
+mod synth_panel;
 mod tools;
 mod transport;
 mod warp_view;
@@ -251,6 +252,8 @@ struct SounderApp {
     panel_resized: bool,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
+    /// The tags of the preset that the save window saves, separated by commas.
+    preset_tags: String,
     file: FileUi,
     settings: SettingsUi,
     show_help: bool,
@@ -294,6 +297,7 @@ impl SounderApp {
             selected_track: None,
             panel_resized: false,
             rename: None,
+            preset_tags: String::new(),
             file: FileUi::default(),
             settings,
             show_help: false,
@@ -892,7 +896,18 @@ impl SounderApp {
                 RenameTarget::Preset(_) => "Save preset".to_owned(),
             });
             let field = ui.text_edit_singleline(name);
-            field.request_focus();
+            if matches!(target, RenameTarget::Preset(_)) {
+                ui.horizontal(|ui| {
+                    ui.label("Tags");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.preset_tags)
+                            .hint_text("bass, warm"),
+                    )
+                    .hint("Words for the browser, separated by commas. The first tag is the category.");
+                });
+            } else {
+                field.request_focus();
+            }
             let enter = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
                 apply = ui.button("OK").clicked() || enter;
@@ -904,7 +919,15 @@ impl SounderApp {
             actions.push(match *target {
                 RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
                 RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
-                RenameTarget::Preset(owner) => Action::SavePreset(owner, name.clone()),
+                RenameTarget::Preset(owner) => Action::SavePreset(
+                    owner,
+                    name.clone(),
+                    self.preset_tags
+                        .split(',')
+                        .map(|tag| tag.trim().to_lowercase())
+                        .filter(|tag| !tag.is_empty())
+                        .collect(),
+                ),
             });
         }
         if apply || done {
@@ -1325,6 +1348,10 @@ impl eframe::App for SounderApp {
             if let Some(clip) = clip {
                 self.editor.open(clip);
                 self.show_detail(DetailTab::Clip);
+                if let (Some(page), ClipRef::Slot(track, _)) = (startup.synth_page, clip) {
+                    synth_panel::set_page(&ctx, track, page);
+                    self.show_detail(DetailTab::Devices);
+                }
             }
             if startup.play {
                 actions.push(match clip {
@@ -1666,6 +1693,7 @@ impl eframe::App for SounderApp {
                         .preset_name(owner)
                         .unwrap_or("New preset")
                         .to_owned();
+                    self.preset_tags = controller.preset_tags(owner).join(", ");
                     self.rename = Some((RenameTarget::Preset(owner), name));
                     continue;
                 }

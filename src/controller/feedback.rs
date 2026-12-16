@@ -6,6 +6,9 @@
 //! spectrum display: the device panel tells which one (the first open tuner
 //! or spectrum, else the first open EQ or filter of the channel that it
 //! shows). For a tuner, the controller also finds the pitch of the samples.
+//!
+//! One instrument at a time sends its output samples too: the synth panel
+//! shows them as a scope and a spectrum.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -21,6 +24,9 @@ const ACTIVITY_HOLD: Duration = Duration::from_millis(150);
 /// The time between two spectrum analyses.
 const SPECTRUM_INTERVAL: Duration = Duration::from_millis(30);
 
+/// The number of the newest instrument samples that the controller keeps for the scope.
+pub const WAVE_SAMPLES: usize = 4096;
+
 /// The feedback state of the controller. See the module documentation.
 pub(crate) struct Feedback {
     devices: HashMap<DeviceId, DeviceStatus>,
@@ -35,6 +41,14 @@ pub(crate) struct Feedback {
     /// The samples from the engine since the last analysis.
     samples: Vec<f32>,
     last_analysis: Instant,
+    /// The track of the instrument scope.
+    instrument_scope: Option<TrackId>,
+    /// The spectrum of the instrument of the scope.
+    instrument_spectrum: Spectrum,
+    /// The newest samples of the instrument, at most [`WAVE_SAMPLES`].
+    wave: Vec<f32>,
+    /// The instrument samples since the last analysis.
+    instrument_samples: Vec<f32>,
 }
 
 impl Default for Feedback {
@@ -48,6 +62,10 @@ impl Default for Feedback {
             pitch: None,
             samples: Vec::new(),
             last_analysis: Instant::now(),
+            instrument_scope: None,
+            instrument_spectrum: Spectrum::default(),
+            wave: Vec::new(),
+            instrument_samples: Vec::new(),
         }
     }
 }
@@ -117,10 +135,39 @@ impl Controller {
             .filter(|_| self.feedback.scope == Some(device))
     }
 
-    /// Tell the new engine the device of the spectrum display.
+    /// Show the output of the instrument of a track in the scope, or of no instrument (`None`).
+    ///
+    /// The engine sends the samples of only one instrument. A change clears the scope.
+    pub fn set_instrument_scope(&mut self, track: Option<TrackId>) {
+        if self.feedback.instrument_scope == track {
+            return;
+        }
+        let feedback = &mut self.feedback;
+        feedback.instrument_scope = track;
+        feedback.instrument_spectrum.clear();
+        feedback.wave.clear();
+        feedback.instrument_samples.clear();
+        self.send(Command::SetInstrumentScope(track));
+    }
+
+    /// The newest output samples of the instrument of `track` (mono), if the scope shows it.
+    pub fn instrument_wave(&self, track: TrackId) -> Option<&[f32]> {
+        (self.feedback.instrument_scope == Some(track)).then_some(self.feedback.wave.as_slice())
+    }
+
+    /// The spectrum of the instrument of `track`, if the scope shows it.
+    pub fn instrument_spectrum(&self, track: TrackId) -> Option<&Spectrum> {
+        (self.feedback.instrument_scope == Some(track))
+            .then_some(&self.feedback.instrument_spectrum)
+    }
+
+    /// Tell the new engine the device of the spectrum display and the track of the instrument scope.
     pub(super) fn send_scope(&mut self) {
         if self.feedback.scope.is_some() {
             self.send(Command::SetScope(self.feedback.scope));
+        }
+        if self.feedback.instrument_scope.is_some() {
+            self.send(Command::SetInstrumentScope(self.feedback.instrument_scope));
         }
     }
 
@@ -131,11 +178,30 @@ impl Controller {
         };
         let feedback = &mut self.feedback;
         audio.engine.read_scope(&mut feedback.samples);
+        let start = feedback.instrument_samples.len();
+        audio
+            .engine
+            .read_instrument_scope(&mut feedback.instrument_samples);
+        feedback
+            .wave
+            .extend_from_slice(&feedback.instrument_samples[start..]);
+        let excess = feedback.wave.len().saturating_sub(WAVE_SAMPLES);
+        feedback.wave.drain(..excess);
         let elapsed = feedback.last_analysis.elapsed();
-        if feedback.scope.is_none() || elapsed < SPECTRUM_INTERVAL {
+        if elapsed < SPECTRUM_INTERVAL {
             return;
         }
         feedback.last_analysis = Instant::now();
+        if feedback.instrument_scope.is_some() {
+            feedback
+                .instrument_spectrum
+                .push(&feedback.instrument_samples);
+            feedback.instrument_spectrum.update(elapsed.as_secs_f32());
+        }
+        feedback.instrument_samples.clear();
+        if feedback.scope.is_none() {
+            return;
+        }
         feedback.spectrum.push(&feedback.samples);
         feedback.samples.clear();
         feedback.spectrum.update(elapsed.as_secs_f32());
