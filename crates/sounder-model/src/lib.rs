@@ -28,7 +28,7 @@ pub use automation::{
 };
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel};
-pub use history::History;
+pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,

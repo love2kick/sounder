@@ -1645,8 +1645,7 @@ impl eframe::App for SounderApp {
                 text: error,
             });
         }
-        self.agents
-            .panel(ui, controller.history_depth(), &mut actions);
+        self.agents.panel(ui, &controller, &mut actions);
         let mut browser_rect = None;
         if self.settings.saved().show_browser {
             let browser = egui::Panel::left("browser")

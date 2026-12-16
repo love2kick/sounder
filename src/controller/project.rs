@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,7 +23,8 @@ use sounder_model::{
 
 use super::{Controller, ImportKind, NoticeKind};
 use crate::project_io::{
-    self, EXPORT_RATE, ExportRequest, ExportSummary, add_recent_project, autosave_path,
+    self, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary, add_recent_project,
+    autosave_path,
 };
 
 /// The time between two checks for an autosave.
@@ -38,7 +38,7 @@ const UNTITLED: &str = "Untitled";
 
 /// An export in a worker thread.
 struct ExportJob {
-    progress: Arc<AtomicU32>,
+    progress: Arc<ExportProgress>,
     done: Receiver<Result<ExportSummary, String>>,
 }
 
@@ -120,7 +120,7 @@ impl Controller {
     /// The part of the running export that is done (0 to 1), or `None` without an export.
     pub fn export_progress(&self) -> Option<f32> {
         let job = self.file.export.as_ref()?;
-        Some(f32::from_bits(job.progress.load(Ordering::Relaxed)))
+        Some(job.progress.fraction())
     }
 
     // --- Save and open ---
@@ -359,7 +359,7 @@ impl Controller {
         if self.file.export.is_some() {
             return Err("An export runs already.".into());
         }
-        let progress = Arc::new(AtomicU32::new(0));
+        let progress = Arc::new(ExportProgress::default());
         let (tx, rx) = mpsc::channel();
         let task = self.export_task(request, Arc::clone(&progress));
         thread::spawn(move || {
@@ -376,7 +376,7 @@ impl Controller {
     pub fn export_task(
         &mut self,
         request: ExportRequest,
-        progress: Arc<AtomicU32>,
+        progress: Arc<ExportProgress>,
     ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         // The export plugins start from the current plugin states.

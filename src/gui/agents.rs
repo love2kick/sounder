@@ -175,7 +175,7 @@ impl AgentsUi {
     }
 
     /// Show the agent panel at the right side if it is open.
-    pub fn panel(&mut self, ui: &mut Ui, history_depth: usize, actions: &mut Vec<Action>) {
+    pub fn panel(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         if !self.show_panel {
             return;
         }
@@ -206,7 +206,7 @@ impl AgentsUi {
                     let mut empty = true;
                     for line in self.agent.log().collect::<Vec<_>>().into_iter().rev() {
                         empty = false;
-                        log_line(ui, line, history_depth, actions);
+                        log_line(ui, line, controller, actions);
                     }
                     if empty {
                         ui.weak("No calls yet.");
@@ -242,7 +242,7 @@ impl AgentsUi {
 const BLINK: Duration = Duration::from_secs(1);
 
 /// Show one line of the agent log with its "Undo to here" button.
-fn log_line(ui: &mut Ui, line: &LogLine, history_depth: usize, actions: &mut Vec<Action>) {
+fn log_line(ui: &mut Ui, line: &LogLine, controller: &Controller, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.weak(ago(line.at));
         if line.failed {
@@ -251,12 +251,16 @@ fn log_line(ui: &mut Ui, line: &LogLine, history_depth: usize, actions: &mut Vec
         } else {
             ui.label(&line.tool);
         }
-        if let Some(depth) = line.undo_depth {
-            let steps = history_depth.saturating_sub(depth);
+        if let Some(mark) = line.undo_mark {
+            let steps = controller.history_steps_to(mark);
             if ui
-                .add_enabled(steps > 0, egui::Button::new("Undo to here").small())
+                .add_enabled(
+                    steps.is_some_and(|s| s > 0),
+                    egui::Button::new("Undo to here").small(),
+                )
                 .hint(undo_hint(steps))
                 .clicked()
+                && let Some(steps) = steps
             {
                 actions.push(Action::StepHistory(-(steps as i32)));
             }
@@ -264,8 +268,15 @@ fn log_line(ui: &mut Ui, line: &LogLine, history_depth: usize, actions: &mut Vec
     });
 }
 
-/// The hint of "Undo to here" for `steps` undo steps.
-fn undo_hint(steps: usize) -> String {
+/// The hint of "Undo to here" for `steps` undo steps, or `None` if the
+/// undo history no longer has the state before the call.
+fn undo_hint(steps: Option<usize>) -> String {
+    let Some(steps) = steps else {
+        return format!(
+            "The undo history no longer has the project before this call (it keeps {} steps, and a new or opened project clears it).",
+            sounder_model::MAX_UNDO_STEPS
+        );
+    };
     match steps {
         0 => "The project is already before this call.".into(),
         1 => "Undo this call.".into(),

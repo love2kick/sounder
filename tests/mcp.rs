@@ -4,14 +4,44 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use rmcp::model::{CallToolRequestParams, CallToolResult, ReadResourceRequestParams};
-use rmcp::service::RunningService;
+use rmcp::ClientHandler;
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest,
+    ProgressNotificationParam, ReadResourceRequestParams,
+};
+use rmcp::service::{NotificationContext, PeerRequestOptions, RunningService};
 use rmcp::transport::{ConfigureCommandExt, TokioChildProcess};
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
 type Client = RunningService<RoleClient, ()>;
+
+/// A client that keeps the progress values of the server messages.
+#[derive(Clone, Default)]
+struct ProgressLog(Arc<Mutex<Vec<f64>>>);
+
+impl ClientHandler for ProgressLog {
+    fn on_progress(
+        &self,
+        params: ProgressNotificationParam,
+        _context: NotificationContext<RoleClient>,
+    ) -> impl Future<Output = ()> + Send + '_ {
+        self.0
+            .lock()
+            .expect("the progress log")
+            .push(params.progress);
+        std::future::ready(())
+    }
+}
+
+impl ProgressLog {
+    fn values(&self) -> Vec<f64> {
+        self.0.lock().expect("the progress log").clone()
+    }
+}
 
 /// Make an empty home folder for one test, so the test does not touch the user files.
 fn home(name: &str) -> PathBuf {
@@ -22,6 +52,10 @@ fn home(name: &str) -> PathBuf {
 }
 
 async fn start(home: &Path) -> Client {
+    start_with(home, ()).await
+}
+
+async fn start_with<H: ClientHandler>(home: &Path, handler: H) -> RunningService<RoleClient, H> {
     let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_sounder")).configure(|cmd| {
         cmd.args(["--mcp", "--no-audio"])
             .env("HOME", home)
@@ -34,11 +68,18 @@ async fn start(home: &Path) -> Client {
         .stderr(Stdio::null())
         .spawn()
         .expect("start sounder --mcp");
-    ().serve(transport).await.expect("start the MCP session")
+    handler
+        .serve(transport)
+        .await
+        .expect("start the MCP session")
 }
 
 /// Call a tool and give the result.
-async fn call(client: &Client, tool: &str, args: Value) -> CallToolResult {
+async fn call<H: ClientHandler>(
+    client: &RunningService<RoleClient, H>,
+    tool: &str,
+    args: Value,
+) -> CallToolResult {
     let Value::Object(args) = args else {
         panic!("the arguments must be an object");
     };
@@ -58,7 +99,11 @@ fn text(result: &CallToolResult) -> String {
 }
 
 /// Call a tool that must work and give its JSON result.
-async fn ok(client: &Client, tool: &str, args: Value) -> Value {
+async fn ok<H: ClientHandler>(
+    client: &RunningService<RoleClient, H>,
+    tool: &str,
+    args: Value,
+) -> Value {
     let result = call(client, tool, args).await;
     assert_ne!(result.is_error, Some(true), "{tool}: {}", text(&result));
     let value: Value = serde_json::from_str(&text(&result)).unwrap_or(Value::String(text(&result)));
@@ -243,6 +288,107 @@ async fn safety_limits_hold() {
     assert!(long.contains("At most 600"), "{long}");
     let unknown = fails(&client, "transport", json!({ "speed": 2 })).await;
     assert!(unknown.contains("Incorrect input"), "{unknown}");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn typed_tools_and_long_render_with_progress_and_cancel() {
+    let home = home("progress");
+    let progress = ProgressLog::default();
+    let client = start_with(&home, progress.clone()).await;
+
+    ok(
+        &client,
+        "scale_set",
+        json!({ "root": "D", "scale": "minor" }),
+    )
+    .await;
+    let synth = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let clip = ok(
+        &client,
+        "clip_create",
+        json!({ "track": synth["track"], "bar": 1, "bars": 8 }),
+    )
+    .await;
+    let made = ok(
+        &client,
+        "notes_generate",
+        json!({ "clip": clip["clip"], "generate": { "kind": "chords", "degrees": [1, 6, 4, 5] } }),
+    )
+    .await;
+    assert_eq!(made["new_notes"].as_array().unwrap().len(), 12, "{made}");
+    let changed = ok(
+        &client,
+        "notes_transform",
+        json!({ "clip": clip["clip"], "transform": { "kind": "strum", "beats": 0.125 } }),
+    )
+    .await;
+    assert_eq!(changed["tool"], json!("Strum"));
+
+    // A long render sends progress messages with a rising value up to 1.
+    let render = ok(
+        &client,
+        "render",
+        json!({ "range": "1-16", "tail_seconds": 0.0 }),
+    )
+    .await;
+    assert_eq!(
+        render["seconds"].as_f64().unwrap().round(),
+        32.0,
+        "{render}"
+    );
+    let values = progress.values();
+    assert!(!values.is_empty(), "no progress message");
+    assert!(values.windows(2).all(|w| w[0] < w[1]), "{values:?}");
+    assert!(values.iter().all(|v| (0.0..=1.0).contains(v)), "{values:?}");
+
+    // A cancelled render stops and leaves no file.
+    let renders = home.join("data/sounder/agent/Renders");
+    let files_before = std::fs::read_dir(&renders).map_or(0, Iterator::count);
+    let before = progress.values().len();
+    let mut params = CallToolRequestParams::new("render");
+    params.arguments = json!({ "range": "1-290", "tail_seconds": 0.0 })
+        .as_object()
+        .cloned();
+    let handle = client
+        .send_cancellable_request(
+            ClientRequest::CallToolRequest(CallToolRequest::new(params)),
+            PeerRequestOptions::no_options(),
+        )
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    while progress.values().len() == before {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "no progress before the cancel"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    handle.cancel(Some("test".into())).await.unwrap();
+    // The server stays usable, and the render stops soon.
+    let started = std::time::Instant::now();
+    loop {
+        let count = progress.values().len();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        if progress.values().len() == count {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the render did not stop"
+        );
+    }
+    let last = *progress.values().last().unwrap();
+    assert!(last < 0.9, "the render ran to {last}");
+    ok(&client, "project_info", json!({})).await;
+    let files_after = std::fs::read_dir(&renders).map_or(0, Iterator::count);
+    assert_eq!(
+        files_after, files_before,
+        "the cancelled render left a file"
+    );
 
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);

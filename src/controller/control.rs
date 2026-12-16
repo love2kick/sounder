@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use sounder_engine::Command;
-use sounder_model::{KeyMapping, LearnTarget};
+use sounder_model::{HistoryMark, KeyMapping, LearnTarget};
 
 use super::{Controller, NoticeKind};
 
@@ -175,6 +175,17 @@ impl Controller {
     /// The number of undo steps.
     pub fn history_depth(&self) -> usize {
         self.history.len()
+    }
+
+    /// Give a mark of the current project state in the undo history.
+    pub fn history_mark(&self) -> HistoryMark {
+        self.history.mark()
+    }
+
+    /// Give the number of undo steps back to `mark`, or `None` if the undo
+    /// history no longer has that state.
+    pub fn history_steps_to(&self, mark: HistoryMark) -> Option<usize> {
+        self.history.steps_to(mark)
     }
 
     /// Make one undo step with the name `label` from the undo steps after the

@@ -960,8 +960,958 @@
     }
   },
   {
+    "name": "notes_transform",
+    "description": "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes.",
+    "inputSchema": {
+      "$defs": {
+        "ArpDirection": {
+          "description": "The order of an arpeggio.",
+          "oneOf": [
+            {
+              "const": "up",
+              "description": "From the lowest note up.",
+              "type": "string"
+            },
+            {
+              "const": "down",
+              "description": "From the highest note down.",
+              "type": "string"
+            },
+            {
+              "const": "up_down",
+              "description": "Up, then down.",
+              "type": "string"
+            },
+            {
+              "const": "random",
+              "description": "A random order.",
+              "type": "string"
+            }
+          ]
+        },
+        "Transform": {
+          "description": "A change of notes. Times are in beats (quarter notes).",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Move the notes by `steps` notes of the project scale (negative: down).",
+              "properties": {
+                "kind": {
+                  "const": "transpose_in_scale",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "The number of scale steps.",
+                  "format": "int32",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "steps"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Mirror the pitches around the middle of the notes.",
+              "properties": {
+                "kind": {
+                  "const": "invert",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Reverse the notes in time.",
+              "properties": {
+                "kind": {
+                  "const": "reverse",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Multiply the times (from the first note) and the lengths by `factor`, for example 2 or 0.5.",
+              "properties": {
+                "factor": {
+                  "description": "The factor (0.0625 to 16).",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "stretch",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "factor"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Random changes of time, velocity and length.",
+              "properties": {
+                "kind": {
+                  "const": "humanize",
+                  "type": "string"
+                },
+                "length_percent": {
+                  "description": "The largest length change in percent of the length (0 to 100, default 0).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "timing_beats": {
+                  "description": "The largest time change in beats.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "velocity": {
+                  "description": "The largest velocity change (0 to 127).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "timing_beats",
+                "velocity"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Play the notes of each chord one after the other (negative: from the top down).",
+              "properties": {
+                "beats": {
+                  "description": "The time between two notes of a chord in beats.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "strum",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "beats"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Make arpeggios of the chords.",
+              "properties": {
+                "kind": {
+                  "const": "arpeggiate",
+                  "type": "string"
+                },
+                "order": {
+                  "$ref": "#/$defs/ArpDirection",
+                  "description": "The order of the notes."
+                },
+                "step_beats": {
+                  "description": "The length of one arpeggio step in beats.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "step_beats",
+                "order"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Cut each note into `parts` equal notes.",
+              "properties": {
+                "kind": {
+                  "const": "chop",
+                  "type": "string"
+                },
+                "parts": {
+                  "description": "The number of parts (2 to 64).",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "parts"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Join touching notes of the same pitch.",
+              "properties": {
+                "kind": {
+                  "const": "join",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Velocities in a line from `from` to `to` (a crescendo or a decrescendo).",
+              "properties": {
+                "from": {
+                  "description": "The velocity of the first note (1 to 127).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "velocity_ramp",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The velocity of the last note (1 to 127).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Move the velocities toward their mean (factor under 1) or away from it (over 1).",
+              "properties": {
+                "factor": {
+                  "description": "The factor (0 to 4).",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "velocity_spread",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "factor"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Give all notes one length.",
+              "properties": {
+                "beats": {
+                  "description": "The length in beats.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "length",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "beats"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Mute the notes or play them again.",
+              "properties": {
+                "kind": {
+                  "const": "mute",
+                  "type": "string"
+                },
+                "muted": {
+                  "description": "`true` mutes, `false` plays the notes again.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "muted"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Set the chance that each note plays.",
+              "properties": {
+                "kind": {
+                  "const": "chance",
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "The chance in percent (1 to 100).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "percent"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Set the random velocity range of each play (-127 to 127).",
+              "properties": {
+                "kind": {
+                  "const": "velocity_range",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "The range (0 is no random change).",
+                  "format": "int8",
+                  "maximum": 127,
+                  "minimum": -128,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "range"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `notes_transform`.",
+      "properties": {
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "indices": {
+          "description": "The indices of the notes to change (from `notes_read`). Leave it out for all notes.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform",
+          "description": "The change."
+        }
+      },
+      "required": [
+        "transform"
+      ],
+      "title": "NotesTransformArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "notes_generate",
+    "description": "Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. Gives the new notes.",
+    "inputSchema": {
+      "$defs": {
+        "ChordType": {
+          "description": "The kind of a chord.",
+          "oneOf": [
+            {
+              "const": "triad",
+              "description": "Three notes: root, third and fifth of the scale.",
+              "type": "string"
+            },
+            {
+              "const": "seventh",
+              "description": "Four notes: a triad and the seventh of the scale.",
+              "type": "string"
+            }
+          ]
+        },
+        "Generate": {
+          "description": "A generator of notes. Times are in beats (quarter notes).",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A Euclidean rhythm: `pulses` hits spread over `steps` steps.",
+              "properties": {
+                "kind": {
+                  "const": "euclid",
+                  "type": "string"
+                },
+                "pitch": {
+                  "description": "The MIDI note of the hits (36 is the first drum pad).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pulses": {
+                  "description": "The number of hits in one cycle.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rotation": {
+                  "description": "The rotation of the cycle in steps (default 0).",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "step_beats": {
+                  "description": "The length of one step in beats (default 0.25, a 1/16 note).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "steps": {
+                  "description": "The number of steps of one cycle (1 to 64).",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "steps",
+                "pulses",
+                "pitch"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A chord progression in the project scale, one chord after the other.",
+              "properties": {
+                "chord": {
+                  "$ref": "#/$defs/ChordType",
+                  "description": "The kind of the chords (default `triad`)."
+                },
+                "degrees": {
+                  "description": "The scale degrees of the chords from 1 (the root of the scale), for example `[1, 6, 4, 5]`.",
+                  "items": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "inversion": {
+                  "description": "The inversion: 0 is the root position (default 0).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "chords",
+                  "type": "string"
+                },
+                "length_beats": {
+                  "description": "The length of each chord in beats (default 4, one bar of 4/4).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "octave": {
+                  "description": "The octave of the scale root (4 is the octave of C4, default 4).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "degrees"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A random melody in the project scale.",
+              "properties": {
+                "high": {
+                  "description": "The highest MIDI note (default 72).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "melody",
+                  "type": "string"
+                },
+                "low": {
+                  "description": "The lowest MIDI note (default 60).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "rests_percent": {
+                  "description": "The part of the steps without a note in percent (0 to 100, default 20).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "seed": {
+                  "description": "The seed of the random numbers: the same seed gives the same melody (default 1).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "step_beats": {
+                  "description": "The length of one note in beats (default 0.5).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A bass line on the lowest notes of the chords of another MIDI clip.",
+              "properties": {
+                "chords_clip": {
+                  "description": "The number of the timeline clip with the chords.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "chords_scene": {
+                  "description": "The scene of the session slot with the chords.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "chords_track": {
+                  "description": "The track of the session slot with the chords.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "bass",
+                  "type": "string"
+                },
+                "octaves": {
+                  "description": "The number of octaves under the chords (default 1).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "step_beats": {
+                  "description": "The length of one bass note in beats (default 1).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `notes_generate`.",
+      "properties": {
+        "add": {
+          "default": false,
+          "description": "Keep the old notes in the range (default `false`: they go away).",
+          "type": "boolean"
+        },
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "from_beat": {
+          "description": "The start of the range in beats from the clip start (default 0).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "generate": {
+          "$ref": "#/$defs/Generate",
+          "description": "The generator."
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "to_beat": {
+          "description": "The end of the range in beats from the clip start (default: the clip end).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "generate"
+      ],
+      "title": "NotesGenerateArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "scale_set",
+    "description": "Set the project scale (root and scale) or remove it. The scale tools and generators use it.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `scale_set`.",
+      "properties": {
+        "root": {
+          "description": "The root note: `C`, `C#`, `D`, … `B`. Leave out `root` and `scale` for no scale.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scale": {
+          "description": "The scale, for example `major`, `minor` or `harmonic minor`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "ScaleArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "track_input",
+    "description": "Set when a track plays its input (monitor), or let an armed audio track record the master output (resampling).",
+    "inputSchema": {
+      "$defs": {
+        "MonitorMode": {
+          "description": "When a track plays its input.",
+          "oneOf": [
+            {
+              "const": "in",
+              "description": "Always, also when the track is not armed.",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "description": "Only when the track is armed.",
+              "type": "string"
+            },
+            {
+              "const": "off",
+              "description": "Never. An armed track records the input but does not play it.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `track_input`. Only the given fields change.",
+      "properties": {
+        "monitor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonitorMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the track plays its input."
+        },
+        "resample_master": {
+          "description": "`true`: an audio track records the master output (resampling). `false` stops it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "TrackInputArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "chain_instrument",
+    "description": "Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `chain_instrument`.",
+      "properties": {
+        "chain": {
+          "description": "The chain (1 is the first chain).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instrument": {
+          "description": "`synth`, `classic`, `sampler`, `none`, or a plugin ID from `browser_search`\n(for example `org.sounder.mono`).",
+          "type": "string"
+        },
+        "track": {
+          "description": "The MIDI track with the instrument rack.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track",
+        "chain",
+        "instrument"
+      ],
+      "title": "ChainInstrumentArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "clip_groove",
+    "description": "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `clip_groove`.",
+      "properties": {
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "groove": {
+          "description": "The groove of the groove pool (1 is the first). Leave it out to remove the groove.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timing_percent": {
+          "description": "How much of the groove timing applies, in percent (default 100).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "velocity_percent": {
+          "description": "How much of the groove velocity applies, in percent (default 100).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "ClipGrooveArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "plugin_restart",
+    "description": "Start a crashed plugin process again, with the last state or with the default values.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `plugin_restart`.",
+      "properties": {
+        "defaults": {
+          "default": false,
+          "description": "Start with the default values of the parameters, not with the last state.",
+          "type": "boolean"
+        },
+        "device": {
+          "description": "The plugin device.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a plugin instrument (when `device` is not given).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "PluginRestartArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "render",
-    "description": "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes.",
+    "description": "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
     "inputSchema": {
       "$defs": {
         "RenderContent": {

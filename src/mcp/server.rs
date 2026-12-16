@@ -9,6 +9,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use base64::Engine;
 use bytes::Bytes;
@@ -20,9 +21,9 @@ use hyper_util::rt::TokioIo;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
     GetPromptResponse, GetPromptResult, Implementation, ListPromptsResult, ListResourcesResult,
-    ListToolsResult, PaginatedRequestParams, Prompt, PromptMessage, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, Role, ServerCapabilities,
-    ServerConfig,
+    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, Prompt, PromptMessage,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, Role, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -31,6 +32,10 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use tokio::sync::oneshot;
 
 use super::{Answer, Call, INSTRUCTIONS, tools};
+use crate::project_io::ExportProgress;
+
+/// The time between two progress messages of a long call.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 /// A function that wakes the controller thread after a new call, for
 /// example a repaint of the window.
@@ -89,6 +94,29 @@ impl SounderServer {
         Self { calls, waker }
     }
 
+    /// Send a call to the controller thread and give the channel of the answer.
+    fn send(
+        &self,
+        tool: &str,
+        args: serde_json::Map<String, serde_json::Value>,
+        client: Option<String>,
+        progress: Arc<ExportProgress>,
+    ) -> Result<oneshot::Receiver<Answer>, Answer> {
+        let (reply, answer) = oneshot::channel();
+        let call = Call {
+            tool: tool.to_owned(),
+            args,
+            client,
+            reply,
+            progress,
+        };
+        if self.calls.send(call).is_err() {
+            return Err(Answer::Error("Sounder stops.".into()));
+        }
+        (self.waker)();
+        Ok(answer)
+    }
+
     /// Send a call to the controller thread and wait for the answer.
     async fn call(
         &self,
@@ -96,20 +124,45 @@ impl SounderServer {
         args: serde_json::Map<String, serde_json::Value>,
         client: Option<String>,
     ) -> Answer {
-        let (reply, answer) = oneshot::channel();
-        let call = Call {
-            tool: tool.to_owned(),
-            args,
-            client,
-            reply,
-        };
-        if self.calls.send(call).is_err() {
-            return Answer::Error("Sounder stops.".into());
+        match self.send(tool, args, client, Arc::default()) {
+            Ok(answer) => answer.await.unwrap_or_else(|_| no_answer()),
+            Err(answer) => answer,
         }
-        (self.waker)();
-        answer
-            .await
-            .unwrap_or_else(|_| Answer::Error("Sounder gave no answer.".into()))
+    }
+}
+
+/// The answer when the controller thread drops a call.
+fn no_answer() -> Answer {
+    Answer::Error("Sounder gave no answer.".into())
+}
+
+/// Wait for the answer of a call. While it waits, send a progress message
+/// each [`PROGRESS_INTERVAL`] when the agent gave a progress token and the
+/// progress changed, and cancel the work when the agent cancels the call.
+async fn wait(
+    mut answer: oneshot::Receiver<Answer>,
+    progress: &ExportProgress,
+    context: &RequestContext<RoleServer>,
+) -> Answer {
+    let token = context.meta.get_progress_token();
+    let mut ticks = tokio::time::interval(PROGRESS_INTERVAL);
+    let mut sent = 0.0;
+    loop {
+        tokio::select! {
+            result = &mut answer => return result.unwrap_or_else(|_| no_answer()),
+            () = context.ct.cancelled(), if !progress.cancelled() => progress.cancel(),
+            _ = ticks.tick(), if token.is_some() => {
+                let done = f64::from(progress.fraction());
+                if done > sent && let Some(token) = &token {
+                    sent = done;
+                    let message = ProgressNotificationParam::new(token.clone(), done)
+                        .with_total(1.0)
+                        .with_message(format!("{:.0} % done", done * 100.0));
+                    // A lost progress message changes nothing for the call.
+                    let _ = context.peer.notify_progress(message).await;
+                }
+            }
+        }
     }
 }
 
@@ -158,9 +211,16 @@ impl ServerHandler for SounderServer {
             let client = &info.client_info;
             client.title.clone().unwrap_or_else(|| client.name.clone())
         });
-        let answer = self
-            .call(&request.name, request.arguments.unwrap_or_default(), client)
-            .await;
+        let progress = Arc::new(ExportProgress::default());
+        let answer = match self.send(
+            &request.name,
+            request.arguments.unwrap_or_default(),
+            client,
+            Arc::clone(&progress),
+        ) {
+            Ok(answer) => wait(answer, &progress, &context).await,
+            Err(answer) => answer,
+        };
         Ok(tool_result(answer).into())
     }
 

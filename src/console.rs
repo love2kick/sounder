@@ -2407,7 +2407,7 @@ fn parse_generator(
 }
 
 /// Read a project scale: a root note name (`c`, `f#`) and a scale name (`minor`, `harmonic minor`).
-fn parse_scale(root: &str, scale: &str) -> Result<ProjectScale, String> {
+pub(crate) fn parse_scale(root: &str, scale: &str) -> Result<ProjectScale, String> {
     let root_index = NOTE_NAMES
         .iter()
         .position(|name| name.eq_ignore_ascii_case(root))

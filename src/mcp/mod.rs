@@ -23,8 +23,12 @@ pub mod server;
 pub mod stdio;
 pub mod tools;
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 use tokio::sync::oneshot;
+
+use crate::project_io::ExportProgress;
 
 /// One tool call from an agent.
 #[derive(Debug)]
@@ -37,6 +41,9 @@ pub struct Call {
     pub client: Option<String>,
     /// The channel for the answer. A dropped sender gives the agent an error.
     pub reply: oneshot::Sender<Answer>,
+    /// The progress of a long call (`render`). The server reads it for the
+    /// progress messages and cancels it when the agent cancels the call.
+    pub progress: Arc<ExportProgress>,
 }
 
 /// The answer of a tool call.
@@ -61,8 +68,10 @@ impl Answer {
 pub const INSTRUCTIONS: &str = "\
 Sounder is a DAW (a music program like Ableton Live). Call `project_info` first.
 Make MIDI tracks with `track_add`, clips with `clip_create` and notes with `notes_write`
-(times in beats, 1 beat is a quarter note). Find instruments, effects and presets with
+(times in beats, 1 beat is a quarter note). Change or make notes with `notes_transform` and
+`notes_generate` (they use the scale of `scale_set`). Find instruments, effects and presets with
 `browser_search` and add them with `device_add`. Change sounds with `params_read` and
 `param_set`. You cannot hear: use `render`, which writes a WAV file and gives an analysis
-(peak, loudness, frequency bands, transients, tempo, pitch). Use `console` for the other
+(peak, loudness, frequency bands, transients, tempo, pitch). A long render sends progress
+messages and stops when you cancel the call. Use `console` for the other
 functions (the resource sounder://console-help lists them). Each tool call is one undo step.";

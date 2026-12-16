@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::project::Project;
 
 /// The largest number of undo steps.
-const MAX_STEPS: usize = 200;
+pub const MAX_STEPS: usize = 200;
 
 /// The longest pause between two edits that merge into one step.
 const MERGE_WINDOW: Duration = Duration::from_millis(1_500);
@@ -31,7 +31,16 @@ pub struct History {
     redo: Vec<Step>,
     /// The merge key and the time of the last edit.
     last: Option<(String, Instant)>,
+    /// The number of steps that are gone from the start: the oldest steps
+    /// after the limit, and all steps of a [`History::clear`]. It makes the
+    /// positions of [`History::mark`] stay valid.
+    dropped: usize,
 }
+
+/// A place in the undo history: the project state after a number of steps.
+/// It stays valid when the history drops its oldest steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryMark(usize);
 
 impl History {
     /// Make an empty history.
@@ -58,6 +67,7 @@ impl History {
         }
         if self.undo.len() >= MAX_STEPS {
             self.undo.remove(0);
+            self.dropped += 1;
         }
         self.undo.push(Step {
             label: label.to_owned(),
@@ -143,9 +153,22 @@ impl History {
 
     /// Remove all steps.
     pub fn clear(&mut self) {
+        // One more than the steps: a mark of the current state is gone too.
+        self.dropped += self.undo.len() + 1;
         self.undo.clear();
         self.redo.clear();
         self.last = None;
+    }
+
+    /// Give a mark of the current project state.
+    pub fn mark(&self) -> HistoryMark {
+        HistoryMark(self.dropped + self.undo.len())
+    }
+
+    /// Give the number of undo steps back to the state of `mark`, or `None`
+    /// if that state is gone (older than the step limit, or before a clear).
+    pub fn steps_to(&self, mark: HistoryMark) -> Option<usize> {
+        (mark.0 >= self.dropped).then(|| (self.dropped + self.undo.len()).saturating_sub(mark.0))
     }
 }
 
@@ -155,6 +178,29 @@ mod tests {
 
     fn names(project: &Project) -> Vec<String> {
         project.tracks().iter().map(|t| t.name.clone()).collect()
+    }
+
+    #[test]
+    fn marks_stay_valid_when_old_steps_go() {
+        let mut history = History::new();
+        let project = Project::new();
+        let first = history.mark();
+        history.record("a", None, &project);
+        let second = history.mark();
+        assert_eq!(history.steps_to(first), Some(1));
+        for _ in 0..MAX_STEPS {
+            history.record("b", None, &project);
+        }
+        assert_eq!(history.len(), MAX_STEPS);
+        // The state before "a" is gone. The state after it is the oldest one left.
+        assert_eq!(history.steps_to(first), None);
+        assert_eq!(history.steps_to(second), Some(MAX_STEPS));
+        let now = history.mark();
+        history.record("c", None, &project);
+        assert_eq!(history.steps_to(now), Some(1));
+        history.clear();
+        assert_eq!(history.steps_to(now), None);
+        assert_eq!(history.steps_to(history.mark()), Some(0));
     }
 
     #[test]

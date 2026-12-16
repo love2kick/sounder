@@ -6,7 +6,6 @@
 //! gives an error and changes nothing.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -348,7 +347,7 @@ impl Controller {
         };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let progress = AtomicU32::new(0);
+            let progress = project_io::ExportProgress::default();
             let result = project_io::export(
                 &project, &settings, &request, rate, &plugins, &options, &progress,
             )

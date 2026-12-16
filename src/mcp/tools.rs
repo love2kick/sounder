@@ -362,6 +362,285 @@ pub struct ConsoleArgs {
     pub line: String,
 }
 
+/// The order of an arpeggio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArpDirection {
+    /// From the lowest note up.
+    Up,
+    /// From the highest note down.
+    Down,
+    /// Up, then down.
+    UpDown,
+    /// A random order.
+    Random,
+}
+
+/// A change of notes. Times are in beats (quarter notes).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Transform {
+    /// Move the notes by `steps` notes of the project scale (negative: down).
+    TransposeInScale {
+        /// The number of scale steps.
+        steps: i32,
+    },
+    /// Mirror the pitches around the middle of the notes.
+    Invert,
+    /// Reverse the notes in time.
+    Reverse,
+    /// Multiply the times (from the first note) and the lengths by `factor`, for example 2 or 0.5.
+    Stretch {
+        /// The factor (0.0625 to 16).
+        factor: f64,
+    },
+    /// Random changes of time, velocity and length.
+    Humanize {
+        /// The largest time change in beats.
+        timing_beats: f64,
+        /// The largest velocity change (0 to 127).
+        velocity: u8,
+        /// The largest length change in percent of the length (0 to 100, default 0).
+        length_percent: Option<f64>,
+    },
+    /// Play the notes of each chord one after the other (negative: from the top down).
+    Strum {
+        /// The time between two notes of a chord in beats.
+        beats: f64,
+    },
+    /// Make arpeggios of the chords.
+    Arpeggiate {
+        /// The length of one arpeggio step in beats.
+        step_beats: f64,
+        /// The order of the notes.
+        order: ArpDirection,
+    },
+    /// Cut each note into `parts` equal notes.
+    Chop {
+        /// The number of parts (2 to 64).
+        parts: usize,
+    },
+    /// Join touching notes of the same pitch.
+    Join,
+    /// Velocities in a line from `from` to `to` (a crescendo or a decrescendo).
+    VelocityRamp {
+        /// The velocity of the first note (1 to 127).
+        from: u8,
+        /// The velocity of the last note (1 to 127).
+        to: u8,
+    },
+    /// Move the velocities toward their mean (factor under 1) or away from it (over 1).
+    VelocitySpread {
+        /// The factor (0 to 4).
+        factor: f64,
+    },
+    /// Give all notes one length.
+    Length {
+        /// The length in beats.
+        beats: f64,
+    },
+    /// Mute the notes or play them again.
+    Mute {
+        /// `true` mutes, `false` plays the notes again.
+        muted: bool,
+    },
+    /// Set the chance that each note plays.
+    Chance {
+        /// The chance in percent (1 to 100).
+        percent: u8,
+    },
+    /// Set the random velocity range of each play (-127 to 127).
+    VelocityRange {
+        /// The range (0 is no random change).
+        range: i8,
+    },
+}
+
+/// The input of `notes_transform`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesTransformArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+    /// The indices of the notes to change (from `notes_read`). Leave it out for all notes.
+    pub indices: Option<Vec<usize>>,
+    /// The change.
+    pub transform: Transform,
+}
+
+/// The kind of a chord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChordType {
+    /// Three notes: root, third and fifth of the scale.
+    #[default]
+    Triad,
+    /// Four notes: a triad and the seventh of the scale.
+    Seventh,
+}
+
+/// A generator of notes. Times are in beats (quarter notes).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Generate {
+    /// A Euclidean rhythm: `pulses` hits spread over `steps` steps.
+    Euclid {
+        /// The number of steps of one cycle (1 to 64).
+        steps: usize,
+        /// The number of hits in one cycle.
+        pulses: usize,
+        /// The rotation of the cycle in steps (default 0).
+        rotation: Option<usize>,
+        /// The MIDI note of the hits (36 is the first drum pad).
+        pitch: u8,
+        /// The length of one step in beats (default 0.25, a 1/16 note).
+        step_beats: Option<f64>,
+    },
+    /// A chord progression in the project scale, one chord after the other.
+    Chords {
+        /// The scale degrees of the chords from 1 (the root of the scale), for example `[1, 6, 4, 5]`.
+        degrees: Vec<u8>,
+        /// The kind of the chords (default `triad`).
+        #[serde(default)]
+        chord: ChordType,
+        /// The inversion: 0 is the root position (default 0).
+        inversion: Option<u8>,
+        /// The octave of the scale root (4 is the octave of C4, default 4).
+        octave: Option<u8>,
+        /// The length of each chord in beats (default 4, one bar of 4/4).
+        length_beats: Option<f64>,
+    },
+    /// A random melody in the project scale.
+    Melody {
+        /// The length of one note in beats (default 0.5).
+        step_beats: Option<f64>,
+        /// The lowest MIDI note (default 60).
+        low: Option<u8>,
+        /// The highest MIDI note (default 72).
+        high: Option<u8>,
+        /// The part of the steps without a note in percent (0 to 100, default 20).
+        rests_percent: Option<f64>,
+        /// The seed of the random numbers: the same seed gives the same melody (default 1).
+        seed: Option<u64>,
+    },
+    /// A bass line on the lowest notes of the chords of another MIDI clip.
+    Bass {
+        /// The number of the timeline clip with the chords.
+        chords_clip: Option<u32>,
+        /// The track of the session slot with the chords.
+        chords_track: Option<u32>,
+        /// The scene of the session slot with the chords.
+        chords_scene: Option<usize>,
+        /// The length of one bass note in beats (default 1).
+        step_beats: Option<f64>,
+        /// The number of octaves under the chords (default 1).
+        octaves: Option<u8>,
+    },
+}
+
+/// The input of `notes_generate`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesGenerateArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+    /// The start of the range in beats from the clip start (default 0).
+    pub from_beat: Option<f64>,
+    /// The end of the range in beats from the clip start (default: the clip end).
+    pub to_beat: Option<f64>,
+    /// Keep the old notes in the range (default `false`: they go away).
+    #[serde(default)]
+    pub add: bool,
+    /// The generator.
+    pub generate: Generate,
+}
+
+/// The input of `scale_set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScaleArgs {
+    /// The root note: `C`, `C#`, `D`, … `B`. Leave out `root` and `scale` for no scale.
+    pub root: Option<String>,
+    /// The scale, for example `major`, `minor` or `harmonic minor`.
+    pub scale: Option<String>,
+}
+
+/// When a track plays its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorMode {
+    /// Always, also when the track is not armed.
+    In,
+    /// Only when the track is armed.
+    Auto,
+    /// Never. An armed track records the input but does not play it.
+    Off,
+}
+
+/// The input of `track_input`. Only the given fields change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackInputArgs {
+    /// The track.
+    pub track: u32,
+    /// When the track plays its input.
+    pub monitor: Option<MonitorMode>,
+    /// `true`: an audio track records the master output (resampling). `false` stops it.
+    pub resample_master: Option<bool>,
+}
+
+/// The input of `chain_instrument`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChainInstrumentArgs {
+    /// The MIDI track with the instrument rack.
+    pub track: u32,
+    /// The chain (1 is the first chain).
+    pub chain: usize,
+    /// `synth`, `classic`, `sampler`, `none`, or a plugin ID from `browser_search`
+    /// (for example `org.sounder.mono`).
+    pub instrument: String,
+}
+
+/// The input of `clip_groove`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipGrooveArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+    /// The groove of the groove pool (1 is the first). Leave it out to remove the groove.
+    pub groove: Option<usize>,
+    /// How much of the groove timing applies, in percent (default 100).
+    pub timing_percent: Option<f32>,
+    /// How much of the groove velocity applies, in percent (default 100).
+    pub velocity_percent: Option<f32>,
+}
+
+/// The input of `plugin_restart`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginRestartArgs {
+    /// The plugin device.
+    pub device: Option<u32>,
+    /// The track of a plugin instrument (when `device` is not given).
+    pub track: Option<u32>,
+    /// Start with the default values of the parameters, not with the last state.
+    #[serde(default)]
+    pub defaults: bool,
+}
+
 /// Give the definition of a tool with the schema of its input type `T`.
 fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
     Tool::new(name, description, Arc::clone(&schema_for_type::<T>()))
@@ -447,9 +726,37 @@ pub fn definitions() -> Vec<Tool> {
             "automation_write",
             "Add points to an automation lane, or replace its points.",
         ),
+        tool::<NotesTransformArgs>(
+            "notes_transform",
+            "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes.",
+        ),
+        tool::<NotesGenerateArgs>(
+            "notes_generate",
+            "Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. Gives the new notes.",
+        ),
+        tool::<ScaleArgs>(
+            "scale_set",
+            "Set the project scale (root and scale) or remove it. The scale tools and generators use it.",
+        ),
+        tool::<TrackInputArgs>(
+            "track_input",
+            "Set when a track plays its input (monitor), or let an armed audio track record the master output (resampling).",
+        ),
+        tool::<ChainInstrumentArgs>(
+            "chain_instrument",
+            "Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none.",
+        ),
+        tool::<ClipGrooveArgs>(
+            "clip_groove",
+            "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change.",
+        ),
+        tool::<PluginRestartArgs>(
+            "plugin_restart",
+            "Start a crashed plugin process again, with the last state or with the default values.",
+        ),
         tool::<RenderArgs>(
             "render",
-            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes.",
+            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
         ),
         tool::<PathArgs>("analyze_file", "Analyze an audio file like `render` does."),
         tool::<ScreenshotArgs>(

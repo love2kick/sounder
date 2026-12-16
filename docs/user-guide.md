@@ -2879,7 +2879,9 @@ Click it, or press Ctrl+Shift+G, to open the agent panel at the right side:
   A call that failed is red. Point to it for the reason.
 - "Undo to here" on a call that changed the project puts back the project
   before that call. The steps after it are also undone. Redo (Ctrl+Shift+Z)
-  brings them back.
+  brings them back. The button is off when the undo history no longer has the
+  project before the call: the history keeps 200 steps, and a new or opened
+  project clears it. Point to the button for the reason.
 
 The undo history (Ctrl+H) shows agent calls in a row as one line.
 
@@ -2893,14 +2895,21 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
 | `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. |
 | `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). |
+| `notes_transform` | Change all notes of a clip or the notes with the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp and spread, length, mute, chance, velocity range. |
+| `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
+| `scale_set` | Set or remove the project scale. |
+| `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
+| `track_input` | Set the input monitor of a track, or record the master output on an audio track (resampling). |
+| `chain_instrument` | Set the instrument of a chain of an instrument rack. |
+| `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
 | `automation_read`, `automation_write` | Read and write automation points. |
-| `render` | Render the song, a bar range or the session clips, and analyze the result. |
+| `render` | Render the song, a bar range or the session clips, and analyze the result. Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file. |
 | `screenshot` | Give a picture of the window (only with the window). |
-| `console` | Run any console command (see [Console commands](#console-commands)), for example `transform` and `generate`. |
+| `console` | Run any other console command (see [Console commands](#console-commands)), for example `addscene` or `follow`. |
 
 The analysis of a render has the peak and RMS level, the loudness in LUFS,
 the clipped samples, the DC offset, the stereo correlation, the share of the
@@ -2925,3 +2934,32 @@ check", "explain the project").
   access through Sounder.
 - With the window, an agent changes the project that you see. Each change is
   one undo step. Save your work before you let an agent work.
+- A render sends a progress message about 4 times each second when the agent
+  asks for progress. When the agent cancels a render, the render stops and
+  removes its file that is not complete.
+
+### Test Sounder with Claude Code
+
+Do this test one time after you install Sounder. It checks the full path from
+a request in words to a project that plays.
+
+1. Build Sounder: `cargo build --release`.
+2. In a terminal, add the server for Claude Code:
+
+   ```sh
+   claude mcp add sounder -- /full/path/to/target/release/sounder --mcp
+   ```
+
+3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
+   `sounder` shows as connected with 34 tools.
+4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
+   chords. Render it and tell me the loudness."
+5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,
+   `notes_generate` or `notes_write`, and `render`, and that it tells the
+   loudness from the analysis.
+6. Ask the agent to save the project. Open the file in the Sounder window and
+   play it.
+7. Remove the server if you do not want to keep it: `claude mcp remove sounder`.
+
+Write the result (the date, the agent version, pass or fail, notes) in
+`dev_plan.md`, phase 50.

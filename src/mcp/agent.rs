@@ -8,7 +8,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +18,11 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::{ParamInfo, note_name};
 use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId};
 use sounder_io::export::{FileType, WavFormat};
-use sounder_model::{AutomationTarget, ClipId, Note, SlotClip, TimelineContent};
+use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
+use sounder_model::transform::ArpOrder;
+use sounder_model::{
+    AutomationTarget, ClipId, GrooveAmounts, HistoryMark, Monitor, Note, SlotClip, TimelineContent,
+};
 use sounder_plugin::Owner;
 
 use super::analysis::{self, Analysis};
@@ -29,9 +32,9 @@ use super::{Answer, Call};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
-    ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, Place,
+    ClipRef, Controller, Generator, InstrumentChoice, NewTrack, NoteTool, Notice, NoticeKind, Place,
 };
-use crate::project_io::{ExportContent, ExportRange, ExportRequest, range_ticks};
+use crate::project_io::{ExportContent, ExportProgress, ExportRange, ExportRequest, range_ticks};
 
 /// The most lines in the agent log.
 const LOG_LINES: usize = 20;
@@ -56,9 +59,9 @@ pub struct LogLine {
     pub failed: bool,
     /// The time of the call.
     pub at: Instant,
-    /// The number of undo steps before the call, if the call made an undo
-    /// step. Undo to this depth puts back the project before the call.
-    pub undo_depth: Option<usize>,
+    /// The project state before the call in the undo history, if the call
+    /// made an undo step. Undo to this mark puts back the project before the call.
+    pub undo_mark: Option<HistoryMark>,
 }
 
 /// The message to an agent while the user pauses it.
@@ -162,12 +165,17 @@ impl Agent {
             };
         }
         let depth = controller.history_depth();
+        let mark = controller.history_mark();
         let Call {
-            tool, args, reply, ..
+            tool,
+            args,
+            reply,
+            progress,
+            ..
         } = call;
         let result = if tool == "render" {
             // The render answers from its worker thread.
-            match self.render(controller, args) {
+            match self.render(controller, args, progress) {
                 Ok(task) => {
                     thread::spawn(move || {
                         // The agent is gone if the receiver is gone: no answer is needed.
@@ -186,7 +194,7 @@ impl Agent {
         };
         controller.squash_history(depth, &format!("Agent: {tool}"));
         let notices = controller.take_notices();
-        let changed = (controller.history_depth() > depth).then_some(depth);
+        let changed = (controller.history_depth() > depth).then_some(mark);
         self.add_log(
             &tool,
             result.as_ref().map(|_| ()).map_err(Clone::clone),
@@ -205,7 +213,7 @@ impl Agent {
         }
     }
 
-    fn add_log(&mut self, tool: &str, result: Result<(), String>, undo_depth: Option<usize>) {
+    fn add_log(&mut self, tool: &str, result: Result<(), String>, undo_mark: Option<HistoryMark>) {
         if self.log.len() == LOG_LINES {
             self.log.pop_front();
         }
@@ -214,7 +222,7 @@ impl Agent {
             failed: result.is_err(),
             result: result.err().unwrap_or_else(|| "done".into()),
             at: Instant::now(),
-            undo_depth,
+            undo_mark,
         });
     }
 
@@ -288,6 +296,13 @@ impl Agent {
                     c.import_options(c.sample_rate().unwrap_or(crate::project_io::EXPORT_RATE));
                 analysis::analyze_file(&path, &options).map(|a| json!(a))
             }
+            "notes_transform" => notes_transform(c, input(args)?),
+            "notes_generate" => notes_generate(c, input(args)?),
+            "scale_set" => scale_set(c, input(args)?),
+            "track_input" => track_input(c, input(args)?),
+            "chain_instrument" => chain_instrument(c, input(args)?),
+            "clip_groove" => clip_groove(c, input(args)?),
+            "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
             _ => Err(format!("Sounder has no tool `{tool}`.")),
         }
@@ -380,6 +395,7 @@ impl Agent {
         &mut self,
         c: &mut Controller,
         args: Map<String, Value>,
+        progress: Arc<ExportProgress>,
     ) -> Result<impl FnOnce() -> Result<Value, String> + Send + 'static, String> {
         let args: RenderArgs = input(args)?;
         let text = args.range.as_deref().unwrap_or("all");
@@ -411,7 +427,7 @@ impl Agent {
             content,
         };
         let options = c.import_options(c.sample_rate().unwrap_or(crate::project_io::EXPORT_RATE));
-        let task = c.export_task(request, Arc::new(AtomicU32::new(0)));
+        let task = c.export_task(request, progress);
         Ok(move || {
             let summary = task()?;
             let files: Vec<Value> = summary
@@ -776,6 +792,286 @@ fn notes_read(c: &Controller, clip: ClipRef) -> Result<Value, String> {
         "looped": midi.looped,
         "notes": notes,
     }))
+}
+
+/// Give notes as JSON with times in beats.
+fn notes_json(notes: &[Note]) -> Vec<Value> {
+    notes
+        .iter()
+        .map(|n| {
+            json!({
+                "pitch": n.pitch,
+                "note": note_name(n.pitch),
+                "start": beats(n.start),
+                "length": beats(n.length),
+                "velocity": n.velocity,
+            })
+        })
+        .collect()
+}
+
+/// Check that `value` is in `range`, or give an error that names `what`.
+fn in_range<T: PartialOrd + std::fmt::Display>(
+    what: &str,
+    value: T,
+    range: std::ops::RangeInclusive<T>,
+) -> Result<T, String> {
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "`{what}` must be {} to {}.",
+            range.start(),
+            range.end()
+        ))
+    }
+}
+
+/// Give the note tool of a transform.
+fn note_tool(transform: Transform) -> Result<NoteTool, String> {
+    let positive = |what: &str, beats_value: f64| {
+        (beats_value > 0.0 && beats_value <= 64.0)
+            .then(|| ticks(beats_value))
+            .ok_or_else(|| format!("`{what}` must be more than 0 and at most 64 beats."))
+    };
+    Ok(match transform {
+        Transform::TransposeInScale { steps } => {
+            NoteTool::TransposeInScale(in_range("steps", steps, -48..=48)?)
+        }
+        Transform::Invert => NoteTool::Invert,
+        Transform::Reverse => NoteTool::Reverse,
+        Transform::Stretch { factor } => {
+            NoteTool::Stretch(in_range("factor", factor, 0.0625..=16.0)?)
+        }
+        Transform::Humanize {
+            timing_beats,
+            velocity,
+            length_percent,
+        } => NoteTool::Humanize {
+            timing: ticks(in_range("timing_beats", timing_beats, 0.0..=4.0)?),
+            velocity: in_range("velocity", velocity, 0..=127)?,
+            length: in_range("length_percent", length_percent.unwrap_or(0.0), 0.0..=100.0)? / 100.0,
+        },
+        Transform::Strum { beats } => NoteTool::Strum(ticks(in_range("beats", beats, -4.0..=4.0)?)),
+        Transform::Arpeggiate { step_beats, order } => NoteTool::Arpeggiate(
+            positive("step_beats", step_beats)?,
+            match order {
+                ArpDirection::Up => ArpOrder::Up,
+                ArpDirection::Down => ArpOrder::Down,
+                ArpDirection::UpDown => ArpOrder::UpDown,
+                ArpDirection::Random => ArpOrder::Random(1),
+            },
+        ),
+        Transform::Chop { parts } => NoteTool::Chop(in_range("parts", parts, 2..=64)?),
+        Transform::Join => NoteTool::Join,
+        Transform::VelocityRamp { from, to } => NoteTool::VelocityRamp(
+            in_range("from", from, 1..=127)?,
+            in_range("to", to, 1..=127)?,
+        ),
+        Transform::VelocitySpread { factor } => {
+            NoteTool::VelocitySpread(in_range("factor", factor, 0.0..=4.0)?)
+        }
+        Transform::Length { beats } => NoteTool::SetLength(positive("beats", beats)?),
+        Transform::Mute { muted } => NoteTool::Mute(muted),
+        Transform::Chance { percent } => NoteTool::Chance(in_range("percent", percent, 1..=100)?),
+        Transform::VelocityRange { range } => NoteTool::VelocityRange(range),
+    })
+}
+
+fn notes_transform(c: &mut Controller, args: NotesTransformArgs) -> Result<Value, String> {
+    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let tool = note_tool(args.transform)?;
+    let (_, midi) = c.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+    let group = args
+        .indices
+        .map(|indices| {
+            indices
+                .into_iter()
+                .map(|i| {
+                    midi.notes()
+                        .get(i)
+                        .copied()
+                        .ok_or_else(|| format!("The clip has no note with index {i}."))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |time| time.as_nanos() as u64);
+    let changed = c.apply_note_tool(clip, group.as_deref(), tool, seed)?;
+    Ok(json!({ "tool": tool.label(), "changed": notes_json(&changed) }))
+}
+
+/// Give the generator of a `notes_generate` input.
+fn generator(generate: Generate) -> Result<Generator, String> {
+    let step = |what: &str, value: Option<f64>, default: f64| {
+        let value = value.unwrap_or(default);
+        (value > 0.0 && value <= 64.0)
+            .then(|| ticks(value))
+            .ok_or_else(|| format!("`{what}` must be more than 0 and at most 64 beats."))
+    };
+    Ok(match generate {
+        Generate::Euclid {
+            steps,
+            pulses,
+            rotation,
+            pitch,
+            step_beats,
+        } => Generator::Euclid(Euclid {
+            steps: in_range("steps", steps, 1..=64)?,
+            pulses: in_range("pulses", pulses, 0..=steps)?,
+            rotation: rotation.unwrap_or(0),
+            pitch: in_range("pitch", pitch, 0..=127)?,
+            step: step("step_beats", step_beats, 0.25)?,
+        }),
+        Generate::Chords {
+            degrees,
+            chord,
+            inversion,
+            octave,
+            length_beats,
+        } => {
+            if degrees.is_empty() || degrees.iter().any(|d| !(1..=14).contains(d)) {
+                return Err("Give one or more `degrees` from 1 to 14.".into());
+            }
+            Generator::Chords(Chords {
+                degrees,
+                kind: match chord {
+                    ChordType::Triad => ChordKind::Triad,
+                    ChordType::Seventh => ChordKind::Seventh,
+                },
+                inversion: in_range("inversion", inversion.unwrap_or(0), 0..=3)?,
+                octave: in_range("octave", octave.unwrap_or(4), 0..=8)?,
+                length: step("length_beats", length_beats, 4.0)?,
+            })
+        }
+        Generate::Melody {
+            step_beats,
+            low,
+            high,
+            rests_percent,
+            seed,
+        } => {
+            let low = in_range("low", low.unwrap_or(60), 0..=127)?;
+            Generator::Melody(Melody {
+                step: step("step_beats", step_beats, 0.5)?,
+                low,
+                high: in_range("high", high.unwrap_or(72), low..=127)?,
+                rests: in_range("rests_percent", rests_percent.unwrap_or(20.0), 0.0..=100.0)?
+                    / 100.0,
+                seed: seed.unwrap_or(1),
+            })
+        }
+        Generate::Bass {
+            chords_clip,
+            chords_track,
+            chords_scene,
+            step_beats,
+            octaves,
+        } => Generator::Bass {
+            source: clip_ref(chords_clip, chords_track, chords_scene)?,
+            step: step("step_beats", step_beats, 1.0)?,
+            octaves: in_range("octaves", octaves.unwrap_or(1), 0..=4)?,
+        },
+    })
+}
+
+fn notes_generate(c: &mut Controller, args: NotesGenerateArgs) -> Result<Value, String> {
+    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let generator = generator(args.generate)?;
+    let (_, midi) = c.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+    let start = args.from_beat.map_or(0.0, ticks);
+    let end = args.to_beat.map_or(midi.length(), ticks);
+    if start < 0.0 {
+        return Err("`from_beat` must be 0 or more.".into());
+    }
+    let notes = c.generate_notes(clip, &generator, start, end, !args.add)?;
+    Ok(json!({ "generator": generator.label(), "new_notes": notes_json(&notes) }))
+}
+
+fn scale_set(c: &mut Controller, args: ScaleArgs) -> Result<Value, String> {
+    let scale = match (args.root, args.scale) {
+        (None, None) => None,
+        (Some(root), Some(scale)) => Some(console::parse_scale(&root, &scale)?),
+        _ => return Err("Give `root` and `scale`, or neither for no scale.".into()),
+    };
+    c.set_project_scale(scale);
+    Ok(json!(scale.map_or_else(
+        || "The project has no scale.".to_owned(),
+        |s| format!("Project scale: {}.", s.name())
+    )))
+}
+
+fn track_input(c: &mut Controller, args: TrackInputArgs) -> Result<Value, String> {
+    let track = TrackId(args.track);
+    if args.monitor.is_none() && args.resample_master.is_none() {
+        return Err("Give `monitor` or `resample_master`.".into());
+    }
+    if let Some(mode) = args.monitor {
+        c.set_monitor(
+            track,
+            match mode {
+                MonitorMode::In => Monitor::In,
+                MonitorMode::Auto => Monitor::Auto,
+                MonitorMode::Off => Monitor::Off,
+            },
+        )?;
+    }
+    if let Some(on) = args.resample_master {
+        c.set_resample(track, on)?;
+    }
+    Ok(json!("Done."))
+}
+
+fn chain_instrument(c: &mut Controller, args: ChainInstrumentArgs) -> Result<Value, String> {
+    let track = TrackId(args.track);
+    let chain = args.chain.checked_sub(1).ok_or("Chains start at 1.")?;
+    match console::parse_instrument(&args.instrument) {
+        Ok(kind) => c.set_chain_instrument(track, chain, kind)?,
+        Err(_) if args.instrument.contains('.') => {
+            c.set_chain_plugin(track, chain, &args.instrument)?;
+        }
+        Err(message) => return Err(message),
+    }
+    Ok(json!("Done."))
+}
+
+fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String> {
+    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let index = args
+        .groove
+        .map(|n| n.checked_sub(1).ok_or("Grooves start at 1."))
+        .transpose()?;
+    let amounts = GrooveAmounts {
+        quantize: 0.0,
+        timing: in_range(
+            "timing_percent",
+            args.timing_percent.unwrap_or(100.0),
+            0.0..=100.0,
+        )? / 100.0,
+        velocity: in_range(
+            "velocity_percent",
+            args.velocity_percent.unwrap_or(100.0),
+            0.0..=100.0,
+        )? / 100.0,
+    };
+    c.set_live_groove(clip, index, amounts)?;
+    Ok(json!("Done."))
+}
+
+fn plugin_restart(c: &mut Controller, args: PluginRestartArgs) -> Result<Value, String> {
+    let owner = match (args.device, args.track) {
+        (Some(device), None) => Owner::Device(DeviceId(device)),
+        (None, Some(track)) => Owner::Instrument(TrackId(track)),
+        _ => return Err("Give `device` or `track`.".into()),
+    };
+    if args.defaults {
+        c.restart_plugin_defaults(owner)?;
+    } else {
+        c.restart_plugin(owner)?;
+    }
+    Ok(json!("The plugin starts again."))
 }
 
 fn notes_write(c: &mut Controller, args: NotesWriteArgs) -> Result<Value, String> {
@@ -1181,6 +1477,7 @@ mod tests {
                 args,
                 client: Some("Test agent".into()),
                 reply,
+                progress: Arc::default(),
             },
         );
         answer.blocking_recv().expect("an answer")
@@ -1195,9 +1492,12 @@ mod tests {
         assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
         call(&mut agent, &mut c, "project_info", json!({}));
         let lines: Vec<_> = agent.log().collect();
-        assert_eq!(lines[0].undo_depth, Some(start));
+        assert_eq!(
+            lines[0].undo_mark.and_then(|m| c.history_steps_to(m)),
+            Some(1)
+        );
         // A call that reads only makes no undo step.
-        assert_eq!(lines[1].undo_depth, None);
+        assert_eq!(lines[1].undo_mark, None);
         assert_eq!(agent.client(), Some("Test agent"));
 
         agent.set_paused(true);
@@ -1264,6 +1564,108 @@ mod tests {
         ] {
             assert!(note(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// Make a MIDI track with a one-bar timeline clip. Give the track and the clip input.
+    fn midi_clip(agent: &mut Agent, c: &mut Controller) -> (u32, Value) {
+        let Answer::Json(track) = call(agent, c, "track_add", json!({ "kind": "midi" })) else {
+            panic!("track_add failed");
+        };
+        let track = track["track"].as_u64().unwrap() as u32;
+        let answer = call(
+            agent,
+            c,
+            "clip_create",
+            json!({ "track": track, "bar": 1, "bars": 1 }),
+        );
+        let Answer::Json(clip) = answer else {
+            panic!("clip_create failed: {answer:?}");
+        };
+        assert!(clip["clip"].is_u64(), "{clip}");
+        (track, clip)
+    }
+
+    #[test]
+    fn typed_tools_generate_and_transform_notes() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let (_, slot) = midi_clip(&mut agent, &mut c);
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "scale_set",
+            json!({ "root": "A", "scale": "minor" }),
+        );
+        assert_eq!(answer, Answer::Json(json!("Project scale: A minor.")));
+        let mut args = slot.clone();
+        args["generate"] = json!({ "kind": "euclid", "steps": 16, "pulses": 5, "pitch": 36 });
+        let Answer::Json(made) = call(&mut agent, &mut c, "notes_generate", args) else {
+            panic!("notes_generate failed");
+        };
+        assert_eq!(made["new_notes"].as_array().unwrap().len(), 5);
+        let mut args = slot.clone();
+        args["transform"] = json!({ "kind": "velocity_ramp", "from": 20, "to": 120 });
+        args["indices"] = json!([0, 4]);
+        let Answer::Json(changed) = call(&mut agent, &mut c, "notes_transform", args) else {
+            panic!("notes_transform failed");
+        };
+        let velocities: Vec<u64> = changed["changed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["velocity"].as_u64().unwrap())
+            .collect();
+        assert_eq!(velocities, [20, 120]);
+        // Each tool call is one undo step, and the log line can undo it.
+        let mark = agent.log().last().unwrap().undo_mark.unwrap();
+        assert_eq!(c.history_steps_to(mark), Some(1));
+    }
+
+    #[test]
+    fn typed_tools_check_their_values() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let (track, clip) = midi_clip(&mut agent, &mut c);
+        for (tool, extra) in [
+            (
+                "notes_transform",
+                json!({ "transform": { "kind": "chop", "parts": 1 } }),
+            ),
+            (
+                "notes_transform",
+                json!({ "transform": { "kind": "stretch", "factor": 100.0 } }),
+            ),
+            (
+                "notes_transform",
+                json!({ "indices": [9], "transform": { "kind": "invert" } }),
+            ),
+            (
+                "notes_generate",
+                json!({ "generate": { "kind": "euclid", "steps": 4, "pulses": 9, "pitch": 36 } }),
+            ),
+            (
+                "notes_generate",
+                json!({ "generate": { "kind": "chords", "degrees": [] } }),
+            ),
+            (
+                "notes_generate",
+                json!({ "generate": { "kind": "melody", "low": 70, "high": 60 } }),
+            ),
+        ] {
+            let mut args = clip.clone();
+            for (key, value) in extra.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            let answer = call(&mut agent, &mut c, tool, args.clone());
+            assert!(
+                matches!(answer, Answer::Error(_)),
+                "{tool} {args}: {answer:?}"
+            );
+        }
+        let answer = call(&mut agent, &mut c, "scale_set", json!({ "root": "C" }));
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+        let answer = call(&mut agent, &mut c, "track_input", json!({ "track": track }));
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
     }
 
     #[test]

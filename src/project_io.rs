@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
@@ -493,6 +493,40 @@ impl ExportSummary {
     }
 }
 
+/// The progress of an export, shared between the export thread and its owner.
+#[derive(Debug, Default)]
+pub struct ExportProgress {
+    /// The part of the work that is done, as `f32` bits from 0 to 1.
+    done: AtomicU32,
+    /// Tells if the owner asks the export to stop.
+    cancel: AtomicBool,
+}
+
+impl ExportProgress {
+    /// Give the part of the work that is done, from 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        f32::from_bits(self.done.load(Ordering::Relaxed))
+    }
+
+    /// Ask the export to stop. It stops after the current block and removes the
+    /// file that it writes.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Tell if the owner asked the export to stop.
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, fraction: f32) {
+        self.done.store(fraction.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The error text of a cancelled export.
+pub const EXPORT_CANCELLED: &str = "The export was cancelled.";
+
 /// One file of an export: the path, the project to render and the range in ticks.
 struct ExportJob {
     path: PathBuf,
@@ -504,12 +538,14 @@ struct ExportJob {
 /// Export a project. The audio of each rendered project loads into memory
 /// first (see [`memory_project`]).
 ///
-/// `progress` gets the part of the work that is done as `f32` bits, from 0 to 1.
+/// `progress` gets the part of the work that is done. If its owner cancels
+/// it, the export stops, removes the file that it writes and gives
+/// [`EXPORT_CANCELLED`]. The files that are complete stay.
 ///
 /// # Errors
 ///
-/// Gives a message if the range is empty, there is nothing to export, or a
-/// file cannot be written.
+/// Gives a message if the range is empty, there is nothing to export, a
+/// file cannot be written, or the export is cancelled.
 pub fn export(
     project: &Project,
     settings: &EngineSettings,
@@ -517,7 +553,7 @@ pub fn export(
     sample_rate: u32,
     plugins: &Catalog,
     options: &ImportOptions,
-    progress: &AtomicU32,
+    progress: &ExportProgress,
 ) -> Result<ExportSummary, String> {
     let started = Instant::now();
     let jobs = export_jobs(project, settings, request)?;
@@ -557,18 +593,27 @@ pub fn export(
         .map_err(error)?;
         // The export has its own plugin instances: the live engine keeps its instances.
         let mut host = PluginHost::new(plugins.clone());
-        render_with(
+        let rendered = render_with(
             &memory,
             settings,
             &render_settings,
             &mut host,
-            |block| file.write(block),
-            |done| {
-                let total = (index as f32 + done) / count;
-                progress.store(total.to_bits(), Ordering::Relaxed);
+            |block| {
+                if progress.cancelled() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+                }
+                file.write(block)
             },
-        )
-        .map_err(error)?;
+            |done| progress.set((index as f32 + done) / count),
+        );
+        if progress.cancelled() {
+            drop(file);
+            // The file is not complete. A failed removal leaves a broken file, which
+            // is no worse than the cancel itself.
+            let _ = fs::remove_file(path);
+            return Err(EXPORT_CANCELLED.into());
+        }
+        rendered.map_err(error)?;
         file.finish().map_err(error)?;
         files.push(job.path);
     }

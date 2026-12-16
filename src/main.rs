@@ -24,7 +24,6 @@ mod views;
 mod warp_render;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
 
 use anyhow::Context;
 use clap::Parser;
@@ -247,7 +246,7 @@ fn export_headless(
         cli.export_rate,
         &plugins,
         &options,
-        &AtomicU32::new(0),
+        &project_io::ExportProgress::default(),
     )
     .map_err(anyhow::Error::msg)?;
     for file in &summary.files {
