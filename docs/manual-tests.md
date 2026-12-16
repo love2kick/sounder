@@ -77,7 +77,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-003 Browser
 
-Source: phases 26, 40, 54.
+Source: phases 26, 40, 54, 55.
 
 1. Show the browser (Ctrl+Alt+B). Press Ctrl+F and type `reverb`.
 2. Double-click an effect: it goes to the selected track.
@@ -88,8 +88,20 @@ Source: phases 26, 40, 54.
 6. Drag an instrument onto an instrument box (hot-swap).
 7. Drag an effect and drop it on an empty place of the browser, then on the transport bar.
 8. Turn on "Preview". Click an audio file, then a synth preset of "Synth · Pad".
+9. Drag an EQ slowly over the window. Look at the frames and the label next to the pointer.
+   Hold it between two device boxes.
+10. Drag an Arpeggiator onto the header of an audio track. Release it there.
+11. Drag a device from the chain to the line "User presets: drop a device here" at the top of
+    the browser. Type a name.
+12. After a drop, click "Undo" in the message.
 
-Expected: each drop puts the item at the drop place. An effect on the instrument or on a
+Expected: each drop puts the item at the drop place. During a drag, all places that take
+the item have a thin frame, the place under the pointer has a strong frame, and the label
+tells the result ("Add EQ to the end of 3 Bass"). Between two device boxes, the boxes move
+apart. The Arpeggiator on the audio track shows a red frame and the reason, and the drop
+shows the same reason. After each drop, a message names the result and has "Undo". Undo
+removes the change. The new device is selected. The device drop on the browser saves a user
+preset with the typed name. An effect on the instrument or on a
 knob goes into the chain at the drop line. A device or an effect on a pad goes into the pad
 chain. A drop on the browser does nothing. A drop on the transport bar shows the message
 "Nothing takes the drop here". The hot-swap keeps the track, and the preview plays the file

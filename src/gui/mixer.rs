@@ -85,6 +85,7 @@ pub fn show(
                         super::devices::accept_device_drop(
                             ui,
                             &strip,
+                            controller,
                             ChannelTarget::Track(track.id),
                             actions,
                         );
@@ -106,6 +107,7 @@ pub fn show(
                         super::devices::accept_device_drop(
                             ui,
                             &response,
+                            controller,
                             ChannelTarget::Return(ret.id),
                             actions,
                         );
@@ -120,12 +122,13 @@ pub fn show(
                     super::devices::accept_device_drop(
                         ui,
                         &response,
+                        controller,
                         ChannelTarget::Master,
                         actions,
                     );
                 });
             });
-            super::browser::accept_drop(ui, &background, Place::NewTrack, actions);
+            super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
 }

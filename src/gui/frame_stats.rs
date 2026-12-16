@@ -58,6 +58,35 @@ impl FrameStats {
     }
 }
 
+/// The smoothed frame rate and UI time of the window, for the info view.
+#[derive(Debug, Default)]
+pub(super) struct FrameMeter {
+    last: Option<Instant>,
+    fps: f32,
+    ui_ms: f32,
+}
+
+impl FrameMeter {
+    /// The weight of a new frame in the smoothed values.
+    const WEIGHT: f32 = 0.1;
+
+    /// Add one frame: its start time and the time of the Sounder code.
+    pub(super) fn record(&mut self, start: Instant, ui: Duration) {
+        if let Some(last) = self.last.replace(start) {
+            let gap = start.duration_since(last).as_secs_f32();
+            if gap > 0.0 {
+                self.fps += (1.0 / gap - self.fps) * Self::WEIGHT;
+            }
+        }
+        self.ui_ms += (ui.as_secs_f32() * 1000.0 - self.ui_ms) * Self::WEIGHT;
+    }
+
+    /// The text for the info view, for example "Window: 4 fps · UI 1.3 ms".
+    pub(super) fn text(&self) -> String {
+        format!("Window: {:.0} fps · UI {:.1} ms", self.fps, self.ui_ms)
+    }
+}
+
 /// Give the mean, the 95th percentile and the maximum of `values`, or zeros
 /// for no values. Sorts `values`.
 fn summary(values: &mut [f32]) -> (f32, f32, f32) {
@@ -73,6 +102,19 @@ fn summary(values: &mut [f32]) -> (f32, f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meter_follows_the_frame_rate() {
+        let mut meter = FrameMeter::default();
+        let start = Instant::now();
+        for frame in 0..200 {
+            meter.record(
+                start + Duration::from_millis(250 * frame),
+                Duration::from_millis(2),
+            );
+        }
+        assert_eq!(meter.text(), "Window: 4 fps · UI 2.0 ms");
+    }
 
     #[test]
     fn summary_gives_mean_percentile_and_max() {

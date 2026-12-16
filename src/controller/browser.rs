@@ -56,12 +56,28 @@ impl Controller {
     /// Gives a message if the item does not fit the place, for example an
     /// audio effect on a drum pad.
     pub fn use_item(&mut self, item: &BrowserItem, place: Place) -> Result<(), String> {
+        self.use_item_owner(item, place).map(|_| ())
+    }
+
+    /// Put a browser item at a place like [`Self::use_item`]. Give the owner of
+    /// the new instrument or device, or `None` for a preset, a kit or a sample.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the item does not fit the place.
+    pub fn use_item_owner(
+        &mut self,
+        item: &BrowserItem,
+        place: Place,
+    ) -> Result<Option<Owner>, String> {
         match item {
-            BrowserItem::Instrument(choice) => self.use_instrument(choice, place).map(|_| ()),
-            BrowserItem::Effect(choice) => self.use_effect(choice, place).map(|_| ()),
-            BrowserItem::Preset { device, path } => self.use_preset(device, path, place),
-            BrowserItem::Kit(path) => self.use_kit(path, place),
-            BrowserItem::Sample(path) => self.use_sample(path, place),
+            BrowserItem::Instrument(choice) => self.use_instrument(choice, place).map(Some),
+            BrowserItem::Effect(choice) => self.use_effect(choice, place).map(Some),
+            BrowserItem::Preset { device, path } => {
+                self.use_preset(device, path, place).map(|()| None)
+            }
+            BrowserItem::Kit(path) => self.use_kit(path, place).map(|()| None),
+            BrowserItem::Sample(path) => self.use_sample(path, place).map(|()| None),
         }
     }
 

@@ -219,15 +219,9 @@ fn pads(
                     held = None;
                     actions.push(Action::PreviewPad(track, pad, 0));
                 }
-                super::browser::accept_drop(ui, &response, Place::Pad(track, pad), actions);
-                if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(&response) {
-                    actions.push(Action::MoveDeviceToChain {
-                        device: drag.0,
-                        chain: sounder_model::ChainRef::Pad(track, pad),
-                        position: None,
-                        copy: ui.input(|i| i.modifiers.command),
-                    });
-                }
+                let chain = sounder_model::ChainRef::Pad(track, pad);
+                super::dnd::item_target(ui, &response, controller, Place::Pad(track, pad), actions);
+                super::dnd::device_target(ui, &response, controller, chain, None, actions);
                 response.hint(hover).context_menu(|ui| {
                     pad_menu(ui, track, instrument, pad, clipboard, clipboard_id, actions);
                 });

@@ -475,7 +475,7 @@ pub fn chain_devices(
                 });
             })
             .response;
-        accept_chain_drop(ui, &response, chain, Some(position), actions);
+        accept_chain_drop(ui, &response, controller, chain, Some(position), actions);
         response.context_menu(|ui| {
             ui.label(RichText::new(device.name()).strong());
             ui.menu_button("Insert before", |ui| {
@@ -497,7 +497,7 @@ pub fn chain_devices(
         })
         .response
         .hint("Add a device to the end of the chain, or drop a device here");
-    accept_chain_drop(ui, &add, chain, None, actions);
+    accept_chain_drop(ui, &add, controller, chain, None, actions);
 }
 
 /// Accept a device that the user drags from any chain (also from outside the
@@ -506,30 +506,19 @@ pub fn chain_devices(
 pub fn accept_chain_drop(
     ui: &Ui,
     response: &egui::Response,
+    controller: &Controller,
     chain: ChainRef,
     position: Option<usize>,
     actions: &mut Vec<Action>,
 ) {
-    if response
-        .dnd_hover_payload::<super::devices::DeviceDrag>()
-        .is_some()
-    {
-        ui.painter().rect_stroke(
-            response.rect,
-            2.0,
-            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
-            egui::StrokeKind::Inside,
-        );
-    }
-    if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(response) {
-        actions.push(Action::MoveDeviceToChain {
-            device: drag.0,
-            chain,
-            position,
-            copy: ui.input(|i| i.modifiers.command),
-        });
-    }
-    super::browser::accept_drop(ui, response, Place::RackChain(chain, position), actions);
+    super::dnd::device_target(ui, response, controller, chain, position, actions);
+    super::dnd::item_target(
+        ui,
+        response,
+        controller,
+        Place::RackChain(chain, position),
+        actions,
+    );
 }
 
 /// Show the effects that a chain takes: MIDI effects in a MIDI rack, else audio effects.

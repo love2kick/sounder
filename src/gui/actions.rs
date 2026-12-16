@@ -313,25 +313,14 @@ pub enum Action {
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
     MoveDevice(DeviceId, usize),
-    /// Move a device, or a copy of it (`copy`), to a position in a rack chain
-    /// or a pad chain (`None`: the end). The position is the index before the move.
+    /// Move a device, or a copy of it (`copy`), to a position in any chain: a
+    /// channel, a rack chain or a pad chain (`None`: the end). The position is
+    /// the index before the move.
     MoveDeviceToChain {
         /// The device.
         device: DeviceId,
         /// The chain of the new place.
         chain: ChainRef,
-        /// The position in the chain, or `None` for the end.
-        position: Option<usize>,
-        /// Tells if a copy goes to the new place and the device stays.
-        copy: bool,
-    },
-    /// Move a device, or a copy of it (`copy`), to a position in the chain of
-    /// a channel (`None`: the end). The position is the index before the move.
-    MoveDeviceTo {
-        /// The device.
-        device: DeviceId,
-        /// The channel of the new place.
-        target: ChannelTarget,
         /// The position in the chain, or `None` for the end.
         position: Option<usize>,
         /// Tells if a copy goes to the new place and the device stays.
@@ -729,14 +718,6 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RemoveDevice(id) => controller.remove_device(id)?,
         Action::MoveDevice(id, position) => controller.move_device(id, position)?,
-        Action::MoveDeviceTo {
-            device,
-            target,
-            position,
-            copy,
-        } => {
-            controller.move_device_to_chain(device, ChainRef::Channel(target), position, copy)?;
-        }
         Action::MoveDeviceToChain {
             device,
             chain,

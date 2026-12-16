@@ -559,7 +559,7 @@ pub fn show(
         if draws {
             draw_new_clip(ui, state, &row, track.id, pointer_tick, signature, actions);
         }
-        super::browser::accept_drop(ui, &row, Place::Track(track.id), actions);
+        super::browser::accept_drop(ui, &row, controller, Place::Track(track.id), actions);
         // The insert position of a paste: a thin line in the selected row.
         if state.selected_track == Some(track.id)
             && let Some(insert) = state.insert
@@ -582,8 +582,13 @@ pub fn show(
         let menu_at = state.menu_at;
         row.context_menu(|ui| {
             let can_paste = controller.has_clipboard();
+            let bar = sounder_core::time::MusicalPosition::from_ticks(
+                menu_at,
+                controller.settings().time_signature,
+            )
+            .bar;
             if ui
-                .add_enabled(can_paste, Button::new("Paste here"))
+                .add_enabled(can_paste, Button::new(format!("Paste here (bar {bar})")))
                 .clicked()
             {
                 actions.push(Action::PasteClip(track.id, menu_at));
@@ -660,7 +665,7 @@ pub fn show(
 
     keyboard(ui, controller, state, keyboard_piano, actions);
     // Last: a drop on a row or a header took the item before.
-    super::browser::accept_drop(ui, &response, Place::NewTrack, actions);
+    super::browser::accept_drop(ui, &response, controller, Place::NewTrack, actions);
 }
 
 /// The buttons above the timeline.
@@ -1883,7 +1888,13 @@ fn track_headers(
         }
         header.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
         ui.painter().rect_filled(visible, 0.0, fill);
-        super::devices::accept_device_drop(ui, &header, ChannelTarget::Track(track.id), actions);
+        super::devices::accept_device_drop(
+            ui,
+            &header,
+            controller,
+            ChannelTarget::Track(track.id),
+            actions,
+        );
         super::mixer::accept_track_drop(ui, &header, index, actions);
         ui.painter().rect_filled(
             Rect::from_min_size(row.min, Vec2::new(4.0, ROW_HEIGHT)).intersect(column),

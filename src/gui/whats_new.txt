@@ -18,3 +18,5 @@ The export window has a "Cancel" button. The status bar keeps its buttons in a n
 Drops of effects on instruments, knobs, pads and rack chains work. A drop with no target tells where items go.
 Ctrl+V in the Arrangement view pastes after the selected clip and selects the copy. The Edit menu and "Edit keys" in the status bar show where the keys go.
 Sounder uses much less CPU while nothing changes.
+During a drag, frames show the places that take the item, and a label tells what the drop does or why it cannot. Each drop gives a message with "Undo".
+Drag a device to the top of the browser to save it as a user preset. The info view shows the frame rate of the window.

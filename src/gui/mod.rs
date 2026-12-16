@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Key, Label, LayerId, Layout, Order, RichText, Ui};
 use sounder_core::level::{db_to_gain, gain_to_db};
-use sounder_engine::{ChannelTarget, InstrumentKind, TrackId};
+use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{
@@ -246,6 +246,8 @@ struct Toast {
     kind: NoticeKind,
     /// The clip that the "Open" link opens, or `None`: then a click opens the messages.
     clip: Option<ClipRef>,
+    /// Tells if the toast has an "Undo" link for the change that it names.
+    undo: bool,
     /// The time when the toast goes away, set in its first frame.
     until: Option<f64>,
 }
@@ -253,7 +255,7 @@ struct Toast {
 impl Toast {
     /// The seconds that the toast stays.
     fn seconds(&self) -> f64 {
-        if self.clip.is_some() || self.kind == NoticeKind::Error {
+        if self.clip.is_some() || self.undo || self.kind == NoticeKind::Error {
             TOAST_SECONDS
         } else {
             INFO_TOAST_SECONDS
@@ -323,6 +325,8 @@ struct SounderApp {
     screenshot: Option<screenshot::Screenshot>,
     /// The frame time log that `SOUNDER_FRAME_STATS` asks for, or `None`.
     frame_stats: Option<frame_stats::FrameStats>,
+    /// The frame rate and the UI time for the info view.
+    frame_meter: frame_stats::FrameMeter,
     /// The MCP server for AI agents and its log.
     agents: agents::AgentsUi,
     /// The window with all parameters of a plugin.
@@ -374,6 +378,7 @@ impl SounderApp {
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
             frame_stats: frame_stats::FrameStats::from_env(),
+            frame_meter: frame_stats::FrameMeter::default(),
             agents,
             plugin_params: plugin_params::PluginParamsUi::default(),
         }
@@ -515,6 +520,7 @@ impl SounderApp {
             text: notice.text.clone(),
             kind: notice.kind,
             clip: None,
+            undo: false,
             until: None,
         });
         if self.log.len() >= MAX_LOG {
@@ -1231,6 +1237,8 @@ impl SounderApp {
             self.status_buttons(ui, controller);
             ui.separator();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                // A text that does not fit ends at the buttons, not under them.
+                ui.shrink_clip_rect(ui.max_rect());
                 self.status_texts(ui, controller);
             });
         });
@@ -1394,6 +1402,27 @@ impl SounderApp {
             text,
             kind: NoticeKind::Info,
             clip: Some(clip),
+            undo: false,
+            until: None,
+        });
+    }
+
+    /// Select a new device in the device panel and scroll to it, if it is in a channel chain.
+    fn select_new_device(&mut self, controller: &Controller, id: DeviceId) {
+        if let Some((sounder_model::ChainRef::Channel(target), _)) =
+            controller.project().device_place(id)
+        {
+            self.devices.select_device(target, id);
+        }
+    }
+
+    /// Show the result of a drop or a browser item with an "Undo" link.
+    fn show_done(&mut self, text: String) {
+        self.toast = Some(Toast {
+            text,
+            kind: NoticeKind::Info,
+            clip: None,
+            undo: true,
             until: None,
         });
     }
@@ -1433,6 +1462,12 @@ impl SounderApp {
                             Some(clip) => {
                                 if ui.link("Open").clicked() {
                                     actions.push(Action::OpenEditor(clip));
+                                    close = true;
+                                }
+                            }
+                            None if toast.undo => {
+                                if ui.link("Undo").clicked() {
+                                    actions.push(Action::Undo);
                                     close = true;
                                 }
                             }
@@ -1632,7 +1667,8 @@ impl eframe::App for SounderApp {
             self.status_bar(ui, &controller);
         });
         if self.settings.saved().show_info {
-            info::panel(ui, self.info_text.as_deref(), self.info_area);
+            let meter = self.frame_meter.text();
+            info::panel(ui, self.info_text.as_deref(), self.info_area, &meter);
         }
         if let Some(startup) = self.startup.take() {
             if let Some(text) = &startup.browse {
@@ -1770,6 +1806,9 @@ impl eframe::App for SounderApp {
                 ),
             }
         });
+
+        // The label next to a dragged browser item or device.
+        dnd::show_label(&ctx, || drag_name(&ctx, &controller));
 
         // A browser item or a device that no target took: say where it can go.
         // A drop back on the browser cancels the drag without a message.
@@ -2100,9 +2139,46 @@ impl eframe::App for SounderApp {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
                 }
-                Action::UseItem(ref item, _) => {
+                Action::UseItem(ref item, place) => {
                     let key = item.key();
                     self.update_settings(move |s| s.add_recent(key.clone()));
+                    let plan = controller.plan_item_drop(item, place);
+                    match controller.use_item_owner(item, place) {
+                        Ok(owner) => {
+                            if let Ok(plan) = plan {
+                                self.show_done(plan.done);
+                            }
+                            if let Some(sounder_plugin::Owner::Device(id)) = owner {
+                                self.select_new_device(&controller, id);
+                            }
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                Action::MoveDeviceToChain {
+                    device,
+                    chain,
+                    position,
+                    copy,
+                } => {
+                    let plan = controller.plan_device_drop(device, chain, position, copy);
+                    match controller.move_device_to_chain(device, chain, position, copy) {
+                        Ok(id) => {
+                            if let Ok(plan) = plan {
+                                self.show_done(plan.done);
+                            }
+                            self.select_new_device(&controller, id);
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
                 }
                 // A new user preset or SysEx voices show in the browser.
                 Action::SavePreset(..) => self.browser.rescan(),
@@ -2124,6 +2200,7 @@ impl eframe::App for SounderApp {
             || self.meters_move();
         ctx.request_repaint_after(if busy { ACTIVE_FRAME } else { IDLE_FRAME });
         self.controller = Some(controller);
+        self.frame_meter.record(now, now.elapsed());
         if let Some(stats) = &mut self.frame_stats {
             stats.record(now.elapsed(), frame.info().cpu_usage);
         }
@@ -2216,6 +2293,20 @@ fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> 
     }
     let target = target.unwrap_or("no armed track");
     format!("Keys: C{octave} · vel {velocity} → {target}")
+}
+
+/// The label of a drag over no target: what moves and where it can go, or
+/// `None` if no browser item or device moves.
+fn drag_name(ctx: &egui::Context, controller: &Controller) -> Option<String> {
+    let name = if let Some(drag) = egui::DragAndDrop::payload::<browser::BrowserDrag>(ctx) {
+        controller.item_name(&drag.0)
+    } else {
+        let drag = egui::DragAndDrop::payload::<devices::DeviceDrag>(ctx)?;
+        controller.project().device(drag.0)?.name().to_owned()
+    };
+    Some(format!(
+        "{name} · drop it on a track, a device chain, a slot or a pad"
+    ))
 }
 
 /// Give the message of a capture: "Clip 'Capture 3' in slot 5 of Lead" or
@@ -2406,12 +2497,18 @@ mod tests {
             text: String::new(),
             kind,
             clip,
+            undo: false,
             until: None,
         };
         assert_eq!(toast(NoticeKind::Info, None).seconds(), INFO_TOAST_SECONDS);
         assert_eq!(toast(NoticeKind::Error, None).seconds(), TOAST_SECONDS);
         let clip = Some(ClipRef::Slot(TrackId(1), 0));
         assert_eq!(toast(NoticeKind::Info, clip).seconds(), TOAST_SECONDS);
+        let done = Toast {
+            undo: true,
+            ..toast(NoticeKind::Info, None)
+        };
+        assert_eq!(done.seconds(), TOAST_SECONDS);
     }
 
     #[test]

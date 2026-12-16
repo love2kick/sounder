@@ -29,9 +29,6 @@ use crate::controller::{Controller, Place};
 use crate::gui::info::Hint;
 use crate::settings::Settings;
 
-/// The width of the frame that marks a drop place, in points.
-const DROP_STROKE: f32 = 2.0;
-
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserDrag(pub BrowserItem);
@@ -146,6 +143,7 @@ pub fn show(
     if controller.plugin_scan_running() {
         scan_line(ui, controller.plugin_scan_progress());
     }
+    save_preset_target(ui, controller, actions);
     ui.horizontal(|ui| {
         let search = ui.add(
             TextEdit::singleline(&mut state.search)
@@ -254,6 +252,38 @@ pub fn show(
                 ui.weak("Add your sample folders in Settings (Ctrl+,).");
             }
         });
+}
+
+/// Show a drop place for a dragged device while a device drag runs: a drop
+/// asks for a name and saves the device as a user preset.
+fn save_preset_target(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    let Some(drag) = egui::DragAndDrop::payload::<super::devices::DeviceDrag>(ui.ctx()) else {
+        return;
+    };
+    let Some(name) = controller
+        .project()
+        .device(drag.0)
+        .map(|d| d.name().to_owned())
+    else {
+        return;
+    };
+    let response = Frame::group(ui.style())
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label("⬇ User presets: drop a device here to save it as a preset");
+        })
+        .response;
+    super::dnd::target::<super::devices::DeviceDrag>(ui, &response, |_| {
+        Ok(crate::controller::DropPlan {
+            doing: format!("Save {name} as a user preset"),
+            done: format!("{name} saved as a user preset"),
+        })
+    });
+    if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(&response) {
+        actions.push(Action::OpenSavePreset(sounder_plugin::Owner::Device(
+            drag.0,
+        )));
+    }
 }
 
 /// The instrument of the selected track, for the preview of its presets.
@@ -506,23 +536,16 @@ fn folder_title(folder: &std::path::Path) -> String {
 
 /// Accept a browser item that the user drops on `response`: it goes to `place`.
 ///
-/// The response shows a frame while an item is over it. Give `true` if an item was dropped.
-pub fn accept_drop(ui: &Ui, response: &Response, place: Place, actions: &mut Vec<Action>) -> bool {
-    if response.dnd_hover_payload::<BrowserDrag>().is_some() {
-        ui.painter().rect_stroke(
-            response.rect,
-            2.0,
-            Stroke::new(DROP_STROKE, ui.visuals().selection.stroke.color),
-            egui::StrokeKind::Inside,
-        );
-    }
-    match super::dnd::take::<BrowserDrag>(response) {
-        Some(drag) => {
-            actions.push(Action::UseItem(drag.0.clone(), place));
-            true
-        }
-        None => false,
-    }
+/// The response shows a frame and the label shows the result while an item
+/// is over it. Give `true` if an item was dropped.
+pub fn accept_drop(
+    ui: &Ui,
+    response: &Response,
+    controller: &Controller,
+    place: Place,
+    actions: &mut Vec<Action>,
+) -> bool {
+    super::dnd::item_target(ui, response, controller, place, actions)
 }
 
 /// Show the hot-swap button of a device: it selects the device as the target

@@ -282,6 +282,10 @@ value and the mouse gestures. Without a control under the pointer, the info
 view tells what the part of the window under the pointer does (transport
 bar, browser, view, device panel, status bar).
 
+The right end of the info view shows the frame rate of the window and the
+time of the Sounder code in one frame, for example "Window: 4 fps · UI 1.3
+ms". Without a change on the screen, the window draws 4 frames per second.
+
 Press F2, or click "Info" in the status bar, to show or hide the info view.
 Sounder keeps the setting.
 
@@ -407,8 +411,20 @@ Use an item:
   | A rack chain or a pad chain | An effect goes into the chain (on a device: before it). An instrument or a sample goes into a chain of an instrument rack. |
   | The empty area of a view    | A new track with the item.                      |
 
-  A drop where nothing takes the item shows a message with the places that
-  take it. A drop back on the browser does nothing.
+  During a drag, each place that takes the item has a thin frame. The place
+  under the pointer has a strong frame, and a label next to the pointer tells
+  what the drop does, for example "Add EQ to the end of 3 Bass". A place that
+  does not take the item has a red frame, and the label tells why, for
+  example "Arpeggiator is a MIDI effect: 3 Bass cannot take it". Between two
+  device boxes, the boxes move apart where the item goes.
+
+  After the drop, a message tells the result, for example "EQ added to the end
+  of 3 Bass", with an "Undo" link. A new device is selected in the device
+  panel. A drop where nothing takes the item shows a message with the places
+  that take it. A drop back on the browser does nothing.
+- Drag a device from the chain to the line "User presets: drop a device here"
+  at the top of the browser (it shows during the drag): Sounder asks for a
+  name and saves the device as a user preset.
 - Right-click: add to the selected track, add to a new track, preview, add
   to or remove from the favorites.
 - Preview of presets: turn on "Preview" and select a track. A click on a
@@ -642,7 +658,7 @@ Mouse:
 - Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
   track: the tracks of a folded group do not show.
 - Right-click a clip: "Split here", "Duplicate", "Copy", "Delete".
-  Right-click an empty part of a track: "Paste here".
+  Right-click an empty part of a track: "Paste here (bar N)".
 - Double-click an empty part of a track to go to that position.
 - Drop audio files on an audio track to put them there as new clips.
 - Mouse wheel: scroll the tracks. Shift and the wheel: scroll the time.

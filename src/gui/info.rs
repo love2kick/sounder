@@ -109,7 +109,18 @@ pub fn show(ui: &mut Ui, text: Option<&str>, area: Option<Area>) {
     });
 }
 
-/// Show the info view in a bottom panel of `ui`.
-pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>) {
-    egui::Panel::bottom("info-view").show(ui, |ui| show(ui, text, area));
+/// Show the info view in a bottom panel of `ui`, with the frame rate text `meter` on the right.
+pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>, meter: &str) {
+    egui::Panel::bottom("info-view").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(meter).on_hover_text(
+                    "The frames per second of the window and the time of the Sounder code in one frame",
+                );
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    show(ui, text, area);
+                });
+            });
+        });
+    });
 }

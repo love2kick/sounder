@@ -145,7 +145,7 @@ pub fn show(
                 ui.set_min_size(ui.available_size());
                 grid(ui, controller, state, selected, &mut down_now, actions);
             });
-            super::browser::accept_drop(ui, &background, Place::NewTrack, actions);
+            super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
 
@@ -643,7 +643,13 @@ fn track_header(
         actions.push(Action::SelectTrack(track.id));
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
-    super::devices::accept_device_drop(ui, &response, ChannelTarget::Track(track.id), actions);
+    super::devices::accept_device_drop(
+        ui,
+        &response,
+        controller,
+        ChannelTarget::Track(track.id),
+        actions,
+    );
     super::mixer::accept_track_drop(ui, &response, index, actions);
     response
 }
@@ -808,7 +814,7 @@ fn slot_cell(
             egui::StrokeKind::Inside,
         );
     }
-    super::browser::accept_drop(ui, &whole, Place::Slot(track, scene), actions);
+    super::browser::accept_drop(ui, &whole, controller, Place::Slot(track, scene), actions);
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, whole.rect)
 }

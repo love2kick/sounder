@@ -20,8 +20,8 @@
 //! EQ or filter of the channel that is on also shows the spectrum of its output.
 
 use eframe::egui::{
-    Button, ComboBox, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText, ScrollArea,
-    Sense, Stroke, Ui, pos2, vec2,
+    Button, ComboBox, DragAndDrop, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText,
+    ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
 use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
@@ -43,6 +43,9 @@ const EMPTY_TEXT_WIDTH: f32 = 150.0;
 
 /// The width of the line that shows where a dragged device goes, in points.
 const DROP_LINE: f32 = 3.0;
+
+/// The space between two device boxes at the place of a drop, in points.
+const DROP_GAP: f32 = 6.0;
 
 /// The width of the output meter in the title bar of a device, in points.
 const METER_WIDTH: f32 = 36.0;
@@ -71,6 +74,9 @@ pub struct DevicePanelUi {
     selected: Option<Selected>,
     /// Tells if the chain scrolls to the selected device in the next frame.
     scroll: bool,
+    /// The chain position under a dragged item in the last frame: the boxes
+    /// move apart there, so the place of the drop is clear.
+    gap: Option<usize>,
 }
 
 impl DevicePanelUi {
@@ -184,11 +190,15 @@ pub fn show(
         .max_height(ui.available_height())
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
+                let gap = panel.gap.take();
                 // The MIDI effects come first, then the instrument, then the audio effects.
                 let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
                 for (position, device) in devices.iter().enumerate() {
                     if position == midi_count {
                         instrument_box(ui, controller, panel, target, midi_count, keys, actions);
+                    }
+                    if gap == Some(position) {
+                        ui.add_space(DROP_GAP);
                     }
                     let selected = panel.selected == Some(Selected::Device(device.id));
                     let response = device_frame(ui, ("device box", device.id.0), selected, |ui| {
@@ -200,7 +210,7 @@ pub fn show(
                     if response.clicked() || response.drag_started() {
                         panel.selected = Some(Selected::Device(device.id));
                     }
-                    drop_target(ui, &response, target, position, actions);
+                    drop_target(ui, &response, controller, panel, target, position, actions);
                     response.context_menu(|ui| {
                         menus::device_menu(
                             ui,
@@ -215,6 +225,9 @@ pub fn show(
                 }
                 if midi_count == devices.len() {
                     instrument_box(ui, controller, panel, target, midi_count, keys, actions);
+                }
+                if gap == Some(devices.len()) {
+                    ui.add_space(DROP_GAP);
                 }
                 add_target(ui, controller, target, devices.is_empty(), actions);
             });
@@ -329,11 +342,12 @@ fn instrument_box(
         browser::accept_drop(
             ui,
             &response,
+            controller,
             Place::Replace(Owner::Instrument(id)),
             actions,
         );
     } else {
-        drop_target(ui, &response, target, position, actions);
+        drop_target(ui, &response, controller, panel, target, position, actions);
     }
     response.context_menu(|ui| {
         menus::instrument_menu(ui, controller, track, actions);
@@ -362,54 +376,47 @@ pub fn collapse_toggle(
     collapsed
 }
 
-/// Accept a device that the user drops on a track header: it goes to the end of the chain of `target`.
+/// Accept a device or a browser item that the user drops on a track header:
+/// it goes to the end of the chain of `target`.
 ///
-/// Ctrl at the drop makes a copy. The header shows a frame while a device is over it.
+/// Ctrl at the drop makes a copy of a device. The header shows a frame and
+/// the label shows the result while an item is over it.
 pub fn accept_device_drop(
     ui: &Ui,
     response: &Response,
+    controller: &Controller,
     target: ChannelTarget,
     actions: &mut Vec<Action>,
 ) {
-    if response.dnd_hover_payload::<DeviceDrag>().is_some() {
-        ui.painter().rect_stroke(
-            response.rect,
-            2.0,
-            Stroke::new(DROP_LINE, ui.visuals().selection.stroke.color),
-            eframe::egui::StrokeKind::Inside,
-        );
-    }
-    if let Some(drag) = super::dnd::take::<DeviceDrag>(response) {
-        actions.push(Action::MoveDeviceTo {
-            device: drag.0,
-            target,
-            position: None,
-            copy: ui.input(|i| i.modifiers.command),
-        });
-    }
+    let chain = sounder_model::ChainRef::Channel(target);
+    super::dnd::device_target(ui, response, controller, chain, None, actions);
     let place = match target {
         ChannelTarget::Track(track) => Place::Track(track),
         other => Place::Chain(other, None),
     };
-    browser::accept_drop(ui, response, place, actions);
+    browser::accept_drop(ui, response, controller, place, actions);
 }
 
-/// Accept a device that the user drops on a device box: it goes before the
-/// box (left half) or after it (right half).
+/// Accept a device or a browser item that the user drops on a device box: it
+/// goes before the box (left half) or after it (right half). A line shows the
+/// place, and the boxes move apart there in the next frame.
 fn drop_target(
     ui: &Ui,
     response: &Response,
+    controller: &Controller,
+    panel: &mut DevicePanelUi,
     target: ChannelTarget,
     position: usize,
     actions: &mut Vec<Action>,
 ) {
+    let dragging = DragAndDrop::has_payload_of_type::<DeviceDrag>(ui.ctx())
+        || DragAndDrop::has_payload_of_type::<BrowserDrag>(ui.ctx());
     let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) else {
         return;
     };
     let after = pointer.x > response.rect.center().x;
-    let hover = response.dnd_hover_payload::<DeviceDrag>().is_some()
-        || response.dnd_hover_payload::<BrowserDrag>().is_some();
-    if hover {
+    let at = position + usize::from(after);
+    if dragging && response.contains_pointer() {
         let x = if after {
             response.rect.right()
         } else {
@@ -423,21 +430,17 @@ fn drop_target(
             1.0,
             ui.visuals().selection.stroke.color,
         );
+        panel.gap = Some(at);
     }
-    if let Some(drag) = super::dnd::take::<DeviceDrag>(response) {
-        actions.push(Action::MoveDeviceTo {
-            device: drag.0,
-            target,
-            position: Some(position + usize::from(after)),
-            copy: ui.input(|i| i.modifiers.command),
-        });
-    }
-    if let Some(drag) = super::dnd::take::<BrowserDrag>(response) {
-        actions.push(Action::UseItem(
-            drag.0.clone(),
-            Place::Chain(target, Some(position + usize::from(after))),
-        ));
-    }
+    let chain = sounder_model::ChainRef::Channel(target);
+    super::dnd::device_target(ui, response, controller, chain, Some(at), actions);
+    super::dnd::item_target(
+        ui,
+        response,
+        controller,
+        Place::Chain(target, Some(at)),
+        actions,
+    );
 }
 
 /// Show the large "+" at the end of the chain: a click or a right-click opens
@@ -460,14 +463,15 @@ fn add_target(
             ui.add(
                 eframe::egui::Label::new(
                     RichText::new(
-                        "No effects yet. Click + or drag one from the browser (Ctrl+Alt+B).",
+                        "← No effects yet. Drag an effect from the browser (Ctrl+Alt+B) \
+                         here, or click +.",
                     )
                     .weak(),
                 )
                 .wrap(),
             );
         }
-        accept_device_drop(ui, &button, target, actions);
+        accept_device_drop(ui, &button, controller, target, actions);
         let items = |ui: &mut Ui, actions: &mut Vec<Action>| {
             ui.label(RichText::new("Add an effect").strong());
             if controller.has_copied_device() && ui.button("Paste device (Ctrl+V)").clicked() {
