@@ -110,7 +110,7 @@ const RULER: f32 = 16.0;
 const MAX_VIEWS: usize = 64;
 
 /// The color of the play position line.
-const PLAY_COLOR: Color32 = Color32::from_rgb(120, 230, 120);
+pub(super) const PLAY_COLOR: Color32 = Color32::from_rgb(120, 230, 120);
 
 /// The color of the loop brace.
 const BRACE_COLOR: Color32 = Color32::from_rgb(230, 170, 70);
@@ -1224,6 +1224,9 @@ fn header(
                         ui.toggle_value(&mut state.show_envelope, text)
                             .hint("Show the clip envelopes of the slot under the notes");
                     }
+                    if let SlotClip::Audio(audio) = &slot.clip {
+                        slot_gain_field(ui, track, scene, audio.params.gain, actions);
+                    }
                 }
             }
             ClipRef::Timeline(id) => audio_fields(ui, controller, id, actions),
@@ -1420,6 +1423,30 @@ fn launch_fields(
         })
         .response
         .hint("The launch grid of this clip. \"Global\" uses the launch grid of the Session view.");
+}
+
+/// "Gain" of the audio clip of a slot. A slot clip has no transpose: only a
+/// timeline clip has a render for the pitch.
+fn slot_gain_field(
+    ui: &mut Ui,
+    track: TrackId,
+    scene: usize,
+    gain: f32,
+    actions: &mut Vec<Action>,
+) {
+    ui.separator();
+    let db = f64::from(gain_to_db(gain).max(-70.0));
+    let (_, db) = drag_field(ui, Id::unique(("slot gain", track, scene)), db, |v| {
+        DragValue::new(v)
+            .range(-70.0..=24.0)
+            .speed(0.1)
+            .fixed_decimals(1)
+            .prefix("Gain ")
+            .suffix(" dB")
+    });
+    if let Some(db) = db {
+        actions.push(Action::SlotGain(track, scene, db as f32));
+    }
 }
 
 /// "Transpose" and "Gain" of an audio clip on the timeline.

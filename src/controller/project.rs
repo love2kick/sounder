@@ -123,6 +123,15 @@ impl Controller {
         Some(job.progress.fraction())
     }
 
+    /// Stop the running export after its current block. The unfinished file is
+    /// removed, and a notice says that the export was cancelled. Nothing
+    /// happens without an export.
+    pub fn cancel_export(&self) {
+        if let Some(job) = &self.file.export {
+            job.progress.cancel();
+        }
+    }
+
     // --- Save and open ---
 
     /// Save the project to `path`, or to its file (`None`).
@@ -630,6 +639,9 @@ impl Controller {
                     ),
                 );
             }
+            Err(message) if message == project_io::EXPORT_CANCELLED => {
+                self.notice(NoticeKind::Info, message);
+            }
             Err(message) => self.notice(NoticeKind::Error, message),
         }
     }
@@ -689,4 +701,53 @@ fn project_name_of(path: &Path) -> String {
         || path.display().to_string(),
         |s| s.to_string_lossy().into_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use sounder_io::export::{FileType, WavFormat};
+
+    use super::*;
+    use crate::controller::offline_controller;
+    use crate::project_io::{ExportContent, ExportRange};
+
+    #[test]
+    fn cancel_stops_a_long_export_without_a_file() {
+        let mut controller = offline_controller();
+        let dir = std::env::temp_dir().join(format!("sounder-test-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("long.wav");
+        controller
+            .start_export(ExportRequest {
+                path: path.clone(),
+                file_type: FileType::Wav,
+                format: WavFormat::Int24,
+                dither: false,
+                range: ExportRange::Bars(1, 2000),
+                tail_seconds: 0.0,
+                content: ExportContent::default(),
+            })
+            .unwrap();
+        controller.cancel_export();
+        let start = Instant::now();
+        while controller.export_progress().is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "the export did not stop"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            controller.tick();
+        }
+        let notices = controller.take_notices();
+        assert!(
+            notices
+                .iter()
+                .any(|n| n.kind == NoticeKind::Info && n.text == project_io::EXPORT_CANCELLED),
+            "{notices:?}"
+        );
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

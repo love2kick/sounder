@@ -13,3 +13,4 @@ AI agents can use Sounder through MCP (Settings → Agents). Ctrl+Shift+G shows 
 VST3 plugins load like CLAP plugins. Settings → Plugins lists the plugin files that failed, with "Scan again".
 VST3 plugins get MPE note expressions, a side-chain input, sections from their units and the automation in their controller.
 A crashed plugin can start again with its default values ("Restart with defaults").
+The export window has a "Cancel" button. The status bar keeps its buttons in a narrow window.

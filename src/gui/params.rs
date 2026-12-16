@@ -40,8 +40,10 @@ const TYPE_DELAY: f64 = 0.3;
 /// The parameter count above which a device with sections shows one section at a time.
 const TAB_LIMIT: usize = 24;
 
-/// The most knob rows of a section before it gets more columns.
-const MAX_ROWS: usize = 3;
+/// The most knob rows of a section before it gets more columns. Two rows
+/// keep a device box with its preset row and piano strip in the default
+/// device panel height (360 points).
+const MAX_ROWS: usize = 2;
 
 /// The section count above which a menu replaces the tabs.
 const TAB_LIMIT_SECTIONS: usize = 6;

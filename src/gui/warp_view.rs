@@ -13,7 +13,7 @@ use sounder_model::{ClipId, ClipSource, TimelineContent};
 
 use super::actions::{Action, EditAction};
 use super::envelope::TimeAxis;
-use crate::controller::Controller;
+use crate::controller::{ClipRef, Controller};
 
 /// The height of the marker handles.
 const HANDLE_HEIGHT: f32 = 14.0;
@@ -127,6 +127,14 @@ pub fn show(
             painter.vline(x, center - height..=center + height, Stroke::new(1.0, ink));
         }
         x += 1.0;
+    }
+    // The play position, in the color of the play line of the piano roll.
+    if let Some(tick) = controller.clip_play_position(ClipRef::Timeline(id)) {
+        painter.vline(
+            axis.x_of(tick),
+            area.y_range(),
+            Stroke::new(1.5, super::clip_editor::PLAY_COLOR),
+        );
     }
     // The content range of the clip.
     let params = audio.clip.params;

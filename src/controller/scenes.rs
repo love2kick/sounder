@@ -7,7 +7,8 @@
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
-    AutomationLane, AutomationTarget, ClipLaunch, FollowAction, SceneModel, SlotModel, TrackModel,
+    AutomationLane, AutomationTarget, ClipLaunch, FollowAction, Project, SceneModel, SlotModel,
+    TrackModel,
 };
 
 use super::Controller;
@@ -450,6 +451,43 @@ pub(super) fn scene_map(
     map
 }
 
+/// Give a key for each scene row: the scene name and the name and the file of
+/// each slot. Undo and redo use the keys to find the new row of a scene.
+pub(super) fn scene_keys(project: &Project) -> Vec<String> {
+    (0..project.scenes().len())
+        .map(|scene| {
+            let mut key = project.scenes()[scene].name.clone();
+            for track in project.tracks() {
+                key.push('\u{1f}');
+                if let Some(slot) = project.slot(track.id, scene) {
+                    key.push_str(&slot.name);
+                    if let Some(file) = &slot.file {
+                        key.push_str(&file.to_string_lossy());
+                    }
+                }
+            }
+            key
+        })
+        .collect()
+}
+
+/// Give the new index of each old scene row from the row keys before and
+/// after an undo or a redo (see [`scene_keys`]), as [`scene_map`] does.
+///
+/// Each old row takes the first free new row with the same key, from the
+/// left. A row without a match gets `None`.
+pub(super) fn keys_scene_map(before: &[String], after: &[String]) -> Vec<Option<usize>> {
+    let mut used = vec![false; after.len()];
+    before
+        .iter()
+        .map(|key| {
+            let new = (0..after.len()).find(|&n| !used[n] && after[n] == *key)?;
+            used[new] = true;
+            Some(new)
+        })
+        .collect()
+}
+
 /// Tell if a clip envelope can control a part of `track`.
 fn envelope_fits(lane: &AutomationLane, track: &TrackModel) -> bool {
     match lane.target {
@@ -542,6 +580,37 @@ mod tests {
         controller.undo().unwrap();
         assert_eq!(controller.project().scenes()[0].color, None);
         assert!(controller.move_scene(0, 5).is_err());
+    }
+
+    #[test]
+    fn playing_scene_mark_keeps_its_row_after_undo_and_redo() {
+        let mut controller = setup();
+        controller.scenes.status.playing = Some(1);
+        assert_eq!(controller.insert_scene(0), Ok(0));
+        assert_eq!(controller.scenes.status.playing, Some(2));
+        controller.undo().unwrap();
+        assert_eq!(controller.scenes.status.playing, Some(1));
+        controller.redo().unwrap();
+        assert_eq!(controller.scenes.status.playing, Some(2));
+        // A rename changes no row.
+        controller.rename_scene(2, "Chorus").unwrap();
+        controller.undo().unwrap();
+        assert_eq!(controller.scenes.status.playing, Some(2));
+    }
+
+    #[test]
+    fn keys_scene_map_finds_moved_inserted_and_removed_rows() {
+        let keys = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        // Undo of an insert at row 1.
+        assert_eq!(
+            keys_scene_map(&keys(&["a", "new", "b"]), &keys(&["a", "b"])),
+            vec![Some(0), None, Some(1)]
+        );
+        // Redo of a move of row 2 to the top, with two equal rows.
+        assert_eq!(
+            keys_scene_map(&keys(&["a", "a", "c"]), &keys(&["c", "a", "a"])),
+            vec![Some(1), Some(2), Some(0)]
+        );
     }
 
     #[test]

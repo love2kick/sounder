@@ -21,6 +21,7 @@ use sounder_model::{
     TimelineClip, TimelineContent, frames_per_tick,
 };
 
+use super::scenes::{keys_scene_map, scene_keys};
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
 
@@ -136,11 +137,12 @@ impl Controller {
     /// Gives a message if there is nothing to undo.
     pub fn undo(&mut self) -> Result<String, String> {
         let flags = self.track_flags();
+        let scenes = scene_keys(&self.project);
         let label = self
             .history
             .undo(&mut self.project)
             .ok_or("Nothing to undo.")?;
-        self.after_history_change(&flags);
+        self.after_history_change(&flags, &scenes);
         Ok(label)
     }
 
@@ -151,11 +153,12 @@ impl Controller {
     /// Gives a message if there is nothing to redo.
     pub fn redo(&mut self) -> Result<String, String> {
         let flags = self.track_flags();
+        let scenes = scene_keys(&self.project);
         let label = self
             .history
             .redo(&mut self.project)
             .ok_or("Nothing to redo.")?;
-        self.after_history_change(&flags);
+        self.after_history_change(&flags, &scenes);
         Ok(label)
     }
 
@@ -178,7 +181,10 @@ impl Controller {
             .collect()
     }
 
-    fn after_history_change(&mut self, flags: &[(TrackId, bool, Monitor)]) {
+    ///
+    /// `scenes` are the scene row keys before the change: the clips that play
+    /// and the playing scene mark keep their rows when the rows moved.
+    fn after_history_change(&mut self, flags: &[(TrackId, bool, Monitor)], scenes: &[String]) {
         for &(id, armed, monitor) in flags {
             if let Some(track) = self.project.track_mut(id) {
                 track.armed = armed;
@@ -186,7 +192,18 @@ impl Controller {
             }
         }
         self.limit_scene_selection();
-        self.rebuild_graph();
+        let map = keys_scene_map(scenes, &scene_keys(&self.project));
+        // With the same row count, only a full new order moves the rows. An
+        // edit of a slot or a track changes the keys, not the rows.
+        let same_count = map.len() == self.project.scenes().len();
+        let same_rows = same_count
+            && (map.iter().any(Option::is_none)
+                || map.iter().enumerate().all(|(old, new)| *new == Some(old)));
+        if same_rows {
+            self.rebuild_graph();
+        } else {
+            self.rebuild_after_scene_change(map);
+        }
         self.refresh_warp();
     }
 

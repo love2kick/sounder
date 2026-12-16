@@ -112,7 +112,7 @@ impl PaletteUi {
                 ui.separator();
                 if let Some(line) = &console_line {
                     ui.label(format!("Enter runs the console line \"{line}\"."));
-                    ui.weak("Lists and other answers of the console go to the terminal.");
+                    ui.weak("The answer of the console opens in a window.");
                     return;
                 }
                 if found.is_empty() {
@@ -156,19 +156,22 @@ impl PaletteUi {
 
 /// Show one command: the name, the group and the keys. Give `true` on a click.
 fn command_row(ui: &mut Ui, command: &Command, selected: bool) -> bool {
+    // The keys and the group first, from the right: a long name (a console
+    // command with its help text) is cut, and the window keeps its width.
     let response = ui
-        .horizontal(|ui| {
-            let name = ui.selectable_label(selected, &command.name);
-            if selected {
-                name.scroll_to_me(None);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.monospace(command.keys);
-                ui.label(RichText::new(&command.group).weak().small());
-            });
-            name
+        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.monospace(command.keys);
+            ui.label(RichText::new(&command.group).weak().small());
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Button::selectable(selected, &command.name).truncate())
+                    .on_hover_text(&command.name)
+            })
+            .inner
         })
         .inner;
+    if selected {
+        response.scroll_to_me(None);
+    }
     response.clicked()
 }
 

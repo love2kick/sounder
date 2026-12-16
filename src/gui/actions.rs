@@ -365,6 +365,8 @@ pub enum Action {
     RenameClip(ClipRef, String),
     /// Give a clip a color index, or the color of its track (`None`).
     ClipColor(ClipRef, Option<u8>),
+    /// Set the gain of the audio clip of a slot (track, scene) in dB.
+    SlotGain(TrackId, usize, f32),
     /// Set the length of a MIDI clip in ticks.
     ClipLength(ClipRef, f64),
     /// Make an empty MIDI clip on the timeline of a track (track, start tick,
@@ -775,6 +777,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ProjectScale(scale) => controller.set_project_scale(scale),
         Action::RenameClip(clip, name) => controller.rename_clip(clip, &name)?,
         Action::ClipColor(clip, color) => controller.set_clip_color(clip, color)?,
+        Action::SlotGain(track, scene, db) => controller.set_slot_gain(track, scene, db)?,
         Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
         Action::InsertTimelineMidiClip(track, at, length) => {
             controller.insert_timeline_midi_clip(track, at, length)?;

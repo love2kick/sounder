@@ -32,7 +32,7 @@ use eframe::egui::{
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelTarget, LaunchMode, Quantization, TrackId};
-use sounder_model::{FollowAction, FollowKind, SceneModel, SlotState, TrackModel};
+use sounder_model::{FollowAction, FollowKind, Project, SceneModel, SlotState, TrackModel};
 
 use super::actions::Action;
 use super::menus;
@@ -42,14 +42,15 @@ use crate::gui::info::Hint;
 /// The width of a slot cell in points.
 const CELL_WIDTH: f32 = 130.0;
 
-/// The height of a slot cell in points.
-const CELL_HEIGHT: f32 = 26.0;
+/// The height of a slot cell in points. It leaves room for the note or step
+/// picture under the clip name.
+const CELL_HEIGHT: f32 = 30.0;
 
 /// The width of the launch button of a full slot in points.
 const LAUNCH_WIDTH: f32 = 24.0;
 
 /// The height of the note or step picture at the bottom of a MIDI slot.
-const PICTURE_HEIGHT: f32 = 7.0;
+const PICTURE_HEIGHT: f32 = 5.0;
 
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
@@ -128,12 +129,8 @@ pub fn show(
     toolbar(ui, controller, actions);
     ui.separator();
 
-    let project = controller.project();
-    if project.tracks().is_empty() || project.scenes().is_empty() {
-        ui.weak(
-            "No tracks or scenes. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, \
-             Ctrl+I loads files, Ctrl+Shift+I adds a scene.",
-        );
+    if let Some(hint) = empty_hint(controller.project()) {
+        ui.weak(hint);
     }
 
     state.slot_rects.clear();
@@ -679,6 +676,27 @@ fn header_contents(
     // A selectable label takes the clicks: the header background must get them.
     ui.add(Label::new(text).truncate().selectable(false))
         .hint(hover);
+}
+
+/// Give the hint of a Session view without tracks or without scenes, or `None`.
+///
+/// Files that open at the start make tracks with clips on the timeline, but no
+/// scene: then the hint names the scene key and the Arrangement view.
+fn empty_hint(project: &Project) -> Option<&'static str> {
+    match (project.tracks().is_empty(), project.scenes().is_empty()) {
+        (true, true) => Some(
+            "No tracks or scenes. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, \
+             Ctrl+I loads files, Ctrl+Shift+I adds a scene.",
+        ),
+        (true, false) => Some(
+            "No tracks. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, Ctrl+I loads files.",
+        ),
+        (false, true) => Some(
+            "No scenes: the clips are on the timeline of the Arrangement view (Tab). \
+             Ctrl+Shift+I adds a scene with slots for clips.",
+        ),
+        (false, false) => None,
+    }
 }
 
 /// Show one slot cell with its menu. Give the response that presses the slot
@@ -1302,6 +1320,20 @@ mod tests {
         SlotState::Stopping,
         SlotState::Recording,
     ];
+
+    #[test]
+    fn empty_hint_names_what_is_missing() {
+        let mut project = Project::default();
+        assert!(
+            empty_hint(&project)
+                .unwrap()
+                .starts_with("No tracks or scenes")
+        );
+        project.add_track("Drums");
+        assert!(empty_hint(&project).unwrap().starts_with("No scenes"));
+        project.add_scene("1");
+        assert_eq!(empty_hint(&project), None);
+    }
 
     #[test]
     fn queued_slot_blinks() {

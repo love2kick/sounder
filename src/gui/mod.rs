@@ -54,7 +54,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Ui};
+use eframe::egui::{self, Align, Color32, Key, Label, LayerId, Layout, Order, RichText, Ui};
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_engine::{ChannelTarget, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
@@ -838,7 +838,11 @@ impl SounderApp {
 
     /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
     fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
-        if file::export_window(ctx, &mut self.file.export, controller.export_progress()) {
+        let click = file::export_window(ctx, &mut self.file.export, controller.export_progress());
+        if click == Some(file::ExportClick::Cancel) {
+            controller.cancel_export();
+        }
+        if click == Some(file::ExportClick::Start) {
             let form = &self.file.export;
             let request = ExportRequest {
                 path: PathBuf::new(),
@@ -1205,141 +1209,156 @@ impl SounderApp {
     }
 
     fn status_bar(&mut self, ui: &mut Ui, controller: &Controller) {
-        ui.horizontal(|ui| {
-            match controller.device_info() {
-                Some(device) => {
-                    let block = device
-                        .block_size
-                        .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
-                    ui.label(format!(
-                        "{} · {} Hz · {block} · {} · {} ch",
-                        short_text(&device.name, MAX_DEVICE_NAME),
-                        device.sample_rate,
-                        device.format,
-                        device.channels
-                    ))
-                    .hint(format!("{} ({})", device.name, device.id));
-                }
-                None => {
-                    ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
-                }
-            }
+        // The buttons first, from the right: they stay in the window, and the
+        // texts on the left are cut when the window is narrow.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            self.status_buttons(ui, controller);
             ui.separator();
-            let load = controller.cpu_load();
-            let text = format!(
-                "CPU {} (peak {})",
-                percent(load.average),
-                percent(load.peak)
-            );
-            let label = if load.peak >= HIGH_LOAD {
-                ui.colored_label(Color32::LIGHT_RED, text)
-            } else {
-                ui.label(text)
-            };
-            label.hint(
-                "The engine processing time as a part of the audio time. \
-                 At 100 % the output has gaps.",
-            );
-            ui.separator();
-            ui.label(format!("Underruns: {}", controller.xruns()));
-            let pending = controller.pending_imports();
-            if pending > 0 {
-                ui.separator();
-                ui.spinner();
-                ui.label(format!("Loading {pending} file(s)…"));
-            }
-            if let Some(progress) = controller.export_progress() {
-                ui.separator();
-                ui.spinner();
-                ui.label(format!("Export {:.0} %", progress * 100.0));
-            }
-            ui.separator();
-            let target = controller
-                .armed_track()
-                .and_then(|id| controller.project().track(id))
-                .map(|t| format!("{} {}", t.id, t.name));
-            let text = keys_text(
-                self.keyboard.enabled,
-                self.keyboard.octave(),
-                self.keyboard.velocity(),
-                target.as_deref(),
-            );
-            if ui
-                .selectable_label(self.keyboard.enabled, text)
-                .hint(
-                    "The computer keyboard plays the armed track: A to K are the notes, \
-                     Z and X change the octave, C and V the velocity. Click to turn it on or off.",
-                )
-                .clicked()
-            {
-                self.keyboard.enabled = !self.keyboard.enabled;
-            }
-            let tool = if controller.learn_waiting().is_some() {
-                Some("MIDI learn: move a controller")
-            } else if controller.key_learn_waiting().is_some() {
-                Some("Key map: press a key")
-            } else {
-                self.editor.tool()
-            };
-            if let Some(tool) = tool {
-                ui.separator();
-                ui.colored_label(Color32::YELLOW, tool).hint(
-                    "The current tool. Esc ends a MIDI learn or a key map wait. \
-                     B ends Draw, Ctrl+Shift+E ends the step input.",
-                );
-            }
-            if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_track)
-            {
-                ui.separator();
-                ui.label(text);
-            }
-            ui.separator();
-            if ui
-                .button("Commands")
-                .hint("Find and run any command (Ctrl+Shift+P)")
-                .clicked()
-            {
-                self.palette.toggle();
-            }
-            let mapping =
-                controller.learn_waiting().is_some() || controller.key_learn_waiting().is_some();
-            let label = if mapping { "Mappings …" } else { "Mappings" };
-            if ui
-                .selectable_label(self.show_mappings, label)
-                .hint("All MIDI connections and key mappings (Ctrl+Shift+M)")
-                .clicked()
-            {
-                self.show_mappings = !self.show_mappings;
-            }
-            if ui
-                .selectable_label(self.show_history, "History")
-                .hint("The undo history: go back to an earlier state (Ctrl+H)")
-                .clicked()
-            {
-                self.show_history = !self.show_history;
-            }
-            let show_info = self.settings.saved().show_info;
-            if ui
-                .selectable_label(show_info, "Info")
-                .hint("Show or hide the info view (F2)")
-                .clicked()
-            {
-                self.update_settings(move |s| s.show_info = !show_info);
-            }
-            if ui.button("Messages").clicked() {
-                self.show_log = !self.show_log;
-            }
-            self.agents.status(ui);
-            if ui.button("Settings").hint("Ctrl+,").clicked() {
-                self.settings.toggle(controller);
-            }
-            if ui.button("Help").hint("F1").clicked() {
-                self.help.open = !self.help.open;
-            }
-            if let Some(last) = self.log.back() {
-                ui.label(notice_text(last));
-            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                self.status_texts(ui, controller);
+            });
         });
+    }
+
+    /// Show the texts of the status bar: the device, the load, the keys, the
+    /// tool, the selection and the last message.
+    fn status_texts(&mut self, ui: &mut Ui, controller: &Controller) {
+        match controller.device_info() {
+            Some(device) => {
+                let block = device
+                    .block_size
+                    .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
+                ui.label(format!(
+                    "{} · {} Hz · {block} · {} · {} ch",
+                    short_text(&device.name, MAX_DEVICE_NAME),
+                    device.sample_rate,
+                    device.format,
+                    device.channels
+                ))
+                .hint(format!("{} ({})", device.name, device.id));
+            }
+            None => {
+                ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
+            }
+        }
+        ui.separator();
+        let load = controller.cpu_load();
+        let text = format!(
+            "CPU {} (peak {})",
+            percent(load.average),
+            percent(load.peak)
+        );
+        let label = if load.peak >= HIGH_LOAD {
+            ui.colored_label(Color32::LIGHT_RED, text)
+        } else {
+            ui.label(text)
+        };
+        label.hint(
+            "The engine processing time as a part of the audio time. \
+             At 100 % the output has gaps.",
+        );
+        ui.separator();
+        ui.label(format!("Underruns: {}", controller.xruns()));
+        let pending = controller.pending_imports();
+        if pending > 0 {
+            ui.separator();
+            ui.spinner();
+            ui.label(format!("Loading {pending} file(s)…"));
+        }
+        if let Some(progress) = controller.export_progress() {
+            ui.separator();
+            ui.spinner();
+            ui.label(format!("Export {:.0} %", progress * 100.0));
+        }
+        ui.separator();
+        let target = controller
+            .armed_track()
+            .and_then(|id| controller.project().track(id))
+            .map(|t| format!("{} {}", t.id, t.name));
+        let text = keys_text(
+            self.keyboard.enabled,
+            self.keyboard.octave(),
+            self.keyboard.velocity(),
+            target.as_deref(),
+        );
+        if ui
+            .selectable_label(self.keyboard.enabled, text)
+            .hint(
+                "The computer keyboard plays the armed track: A to K are the notes, \
+                 Z and X change the octave, C and V the velocity. Click to turn it on or off.",
+            )
+            .clicked()
+        {
+            self.keyboard.enabled = !self.keyboard.enabled;
+        }
+        let tool = if controller.learn_waiting().is_some() {
+            Some("MIDI learn: move a controller")
+        } else if controller.key_learn_waiting().is_some() {
+            Some("Key map: press a key")
+        } else {
+            self.editor.tool()
+        };
+        if let Some(tool) = tool {
+            ui.separator();
+            ui.colored_label(Color32::YELLOW, tool).hint(
+                "The current tool. Esc ends a MIDI learn or a key map wait. \
+                 B ends Draw, Ctrl+Shift+E ends the step input.",
+            );
+        }
+        if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_track) {
+            ui.separator();
+            ui.add(Label::new(text).truncate());
+        }
+        if let Some(last) = self.log.back() {
+            ui.separator();
+            ui.add(Label::new(notice_text(last)).truncate());
+        }
+    }
+
+    /// Show the buttons of the status bar, from the right to the left.
+    fn status_buttons(&mut self, ui: &mut Ui, controller: &Controller) {
+        if ui.button("Help").hint("F1").clicked() {
+            self.help.open = !self.help.open;
+        }
+        if ui.button("Settings").hint("Ctrl+,").clicked() {
+            self.settings.toggle(controller);
+        }
+        self.agents.status(ui);
+        if ui.button("Messages").clicked() {
+            self.show_log = !self.show_log;
+        }
+        let show_info = self.settings.saved().show_info;
+        if ui
+            .selectable_label(show_info, "Info")
+            .hint("Show or hide the info view (F2)")
+            .clicked()
+        {
+            self.update_settings(move |s| s.show_info = !show_info);
+        }
+        if ui
+            .selectable_label(self.show_history, "History")
+            .hint("The undo history: go back to an earlier state (Ctrl+H)")
+            .clicked()
+        {
+            self.show_history = !self.show_history;
+        }
+        let mapping =
+            controller.learn_waiting().is_some() || controller.key_learn_waiting().is_some();
+        let label = if mapping { "Mappings …" } else { "Mappings" };
+        if ui
+            .selectable_label(self.show_mappings, label)
+            .hint("All MIDI connections and key mappings (Ctrl+Shift+M)")
+            .clicked()
+        {
+            self.show_mappings = !self.show_mappings;
+        }
+        if ui
+            .button("Commands")
+            .hint("Find and run any command (Ctrl+Shift+P)")
+            .clicked()
+        {
+            self.palette.toggle();
+        }
     }
 
     /// Show a short message with an "Open" link to a clip for some seconds.
@@ -1618,8 +1637,15 @@ impl eframe::App for SounderApp {
             .default_size(self.settings.device_panel_height())
             .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART)
             .show(ui, |ui| {
-                ui.add_space(4.0);
-                self.detail_area(ui, &controller, &mut actions)
+                // The content gets a child area of the panel size. A view that
+                // fills all the room (the piano roll) could otherwise make the
+                // panel a little higher in each frame.
+                let rect = ui.available_rect_before_wrap();
+                ui.allocate_rect(rect, egui::Sense::hover());
+                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                content.shrink_clip_rect(rect);
+                content.add_space(4.0);
+                self.detail_area(&mut content, &controller, &mut actions)
             });
         self.editor_rect = panel.inner;
         // A click outside the device panel ends the device selection: the

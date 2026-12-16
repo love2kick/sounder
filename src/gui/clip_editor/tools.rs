@@ -259,9 +259,12 @@ pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiCli
 /// The column of lane buttons left of the lane: "Vel", "Chance", "Bend",
 /// "Mod" and "CC…" (a menu with the other controllers).
 pub(super) fn lane_buttons(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &MidiClip) {
-    // A small padding: the names fit the narrow column.
+    // A small padding: the names fit the narrow column. No minimum button
+    // height: a button higher than its row goes below the lane, and the
+    // detail area then grows a little in each frame.
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = Vec2::new(2.0, 0.0);
+        ui.spacing_mut().interact_size.y = 0.0;
         lane_button_column(ui, lane, state, midi);
     });
 }

@@ -135,9 +135,11 @@ The window has six parts:
 5. The info view above the status bar: it tells what the control under the
    pointer does. See [Info view](#info-view) below.
 6. The status bar at the bottom: the audio device, the CPU load, the
-   underruns, the files in progress, the computer keyboard item, the buttons
-   "Mappings", "History", "Info", "Messages", "Settings" and "Help", and the
-   last message.
+   underruns, the files in progress, the computer keyboard item, the current
+   tool, the selection and the last message on the left. The buttons
+   "Commands", "Mappings", "History", "Info", "Messages", "Settings" and
+   "Help" are on the right. In a narrow window, the texts on the left are cut
+   and the buttons stay.
 
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
@@ -769,6 +771,8 @@ transients (thin lines) and the warp markers (yellow).
    plays faster or slower.
 3. Right-click the handle of a marker to remove it.
 
+While the clip plays, a green line shows the play position on the waveform.
+
 ### Recording takes
 
 - **Count-in** ("Record ⏷" in the transport bar): 1, 2 or 4 bars of clicks
@@ -925,7 +929,7 @@ Header strip, from left to right:
 | Loop from        | A looped MIDI clip: the loop start, for example `1.3` (bar 1, beat 3). The clip plays from its start one time, then repeats from the loop start to the clip end. |
 | Launch mode, Grid | A slot clip: the launch mode and the launch grid ("Global" uses the launch grid of the Session view). |
 | Envelope         | A MIDI slot clip: show the clip envelopes under the notes. "●" tells that an envelope has points. |
-| Transpose, Gain  | An audio clip on the timeline: the transpose in semitones and the clip gain in dB. |
+| Transpose, Gain  | An audio clip on the timeline: the transpose in semitones and the clip gain in dB. An audio clip in a slot has only the gain. |
 | Follow           | Scroll the notes with the play position. The Arrangement view uses the same setting. |
 
 A green line shows the play position while the clip plays: in the notes, the
@@ -2218,6 +2222,9 @@ The File menu (in the window) and the shortcuts:
 | Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV or FLAC. |
 
 - The window title shows the project name. `*` shows unsaved changes.
+- While an export runs, the export window shows the progress and a "Cancel"
+  button. "Cancel" stops the export after the current block and removes the
+  unfinished file.
 - Before New, New from template, Open and the close of the window, Sounder
   asks about unsaved changes: "Save", "Do not save" or "Cancel".
 - If a file of the project is missing, the window "Missing files" shows it.

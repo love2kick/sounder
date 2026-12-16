@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
+use sounder_core::level::db_to_gain;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::TrackId;
 use sounder_model::{
-    ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, SlotClip, StepSettings, TimelineContent,
-    frames_per_tick,
+    AudioTimelineClip, ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, SlotClip,
+    StepSettings, TimelineContent, frames_per_tick,
 };
 
 use super::{ClipRef, Controller};
@@ -57,6 +58,30 @@ impl Controller {
         self.require_clip(clip)?;
         self.checkpoint("Clip color", None);
         self.change_clip_fields(clip, |_, clip_color| *clip_color = color);
+        Ok(())
+    }
+
+    /// Set the gain of the audio clip of a slot in dB (from -70 to 24). One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip.
+    pub fn set_slot_gain(&mut self, track: TrackId, scene: usize, db: f32) -> Result<(), String> {
+        let gain = db_to_gain(db.clamp(-70.0, 24.0));
+        let is_audio = self
+            .project
+            .slot(track, scene)
+            .is_some_and(|slot| matches!(slot.clip, SlotClip::Audio(_)));
+        if !is_audio {
+            return Err("The slot has no audio clip.".into());
+        }
+        self.checkpoint("Clip gain", None);
+        if let Some(slot) = self.project.slot_mut(track, scene)
+            && let SlotClip::Audio(audio) = &mut slot.clip
+        {
+            audio.params.gain = gain;
+        }
+        self.rebuild_graph();
         Ok(())
     }
 
@@ -155,7 +180,8 @@ impl Controller {
     ///
     /// A slot clip plays while the transport runs and its track plays the
     /// slot. A timeline clip plays while the play head is inside it and its
-    /// track plays the arrangement.
+    /// track plays the arrangement. For a timeline audio clip the position is
+    /// on the beat axis of its source, as in the warp view.
     pub fn clip_play_position(&self, clip: ClipRef) -> Option<f64> {
         if !self.settings.playing {
             return None;
@@ -191,8 +217,15 @@ impl Controller {
                 {
                     return None;
                 }
-                let TimelineContent::Midi(midi) = &timeline.content else {
-                    return None;
+                let midi = match &timeline.content {
+                    TimelineContent::Midi(midi) => midi,
+                    TimelineContent::Audio(audio) => {
+                        let inside = position - timeline.start();
+                        if !(0.0..timeline.length(self.settings.tempo)).contains(&inside) {
+                            return None;
+                        }
+                        return audio_content_tick(audio, inside, self.settings.tempo);
+                    }
                 };
                 let inside = position - midi.start;
                 if !(0.0..midi.length).contains(&inside) {
@@ -239,6 +272,25 @@ impl Controller {
             }
         }
     }
+}
+
+/// Give the position of a timeline audio clip on the beat axis of its source
+/// (tick 0 is the first source frame) from `inside` ticks since the clip
+/// start. A reversed clip gives `None`: its position runs backwards.
+fn audio_content_tick(audio: &AudioTimelineClip, inside: f64, tempo: f64) -> Option<f64> {
+    let params = &audio.clip.params;
+    if params.reverse {
+        return None;
+    }
+    let tick = |frame: u64| audio.tick_of(frame as f64, tempo);
+    let first = tick(params.source_start);
+    let content = tick(params.source_end) - first;
+    let offset = if params.looped {
+        tick(params.source_start + params.loop_offset) - first
+    } else {
+        0.0
+    };
+    content_tick(inside + offset, content, 0.0, params.looped).map(|t| first + t)
 }
 
 /// Give the position in the content of a clip from the time since its
@@ -314,6 +366,52 @@ mod tests {
         let (_, midi) = controller.midi_clip(clip).unwrap();
         assert_eq!(midi.length(), 3_840.0);
         assert!(controller.set_midi_clip_length(clip, 0.0).is_err());
+    }
+
+    #[test]
+    fn audio_content_tick_follows_the_source_and_the_loop() {
+        use sounder_model::{ClipModel, ClipParams, ClipSource};
+        // 48 000 frames at 48 kHz and 120 BPM: one second, two quarter notes.
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![vec![0.0; 48_000]]);
+        let mut clip = AudioTimelineClip::new(ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: ClipParams::full(48_000, 0.0, 48_000.0),
+        });
+        let quarter = f64::from(TICKS_PER_QUARTER);
+        assert_eq!(audio_content_tick(&clip, 100.0, 120.0), Some(100.0));
+        assert_eq!(audio_content_tick(&clip, 2.5 * quarter, 120.0), None);
+        clip.clip.params.looped = true;
+        clip.clip.params.loop_length = 4.0 * quarter;
+        let tick = audio_content_tick(&clip, 2.5 * quarter, 120.0).unwrap();
+        assert!((tick - 0.5 * quarter).abs() < 1e-6);
+        clip.clip.params.reverse = true;
+        assert_eq!(audio_content_tick(&clip, 100.0, 120.0), None);
+    }
+
+    #[test]
+    fn slot_gain_needs_an_audio_clip_and_undoes() {
+        use sounder_model::{ClipModel, ClipParams, ClipSource, SlotModel};
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        controller.add_scene("1");
+        assert!(controller.set_slot_gain(track, 0, -6.0).is_err());
+        let buffer = sounder_core::buffer::AudioBuffer::new(44_100, vec![vec![0.0; 100]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 44_100,
+            params: ClipParams::full(100, 0.0, 44_100.0),
+        };
+        let slot = SlotModel::new("loop", None, SlotClip::Audio(clip));
+        controller.project.set_slot(track, 0, Some(slot)).unwrap();
+        let gain = |c: &Controller| match &c.project().slot(track, 0).unwrap().clip {
+            SlotClip::Audio(audio) => audio.params.gain,
+            SlotClip::Midi(_) => 0.0,
+        };
+        controller.set_slot_gain(track, 0, -6.0).unwrap();
+        assert!((gain(&controller) - 0.501).abs() < 0.001);
+        controller.undo().unwrap();
+        assert_eq!(gain(&controller), 1.0);
     }
 
     #[test]

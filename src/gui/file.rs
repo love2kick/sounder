@@ -285,11 +285,24 @@ pub fn template_window(ctx: &egui::Context, name: &mut Option<String>) -> Option
     result
 }
 
-/// Show the export window. Gives `true` when the user pushes "Export…".
+/// A button of the export window that the user pushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportClick {
+    /// "Export…": choose the file and start.
+    Start,
+    /// "Cancel": stop the running export.
+    Cancel,
+}
+
+/// Show the export window. Gives the button that the user pushed, or `None`.
 ///
 /// `running` is the progress of a running export (0 to 1), or `None`.
-pub fn export_window(ctx: &egui::Context, form: &mut ExportForm, running: Option<f32>) -> bool {
-    let mut start = false;
+pub fn export_window(
+    ctx: &egui::Context,
+    form: &mut ExportForm,
+    running: Option<f32>,
+) -> Option<ExportClick> {
+    let mut click = None;
     let mut open = form.open;
     egui::Window::new("Export")
         .open(&mut open)
@@ -383,16 +396,29 @@ pub fn export_window(ctx: &egui::Context, form: &mut ExportForm, running: Option
                 Some(progress) => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.add(egui::ProgressBar::new(progress).show_percentage());
+                        ui.add(
+                            egui::ProgressBar::new(progress)
+                                .show_percentage()
+                                .desired_width(200.0),
+                        );
+                        if ui
+                            .button("Cancel")
+                            .hint("Stop the export. The unfinished file is removed.")
+                            .clicked()
+                        {
+                            click = Some(ExportClick::Cancel);
+                        }
                     });
                 }
                 None => {
-                    start = ui.button("Export…").clicked();
+                    if ui.button("Export…").clicked() {
+                        click = Some(ExportClick::Start);
+                    }
                 }
             }
         });
     form.open = open;
-    start
+    click
 }
 
 /// Show the question about unsaved changes. Gives the answer, or `None` while there is no answer.
