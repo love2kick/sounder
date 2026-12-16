@@ -85,7 +85,7 @@ impl Controller {
     /// Compile the project into a render graph with the port indices of the open MIDI ports.
     pub(super) fn compile_graph(&mut self, rate: u32) -> Box<RenderGraph> {
         let mut graph = compile_with(&self.project, rate, &mut self.plugins);
-        graph.set_tempo_changes(self.tempo_timeline(f64::from(rate)).changes());
+        graph.set_tempo_timeline(&self.tempo_timeline(f64::from(rate)));
         let mut inputs = self.midi.input_names();
         inputs.resize(usize::from(KEYBOARD_PORT), String::new());
         inputs.push(KEYBOARD_PORT_NAME.to_owned());
@@ -139,13 +139,16 @@ impl Controller {
         Ok(())
     }
 
-    /// Set when a MIDI track plays its MIDI input.
+    /// Set when a track plays its input: the MIDI input of a MIDI track, the
+    /// input device channels of an audio track.
     ///
     /// # Errors
     ///
-    /// Gives a message if the track is not a MIDI track.
+    /// Gives a message if the track does not exist or is a group track.
     pub fn set_monitor(&mut self, track: TrackId, monitor: Monitor) -> Result<(), String> {
-        self.midi_track(track)?;
+        if !self.project.track(track).is_some_and(|t| !t.routing.group) {
+            return Err(format!("Track {track} has no input."));
+        }
         if let Some(model) = self.project.track_mut(track) {
             model.monitor = monitor;
         }
@@ -157,7 +160,8 @@ impl Controller {
     ///
     /// An armed MIDI track records its MIDI input, and with the monitor
     /// setting "Auto" it plays the input. An armed audio track records the
-    /// audio input in the arrangement recording. More than one track can be armed.
+    /// audio input in the arrangement recording, and with "Auto" it plays
+    /// the input device channels. More than one track can be armed.
     ///
     /// # Errors
     ///
@@ -168,9 +172,7 @@ impl Controller {
             .track_mut(track)
             .ok_or_else(|| format!("No track {track}."))?;
         model.armed = armed;
-        if model.is_midi() {
-            self.send(Command::SetArmed(track, armed));
-        }
+        self.send(Command::SetArmed(track, armed));
         Ok(())
     }
 

@@ -1318,12 +1318,8 @@ fn audio_channels(instance: &mut PluginInstance<SounderHost>, role: Role) -> (us
             .get(&handle, 0, is_input, &mut buffer)
             .map_or(2, |info| (info.channel_count as usize).clamp(1, 2))
     };
-    let inputs = channels(true);
-    let outputs = channels(false).max(1);
-    match role {
-        Role::Effect => (inputs, outputs),
-        Role::Instrument => (0, outputs),
-    }
+    // An instrument with an input port gets the audio input of its track.
+    (channels(true), channels(false).max(1))
 }
 
 fn run_timers(instance: &mut PluginInstance<SounderHost>, now: Instant) {

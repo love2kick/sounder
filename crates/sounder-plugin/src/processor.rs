@@ -313,6 +313,16 @@ impl Instrument for PluginProcessor {
         self.step(0.0, 0.0)
     }
 
+    fn takes_audio_input(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|a| a.runner.channels().0 > 0)
+    }
+
+    fn next_frame_input(&mut self, input: (f32, f32)) -> (f32, f32) {
+        self.step(input.0, input.1)
+    }
+
     fn control(&mut self, kind: ControlKind, value: u16) {
         if let Some((runner, frame)) = self.runner() {
             runner.control(frame, kind, value);

@@ -14,7 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_core::time::{TICKS_PER_QUARTER, TempoTimeline};
 use sounder_core::warp::{WarpMarker, WarpMode, inverse, piecewise};
 
 use crate::clip::{ClipModel, ClipSource};
@@ -39,11 +39,71 @@ pub fn frames_per_tick(sample_rate: u32, bpm: f64) -> f64 {
     f64::from(sample_rate) * 60.0 / (bpm * f64::from(TICKS_PER_QUARTER))
 }
 
+/// The project tempo over a clip: the tempo at the clip start and the tempo
+/// changes inside the clip. A warped clip renders for it, so the clip
+/// follows each tempo change of the tempo map.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipTempo {
+    /// The tempo at the clip start in BPM.
+    pub start: f64,
+    /// The changes inside the clip: the ticks from the clip start (above 0,
+    /// increasing) and the new tempo in BPM.
+    pub changes: Vec<(f64, f64)>,
+}
+
+impl ClipTempo {
+    /// A tempo without changes.
+    pub fn constant(tempo: f64) -> Self {
+        Self {
+            start: tempo,
+            changes: Vec::new(),
+        }
+    }
+
+    /// The tempo of `timeline` over a clip from `start` for `length` ticks.
+    pub fn of(timeline: &TempoTimeline, start: f64, length: f64) -> Self {
+        Self {
+            start: timeline.tempo_at(start),
+            changes: timeline
+                .changes()
+                .iter()
+                .filter(|c| c.tick > start && c.tick < start + length)
+                .map(|c| (c.tick - start, c.state.tempo))
+                .collect(),
+        }
+    }
+
+    /// Give the frames at `sample_rate` Hz from the clip start to `tick` ticks after it.
+    pub fn frames(&self, sample_rate: u32, tick: f64) -> f64 {
+        let (mut frames, mut from, mut tempo) = (0.0, 0.0, self.start);
+        for &(at, next) in self.changes.iter().take_while(|c| c.0 < tick) {
+            frames += (at - from) * frames_per_tick(sample_rate, tempo);
+            (from, tempo) = (at, next);
+        }
+        frames + (tick - from) * frames_per_tick(sample_rate, tempo)
+    }
+
+    /// The tempo at the end of the clip in BPM.
+    fn end(&self) -> f64 {
+        self.changes.last().map_or(self.start, |c| c.1)
+    }
+
+    /// Give a key of the tempo values.
+    pub fn key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.start.to_bits().hash(&mut hasher);
+        for (tick, tempo) in &self.changes {
+            (tick.to_bits(), tempo.to_bits()).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+}
+
 /// Audio that the warp render made for one project tempo.
 #[derive(Debug, Clone)]
 pub struct Stretched {
-    /// The project tempo of the render in BPM.
-    pub tempo: f64,
+    /// The project tempo of the render.
+    pub tempo: ClipTempo,
     /// The warp settings of the render: see [`AudioTimelineClip::render_key`].
     pub key: u64,
     /// The rendered audio. Its sample rate is the sample rate of the clip.
@@ -152,28 +212,48 @@ impl AudioTimelineClip {
     }
 
     /// Tell if the rendered audio fits the settings and the project tempo `tempo`.
-    pub fn is_rendered(&self, tempo: f64) -> bool {
+    pub fn is_rendered(&self, tempo: &ClipTempo) -> bool {
         self.stretched.as_ref().is_some_and(|s| {
-            s.key == self.render_key() && (self.warp.is_none() || s.tempo == tempo)
+            s.key == self.render_key() && (self.warp.is_none() || s.tempo == *tempo)
         })
     }
 
-    /// Give the plan of a render for the project tempo `tempo`.
-    pub fn render_plan(&self, tempo: f64) -> RenderPlan {
+    /// Give the tempo of `timeline` over this clip when it starts at `start` ticks.
+    pub fn clip_tempo(&self, timeline: &TempoTimeline, start: f64) -> ClipTempo {
+        if self.warp.is_none() {
+            return ClipTempo::constant(timeline.tempo_at(start));
+        }
+        let length = self.tick_of(self.clip.source.frames() as f64, timeline.tempo_at(start));
+        ClipTempo::of(timeline, start, length)
+    }
+
+    /// Give the plan of a render for the project tempo `tempo` over the clip.
+    pub fn render_plan(&self, tempo: &ClipTempo) -> RenderPlan {
         let rate = self.clip.sample_rate;
-        let out_per_tick = frames_per_tick(rate, tempo);
         let total = self.clip.source.frames() as f64;
-        let (points, end_slope) = match self.warp {
-            Some(bpm) => (
-                self.anchors()
-                    .into_iter()
-                    .map(|(frame, tick)| (tick * out_per_tick, frame))
-                    .collect(),
-                frames_per_tick(rate, bpm) / out_per_tick,
-            ),
-            None => (vec![(0.0, 0.0)], 1.0),
-        };
-        let frames = (self.tick_of(total, tempo) * out_per_tick).round().max(0.0) as usize;
+        let (points, end_slope) =
+            match self.warp {
+                Some(bpm) => {
+                    // The anchors and each tempo change are points of the map.
+                    let mut points: Vec<(f64, f64)> =
+                        self.anchors()
+                            .into_iter()
+                            .map(|(frame, tick)| (tempo.frames(rate, tick), frame))
+                            .chain(tempo.changes.iter().map(|&(tick, _)| {
+                                (tempo.frames(rate, tick), self.frame_of(tick, bpm))
+                            }))
+                            .collect();
+                    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    points.dedup_by(|b, a| (a.0 - b.0).abs() < 1e-9);
+                    let end_slope = frames_per_tick(rate, bpm) / frames_per_tick(rate, tempo.end());
+                    (points, end_slope)
+                }
+                None => (vec![(0.0, 0.0)], 1.0),
+            };
+        let frames = tempo
+            .frames(rate, self.tick_of(total, tempo.start))
+            .round()
+            .max(0.0) as usize;
         let frames = if self.warp.is_some() {
             frames
         } else {
@@ -199,11 +279,13 @@ impl AudioTimelineClip {
         else {
             return self.clip.clone();
         };
-        let tempo = stretched.tempo;
-        let out_per_tick = frames_per_tick(self.clip.sample_rate, tempo);
+        let tempo = &stretched.tempo;
+        let rate = self.clip.sample_rate;
         let scale = |frames: u64| {
             if self.warp.is_some() {
-                (self.tick_of(frames as f64, tempo) * out_per_tick).round() as u64
+                tempo
+                    .frames(rate, self.tick_of(frames as f64, tempo.start))
+                    .round() as u64
             } else {
                 frames
             }
@@ -589,7 +671,7 @@ mod tests {
         assert_eq!(audio_clip.playback().params.source_start, 4_800);
         let stretched = Arc::new(AudioBuffer::new(RATE, vec![vec![0.0; 96_000]]));
         audio_clip.stretched = Some(Stretched {
-            tempo: 60.0,
+            tempo: ClipTempo::constant(60.0),
             key: audio_clip.render_key(),
             source: ClipSource::Memory(stretched),
         });
@@ -600,7 +682,7 @@ mod tests {
         // A render of other settings does not play.
         audio_clip.transpose = 3.0;
         assert_eq!(audio_clip.playback().source.frames(), 48_000);
-        assert!(!audio_clip.is_rendered(60.0));
+        assert!(!audio_clip.is_rendered(&ClipTempo::constant(60.0)));
     }
 
     fn warped(clip: &mut TimelineClip) -> &mut AudioTimelineClip {
@@ -640,13 +722,13 @@ mod tests {
             tick: 480.0,
         }];
         // At 60 BPM one tick is 50 output frames.
-        let plan = audio.render_plan(60.0);
+        let plan = audio.render_plan(&ClipTempo::constant(60.0));
         assert_eq!(plan.points, vec![(0.0, 0.0), (24_000.0, 24_000.0)]);
         assert_eq!(plan.end_slope, 0.5);
         assert_eq!(plan.frames, 72_000);
         audio.warp = None;
         audio.transpose = 2.0;
-        let plan = audio.render_plan(60.0);
+        let plan = audio.render_plan(&ClipTempo::constant(60.0));
         assert_eq!((plan.frames, plan.end_slope), (48_000, 1.0));
     }
 }

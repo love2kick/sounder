@@ -264,7 +264,10 @@ pub fn print_clips(project: &Project, settings: &EngineSettings) {
                     if audio.clip.params.reverse {
                         warp += ", reverse";
                     }
-                    if audio.needs_render() && !audio.is_rendered(tempo) {
+                    let timeline = project.song().timeline(48_000.0, tempo, signature);
+                    if audio.needs_render()
+                        && !audio.is_rendered(&audio.clip_tempo(&timeline, clip.start()))
+                    {
                         warp += " (render in progress)";
                     }
                     format!("audio, {storage}{warp}")

@@ -133,6 +133,10 @@ pub struct TrackRouting {
     /// and monitors.
     #[serde(default, skip_serializing_if = "ExternalInput::is_default")]
     pub external: ExternalInput,
+    /// Tells if an audio track takes the master output as its input
+    /// (resampling): it records the master and does not play it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resample: bool,
 }
 
 /// The channels of the audio input device for one track.

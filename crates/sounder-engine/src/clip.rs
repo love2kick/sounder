@@ -9,7 +9,10 @@
 //! the new position. Thus a jump has no click. When the transport stops, the
 //! voice fades out and continues to read the content during the fade.
 
+use std::sync::Arc;
+
 use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamHint};
+use sounder_core::time::TempoTimeline;
 use sounder_dsp::SmoothedValue;
 use sounder_model::{ClipParams, ClipSource};
 
@@ -90,6 +93,9 @@ pub struct ClipPlayer {
     /// The last chunk that the play hint points to.
     hinted_chunk: Option<u64>,
     declick: u32,
+    /// The tempo map of a timeline clip, or `None` without tempo changes.
+    /// It gives the frame position after a jump.
+    timeline: Option<Arc<TempoTimeline>>,
 }
 
 impl ClipPlayer {
@@ -107,9 +113,16 @@ impl ClipPlayer {
             slot_hint: 0,
             hinted_chunk: None,
             declick,
+            timeline: None,
         };
         player.set_params(params);
         player
+    }
+
+    /// Use the tempo map `timeline` for the frame position after a jump, or
+    /// the tempo of the transport (`None`).
+    pub(crate) fn set_tempo_timeline(&mut self, timeline: Option<Arc<TempoTimeline>>) {
+        self.timeline = timeline;
     }
 
     /// The audio source.
@@ -270,7 +283,11 @@ impl ClipPlayer {
 
     /// Give the frame from the clip start at the tick `position`.
     fn frame_at(&self, position: f64, samples_per_tick: f64) -> i64 {
-        ((position - self.params.start) * samples_per_tick).round() as i64
+        let frames = match &self.timeline {
+            Some(map) => map.ticks_to_samples(position) - map.ticks_to_samples(self.params.start),
+            None => (position - self.params.start) * samples_per_tick,
+        };
+        frames.round() as i64
     }
 
     /// Tell the disk thread the chunks that the next play and the loop wrap need.
@@ -488,6 +505,30 @@ mod tests {
         assert_eq!(out[24_000], 0.5);
         assert_eq!(out[33_999], 0.5);
         assert_eq!(out[34_000], 0.0);
+    }
+
+    #[test]
+    fn a_jump_into_a_clip_after_a_tempo_change_uses_the_tempo_map() {
+        // A ramp: the content value is its frame number.
+        let content: Vec<f32> = (0..200_000).map(|i| i as f32).collect();
+        let params = no_fades(ClipParams::full(200_000, 0.0, SAMPLE_RATE));
+        let mut player = ClipPlayer::new(memory(content), params, SAMPLE_RATE);
+        // 120 BPM up to tick 960 (24000 samples), then 60 BPM (50 samples a tick).
+        let map = sounder_core::time::TempoTimeline::new(
+            f64::from(SAMPLE_RATE),
+            120.0,
+            TimeSignature::default(),
+            &[(960.0, 60.0)],
+            &[],
+        );
+        player.set_tempo_timeline(Some(Arc::new(map.clone())));
+        let mut t = transport();
+        t.set_changes(map.changes());
+        t.locate(1_920.0);
+        t.play();
+        let out = run(&mut player, &mut t, 2_000);
+        // Tick 1920: 24000 samples to tick 960, then 960 ticks of 50 samples.
+        assert_eq!(out[1_999], 72_000.0 + 1_999.0);
     }
 
     #[test]

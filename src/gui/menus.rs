@@ -562,8 +562,26 @@ fn routing_items(
             }
         }
     });
-    if !track.is_midi() && !track.routing.group {
+    // A MIDI track with a plugin instrument can give an audio input to it
+    // (a vocoder or a side-chain input of the plugin).
+    let plugin_instrument = track
+        .instrument
+        .as_ref()
+        .is_some_and(|i| i.kind == sounder_model::InstrumentKind::Plugin);
+    if !track.routing.group && (!track.is_midi() || plugin_instrument) {
         ui.menu_button("Audio input", |ui| {
+            if !track.is_midi()
+                && ui
+                    .radio(track.routing.resample, "Resampling (master output)")
+                    .on_hover_text("Record the master output. The track does not play it.")
+                    .clicked()
+            {
+                actions.push(Action::Routing(RoutingAction::Resample(
+                    id,
+                    !track.routing.resample,
+                )));
+                ui.close();
+            }
             let current = track.routing.audio_input.map(|i| (i.track, i.tap));
             source_items(
                 ui,
@@ -604,6 +622,23 @@ fn routing_items(
         })
         .response
         .hint("The channels of the audio input device that a recording of this track takes");
+        ui.menu_button("Monitor", |ui| {
+            for (monitor, text) in [
+                (sounder_model::Monitor::In, "In: always play the input"),
+                (
+                    sounder_model::Monitor::Auto,
+                    "Auto: play the input when armed",
+                ),
+                (sounder_model::Monitor::Off, "Off: never play the input"),
+            ] {
+                if ui.radio(track.monitor == monitor, text).clicked() {
+                    actions.push(Action::Monitor(id, monitor));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .hint("When the track plays the input channels through its devices");
     }
     ui.menu_button("Crossfader", |ui| {
         for side in [

@@ -47,6 +47,21 @@ pub trait Instrument: Device {
         self.next_frame()
     }
 
+    /// Tell if the instrument takes an audio input (a plugin with an input
+    /// port, for a vocoder or a side-chain). Then the engine gives it the
+    /// audio input of its track and does not mix that input into the output.
+    /// The default is `false`.
+    fn takes_audio_input(&self) -> bool {
+        false
+    }
+
+    /// Give the next frame like [`Instrument::next_frame`] with one frame of
+    /// the audio input. The default ignores the input.
+    fn next_frame_input(&mut self, input: (f32, f32)) -> (f32, f32) {
+        let _ = input;
+        self.next_frame()
+    }
+
     /// Add the output of the frames since the last call to `out`, one entry
     /// for each frame. Only an instrument that processes in blocks (a rack)
     /// uses it: its [`Instrument::next_frame`] gives silence and keeps the

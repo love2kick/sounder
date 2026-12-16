@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_core::time::{TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 
 use crate::automation::AutomationLane;
 use crate::clip::ClipModel;
@@ -63,6 +63,29 @@ impl Quantization {
             Self::TwoBars => Some(bar * 2.0),
             Self::FourBars => Some(bar * 4.0),
         }
+    }
+
+    /// Give the grid line nearest to `tick`, or `tick` for no grid.
+    ///
+    /// The grid follows the time signature changes of `timeline`: it counts
+    /// from the bar line where the time signature at `tick` starts. The next
+    /// change is a grid line too (a bar line), and no line goes past it.
+    pub fn snap(self, timeline: &TempoTimeline, tick: f64) -> f64 {
+        let state = timeline.state_at(tick.max(0.0));
+        let Some(step) = self.ticks(state.signature) else {
+            return tick;
+        };
+        let line = state.bar_origin + ((tick - state.bar_origin) / step).round() * step;
+        let next = timeline
+            .changes()
+            .iter()
+            .find(|c| c.tick > tick)
+            .map(|c| c.tick);
+        let line = match next {
+            Some(next) if line > next || next - tick < (tick - line).abs() => next,
+            _ => line,
+        };
+        line.max(0.0)
     }
 
     /// The short name: `none`, `1/16`, `1/8`, `1/4`, `1`, `2`, `4`.
@@ -418,6 +441,26 @@ impl SceneModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snap_follows_time_signature_changes() {
+        let three_four = TimeSignature::new(3, 4).unwrap();
+        // 4/4 for one bar, then 3/4 from tick 3840.
+        let map = TempoTimeline::new(
+            48_000.0,
+            120.0,
+            TimeSignature::default(),
+            &[],
+            &[(3_840.0, three_four)],
+        );
+        // 3/4 bars are 2880 ticks: lines at 3840, 6720, 9600.
+        assert_eq!(Quantization::Bar.snap(&map, 6_500.0), 6_720.0);
+        assert_eq!(Quantization::Bar.snap(&map, 9_000.0), 9_600.0);
+        // Before the change, a line after it moves back to the change.
+        assert_eq!(Quantization::FourBars.snap(&map, 3_000.0), 3_840.0);
+        assert_eq!(Quantization::Quarter.snap(&map, 4_400.0), 4_800.0);
+        assert_eq!(Quantization::None.snap(&map, 4_100.5), 4_100.5);
+    }
 
     #[test]
     fn quantization_steps_in_four_four() {

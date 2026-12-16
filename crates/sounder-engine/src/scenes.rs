@@ -158,10 +158,15 @@ impl ScenePlayer {
     ///
     /// A new transport generation moves a pending launch to the next grid step
     /// after `position`.
-    pub(crate) fn is_due(&mut self, position: f64, generation: u64, grid: Option<f64>) -> bool {
+    pub(crate) fn is_due(
+        &mut self,
+        position: f64,
+        generation: u64,
+        (grid, origin): (Option<f64>, f64),
+    ) -> bool {
         if let Some(pending) = &mut self.pending {
             if pending.generation != generation {
-                pending.tick = next_step(position, grid);
+                pending.tick = next_step(position, grid, origin);
                 pending.generation = generation;
             }
             return position + GRID_EPSILON >= pending.tick;
@@ -254,8 +259,8 @@ mod tests {
     fn pending_launch_is_due_at_its_tick() {
         let mut player = ScenePlayer::default();
         player.request(1, 3_840.0, 5, 100);
-        assert!(!player.is_due(3_000.0, 5, Some(3_840.0)));
-        assert!(player.is_due(3_840.0, 5, Some(3_840.0)));
+        assert!(!player.is_due(3_000.0, 5, (Some(3_840.0), 0.0)));
+        assert!(player.is_due(3_840.0, 5, (Some(3_840.0), 0.0)));
         assert_eq!(
             player.take_event(&scenes(2, None)),
             Some(SceneEvent::Launch {
@@ -264,7 +269,7 @@ mod tests {
                 velocity: 100
             })
         );
-        assert!(!player.is_due(3_840.0, 5, Some(3_840.0)));
+        assert!(!player.is_due(3_840.0, 5, (Some(3_840.0), 0.0)));
     }
 
     #[test]
@@ -272,9 +277,9 @@ mod tests {
         let mut player = ScenePlayer::default();
         player.request(0, 3_840.0, 5, FULL_VELOCITY);
         // A locate to bar 3 and a bit: the launch moves to bar 4.
-        assert!(!player.is_due(7_700.0, 6, Some(3_840.0)));
-        assert!(!player.is_due(11_000.0, 6, Some(3_840.0)));
-        assert!(player.is_due(11_520.0, 6, Some(3_840.0)));
+        assert!(!player.is_due(7_700.0, 6, (Some(3_840.0), 0.0)));
+        assert!(!player.is_due(11_000.0, 6, (Some(3_840.0), 0.0)));
+        assert!(player.is_due(11_520.0, 6, (Some(3_840.0), 0.0)));
     }
 
     #[test]
@@ -282,8 +287,8 @@ mod tests {
         let scenes = scenes(3, follow(FollowKind::Next, 1_920.0));
         let mut player = ScenePlayer::default();
         player.started(2, 0.0, Some(1_920.0));
-        assert!(!player.is_due(1_919.0, 1, None));
-        assert!(player.is_due(1_920.0, 1, None));
+        assert!(!player.is_due(1_919.0, 1, (None, 0.0)));
+        assert!(player.is_due(1_920.0, 1, (None, 0.0)));
         // Scene 3 is the last one: "next" goes to scene 1.
         assert_eq!(
             player.take_event(&scenes),
@@ -300,7 +305,7 @@ mod tests {
         let scenes = scenes(2, follow(FollowKind::Stop, 100.0));
         let mut player = ScenePlayer::default();
         player.started(0, 0.0, Some(100.0));
-        assert!(player.is_due(100.0, 1, None));
+        assert!(player.is_due(100.0, 1, (None, 0.0)));
         assert_eq!(
             player.take_event(&scenes),
             Some(SceneEvent::Stop { tick: 100.0 })
@@ -309,9 +314,9 @@ mod tests {
         // A new request cancels the follow action of the playing scene.
         player.started(0, 0.0, Some(100.0));
         player.request(1, 3_840.0, 1, FULL_VELOCITY);
-        assert!(!player.is_due(200.0, 1, None));
+        assert!(!player.is_due(200.0, 1, (None, 0.0)));
         player.clear();
-        assert!(!player.is_due(5_000.0, 1, None));
+        assert!(!player.is_due(5_000.0, 1, (None, 0.0)));
     }
 
     #[test]

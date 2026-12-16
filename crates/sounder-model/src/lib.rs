@@ -65,6 +65,6 @@ pub use steps::{
 };
 pub use takes::TakeLane;
 pub use timeline::{
-    AudioTimelineClip, ClipId, MIN_CLIP_TICKS, RenderPlan, Stretched, TimelineClip,
+    AudioTimelineClip, ClipId, ClipTempo, MIN_CLIP_TICKS, RenderPlan, Stretched, TimelineClip,
     TimelineContent, frames_per_tick,
 };

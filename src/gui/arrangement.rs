@@ -131,6 +131,8 @@ impl Peaks {
 
 /// The state of the Arrangement view.
 pub struct ArrangementUi {
+    /// The tempo map of the last frame: the snap follows its time signatures.
+    tempo_map: Option<TempoTimeline>,
     /// The zoom in points for one quarter note.
     zoom: f32,
     /// The position at the left edge of the timeline, in ticks.
@@ -182,9 +184,26 @@ pub struct ArrangementUi {
     clip_draw: Option<(TrackId, f64)>,
 }
 
+/// Give `tick` on the grid `snap` (the nearest step), or `tick` without
+/// snap. With a tempo map, the grid follows its time signature changes.
+fn snap_tick(
+    map: Option<&TempoTimeline>,
+    snap: Quantization,
+    signature: TimeSignature,
+    tick: f64,
+) -> f64 {
+    match (map, snap.ticks(signature)) {
+        (_, None) => tick.round(),
+        (Some(map), Some(_)) => snap.snap(map, tick),
+        (None, Some(step)) => (tick / step).round() * step,
+    }
+    .max(0.0)
+}
+
 impl Default for ArrangementUi {
     fn default() -> Self {
         Self {
+            tempo_map: None,
             zoom: DEFAULT_ZOOM,
             scroll: 0.0,
             track_scroll: 0.0,
@@ -238,11 +257,7 @@ impl ArrangementUi {
 
     /// Give `tick` on the snap grid (the nearest step), or `tick` without snap.
     fn snapped(&self, tick: f64, signature: TimeSignature) -> f64 {
-        match self.snap.ticks(signature) {
-            Some(step) => (tick / step).round() * step,
-            None => tick.round(),
-        }
-        .max(0.0)
+        snap_tick(self.tempo_map.as_ref(), self.snap, signature, tick)
     }
 
     /// The length of a new MIDI clip of a double-click: one bar, or two bars
@@ -388,6 +403,9 @@ pub fn show(
 ) {
     let settings = controller.settings();
     let song = controller.project().song();
+    state.tempo_map = song
+        .has_tempo_changes()
+        .then(|| controller.tempo_timeline(48_000.0));
     let channel_automation = !song.master_automation.is_empty()
         || controller
             .project()
@@ -786,7 +804,7 @@ fn selected_clip_controls(
         if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
         }
-        if audio.needs_render() && !audio.is_rendered(controller.clip_tempo(clip.start())) {
+        if audio.needs_render() && !audio.is_rendered(&controller.clip_tempo(audio, clip.start())) {
             ui.spinner()
                 .hint("The render for the tempo and the settings is in progress");
         }
@@ -1211,13 +1229,8 @@ fn automation_lanes(
     let signature = controller.settings().time_signature;
     let axis = state.axis();
     let snap_state = (state.snap, state.timeline);
-    let snap = |tick: f64| {
-        match snap_state.0.ticks(signature) {
-            Some(step) => (tick / step).round() * step,
-            None => tick.round(),
-        }
-        .max(0.0)
-    };
+    let map = state.tempo_map.clone();
+    let snap = |tick: f64| snap_tick(map.as_ref(), snap_state.0, signature, tick);
     for (number, lane) in lanes.iter().enumerate() {
         let rect = lane_rect_at(top, number, snap_state.1.left(), snap_state.1.right());
         if !rect.intersects(state.timeline) {

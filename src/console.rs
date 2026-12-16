@@ -49,6 +49,7 @@ Routing (TAP is pre, post or mixer):
   fold <GROUP> on|off Hide or show the tracks of a group in the views.
   output <TRACK> master|<TRACK>    Send the output of a track to the master or a track.
   input <TRACK> off|<TRACK> [TAP]  Take the signal of another track as audio input.
+  input <TRACK> master  Record the master output on an armed audio track (resampling).
   sidechain <DEVICE> off|<TRACK> [TAP]  Set the side-chain input of a dynamics device or a vocoder.
   trackdelay <TRACK> <MS>  Play a track later (positive) or earlier (negative).
   xfade <TRACK> a|b|off    Assign a track to a side of the crossfader.
@@ -266,7 +267,7 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   midiin <N> [off]    Open MIDI input port N, or close it. `midiin off` closes all inputs.
   midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
   arm <TRACK> on|off  Arm a track for recording. More than one track can be armed.
-  monitor <TRACK> in|auto|off  Play the MIDI input always, when armed, or never.
+  monitor <TRACK> in|auto|off  Play the input (MIDI or input channels) always, when armed, or never.
   midiroute <TRACK> in all|keyboard|<N> [CH|all|mpe]   Set the MIDI input port and channel.
                       `mpe`: an MPE controller (channel 1 for all notes, 2 to 16 one note each).
   midiroute <TRACK> out off|all|<N> [CH]           Set the MIDI output port and channel.
@@ -383,6 +384,8 @@ pub enum ConsoleCommand {
     Output(TrackId, Option<TrackId>),
     /// Set or remove the audio input of a track.
     Input(TrackId, Option<sounder_model::AudioInput>),
+    /// Take the master output as the audio input of a track (resampling), or stop it.
+    Resample(TrackId, bool),
     /// Set or remove the side-chain input of a device.
     Sidechain(DeviceId, Option<sounder_model::Sidechain>),
     /// Set the track delay in milliseconds.
@@ -1077,6 +1080,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             },
         ),
         ("input", [track, "off"]) => ConsoleCommand::Input(parse_track(track)?, None),
+        ("input", [track, "master"]) => ConsoleCommand::Resample(parse_track(track)?, true),
         ("input", [track, source, tap @ ..]) if tap.len() <= 1 => ConsoleCommand::Input(
             parse_track(track)?,
             Some(sounder_model::AudioInput {

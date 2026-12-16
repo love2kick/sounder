@@ -782,8 +782,9 @@ impl Project {
         input: Option<crate::routing::AudioInput>,
     ) -> Result<(), String> {
         let track = self.track(id).ok_or_else(|| format!("No track {id}."))?;
-        if input.is_some() && (track.is_midi() || track.routing.group) {
-            return Err("Only an audio track can take an audio input.".to_owned());
+        // A MIDI track takes an audio input for its instrument (a plugin with an input port).
+        if input.is_some() && track.routing.group {
+            return Err("A group track cannot take an audio input.".to_owned());
         }
         if let Some(input) = input {
             if input.track == id {
@@ -793,7 +794,31 @@ impl Project {
                 return Err(format!("No track {}.", input.track));
             }
         }
-        self.change_routing(id, |track| track.routing.audio_input = input)
+        self.change_routing(id, |track| {
+            track.routing.audio_input = input;
+            if input.is_some() {
+                track.routing.resample = false;
+            }
+        })
+    }
+
+    /// Let an audio track take the master output as its input (resampling),
+    /// or stop it. The resampling replaces an audio input from another track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist or is not an audio track.
+    pub fn set_resample(&mut self, id: TrackId, on: bool) -> Result<(), String> {
+        let track = self.track(id).ok_or_else(|| format!("No track {id}."))?;
+        if on && (track.is_midi() || track.routing.group) {
+            return Err("Only an audio track can resample the master.".to_owned());
+        }
+        self.change_routing(id, |track| {
+            track.routing.resample = on;
+            if on {
+                track.routing.audio_input = None;
+            }
+        })
     }
 
     /// Set the side-chain input of a device, or remove it (`None`).

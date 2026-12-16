@@ -9,13 +9,13 @@ use std::sync::Arc;
 use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::onset;
 use sounder_dsp::warp::{self, TimeMap, WarpMode};
-use sounder_model::{AudioTimelineClip, ClipSource, Stretched};
+use sounder_model::{AudioTimelineClip, ClipSource, ClipTempo, Stretched};
 
 /// The transient sensitivity of the Beats mode, from 0 to 1.
 pub const BEATS_SENSITIVITY: f32 = 0.5;
 
-/// Render `original` with the settings of `audio` for the project tempo `tempo` in BPM.
-pub fn render(audio: &AudioTimelineClip, original: &AudioBuffer, tempo: f64) -> Stretched {
+/// Render `original` with the settings of `audio` for the project tempo `tempo` over the clip.
+pub fn render(audio: &AudioTimelineClip, original: &AudioBuffer, tempo: &ClipTempo) -> Stretched {
     let plan = audio.render_plan(tempo);
     let transients = if audio.warp_mode == WarpMode::Beats {
         onset::transients(original, BEATS_SENSITIVITY)
@@ -32,7 +32,7 @@ pub fn render(audio: &AudioTimelineClip, original: &AudioBuffer, tempo: f64) -> 
         &transients,
     );
     Stretched {
-        tempo,
+        tempo: tempo.clone(),
         key: audio.render_key(),
         source: ClipSource::Memory(Arc::new(buffer)),
     }
@@ -61,22 +61,58 @@ mod tests {
         };
         audio.warp = Some(120.0);
         audio.warp_mode = WarpMode::RePitch;
-        let done = render(&audio, &original, 60.0);
+        let done = render(&audio, &original, &ClipTempo::constant(60.0));
         assert_eq!(done.source.frames(), 96_000);
         audio.stretched = Some(done);
-        assert!(audio.is_rendered(60.0));
-        assert!(!audio.is_rendered(90.0));
+        assert!(audio.is_rendered(&ClipTempo::constant(60.0)));
+        assert!(!audio.is_rendered(&ClipTempo::constant(90.0)));
 
         audio.markers = vec![WarpMarker {
             frame: 24_000,
             tick: 1_440.0,
         }];
-        assert!(!audio.is_rendered(60.0));
+        assert!(!audio.is_rendered(&ClipTempo::constant(60.0)));
         // 1440 ticks plus 960 ticks for the second half, at 50 frames per tick.
-        assert_eq!(render(&audio, &original, 60.0).source.frames(), 120_000);
+        assert_eq!(
+            render(&audio, &original, &ClipTempo::constant(60.0))
+                .source
+                .frames(),
+            120_000
+        );
+
+        // A tempo change inside the clip: 120 BPM for 960 ticks (24000
+        // frames), then 60 BPM for the rest (960 ticks at 50 frames a tick).
+        audio.markers.clear();
+        audio.warp_mode = WarpMode::RePitch;
+        let tempo = ClipTempo {
+            start: 120.0,
+            changes: vec![(960.0, 60.0)],
+        };
+        let done = render(&audio, &original, &tempo);
+        assert_eq!(done.source.frames(), 72_000);
+        audio.stretched = Some(done);
+        assert!(audio.is_rendered(&tempo));
+        assert!(!audio.is_rendered(&ClipTempo::constant(120.0)));
+        let map = sounder_core::time::TempoTimeline::new(
+            48_000.0,
+            120.0,
+            Default::default(),
+            &[(960.0 + 480.0, 60.0)],
+            &[],
+        );
+        assert_eq!(
+            audio.clip_tempo(&map, 480.0),
+            tempo,
+            "the change is 960 ticks after the clip start"
+        );
 
         audio.warp = None;
         audio.transpose = 5.0;
-        assert_eq!(render(&audio, &original, 60.0).source.frames(), 48_000);
+        assert_eq!(
+            render(&audio, &original, &ClipTempo::constant(60.0))
+                .source
+                .frames(),
+            48_000
+        );
     }
 }

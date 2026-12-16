@@ -6,6 +6,9 @@
 //! Thus the callback never waits for the disk, and each track of a
 //! multitrack recording gets its own file.
 //!
+//! The same input stream also feeds the input monitoring of the engine
+//! through an [`InputLink`]. A recorder without outputs only feeds the link.
+//!
 //! The recorder also gives the capture time of the first recorded frame on
 //! the clock of the caller (nanoseconds from a start [`Instant`]). With the
 //! output latency, the caller can put the recording at the correct position on
@@ -23,6 +26,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{DeviceId, FromSample, SampleFormat, SizedSample, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
+use sounder_core::input::InputLink;
 
 use crate::audio::AudioError;
 
@@ -65,6 +69,7 @@ pub struct RecordingResult {
 
 /// A running recording. Call [`AudioRecorder::finish`] to stop it.
 pub struct AudioRecorder {
+    monitor: Option<Arc<InputLink>>,
     stream: Option<cpal::Stream>,
     stop: Arc<AtomicBool>,
     writer: Option<JoinHandle<io::Result<u64>>>,
@@ -80,7 +85,9 @@ impl AudioRecorder {
     /// Open an input device and start to record into new WAV files: one for each output.
     ///
     /// `device_id` `None` uses the default input device. The capture times
-    /// are in nanoseconds from `origin`.
+    /// are in nanoseconds from `origin`. With `monitor`, the stream also feeds
+    /// the input monitoring of the engine. `outputs` can be empty: then the
+    /// stream only feeds `monitor`.
     ///
     /// # Errors
     ///
@@ -90,6 +97,7 @@ impl AudioRecorder {
         device_id: Option<&str>,
         outputs: &[RecordOutput],
         origin: Instant,
+        monitor: Option<Arc<InputLink>>,
     ) -> Result<Self, AudioError> {
         let host = cpal::default_host();
         let device = match device_id {
@@ -105,30 +113,19 @@ impl AudioRecorder {
         let channels = config.channels.max(1);
         let sample_rate = config.sample_rate;
 
-        let mut files = Vec::with_capacity(outputs.len());
-        for output in outputs {
-            if let Some(folder) = output.path.parent() {
-                fs::create_dir_all(folder).map_err(|e| AudioError::Io(e.to_string()))?;
-            }
-            let picked = picked_channels(&output.channels, usize::from(channels));
-            let spec = hound::WavSpec {
-                channels: picked.len() as u16,
-                sample_rate,
-                bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
-            };
-            let file = hound::WavWriter::create(&output.path, spec)
-                .map_err(|e| AudioError::Io(e.to_string()))?;
-            files.push((file, picked));
-        }
+        let files = create_files(outputs, channels, sample_rate)?;
 
         let capacity = sample_rate as usize * usize::from(channels) * RING_SECONDS;
         let (producer, consumer) = RingBuffer::new(capacity);
         let stop = Arc::new(AtomicBool::new(false));
         let start_time = Arc::new(AtomicU64::new(NO_TIME));
         let dropped = Arc::new(AtomicU64::new(0));
+        if let Some(link) = &monitor {
+            link.set_format(usize::from(channels), sample_rate);
+        }
         let input = InputState {
             producer,
+            monitor: monitor.clone(),
             channels: usize::from(channels),
             start_time: Arc::clone(&start_time),
             dropped: Arc::clone(&dropped),
@@ -149,10 +146,11 @@ impl AudioRecorder {
         let writer_stop = Arc::clone(&stop);
         let writer = thread::Builder::new()
             .name("sounder-recorder".into())
-            .spawn(move || write_files(files, consumer, &writer_stop, channels))
+            .spawn(move || write_files(files, &mut { consumer }, &writer_stop, channels))
             .map_err(|e| AudioError::Io(e.to_string()))?;
 
         Ok(Self {
+            monitor,
             stream: Some(stream),
             stop,
             writer: Some(writer),
@@ -163,6 +161,14 @@ impl AudioRecorder {
             sample_rate,
             device_name: device.to_string(),
         })
+    }
+
+    /// Stop the input stream and tell the monitor link that no stream writes.
+    fn stop_stream(&mut self) {
+        drop(self.stream.take());
+        if let Some(link) = self.monitor.take() {
+            link.set_format(0, 0);
+        }
     }
 
     /// The name of the input device.
@@ -185,7 +191,7 @@ impl AudioRecorder {
     /// Gives an error if the file cannot be written.
     pub fn finish(mut self) -> io::Result<RecordingResult> {
         // Stop the callbacks first: then the ring buffer gets no more audio.
-        drop(self.stream.take());
+        self.stop_stream();
         self.stop.store(true, Ordering::Release);
         let samples = match self.writer.take().map(JoinHandle::join) {
             Some(Ok(result)) => result?,
@@ -206,7 +212,7 @@ impl AudioRecorder {
 
 impl Drop for AudioRecorder {
     fn drop(&mut self) {
-        drop(self.stream.take());
+        self.stop_stream();
         self.stop.store(true, Ordering::Release);
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
@@ -214,9 +220,116 @@ impl Drop for AudioRecorder {
     }
 }
 
+/// A recording from a queue that another thread fills: the resample queue
+/// of the engine. Call [`QueueRecorder::finish`] to stop it.
+pub struct QueueRecorder {
+    stop: Arc<AtomicBool>,
+    writer: Option<JoinHandle<(io::Result<u64>, Consumer<f32>)>>,
+    paths: Vec<PathBuf>,
+    channels: u16,
+    sample_rate: u32,
+}
+
+impl QueueRecorder {
+    /// Start a writer thread that writes the interleaved frames of
+    /// `consumer` (`channels` channels at `sample_rate` Hz) into one WAV file
+    /// for each output. The samples that are in the queue before the start
+    /// are dropped.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if a file cannot be made or the thread cannot start.
+    pub fn start(
+        mut consumer: Consumer<f32>,
+        channels: u16,
+        sample_rate: u32,
+        outputs: &[RecordOutput],
+    ) -> Result<Self, AudioError> {
+        let channels = channels.max(1);
+        let files = create_files(outputs, channels, sample_rate)?;
+        if let Ok(old) = consumer.read_chunk(consumer.slots()) {
+            old.commit_all();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer_stop = Arc::clone(&stop);
+        let writer = thread::Builder::new()
+            .name("sounder-resample".into())
+            .spawn(move || {
+                let written = write_files(files, &mut consumer, &writer_stop, channels);
+                (written, consumer)
+            })
+            .map_err(|e| AudioError::Io(e.to_string()))?;
+        Ok(Self {
+            stop,
+            writer: Some(writer),
+            paths: outputs.iter().map(|o| o.path.clone()).collect(),
+            channels,
+            sample_rate,
+        })
+    }
+
+    /// Stop the recording and close the files. Gives the result and the
+    /// queue back. The start time of the result is `None`: the caller knows
+    /// the position of the first frame.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error in the result if a file cannot be written.
+    pub fn finish(mut self) -> (io::Result<RecordingResult>, Option<Consumer<f32>>) {
+        self.stop.store(true, Ordering::Release);
+        let Some(Ok((written, consumer))) = self.writer.take().map(JoinHandle::join) else {
+            return (Err(io::Error::other("the resample thread stopped")), None);
+        };
+        let result = written.map(|samples| RecordingResult {
+            paths: self.paths.clone(),
+            frames: samples / u64::from(self.channels),
+            channels: self.channels,
+            sample_rate: self.sample_rate,
+            start_time: None,
+            dropped: 0,
+        });
+        (result, Some(consumer))
+    }
+}
+
+impl Drop for QueueRecorder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+/// Make one WAV file for each output with its channels of an input with `channels` channels.
+fn create_files(
+    outputs: &[RecordOutput],
+    channels: u16,
+    sample_rate: u32,
+) -> Result<Vec<OutputFile>, AudioError> {
+    let mut files = Vec::with_capacity(outputs.len());
+    for output in outputs {
+        if let Some(folder) = output.path.parent() {
+            fs::create_dir_all(folder).map_err(|e| AudioError::Io(e.to_string()))?;
+        }
+        let picked = picked_channels(&output.channels, usize::from(channels));
+        let spec = hound::WavSpec {
+            channels: picked.len() as u16,
+            sample_rate,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let file = hound::WavWriter::create(&output.path, spec)
+            .map_err(|e| AudioError::Io(e.to_string()))?;
+        files.push((file, picked));
+    }
+    Ok(files)
+}
+
 /// The state of the input callback.
 struct InputState {
     producer: Producer<f32>,
+    monitor: Option<Arc<InputLink>>,
     channels: usize,
     start_time: Arc<AtomicU64>,
     dropped: Arc<AtomicU64>,
@@ -236,6 +349,10 @@ impl InputState {
             let now = self.origin.elapsed().as_nanos() as u64;
             self.start_time
                 .store(now.saturating_sub(latency), Ordering::Release);
+        }
+        if let Some(link) = &self.monitor {
+            // A full monitor ring loses the buffer: the engine repeats a frame.
+            link.push(data.len(), |i| data[i].to_sample::<f32>());
         }
         // Push full frames only. A full ring buffer drops the full buffer.
         let Ok(mut chunk) = self.producer.write_chunk(data.len()) else {
@@ -282,7 +399,7 @@ type OutputFile = (hound::WavWriter<io::BufWriter<fs::File>>, Vec<usize>);
 /// number of samples that came from the ring buffer.
 fn write_files(
     mut files: Vec<OutputFile>,
-    mut consumer: Consumer<f32>,
+    consumer: &mut Consumer<f32>,
     stop: &AtomicBool,
     channels: u16,
 ) -> io::Result<u64> {
@@ -373,7 +490,7 @@ mod tests {
             }
         }
         let stop = Arc::new(AtomicBool::new(true));
-        let written = write_files(files, consumer, &stop, 3).unwrap();
+        let written = write_files(files, &mut { consumer }, &stop, 3).unwrap();
         assert_eq!(written, 300);
 
         let samples = |path: &Path| -> Vec<f32> {
@@ -390,6 +507,37 @@ mod tests {
         let third = samples(&mono);
         assert_eq!(third.len(), 100);
         assert_eq!(third[99], 2.099);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn queue_recorder_writes_the_queue_and_gives_it_back() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-queue-{}", std::process::id()));
+        let path = dir.join("resample.wav");
+        let (mut producer, consumer) = RingBuffer::new(1_000);
+        producer.push(9.0).unwrap();
+        let outputs = [RecordOutput {
+            path: path.clone(),
+            channels: 2..4,
+        }];
+        let recorder = QueueRecorder::start(consumer, 4, 48_000, &outputs).unwrap();
+        for n in 0..50 {
+            for c in 0..4 {
+                producer.push((c * 100 + n) as f32).unwrap();
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+        let (result, consumer) = recorder.finish();
+        let result = result.unwrap();
+        assert!(consumer.is_some());
+        assert_eq!(result.frames, 50);
+        let samples: Vec<f32> = hound::WavReader::open(&path)
+            .unwrap()
+            .into_samples()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(samples.len(), 100);
+        assert_eq!(&samples[..2], &[200.0, 300.0], "the old sample is gone");
         fs::remove_dir_all(&dir).unwrap();
     }
 

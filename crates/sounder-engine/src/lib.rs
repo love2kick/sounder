@@ -20,6 +20,7 @@ mod clip;
 mod devices;
 mod engine;
 mod graph;
+mod input;
 mod metronome;
 mod midi;
 mod midi_clock;
@@ -31,6 +32,7 @@ mod offline;
 mod plugins;
 mod preview;
 mod rack;
+mod resample;
 mod routing;
 mod scenes;
 mod session;
@@ -45,6 +47,7 @@ pub use engine::{
     MAX_FREQUENCY, MIN_FREQUENCY, Status, ToneParams,
 };
 pub use graph::{RenderGraph, compile, compile_with};
+pub use input::InputStats;
 pub use midi::{ALL_PORTS, MidiBytes, MidiClock, MidiMessage, NO_PORT, TimedMidi};
 pub use midi_clock::ClockSettings;
 pub use midi_fx::midi_effect_params;
@@ -53,6 +56,7 @@ pub use offline::{RenderSettings, render, render_with};
 pub use plugins::{
     MissingPlugin, NoPlugins, PluginProvider, instrument_model_params, model_params, plugin_params,
 };
+pub use resample::{MAX_RESAMPLE, ResampleSet, ResampleSource};
 pub use scenes::SceneStatus;
 pub use session::{FULL_VELOCITY, FinishedRecording, LaneStatus, Queued};
 pub use sounder_model::{

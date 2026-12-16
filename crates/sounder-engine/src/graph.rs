@@ -49,14 +49,14 @@ use std::time::Instant;
 
 use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
-use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TimeSignature};
+use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSignature};
 use sounder_dsp::{
     DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, Synth2, TransportInfo,
 };
 use sounder_model::{
-    ChannelTarget, ClipId, Crossfade, DeviceId, InstrumentKind, InstrumentModel, LaunchMode,
-    MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent, ReturnId, Tap,
-    TimelineContent, TrackId,
+    ChannelTarget, ClipId, Crossfade, DeviceId, ExternalInput, InstrumentKind, InstrumentModel,
+    LaunchMode, MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent,
+    ReturnId, Tap, TimelineContent, TrackId,
 };
 
 use crate::automation::{
@@ -151,12 +151,20 @@ struct InstrumentNode {
 
 /// The input of one graph block. All slices have one element for each frame.
 pub(crate) struct BlockInput<'a> {
+    /// The frames of the audio input device, interleaved, one frame for each
+    /// frame of the block. Empty if no input stream runs.
+    pub audio_in: &'a [f32],
+    /// The number of channels of `audio_in`.
+    pub audio_channels: usize,
     /// The transport state at each frame.
     pub transports: &'a [TransportFrame],
     /// The output time of each frame in nanoseconds of the MIDI clock.
     pub times: &'a [u64],
     /// The launch grid step in ticks, or `None` for launches at once.
     pub grid: Option<f64>,
+    /// The bar line that the grid steps count from: the start of the bars of
+    /// the time signature that plays.
+    pub bar_origin: f64,
     /// The time signature: it gives the grid of clips with their own launch grid.
     pub signature: TimeSignature,
     /// The MIDI input messages of the engine block, in time order. Their
@@ -168,6 +176,26 @@ pub(crate) struct BlockInput<'a> {
     pub clock_ports: u32,
     /// The index of the first frame of this graph block in the engine block.
     pub frame_offset: usize,
+}
+
+impl BlockInput<'_> {
+    /// Give the input device signal of `input` at frame `frame` of the block.
+    /// A channel that the device does not have falls back to channel 0, like
+    /// the recorder. A mono input plays on both sides.
+    fn device_frame(&self, frame: usize, input: ExternalInput) -> (f32, f32) {
+        let channels = self.audio_channels;
+        let Some(samples) = self.audio_in.get(frame * channels..(frame + 1) * channels) else {
+            return (0.0, 0.0);
+        };
+        let first = usize::from(input.first);
+        let left = if first < channels { first } else { 0 };
+        let right = if input.stereo && first + 1 < channels {
+            first + 1
+        } else {
+            left
+        };
+        (samples[left], samples[right])
+    }
 }
 
 /// The data of a block that all tracks read.
@@ -306,6 +334,11 @@ struct TrackNode {
     members: Box<[usize]>,
     /// The audio input: the graph index of the source track and the tap.
     audio_input: Option<(usize, Tap)>,
+    /// Tells if the instrument takes the audio input of the track ([`Instrument::takes_audio_input`]).
+    instrument_input: bool,
+    /// The channels of the input device that the track monitors, or `None`
+    /// for MIDI tracks, group tracks and tracks with an audio input.
+    device_input: Option<ExternalInput>,
     /// The signal of the members and of the audio input for each frame of the block.
     /// Empty if the track gets no signal from other tracks.
     ext_in: Box<[(f32, f32)]>,
@@ -515,6 +548,9 @@ pub fn compile_with(
                 }
             };
             let receives = !route.members.is_empty() || route.audio_input.is_some();
+            let instrument_input = instrument
+                .as_ref()
+                .is_some_and(|node| node.instrument.takes_audio_input());
             let crossfade = track.routing.crossfade;
             TrackNode {
                 id: track.id,
@@ -577,6 +613,12 @@ pub fn compile_with(
                 output_track: route.output,
                 members: route.members.clone().into_boxed_slice(),
                 audio_input: route.audio_input,
+                instrument_input,
+                device_input: (!track.is_midi()
+                    && !track.routing.group
+                    && !track.routing.resample
+                    && route.audio_input.is_none())
+                .then_some(track.routing.external),
                 ext_in: block(receives),
                 source_delay: DelayLine::new(route.source_delay as usize),
                 taps: Tap::ALL.map(|tap| block(routing.tap_used(index, tap))),
@@ -796,11 +838,21 @@ impl RenderGraph {
         }
     }
 
-    /// Use the changes of a tempo map. Make them with
-    /// [`sounder_model::SongModel::timeline`] and the start tempo and time
-    /// signature of the transport.
-    pub fn set_tempo_changes(&mut self, changes: &[TempoChange]) {
-        self.tempo_changes = changes.into();
+    /// Use a tempo map. Make it with [`sounder_model::SongModel::timeline`],
+    /// the start tempo and time signature of the transport and the sample
+    /// rate of the graph.
+    ///
+    /// The timeline clips find their frame position after a jump with the
+    /// map: a warped clip renders for the map, a clip without warp plays at
+    /// its own speed. Call this on the UI thread: it allocates.
+    pub fn set_tempo_timeline(&mut self, timeline: &TempoTimeline) {
+        self.tempo_changes = timeline.changes().into();
+        let shared = (!timeline.is_constant()).then(|| Arc::new(timeline.clone()));
+        for track in &mut self.tracks {
+            for (_, player) in &mut track.players {
+                player.set_tempo_timeline(shared.clone());
+            }
+        }
     }
 
     /// The changes of the tempo map.
@@ -1051,6 +1103,21 @@ impl RenderGraph {
             .any(|t| t.devices.has_device(device) || t.midi_fx.has_device(device))
             || self.returns.iter().any(|r| r.devices.has_device(device))
             || self.master_devices.has_device(device)
+    }
+
+    /// The signal of a track at a tap in the last block, or `None` if the
+    /// graph does not keep it. The post-mixer signal falls back to the direct
+    /// output of the track.
+    pub(crate) fn track_signal(&self, track: TrackId, tap: Tap) -> Option<&[(f32, f32)]> {
+        let node = self.tracks.iter().find(|t| t.id == track)?;
+        let signal = &node.taps[tap_slot(tap)];
+        if !signal.is_empty() {
+            Some(signal)
+        } else if tap == Tap::PostMixer {
+            Some(&node.direct_out)
+        } else {
+            None
+        }
     }
 
     fn track_mut(&mut self, track: TrackId) -> Option<&mut TrackNode> {
@@ -1813,9 +1880,12 @@ impl TrackNode {
             player.set_enabled(arrangement);
             player.next_frame(&ahead, &mut self.notes);
         }
-        let (session_left, session_right) =
-            self.session
-                .process(&ahead, input.grid, input.signature, &mut self.notes);
+        let (session_left, session_right) = self.session.process(
+            &ahead,
+            (input.grid, input.bar_origin),
+            input.signature,
+            &mut self.notes,
+        );
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
         }
@@ -1847,6 +1917,11 @@ impl TrackNode {
                 aux.fill((0.0, 0.0));
                 node.instrument.next_frame_aux(aux)
             }
+            Some(node) if self.instrument_input => {
+                // The instrument takes the audio input: the input is not mixed in.
+                let external = self.ext_in.get(frame).copied().unwrap_or((0.0, 0.0));
+                node.instrument.next_frame_input(external)
+            }
             Some(node) => node.instrument.next_frame(),
             None => (0.0, 0.0),
         };
@@ -1862,9 +1937,16 @@ impl TrackNode {
         if self.source_delay.frames() > 0 {
             (left, right) = self.source_delay.process(left, right);
         }
-        if let Some(external) = self.ext_in.get(frame) {
+        if let Some(external) = self.ext_in.get(frame).filter(|_| !self.instrument_input) {
             left += external.0;
             right += external.1;
+        }
+        if let Some(device) = self.device_input
+            && self.monitor.plays(self.armed)
+        {
+            let (in_left, in_right) = input.device_frame(frame, device);
+            left += in_left;
+            right += in_right;
         }
         self.chain[frame] = (left, right);
     }
@@ -2190,9 +2272,12 @@ mod tests {
                 .collect();
             let times = vec![0; count];
             let input = BlockInput {
+                audio_in: &[],
+                audio_channels: 0,
                 transports: &transports,
                 times: &times,
                 grid: None,
+                bar_origin: 0.0,
                 signature: transport.signature(),
                 midi_in: &[],
                 clock: &[],

@@ -118,7 +118,7 @@ pub fn render_with<E>(
         settings.time_signature,
     );
     let mut graph = compile_with(project, render.sample_rate, plugins);
-    graph.set_tempo_changes(timeline.changes());
+    graph.set_tempo_timeline(&timeline);
     engine.set_graph(graph);
 
     let range = render.range_frames_in(&timeline);

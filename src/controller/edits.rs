@@ -507,6 +507,7 @@ impl Controller {
         if let Some(model) = self.project.track_mut(track) {
             model.routing.external = input;
         }
+        self.rebuild_graph();
         Ok(())
     }
 

@@ -342,6 +342,7 @@ impl Controller {
         self.handle_sync();
         self.overdub_tick();
         self.handle_stream_events();
+        self.update_input_monitoring();
         while let Some(done) = self.importer.poll() {
             self.handle_import(done);
         }
@@ -548,9 +549,10 @@ impl Controller {
     ///
     /// Gives a message if the range is not valid.
     pub fn set_loop_bars(&mut self, start_bar: u64, bars: u64) -> Result<(), String> {
-        let signature = self.settings.time_signature;
-        let start = bar_to_ticks(start_bar, signature);
-        let end = start + (bars * u64::from(signature.ticks_per_bar())) as f64;
+        // The bars follow the time signature changes of the tempo map.
+        let map = self.tempo_timeline(48_000.0);
+        let start = map.bar_tick(start_bar);
+        let end = map.bar_tick(start_bar + bars);
         let range = LoopRange::new(start, end).ok_or("Incorrect loop range.")?;
         self.settings.loop_range = range;
         self.settings.loop_enabled = true;
@@ -1016,6 +1018,7 @@ impl Controller {
         let mut tempo_changed = false;
         while let Some(status) = audio.engine.pop_status() {
             match status {
+                Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
                 Status::Block(block) => {
                     self.load.add_block(block.load, Instant::now());
                     self.peak = self.peak.max(block.peak);
@@ -1369,6 +1372,11 @@ impl Controller {
 
     /// Send a command to the engine. If the output does not run, the next
     /// engine gets the state from `settings` and `project`.
+    /// The link of the audio input to the engine, or `None` if the output does not run.
+    fn input_link(&self) -> Option<Arc<sounder_core::input::InputLink>> {
+        self.audio.as_ref().map(|audio| audio.engine.input_link())
+    }
+
     fn send(&mut self, command: Command) {
         let Some(audio) = &mut self.audio else {
             return;

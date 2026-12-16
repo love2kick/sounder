@@ -11,11 +11,12 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sounder_core::buffer::AudioBuffer;
-use sounder_engine::{BlockStatus, LaneStatus, TrackId};
-use sounder_io::record::{AudioRecorder, RecordOutput, RecordingResult};
+use sounder_core::input::InputLink;
+use sounder_engine::{BlockStatus, LaneStatus, MAX_RESAMPLE, ResampleSet, ResampleSource, TrackId};
+use sounder_io::record::{AudioRecorder, QueueRecorder, RecordOutput, RecordingResult};
 use sounder_model::automation::lane_or_insert;
 use sounder_model::{
-    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource,
+    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource, ClipTempo,
     MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, Stretched,
     TimelineClip, TimelineContent, frames_per_tick,
 };
@@ -35,8 +36,19 @@ pub(super) struct TimelineState {
     /// Tells if the arrangement recording runs.
     pub(super) recording: bool,
     pub(super) recorder: Option<AudioRecorder>,
+    /// The input stream for the monitoring of audio tracks while no
+    /// recording runs, and the link that it feeds.
+    monitor: Option<(AudioRecorder, Arc<InputLink>)>,
+    /// Tells if the last start of the monitor stream failed. The next try
+    /// comes after the monitoring is off and on again.
+    monitor_failed: bool,
     /// The tracks that get the recorded audio, in the order of the recorder outputs.
     pub(super) record_tracks: Vec<TrackId>,
+    /// The resample recording of tracks with an input from another track or
+    /// from the master, and its tracks in the order of the outputs.
+    resample: Option<(QueueRecorder, Vec<TrackId>)>,
+    /// The play position of the first resampled frame, from the engine.
+    pub(super) resample_start: Option<f64>,
     /// The position where the recording started, in ticks.
     record_start: f64,
     /// The number of bars of the count-in before a recording from stop.
@@ -68,7 +80,11 @@ impl TimelineState {
             clipboard: None,
             recording: false,
             recorder: None,
+            monitor: None,
+            monitor_failed: false,
             record_tracks: Vec::new(),
+            resample: None,
+            resample_start: None,
             record_start: 0.0,
             count_in: 0,
             punch_in: false,
@@ -470,9 +486,9 @@ impl Controller {
     /// Start the render of each clip with warp or a transpose that has no
     /// audio for its settings and the current tempo.
     pub(super) fn refresh_warp(&mut self) {
-        // A warped clip follows the tempo at its start (see the tempo map notes).
+        // A warped clip follows the tempo map over its length.
         let timeline = self.tempo_timeline(48_000.0);
-        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip, f64)> = self
+        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip, ClipTempo)> = self
             .project
             .tracks()
             .iter()
@@ -484,20 +500,20 @@ impl Controller {
                 let ClipSource::Memory(buffer) = &audio.clip.source else {
                     return None;
                 };
-                let tempo = timeline.tempo_at(clip.start());
-                (audio.needs_render() && !audio.is_rendered(tempo) && buffer.frames() > 0)
+                let tempo = audio.clip_tempo(&timeline, clip.start());
+                (audio.needs_render() && !audio.is_rendered(&tempo) && buffer.frames() > 0)
                     .then(|| (clip.id, Arc::clone(buffer), audio.clone(), tempo))
             })
             .collect();
         for (clip, original, audio, tempo) in jobs {
-            let key = (clip, tempo.to_bits(), audio.render_key());
+            let key = (clip, tempo.key(), audio.render_key());
             if self.timeline.warp_pending.contains(&key) {
                 continue;
             }
             self.timeline.warp_pending.push(key);
             let done = self.timeline.warp_tx.clone();
             thread::spawn(move || {
-                let stretched = crate::warp_render::render(&audio, &original, tempo);
+                let stretched = crate::warp_render::render(&audio, &original, &tempo);
                 // The receiver is gone only when Sounder stops.
                 let _ = done.send(WarpDone {
                     clip,
@@ -519,15 +535,17 @@ impl Controller {
             } = done;
             self.timeline
                 .warp_pending
-                .retain(|key| *key != (clip, stretched.tempo.to_bits(), stretched.key));
+                .retain(|key| *key != (clip, stretched.tempo.key(), stretched.key));
             let original = ClipSource::Memory(original);
-            let tempo = self.settings.tempo;
+            let timeline = self.tempo_timeline(48_000.0);
             // A render for an old tempo or old settings is not used: a newer render comes.
             self.apply_everywhere(|project| {
                 project.change_clip(clip, |clip| {
+                    let start = clip.start();
                     if let TimelineContent::Audio(audio) = &mut clip.content
                         && audio.render_key() == stretched.key
-                        && (audio.warp.is_none() || stretched.tempo == tempo)
+                        && (audio.warp.is_none()
+                            || stretched.tempo == audio.clip_tempo(&timeline, start))
                         && audio.clip.source.same_data(&original)
                     {
                         audio.stretched = Some(stretched.clone());
@@ -543,10 +561,10 @@ impl Controller {
 
     // --- Arrangement recording ---
 
-    /// Give the tempo (BPM) at the start of a clip that starts at `start` (ticks).
-    /// A warped clip plays at this tempo.
-    pub fn clip_tempo(&self, start: f64) -> f64 {
-        self.tempo_timeline(48_000.0).tempo_at(start)
+    /// Give the project tempo over an audio clip that starts at `start`
+    /// (ticks). A warped clip renders for it.
+    pub fn clip_tempo(&self, audio: &AudioTimelineClip, start: f64) -> ClipTempo {
+        audio.clip_tempo(&self.tempo_timeline(48_000.0), start)
     }
 
     /// Set the folder for new audio recordings.
@@ -562,6 +580,60 @@ impl Controller {
     /// Tell if the arrangement recording runs.
     pub fn is_arrangement_recording(&self) -> bool {
         self.timeline.recording
+    }
+
+    /// Tell if an audio track plays the input device now: it monitors
+    /// ("In", or "Auto" and armed) and takes the input device channels.
+    fn monitors_input(&self) -> bool {
+        self.project.tracks().iter().any(|t| {
+            !t.is_midi()
+                && !t.routing.group
+                && !t.routing.resample
+                && t.routing.audio_input.is_none()
+                && t.monitor.plays(t.armed)
+        })
+    }
+
+    /// Start or stop the input stream for the monitoring of audio tracks.
+    ///
+    /// The stream runs while an audio track monitors the input and no
+    /// recording runs (the recorder feeds the monitoring itself). A new
+    /// engine (after an output restart) gets a new stream.
+    pub(super) fn update_input_monitoring(&mut self) {
+        let link = self.input_link();
+        let wanted = self.monitors_input() && self.timeline.recorder.is_none();
+        let current = self
+            .timeline
+            .monitor
+            .as_ref()
+            .is_some_and(|(_, used)| link.as_ref().is_some_and(|l| Arc::ptr_eq(l, used)));
+        if !wanted {
+            self.timeline.monitor = None;
+            self.timeline.monitor_failed = false;
+            return;
+        }
+        if current || self.timeline.monitor_failed {
+            return;
+        }
+        self.timeline.monitor = None;
+        let Some(link) = link else {
+            return;
+        };
+        match AudioRecorder::start(
+            self.timeline.input_device.as_deref(),
+            &[],
+            self.midi.clock().origin(),
+            Some(Arc::clone(&link)),
+        ) {
+            Ok(stream) => self.timeline.monitor = Some((stream, link)),
+            Err(error) => {
+                self.timeline.monitor_failed = true;
+                self.notice(
+                    NoticeKind::Error,
+                    format!("Cannot start the audio input for the monitoring: {error}."),
+                );
+            }
+        }
     }
 
     /// Start or stop the arrangement recording.
@@ -592,9 +664,16 @@ impl Controller {
             .project
             .tracks()
             .iter()
-            .filter(|t| t.armed && !t.is_midi())
+            .filter(|t| {
+                t.armed
+                    && !t.is_midi()
+                    && !t.routing.group
+                    && !t.routing.resample
+                    && t.routing.audio_input.is_none()
+            })
             .map(|t| t.id)
             .collect();
+        self.start_resample()?;
         if !tracks.is_empty() {
             self.timeline.takes += 1;
             let take = self.timeline.takes;
@@ -606,10 +685,13 @@ impl Controller {
                     channels: track.routing.external.channels(),
                 })
                 .collect();
+            // The recorder feeds the monitoring too: one stream for each device.
+            self.timeline.monitor = None;
             let recorder = AudioRecorder::start(
                 self.timeline.input_device.as_deref(),
                 &outputs,
                 self.midi.clock().origin(),
+                self.input_link(),
             )
             .map_err(|error| format!("Cannot start the audio input: {error}."))?;
             self.notice(
@@ -739,6 +821,7 @@ impl Controller {
             self.capture_clip(track, capture, end);
         }
         self.end_midi_take(end);
+        self.end_resample();
         let Some(recorder) = self.timeline.recorder.take() else {
             return;
         };
@@ -748,6 +831,122 @@ impl Controller {
                 NoticeKind::Error,
                 format!("Cannot write the recording: {error}."),
             ),
+        }
+    }
+
+    /// Start the resample recording of the armed audio tracks with an input
+    /// from another track or from the master, if there are some.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for more than [`MAX_RESAMPLE`] tracks, or if a file cannot be made.
+    fn start_resample(&mut self) -> Result<(), String> {
+        let sources: Vec<(TrackId, ResampleSource)> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.armed && !t.is_midi() && !t.routing.group)
+            .filter_map(|t| {
+                let source = if t.routing.resample {
+                    ResampleSource::Master
+                } else {
+                    let input = t.routing.audio_input?;
+                    ResampleSource::Track(input.track, input.tap)
+                };
+                Some((t.id, source))
+            })
+            .collect();
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let kinds: Vec<ResampleSource> = sources.iter().map(|&(_, s)| s).collect();
+        let set = ResampleSet::new(&kinds).ok_or_else(|| {
+            format!("At most {MAX_RESAMPLE} tracks can record an input from other tracks.")
+        })?;
+        let rate = self.sample_rate().ok_or("The audio output does not run.")?;
+        let consumer = self
+            .audio
+            .as_mut()
+            .and_then(|audio| audio.engine.take_resample())
+            .ok_or("A resample recording runs already.")?;
+        self.timeline.takes += 1;
+        let take = self.timeline.takes;
+        let outputs: Vec<RecordOutput> = sources
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &(id, _))| {
+                let track = self.project.track(id)?;
+                Some(RecordOutput {
+                    path: self.timeline.record_dir.join(take_name(take, &track.name)),
+                    channels: index * 2..index * 2 + 2,
+                })
+            })
+            .collect();
+        let channels = (sources.len() * 2) as u16;
+        let recorder = QueueRecorder::start(consumer, channels, rate, &outputs)
+            .map_err(|error| format!("Cannot start the resample recording: {error}."))?;
+        self.timeline.resample_start = None;
+        self.timeline.resample = Some((recorder, sources.iter().map(|&(id, _)| id).collect()));
+        self.send(sounder_engine::Command::Resample(set));
+        Ok(())
+    }
+
+    /// End the resample recording and put its files on the timeline.
+    fn end_resample(&mut self) {
+        let Some((recorder, tracks)) = self.timeline.resample.take() else {
+            return;
+        };
+        self.send(sounder_engine::Command::Resample(ResampleSet::default()));
+        let (result, consumer) = recorder.finish();
+        if let (Some(consumer), Some(audio)) = (consumer, self.audio.as_mut()) {
+            audio.engine.put_resample(consumer);
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                self.notice(
+                    NoticeKind::Error,
+                    format!("Cannot write the resample recording: {error}."),
+                );
+                return;
+            }
+        };
+        let (Some(tick), Some(rate)) = (self.timeline.resample_start.take(), self.sample_rate())
+        else {
+            self.notice(
+                NoticeKind::Error,
+                "The resample recording has no audio.".into(),
+            );
+            return;
+        };
+        if result.frames == 0 {
+            self.notice(
+                NoticeKind::Error,
+                "The resample recording has no audio.".into(),
+            );
+            return;
+        }
+        let spt = self.timeline_spt();
+        let settings = &self.settings;
+        let placements = take_placements(
+            Take {
+                tick,
+                length: result.frames as f64 / spt,
+                record_start: self.timeline.record_start,
+            },
+            (settings.loop_range.start(), settings.loop_range.end()),
+            settings.loop_enabled,
+            (self.timeline.punch_in, self.timeline.punch_out),
+            spt / f64::from(rate),
+        );
+        for (track, path) in tracks.into_iter().zip(result.paths) {
+            let kind = ImportKind::Place {
+                track,
+                placements: placements.clone(),
+                replace: true,
+                takes: true,
+            };
+            self.importer.start(path, kind, rate);
         }
     }
 
@@ -1083,6 +1282,8 @@ mod tests {
             samples_per_tick: 25.0,
             load: 0.0,
             count_in: 0,
+            input: Default::default(),
+            resample_dropped: 0,
         }
     }
 

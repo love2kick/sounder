@@ -167,7 +167,11 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Ungroup(group) => controller.ungroup(group),
         ConsoleCommand::Fold(group, folded) => controller.set_folded(group, folded),
         ConsoleCommand::Output(track, output) => controller.set_track_output(track, output),
+        ConsoleCommand::Input(track, None) => controller
+            .set_audio_input(track, None)
+            .and_then(|()| controller.set_resample(track, false)),
         ConsoleCommand::Input(track, input) => controller.set_audio_input(track, input),
+        ConsoleCommand::Resample(track, on) => controller.set_resample(track, on),
         ConsoleCommand::Sidechain(device, sidechain) => controller.set_sidechain(device, sidechain),
         ConsoleCommand::TrackDelay(track, ms) => controller.set_track_delay(track, ms),
         ConsoleCommand::Crossfade(track, side) => controller.set_crossfade(track, side),

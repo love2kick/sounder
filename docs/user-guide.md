@@ -688,8 +688,12 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 - MIDI clips, automation, the metronome, the launch grid and the MIDI clock
   follow the tempo map. The export uses the tempo map.
 - An audio clip that is not warped plays at its own speed. A warped audio
-  clip plays at the tempo at its start: if the tempo changes inside the
-  clip, split the clip at the change.
+  clip follows all tempo changes inside it: Sounder renders it again after
+  each change of the tempo map. A jump into an audio clip after a tempo
+  change starts at the correct place.
+- The snap of the Arrangement view and the loop range in bars follow the time
+  signature changes: the grid counts from the bar line where a time signature
+  starts. The launch grid of the session clips and scenes does the same.
 
 ### Capture MIDI
 
@@ -764,6 +768,20 @@ transients (thin lines) and the warp markers (yellow).
 - **Input channels** (right-click a track header → Routing): the channels of
   the audio input device that the track records. Each armed track gets its own
   file.
+- **Monitor** (right-click a track header → Routing → Monitor): an audio track
+  plays the input channels through its devices. "In" plays them always,
+  "Auto" only when the track is armed, "Off" never. Sounder opens the input
+  device when a track monitors, and uses one input stream for the monitoring
+  and the recording.
+- The monitoring has the latency of the input device, a reserve of about
+  10 ms and the output latency. The reserve grows after a gap in the input.
+  Sounder corrects the clock drift between the input and the output device:
+  it skips or repeats one frame when the reserve changes.
+- **Resample:** set the audio input of an armed audio track to another track,
+  or to "Resampling (master output)" (Routing → Audio input). The arrangement
+  recording then records that signal into a clip, not the input device. At
+  most 4 tracks resample at the same time. A track that resamples the master
+  does not play it, so there is no feedback.
 
 ## 6. Mixer
 
@@ -805,7 +823,9 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Arm all MIDI tracks | Arm the MIDI tracks inside the group. |
 | Ungroup | Remove the group track. Its tracks send their output to the output of the group. |
 | Output | Send the output to the master, to a group track or to an audio track. |
-| Audio input | Take the signal of another track (Pre FX, Post FX or Post mixer) as the input of an audio track. |
+| Audio input | Take the signal of another track (Pre FX, Post FX or Post mixer), or the master output ("Resampling"), as the input of an audio track. A MIDI track with a plugin instrument can take an audio input too: see below. |
+| Input channels | The channels of the audio input device for the recording and the monitoring. |
+| Monitor | When an audio track plays its input channels: In, Auto or Off. |
 | Crossfader | Put the track on side A or side B of the crossfader. |
 | Render | Bounce to new track, Freeze, Flatten and Unfreeze. See below. |
 
@@ -816,6 +836,10 @@ Right-click a track header or a mixer strip, then open **Routing**:
 - An audio input plays when the monitor of the track is "In", or "Auto" and
   the track is armed. Use it to record the signal of another track
   (resample). Sounder does not delay an audio input for the latency.
+- A plugin instrument with an audio input port (for example a vocoder or a
+  synth with a side-chain input) gets the audio input of its MIDI track. The
+  input then does not go to the output of the track. A plugin in its own
+  process does not get the input yet.
 - Sounder refuses a change that makes a loop, for example a group that sends
   its output into one of its own tracks. A message tells which track is in
   the loop.
@@ -2395,6 +2419,7 @@ Tracks:
 | `fold <GROUP> on\|off`    | Hide or show the tracks of a group. |
 | `output <TRACK> master\|<TRACK>` | Send the output of a track to the master or to a track. |
 | `input <TRACK> off\|<TRACK> [TAP]` | Set the audio input of a track. TAP is `pre`, `post` or `mixer` (default). |
+| `input <TRACK> master` | Record the master output on the armed audio track (resampling). |
 | `sidechain <DEVICE> off\|<TRACK> [TAP]` | Set the side-chain of a compressor, a gate, a glue compressor or a vocoder. |
 | `trackdelay <TRACK> <MS>` | Set the track delay in milliseconds. |
 | `xfade <TRACK> a\|b\|off` | Put a track on a side of the crossfader. |
@@ -2544,7 +2569,7 @@ MIDI:
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |
 | `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |
 | `arm <TRACK> on\|off`            | Arm a track for recording. More than one track can be armed. |
-| `monitor <TRACK> in\|auto\|off`  | Play the MIDI input always, when armed, or never.        |
+| `monitor <TRACK> in\|auto\|off`  | Play the input (MIDI or input channels) always, when armed, or never. |
 | `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all\|mpe]` | Set the MIDI input port and channel of a track. `mpe`: an MPE controller. |
 | `midiroute <TRACK> out off\|all\|<N> [CH]` | Set the MIDI output port and channel of a track. |
 | `sendout <TRACK> on\|off`        | Send the MIDI of a track to all output ports on channel 1, or stop it. |

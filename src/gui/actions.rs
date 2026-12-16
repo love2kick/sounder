@@ -893,6 +893,8 @@ pub enum RoutingAction {
     Output(TrackId, Option<TrackId>),
     /// Set or remove the audio input of a track.
     Input(TrackId, Option<sounder_model::AudioInput>),
+    /// Take the master output as the input of an audio track, or stop it.
+    Resample(TrackId, bool),
     /// Set or remove the side-chain input of a device.
     Sidechain(sounder_engine::DeviceId, Option<sounder_model::Sidechain>),
     /// Set the track delay in milliseconds.
@@ -919,6 +921,7 @@ impl RoutingAction {
             Self::ArmGroup(group, armed) => controller.arm_group(group, armed),
             Self::Output(track, output) => controller.set_track_output(track, output),
             Self::Input(track, input) => controller.set_audio_input(track, input),
+            Self::Resample(track, on) => controller.set_resample(track, on),
             Self::Sidechain(device, sidechain) => controller.set_sidechain(device, sidechain),
             Self::Delay(track, ms) => controller.set_track_delay(track, ms),
             Self::Crossfade(track, side) => controller.set_crossfade(track, side),

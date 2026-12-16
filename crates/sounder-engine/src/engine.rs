@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::buffer::AudioBuffer;
+use sounder_core::input::InputLink;
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
@@ -14,6 +15,7 @@ use sounder_model::{
 use crate::clip::TransportFrame;
 use crate::devices::DeviceMeter;
 use crate::graph::{BlockInput, InstrumentMeter, MAX_BLOCK, RenderGraph};
+use crate::input::{InputReader, InputStats};
 use crate::metronome::{CountIn, Metronome};
 use crate::midi::{
     INPUT_CAPACITY, MidiClock, MidiMessage, ScheduledMidi, TimedMidi, input_frame, output_time,
@@ -21,6 +23,7 @@ use crate::midi::{
 use crate::midi_clock::{ClockOut, ClockSettings};
 use crate::mixer::{ChannelParam, MeterLevels};
 use crate::preview::Preview;
+use crate::resample::{ResampleSet, Resampler};
 use crate::scenes::{SceneEvent, ScenePlayer, SceneStatus};
 use crate::session::{FinishedRecording, LaneStatus, next_step};
 use crate::transport::{LoopRange, Transport};
@@ -169,6 +172,9 @@ pub enum Command {
     /// queue ([`EngineHandle::read_instrument_scope`]), or stop it (`None`).
     /// The engine keeps the track after each graph swap.
     SetInstrumentScope(Option<TrackId>),
+    /// Write the signal of these sources into the resample queue while the
+    /// transport plays. An empty set stops it. See [`EngineHandle::take_resample`].
+    Resample(ResampleSet),
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
     TrackNote(TrackId, u8, u8),
@@ -207,6 +213,9 @@ pub enum Status {
     Device(DeviceId, DeviceStatus),
     /// The meter values of the instrument of a MIDI track over the last meter interval.
     Instrument(TrackId, InstrumentStatus),
+    /// A resample recording wrote its first frame: the play position of
+    /// that frame in ticks.
+    ResampleStarted(f64),
 }
 
 /// The meter values of an effect device for the UI thread.
@@ -257,6 +266,10 @@ pub struct BlockStatus {
     /// The beats of the count-in that are left at the end of the block,
     /// with the beat that plays: 0 when no count-in runs.
     pub count_in: u32,
+    /// The counters of the audio input for the monitoring.
+    pub input: InputStats,
+    /// The frames that the current resample recording lost: the writer was too slow.
+    pub resample_dropped: u64,
 }
 
 /// The parameters of the test tone.
@@ -330,9 +343,31 @@ pub struct EngineHandle {
     returned: Consumer<Box<RenderGraph>>,
     midi_input: Option<Producer<TimedMidi>>,
     midi_output: Option<Consumer<TimedMidi>>,
+    input_link: Arc<InputLink>,
+    resample: Option<Consumer<f32>>,
 }
 
 impl EngineHandle {
+    /// Take the reader side of the resample queue for a writer. The second
+    /// call gives `None` until [`EngineHandle::put_resample`] gives it back.
+    ///
+    /// The queue has one stereo pair for each source of [`Command::Resample`],
+    /// frame-major, at the engine sample rate.
+    pub fn take_resample(&mut self) -> Option<Consumer<f32>> {
+        self.resample.take()
+    }
+
+    /// Give back the reader side of the resample queue after a recording.
+    pub fn put_resample(&mut self, consumer: Consumer<f32>) {
+        self.resample = Some(consumer);
+    }
+
+    /// The link for the audio input stream: the input callback writes into
+    /// it, and the engine monitors the input of the tracks from it.
+    pub fn input_link(&self) -> Arc<InputLink> {
+        Arc::clone(&self.input_link)
+    }
+
     /// Send a command to the engine.
     ///
     /// # Errors
@@ -445,6 +480,9 @@ pub struct Engine {
     instrument_scope: Option<Producer<f32>>,
     /// The track whose instrument fills the instrument scope queue.
     scope_track: Option<TrackId>,
+    /// The audio input for the input monitoring.
+    input: InputReader,
+    resampler: Resampler,
 }
 
 impl Engine {
@@ -460,6 +498,8 @@ impl Engine {
         let (midi_output_tx, midi_output_rx) = RingBuffer::new(MIDI_QUEUE_CAPACITY);
         let (scope_tx, scope_rx) = RingBuffer::new(SCOPE_CAPACITY);
         let (instrument_scope_tx, instrument_scope_rx) = RingBuffer::new(SCOPE_CAPACITY);
+        let (input_link, input_rx) = InputLink::new();
+        let (resample_tx, resample_rx) = crate::resample::queue();
         let ramp = SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate);
         let max_frequency = MAX_FREQUENCY.min(sample_rate * MAX_FREQUENCY_RATIO);
         let tone = settings.tone;
@@ -526,6 +566,8 @@ impl Engine {
             scope_device: None,
             instrument_scope: Some(instrument_scope_tx),
             scope_track: None,
+            input: InputReader::new(Arc::clone(&input_link), input_rx),
+            resampler: Resampler::new(resample_tx),
         };
         engine.volume.set_target(tone.volume.clamp(0.0, 1.0));
 
@@ -537,6 +579,8 @@ impl Engine {
             returned: returned_rx,
             midi_input: Some(midi_input_tx),
             midi_output: Some(midi_output_rx),
+            input_link,
+            resample: Some(resample_rx),
         };
         (engine, handle)
     }
@@ -657,10 +701,14 @@ impl Engine {
                     * self.volume.next_value();
                 self.block_mono[frame] = tone + self.metronome.next_sample();
             }
+            let (audio_in, audio_channels) = self.input.read(count);
             let input = BlockInput {
+                audio_in,
+                audio_channels,
                 transports: &self.block_transports[..count],
                 times: &self.block_times[..count],
                 grid,
+                bar_origin: self.transport.bar_origin(),
                 signature: self.transport.signature(),
                 midi_in: &self.scheduled[..scheduled],
                 clock: &self.block_clock[..clock_count],
@@ -673,6 +721,14 @@ impl Engine {
                 &mut self.midi_output,
                 self.pool.as_deref(),
             );
+            let playing = self.block_transports[0].playing;
+            if self
+                .resampler
+                .write(&self.graph, &self.block_mix[..count], playing)
+            {
+                let position = self.block_transports[0].position;
+                let _ = self.status.push(Status::ResampleStarted(position));
+            }
             let status = &mut self.status;
             self.graph.take_recorded(|track, event| {
                 let _ = status.push(Status::Recorded(track, event));
@@ -716,6 +772,8 @@ impl Engine {
             samples_per_tick,
             load,
             count_in: self.count_in.as_ref().map_or(0, CountIn::beats_left),
+            input: self.input.stats(),
+            resample_dropped: self.resampler.dropped(),
         }));
 
         let status = &mut self.status;
@@ -846,6 +904,7 @@ impl Engine {
                         self.place_scope(scope);
                     }
                 }
+                Command::Resample(set) => self.resampler.set(set),
                 Command::SetInstrumentScope(track) => {
                     self.scope_track = track;
                     if let Some(scope) = self
@@ -967,7 +1026,7 @@ impl Engine {
         let tick = if now {
             position
         } else {
-            next_step(position, self.grid())
+            next_step(position, self.grid(), self.transport.bar_origin())
         };
         let generation = self.transport.generation();
         self.graph.launch_scene(scene, tick, generation, velocity);
@@ -981,7 +1040,7 @@ impl Engine {
             && self.scenes.is_due(
                 self.transport.position(),
                 self.transport.generation(),
-                self.grid(),
+                (self.grid(), self.transport.bar_origin()),
             )
     }
 
@@ -1434,6 +1493,50 @@ mod tests {
         handle.send(Command::SwapGraph(graph)).unwrap();
         handle.send(Command::Play).unwrap();
         assert_eq!(last_stereo_frame(&mut engine, 10), (0.375, -0.375));
+    }
+
+    #[test]
+    fn resample_writes_track_and_master_while_playing() {
+        use crate::resample::{ResampleSet, ResampleSource};
+
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_limiter_enabled(false);
+        engine.set_graph(crate::graph::compile(
+            &constant_project(&[0.25, 0.125]),
+            48_000,
+        ));
+        let mut queue = handle.take_resample().unwrap();
+        assert!(handle.take_resample().is_none());
+        let set = ResampleSet::new(&[
+            ResampleSource::Track(TrackId(2), sounder_model::Tap::PostMixer),
+            ResampleSource::Master,
+        ])
+        .unwrap();
+        handle.send(Command::Resample(set)).unwrap();
+        last_stereo_frame(&mut engine, 2);
+        assert_eq!(queue.slots(), 0, "nothing while the transport stops");
+        handle.send(Command::Play).unwrap();
+        assert_no_alloc::assert_no_alloc(|| last_stereo_frame(&mut engine, 10));
+        assert_eq!(queue.slots(), 10 * BLOCK_FRAMES * 4);
+        let started = std::iter::from_fn(|| handle.pop_status())
+            .filter(|s| matches!(s, Status::ResampleStarted(_)))
+            .count();
+        assert_eq!(started, 1);
+        // Skip the start of the play: the clips start with a short ramp.
+        let frame: Vec<f32> = (0..4 * BLOCK_FRAMES * 4)
+            .map(|_| queue.pop().unwrap())
+            .collect();
+        assert_eq!(&frame[frame.len() - 4..], &[0.125, -0.125, 0.375, -0.375]);
+        handle
+            .send(Command::Resample(ResampleSet::default()))
+            .unwrap();
+        last_stereo_frame(&mut engine, 2);
+        assert_eq!(
+            queue.slots(),
+            6 * BLOCK_FRAMES * 4,
+            "no new frames after the stop"
+        );
+        handle.put_resample(queue);
     }
 
     #[test]
@@ -1955,6 +2058,45 @@ mod tests {
             .filter(|s| matches!(s, Status::Recorded(..)))
             .count();
         assert_eq!(recorded, 1);
+    }
+
+    #[test]
+    fn audio_track_monitors_the_input_device() {
+        let mut project = sounder_model::Project::new();
+        let track = project.add_track("vocal");
+        project.track_mut(track).unwrap().routing.external = sounder_model::ExternalInput {
+            first: 1,
+            stereo: false,
+        };
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_limiter_enabled(false);
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let link = handle.input_link();
+        link.set_format(2, 48_000);
+        // Channel 1 has 0.25, channel 2 has 0.5.
+        let push = |frames: usize| assert!(link.push(frames * 2, |i| [0.25, 0.5][i % 2]));
+        let mut block = vec![0.0; 480 * 2];
+        // The reader drops the samples of a new stream format and then waits
+        // for its reserve: run some blocks for each state.
+        let mut run = |engine: &mut Engine| {
+            for _ in 0..4 {
+                push(480);
+                engine.process(&mut block, 2);
+            }
+            (block[958], block[959])
+        };
+        assert_eq!(run(&mut engine), (0.0, 0.0), "Auto: not armed, no input");
+        handle.send(Command::SetArmed(track, true)).unwrap();
+        let (left, right) = run(&mut engine);
+        assert!(
+            (left - 0.5).abs() < 0.01 && (right - 0.5).abs() < 0.01,
+            "{left} {right}"
+        );
+        handle
+            .send(Command::SetMonitor(track, Monitor::Off))
+            .unwrap();
+        assert_eq!(run(&mut engine), (0.0, 0.0), "Off: armed, no input");
+        assert!(assert_no_alloc::assert_no_alloc(|| run(&mut engine)) == (0.0, 0.0));
     }
 
     #[test]

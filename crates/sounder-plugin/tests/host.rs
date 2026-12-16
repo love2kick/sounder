@@ -305,3 +305,22 @@ fn unknown_plugin() -> PluginRef {
         format: Default::default(),
     }
 }
+
+#[test]
+fn instrument_with_an_input_port_takes_the_audio_input() {
+    let mut host = host();
+    let sine = instrument(&mut host, SINE_ID);
+    assert!(!host.instrument(TrackId(1), &sine, RATE).takes_audio_input());
+    // The gain plugin has an input port: as an instrument it gets the track input.
+    let model = instrument(&mut host, GAIN_ID);
+    let mut plugin = host.instrument(TrackId(2), &model, RATE);
+    assert!(plugin.takes_audio_input());
+    let out: Vec<f32> = (0..BLOCK_FRAMES * 4)
+        .map(|_| plugin.next_frame_input((0.5, 0.5)).0)
+        .collect();
+    assert!(
+        (out[BLOCK_FRAMES * 3] - 0.5).abs() < 1e-3,
+        "{}",
+        out[BLOCK_FRAMES * 3]
+    );
+}

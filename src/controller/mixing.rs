@@ -172,6 +172,15 @@ impl Controller {
         self.routing_edit("Audio input", |project| project.set_audio_input(id, input))
     }
 
+    /// Let an audio track take the master output as its input (resampling), or stop it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the change is not possible (see [`Project::set_resample`]).
+    pub fn set_resample(&mut self, id: TrackId, on: bool) -> Result<(), String> {
+        self.routing_edit("Resampling", |project| project.set_resample(id, on))
+    }
+
     /// Set the side-chain input of a compressor or a gate, or remove it (`None`).
     ///
     /// # Errors

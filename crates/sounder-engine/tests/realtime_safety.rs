@@ -623,7 +623,7 @@ fn timeline_project() -> Project {
     let mut warped = AudioTimelineClip::new(memory_clip());
     warped.warp = Some(240.0);
     warped.stretched = Some(Stretched {
-        tempo: 120.0,
+        tempo: sounder_model::ClipTempo::constant(120.0),
         key: warped.render_key(),
         source: ClipSource::Memory(Arc::new(stretched)),
     });
@@ -829,7 +829,7 @@ fn automation_and_note_edits_need_no_allocation() {
                     sounder_core::time::TimeSignature::default(),
                 );
                 let mut graph = compile(&project, 48_000);
-                graph.set_tempo_changes(timeline.changes());
+                graph.set_tempo_timeline(&timeline);
                 handle.send(Command::SwapGraph(graph)).unwrap();
             }
             150 => handle.send(Command::BackToArrangement).unwrap(),

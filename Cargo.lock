@@ -4345,6 +4345,7 @@ dependencies = [
 name = "sounder-core"
 version = "0.5.0"
 dependencies = [
+ "rtrb",
  "serde",
 ]
 

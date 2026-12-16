@@ -720,13 +720,14 @@ impl SessionLane {
     /// Process one frame: fire a follow action or a pending action that is due
     /// and mix the slot clips.
     ///
-    /// `grid` is the global launch grid step in ticks, `signature` gives the
-    /// grid of a clip with its own launch grid. MIDI clips add their note
+    /// `grid` is the global launch grid: the step in ticks and the bar line
+    /// that the steps count from. `signature` gives the grid of a clip with
+    /// its own launch grid. MIDI clips add their note
     /// events to `notes`.
     pub(crate) fn process(
         &mut self,
         transport: &TransportFrame,
-        grid: Option<f64>,
+        (grid, origin): (Option<f64>, f64),
         signature: TimeSignature,
         notes: &mut NoteBuffer,
     ) -> (f32, f32) {
@@ -743,7 +744,7 @@ impl SessionLane {
         self.transport_playing = transport.playing;
         if transport.playing {
             self.update_follow(transport, grid);
-            self.update_pending(transport, grid, signature);
+            self.update_pending(transport, (grid, origin), signature);
         }
 
         let mut out = (0.0, 0.0);
@@ -892,7 +893,7 @@ impl SessionLane {
     fn update_pending(
         &mut self,
         transport: &TransportFrame,
-        grid: Option<f64>,
+        (grid, origin): (Option<f64>, f64),
         signature: TimeSignature,
     ) {
         let Some(pending) = self.pending.as_mut() else {
@@ -907,7 +908,7 @@ impl SessionLane {
             FireAt::Tick(tick, generation) if generation == transport.generation => tick,
             // A new step, or the position jumped: use the next step after the position.
             FireAt::NextStep | FireAt::Tick(..) => {
-                let tick = next_step(position, grid);
+                let tick = next_step(position, grid, origin);
                 pending.at = FireAt::Tick(tick, transport.generation);
                 tick
             }
@@ -1077,9 +1078,9 @@ struct Launch {
 }
 
 /// Give the first grid step at or after `position`. No grid gives `position`.
-pub(crate) fn next_step(position: f64, grid: Option<f64>) -> f64 {
+pub(crate) fn next_step(position: f64, grid: Option<f64>, origin: f64) -> f64 {
     match grid {
-        Some(step) => ((position - GRID_EPSILON) / step).ceil().max(0.0) * step,
+        Some(step) => origin + ((position - origin - GRID_EPSILON) / step).ceil().max(0.0) * step,
         None => position,
     }
 }
@@ -1165,7 +1166,12 @@ mod tests {
         let mut events = Vec::new();
         for n in 0..samples {
             let mut notes = NoteBuffer::default();
-            lane.process(&frame_of(t), grid, TimeSignature::default(), &mut notes);
+            lane.process(
+                &frame_of(t),
+                (grid, 0.0),
+                TimeSignature::default(),
+                &mut notes,
+            );
             events.extend(notes.events().iter().filter_map(|e| match *e {
                 MidiEvent::NoteOn { pitch, velocity } => Some((n, pitch, velocity)),
                 MidiEvent::NoteOff { pitch } => Some((n, pitch, 0)),
@@ -1220,7 +1226,7 @@ mod tests {
             .map(|_| {
                 let out = lane.process(
                     &frame_of(t),
-                    grid,
+                    (grid, 0.0),
                     TimeSignature::default(),
                     &mut NoteBuffer::default(),
                 );
@@ -1542,10 +1548,12 @@ mod tests {
 
     #[test]
     fn next_step_rounds_up_to_grid() {
-        assert_eq!(next_step(0.0, Some(960.0)), 0.0);
-        assert_eq!(next_step(1.0, Some(960.0)), 960.0);
-        assert_eq!(next_step(960.0 - 1e-9, Some(960.0)), 960.0);
-        assert_eq!(next_step(123.4, None), 123.4);
+        assert_eq!(next_step(0.0, Some(960.0), 0.0), 0.0);
+        assert_eq!(next_step(1.0, Some(960.0), 0.0), 960.0);
+        assert_eq!(next_step(960.0 - 1e-9, Some(960.0), 0.0), 960.0);
+        assert_eq!(next_step(123.4, None, 0.0), 123.4);
+        // After a 3/4 bar from tick 2880, 4/4 bars count from there.
+        assert_eq!(next_step(3_000.0, Some(3_840.0), 2_880.0), 6_720.0);
     }
 
     #[test]

@@ -327,7 +327,7 @@ pub fn memory_project(
     let mut copy = project.clone();
     let timeline = project.song().timeline(48_000.0, tempo, Default::default());
     for clip in copy.clips_mut() {
-        let tempo = timeline.tempo_at(clip.start());
+        let start = clip.start();
         let TimelineContent::Audio(audio) = &mut clip.content else {
             continue;
         };
@@ -343,14 +343,15 @@ pub fn memory_project(
         let ClipSource::Memory(original) = &audio.clip.source else {
             continue;
         };
-        let ready = audio.is_rendered(tempo)
+        let tempo = audio.clip_tempo(&timeline, start);
+        let ready = audio.is_rendered(&tempo)
             && audio
                 .stretched
                 .as_ref()
                 .is_some_and(|s| matches!(s.source, ClipSource::Memory(_)));
         if audio.needs_render() && !ready && original.frames() > 0 {
             let original = Arc::clone(original);
-            audio.stretched = Some(crate::warp_render::render(audio, &original, tempo));
+            audio.stretched = Some(crate::warp_render::render(audio, &original, &tempo));
         }
     }
     let ids: Vec<_> = copy.tracks().iter().map(|t| t.id).collect();

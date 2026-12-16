@@ -305,6 +305,15 @@ only if `SOUNDER_WINDOWS` names it.
   display, `LaneStatus::record_start` the start of a recording.
   `Command::CancelRecord` drops a waiting or running slot recording with no
   clip (the double-click on an empty slot uses it).
+- Audio input: the input callback writes into an `InputLink`
+  (`sounder_core::input`) that lives as long as the engine. The engine
+  (`InputReader`) keeps a reserve of frames and skips or repeats one frame
+  for the clock drift. One input stream feeds the monitoring and the recorder.
+  A resample recording (`Command::Resample`) takes tracks or the master from
+  the engine into a `QueueRecorder`.
+- The launch grid counts from `Transport::bar_origin`, so it follows the time
+  signature changes. Timeline clip players find their frame after a jump with
+  the tempo map (`RenderGraph::set_tempo_timeline`).
 - A clip follow action has a tick (`follow_at`): launch tick + time, or + the
   clip length if linked. It fires on its sample without the grid. The target
   is in the group of the clip: the full slots next to it. Random choices use
