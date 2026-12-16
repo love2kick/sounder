@@ -511,6 +511,15 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::ChainSet(owner, chain, change) => {
             controller.change_rack_chain(owner, chain, change)
         }
+        ConsoleCommand::ChainInstrument(track, chain, kind) => {
+            controller.set_chain_instrument(track, chain, kind)
+        }
+        ConsoleCommand::ChainPlugin(track, chain, plugin) => {
+            controller.set_chain_plugin(track, chain, &plugin)
+        }
+        ConsoleCommand::ChainSample(track, chain, path) => {
+            controller.load_chain_sample(track, chain, path)
+        }
         ConsoleCommand::Macro(owner, index, device, param) => controller
             .map_macro(
                 owner,
@@ -1481,6 +1490,9 @@ fn run_song(controller: &mut Controller, command: SongCommand) -> Result<(), Str
         }
         SongCommand::CommitGroove(index, clip, amounts) => {
             controller.commit_groove(index, crate::controller::ClipRef::Timeline(clip), amounts)
+        }
+        SongCommand::LiveGroove(index, clip, amounts) => {
+            controller.set_live_groove(crate::controller::ClipRef::Timeline(clip), index, amounts)
         }
         SongCommand::Curve(owner, target, point, curve) => {
             controller.set_automation_curve(owner, target, point, curve)

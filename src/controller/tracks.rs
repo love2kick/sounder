@@ -272,7 +272,10 @@ impl Controller {
     }
 
     /// Make the model of a new instrument with default values.
-    fn instrument_model(&mut self, choice: &InstrumentChoice) -> Result<InstrumentModel, String> {
+    pub(super) fn instrument_model(
+        &mut self,
+        choice: &InstrumentChoice,
+    ) -> Result<InstrumentModel, String> {
         match choice {
             InstrumentChoice::Builtin(kind) => Ok(default_instrument(*kind)),
             InstrumentChoice::Plugin(id) => {

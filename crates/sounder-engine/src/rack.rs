@@ -24,9 +24,12 @@
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::ControlKind;
 use sounder_dsp::rack::{MACROS, MIX, PARAMS, SELECTOR};
+use std::sync::Arc;
+
+use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::{
-    DelayLine, Device, DrumMachine, Instrument, SmoothedValue, Synth, Synth2, TransportInfo,
-    constant_power_pan,
+    DelayLine, Device, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, Synth2,
+    TransportInfo, constant_power_pan,
 };
 use sounder_model::{
     ChainInstrument, DeviceId, InstrumentKind, MacroMap, MacroTarget, RackChain, RackModel, Zone,
@@ -60,6 +63,11 @@ enum Source {
 /// One chain of a rack.
 struct ChainNode {
     instrument: Option<Box<dyn Instrument>>,
+    /// The kind of the chain instrument, for the state swap.
+    kind: Option<InstrumentKind>,
+    /// The address of the sample of a chain sampler (0 for none): a new sample
+    /// needs a new sampler.
+    sample: usize,
     /// The parameter values of the instrument from the model.
     instrument_params: Vec<f32>,
     devices: DeviceChain,
@@ -141,10 +149,13 @@ impl Rack {
         Self::new(Source::Effects, chains, model, params, sample_rate)
     }
 
-    /// Make an instrument rack. Call this in the UI thread: it allocates.
+    /// Make an instrument rack. `samples` are the samples of the track
+    /// instrument: a chain sampler plays the one at its index. Call this in
+    /// the UI thread: it allocates.
     pub(crate) fn instruments(
         model: &RackModel,
         params: &[f32],
+        samples: &[Option<Arc<AudioBuffer>>],
         sample_rate: u32,
         plugins: &mut dyn PluginProvider,
     ) -> Self {
@@ -152,11 +163,18 @@ impl Rack {
             .chains
             .iter()
             .map(|c| {
+                let sample = c
+                    .instrument
+                    .as_ref()
+                    .and_then(|i| i.sample)
+                    .and_then(|index| samples.get(index)?.clone());
                 let instrument = c
                     .instrument
                     .as_ref()
-                    .and_then(|i| chain_instrument(i, sample_rate));
-                chain_node(c, instrument, sample_rate, plugins)
+                    .and_then(|i| chain_instrument(i, sample.clone(), sample_rate, plugins));
+                let mut node = chain_node(c, instrument, sample_rate, plugins);
+                node.sample = sample.map_or(0, |s| Arc::as_ptr(&s) as usize);
+                node
             })
             .collect();
         Self::new(Source::Instruments, chains, model, params, sample_rate)
@@ -395,7 +413,9 @@ impl Rack {
 
     /// Tell if a chain has a plugin instance.
     pub(crate) fn has_plugin(&self) -> bool {
-        self.chains.iter().any(|c| c.devices.has_plugin())
+        self.chains.iter().any(|c| {
+            c.devices.has_plugin() || c.instrument.as_ref().is_some_and(|i| i.instance_key() != 0)
+        })
     }
 
     /// Give the meter values of the devices in the chains to `report`.
@@ -451,9 +471,31 @@ impl Rack {
             }
             chain.left = crate::mixer::continued(previous.left, chain.left.target());
             chain.right = crate::mixer::continued(previous.right, chain.right.target());
-            if let (Some(new), Some(instrument)) = (&mut chain.instrument, &mut previous.instrument)
-                && chain.instrument_params.len() == previous.instrument_params.len()
-            {
+        }
+        for (index, chain) in self.chains.iter_mut().enumerate() {
+            let Some(new) = &mut chain.instrument else {
+                continue;
+            };
+            // A plugin moves to the chain with the same instance, also after a
+            // chain move. A built-in instrument moves to the chain at the same place.
+            let key = new.instance_key();
+            let same = |previous: &ChainNode| {
+                previous.instrument.as_ref().is_some_and(|old| {
+                    old.instance_key() == key
+                        && previous.kind == chain.kind
+                        && previous.sample == chain.sample
+                        && previous.instrument_params.len() == chain.instrument_params.len()
+                })
+            };
+            let previous = if key == 0 {
+                old.chains.get_mut(index).filter(|previous| same(previous))
+            } else {
+                old.chains.iter_mut().find(|previous| same(previous))
+            };
+            let Some(previous) = previous else {
+                continue;
+            };
+            if let Some(instrument) = &mut previous.instrument {
                 std::mem::swap(new, instrument);
                 for (param, value) in chain.instrument_params.iter().enumerate() {
                     new.set_param(param, *value);
@@ -478,6 +520,8 @@ fn chain_node(
     let ramp = SmoothedValue::ramp_samples_for(GAIN_RAMP_SECONDS, sample_rate as f32);
     ChainNode {
         instrument,
+        kind: chain.instrument.as_ref().map(|i| i.kind),
+        sample: 0,
         instrument_params: chain
             .instrument
             .as_ref()
@@ -499,11 +543,24 @@ fn chain_node(
 }
 
 /// Make the instrument of a chain, or `None` for a kind that a chain cannot have.
-fn chain_instrument(model: &ChainInstrument, sample_rate: u32) -> Option<Box<dyn Instrument>> {
+///
+/// A sampler plays `sample`. A plugin needs its plugin ID: without it the chain is silent.
+fn chain_instrument(
+    model: &ChainInstrument,
+    sample: Option<Arc<AudioBuffer>>,
+    sample_rate: u32,
+    plugins: &mut dyn PluginProvider,
+) -> Option<Box<dyn Instrument>> {
+    let rate = sample_rate as f32;
     match model.kind {
-        InstrumentKind::Synth => Some(Box::new(Synth::new(sample_rate as f32, &model.params))),
-        InstrumentKind::Synth2 => Some(Box::new(Synth2::new(sample_rate as f32, &model.params))),
-        _ => None,
+        InstrumentKind::Synth => Some(Box::new(Synth::new(rate, &model.params))),
+        InstrumentKind::Synth2 => Some(Box::new(Synth2::new(rate, &model.params))),
+        InstrumentKind::Sampler => Some(Box::new(Sampler::new(rate, &model.params, sample))),
+        InstrumentKind::Plugin => {
+            let id = model.id?;
+            Some(plugins.chain_instrument(id, model, sample_rate))
+        }
+        InstrumentKind::Drums | InstrumentKind::Rack => None,
     }
 }
 
@@ -817,6 +874,8 @@ mod tests {
             kind: InstrumentKind::Synth,
             params: defaults(&sounder_dsp::synth::PARAMS),
             plugin: None,
+            id: None,
+            sample: None,
         };
         let mut low = RackChain::new("low");
         low.instrument = Some(synth.clone());
@@ -828,7 +887,7 @@ mod tests {
             chains: vec![low, high],
             ..RackModel::default()
         };
-        let mut rack = Rack::instruments(&model, &defaults(&PARAMS), RATE, &mut NoPlugins);
+        let mut rack = Rack::instruments(&model, &defaults(&PARAMS), &[], RATE, &mut NoPlugins);
         rack.note_on(48, 100);
         assert_eq!(rack.chains[0].held, 1 << 48);
         assert_eq!(rack.chains[1].held, 0);
@@ -845,6 +904,75 @@ mod tests {
         assert_eq!(rack.active_voices(), 1);
         rack.note_off(48);
         assert_eq!(rack.chains[0].held, 0);
+    }
+
+    #[test]
+    fn chain_sampler_plays_its_sample_and_a_new_sample_makes_a_new_sampler() {
+        let sampler = ChainInstrument {
+            kind: InstrumentKind::Sampler,
+            params: defaults(&sounder_dsp::sampler::PARAMS),
+            plugin: None,
+            id: None,
+            sample: Some(1),
+        };
+        let mut chain = RackChain::new("sampler");
+        chain.instrument = Some(sampler);
+        let model = RackModel {
+            chains: vec![chain],
+            ..RackModel::default()
+        };
+        let buffer = |value: f32| {
+            Some(Arc::new(AudioBuffer::new(
+                RATE,
+                vec![vec![value; 4_800], vec![value; 4_800]],
+            )))
+        };
+        let samples = [None, buffer(0.5)];
+        let play = |rack: &mut Rack| {
+            rack.note_on(60, 127);
+            let mut peak = 0.0_f32;
+            for _ in 0..2 {
+                for _ in 0..MAX_BLOCK {
+                    rack.next_frame();
+                }
+                let mut out = [(0.0, 0.0); MAX_BLOCK];
+                rack.render_block(&mut out);
+                peak = out.iter().fold(peak, |p, f| p.max(f.0.abs()));
+            }
+            peak
+        };
+        let mut rack =
+            Rack::instruments(&model, &defaults(&PARAMS), &samples, RATE, &mut NoPlugins);
+        assert!(play(&mut rack) > 0.1);
+        let mut silent =
+            Rack::instruments(&model, &defaults(&PARAMS), &[None], RATE, &mut NoPlugins);
+        assert_eq!(play(&mut silent), 0.0);
+        // A graph with another sample keeps its own sampler.
+        let other = [None, buffer(0.25)];
+        let mut next = Rack::instruments(&model, &defaults(&PARAMS), &other, RATE, &mut NoPlugins);
+        let sampler = next.chains[0].sample;
+        next.take_state_from(&mut rack);
+        assert_eq!(next.chains[0].sample, sampler);
+        assert_ne!(next.chains[0].sample, rack.chains[0].sample);
+    }
+
+    #[test]
+    fn chain_plugin_without_an_id_is_silent_and_not_a_plugin() {
+        let mut chain = RackChain::new("plugin");
+        chain.instrument = Some(ChainInstrument {
+            kind: InstrumentKind::Plugin,
+            params: Vec::new(),
+            plugin: None,
+            id: None,
+            sample: None,
+        });
+        let model = RackModel {
+            chains: vec![chain],
+            ..RackModel::default()
+        };
+        let rack = Rack::instruments(&model, &defaults(&PARAMS), &[], RATE, &mut NoPlugins);
+        assert!(rack.chains[0].instrument.is_none());
+        assert!(!rack.has_plugin());
     }
 
     #[test]

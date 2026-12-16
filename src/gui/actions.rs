@@ -199,6 +199,8 @@ pub enum Action {
     InstrumentScope(Option<TrackId>),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
+    /// Open the file dialog for the sample of the sampler of a rack chain (track, chain index).
+    OpenChainSampleDialog(TrackId, usize),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     LoadSample(PathBuf, TrackId, usize),
     /// Remove the sample of a sampler (index 0) or of a drum pad.
@@ -368,6 +370,8 @@ pub enum Action {
     InsertTimelineMidiClip(TrackId, f64, f64),
     /// Replace the notes of a MIDI clip. The text names the undo step.
     SetNotes(ClipRef, Vec<Note>, String),
+    /// Give a MIDI clip a groove of the pool as its live groove (pool index), or `None`.
+    LiveGroove(ClipRef, Option<usize>, sounder_model::GrooveAmounts),
     /// Fill a range of a MIDI clip (start and end in ticks) with generated
     /// notes. `true` removes the old notes in the range.
     GenerateNotes(ClipRef, crate::controller::Generator, f64, f64, bool),
@@ -475,6 +479,12 @@ pub enum Action {
     ChainInstrument(TrackId, usize, Option<InstrumentKind>),
     /// Change a parameter of the instrument of a rack chain (track, chain, parameter, value).
     ChainInstrumentParam(TrackId, usize, usize, f32),
+    /// Put an instrument plugin into a chain of an instrument rack (track, chain index, plugin ID).
+    ChainPlugin(TrackId, usize, String),
+    /// Change a parameter of a plugin chain instrument (plugin ID, parameter, value).
+    ChainPluginParam(DeviceId, usize, f32),
+    /// Load an audio file into the sampler of a rack chain (track, chain index, file).
+    ChainSample(TrackId, usize, PathBuf),
     /// Connect a macro of a rack to a parameter (macro index, target).
     MapMacro(RackOwner, usize, MacroTarget),
     /// Remove a macro mapping (index in the mapping list).
@@ -514,6 +524,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::OpenFileDialog
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(..)
+        | Action::OpenChainSampleDialog(..)
         | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
         | Action::SelectClip(_)
@@ -746,6 +757,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
         Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
+        Action::LiveGroove(clip, index, amounts) => {
+            controller.set_live_groove(clip, index, amounts)?;
+        }
         Action::GenerateNotes(clip, generator, start, end, replace) => {
             controller.generate_notes(clip, &generator, start, end, replace)?;
         }
@@ -786,6 +800,15 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::ChainInstrumentParam(track, chain, index, value) => {
             controller.set_chain_instrument_param(track, chain, index, value)?;
+        }
+        Action::ChainPlugin(track, chain, plugin) => {
+            controller.set_chain_plugin(track, chain, &plugin)?;
+        }
+        Action::ChainPluginParam(id, index, value) => {
+            controller.set_chain_plugin_param(id, index, value)?;
+        }
+        Action::ChainSample(track, chain, path) => {
+            controller.load_chain_sample(track, chain, path)?;
         }
         Action::MapMacro(owner, index, target) => controller.map_macro(owner, index, target)?,
         Action::UnmapMacro(owner, map) => controller.unmap_macro(owner, map)?,

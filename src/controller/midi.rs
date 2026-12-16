@@ -76,6 +76,8 @@ pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainIns
         kind,
         params: sounder_dsp::param::defaults(instrument_params(kind)),
         plugin: None,
+        id: None,
+        sample: None,
     }
 }
 
@@ -240,6 +242,21 @@ impl Controller {
             Some(InstrumentKind::Sampler) if index == 0 => Ok(()),
             Some(InstrumentKind::Drums) if index < sounder_dsp::drums::PADS => Ok(()),
             Some(InstrumentKind::Drums) => Err(format!("Pad {} does not exist.", index + 1)),
+            // The samples of an instrument rack belong to its chain samplers.
+            Some(InstrumentKind::Rack)
+                if self
+                    .project
+                    .rack(sounder_model::RackOwner::Instrument(track))
+                    .is_some_and(|rack| {
+                        rack.chains.iter().any(|c| {
+                            c.instrument
+                                .as_ref()
+                                .is_some_and(|i| i.sample == Some(index))
+                        })
+                    }) =>
+            {
+                Ok(())
+            }
             _ => Err(format!("Track {track} has no sampler or drum machine.")),
         }
     }

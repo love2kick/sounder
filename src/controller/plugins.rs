@@ -284,6 +284,7 @@ impl Controller {
     pub fn open_plugin_window(&mut self, owner: Owner) -> Result<(), String> {
         let title = match owner {
             Owner::Device(id) => self.project.device(id).map(|d| d.name().to_owned()),
+            Owner::Chain(id) => self.project.chain_instrument(id).map(|i| i.name()),
             Owner::Instrument(track) => self
                 .project
                 .track(track)
@@ -303,6 +304,16 @@ impl Controller {
     pub(crate) fn store_plugin_states(&mut self) {
         let (mut devices, mut instruments) = self.project.plugin_models_mut();
         self.plugins.store_states(&mut devices, &mut instruments);
+        for id in self.project.chain_plugin_ids() {
+            if let Some(state) = self.plugins.current_state(Owner::Chain(id))
+                && let Some(plugin) = self
+                    .project
+                    .chain_instrument_mut(id)
+                    .and_then(|i| i.plugin.as_mut())
+            {
+                plugin.state = Some(state);
+            }
+        }
     }
 
     /// The owners of all plugins in the project.
@@ -329,6 +340,12 @@ impl Controller {
                 .iter()
                 .filter(|t| t.instrument.as_ref().is_some_and(|i| i.plugin.is_some()))
                 .map(|t| Owner::Instrument(t.id)),
+        );
+        owners.extend(
+            self.project
+                .chain_plugin_ids()
+                .into_iter()
+                .map(Owner::Chain),
         );
         owners
     }
@@ -375,6 +392,7 @@ impl Controller {
         for change in changes {
             let values = match change.owner {
                 Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
+                Owner::Chain(id) => self.project.chain_instrument_mut(id).map(|i| &mut i.params),
                 Owner::Instrument(track) => self
                     .project
                     .track_mut(track)
@@ -389,6 +407,10 @@ impl Controller {
         for (owner, params) in self.plugins.take_param_updates() {
             let plugin = match owner {
                 Owner::Device(id) => self.project.device_mut(id).and_then(|d| d.plugin.as_mut()),
+                Owner::Chain(id) => self
+                    .project
+                    .chain_instrument_mut(id)
+                    .and_then(|i| i.plugin.as_mut()),
                 Owner::Instrument(track) => self
                     .project
                     .track_mut(track)
@@ -462,5 +484,69 @@ mod tests {
             });
             assert!(peak > 0.01, "{name} peak {peak}");
         }
+    }
+
+    #[test]
+    fn rack_chain_plays_a_plugin_and_a_copy_gets_its_own_instance() {
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+        use sounder_model::{ChainInstrument, DeviceId, RackOwner};
+
+        register_builtin_synths();
+        let empty =
+            std::env::temp_dir().join(format!("sounder-test-chain-plugin-{}", std::process::id()));
+        let mut host = PluginHost::new(catalog::scan(
+            std::slice::from_ref(&empty),
+            &Scanner::InProcess,
+            None,
+            false,
+        ));
+        let (plugin, params) = host.describe(sounder_mono::ID).unwrap();
+        let chain = ChainInstrument {
+            kind: InstrumentKind::Plugin,
+            params,
+            plugin: Some(plugin),
+            id: Some(DeviceId(900)),
+            sample: None,
+        };
+        let mut synth = host.chain_instrument(DeviceId(900), &chain, 48_000);
+        synth.note_on(48, 110);
+        let peak = (0..24_000).fold(0.0_f32, |peak, _| peak.max(synth.next_frame().0.abs()));
+        assert!(peak > 0.01, "peak {peak}");
+
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        let rack = InstrumentChoice::Builtin(InstrumentKind::Rack);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(rack)), None)
+            .unwrap();
+        let owner = RackOwner::Instrument(track);
+        if controller.project.rack(owner).unwrap().chains.is_empty() {
+            controller.add_rack_chain(owner).unwrap();
+        }
+        controller
+            .set_chain_plugin(track, 0, sounder_mono::ID)
+            .unwrap();
+        let chain_id = |c: &Controller, track| {
+            c.project.rack(RackOwner::Instrument(track)).unwrap().chains[0]
+                .instrument
+                .as_ref()
+                .and_then(|i| i.id)
+                .unwrap()
+        };
+        let id = chain_id(&controller, track);
+        assert_eq!(
+            controller.project.chain_instrument_place(id),
+            Some((track, 0))
+        );
+        assert!(controller.plugin_ref(Owner::Chain(id)).is_some());
+        assert!(controller.plugin_owners().contains(&Owner::Chain(id)));
+        controller.set_chain_plugin_param(id, 0, 0.5).unwrap();
+        let copy = controller.project.duplicate_track(track).unwrap();
+        assert_ne!(chain_id(&controller, copy), id);
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        assert!(controller.project.chain_instrument(id).is_none());
     }
 }

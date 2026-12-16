@@ -19,8 +19,10 @@
 //! After the voices: drive, chorus, delay and reverb (the Sounder effects).
 //! Voice modes: poly (up to 32 voices), mono and legato, with glide.
 //!
-//! The modulation is exact to the sample for the pitch and the filter cutoff.
-//! The envelope times follow their modulation every [`CONTROL_FRAMES`] frames.
+//! Each voice runs the matrix, the LFOs, the filter and mod envelopes, the
+//! pitch and the filter settings once for each control block of
+//! [`CONTROL_FRAMES`] frames. The oscillators, the filters and the amp
+//! envelope run for each frame.
 //! The "Oversample" option runs the filters two steps for each sample, with
 //! the input interpolated: this keeps a high resonance and the drive clean
 //! and adds no latency.
@@ -60,8 +62,8 @@ pub const SLOTS: usize = 16;
 /// The number of macros.
 pub const MACROS: usize = 8;
 
-/// The number of frames between two updates of modulated envelope times.
-pub const CONTROL_FRAMES: u32 = 32;
+/// The frames of one control block of a voice (0.33 ms at 48 kHz).
+pub const CONTROL_FRAMES: u32 = 16;
 
 /// The gain of one voice before the volume. It leaves headroom for chords.
 const VOICE_GAIN: f32 = 0.25;
@@ -877,8 +879,10 @@ struct SynthVoice {
     random: f32,
     /// The LFO values of the last frame: the sources of this frame.
     lfo_values: [f32; 2],
-    /// The frames until the next update of modulated envelope times.
+    /// The frames until the next control block.
     countdown: u32,
+    /// The settings of the current control block.
+    block: VoiceControl,
     /// The last pitch and its phase increment: a pitch that stays needs no new `exp2`.
     pitch_cache: (f32, f32),
     /// The phase increments of the unison copies of each oscillator.
@@ -1181,6 +1185,8 @@ struct Frame<'a> {
     generation: u32,
     /// Tells if a voice can have a different left and right signal.
     stereo: bool,
+    /// The frames of one control block.
+    control_frames: u32,
 }
 
 /// The synth. See the module documentation.
@@ -1204,6 +1210,8 @@ pub struct Synth2 {
     generation: u32,
     /// Tells if a voice can have a different left and right signal.
     stereo: bool,
+    /// The frames of one control block of a voice: [`CONTROL_FRAMES`], 1 in tests.
+    control_frames: u32,
     voices: [SynthVoice; VOICES],
     clock: u64,
     expression: Expression,
@@ -1274,6 +1282,7 @@ impl Synth2 {
             random: 0.0,
             lfo_values: [0.0; 2],
             countdown: 0,
+            block: VoiceControl::default(),
             pitch_cache: (f32::NAN, 0.0),
             increments: [[0.0; MAX_UNISON]; OSCILLATORS],
             increments_key: [(f32::NAN, 0); OSCILLATORS],
@@ -1304,6 +1313,7 @@ impl Synth2 {
             filters: [FilterPlan::default(); 2],
             generation: 0,
             stereo: true,
+            control_frames: CONTROL_FRAMES,
             voices,
             clock: 0,
             expression,
@@ -1633,24 +1643,195 @@ fn lfo_fade(age: u32, delay: f32, fade: f32, rate: f32) -> f32 {
     }
 }
 
+/// The settings of one oscillator of a voice for one control block.
+#[derive(Debug, Clone, Copy, Default)]
+struct OscControl {
+    /// Tells if the oscillator plays or another part reads it.
+    needed: bool,
+    wave: Wave,
+    table: usize,
+    shape: f32,
+    copies: Copies,
+}
+
+/// The settings of a voice for one control block of [`CONTROL_FRAMES`] frames:
+/// the matrix, the LFOs, the filter envelope and the pitch run once for each block.
+#[derive(Debug, Clone, Copy, Default)]
+struct VoiceControl {
+    oscs: [OscControl; OSCILLATORS],
+    /// The filter settings, `None` for a filter that is off.
+    filters: [Option<FilterFrame>; 2],
+    fm: f32,
+    ring: f32,
+    sync: bool,
+    sub: f32,
+    noise: f32,
+    balance: f32,
+    /// The phase increment of oscillator 1, for the sub oscillator.
+    osc1_increment: f32,
+    /// The gain of the velocity and the amp level.
+    amp_scale: f32,
+    /// The change of the phase increments for each frame: a glide or a bend
+    /// moves the pitch smoothly inside the block. 1 for a pitch that stays.
+    pitch_ramp: f32,
+}
+
 impl SynthVoice {
     /// Give the next stereo frame of the voice.
     fn render(&mut self, frame: &Frame<'_>, mods: &mut [f32; PARAM_COUNT]) -> (f32, f32) {
+        if self.countdown == 0 {
+            self.control(frame, mods);
+            self.countdown = frame.control_frames;
+        }
+        self.countdown -= 1;
+        self.age = self.age.saturating_add(1);
+        let base = frame.base;
+        let amp = curve(self.state.amp.next_level(), base[AMP_ENV + CURVE]);
+        if self.block.pitch_ramp != 1.0 {
+            self.ramp_pitch();
+        }
+        let ctl = &self.block;
+
+        // The oscillators.
+        let (mut left, mut right) = (0.0, 0.0);
+        let mut osc1_mono = 0.0;
+        let mut osc2_mono = 0.0;
+        let mut wrapped = [None::<f32>; MAX_UNISON];
+        for (osc, o) in ctl.oscs.iter().enumerate() {
+            if !o.needed {
+                continue;
+            }
+            let phase_shift = if osc == 1 {
+                ctl.fm * FM_DEPTH * osc1_mono
+            } else {
+                0.0
+            };
+            let phases = &mut self.phases[osc];
+            let increments = &self.increments[osc];
+            let copies = &o.copies;
+            let (mono, l, r) = if phase_shift == 0.0 && !ctl.sync {
+                // The common case: a loop for each wave without the checks of FM and sync.
+                match o.wave {
+                    Wave::Saw => run_copies(phases, increments, copies, |t, i| {
+                        2.0 * t - 1.0 - poly_blep(t, i)
+                    }),
+                    Wave::Sine => {
+                        run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t))
+                    }
+                    wave => {
+                        let table = &frame.tables[o.table];
+                        run_copies(phases, increments, copies, |t, i| {
+                            wave.sample(t, i, o.shape, table)
+                        })
+                    }
+                }
+            } else {
+                run_copies_with_mod(
+                    CopyMod {
+                        osc,
+                        shift: phase_shift,
+                        sync: ctl.sync,
+                        wave: o.wave,
+                        shape: o.shape,
+                        table: &frame.tables[o.table],
+                    },
+                    phases,
+                    increments,
+                    copies,
+                    &mut wrapped,
+                )
+            };
+            left += l;
+            right += r;
+            if osc == 0 {
+                osc1_mono = mono;
+            } else if osc == 1 {
+                osc2_mono = mono;
+            }
+        }
+        let mut center = ctl.ring * osc1_mono * osc2_mono;
+        if ctl.sub > 0.0 {
+            let increment = ctl.osc1_increment * 0.5;
+            let t = self.sub_phase;
+            let value = if base[SUB_WAVE] > 0.0 {
+                Wave::Pulse.sample(t, increment, 0.0, &frame.tables[0])
+            } else {
+                approx::sin_cycles(t)
+            };
+            self.sub_phase = (t + increment).fract();
+            center += value * ctl.sub;
+        }
+        if ctl.noise > 0.0 {
+            let value = if base[NOISE_TYPE] > 0.0 {
+                self.noise.pink()
+            } else {
+                self.noise.white()
+            };
+            center += value * ctl.noise;
+        }
+        left += center;
+        right += center;
+
+        // The filters.
+        let [first, second] = &ctl.filters;
+        let sides = if frame.stereo { 2 } else { 1 };
+        let mut out = [left, right];
+        for (side, sample) in out.iter_mut().enumerate().take(sides) {
+            let input = *sample;
+            let a = first
+                .as_ref()
+                .map_or(input, |f| self.filters[0][side].process(input, f));
+            *sample = match (second, frame.parallel) {
+                (None, _) => a,
+                (Some(f), false) => self.filters[1][side].process(a, f),
+                (Some(f), true) => {
+                    let b = self.filters[1][side].process(input, f);
+                    a * (1.0 - ctl.balance) + b * ctl.balance
+                }
+            };
+        }
+        if !frame.stereo {
+            out[1] = out[0];
+        }
+
+        // The amplifier.
+        let gain = amp * ctl.amp_scale;
+        (out[0] * gain, out[1] * gain)
+    }
+
+    /// Move the phase increments of the oscillators one frame along the pitch ramp.
+    fn ramp_pitch(&mut self) {
+        let ramp = self.block.pitch_ramp;
+        for (osc, control) in self.block.oscs.iter().enumerate() {
+            if control.needed {
+                let count = control.copies.count.min(MAX_UNISON);
+                for increment in &mut self.increments[osc][..count] {
+                    *increment = (*increment * ramp).min(0.45);
+                }
+            }
+        }
+        self.block.osc1_increment *= ramp;
+    }
+
+    /// Make the settings of the next control block: the sources, the matrix,
+    /// the LFOs, the pitch, the oscillators and the filters. Move the filter and
+    /// mod envelopes, the glide and the note bend over the block.
+    fn control(&mut self, frame: &Frame<'_>, mods: &mut [f32; PARAM_COUNT]) {
         let base = frame.base;
         let matrix = frame.matrix;
-        let rate = frame.rate;
-        self.age = self.age.saturating_add(1);
+        let frames = frame.control_frames;
 
         // The sources.
         // The gain of `velocity_gain` back to a velocity from 0 to 1.
         let velocity = (self.state.velocity - 0.15) * (1.0 / 0.85);
-        let amp_level = self.state.amp.next_level();
-        let amp = curve(amp_level, base[AMP_ENV + CURVE]);
-        let filter_env = curve(self.filter_env.next_level(), base[FILTER_ENV + CURVE])
-            * velocity_scale(base[FILTER_ENV + VELOCITY], velocity);
+        let amp = curve(self.state.amp.level(), base[AMP_ENV + CURVE]);
+        let filter_env = curve(
+            advance(&mut self.filter_env, frames),
+            base[FILTER_ENV + CURVE],
+        ) * velocity_scale(base[FILTER_ENV + VELOCITY], velocity);
         // Only a slot reads the mod envelope: it waits while no slot uses it.
         let mod_env = if matrix.used[SRC_MOD_ENV] {
-            curve(self.mod_env.next_level(), base[MOD_ENV + CURVE])
+            curve(advance(&mut self.mod_env, frames), base[MOD_ENV + CURVE])
                 * velocity_scale(base[MOD_ENV + VELOCITY], velocity)
         } else {
             0.0
@@ -1660,7 +1841,7 @@ impl SynthVoice {
             SRC_AMP_ENV => amp,
             SRC_FILTER_ENV => filter_env,
             SRC_MOD_ENV => mod_env,
-            // The LFOs give the values of the last frame: their rates can have a modulation.
+            // The LFOs give the values of the last block: their rates can have a modulation.
             SRC_LFO1 => self.lfo_values[0],
             5 => self.lfo_values[1],
             SRC_VELOCITY => velocity,
@@ -1693,45 +1874,68 @@ impl SynthVoice {
             mods,
         };
         if matrix.envelopes {
-            self.update_modulated_envelopes(&v);
+            for (env, base) in [
+                (&mut self.state.amp, AMP_ENV),
+                (&mut self.filter_env, FILTER_ENV),
+                (&mut self.mod_env, MOD_ENV),
+            ] {
+                env.set(
+                    v.get(base + ATTACK),
+                    v.get(base + DECAY),
+                    v.get(base + SUSTAIN),
+                    v.get(base + RELEASE),
+                );
+            }
         }
         self.next_lfos(frame, &v);
 
         // The oscillators.
-        let pitch =
-            self.glide.next_note() + v.get(TRANSPOSE) + frame.bend + self.note_bend.next_value();
+        let glide = self.glide.next_note();
+        let note_bend = self.note_bend.next_value();
+        for _ in 1..frames {
+            self.glide.next_note();
+            self.note_bend.next_value();
+        }
+        let pitch = glide + v.get(TRANSPOSE) + frame.bend + note_bend;
+        let end = self.glide.current() + v.get(TRANSPOSE) + frame.bend + self.note_bend.current();
+        let pitch_ramp = if end == pitch {
+            1.0
+        } else {
+            approx::exp2((end - pitch) / (12.0 * frames as f32))
+        };
         if pitch != self.pitch_cache.0 {
-            self.pitch_cache = (pitch, 440.0 / rate * approx::exp2((pitch - 69.0) / 12.0));
+            self.pitch_cache = (
+                pitch,
+                440.0 / frame.rate * approx::exp2((pitch - 69.0) / 12.0),
+            );
         }
         let voice_increment = self.pitch_cache.1;
         let sync = base[HARD_SYNC] > 0.0;
         let fm = v.get(FM);
         let ring = v.get(RING);
-        let (mut left, mut right) = (0.0, 0.0);
-        let mut osc1_mono = 0.0;
+        let sub = v.get(SUB_LEVEL);
         let mut osc1_increment = 0.0;
-        let mut wrapped = [None::<f32>; MAX_UNISON];
-        let mut osc2_mono = 0.0;
         for osc in 0..OSCILLATORS {
             let level = v.get(osc_param(osc, LEVEL));
             let needed = level > 0.0
-                || (osc == 0 && (sync || fm > 0.0 || ring > 0.0 || base[SUB_LEVEL] > 0.0))
+                || (osc == 0 && (sync || fm > 0.0 || ring > 0.0 || sub > 0.0))
                 || (osc == 1 && ring > 0.0);
+            let control = &mut self.block.oscs[osc];
+            control.needed = needed;
             if !needed {
                 continue;
             }
-            let own;
-            let own_copies = frame.oscs[osc].own_copies && modulation;
-            let copies = if own_copies {
-                own = Copies::new(osc, &v);
-                &own
-            } else {
-                &frame.copies[osc]
-            };
             let plan = &frame.oscs[osc];
-            let wave = plan.wave;
-            let table = &frame.tables[plan.table];
-            let (shape, ratio) = if plan.modulated && modulation {
+            let own_copies = plan.own_copies && modulation;
+            control.copies = if own_copies {
+                Copies::new(osc, &v)
+            } else {
+                frame.copies[osc]
+            };
+            control.wave = plan.wave;
+            control.table = plan.table;
+            let ratio;
+            (control.shape, ratio) = if plan.modulated && modulation {
                 let offset = (base[osc_param(osc, OCTAVE)] - 3.0) * 12.0
                     + v.get(osc_param(osc, SEMI))
                     + v.get(osc_param(osc, FINE)) / 100.0;
@@ -1743,87 +1947,24 @@ impl SynthVoice {
             if osc == 0 {
                 osc1_increment = increment;
             }
-            let phase_shift = if osc == 1 {
-                fm * FM_DEPTH * osc1_mono
-            } else {
-                0.0
-            };
             let key = (increment, frame.generation);
-            if own_copies || self.increments_key[osc] != key {
+            if own_copies || pitch_ramp != 1.0 || self.increments_key[osc] != key {
                 self.increments_key[osc] = key;
-                for (out, ratio) in self.increments[osc].iter_mut().zip(&copies.ratio) {
+                for (out, ratio) in self.increments[osc].iter_mut().zip(&control.copies.ratio) {
                     *out = (increment * ratio).min(0.45);
                 }
             }
-            let phases = &mut self.phases[osc];
-            let increments = &self.increments[osc];
-            let (mono, l, r) = if phase_shift == 0.0 && !sync {
-                // The common case: a loop for each wave without the checks of FM and sync.
-                match wave {
-                    Wave::Saw => run_copies(phases, increments, copies, |t, i| {
-                        2.0 * t - 1.0 - poly_blep(t, i)
-                    }),
-                    Wave::Sine => {
-                        run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t))
-                    }
-                    _ => run_copies(phases, increments, copies, |t, i| {
-                        wave.sample(t, i, shape, table)
-                    }),
-                }
-            } else {
-                run_copies_with_mod(
-                    CopyMod {
-                        osc,
-                        shift: phase_shift,
-                        sync,
-                        wave,
-                        shape,
-                        table,
-                    },
-                    phases,
-                    increments,
-                    copies,
-                    &mut wrapped,
-                )
-            };
-            left += l;
-            right += r;
-            if osc == 0 {
-                osc1_mono = mono;
-            } else if osc == 1 {
-                osc2_mono = mono;
+            if pitch_ramp != 1.0 {
+                // The ramp changes the increments: the next block makes them again.
+                self.increments_key[osc].0 = f32::NAN;
             }
         }
-        let mut center = ring * osc1_mono * osc2_mono;
-        let sub = v.get(SUB_LEVEL);
-        if sub > 0.0 {
-            let increment = osc1_increment * 0.5;
-            let t = self.sub_phase;
-            let value = if base[SUB_WAVE] > 0.0 {
-                Wave::Pulse.sample(t, increment, 0.0, &frame.tables[0])
-            } else {
-                approx::sin_cycles(t)
-            };
-            self.sub_phase = (t + increment).fract();
-            center += value * sub;
-        }
-        let noise = v.get(NOISE_LEVEL);
-        if noise > 0.0 {
-            let value = if base[NOISE_TYPE] > 0.0 {
-                self.noise.pink()
-            } else {
-                self.noise.white()
-            };
-            center += value * noise;
-        }
-        left += center;
-        right += center;
 
         // The filters.
         let key = pitch - 60.0;
-        let mut active = [None::<FilterFrame>; 2];
         for (filter, plan) in frame.filters.iter().enumerate() {
             let Some(kind) = plan.kind else {
+                self.block.filters[filter] = None;
                 continue;
             };
             let at = |offset: usize| v.get(plan.first + offset);
@@ -1865,38 +2006,25 @@ impl SynthVoice {
                 self.filter_cache[filter] = key;
                 filter_pair(&mut self.filters[filter], &f);
             }
-            active[filter] = Some(f);
-        }
-        let [first, second] = active;
-        let parallel = frame.parallel;
-        let balance = v.get(FILTER_BALANCE);
-        let sides = if frame.stereo { 2 } else { 1 };
-        let mut out = [left, right];
-        for (side, sample) in out.iter_mut().enumerate().take(sides) {
-            let input = *sample;
-            let a = first
-                .as_ref()
-                .map_or(input, |f| self.filters[0][side].process(input, f));
-            *sample = match (&second, parallel) {
-                (None, _) => a,
-                (Some(f), false) => self.filters[1][side].process(a, f),
-                (Some(f), true) => {
-                    let b = self.filters[1][side].process(input, f);
-                    a * (1.0 - balance) + b * balance
-                }
-            };
-        }
-        if !frame.stereo {
-            out[1] = out[0];
+            self.block.filters[filter] = Some(f);
         }
 
-        // The amplifier.
-        let gain = amp * velocity_scale(base[AMP_ENV + VELOCITY], velocity) * v.get(AMP_LEVEL);
-        (out[0] * gain, out[1] * gain)
+        let control = &mut self.block;
+        control.fm = fm;
+        control.ring = ring;
+        control.sync = sync;
+        control.sub = sub;
+        control.noise = v.get(NOISE_LEVEL);
+        control.balance = v.get(FILTER_BALANCE);
+        control.osc1_increment = osc1_increment;
+        control.pitch_ramp = pitch_ramp;
+        control.amp_scale = velocity_scale(base[AMP_ENV + VELOCITY], velocity) * v.get(AMP_LEVEL);
     }
 
-    /// Move the LFOs that a slot uses one frame and keep their values for the next frame.
+    /// Move the LFOs that a slot uses one control block and keep their values for the next block.
     fn next_lfos(&mut self, frame: &Frame<'_>, v: &Values<'_>) {
+        // A sample rate of the block length moves an LFO over the whole block in one step.
+        let block_rate = frame.rate / frame.control_frames as f32;
         for (i, first) in [LFO1, LFO2].into_iter().enumerate() {
             if !frame.matrix.used[SRC_LFO1 + i] {
                 continue;
@@ -1909,7 +2037,7 @@ impl SynthVoice {
                     v.get(first + LFO_RATE),
                     lfo::sync_beats(frame.base[first + LFO_SYNC]),
                     frame.transport,
-                    frame.rate,
+                    block_rate,
                 )
             };
             self.lfo_values[i] = value
@@ -1921,27 +2049,15 @@ impl SynthVoice {
                 );
         }
     }
+}
 
-    /// Set the envelope times of the voice with their modulation, every [`CONTROL_FRAMES`] frames.
-    fn update_modulated_envelopes(&mut self, v: &Values<'_>) {
-        if self.countdown > 0 {
-            self.countdown -= 1;
-            return;
-        }
-        self.countdown = CONTROL_FRAMES - 1;
-        for (env, base) in [
-            (&mut self.state.amp, AMP_ENV),
-            (&mut self.filter_env, FILTER_ENV),
-            (&mut self.mod_env, MOD_ENV),
-        ] {
-            env.set(
-                v.get(base + ATTACK),
-                v.get(base + DECAY),
-                v.get(base + SUSTAIN),
-                v.get(base + RELEASE),
-            );
-        }
+/// Give the level of `env` now and move it `frames` frames.
+fn advance(env: &mut Adsr, frames: u32) -> f32 {
+    let level = env.next_level();
+    for _ in 1..frames {
+        env.next_level();
     }
+    level
 }
 
 /// Run the unison copies of one oscillator for one frame with the wave function
@@ -2180,6 +2296,7 @@ impl Instrument for Synth2 {
             parallel: self.base[FILTER_ROUTING] > 0.0,
             generation: self.generation,
             stereo: self.stereo,
+            control_frames: self.control_frames,
         };
         let (mut left, mut right) = (0.0, 0.0);
         for voice in &mut self.voices {

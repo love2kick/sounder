@@ -4,15 +4,20 @@
 //! continue their state on the graph swap (see `sounder_engine`).
 
 use sounder_dsp::rack::MACROS;
-use sounder_engine::{DeviceId, DeviceKind, instrument_params, model_params};
+use std::path::PathBuf;
+
+use sounder_engine::{
+    DeviceId, DeviceKind, instrument_model_params, instrument_params, model_params,
+};
 use sounder_model::{
-    ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project, RackChain, RackOwner,
-    TrackId, Zone,
+    ChainInstrument, ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project,
+    RackChain, RackOwner, TrackId, Zone,
 };
 
 use super::Controller;
 use super::devices::DeviceChoice;
 use super::midi::default_chain_instrument;
+use super::tracks::InstrumentChoice;
 
 /// A change of the settings of a rack chain.
 #[derive(Debug, Clone, PartialEq)]
@@ -217,20 +222,122 @@ impl Controller {
         kind: Option<InstrumentKind>,
     ) -> Result<(), String> {
         if kind.is_some_and(|k| !InstrumentKind::CHAIN.contains(&k)) {
-            return Err("A rack chain can have only a synth.".into());
+            return Err("A rack chain can have a synth, the sampler or a plugin.".into());
         }
+        self.put_chain_instrument(track, index, kind.map(default_chain_instrument))
+    }
+
+    /// Put the instrument plugin `plugin_id` into chain `index` of the
+    /// instrument rack of track `track`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the chain does not exist or the plugin does not load.
+    pub fn set_chain_plugin(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        plugin_id: &str,
+    ) -> Result<(), String> {
+        let model = self.instrument_model(&InstrumentChoice::Plugin(plugin_id.to_owned()))?;
+        let instrument = ChainInstrument {
+            kind: InstrumentKind::Plugin,
+            params: model.params,
+            plugin: model.plugin,
+            id: Some(self.project.new_device_id()),
+            sample: None,
+        };
+        self.put_chain_instrument(track, index, Some(instrument))
+    }
+
+    /// Put `instrument` into chain `index` of the instrument rack of track
+    /// `track`, or remove the chain instrument (`None`). One undo step.
+    fn put_chain_instrument(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        instrument: Option<ChainInstrument>,
+    ) -> Result<(), String> {
         let owner = RackOwner::Instrument(track);
         self.project
             .rack(owner)
             .and_then(|r| r.chains.get(index))
             .ok_or("No such chain.")?;
+        // Undo gives back an old plugin with its current state.
+        self.store_plugin_states();
         self.checkpoint("Chain instrument", None);
         let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
-        rack.chains[index].instrument = kind.map(default_chain_instrument);
+        rack.chains[index].instrument = instrument;
         rack.maps
             .retain(|map| !matches!(map.target, MacroTarget::ChainInstrument(c, _) if c == index));
         self.rebuild_graph();
         Ok(())
+    }
+
+    /// Load the audio file `path` into the sampler of chain `index` of the
+    /// instrument rack of track `track`. The sample goes into the samples of
+    /// the track instrument, at the index of the chain sampler.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the chain has no sampler or the audio output does not run.
+    pub fn load_chain_sample(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let instrument = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .ok_or("No instrument.")?;
+        let rack = instrument.rack.as_deref().ok_or("No rack.")?;
+        let chain = rack
+            .chains
+            .get(index)
+            .and_then(|c| c.instrument.as_ref())
+            .filter(|i| i.kind == InstrumentKind::Sampler)
+            .ok_or("The chain has no sampler.")?;
+        let sample = match chain.sample {
+            Some(sample) => sample,
+            None => {
+                // The first index that no chain sampler uses.
+                let used: Vec<usize> = rack
+                    .chains
+                    .iter()
+                    .filter_map(|c| c.instrument.as_ref()?.sample)
+                    .collect();
+                let free = (0..).find(|i| !used.contains(i)).unwrap_or_default();
+                let rack = self
+                    .project
+                    .rack_mut(RackOwner::Instrument(track))
+                    .ok_or("No rack.")?;
+                if let Some(chain) = rack.chains[index].instrument.as_mut() {
+                    chain.sample = Some(free);
+                }
+                free
+            }
+        };
+        self.load_sample(track, sample, path)
+    }
+
+    /// Change a parameter of the plugin chain instrument with the plugin ID `id`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no chain has the plugin, or the parameter does not exist.
+    pub fn set_chain_plugin_param(
+        &mut self,
+        id: DeviceId,
+        index: usize,
+        value: f32,
+    ) -> Result<f32, String> {
+        let (track, chain) = self
+            .project
+            .chain_instrument_place(id)
+            .ok_or("No rack chain has this plugin.")?;
+        self.set_chain_instrument_param(track, chain, index, value)
     }
 
     /// Change a parameter of the instrument of a rack chain. Give the clamped value.
@@ -246,17 +353,21 @@ impl Controller {
         value: f32,
     ) -> Result<f32, String> {
         let owner = RackOwner::Instrument(track);
-        let kind = self
+        let instrument = self
             .project
             .rack(owner)
             .and_then(|r| r.chains.get(chain))
             .and_then(|c| c.instrument.as_ref())
-            .map(|i| i.kind)
             .ok_or("The chain has no instrument.")?;
-        let info = instrument_params(kind)
+        let plugin = instrument.id.filter(|_| instrument.plugin.is_some());
+        let info = instrument_model_params(&instrument.model())
             .get(index)
             .ok_or_else(|| format!("No parameter {}.", index + 1))?;
         let value = info.clamp(value);
+        if let Some(id) = plugin {
+            self.plugins
+                .sync_param(sounder_plugin::Owner::Chain(id), index, value);
+        }
         self.checkpoint(
             "Chain instrument parameter",
             Some(&format!("chain instrument {track} {chain} {index}")),

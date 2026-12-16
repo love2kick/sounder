@@ -85,6 +85,13 @@ fn plugin_params(
             let instrument = controller.project().track(track)?.instrument.as_ref()?;
             (instrument_model_params(instrument), &instrument.params)
         }
+        Owner::Chain(id) => {
+            let instrument = controller.project().chain_instrument(id)?;
+            (
+                instrument_model_params(&instrument.model()),
+                &instrument.params,
+            )
+        }
     };
     let values = (0..infos.len())
         .map(|i| values.get(i).copied().unwrap_or(infos[i].default))
@@ -112,6 +119,7 @@ fn param_row(
             actions.push(match owner {
                 Owner::Device(id) => Action::DeviceParam(id, index, value),
                 Owner::Instrument(track) => Action::InstrumentParam(track, index, value),
+                Owner::Chain(id) => Action::ChainPluginParam(id, index, value),
             });
         }
         ui.weak(info.format(value));

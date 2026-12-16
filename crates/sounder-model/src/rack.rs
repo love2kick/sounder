@@ -90,17 +90,26 @@ impl MacroMap {
 
 /// The instrument of a chain of an instrument rack.
 ///
-/// The project file keeps only the kind, the values and the plugin: a chain
-/// instrument has no samples.
+/// The project file keeps the kind, the values, the plugin, the plugin ID and
+/// the sample index. A chain sampler keeps its sample in the samples of the
+/// track instrument (the rack), at the index `sample`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChainInstrument {
-    /// The kind of instrument. Not a rack.
+    /// The kind of instrument: a built-in synth, the sampler or a plugin. Not a rack.
     pub kind: InstrumentKind,
     /// The parameter values.
     pub params: Vec<f32>,
     /// The external plugin, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
+    /// The ID of the plugin instance of a plugin chain instrument: the plugin
+    /// host knows the instance by it. `None` for a built-in instrument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<DeviceId>,
+    /// The index of the sample of a chain sampler in the samples of the track
+    /// instrument, or `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<usize>,
 }
 
 impl ChainInstrument {

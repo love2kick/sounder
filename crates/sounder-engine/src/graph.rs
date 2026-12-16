@@ -512,9 +512,8 @@ pub fn compile_with(
                         }
                     }
                     TimelineContent::Midi(midi) => {
-                        let player =
-                            MidiPlayer::new(Arc::clone(&midi.clip), midi.start, midi.length)
-                                .with_offset(midi.offset);
+                        let player = MidiPlayer::new(midi.clip.played(), midi.start, midi.length)
+                            .with_offset(midi.offset);
                         midi_players.push((clip.id, player));
                     }
                 }
@@ -767,12 +766,16 @@ fn instrument_node(
             sample_rate,
             plugins,
         )),
-        InstrumentKind::Rack => Box::new(Rack::instruments(
-            model.rack.as_deref().unwrap_or(&RackModel::default()),
-            &model.params,
-            sample_rate,
-            plugins,
-        )),
+        InstrumentKind::Rack => {
+            let samples: Vec<_> = (0..model.samples.len()).map(sample).collect();
+            Box::new(Rack::instruments(
+                model.rack.as_deref().unwrap_or(&RackModel::default()),
+                &model.params,
+                &samples,
+                sample_rate,
+                plugins,
+            ))
+        }
         InstrumentKind::Plugin => plugins.instrument(track, model, sample_rate),
     };
     let count = model.samples.len();
@@ -945,9 +948,10 @@ impl RenderGraph {
                 }
             }
             let mut moved = false;
+            // A rack compares the sample of each chain sampler itself.
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
                 && node.kind == old_node.kind
-                && node.samples == old_node.samples
+                && (node.kind == InstrumentKind::Rack || node.samples == old_node.samples)
                 && let (Some(rack), Some(old_rack)) = (rack_of(node), rack_of(old_node))
             {
                 rack.take_state_from(old_rack);

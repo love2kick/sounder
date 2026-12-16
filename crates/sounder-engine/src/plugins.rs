@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
-use sounder_model::{DeviceModel, InstrumentModel, PluginRef, TrackId};
+use sounder_model::{ChainInstrument, DeviceId, DeviceModel, InstrumentModel, PluginRef, TrackId};
 
 use crate::automation::instrument_params;
 use crate::devices::device_params;
@@ -34,6 +34,15 @@ pub trait PluginProvider {
         instrument: &InstrumentModel,
         sample_rate: u32,
     ) -> Box<dyn Instrument>;
+
+    /// Give the processing instance of the plugin instrument of a rack chain
+    /// with the plugin ID `id`.
+    fn chain_instrument(
+        &mut self,
+        id: DeviceId,
+        instrument: &ChainInstrument,
+        sample_rate: u32,
+    ) -> Box<dyn Instrument>;
 }
 
 /// A provider without plugins: each plugin is a stand-in.
@@ -48,6 +57,15 @@ impl PluginProvider for NoPlugins {
         &mut self,
         _track: TrackId,
         _instrument: &InstrumentModel,
+        _sample_rate: u32,
+    ) -> Box<dyn Instrument> {
+        Box::new(MissingPlugin)
+    }
+
+    fn chain_instrument(
+        &mut self,
+        _id: DeviceId,
+        _instrument: &ChainInstrument,
         _sample_rate: u32,
     ) -> Box<dyn Instrument> {
         Box::new(MissingPlugin)

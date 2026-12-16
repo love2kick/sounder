@@ -199,6 +199,8 @@ enum DialogTarget {
     Slot(TrackId, usize),
     /// The sample of a sampler track (index 0) or of a drum pad.
     Sample(TrackId, usize),
+    /// The sample of the sampler of a rack chain (track, chain index).
+    ChainSample(TrackId, usize),
     /// A drum kit file to load (`false`) or to save (`true`).
     Kit(TrackId, bool),
     /// A project file to open.
@@ -569,7 +571,7 @@ impl SounderApp {
                     .set_title("Load an audio file or a MIDI file into the clip slot")
                     .pick_file()
                     .map(|file| vec![file]),
-                DialogTarget::Sample(..) => dialog
+                DialogTarget::Sample(..) | DialogTarget::ChainSample(..) => dialog
                     .set_title("Load a sample")
                     .pick_file()
                     .map(|file| vec![file]),
@@ -666,6 +668,10 @@ impl SounderApp {
             }
             DialogTarget::Sample(track, index) => {
                 actions.push(Action::LoadSample(first, track, index));
+                Ok(())
+            }
+            DialogTarget::ChainSample(track, chain) => {
+                actions.push(Action::ChainSample(track, chain, first));
                 Ok(())
             }
             DialogTarget::Kit(track, save) => {
@@ -1836,6 +1842,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenSampleDialog(track, index) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sample(track, index));
+                    continue;
+                }
+                Action::OpenChainSampleDialog(track, chain) => {
+                    self.open_file_dialog(&ctx, DialogTarget::ChainSample(track, chain));
                     continue;
                 }
                 Action::OpenKitDialog(track, save) => {

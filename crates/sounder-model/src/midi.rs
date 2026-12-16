@@ -132,6 +132,17 @@ pub struct MidiClip {
     /// The loop start in ticks. A looped clip plays from 0 to its length one
     /// time, then repeats the range from the loop start to its length.
     loop_start: f64,
+    /// The live groove: the engine plays the notes with it, the notes stay as they are.
+    groove: Option<ClipGroove>,
+}
+
+/// The live groove of a MIDI clip: a copy of a groove of the pool and its amounts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipGroove {
+    /// The groove.
+    pub groove: crate::song::Groove,
+    /// How strongly the groove acts.
+    pub amounts: crate::song::GrooveAmounts,
 }
 
 impl MidiClip {
@@ -157,7 +168,41 @@ impl MidiClip {
             steps: None,
             hidden: Vec::new(),
             loop_start: 0.0,
+            groove: None,
         }
+    }
+
+    /// The live groove, or `None`.
+    pub fn groove(&self) -> Option<&ClipGroove> {
+        self.groove.as_ref()
+    }
+
+    /// Give a copy with another live groove (`None` for no groove).
+    pub fn with_groove(&self, groove: Option<ClipGroove>) -> Self {
+        Self {
+            groove,
+            ..self.clone()
+        }
+    }
+
+    /// Give the clip as the engine plays it: with the live groove in the
+    /// notes and without the groove setting. A clip without a groove stays the same.
+    pub fn played(self: &std::sync::Arc<Self>) -> std::sync::Arc<Self> {
+        let Some(live) = &self.groove else {
+            return std::sync::Arc::clone(self);
+        };
+        let mut notes = self.notes.clone();
+        live.groove.apply(&mut notes, live.amounts);
+        // A note that the groove moves after the end goes to the clip start (the next loop).
+        for note in &mut notes {
+            if note.start >= self.length {
+                note.start -= self.length;
+            }
+        }
+        std::sync::Arc::new(Self {
+            groove: None,
+            ..self.with_notes(notes)
+        })
     }
 
     /// The loop start in ticks. The loop ends at the clip length.
@@ -213,6 +258,7 @@ impl MidiClip {
             steps: self.steps.clone(),
             hidden,
             loop_start: self.loop_start.min(length - 1.0).max(0.0),
+            groove: self.groove.clone(),
             ..Self::new(shown, length, self.looped)
         };
         clip.with_controls(self.controls.clone())
@@ -235,6 +281,7 @@ impl MidiClip {
                 .filter(|n| n.start >= length)
                 .copied()
                 .collect(),
+            groove: self.groove.clone(),
             ..Self::new(notes, length, self.looped)
         };
         clip.with_controls(self.controls.clone())
@@ -286,6 +333,7 @@ impl MidiClip {
             steps: self.steps.clone(),
             hidden: self.hidden.clone(),
             loop_start: self.loop_start,
+            groove: self.groove.clone(),
             ..Self::new(notes, self.length, self.looped)
         }
     }
@@ -344,6 +392,9 @@ struct MidiClipData {
     /// The loop start. Files before version 10 do not have it.
     #[serde(default, skip_serializing_if = "is_zero_tick")]
     loop_start: f64,
+    /// The live groove. Older files do not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    groove: Option<ClipGroove>,
 }
 
 fn is_zero_tick(tick: &f64) -> bool {
@@ -359,6 +410,7 @@ impl From<MidiClipData> for MidiClip {
             steps: data.steps,
             hidden,
             loop_start: data.loop_start.clamp(0.0, length - 1.0),
+            groove: data.groove,
             ..Self::new(data.notes, data.length, data.looped).with_controls(data.controls)
         }
     }
@@ -374,6 +426,7 @@ impl From<MidiClip> for MidiClipData {
             steps: clip.steps,
             hidden: clip.hidden,
             loop_start: clip.loop_start,
+            groove: clip.groove,
         }
     }
 }
@@ -625,7 +678,7 @@ impl InstrumentKind {
     ];
 
     /// The built-in kinds that a chain of an instrument rack can have: no samples, no rack.
-    pub const CHAIN: [Self; 2] = [Self::Synth2, Self::Synth];
+    pub const CHAIN: [Self; 3] = [Self::Synth2, Self::Synth, Self::Sampler];
 
     /// The lower-case name.
     pub fn label(self) -> &'static str {
@@ -1005,6 +1058,32 @@ mod tests {
         let notes = [note(3_830.0, 5.0, 60)];
         let out = quantize_notes(&notes, 240.0, 1.0, 0.0, false, 3_840.0);
         assert_eq!(out[0].start, 0.0);
+    }
+
+    #[test]
+    fn live_groove_stays_with_edits_and_in_the_file() {
+        let groove = crate::ClipGroove {
+            groove: crate::song::Groove::swing("Swing", 240.0, 0.75),
+            amounts: crate::song::GrooveAmounts::default(),
+        };
+        let clip = MidiClip::new(
+            vec![note(0.0, 10.0, 60), note(240.0, 10.0, 62)],
+            960.0,
+            true,
+        )
+        .with_groove(Some(groove.clone()));
+        assert_eq!(
+            clip.with_notes(clip.notes().to_vec()).groove(),
+            Some(&groove)
+        );
+        assert_eq!(clip.with_length(1_920.0).groove(), Some(&groove));
+        let text = ron::to_string(&clip).unwrap();
+        let back: MidiClip = ron::from_str(&text).unwrap();
+        assert_eq!(back.groove(), Some(&groove));
+        let played = std::sync::Arc::new(clip).played();
+        assert_eq!(played.notes()[0].start, 0.0);
+        // A full swing moves every second step a quarter step later.
+        assert_eq!(played.notes()[1].start, 300.0);
     }
 
     #[test]

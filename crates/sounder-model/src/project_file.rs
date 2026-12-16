@@ -1773,6 +1773,8 @@ mod tests {
             kind: InstrumentKind::Synth,
             params: vec![0.1, 0.2],
             plugin: None,
+            id: Some(DeviceId(77)),
+            sample: Some(3),
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(

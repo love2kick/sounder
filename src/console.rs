@@ -108,6 +108,7 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   groove add <N>      Add factory groove N to the pool. `groove del <N>` removes groove N.
   groove extract <CLIP> [GRID] [STEPS]  Make a groove from a MIDI clip (default 1/16, 16 steps).
   groove commit <N> <CLIP> [TIMING%] [VELOCITY%] [QUANTIZE%]  Write groove N into a MIDI clip.
+  groove live <N>|off <CLIP> [TIMING%] [VELOCITY%]  Play a MIDI clip with groove N. The notes do not change.
   curve <OWNER> <TARGET> <POINT> <CURVE>  Bend the segment after a point (-0.95 to 0.95).
   dupclips <CLIP>...  Copy clips to the end of their range. `delclips <CLIP>...` removes clips.
   moveclips <BEATS> <ROWS> <CLIP>...  Move clips by beats and track rows.
@@ -232,6 +233,8 @@ Racks (RACK is a rack device, for example `d3`, or a track with an instrument ra
   addchain <RACK>     Add a chain to a rack. A chain of an instrument rack gets a synth.
   removechain <RACK> <CHAIN>  Remove a chain (from 1) with its devices.
   chainfx <RACK> <CHAIN> <KIND>  Add a device at the end of a chain.
+  chaininst <TRACK> <CHAIN> synth|classic|sampler|none|<PLUGIN>  Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`.
+  chainsample <TRACK> <CHAIN> <PATH>  Load an audio file into the sampler of a chain.
   chainzone <RACK> <CHAIN> keys|vel|sel <LOW> <HIGH>  Set a zone of a chain (0 to 127).
   chainvol <RACK> <CHAIN> <DB>  Set the volume of a chain.
   macro <RACK> <M> <DEVICE> <N>  Connect macro M (1 to 8) to parameter N of a device in the rack.
@@ -457,6 +460,12 @@ pub enum ConsoleCommand {
     ChainFx(RackOwner, usize, DeviceKind),
     /// Change a zone or the volume of a chain (index from 0) of a rack.
     ChainSet(RackOwner, usize, ChainChange),
+    /// Set the built-in instrument of a chain (index from 0) of the instrument rack of a track.
+    ChainInstrument(TrackId, usize, Option<InstrumentKind>),
+    /// Put an instrument plugin (plugin ID) into a chain of the instrument rack of a track.
+    ChainPlugin(TrackId, usize, String),
+    /// Load an audio file into the sampler of a chain of the instrument rack of a track.
+    ChainSample(TrackId, usize, PathBuf),
     /// Connect a macro (from 0) of a rack to a device parameter.
     Macro(RackOwner, usize, DeviceId, usize),
     /// Put a device into a new rack.
@@ -803,6 +812,7 @@ impl ConsoleCommand {
             | Self::LoadKit(_, path)
             | Self::SaveKit(_, path)
             | Self::Sample(_, _, path)
+            | Self::ChainSample(_, _, path)
             | Self::Open(path)
             | Self::Collect(path)
             | Self::Relink(_, path)
@@ -1181,6 +1191,19 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("chainfx", [rack, chain, kind]) => {
             ConsoleCommand::ChainFx(parse_rack(rack)?, parse_chain(chain)?, parse_kind(kind)?)
+        }
+        ("chaininst", [track, chain, kind]) => {
+            let (track, chain) = (parse_track(track)?, parse_chain(chain)?);
+            match parse_instrument(kind) {
+                Ok(kind) => ConsoleCommand::ChainInstrument(track, chain, kind),
+                Err(_) if kind.contains('.') => {
+                    ConsoleCommand::ChainPlugin(track, chain, (*kind).to_owned())
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        ("chainsample", [track, chain, path]) => {
+            ConsoleCommand::ChainSample(parse_track(track)?, parse_chain(chain)?, path.into())
         }
         ("chainzone", [rack, chain, which, low, high]) => {
             let zone = sounder_model::Zone {
@@ -1696,6 +1719,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "routing" | "instrument" | "convertsynth" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
+            | "chaininst" | "chainsample"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "preset" | "savepreset"
             | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview"
@@ -1779,6 +1803,7 @@ pub enum SongCommand {
     RemoveGroove(usize),
     ExtractGroove(ClipId, f64, usize),
     CommitGroove(usize, ClipId, GrooveAmounts),
+    LiveGroove(Option<usize>, ClipId, GrooveAmounts),
     Curve(AutomationOwner, AutomationTarget, usize, f32),
     DuplicateClips(Vec<ClipId>),
     DeleteClips(Vec<ClipId>),
@@ -1849,6 +1874,19 @@ fn parse_song(name: &str, args: &[&str]) -> Result<SongCommand, String> {
                 _ => return Err(wrong()),
             };
             SongCommand::ExtractGroove(parse_clip(clip)?, grid, steps)
+        }
+        ("groove", ["live", n, clip, rest @ ..]) => {
+            let mut amounts = GrooveAmounts::default();
+            let parts = [&mut amounts.timing, &mut amounts.velocity];
+            if rest.len() > parts.len() {
+                return Err(wrong());
+            }
+            for (value, part) in rest.iter().zip(parts) {
+                *part = parse_percent(value)?;
+            }
+            amounts.quantize = 0.0;
+            let groove = if *n == "off" { None } else { Some(index(n)?) };
+            SongCommand::LiveGroove(groove, parse_clip(clip)?, amounts)
         }
         ("groove", ["commit", n, clip, rest @ ..]) => {
             let mut amounts = GrooveAmounts::default();

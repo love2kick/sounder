@@ -400,6 +400,7 @@ impl Controller {
     pub fn plugin_ref(&self, owner: Owner) -> Option<&PluginRef> {
         match owner {
             Owner::Device(id) => self.project.device(id)?.plugin.as_ref(),
+            Owner::Chain(id) => self.project.chain_instrument(id)?.plugin.as_ref(),
             Owner::Instrument(track) => self
                 .project
                 .track(track)?
@@ -413,6 +414,7 @@ impl Controller {
     pub(super) fn plugin_ref_mut(&mut self, owner: Owner) -> Option<&mut PluginRef> {
         match owner {
             Owner::Device(id) => self.project.device_mut(id)?.plugin.as_mut(),
+            Owner::Chain(id) => self.project.chain_instrument_mut(id)?.plugin.as_mut(),
             Owner::Instrument(track) => self
                 .project
                 .track_mut(track)?

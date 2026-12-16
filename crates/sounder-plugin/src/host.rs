@@ -34,7 +34,8 @@ use clack_host::prelude::*;
 use sounder_dsp::{Device, Instrument};
 use sounder_engine::{MissingPlugin, PluginProvider};
 use sounder_model::{
-    DeviceId, DeviceModel, InstrumentModel, PluginFormat, PluginParam, PluginRef, TrackId,
+    ChainInstrument, DeviceId, DeviceModel, InstrumentModel, PluginFormat, PluginParam, PluginRef,
+    TrackId,
 };
 
 use crate::catalog::{Catalog, PluginInfo};
@@ -227,6 +228,9 @@ pub enum Owner {
     Device(DeviceId),
     /// The plugin instrument of a MIDI track.
     Instrument(TrackId),
+    /// The plugin instrument of a chain of an instrument rack, by its plugin ID
+    /// ([`sounder_model::ChainInstrument::id`]).
+    Chain(DeviceId),
 }
 
 /// The state of a plugin in the project.
@@ -1168,6 +1172,25 @@ impl PluginProvider for PluginHost {
     ) -> Box<dyn Instrument> {
         match self.provide(
             Owner::Instrument(track),
+            instrument.plugin.as_ref(),
+            &instrument.params,
+            sample_rate,
+            Role::Instrument,
+        ) {
+            Some(Started::Local(processor)) => Box::new(processor),
+            Some(Started::Remote(processor)) => processor,
+            None => Box::new(MissingPlugin),
+        }
+    }
+
+    fn chain_instrument(
+        &mut self,
+        id: DeviceId,
+        instrument: &ChainInstrument,
+        sample_rate: u32,
+    ) -> Box<dyn Instrument> {
+        match self.provide(
+            Owner::Chain(id),
             instrument.plugin.as_ref(),
             &instrument.params,
             sample_rate,

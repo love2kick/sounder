@@ -951,6 +951,8 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         kind: sounder_engine::InstrumentKind::Synth,
                         params: defaults(&sounder_dsp::synth::PARAMS),
                         plugin: None,
+                        id: None,
+                        sample: None,
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,

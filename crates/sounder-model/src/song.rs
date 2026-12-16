@@ -70,7 +70,7 @@ pub struct Groove {
 }
 
 /// How strongly a groove commit acts. Each value is 0 to 1.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GrooveAmounts {
     /// Moves each note to its grid step first.
     pub quantize: f32,

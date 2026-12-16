@@ -575,3 +575,36 @@ fn parameters_are_clamped() {
     assert_eq!(synth.params()[FILTER1 + CUTOFF], 20_000.0);
     assert_eq!(synth.params()[osc_param(0, WAVE)], 4.0);
 }
+
+#[test]
+fn control_blocks_keep_the_sound() {
+    // The default sound (two oscillators, unison, a filter with its envelope),
+    // and the same with an LFO on the cutoff and a glide.
+    let mut modulated = defaults(&PARAMS);
+    modulated[UNISON_VOICES] = 3.0;
+    modulated[slot_param(3, SOURCE)] = SRC_LFO1 as f32;
+    modulated[slot_param(3, TARGET)] = f32::from(TARGET_FILTER1_CUTOFF);
+    modulated[slot_param(3, AMOUNT)] = 0.3;
+    modulated[GLIDE] = 2.0;
+    for values in [defaults(&PARAMS), modulated] {
+        let play = |control_frames: u32| {
+            let mut synth = Synth2::new(RATE, &values);
+            synth.control_frames = control_frames;
+            synth.note_on(48, 100);
+            synth.note_on(55, 90);
+            let mut out = left(&mut synth, 9_600);
+            synth.note_off(48);
+            synth.note_off(55);
+            out.extend(left(&mut synth, 24_000));
+            out
+        };
+        let exact = play(1);
+        let blocks = play(CONTROL_FRAMES);
+        let difference: Vec<f32> = exact.iter().zip(&blocks).map(|(a, b)| a - b).collect();
+        let ratio = rms(&difference) / rms(&exact);
+        assert!(rms(&exact) > 0.01);
+        // The default sound differs by less than -40 dB. The LFO on the cutoff
+        // moves in steps of one block: less than -26 dB.
+        assert!(ratio < 0.05, "difference {ratio}");
+    }
+}

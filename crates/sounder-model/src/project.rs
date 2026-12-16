@@ -11,8 +11,8 @@ use crate::device::{DeviceId, DeviceKind, DeviceModel};
 use crate::midi::{DRUM_PADS as PADS, InstrumentKind, InstrumentModel};
 use crate::plugin::PluginRef;
 use crate::rack::{
-    MacroTarget, RackModel, all_device_ids, find_device, find_device_mut, find_list_mut,
-    visit_devices_mut,
+    ChainInstrument, MacroTarget, RackModel, all_device_ids, find_device, find_device_mut,
+    find_list_mut, visit_devices_mut,
 };
 use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
@@ -941,6 +941,7 @@ impl Project {
             }
             if let Some(rack) = &mut instrument.rack {
                 follow_maps(rack, &new_ids);
+                self.renumber_chain_plugins(rack);
             }
         }
         let follow = |lane: &mut AutomationLane| {
@@ -972,6 +973,7 @@ impl Project {
         }
         if let Some(rack) = &mut copy.rack {
             follow_maps(rack, &new_ids);
+            self.renumber_chain_plugins(rack);
         }
         Some(copy)
     }
@@ -1618,6 +1620,7 @@ impl Project {
             self.renumber_list(&mut chain.devices, &mut new_ids);
         }
         follow_maps(&mut rack, &new_ids);
+        self.renumber_chain_plugins(&mut rack);
         if let Some(place) = self.rack_mut(owner) {
             *place = rack;
         }
@@ -1625,6 +1628,67 @@ impl Project {
             |target| !matches!(target, AutomationTarget::Device(d, _) if gone.contains(&d)),
         );
         true
+    }
+
+    /// Give a new ID for a device or a plugin chain instrument.
+    pub fn new_device_id(&mut self) -> DeviceId {
+        let id = DeviceId(self.next_device);
+        self.next_device += 1;
+        id
+    }
+
+    /// Give new plugin IDs to the plugin chain instruments of `rack`: a copy
+    /// must not share a plugin instance with the original.
+    fn renumber_chain_plugins(&mut self, rack: &mut RackModel) {
+        for chain in &mut rack.chains {
+            if let Some(id) = chain.instrument.as_mut().and_then(|i| i.id.as_mut()) {
+                *id = self.new_device_id();
+            }
+        }
+    }
+
+    /// The chain instrument with the plugin ID `id`, in the instrument rack of a track.
+    pub fn chain_instrument(&self, id: DeviceId) -> Option<&ChainInstrument> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.instrument.as_ref()?.rack.as_deref())
+            .flat_map(|rack| &rack.chains)
+            .filter_map(|chain| chain.instrument.as_ref())
+            .find(|instrument| instrument.id == Some(id))
+    }
+
+    /// Give the plugin IDs of all plugin chain instruments.
+    pub fn chain_plugin_ids(&self) -> Vec<DeviceId> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.instrument.as_ref()?.rack.as_deref())
+            .flat_map(|rack| &rack.chains)
+            .filter_map(|chain| chain.instrument.as_ref())
+            .filter(|instrument| instrument.plugin.is_some())
+            .filter_map(|instrument| instrument.id)
+            .collect()
+    }
+
+    /// Give the track and the chain index of the chain instrument with the plugin ID `id`.
+    pub fn chain_instrument_place(&self, id: DeviceId) -> Option<(TrackId, usize)> {
+        self.tracks.iter().find_map(|t| {
+            let rack = t.instrument.as_ref()?.rack.as_deref()?;
+            let chain = rack
+                .chains
+                .iter()
+                .position(|c| c.instrument.as_ref().is_some_and(|i| i.id == Some(id)))?;
+            Some((t.id, chain))
+        })
+    }
+
+    /// The chain instrument with the plugin ID `id`, for a change.
+    pub fn chain_instrument_mut(&mut self, id: DeviceId) -> Option<&mut ChainInstrument> {
+        self.tracks
+            .iter_mut()
+            .filter_map(|t| t.instrument.as_mut()?.rack.as_deref_mut())
+            .flat_map(|rack| &mut rack.chains)
+            .filter_map(|chain| chain.instrument.as_mut())
+            .find(|instrument| instrument.id == Some(id))
     }
 
     /// Give new IDs to the devices in `list` and in their racks. The macro

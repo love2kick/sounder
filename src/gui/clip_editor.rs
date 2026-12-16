@@ -1204,6 +1204,7 @@ fn header(
             if midi.looped {
                 loop_start_field(ui, state, clip, &midi, signature, actions);
             }
+            groove_menu(ui, controller, clip, &midi, actions);
         } else if let ClipRef::Slot(track, scene) = clip
             && let Some(slot) = controller.project().slot(track, scene)
         {
@@ -1231,6 +1232,38 @@ fn header(
         ui.toggle_value(follow, "Follow")
             .hint("Scroll the notes with the play position");
     });
+}
+
+/// Show the live groove of a MIDI clip and a menu with the grooves of the pool.
+fn groove_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    clip: ClipRef,
+    midi: &MidiClip,
+    actions: &mut Vec<Action>,
+) {
+    let text = midi.groove().map_or_else(
+        || "Groove: none".to_owned(),
+        |g| format!("Groove: {}", g.groove.name),
+    );
+    ui.menu_button(text, |ui| {
+        let amounts = midi.groove().map(|g| g.amounts).unwrap_or_default();
+        for (index, groove) in controller.project().song().grooves.iter().enumerate() {
+            if ui.button(&groove.name).clicked() {
+                actions.push(Action::LiveGroove(clip, Some(index), amounts));
+                ui.close();
+            }
+        }
+        if controller.project().song().grooves.is_empty() {
+            ui.weak("The groove pool is empty. Add a groove in the groove pool first.");
+        }
+        if midi.groove().is_some() && ui.button("No groove").clicked() {
+            actions.push(Action::LiveGroove(clip, None, amounts));
+            ui.close();
+        }
+    })
+    .response
+    .hint("Play the clip with a groove of the pool. The notes do not change.");
 }
 
 /// The loop action of a MIDI clip: a slot clip, or a timeline clip that

@@ -724,6 +724,10 @@ and select "Capture MIDI here". The slot gets a looped clip of whole bars.
   the notes of the selected MIDI clip.
 - "Commit" writes a groove into the notes of the selected MIDI clip. The
   sliders set the amount of timing, velocity and quantize.
+- Live groove: the "Groove" menu in the header of the clip editor gives a
+  MIDI clip a groove of the pool. The clip plays with the groove, and the
+  notes in the editor do not change. "No groove" removes it. The clip keeps
+  a copy of the groove: a later change of the pool does not change the clip.
 
 ### Audio clip edits
 
@@ -1626,7 +1630,13 @@ rack adds their outputs. Three kinds:
 |--------------------|---------------------------------|-------------------------------------------|
 | Audio effect rack  | Audio effects                   | Audio effects. The Mix knob fades from the input (0 %) to the chains (100 %). A rack without chains lets the input pass. |
 | MIDI effect rack   | MIDI effects (MIDI tracks only) | MIDI effects.                             |
-| Instrument rack    | Instruments                     | A synth and audio effects. The Mix knob is the output level. |
+| Instrument rack    | Instruments                     | An instrument and audio effects. The Mix knob is the output level. |
+
+The instrument of a chain of an instrument rack: open the "Instrument" menu of
+the chain. Choose Synth, Synth (classic), Sampler, or a CLAP or VST3
+instrument. A plugin in a chain has "Window" and "Parameters…" buttons. A
+chain sampler has "Load sample…". A rack preset does not keep the samples of
+the chain samplers.
 
 Make a rack:
 
@@ -2493,7 +2503,7 @@ Timeline. `<CLIP>` is a clip ID like `c3` (`clips` shows them). `<POS>` is
 | `sigchange <POSITION> <N>/<D>`, `sigdel <N>` | Add or remove a time signature change.  |
 | `tempomap`                     | Show the tempo points and the time signature changes.    |
 | `capturemidi`                  | Make clips of the notes that the armed tracks played with no recording. |
-| `grooves`, `groove add\|del\|extract\|commit …` | Show and edit the groove pool, commit a groove into a clip. |
+| `grooves`, `groove add\|del\|extract\|commit\|live …` | Show and edit the groove pool, commit a groove into a clip, set the live groove of a clip. |
 | `curve <OWNER> <TARGET> <POINT> <CURVE>` | Bend the segment after an automation point (-0.95 to 0.95). |
 | `dupclips`, `delclips`, `moveclips <BEATS> <ROWS>` with clips | Edit more than one clip. |
 | `rec on`, `rec off`            | Start or stop the arrangement recording.                 |
@@ -2566,6 +2576,8 @@ these names:
 | `addchain <RACK>`                | Add a chain. A chain of an instrument rack gets a synth. |
 | `removechain <RACK> <CHAIN>`     | Remove a chain (from 1) with its devices.          |
 | `chainfx <RACK> <CHAIN> <KIND>`  | Add a device at the end of a chain.                |
+| `chaininst <TRACK> <CHAIN> synth\|classic\|sampler\|none\|<PLUGIN>` | Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`. |
+| `chainsample <TRACK> <CHAIN> <PATH>` | Load an audio file into the sampler of a chain. |
 | `chainzone <RACK> <CHAIN> keys\|vel\|sel <LOW> <HIGH>` | Set the key, velocity or selector zone of a chain (0 to 127). |
 | `chainvol <RACK> <CHAIN> <DB>`   | Set the volume of a chain.                         |
 | `macro <RACK> <M> <DEVICE> <N>`  | Connect macro M (1 to 8) to parameter N of a device in the rack. |

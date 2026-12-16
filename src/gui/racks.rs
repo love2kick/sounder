@@ -295,18 +295,39 @@ fn chain_instrument(
                         actions.push(Action::ChainInstrument(track, chain, None));
                         ui.close();
                     }
+                    ui.separator();
+                    super::devices::plugin_menu(
+                        ui,
+                        controller,
+                        true,
+                        "",
+                        |id| Action::ChainPlugin(track, chain, id),
+                        actions,
+                    );
                 });
+                if let Some(id) = instrument.and_then(|i| i.id.filter(|_| i.plugin.is_some())) {
+                    let owner = sounder_plugin::Owner::Chain(id);
+                    if ui.button("Window").clicked() {
+                        actions.push(Action::OpenPluginWindow(owner));
+                    }
+                    if ui.button("Parameters…").clicked() {
+                        actions.push(Action::OpenPluginParams(owner));
+                    }
+                }
             });
             let Some(instrument) = instrument else {
                 ui.weak("The chain plays no notes.");
                 return;
             };
+            if instrument.kind == InstrumentKind::Sampler {
+                chain_sample_row(ui, controller, track, chain, instrument, actions);
+            }
             macro_row(ui, controller, track, rack, actions);
             params::show_device(
                 ui,
                 controller,
                 ("chain instrument", track.0, chain),
-                instrument_params(instrument.kind),
+                sounder_engine::instrument_model_params(&instrument.model()),
                 &instrument.params,
                 layouts::instrument_layout(instrument.kind),
                 &ParamTarget {
@@ -322,6 +343,38 @@ fn chain_instrument(
                 actions,
             );
         });
+    });
+}
+
+/// Show the sample of a chain sampler with a button that loads another one.
+fn chain_sample_row(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: sounder_engine::TrackId,
+    chain: usize,
+    instrument: &sounder_model::ChainInstrument,
+    actions: &mut Vec<Action>,
+) {
+    let file = instrument.sample.and_then(|index| {
+        controller
+            .project()
+            .track(track)?
+            .instrument
+            .as_ref()?
+            .sample(index)?
+            .file
+            .as_ref()?
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    ui.horizontal(|ui| {
+        match file {
+            Some(name) => ui.label(name),
+            None => ui.weak("No sample"),
+        };
+        if ui.button("Load sample…").clicked() {
+            actions.push(Action::OpenChainSampleDialog(track, chain));
+        }
     });
 }
 

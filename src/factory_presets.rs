@@ -743,6 +743,8 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
         kind: InstrumentKind::Synth,
         params: values(instrument_params(InstrumentKind::Synth), changes),
         plugin: None,
+        id: None,
+        sample: None,
     });
     chain
 }

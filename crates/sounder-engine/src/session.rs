@@ -324,7 +324,7 @@ impl SessionLane {
                         })?
                     }
                     SlotClip::Midi(clip) => {
-                        SlotPlayer::Midi(MidiPlayer::new(clip.clone(), 0.0, f64::INFINITY))
+                        SlotPlayer::Midi(MidiPlayer::new(clip.played(), 0.0, f64::INFINITY))
                     }
                 };
                 Some(SlotNode {

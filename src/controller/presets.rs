@@ -17,6 +17,7 @@ impl Controller {
     fn owner_plugin_id(&self, owner: Owner) -> Option<String> {
         let plugin = match owner {
             Owner::Device(id) => self.project.device(id)?.plugin.as_ref(),
+            Owner::Chain(id) => self.project.chain_instrument(id)?.plugin.as_ref(),
             Owner::Instrument(track) => self
                 .project
                 .track(track)?
@@ -36,6 +37,8 @@ impl Controller {
         }
         let label = match owner {
             Owner::Device(id) => self.project.device(id)?.kind.label(),
+            // A chain instrument with an owner is a plugin: it has a plugin ID.
+            Owner::Chain(_) => return None,
             Owner::Instrument(track) => {
                 let kind = self.project.track(track)?.instrument.as_ref()?.kind;
                 (kind != InstrumentKind::Plugin).then(|| kind.label())?
@@ -49,6 +52,7 @@ impl Controller {
         let rack = match owner {
             Owner::Device(id) => RackOwner::Device(id),
             Owner::Instrument(track) => RackOwner::Instrument(track),
+            Owner::Chain(_) => return None,
         };
         self.project.rack(rack).map(|_| rack)
     }
@@ -57,6 +61,10 @@ impl Controller {
     fn builtin_params(&self, owner: Owner) -> Option<&'static [ParamInfo]> {
         match owner {
             Owner::Device(id) => self.project.device(id).map(model_params),
+            Owner::Chain(id) => self
+                .project
+                .chain_instrument(id)
+                .map(|i| instrument_model_params(&i.model())),
             Owner::Instrument(track) => self
                 .project
                 .track(track)?
@@ -119,6 +127,10 @@ impl Controller {
                 .project
                 .device_mut(id)
                 .map(|d| (&mut d.params, d.plugin.as_mut())),
+            Owner::Chain(id) => self
+                .project
+                .chain_instrument_mut(id)
+                .map(|i| (&mut i.params, i.plugin.as_mut())),
             Owner::Instrument(track) => self
                 .project
                 .track_mut(track)
@@ -200,6 +212,10 @@ impl Controller {
                 .ok_or("The device does not exist.")?;
             let values = match owner {
                 Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
+                Owner::Chain(id) => self
+                    .project
+                    .chain_instrument(id)
+                    .map(|i| i.params.as_slice()),
                 Owner::Instrument(track) => self
                     .project
                     .track(track)
@@ -321,6 +337,7 @@ impl Controller {
         }
         let params = match owner {
             Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
+            Owner::Chain(id) => self.project.chain_instrument_mut(id).map(|i| &mut i.params),
             Owner::Instrument(track) => self
                 .project
                 .track_mut(track)

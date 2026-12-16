@@ -9,8 +9,8 @@ use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TimeSignature};
 use sounder_engine::TrackId;
 use sounder_model::automation::lane_or_insert;
 use sounder_model::{
-    AutomationOwner, AutomationPoint, AutomationTarget, ClipId, Groove, GrooveAmounts, Locator,
-    POINT_EPSILON, SignatureChange, TempoPoint, TimelineContent,
+    AutomationOwner, AutomationPoint, AutomationTarget, ClipGroove, ClipId, Groove, GrooveAmounts,
+    Locator, POINT_EPSILON, SignatureChange, TempoPoint, TimelineContent,
 };
 
 use super::automation::ClipRef;
@@ -595,6 +595,36 @@ impl Controller {
         Ok(())
     }
 
+    /// Give a MIDI clip the groove at pool index `index` as its live groove,
+    /// or remove its live groove (`None`). The notes do not change: the engine
+    /// plays them with the groove. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the groove does not exist or the clip is not a MIDI clip.
+    pub fn set_live_groove(
+        &mut self,
+        clip: ClipRef,
+        index: Option<usize>,
+        amounts: GrooveAmounts,
+    ) -> Result<(), String> {
+        let groove = index
+            .map(|index| {
+                self.project
+                    .song()
+                    .grooves
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| format!("No groove {}.", index + 1))
+            })
+            .transpose()?;
+        let (_, midi) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
+        let live = groove.map(|groove| ClipGroove { groove, amounts });
+        let new = midi.with_groove(live);
+        self.replace_midi_clip(clip, new, "Live groove");
+        Ok(())
+    }
+
     /// Write the groove at `index` into the notes of a MIDI clip ("commit").
     ///
     /// # Errors
@@ -850,5 +880,30 @@ mod tests {
         controller.delete_clips(&copies);
         assert!(controller.project.clip(copies[0]).is_none());
         assert!(controller.project.track(a).unwrap().clips.is_empty());
+    }
+    #[test]
+    fn live_groove_keeps_the_notes_and_undo_removes_it() {
+        let mut controller = offline_controller();
+        let notes = vec![note(0.0, 100), note(240.0, 100)];
+        let (_, clip) = midi_track_with_clip(&mut controller, notes.clone());
+        controller.project.song_mut().grooves = vec![Groove::swing("Swing", 240.0, 0.66)];
+        let clip_ref = ClipRef::Timeline(clip);
+        controller
+            .set_live_groove(clip_ref, Some(0), GrooveAmounts::default())
+            .unwrap();
+        let (_, midi) = controller.midi_clip(clip_ref).unwrap();
+        assert_eq!(midi.groove().unwrap().groove.name, "Swing");
+        assert_eq!(midi.notes()[1].start, 240.0);
+        // The engine plays the second note later.
+        let played = Arc::new(midi.clone()).played();
+        assert!(played.notes()[1].start > 240.0);
+        assert!(played.groove().is_none());
+        assert!(
+            controller
+                .set_live_groove(clip_ref, Some(5), GrooveAmounts::default())
+                .is_err()
+        );
+        controller.undo().unwrap();
+        assert!(controller.midi_clip(clip_ref).unwrap().1.groove().is_none());
     }
 }

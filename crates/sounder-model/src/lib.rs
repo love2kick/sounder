@@ -31,9 +31,9 @@ pub use device::{DeviceId, DeviceKind, DeviceModel};
 pub use history::History;
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
-    DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel, MidiArrangementClip,
-    MidiClip, Note, Random, RecordedEvent, SamplerSample, controls_from_recording, humanize_notes,
-    legato_notes, notes_from_recording, quantize_notes,
+    ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,
+    MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SamplerSample,
+    controls_from_recording, humanize_notes, legato_notes, notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{

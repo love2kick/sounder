@@ -67,7 +67,7 @@ impl Controller {
         let midi = |c: &Self, track: TrackId| c.project.track(track).is_some_and(|t| t.is_midi());
         let track = match place {
             Place::Replace(Owner::Instrument(track)) => Some(track),
-            Place::Replace(Owner::Device(_)) => {
+            Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
                 return Err("Drop an instrument on an instrument or a track.".into());
             }
             Place::Track(track)
@@ -96,6 +96,9 @@ impl Controller {
                 return self.replace_device(id, choice).map(Owner::Device);
             }
             Place::Replace(Owner::Instrument(track)) => (ChannelTarget::Track(track), None),
+            Place::Replace(Owner::Chain(_)) => {
+                return Err("Drop an effect on a track or a device chain.".into());
+            }
             Place::Chain(target, position) => (target, position),
             Place::Track(track) | Place::Slot(track, _) | Place::Pad(track, _) => {
                 (ChannelTarget::Track(track), None)
@@ -181,7 +184,7 @@ impl Controller {
             Place::Track(track)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Replace(Owner::Instrument(track)) => track,
-            Place::Chain(..) | Place::Replace(Owner::Device(_)) => {
+            Place::Chain(..) | Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
                 return Err("Drop a sample on a track, a slot or a pad.".into());
             }
         };
