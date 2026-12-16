@@ -138,11 +138,12 @@ impl DeviceKind {
         self == Self::MidiRack || Self::MIDI_EFFECTS.contains(&self)
     }
 
-    /// Tell if the kind takes a side-chain input.
+    /// Tell if the kind takes a side-chain input. A plugin can take one: the
+    /// plugin host tells if the plugin has a side-chain input bus.
     pub fn takes_sidechain(self) -> bool {
         matches!(
             self,
-            Self::Compressor | Self::Gate | Self::Glue | Self::Vocoder
+            Self::Compressor | Self::Gate | Self::Glue | Self::Vocoder | Self::Plugin
         )
     }
 

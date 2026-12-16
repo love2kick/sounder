@@ -253,7 +253,8 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
   presets <DEVICE>|<TRACK>  Show the presets of an effect or of an instrument.
   isolate <DEVICE>|<TRACK> on|off  Run a plugin in its own process (a crash does not stop Sounder).
-  restartplugin <DEVICE>|<TRACK>  Start a crashed plugin process again with the last state.
+  restartplugin <DEVICE>|<TRACK> [defaults]  Start a crashed plugin process again with the last state, or with the default values.
+  dropouts <DEVICE>|<TRACK>  Show the late blocks (dropouts) of a plugin in its own process.
   preset <DEVICE>|<TRACK> <N>  Load preset N of the list.
   savepreset <DEVICE>|<TRACK> <NAME>  Save the device state as a user preset.
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
@@ -494,6 +495,10 @@ pub enum ConsoleCommand {
     Isolate(PluginOwner, bool),
     /// Start a crashed plugin process again.
     RestartPlugin(PluginOwner),
+    /// Start a plugin again with the default values and no state.
+    RestartPluginDefaults(PluginOwner),
+    /// Show the dropouts of a plugin in its own process.
+    Dropouts(PluginOwner),
     /// Load a preset (a number from 1 in the preset list) into a plugin.
     Preset(PluginOwner, usize),
     /// Save the state of a plugin as a user preset with a name.
@@ -1275,6 +1280,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::Isolate(parse_plugin_owner(owner)?, parse_on_off(on)?)
         }
         ("restartplugin", [owner]) => ConsoleCommand::RestartPlugin(parse_plugin_owner(owner)?),
+        ("restartplugin", [owner, "defaults"]) => {
+            ConsoleCommand::RestartPluginDefaults(parse_plugin_owner(owner)?)
+        }
+        ("dropouts", [owner]) => ConsoleCommand::Dropouts(parse_plugin_owner(owner)?),
         ("preset", [owner, number]) => {
             ConsoleCommand::Preset(parse_plugin_owner(owner)?, parse_list_number(number)?)
         }
@@ -1721,7 +1730,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
             | "chaininst" | "chainsample"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
-            | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "preset" | "savepreset"
+            | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "dropouts" | "preset" | "savepreset"
             | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
@@ -3162,6 +3171,18 @@ mod tests {
             parse("restartplugin 2"),
             Ok(Some(ConsoleCommand::RestartPlugin(
                 PluginOwner::Instrument(TrackId(2))
+            )))
+        );
+        assert_eq!(
+            parse("dropouts 3"),
+            Ok(Some(ConsoleCommand::Dropouts(PluginOwner::Instrument(
+                TrackId(3)
+            ))))
+        );
+        assert_eq!(
+            parse("restartplugin d4 defaults"),
+            Ok(Some(ConsoleCommand::RestartPluginDefaults(
+                PluginOwner::Device(DeviceId(4))
             )))
         );
         assert!(parse("isolate d4").is_err());

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use sounder_dsp::Device;
 use sounder_engine::PluginProvider;
-use sounder_model::{DeviceId, DeviceKind, DeviceModel};
+use sounder_model::{DeviceId, DeviceKind, DeviceModel, InstrumentKind, InstrumentModel, TrackId};
 use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{
     BLOCK_FRAMES, Catalog, HostProgram, Owner, PluginHost, PluginStatus, catalog,
@@ -246,4 +246,68 @@ fn isolated_processor_does_not_allocate() {
         });
         assert!(host.wait_idle(owner, WAIT));
     }
+}
+
+#[test]
+fn isolated_instrument_takes_the_audio_input_of_its_track() {
+    let mut host = host();
+    let (mut plugin, params) = host.describe(GAIN_ID).unwrap();
+    plugin.isolated = true;
+    let model = InstrumentModel {
+        kind: InstrumentKind::Plugin,
+        params,
+        samples: Vec::new(),
+        plugin: Some(plugin),
+        rack: None,
+        pad_chains: Vec::new(),
+    };
+    let owner = Owner::Instrument(TrackId(1));
+    let mut instrument = host.instrument(TrackId(1), &model, RATE);
+    assert!(host.is_isolated(owner));
+    assert!(
+        instrument.takes_audio_input(),
+        "the gain plugin has an input port"
+    );
+    let gain = 10f32.powf(model.params[GAIN] / 20.0);
+    let mut last = 0.0;
+    for _ in 0..12 {
+        for _ in 0..BLOCK_FRAMES {
+            last = instrument.next_frame_input((0.5, 0.5)).0;
+        }
+        assert!(host.wait_idle(owner, WAIT));
+    }
+    assert!((last - 0.5 * gain).abs() < 1e-3, "{last}");
+}
+
+#[test]
+fn restart_request_of_an_isolated_plugin_reaches_the_host() {
+    let mut host = host();
+    let model = device(&mut host, 8, FAULT_ID, true);
+    let owner = Owner::Device(DeviceId(8));
+    let mut effect = host.effect(&model, RATE);
+    effect.set_param(FAULT, 3.0);
+    let start = Instant::now();
+    let mut frame = 0;
+    loop {
+        assert!(start.elapsed() < WAIT, "no restart request");
+        frame += BLOCK_FRAMES;
+        block(&host, owner, effect.as_mut(), frame);
+        let (_, restarts) = host.poll();
+        if restarts.contains(&owner) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(host.status(owner), Some(PluginStatus::Running));
+}
+
+#[test]
+fn isolated_plugin_gives_new_parameter_descriptions() {
+    let mut host = host();
+    let mut model = device(&mut host, 9, GAIN_ID, true);
+    let fresh = model.plugin.as_ref().unwrap().params.clone();
+    model.plugin.as_mut().unwrap().params[0].name = "Old name".into();
+    let _effect = host.effect(&model, RATE);
+    let updates = host.take_param_updates();
+    assert_eq!(updates, vec![(Owner::Device(DeviceId(9)), fresh)]);
 }

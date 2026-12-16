@@ -335,16 +335,7 @@ impl Controller {
         if let Some(plugin) = self.plugin_ref_mut(owner) {
             plugin.state = state;
         }
-        let params = match owner {
-            Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
-            Owner::Chain(id) => self.project.chain_instrument_mut(id).map(|i| &mut i.params),
-            Owner::Instrument(track) => self
-                .project
-                .track_mut(track)
-                .and_then(|t| t.instrument.as_mut())
-                .map(|i| &mut i.params),
-        };
-        if let Some(params) = params {
+        if let Some(params) = self.plugin_params_mut(owner) {
             *params = values;
         }
         self.preset_names.insert(owner, name);

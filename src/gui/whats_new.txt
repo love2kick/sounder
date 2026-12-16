@@ -11,3 +11,5 @@ Ctrl+Shift+P finds and runs any command. Toasts at the bottom right tell the res
 F1 opens the help with tabs and a search field.
 AI agents can use Sounder through MCP (Settings → Agents). Ctrl+Shift+G shows what the agent does, with "Pause agent" and "Undo to here".
 VST3 plugins load like CLAP plugins. Settings → Plugins lists the plugin files that failed, with "Scan again".
+VST3 plugins get MPE note expressions, a side-chain input, sections from their units and the automation in their controller.
+A crashed plugin can start again with its default values ("Restart with defaults").

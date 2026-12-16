@@ -692,8 +692,14 @@ The scan (`catalog::scan_with`) tells a callback about each file before it
 reads it, and reads again only the files that a filter selects. The
 controller sends the progress to the window (`Controller::plugin_scan_progress`)
 and starts a scan of one failed file (`Rescan::File`). `PluginHost::sync_param`
-gives a VST3 controller each value that Sounder sets (`setParamNormalized`).
+gives a VST3 controller each value that Sounder sets (`setParamNormalized`),
+and `Controller::sync_automated_plugins` gives it the arrangement automation.
 `PluginHost::crash_count` counts the crashes of each plugin process.
+A plugin process tells Sounder about a restart request (`Reply::Restart`),
+new parameter descriptions and an audio input port of an instrument
+(`StartedPlugin`). The second audio input bus of a VST3 effect is its
+side-chain bus (`Runner::side`, `PluginHost::takes_sidechain`). VST3 note
+expressions use the pitch as the note ID.
 
 1. The UI thread owns each plugin instance (the CLAP main thread). The
    render graph owns its `PluginProcessor`. `PluginHost` is a

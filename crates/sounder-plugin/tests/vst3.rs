@@ -167,7 +167,7 @@ fn broken_bundle_is_a_scan_error() {
 }
 
 #[test]
-fn effect_describes_parameters_with_steps_and_units() {
+fn effect_describes_parameters_with_steps_units_and_sections() {
     let mut host = host("describe");
     let (plugin, values) = host.describe(VST3_GAIN_CID).unwrap();
     assert_eq!(plugin.format, PluginFormat::Vst3);
@@ -179,6 +179,9 @@ fn effect_describes_parameters_with_steps_and_units() {
     assert!(mode.stepped);
     assert_eq!(mode.max, 2.0);
     assert_eq!(mode.steps, ["Normal", "Mute", "Invert"]);
+    // The sections come from the units of the controller (`IUnitInfo`).
+    assert_eq!(gain.module, "Output");
+    assert_eq!(mode.module, "Output/Character");
     assert_eq!(values, [0.5, 0.0]);
     assert!(plugin.state.is_some());
 }
@@ -329,4 +332,84 @@ fn isolated_effect_matches_in_process_effect() {
     }
     // The state comes from the plugin process.
     assert!(host.current_state(owner).is_some());
+}
+
+#[test]
+fn vstpreset_works_for_a_plugin_in_its_own_process() {
+    let mut host = host("isolated-preset");
+    let mut model = device(&mut host, 3, true);
+    model.params[GAIN] = 0.25;
+    let mut effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(3));
+    assert!(host.is_isolated(owner));
+    run(effect.as_mut(), 4 * BLOCK_FRAMES);
+    assert!(host.wait_idle(owner, Duration::from_secs(5)));
+    let file = std::env::temp_dir().join(format!(
+        "sounder-vst3-isolated-{}.vstpreset",
+        std::process::id()
+    ));
+    host.export_vstpreset(owner, &file).unwrap();
+    assert_eq!(&fs::read(&file).unwrap()[8..40], VST3_GAIN_CID.as_bytes());
+
+    effect.set_param(GAIN, 0.9);
+    run(effect.as_mut(), 4 * BLOCK_FRAMES);
+    assert!(host.wait_idle(owner, Duration::from_secs(5)));
+    let values = host.import_vstpreset(owner, &file).unwrap();
+    assert_eq!(values[GAIN], 0.25);
+    fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn note_bend_goes_to_the_plugin_as_a_tuning_note_expression() {
+    let mut host = host("expression");
+    let model = instrument(&mut host);
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    // Count the rising zero crossings in `frames` frames.
+    let crossings = |synth: &mut dyn Instrument, frames: usize| {
+        let mut last = 0.0f32;
+        (0..frames)
+            .filter(|_| {
+                let value = synth.next_frame().0;
+                let rising = last <= 0.0 && value > 0.0;
+                last = value;
+                rising
+            })
+            .count()
+    };
+    synth.note_on(69, 100);
+    crossings(synth.as_mut(), 4 * BLOCK_FRAMES);
+    let plain = crossings(synth.as_mut(), RATE as usize / 10);
+    // One octave up: 12 of the 48 MPE semitones above the center.
+    let bend = sounder_core::midi::BEND_CENTER + sounder_core::midi::BEND_CENTER / 4;
+    assert_no_alloc(|| synth.control(ControlKind::NoteBend(69), bend));
+    crossings(synth.as_mut(), 4 * BLOCK_FRAMES);
+    let bent = crossings(synth.as_mut(), RATE as usize / 10);
+    assert!((43..=45).contains(&plain), "{plain}");
+    assert!((87..=89).contains(&bent), "{bent}");
+    // A bend of another note changes nothing.
+    synth.control(ControlKind::NoteBend(60), sounder_core::midi::BEND_CENTER);
+    crossings(synth.as_mut(), 4 * BLOCK_FRAMES);
+    assert!((87..=89).contains(&crossings(synth.as_mut(), RATE as usize / 10)));
+}
+
+#[test]
+fn effect_gets_the_side_chain_input_on_its_aux_bus() {
+    let mut host = host("side");
+    let model = device(&mut host, 4, false);
+    let mut effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(4));
+    assert!(host.takes_sidechain(owner));
+    let mut last = 0.0;
+    assert_no_alloc(|| {
+        for _ in 0..4 * BLOCK_FRAMES {
+            effect.set_sidechain(0.25, 0.25);
+            last = effect.process(0.0, 0.0).0;
+        }
+    });
+    // The test effect adds its side-chain input to the output.
+    assert!((last - 0.25).abs() < 1e-6, "{last}");
+    // A plugin in its own process has no side-chain input yet.
+    let isolated = device(&mut host, 5, true);
+    let _remote = host.effect(&isolated, RATE);
+    assert!(!host.takes_sidechain(Owner::Device(DeviceId(5))));
 }

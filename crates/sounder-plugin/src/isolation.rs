@@ -37,7 +37,7 @@ use memmap2::MmapMut;
 use serde::{Deserialize, Serialize};
 use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument, TransportInfo};
-use sounder_model::{DeviceId, PluginRef, TrackId};
+use sounder_model::{DeviceId, PluginParam, PluginRef, TrackId};
 
 use crate::PluginError;
 use crate::catalog::{Catalog, PluginInfo};
@@ -225,7 +225,7 @@ pub(crate) struct StartPlugin {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Reply {
     /// The plugin runs. `latency` is the latency of the processor in Sounder.
-    Started { latency: u32, window: bool },
+    Started(Box<StartedPlugin>),
     /// The plugin state.
     State(Option<Vec<u8>>),
     /// The parameter values, in index order.
@@ -236,6 +236,21 @@ pub(crate) enum Reply {
     Failed(String),
     /// The plugin changed a parameter itself (not an answer).
     Change { index: usize, value: f32 },
+    /// The plugin asked for a restart, for example for a new latency (not an answer).
+    Restart,
+}
+
+/// The facts of a started plugin in a plugin process.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct StartedPlugin {
+    /// The latency of the processor in Sounder: the plugin and one block.
+    pub(crate) latency: u32,
+    /// Tells if the plugin has a floating window.
+    pub(crate) window: bool,
+    /// Tells if an instrument takes the audio input of its track (an input port).
+    pub(crate) input: bool,
+    /// A new description of the parameter list, if the project has an older form.
+    pub(crate) params: Option<Vec<PluginParam>>,
 }
 
 /// The program that runs plugin processes.
@@ -271,6 +286,8 @@ pub(crate) struct Remote {
     /// The last known plugin state.
     pub(crate) last_state: Option<Vec<u8>>,
     last_state_time: Instant,
+    /// Set by the reader thread when the plugin asks for a restart.
+    restart: Arc<AtomicBool>,
 }
 
 /// The result of the start of a plugin process.
@@ -278,6 +295,8 @@ pub(crate) struct RemoteStart {
     pub(crate) remote: Remote,
     pub(crate) processor: Box<RemoteProcessor>,
     pub(crate) window: bool,
+    /// A new description of the parameter list, if the project has an older form.
+    pub(crate) params: Option<Vec<PluginParam>>,
 }
 
 impl Remote {
@@ -324,12 +343,18 @@ impl Remote {
         };
         let (reply_tx, replies) = mpsc::channel();
         let (change_tx, changes) = mpsc::channel();
+        let restart = Arc::new(AtomicBool::new(false));
+        let restart_flag = Arc::clone(&restart);
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let sent = match ron::from_str::<Reply>(&line) {
                     Ok(Reply::Change { index, value }) => {
                         change_tx.send(ParamChange { index, value }).is_ok()
+                    }
+                    Ok(Reply::Restart) => {
+                        restart_flag.store(true, Ordering::Release);
+                        true
                     }
                     Ok(reply) => reply_tx.send(reply).is_ok(),
                     Err(_) => true,
@@ -349,28 +374,31 @@ impl Remote {
             crashed: None,
             last_state: start.plugin.state.clone(),
             last_state_time: Instant::now(),
+            restart,
         };
         let request = Request::Start(Box::new(start));
-        let (latency, window) = match remote.request(&request, START_TIMEOUT)? {
-            Reply::Started { latency, window } => (latency, window),
+        let started = match remote.request(&request, START_TIMEOUT)? {
+            Reply::Started(started) => *started,
             Reply::Failed(reason) => return Err(PluginError::Load(reason)),
             other => return Err(PluginError::Load(format!("plugin process: {other:?}"))),
         };
         // Both processes have the map now: the file name is not necessary.
         #[cfg(unix)]
         let _ = fs::remove_file(&path);
-        let latency = latency + (lag - 1) * BLOCK_FRAMES as u32;
-        let processor = Box::new(RemoteProcessor::new(
+        let latency = started.latency + (lag - 1) * BLOCK_FRAMES as u32;
+        let mut processor = Box::new(RemoteProcessor::new(
             key,
             role,
             shared,
             latency,
             u64::from(lag),
         ));
+        processor.takes_input = started.input && role == Role::Instrument;
         Ok(RemoteStart {
             remote,
             processor,
-            window,
+            window: started.window,
+            params: started.params,
         })
     }
 
@@ -405,6 +433,11 @@ impl Remote {
     /// Give the parameter changes that the plugin made itself.
     pub(crate) fn take_changes(&mut self) -> Vec<ParamChange> {
         self.changes.try_iter().collect()
+    }
+
+    /// Tell if the plugin asked for a restart since the last call.
+    pub(crate) fn take_restart(&self) -> bool {
+        self.restart.swap(false, Ordering::AcqRel)
     }
 
     /// Check the process. Gives `true` if it crashed or hung now; then it is stopped.
@@ -514,6 +547,8 @@ pub struct RemoteProcessor {
     output: [[f32; BLOCK_FRAMES]; 2],
     events: Vec<PendingEvent>,
     held: [bool; 128],
+    /// Tells if the instrument takes the audio input of its track.
+    takes_input: bool,
     /// The last transport from the engine and the number of frames since then.
     transport: Option<(TransportInfo, u32)>,
     /// The transport at the first frame of the block.
@@ -534,6 +569,7 @@ impl RemoteProcessor {
             output: [[0.0; BLOCK_FRAMES]; 2],
             events: Vec::with_capacity(MAX_EVENTS),
             held: [false; 128],
+            takes_input: false,
             transport: None,
             block_transport: None,
             alive: None,
@@ -723,6 +759,14 @@ impl Instrument for RemoteProcessor {
         self.step(0.0, 0.0)
     }
 
+    fn takes_audio_input(&self) -> bool {
+        self.takes_input
+    }
+
+    fn next_frame_input(&mut self, input: (f32, f32)) -> (f32, f32) {
+        self.step(input.0, input.1)
+    }
+
     fn control(&mut self, kind: ControlKind, value: u16) {
         self.push(EVENT_CONTROL, control_code(kind), u32::from(value));
     }
@@ -776,12 +820,16 @@ pub fn run_child(path: &Path) -> Result<(), String> {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if let Some(host) = &mut child.host {
-            let (changes, _restarts) = host.poll();
+            let (changes, restarts) = host.poll();
             for change in changes {
                 send(&Reply::Change {
                     index: change.change.index,
                     value: change.change.value,
                 });
+            }
+            // Sounder stops this process and starts a new one with the state.
+            if !restarts.is_empty() {
+                send(&Reply::Restart);
             }
         }
     }
@@ -854,13 +902,17 @@ impl ChildHost {
             Ok(processor) => processor,
             Err(error) => return Reply::Failed(error.to_string()),
         };
-        let latency = processor.latency() + BLOCK_FRAMES as u32;
-        let window = host.has_window(owner);
+        let started = StartedPlugin {
+            latency: processor.latency() + BLOCK_FRAMES as u32,
+            window: host.has_window(owner),
+            input: processor.takes_audio_input(),
+            params: host.take_param_updates().pop().map(|(_, params)| params),
+        };
         let shared = Arc::clone(&self.shared);
         self.audio = Some(thread::spawn(move || serve(processor, &shared)));
         self.host = Some(host);
         self.owner = owner;
-        Reply::Started { latency, window }
+        Reply::Started(Box::new(started))
     }
 
     /// Stop the audio thread, then deactivate and free the plugin.

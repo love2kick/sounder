@@ -1777,14 +1777,22 @@ process".
 - `.vstpreset` files: click "Load .vstpreset…" or "Save .vstpreset…" in the
   box of the plugin, or type `vstpreset <DEVICE>|<TRACK> save <FILE>` or
   `vstpreset <DEVICE>|<TRACK> load <FILE>` in the console. A load is one undo
-  step. This works only while the plugin runs in the Sounder process: the
-  buttons are not there for a plugin in its own process.
+  step. This also works for a plugin in its own process.
 - When you change a parameter in Sounder, the plugin controller also gets the
-  value. Automation goes only to the audio part of the plugin.
+  value. The arrangement automation of the track, the return tracks and the
+  master also goes to the controller while the transport plays. The clip
+  envelopes of session clips go only to the audio part of the plugin.
+- The sections of the device panel come from the units of the plugin
+  (`IUnitInfo`), for example "Filter/Envelope".
 - VST3 plugins have no plugin window yet. Use the device panel.
 - MIDI controllers (CC, pitch bend, channel pressure) go to the parameters
-  that the plugin maps to them. Key pressure goes as a VST3 event. MPE note
-  expressions do not go to VST3 plugins yet.
+  that the plugin maps to them. Key pressure goes as a VST3 event. The MPE
+  note bend goes as a tuning note expression and the MPE slide as a
+  brightness note expression. The note ID of each note is its pitch.
+- Side-chain: a VST3 effect with a second audio input (an aux bus) gets a
+  "Side-chain" item in its right-click menu, like the compressor. Use the
+  console command `sidechain <DEVICE> <TRACK> [TAP]` too. A plugin in its own
+  process has no side-chain input yet.
 
 Plugins in their own process:
 
@@ -1798,11 +1806,19 @@ Plugins in their own process:
   continues to play: the effect passes its input, the instrument is silent.
 - "Restart" starts the plugin again with its last state (Sounder copies the
   state every 5 seconds). If a parameter value made the crash, change the
-  value before the restart.
+  value before the restart, or click "Restart with defaults": the plugin
+  then starts without its state and with the default value of each
+  parameter. "Restart with defaults" is one undo step.
+- If the plugin asks for a restart (for example for a new latency), Sounder
+  starts its process again with the current state.
+- An instrument plugin with an audio input gets the audio input of its track
+  also in its own process.
 - If the computer is busy, a block can come too late: a dropout. The device
-  box shows the number. Many dropouts make clicks: then use a larger block
-  size in Settings.
-- Console: `isolate <DEVICE>|<TRACK> on|off`, `restartplugin <DEVICE>|<TRACK>`.
+  box shows the number. The first blocks after the start of the process can
+  be late (7 blocks in a test). Many dropouts later make clicks: then use a
+  larger block size in Settings.
+- Console: `isolate <DEVICE>|<TRACK> on|off`,
+  `restartplugin <DEVICE>|<TRACK> [defaults]`, `dropouts <DEVICE>|<TRACK>`.
   `fx` shows ", own process" for these devices.
 - A change of the sample rate or a restart of the audio device starts all
   plugins again with their saved state.
@@ -2599,7 +2615,8 @@ these names:
 | `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
 | `isolate <DEVICE> on\|off`, `isolate <TRACK> on\|off` | Run a plugin in its own process, or in the Sounder process. |
-| `restartplugin <DEVICE>`, `restartplugin <TRACK>` | Start a crashed plugin process again with the last state. |
+| `restartplugin <DEVICE>`, `restartplugin <TRACK>` | Start a crashed plugin process again with the last state. Add `defaults` to start it with the default values and without the state. |
+| `dropouts <DEVICE>`, `dropouts <TRACK>` | Show the number of late blocks (dropouts) of a plugin in its own process. |
 | `presets <DEVICE>`, `presets <TRACK>` | Show the presets of an effect or of an instrument, with numbers. |
 | `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
 | `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the state of the device as your preset NAME. |

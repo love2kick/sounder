@@ -1,14 +1,15 @@
 //! The audio thread side of a VST3 plugin: the process data and the process call.
 
 use rtrb::Producer;
-use sounder_core::midi::ControlKind;
+use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
 use sounder_dsp::TransportInfo;
 use sounder_model::PluginParam;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, ControllerNumbers_, Event, Event_::EventTypes_,
     Event__type0, IAudioProcessor, IAudioProcessorTrait, IEventList, IParameterChanges,
-    NoteOffEvent, NoteOnEvent, ParamID, PolyPressureEvent, ProcessContext,
-    ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+    NoteExpressionTypeID, NoteExpressionTypeIDs_, NoteExpressionValueEvent, NoteOffEvent,
+    NoteOnEvent, ParamID, PolyPressureEvent, ProcessContext, ProcessContext_::StatesAndFlags_,
+    ProcessData, ProcessModes_, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::kResultOk;
 use vst3::{ComPtr, ComWrapper};
@@ -70,6 +71,10 @@ pub(crate) struct Vst3Runner {
     out_events: ComWrapper<EventList>,
     context: ProcessContext,
     channels: (usize, usize),
+    /// The input bus of the side-chain (the second input bus of an effect), if any.
+    side_bus: Option<usize>,
+    /// The side-chain input of the next block: left and right.
+    side: [Vec<f32>; 2],
     changes: Producer<ParamChange>,
     processing: bool,
 }
@@ -93,6 +98,7 @@ impl Vst3Runner {
         has_events: bool,
         (inputs, outputs): (Vec<Bus>, Vec<Bus>),
         channels: (usize, usize),
+        side_bus: Option<usize>,
         sample_rate: u32,
         changes: Producer<ParamChange>,
     ) -> Self {
@@ -133,9 +139,28 @@ impl Vst3Runner {
             has_events,
             context,
             channels,
+            side_bus,
+            side: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
             changes,
             processing: false,
         }
+    }
+
+    /// Queue a note expression for the note `pitch` (its note ID is the pitch).
+    fn push_expression(&self, frame: u32, pitch: u8, kind: NoteExpressionTypeID, value: f64) {
+        let data = Event__type0 {
+            noteExpressionValue: NoteExpressionValueEvent {
+                typeId: kind,
+                noteId: i32::from(pitch),
+                value: value.clamp(0.0, 1.0),
+            },
+        };
+        self.push_event(frame, EventTypes_::kNoteExpressionValueEvent, data);
+    }
+
+    /// Tell if the plugin has a side-chain input bus.
+    pub(crate) fn has_side_input(&self) -> bool {
+        self.side_bus.is_some()
     }
 
     fn push_event(&self, frame: u32, kind: u32, data: Event__type0) {
@@ -171,13 +196,15 @@ impl Vst3Runner {
         }
     }
 
-    /// Point the main buses at the processor buffers and the other buses at
-    /// their own buffers.
+    /// Point the main buses at the processor buffers, the side-chain bus at
+    /// the side-chain buffers and the other buses at their own buffers.
     fn set_buffers(&mut self, input: &mut [Vec<f32>; 2], output: &mut [Vec<f32>; 2]) {
         for (index, bus) in self.inputs.iter_mut().enumerate() {
             for (channel, pointer) in bus.pointers.iter_mut().enumerate() {
                 *pointer = if index == 0 && channel < 2 {
                     input[channel].as_mut_ptr()
+                } else if Some(index) == self.side_bus && channel < 2 {
+                    self.side[channel].as_mut_ptr()
                 } else {
                     bus.buffers[channel].fill(0.0);
                     bus.buffers[channel].as_mut_ptr()
@@ -230,7 +257,8 @@ impl Runner for Vst3Runner {
                 tuning: 0.0,
                 velocity: f32::from(velocity) / 127.0,
                 length: 0,
-                noteId: -1,
+                // The pitch is the note ID: the note expressions name the note by it.
+                noteId: i32::from(pitch),
             },
         };
         self.push_event(frame, EventTypes_::kNoteOnEvent, data);
@@ -242,7 +270,7 @@ impl Runner for Vst3Runner {
                 channel: 0,
                 pitch: i16::from(pitch),
                 velocity: 0.0,
-                noteId: -1,
+                noteId: i32::from(pitch),
                 tuning: 0.0,
             },
         };
@@ -271,14 +299,33 @@ impl Runner for Vst3Runner {
                         channel: 0,
                         pitch: i16::from(pitch),
                         pressure: f32::from(value.min(127)) / 127.0,
-                        noteId: -1,
+                        noteId: i32::from(pitch),
                     },
                 };
                 self.push_event(frame, EventTypes_::kPolyPressureEvent, data);
                 return;
             }
-            // Per-note expressions (VST3 note expression) are not sent yet.
-            ControlKind::NoteBend(_) | ControlKind::NoteSlide(_) => return,
+            // The tuning range of a VST3 note expression is -120 to 120 semitones.
+            ControlKind::NoteBend(pitch) => {
+                let semitones = (f64::from(value.min(BEND_MAX)) - f64::from(BEND_CENTER))
+                    / f64::from(BEND_CENTER)
+                    * f64::from(MPE_BEND_RANGE);
+                let normalized = 0.5 + semitones / 240.0;
+                self.push_expression(
+                    frame,
+                    pitch,
+                    NoteExpressionTypeIDs_::kTuningTypeID,
+                    normalized,
+                );
+                return;
+            }
+            // The MPE slide (CC 74) is the brightness, like in the CLAP runner.
+            ControlKind::NoteSlide(pitch) => {
+                let normalized = f64::from(value.min(127)) / 127.0;
+                let kind = NoteExpressionTypeIDs_::kBrightnessTypeID;
+                self.push_expression(frame, pitch, kind, normalized);
+                return;
+            }
         };
         let id = self.midi_map[number];
         if id != NO_PARAM {
@@ -349,6 +396,10 @@ impl Runner for Vst3Runner {
 
     fn channels(&self) -> (usize, usize) {
         self.channels
+    }
+
+    fn side(&mut self) -> Option<&mut [Vec<f32>; 2]> {
+        self.side_bus.map(|_| &mut self.side)
     }
 }
 

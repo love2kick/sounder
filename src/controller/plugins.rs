@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use sounder_engine::ChannelTarget;
+use sounder_model::{AutomationOwner, AutomationTarget, DeviceId};
 use sounder_plugin::catalog::{self, Scanner};
 use sounder_plugin::{BuiltinPlugin, Catalog, Owner, PluginStatus, builtin};
 use sounder_synths::SynthEntry;
@@ -228,6 +229,11 @@ impl Controller {
         self.plugins.dropouts(owner)
     }
 
+    /// Tell if the running plugin device `device` has a side-chain input.
+    pub fn plugin_takes_sidechain(&self, device: DeviceId) -> bool {
+        self.plugins.takes_sidechain(Owner::Device(device))
+    }
+
     /// The number of crashes and hangs of the plugin process of `owner`
     /// since Sounder started.
     pub fn plugin_crashes(&self, owner: Owner) -> u32 {
@@ -271,6 +277,31 @@ impl Controller {
         let state = self.plugins.restart(owner);
         if let (Some(state), Some(plugin)) = (state, self.plugin_ref_mut(owner)) {
             plugin.state = Some(state);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Start the plugin of `owner` again with the default values of its
+    /// parameters and without its saved state. Use this when the last values
+    /// crash the plugin again. This is an undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `owner` has no plugin.
+    pub fn restart_plugin_defaults(&mut self, owner: Owner) -> Result<(), String> {
+        let Some(plugin) = self.plugin_ref(owner) else {
+            return Err("The device is not a plugin.".into());
+        };
+        let defaults: Vec<f32> = plugin.params.iter().map(|p| p.default).collect();
+        self.checkpoint("Restart plugin with default values", None);
+        // The old instance and its state go: the new one starts from the defaults.
+        self.plugins.retire(owner);
+        if let Some(plugin) = self.plugin_ref_mut(owner) {
+            plugin.state = None;
+        }
+        if let Some(params) = self.plugin_params_mut(owner) {
+            *params = defaults;
         }
         self.rebuild_graph();
         Ok(())
@@ -427,10 +458,57 @@ impl Controller {
             for owner in restarts {
                 self.plugins.retire(owner);
             }
+            // New instances start with the project values: send the automation again.
+            self.synced_automation.clear();
             self.rebuild_graph();
         }
+        self.sync_automated_plugins();
         for message in self.plugins.take_messages() {
             self.notice(NoticeKind::Error, message);
+        }
+    }
+
+    /// Give the VST3 controllers the plugin values that the arrangement
+    /// automation sets now, so the controller state follows the processor.
+    /// Only changed values go to the plugin host.
+    fn sync_automated_plugins(&mut self) {
+        let mut owners: Vec<AutomationOwner> = self
+            .project
+            .tracks()
+            .iter()
+            .map(|t| AutomationOwner::Track(t.id))
+            .collect();
+        owners.extend(
+            self.project
+                .returns()
+                .iter()
+                .map(|r| AutomationOwner::Return(r.id)),
+        );
+        owners.push(AutomationOwner::Master);
+        let mut values = Vec::new();
+        for owner in owners {
+            let Some(lanes) = self.project.lanes(owner) else {
+                continue;
+            };
+            for lane in lanes {
+                let plugin = match (lane.target, owner) {
+                    (AutomationTarget::Device(id, index), _) => (Owner::Device(id), index),
+                    (AutomationTarget::Instrument(index), AutomationOwner::Track(track)) => {
+                        (Owner::Instrument(track), index)
+                    }
+                    _ => continue,
+                };
+                if self.plugin_ref(plugin.0).is_some()
+                    && let Some(value) = self.automated_value(owner, lane.target)
+                {
+                    values.push((plugin, value));
+                }
+            }
+        }
+        for ((owner, index), value) in values {
+            if self.synced_automation.insert((owner, index), value) != Some(value) {
+                self.plugins.sync_param(owner, index, value);
+            }
         }
     }
 }
@@ -548,5 +626,83 @@ mod tests {
         controller.undo().unwrap();
         controller.undo().unwrap();
         assert!(controller.project.chain_instrument(id).is_none());
+    }
+
+    #[test]
+    fn restart_with_defaults_clears_the_state_and_the_values() {
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+        register_builtin_synths();
+        let empty =
+            std::env::temp_dir().join(format!("sounder-test-defaults-{}", std::process::id()));
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        let choice = InstrumentChoice::Plugin(sounder_mono::ID.into());
+        let track = controller
+            .add_track(NewTrack::Midi(Some(choice)), None)
+            .unwrap();
+        let owner = Owner::Instrument(track);
+        let defaults: Vec<f32> = controller
+            .plugin_ref(owner)
+            .unwrap()
+            .params
+            .iter()
+            .map(|p| p.default)
+            .collect();
+        let changed = {
+            let params = controller.plugin_params_mut(owner).unwrap();
+            params[0] = if params[0] == defaults[0] {
+                0.25
+            } else {
+                defaults[0]
+            };
+            params.clone()
+        };
+        controller.plugin_ref_mut(owner).unwrap().state = Some(vec![1, 2, 3]);
+
+        controller.restart_plugin_defaults(owner).unwrap();
+        assert_eq!(controller.plugin_ref(owner).unwrap().state, None);
+        assert_eq!(controller.plugin_params_mut(owner).unwrap(), &defaults);
+        controller.undo().unwrap();
+        assert_eq!(controller.plugin_params_mut(owner).unwrap(), &changed);
+        assert!(
+            controller
+                .restart_plugin_defaults(Owner::Instrument(TrackId(999)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn automated_plugin_values_are_sent_once_for_each_change() {
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+        register_builtin_synths();
+        let empty = std::env::temp_dir().join(format!("sounder-test-sync-{}", std::process::id()));
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        let choice = InstrumentChoice::Plugin(sounder_mono::ID.into());
+        let track = controller
+            .add_track(NewTrack::Midi(Some(choice)), None)
+            .unwrap();
+        let owner = Owner::Instrument(track);
+        let param = &controller.plugin_ref(owner).unwrap().params[0];
+        let (low, high) = (param.min, param.max);
+        controller
+            .draw_automation(
+                AutomationOwner::Track(track),
+                AutomationTarget::Instrument(0),
+                &[(0.0, low), (960.0, high)],
+                false,
+            )
+            .unwrap();
+        controller.sync_automated_plugins();
+        assert_eq!(controller.synced_automation.get(&(owner, 0)), Some(&low));
+        controller.settings.position = 960.0;
+        controller.sync_automated_plugins();
+        assert_eq!(controller.synced_automation.get(&(owner, 0)), Some(&high));
     }
 }

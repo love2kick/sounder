@@ -469,7 +469,9 @@ pub fn device_menu(
         actions.push(Action::GroupIntoRack(id));
         ui.close();
     }
-    if device.kind.takes_sidechain() {
+    if device.kind.takes_sidechain()
+        && (device.kind != DeviceKind::Plugin || controller.plugin_takes_sidechain(id))
+    {
         ui.menu_button("Side-chain", |ui| {
             let own = match target {
                 ChannelTarget::Track(track) => Some(track),

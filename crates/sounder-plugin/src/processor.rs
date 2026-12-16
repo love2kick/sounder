@@ -69,6 +69,11 @@ pub(crate) trait Runner: Send {
     fn reset(&mut self);
     /// The number of input channels (0, 1 or 2) and output channels (1 or 2).
     fn channels(&self) -> (usize, usize);
+    /// The left and right buffers of the side-chain input of the next block,
+    /// or `None` if the plugin has no side-chain input. The default is `None`.
+    fn side(&mut self) -> Option<&mut [Vec<f32>; 2]> {
+        None
+    }
 }
 
 /// The plugin state of a running processor.
@@ -275,6 +280,14 @@ impl Device for PluginProcessor {
 
     fn instance_key(&self) -> u64 {
         self.key
+    }
+
+    fn set_sidechain(&mut self, left: f32, right: f32) {
+        let position = self.position;
+        if let Some(side) = self.active.as_mut().and_then(|a| a.runner.side()) {
+            side[0][position] = left;
+            side[1][position] = right;
+        }
     }
 }
 

@@ -854,6 +854,16 @@ pub fn plugin_status(
             {
                 actions.push(Action::RestartPlugin(owner));
             }
+            if ui
+                .button("Restart with defaults")
+                .hint(
+                    "Start the plugin again with the default values and without its state. \
+                     Use this when the last values crash the plugin again.",
+                )
+                .clicked()
+            {
+                actions.push(Action::RestartPluginDefaults(owner));
+            }
         }
         Some(PluginStatus::Running) => {
             if let Some(dropouts) = controller.plugin_dropouts(owner) {
@@ -919,7 +929,7 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
     }
     if controller
         .plugin_ref(owner)
-        .is_some_and(|p| p.format == PluginFormat::Vst3 && !p.isolated)
+        .is_some_and(|p| p.format == PluginFormat::Vst3)
     {
         if ui
             .small_button("Load .vstpreset…")

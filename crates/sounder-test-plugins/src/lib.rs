@@ -62,7 +62,8 @@ pub const SINE_ID: &str = "org.sounder.test.sine";
 pub const FAULT_ID: &str = "org.sounder.test.fault";
 
 /// The parameter ID of the fault effect: 0 passes the signal, 1 stops the
-/// process at once like a crash, 2 hangs in the audio thread.
+/// process at once like a crash, 2 hangs in the audio thread, 3 asks the
+/// host once for a restart (like a plugin with a new latency).
 ///
 /// The "crash" is an exit with [`FAULT_EXIT_CODE`], not `abort`: an abort
 /// would leave a core dump in the system for each test run.
@@ -149,7 +150,7 @@ const FAULT_PARAMS: [ParamSpec; 1] = [ParamSpec {
     id: FAULT_PARAM_FAULT,
     name: "Fault",
     min: 0.0,
-    max: 2.0,
+    max: 3.0,
     default: 0.0,
     stepped: true,
 }];
@@ -468,16 +469,23 @@ impl Plugin for FaultPlugin {
 /// The audio processor of the fault effect.
 pub struct FaultProcessor<'a> {
     params: &'a Params,
+    host: HostAudioProcessorHandle<'a>,
+    /// Tells if the processor asked for its restart already.
+    restart_asked: bool,
 }
 
 impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a> {
     fn activate(
-        _host: HostAudioProcessorHandle<'a>,
+        host: HostAudioProcessorHandle<'a>,
         _main_thread: &MainThread<'a>,
         shared: &'a Params,
         _config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        Ok(Self { params: shared })
+        Ok(Self {
+            params: shared,
+            host,
+            restart_asked: false,
+        })
     }
 
     fn process(
@@ -492,6 +500,10 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a>
             2 => loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
             },
+            3 if !self.restart_asked => {
+                self.restart_asked = true;
+                self.host.request_restart();
+            }
             _ => {}
         }
         let mut port = audio

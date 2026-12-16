@@ -1,15 +1,16 @@
 //! One VST3 plugin instance on the UI thread: component, controller,
 //! parameters and state.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sounder_model::PluginParam;
 use vst3::Steinberg::Vst::{
     BusDirections_, BusInfo, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler,
     IComponentTrait, IConnectionPoint, IConnectionPointTrait, IEditController,
-    IEditControllerTrait, IMidiMapping, IMidiMappingTrait, MediaTypes_, ParamID, ParameterInfo,
-    ParameterInfo_::ParameterFlags_, ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement,
-    String128, SymbolicSampleSizes_,
+    IEditControllerTrait, IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_,
+    ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_, ProcessModes_, ProcessSetup,
+    SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_, UnitID, UnitInfo, kRootUnitId,
 };
 use vst3::Steinberg::{FUnknown, IBStream, IPluginBaseTrait, IPluginFactoryTrait, TUID, kResultOk};
 use vst3::{ComPtr, ComWrapper, Interface};
@@ -129,6 +130,7 @@ impl Vst3Instance {
         let Some(controller) = &self.controller else {
             return Vec::new();
         };
+        let sections = self.sections();
         // SAFETY: valid controller, the info struct is a plain C struct.
         unsafe {
             (0..controller.getParameterCount())
@@ -174,11 +176,46 @@ impl Vst3Instance {
                         stepped: steps > 0,
                         steps: step_names,
                         unit,
-                        module: String::new(),
+                        module: sections.get(&info.unitId).cloned().unwrap_or_default(),
                     })
                 })
                 .collect()
         }
+    }
+
+    /// Give the section path of each unit of the controller (`IUnitInfo`),
+    /// for example `Filter/Envelope`. The root unit has no section.
+    fn sections(&self) -> HashMap<UnitID, String> {
+        let Some(units) = self.controller.as_ref().and_then(|c| c.cast::<IUnitInfo>()) else {
+            return HashMap::new();
+        };
+        // SAFETY: valid unit info, the info struct is a plain C struct.
+        let parents: HashMap<UnitID, (UnitID, String)> = unsafe {
+            (0..units.getUnitCount())
+                .filter_map(|index| {
+                    let mut info: UnitInfo = std::mem::zeroed();
+                    (units.getUnitInfo(index, &mut info) == kResultOk)
+                        .then(|| (info.id, (info.parentUnitId, wstring(&info.name))))
+                })
+                .collect()
+        };
+        parents
+            .keys()
+            .map(|&id| {
+                let mut names = Vec::new();
+                let mut unit = id;
+                // The depth limit stops a plugin with a loop in its unit tree.
+                while unit != kRootUnitId && names.len() < parents.len() {
+                    let Some((parent, name)) = parents.get(&unit) else {
+                        break;
+                    };
+                    names.push(name.as_str());
+                    unit = *parent;
+                }
+                names.reverse();
+                (id, names.join("/"))
+            })
+            .collect()
     }
 
     /// Give the display text of the parameter `id` at a normalized value.
@@ -333,18 +370,23 @@ impl Vst3Instance {
             return Err(PluginError::Load("the plugin has no audio output".into()));
         }
         let event_inputs = self.buses(MediaTypes_::kEvent as i32, BusDirections_::kInput as i32);
+        // The second input bus of an effect is its side-chain input (an aux bus in VST3).
+        let side_bus =
+            (role == Role::Effect && inputs.get(1).is_some_and(|b| b.channels > 0)).then_some(1);
         let mut midi_map = [NO_PARAM; MIDI_CONTROLLERS];
         // SAFETY: valid component, processor and controller. The arrays live
         // during the calls.
         unsafe {
-            // Only the main buses are active. The other buses get silence.
+            // The main buses and the side-chain bus of an effect are active.
+            // The other buses get silence.
             for (direction, buses) in [(0, &inputs), (1, &outputs)] {
                 for index in 0..buses.len() {
+                    let side = direction == 0 && Some(index) == side_bus;
                     self.component.activateBus(
                         MediaTypes_::kAudio as i32,
                         direction,
                         index as i32,
-                        u8::from(index == 0),
+                        u8::from(index == 0 || side),
                     );
                 }
             }
@@ -423,6 +465,7 @@ impl Vst3Instance {
             !event_inputs.is_empty(),
             (in_buses, out_buses),
             channels,
+            side_bus,
             sample_rate,
             changes,
         );

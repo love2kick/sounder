@@ -293,6 +293,8 @@ pub enum Action {
     SetPluginIsolated(Owner, bool),
     /// Start a crashed plugin process again.
     RestartPlugin(Owner),
+    /// Start a plugin again with the default values and no state.
+    RestartPluginDefaults(Owner),
     /// Load a preset file into a plugin.
     LoadPreset(Owner, std::path::PathBuf),
     /// Load the next (1) or the previous (-1) preset of a plugin.
@@ -717,6 +719,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,
         Action::SetPluginIsolated(owner, on) => controller.set_plugin_isolated(owner, on)?,
         Action::RestartPlugin(owner) => controller.restart_plugin(owner)?,
+        Action::RestartPluginDefaults(owner) => controller.restart_plugin_defaults(owner)?,
         Action::LoadPreset(owner, path) => controller.load_preset(owner, &path)?,
         Action::StepPreset(owner, step) => controller.step_preset(owner, step)?,
         Action::SavePreset(owner, name, tags) => {

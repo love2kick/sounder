@@ -281,6 +281,8 @@ struct Record {
     /// Tells if the plugin has a floating window for this system.
     window: bool,
     gui_open: bool,
+    /// Tells if the plugin has a side-chain input.
+    sidechain: bool,
 }
 
 /// The plugin host. It lives on the UI thread.
@@ -432,6 +434,12 @@ impl PluginHost {
             } => Some(instance.values(params)),
             Backend::Local { .. } | Backend::Remote(_) => None,
         }
+    }
+
+    /// Tell if the running plugin of `owner` has a side-chain input. Only a
+    /// VST3 effect in the Sounder process has one now.
+    pub fn takes_sidechain(&self, owner: Owner) -> bool {
+        self.records.get(&owner).is_some_and(|r| r.sidechain)
     }
 
     /// The number of crashes and hangs of the plugin process of `owner` since
@@ -678,6 +686,9 @@ impl PluginHost {
                         owner: *owner,
                         change,
                     }));
+                    if remote.take_restart() {
+                        restarts.push(*owner);
+                    }
                     continue;
                 }
             };
@@ -893,6 +904,9 @@ impl PluginHost {
                 instrument: role == Role::Instrument,
             },
         )?;
+        if let Some(params) = start.params.take() {
+            self.param_updates.push((owner, params));
+        }
         let alive = Arc::new(AtomicBool::new(true));
         start.processor.set_alive(Arc::clone(&alive));
         self.records.insert(
@@ -906,6 +920,7 @@ impl PluginHost {
                 alive,
                 window: start.window,
                 gui_open: false,
+                sidechain: false,
             },
         );
         self.missing.remove(&owner);
@@ -990,6 +1005,7 @@ impl PluginHost {
                 alive,
                 window,
                 gui_open: false,
+                sidechain: false,
             },
         );
         self.missing.remove(&owner);
@@ -1019,6 +1035,7 @@ impl PluginHost {
         let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         let (runner, plugin_latency) =
             instance.activate(sample_rate, role, &plugin.params, producer)?;
+        let sidechain = runner.has_side_input();
         let alive = Arc::new(AtomicBool::new(true));
         let key = self.next_key;
         self.next_key += 1;
@@ -1048,6 +1065,7 @@ impl PluginHost {
                 alive,
                 window: false,
                 gui_open: false,
+                sidechain,
             },
         );
         self.missing.remove(&owner);
@@ -1055,26 +1073,30 @@ impl PluginHost {
     }
 
     /// Write the state of the VST3 plugin of `owner` to a `.vstpreset` file.
+    /// The plugin can run in this process or in its own process.
     ///
     /// # Errors
     ///
-    /// Gives an error if the plugin is not a running VST3 plugin in this
-    /// process or the file does not write.
+    /// Gives an error if the plugin is not a running VST3 plugin or the file
+    /// does not write.
     pub fn export_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), PluginError> {
+        let class_id = self.vst3_class_id(owner)?;
         let record = self
             .records
-            .get(&owner)
+            .get_mut(&owner)
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
-        let Backend::Vst3 { instance, .. } = &record.backend else {
-            return Err(PluginError::Load(
-                "only a VST3 plugin in the Sounder process has .vstpreset files".into(),
-            ));
+        let no_state = || PluginError::Load("the plugin gave no state".into());
+        let (component, controller) = match &record.backend {
+            Backend::Vst3 { instance, .. } => instance.state_parts().ok_or_else(no_state)?,
+            _ => {
+                let state = record.state().ok_or_else(no_state)?;
+                let (component, controller) =
+                    vst3::instance::unpack_state(&state).ok_or_else(no_state)?;
+                (component.to_vec(), controller.to_vec())
+            }
         };
-        let (component, controller) = instance
-            .state_parts()
-            .ok_or_else(|| PluginError::Load("the plugin gave no state".into()))?;
         VstPreset {
-            class_id: record.plugin_id.clone(),
+            class_id,
             component,
             controller,
         }
@@ -1084,30 +1106,45 @@ impl PluginHost {
 
     /// Load a `.vstpreset` file into the VST3 plugin of `owner`. Give the
     /// parameter values after the load, in the index order of the device.
+    /// The plugin can run in this process or in its own process.
     ///
     /// # Errors
     ///
-    /// Gives an error if the plugin is not a running VST3 plugin in this
-    /// process, the file is not a preset of this plugin, or the plugin refuses it.
+    /// Gives an error if the plugin is not a running VST3 plugin, the file is
+    /// not a preset of this plugin, or the plugin refuses it.
     pub fn import_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<Vec<f32>, PluginError> {
         let preset = VstPreset::read(path).map_err(PluginError::Load)?;
+        let class_id = self.vst3_class_id(owner)?;
+        if !preset.class_id.eq_ignore_ascii_case(&class_id) {
+            return Err(PluginError::Load("the preset is for another plugin".into()));
+        }
+        if let Some(Record {
+            backend: Backend::Vst3 {
+                instance, params, ..
+            },
+            ..
+        }) = self.records.get(&owner)
+        {
+            instance.load_parts(&preset.component, &preset.controller)?;
+            return Ok(instance.values(params));
+        }
+        let state = vst3::instance::pack_state(&preset.component, &preset.controller);
+        self.load_preset_state(owner, &state)
+    }
+
+    /// Give the class ID of the running VST3 plugin of `owner`.
+    fn vst3_class_id(&self, owner: Owner) -> Result<String, PluginError> {
         let record = self
             .records
             .get(&owner)
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
-        let Backend::Vst3 {
-            instance, params, ..
-        } = &record.backend
-        else {
+        let format = self.catalog.find(&record.plugin_id).map(|info| info.format);
+        if format != Some(PluginFormat::Vst3) {
             return Err(PluginError::Load(
-                "only a VST3 plugin in the Sounder process has .vstpreset files".into(),
+                "only a VST3 plugin has .vstpreset files".into(),
             ));
-        };
-        if !preset.class_id.eq_ignore_ascii_case(&record.plugin_id) {
-            return Err(PluginError::Load("the preset is for another plugin".into()));
         }
-        instance.load_parts(&preset.component, &preset.controller)?;
-        Ok(instance.values(params))
+        Ok(record.plugin_id.clone())
     }
 
     /// Give the processor of `owner`: a stand-in if the instance runs in the

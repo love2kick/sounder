@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use sounder_engine::{ChannelTarget, Command, DeviceId, TrackId};
+use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, TrackId};
 use sounder_model::{AudioInput, ChannelModel, Crossfade, Project, Sidechain, TrackModel};
 
 use super::{Controller, NoticeKind};
@@ -198,6 +198,10 @@ impl Controller {
             .ok_or_else(|| format!("No device {device}."))?;
         if sidechain.is_some() && !kind.takes_sidechain() {
             return Err(format!("A {} takes no side-chain.", kind.name()));
+        }
+        if sidechain.is_some() && kind == DeviceKind::Plugin && !self.plugin_takes_sidechain(device)
+        {
+            return Err("The plugin has no side-chain input.".into());
         }
         self.routing_edit("Side-chain", |project| {
             project.set_sidechain(device, sidechain)

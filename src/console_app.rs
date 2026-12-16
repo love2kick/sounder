@@ -618,6 +618,16 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::RestartPlugin(owner) => controller
             .restart_plugin(owner)
             .map(|()| say!("The plugin starts again.")),
+        ConsoleCommand::Dropouts(owner) => match controller.plugin_dropouts(owner) {
+            Some(count) => {
+                say!("The plugin process had {count} dropouts.");
+                Ok(())
+            }
+            None => Err("The plugin does not run in its own process.".into()),
+        },
+        ConsoleCommand::RestartPluginDefaults(owner) => controller
+            .restart_plugin_defaults(owner)
+            .map(|()| say!("The plugin starts again with the default values.")),
         ConsoleCommand::Presets(owner) => {
             let list = controller.presets(owner);
             if list.is_empty() {

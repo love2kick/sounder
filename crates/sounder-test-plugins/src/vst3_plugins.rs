@@ -4,11 +4,13 @@
 //!   separate controller. Parameter [`VST3_GAIN_PARAM_GAIN`] is the gain
 //!   factor `2 × normalized` (default 1), [`VST3_GAIN_PARAM_MODE`] has three
 //!   steps: normal, mute and invert. It delays the signal by
-//!   [`VST3_GAIN_LATENCY`] frames and reports this latency.
+//!   [`VST3_GAIN_LATENCY`] frames and reports this latency. Its second input
+//!   bus is a side-chain (aux) bus: the effect adds it to the output.
 //! - [`VST3_SINE_CID`]: "Sounder Test VST3 Sine", a polyphonic sine
 //!   instrument in one object (component and controller). Parameter
 //!   [`VST3_SINE_PARAM_VOLUME`] is the volume factor. It maps MIDI CC 7 to
-//!   the volume (`IMidiMapping`), and plays the notes of its event input.
+//!   the volume (`IMidiMapping`), and plays the notes of its event input. A
+//!   tuning note expression (`kTuningTypeID`) changes the pitch of one note.
 //!
 //! Both save their parameter values in the component state. Sounder finds
 //! them when the library is in a bundle `<name>.vst3/Contents/<arch>-linux/<name>.so`.
@@ -18,12 +20,14 @@ use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use vst3::Steinberg::Vst::{
-    BusDirections_, BusInfo, BusInfo_::BusFlags_, BusTypes_, CtrlNumber, Event,
+    BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusTypes_, CtrlNumber, Event,
     Event_::EventTypes_, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler,
     IComponentTrait, IEditController, IEditControllerTrait, IEventListTrait, IMidiMapping,
-    IMidiMappingTrait, IParamValueQueueTrait, IParameterChangesTrait, IoMode, MediaType,
-    MediaTypes_, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_, ProcessData,
-    ProcessSetup, RoutingInfo, SpeakerArr, SpeakerArrangement, String128, TChar,
+    IMidiMappingTrait, IParamValueQueueTrait, IParameterChangesTrait, IUnitInfo, IUnitInfoTrait,
+    IoMode, MediaType, MediaTypes_, NoteExpressionTypeIDs_, ParamID, ParamValue, ParameterInfo,
+    ParameterInfo_::ParameterFlags_, ProcessData, ProcessSetup, ProgramListID, ProgramListInfo,
+    RoutingInfo, SpeakerArr, SpeakerArrangement, String128, TChar, UnitID, UnitInfo,
+    kNoParentUnitId, kRootUnitId,
 };
 use vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IBStreamTrait, IPlugView, IPluginBaseTrait, IPluginFactory,
@@ -232,8 +236,15 @@ impl IComponentTrait for GainComponent {
         kResultOk
     }
 
-    unsafe fn getBusCount(&self, media: MediaType, _direction: i32) -> int32 {
-        i32::from(media == MediaTypes_::kAudio as i32)
+    unsafe fn getBusCount(&self, media: MediaType, direction: i32) -> int32 {
+        match (
+            media == MediaTypes_::kAudio as i32,
+            direction == BusDirections_::kInput as i32,
+        ) {
+            (true, true) => 2,
+            (true, false) => 1,
+            _ => 0,
+        }
     }
 
     unsafe fn getBusInfo(
@@ -243,16 +254,23 @@ impl IComponentTrait for GainComponent {
         index: int32,
         bus: *mut BusInfo,
     ) -> tresult {
-        if media != MediaTypes_::kAudio as i32 || index != 0 || bus.is_null() {
+        let input = dir == BusDirections_::kInput as i32;
+        let side = input && index == 1;
+        if media != MediaTypes_::kAudio as i32 || !(index == 0 || side) || bus.is_null() {
             return kInvalidArgument;
         }
-        let name = if dir == BusDirections_::kInput as i32 {
-            "Input"
-        } else {
-            "Output"
+        let name = match (input, side) {
+            (true, true) => "Side",
+            (true, false) => "Input",
+            _ => "Output",
         };
         // SAFETY: a non-null place for the info.
-        bus_info(media, dir, unsafe { &mut *bus }, name, 2);
+        let bus = unsafe { &mut *bus };
+        bus_info(media, dir, bus, name, 2);
+        if side {
+            bus.busType = BusTypes_::kAux as i32;
+            bus.flags = 0;
+        }
         kResultOk
     }
 
@@ -295,9 +313,9 @@ impl IAudioProcessorTrait for GainComponent {
     ) -> tresult {
         // SAFETY: the host gives arrays with the counts.
         let stereo = unsafe {
-            num_ins == 1
+            (1..=2).contains(&num_ins)
                 && num_outs == 1
-                && *inputs == SpeakerArr::kStereo
+                && (0..num_ins as usize).all(|i| *inputs.add(i) == SpeakerArr::kStereo)
                 && *outputs == SpeakerArr::kStereo
         };
         if stereo { kResultTrue } else { kResultFalse }
@@ -309,7 +327,7 @@ impl IAudioProcessorTrait for GainComponent {
         index: int32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
-        if index != 0 || arr.is_null() {
+        if !(0..=1).contains(&index) || arr.is_null() {
             return kInvalidArgument;
         }
         // SAFETY: a non-null place for the arrangement.
@@ -353,6 +371,12 @@ impl IAudioProcessorTrait for GainComponent {
             ) else {
                 return kResultOk;
             };
+            // The side-chain bus is the second input bus, if the host gives it.
+            let side = if data.numInputs >= 2 {
+                stereo(data.inputs.add(1), 1, frames)
+            } else {
+                None
+            };
             let [gain, mode] = self.values();
             let factor = match (mode * 2.0).round() as i32 {
                 1 => 0.0,
@@ -362,10 +386,14 @@ impl IAudioProcessorTrait for GainComponent {
             let mut delay = self.delay.get();
             let mut at = self.at.get();
             for frame in 0..frames {
-                for side in 0..2 {
-                    let old = delay[side][at];
-                    delay[side][at] = input[side][frame];
-                    output[side][frame] = old * factor;
+                for channel in 0..2 {
+                    let old = delay[channel][at];
+                    delay[channel][at] = input[channel][frame];
+                    output[channel][frame] = old * factor;
+                }
+                if let Some(side) = &side {
+                    output[0][frame] += side[0][frame];
+                    output[1][frame] += side[1][frame];
                 }
                 at = (at + 1) % VST3_GAIN_LATENCY;
             }
@@ -387,7 +415,107 @@ struct GainController {
 }
 
 impl Class for GainController {
-    type Interfaces = (IEditController,);
+    type Interfaces = (IEditController, IUnitInfo);
+}
+
+/// The units of the gain controller: ID, parent and name. The gain is in
+/// "Output", the mode in "Output/Character".
+const GAIN_UNITS: [(UnitID, UnitID, &str); 3] = [
+    (kRootUnitId, kNoParentUnitId, "Root"),
+    (1, kRootUnitId, "Output"),
+    (2, 1, "Character"),
+];
+
+impl IUnitInfoTrait for GainController {
+    unsafe fn getUnitCount(&self) -> int32 {
+        GAIN_UNITS.len() as int32
+    }
+
+    unsafe fn getUnitInfo(&self, index: int32, info: *mut UnitInfo) -> tresult {
+        let Some(&(id, parent, name)) = usize::try_from(index).ok().and_then(|i| GAIN_UNITS.get(i))
+        else {
+            return kInvalidArgument;
+        };
+        if info.is_null() {
+            return kInvalidArgument;
+        }
+        // SAFETY: a non-null place for the info.
+        let info = unsafe { &mut *info };
+        info.id = id;
+        info.parentUnitId = parent;
+        copy_wstring(name, &mut info.name);
+        info.programListId = -1;
+        kResultOk
+    }
+
+    unsafe fn getProgramListCount(&self) -> int32 {
+        0
+    }
+
+    unsafe fn getProgramListInfo(&self, _index: int32, _info: *mut ProgramListInfo) -> tresult {
+        kInvalidArgument
+    }
+
+    unsafe fn getProgramName(
+        &self,
+        _list: ProgramListID,
+        _index: int32,
+        _name: *mut String128,
+    ) -> tresult {
+        kInvalidArgument
+    }
+
+    unsafe fn getProgramInfo(
+        &self,
+        _list: ProgramListID,
+        _index: int32,
+        _attribute: FIDString,
+        _value: *mut String128,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn hasProgramPitchNames(&self, _list: ProgramListID, _index: int32) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getProgramPitchName(
+        &self,
+        _list: ProgramListID,
+        _index: int32,
+        _pitch: int16,
+        _name: *mut String128,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn getSelectedUnit(&self) -> UnitID {
+        kRootUnitId
+    }
+
+    unsafe fn selectUnit(&self, _unit: UnitID) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn getUnitByBus(
+        &self,
+        _media: MediaType,
+        _direction: BusDirection,
+        _bus: int32,
+        _channel: int32,
+        _unit: *mut UnitID,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn setUnitProgramData(
+        &self,
+        _list_or_unit: int32,
+        _index: int32,
+        _data: *mut IBStream,
+    ) -> tresult {
+        kNotImplemented
+    }
 }
 
 impl IPluginBaseTrait for GainController {
@@ -429,9 +557,9 @@ impl IEditControllerTrait for GainController {
         }
         // SAFETY: a non-null place for the info.
         let info = unsafe { &mut *info };
-        let (id, title, units, steps, default) = match index {
-            0 => (VST3_GAIN_PARAM_GAIN, "Gain", "x", 0, 0.5),
-            1 => (VST3_GAIN_PARAM_MODE, "Mode", "", 2, 0.0),
+        let (id, title, units, steps, default, unit) = match index {
+            0 => (VST3_GAIN_PARAM_GAIN, "Gain", "x", 0, 0.5, 1),
+            1 => (VST3_GAIN_PARAM_MODE, "Mode", "", 2, 0.0, 2),
             _ => return kInvalidArgument,
         };
         info.id = id;
@@ -440,7 +568,7 @@ impl IEditControllerTrait for GainController {
         copy_wstring(units, &mut info.units);
         info.stepCount = steps;
         info.defaultNormalizedValue = default;
-        info.unitId = 0;
+        info.unitId = unit;
         info.flags = ParameterFlags_::kCanAutomate;
         kResultOk
     }
@@ -513,6 +641,10 @@ impl IEditControllerTrait for GainController {
 #[derive(Clone, Copy, Default)]
 struct Voice {
     pitch: i16,
+    /// The note ID of the note on event.
+    id: i32,
+    /// The tuning of the note expression in semitones.
+    tuning: f32,
     phase: f32,
     on: bool,
 }
@@ -680,13 +812,27 @@ impl IAudioProcessorTrait for Sine {
                     }
                     match u32::from(event.r#type) {
                         EventTypes_::kNoteOnEvent => {
-                            let pitch = event.__field0.noteOn.pitch;
+                            let note = event.__field0.noteOn;
                             if let Some(voice) = voices.iter_mut().find(|v| !v.on) {
                                 *voice = Voice {
-                                    pitch,
+                                    pitch: note.pitch,
+                                    id: note.noteId,
+                                    tuning: 0.0,
                                     phase: 0.0,
                                     on: true,
                                 };
+                            }
+                        }
+                        EventTypes_::kNoteExpressionValueEvent => {
+                            let expression = event.__field0.noteExpressionValue;
+                            // The tuning range is -120 to 120 semitones, 0.5 is no change.
+                            if expression.typeId == NoteExpressionTypeIDs_::kTuningTypeID {
+                                for voice in voices
+                                    .iter_mut()
+                                    .filter(|v| v.on && v.id == expression.noteId)
+                                {
+                                    voice.tuning = ((expression.value - 0.5) * 240.0) as f32;
+                                }
                             }
                         }
                         EventTypes_::kNoteOffEvent => {
@@ -709,7 +855,8 @@ impl IAudioProcessorTrait for Sine {
             for frame in 0..frames {
                 let mut value = 0.0;
                 for voice in voices.iter_mut().filter(|v| v.on) {
-                    let frequency = 440.0 * 2f32.powf((f32::from(voice.pitch) - 69.0) / 12.0);
+                    let pitch = f32::from(voice.pitch) + voice.tuning;
+                    let frequency = 440.0 * 2f32.powf((pitch - 69.0) / 12.0);
                     value += (voice.phase * std::f32::consts::TAU).sin();
                     voice.phase = (voice.phase + frequency / rate).fract();
                 }

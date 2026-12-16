@@ -172,6 +172,9 @@ pub struct Controller {
     history: History,
     /// The name of the last preset that each plugin loaded or saved.
     preset_names: HashMap<sounder_plugin::Owner, String>,
+    /// The automated plugin values that the VST3 controllers have, by owner and
+    /// parameter index (see [`Controller::sync_automated_plugins`]).
+    synced_automation: HashMap<(sounder_plugin::Owner, usize), f32>,
     timeline: timeline::TimelineState,
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
@@ -221,6 +224,7 @@ impl Controller {
             tempo_tools: control::TempoTools::default(),
             history: History::new(),
             preset_names: HashMap::new(),
+            synced_automation: HashMap::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
             file: project::ProjectState::default(),
