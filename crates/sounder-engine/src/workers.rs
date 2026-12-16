@@ -17,13 +17,23 @@
 //! thread wakes a parked worker with `unpark`: a system call that does not
 //! block. The pool never allocates and never locks after the start.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 /// The time that an idle worker spins before it parks.
 const SPIN_TIME: Duration = Duration::from_micros(500);
+
+/// The longest time that a worker runs without a sleep. A worker with
+/// real-time priority must sleep now and then: the system stops a process
+/// whose real-time thread runs longer than its CPU time limit without a
+/// pause (`RLIMIT_RTTIME`, 200 ms with RTKit). With small audio blocks, the
+/// next job can come before [`SPIN_TIME`] is over, so a worker would never park.
+const MAX_RUN_TIME: Duration = Duration::from_millis(20);
+
+/// The length of the short sleep after [`MAX_RUN_TIME`].
+const SHORT_SLEEP: Duration = Duration::from_micros(20);
 
 /// The number of bits for the task index in the claim word.
 const INDEX_BITS: u32 = 32;
@@ -60,6 +70,8 @@ pub struct WorkerPool {
     handles: Box<[Thread]>,
     /// The generation of the last job. Only the audio thread changes it.
     generation: AtomicU64,
+    /// The errors of the start function of the workers.
+    start_errors: Vec<String>,
 }
 
 impl std::fmt::Debug for WorkerPool {
@@ -79,6 +91,18 @@ impl WorkerPool {
     ///
     /// Gives an error if the system cannot start a thread.
     pub fn new(workers: usize) -> std::io::Result<Self> {
+        Self::with_start(workers, || Ok(()))
+    }
+
+    /// Start a pool with `workers` threads that each call `start` once before
+    /// their loop, for example to get real-time priority. Call this in the UI
+    /// thread: it waits until each worker has called `start`.
+    /// [`WorkerPool::start_errors`] gives the errors of `start`.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the system cannot start a thread.
+    pub fn with_start(workers: usize, start: fn() -> Result<(), String>) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             claim: AtomicU64::new(0),
             count: AtomicUsize::new(0),
@@ -88,21 +112,38 @@ impl WorkerPool {
             stop: AtomicBool::new(false),
             parked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
         });
+        let (started, results) = mpsc::channel();
         let mut threads = Vec::with_capacity(workers);
         for index in 0..workers {
             let shared = Arc::clone(&shared);
+            let started = started.clone();
             let thread = thread::Builder::new()
                 .name(format!("sounder-worker-{index}"))
-                .spawn(move || worker_loop(&shared, index))?;
+                .spawn(move || {
+                    // The receiver lives until all workers report: the send cannot fail.
+                    let _ = started.send(start());
+                    // Drop the sender now: the pool waits for all senders to go.
+                    drop(started);
+                    worker_loop(&shared, index);
+                })?;
             threads.push(thread);
         }
+        drop(started);
+        let start_errors = results.iter().filter_map(Result::err).collect();
         let handles = threads.iter().map(|t| t.thread().clone()).collect();
         Ok(Self {
             shared,
             threads,
             handles,
             generation: AtomicU64::new(0),
+            start_errors,
         })
+    }
+
+    /// The errors of the start function of [`WorkerPool::with_start`], one for
+    /// each worker where it failed. Empty if all workers started well.
+    pub fn start_errors(&self) -> &[String] {
+        &self.start_errors
     }
 
     /// The number of worker threads (without the audio thread).
@@ -208,7 +249,13 @@ unsafe fn work(shared: &Shared, generation: u64) {
 fn worker_loop(shared: &Shared, index: usize) {
     let mut seen = 0_u64;
     let mut idle_since = Instant::now();
+    let mut awake_since = Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
+        if awake_since.elapsed() >= MAX_RUN_TIME {
+            // A sleep, not a yield: only a blocking call resets the limit.
+            thread::sleep(SHORT_SLEEP);
+            awake_since = Instant::now();
+        }
         let generation = shared.claim.load(Ordering::Acquire) >> INDEX_BITS;
         if generation != seen {
             seen = generation;
@@ -230,6 +277,7 @@ fn worker_loop(shared: &Shared, index: usize) {
         }
         shared.parked[index].store(false, Ordering::SeqCst);
         idle_since = Instant::now();
+        awake_since = idle_since;
     }
 }
 
@@ -268,6 +316,14 @@ mod tests {
         }
         assert!(counters.iter().all(|&c| c == 3));
         assert_eq!(pool.workers(), 2);
+    }
+
+    #[test]
+    fn start_function_runs_in_each_worker() {
+        let pool = WorkerPool::with_start(3, || Err("refused".into())).unwrap();
+        assert_eq!(pool.start_errors(), ["refused", "refused", "refused"]);
+        let pool = WorkerPool::with_start(2, || Ok(())).unwrap();
+        assert!(pool.start_errors().is_empty());
     }
 
     #[test]

@@ -2307,6 +2307,7 @@ window. "Apply" changes the running program and writes the settings file.
 | MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
 | Theme                    | Dark or light.                                                  |
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. |
+| Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
@@ -2336,6 +2337,22 @@ Worker threads:
   (underruns). Thus the default is 0. "Use N" sets the suggested number for
   your processor.
 - A track with a CLAP plugin always processes on the audio thread.
+
+Real-time priority:
+
+- With real-time priority, other programs cannot stop the audio thread and
+  the worker threads. This gives fewer gaps on a busy system.
+- Sounder asks the system directly. If the system refuses (a normal user on
+  most Linux systems), Sounder asks RTKit, the real-time service of the
+  desktop. If both refuse, the threads keep their normal priority and the
+  log shows one warning.
+- A real-time thread must pause regularly. If a thread runs longer than
+  0.1 s without a pause, Sounder gives all threads their normal priority
+  back and the log shows a warning. Example: an output device that never
+  waits, like `alsa:null`, or a hang in a plugin in the Sounder process.
+- The console command `info` shows the state, for example
+  `Real-time: on (audio thread: yes, workers: 3 of 3)`.
+- Only Linux. On macOS and Windows the setting has no effect.
 
 ### CPU load
 

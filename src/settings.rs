@@ -76,6 +76,8 @@ pub struct Settings {
     pub theme: Theme,
     /// The number of worker threads for the tracks. 0 processes all tracks on the audio thread.
     pub threads: usize,
+    /// Ask the system for real-time priority for the audio thread and the worker threads.
+    pub realtime: bool,
     /// Audio files longer than this (in seconds) stream from disk.
     pub stream_threshold: f64,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
@@ -146,6 +148,7 @@ impl Default for Settings {
             midi_output: None,
             theme: Theme::Dark,
             threads: 0,
+            realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,

@@ -4,11 +4,20 @@
 //! One iteration is one engine block of 512 stereo frames at 48 kHz (10.7 ms
 //! of audio). Run with `cargo bench -p sounder-engine --bench tracks`.
 //!
+//! `SOUNDER_BENCH_RT=1` gives the workers real-time priority
+//! (`sounder_io::realtime`), like the workers of the program. The bench
+//! thread keeps its normal priority: the statistics of `criterion` run on it
+//! without a pause and would reach the CPU time limit of RTKit. `SOUNDER_BENCH_PAUSE_MS` sets a pause after each block
+//! (2 ms with real-time priority, else none). The time of the pause does not
+//! count. `SOUNDER_BENCH_WORKERS` sets the number of workers and
+//! `SOUNDER_BENCH_TRACKS` the track counts (for example `8,32`).
+//!
 //! The group `rack_block_512` measures one track with an audio rack of 1 and
 //! 8 chains, each chain with an EQ, a compressor and a reverb.
 
 use std::hint::black_box;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use sounder_core::buffer::AudioBuffer;
@@ -62,7 +71,27 @@ fn bench_tracks(c: &mut Criterion) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() / 2));
-    let pool = Arc::new(WorkerPool::new(workers.max(1)).expect("the threads start"));
+    let realtime = std::env::var("SOUNDER_BENCH_RT").is_ok_and(|v| v == "1");
+    // A pause after each block, like the wait for the next audio callback.
+    // The workers then park as in the program. Real-time threads need it: a
+    // real-time thread that never pauses reaches the CPU time limit of RTKit.
+    let pause = std::env::var("SOUNDER_BENCH_PAUSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|ms| Duration::from_secs_f64(ms / 1000.0))
+        .or(realtime.then_some(Duration::from_millis(2)));
+    let pool = if realtime {
+        let pool =
+            WorkerPool::with_start(workers.max(1), sounder_io::realtime::promote_current_thread)
+                .expect("the threads start");
+        for error in pool.start_errors() {
+            eprintln!("No real-time priority for a worker: {error}");
+        }
+        pool
+    } else {
+        WorkerPool::new(workers.max(1)).expect("the threads start")
+    };
+    let pool = Arc::new(pool);
     let mut group = c.benchmark_group("engine_block_512");
     let counts: Vec<usize> = std::env::var("SOUNDER_BENCH_TRACKS").map_or_else(
         |_| vec![8, 32, 64],
@@ -84,9 +113,18 @@ fn bench_tracks(c: &mut Criterion) {
             handle.send(Command::Play).expect("the queue is empty");
             let mut block = vec![0.0_f32; BLOCK * 2];
             group.bench_function(BenchmarkId::new(name, tracks), |b| {
-                b.iter(|| {
-                    engine.process(black_box(&mut block), 2);
-                    while handle.pop_status().is_some() {}
+                b.iter_custom(|iterations| {
+                    let mut total = Duration::ZERO;
+                    for _ in 0..iterations {
+                        let start = Instant::now();
+                        engine.process(black_box(&mut block), 2);
+                        total += start.elapsed();
+                        while handle.pop_status().is_some() {}
+                        if let Some(pause) = pause {
+                            std::thread::sleep(pause);
+                        }
+                    }
+                    total
                 });
             });
         }

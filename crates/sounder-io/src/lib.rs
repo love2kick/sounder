@@ -5,5 +5,6 @@ pub mod disk;
 pub mod export;
 pub mod import;
 pub mod midi;
+pub mod realtime;
 pub mod record;
 mod resample;

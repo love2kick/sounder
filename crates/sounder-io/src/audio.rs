@@ -10,7 +10,7 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use assert_no_alloc::assert_no_alloc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -254,36 +254,40 @@ impl OutputDevice {
         F: FnMut(&mut [f32], usize) + Send + 'static,
     {
         let (error_tx, error_rx) = RingBuffer::new(ERROR_QUEUE_CAPACITY);
-        let latency = Arc::new(AtomicU64::new(0));
+        let callback = Arc::new(CallbackState::default());
         let device = &self.device;
         let config = self.config;
         let stream = match self.sample_format {
             SampleFormat::F32 => {
-                build_stream::<f32, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<f32, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::F64 => {
-                build_stream::<f64, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<f64, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::I8 => {
-                build_stream::<i8, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<i8, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::I16 => {
-                build_stream::<i16, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<i16, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
-            SampleFormat::I24 => {
-                build_stream::<cpal::I24, F>(device, config, render, error_tx, Arc::clone(&latency))
-            }
+            SampleFormat::I24 => build_stream::<cpal::I24, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+            ),
             SampleFormat::I32 => {
-                build_stream::<i32, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<i32, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::U8 => {
-                build_stream::<u8, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<u8, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::U16 => {
-                build_stream::<u16, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<u16, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             SampleFormat::U32 => {
-                build_stream::<u32, F>(device, config, render, error_tx, Arc::clone(&latency))
+                build_stream::<u32, F>(device, config, render, error_tx, Arc::clone(&callback))
             }
             other => return Err(AudioError::UnsupportedFormat(other)),
         }?;
@@ -292,7 +296,7 @@ impl OutputDevice {
         Ok(AudioOutput {
             stream,
             errors: error_rx,
-            latency,
+            callback,
             device: self,
         })
     }
@@ -302,9 +306,18 @@ impl OutputDevice {
 pub struct AudioOutput {
     stream: cpal::Stream,
     errors: rtrb::Consumer<cpal::Error>,
-    /// The output latency of the last callback in nanoseconds.
-    latency: Arc<AtomicU64>,
+    /// The values that the render callback writes.
+    callback: Arc<CallbackState>,
     device: OutputDevice,
+}
+
+/// The values that the render callback writes for the UI thread.
+#[derive(Debug, Default)]
+struct CallbackState {
+    /// The output latency of the last callback in nanoseconds.
+    latency: AtomicU64,
+    /// The system thread ID of the audio thread, 0 before the first callback.
+    thread: AtomicI32,
 }
 
 impl AudioOutput {
@@ -312,7 +325,15 @@ impl AudioOutput {
     /// render callback to the moment the first frame plays. 0 before the
     /// first callback, or if the driver does not tell it.
     pub fn latency_nanos(&self) -> u64 {
-        self.latency.load(Ordering::Relaxed)
+        self.callback.latency.load(Ordering::Relaxed)
+    }
+
+    /// The system thread ID of the audio thread (Linux `gettid`), or `None`
+    /// before the first callback and on other systems. The UI thread gives
+    /// the audio thread real-time priority with it
+    /// ([`crate::realtime::promote_thread`]).
+    pub fn audio_thread_id(&self) -> Option<i32> {
+        Some(self.callback.thread.load(Ordering::Relaxed)).filter(|&id| id != 0)
     }
 
     /// The device of the stream.
@@ -400,7 +421,7 @@ fn build_stream<T, F>(
     config: StreamConfig,
     mut render: F,
     mut errors: Producer<cpal::Error>,
-    latency: Arc<AtomicU64>,
+    state: Arc<CallbackState>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -416,7 +437,12 @@ where
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             let time = info.timestamp();
             let nanos = time.playback.duration_since(time.callback).as_nanos();
-            latency.store(nanos as u64, Ordering::Relaxed);
+            state.latency.store(nanos as u64, Ordering::Relaxed);
+            if state.thread.load(Ordering::Relaxed) == 0 {
+                state
+                    .thread
+                    .store(crate::realtime::current_thread_id(), Ordering::Relaxed);
+            }
             assert_no_alloc(|| {
                 for chunk in data.chunks_mut(scratch.len()) {
                     let buffer = &mut scratch[..chunk.len()];

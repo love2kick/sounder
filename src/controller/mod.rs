@@ -131,6 +131,33 @@ pub struct Meters {
 }
 
 /// The audio output and the engine handle that belongs to it.
+/// The real-time priority of the audio thread and the worker threads.
+#[derive(Debug)]
+struct Realtime {
+    /// The setting: ask for real-time priority.
+    wanted: bool,
+    /// The system thread ID of the last audio thread that got a request.
+    audio_thread: i32,
+    /// The result for the audio thread, `None` before the first request.
+    audio: Option<bool>,
+    /// The number of workers with real-time priority.
+    workers: usize,
+    /// The system took the priority back (CPU time limit). No new requests.
+    demoted: bool,
+}
+
+impl Default for Realtime {
+    fn default() -> Self {
+        Self {
+            wanted: true,
+            audio_thread: 0,
+            audio: None,
+            workers: 0,
+            demoted: false,
+        }
+    }
+}
+
 struct RunningAudio {
     output: AudioOutput,
     engine: EngineHandle,
@@ -184,6 +211,8 @@ pub struct Controller {
     plugin_scan: plugins::PluginScan,
     /// The worker threads for the tracks, or `None` for the audio thread only.
     pool: Option<Arc<WorkerPool>>,
+    /// The real-time priority of the audio thread and the workers.
+    realtime: Realtime,
     load: CpuLoad,
     scenes: scenes::SceneState,
     /// The device that [`Controller::copy_device`] copied.
@@ -231,6 +260,7 @@ impl Controller {
             plugins: PluginHost::new(Catalog::default()),
             plugin_scan: plugins::PluginScan::new(plugin_cache),
             pool: None,
+            realtime: Realtime::default(),
             load: CpuLoad::default(),
             scenes: scenes::SceneState::default(),
             device_clipboard: None,
@@ -346,6 +376,7 @@ impl Controller {
         self.handle_sync();
         self.overdub_tick();
         self.handle_stream_events();
+        self.promote_audio_thread();
         self.update_input_monitoring();
         while let Some(done) = self.importer.poll() {
             self.handle_import(done);
@@ -415,8 +446,17 @@ impl Controller {
             self.pool = None;
             Ok(())
         } else {
-            match WorkerPool::new(threads) {
+            let start = if self.realtime.wanted {
+                sounder_io::realtime::promote_current_thread
+            } else {
+                || Ok(())
+            };
+            match WorkerPool::with_start(threads, start) {
                 Ok(pool) => {
+                    self.realtime.workers = threads - pool.start_errors().len();
+                    if let Some(error) = pool.start_errors().first() {
+                        tracing::warn!(error, "No real-time priority for the worker threads");
+                    }
                     self.pool = Some(Arc::new(pool));
                     Ok(())
                 }
@@ -981,6 +1021,63 @@ impl Controller {
             self.notices.remove(0);
         }
         self.notices.push(Notice { kind, text });
+    }
+
+    /// Turn the real-time priority of the audio thread and the worker threads
+    /// on or off. A change starts the workers again. The audio thread gets
+    /// the new choice with the next output start.
+    pub fn set_realtime(&mut self, on: bool) {
+        if on == self.realtime.wanted {
+            return;
+        }
+        self.realtime.wanted = on;
+        let threads = self.threads();
+        if threads > 0 {
+            self.pool = None;
+            if let Err(error) = self.set_threads(threads) {
+                tracing::warn!(error, "Cannot start the worker threads again");
+            }
+        }
+    }
+
+    /// The real-time state: wanted, the audio thread result (`None` before
+    /// the first callback) and the number of workers with real-time priority.
+    pub fn realtime(&self) -> (bool, Option<bool>, usize) {
+        let workers = if self.realtime.wanted && self.pool.is_some() {
+            self.realtime.workers
+        } else {
+            0
+        };
+        (self.realtime.wanted, self.realtime.audio, workers)
+    }
+
+    /// Give a new audio thread real-time priority once, after its first callback.
+    /// Report once when the system took the priority back.
+    fn promote_audio_thread(&mut self) {
+        if !self.realtime.demoted && sounder_io::realtime::demoted() {
+            self.realtime.demoted = true;
+            self.realtime.audio = Some(false);
+            self.realtime.workers = 0;
+            tracing::warn!(
+                "A real-time thread ran too long without a pause: \
+                 the audio thread and the workers have normal priority now"
+            );
+        }
+        if self.realtime.demoted {
+            return;
+        }
+        let Some(thread) = self.audio.as_ref().and_then(|a| a.output.audio_thread_id()) else {
+            return;
+        };
+        if !self.realtime.wanted || thread == self.realtime.audio_thread {
+            return;
+        }
+        self.realtime.audio_thread = thread;
+        let result = sounder_io::realtime::promote_thread(thread);
+        if let Err(error) = &result {
+            tracing::warn!(error, "No real-time priority for the audio thread");
+        }
+        self.realtime.audio = Some(result.is_ok());
     }
 
     /// Stop the output now and start it again on the next tick.

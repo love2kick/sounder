@@ -1003,6 +1003,18 @@ fn print_info(controller: &Controller) {
         "Threads:     {} worker(s) + audio thread",
         controller.threads()
     );
+    let (wanted, audio, workers) = controller.realtime();
+    let audio = match audio {
+        _ if sounder_io::realtime::demoted() => "taken back (ran too long without a pause)",
+        Some(true) => "yes",
+        Some(false) => "refused",
+        None => "not asked",
+    };
+    say!(
+        "Real-time:   {} (audio thread: {audio}, workers: {workers} of {})",
+        if wanted { "on" } else { "off" },
+        controller.threads()
+    );
     say!(
         "Tone:        {} Hz, {:.1} dB",
         tone.frequency,

@@ -304,6 +304,15 @@ impl SettingsUi {
             });
             ui.end_row();
 
+            ui.label("Real-time priority");
+            ui.checkbox(&mut self.draft.realtime, "Audio thread and worker threads")
+                .on_hover_text(
+                    "Ask the system (directly, or through RTKit) for real-time priority. \
+                     Other programs then cannot stop the audio work. A hang in a plugin \
+                     that runs in the Sounder process can then stop Sounder.",
+                );
+            ui.end_row();
+
             ui.label("Stream from disk above");
             ui.add(
                 DragValue::new(&mut self.draft.stream_threshold)
@@ -597,6 +606,7 @@ impl SettingsUi {
         });
         controller.set_input_device(draft.input_device.clone());
         errors.extend(apply_midi(controller, &draft));
+        controller.set_realtime(draft.realtime);
         if let Err(error) = controller.set_threads(draft.threads) {
             errors.push(error);
         }

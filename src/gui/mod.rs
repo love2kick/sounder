@@ -26,6 +26,7 @@ mod devices;
 mod drums;
 mod envelope;
 mod file;
+mod frame_stats;
 mod help;
 mod info;
 mod instrument;
@@ -316,6 +317,8 @@ struct SounderApp {
     browser: browser::BrowserUi,
     /// The screenshot that `SOUNDER_SCREENSHOT` asks for, or `None`.
     screenshot: Option<screenshot::Screenshot>,
+    /// The frame time log that `SOUNDER_FRAME_STATS` asks for, or `None`.
+    frame_stats: Option<frame_stats::FrameStats>,
     /// The MCP server for AI agents and its log.
     agents: agents::AgentsUi,
     /// The window with all parameters of a plugin.
@@ -365,6 +368,7 @@ impl SounderApp {
             info_area: None,
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
+            frame_stats: frame_stats::FrameStats::from_env(),
             agents,
             plugin_params: plugin_params::PluginParamsUi::default(),
         }
@@ -1470,7 +1474,7 @@ impl SounderApp {
 }
 
 impl eframe::App for SounderApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let Some(mut controller) = self.controller.take() else {
             return;
@@ -2031,6 +2035,9 @@ impl eframe::App for SounderApp {
             || self.meters_move();
         ctx.request_repaint_after(if busy { ACTIVE_FRAME } else { IDLE_FRAME });
         self.controller = Some(controller);
+        if let Some(stats) = &mut self.frame_stats {
+            stats.record(now.elapsed(), frame.info().cpu_usage);
+        }
     }
 
     fn on_exit(&mut self) {

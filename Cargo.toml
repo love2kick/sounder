@@ -62,6 +62,7 @@ bytes = "1.12.2"
 tower-service = "0.3.3"
 libc = "0.2.191"
 getrandom = "0.4.4"
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

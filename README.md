@@ -170,6 +170,9 @@ the question and loses the changes. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings` and `agent` (the agent panel).
+`SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
+frame rate, mean, 95th percentile and maximum of the Sounder code time and of
+the full frame CPU time).
 `SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.
@@ -467,6 +470,42 @@ On the same machine with other programs busy (load average 3), the pool was
 slower: 24 tracks took 4.03 ms with the pool and 1.36 ms without it. A
 worker that the system stops while it holds a track makes the audio thread
 wait. Thus the default is 0 workers (Settings: "Worker threads").
+
+Phase 52 measured again (3 workers, 8 processor threads, load average 2 to
+3.7, other programs open). `SOUNDER_BENCH_PAUSE_MS=2` puts a pause after
+each block, like the wait for the next callback, so the workers park and
+wake up as in the program. `SOUNDER_BENCH_RT=1` gives the workers real-time
+priority.
+
+| 32 tracks                         | One thread     | Worker pool    |
+|-----------------------------------|----------------|----------------|
+| No pause                          | 2.87 to 2.97 ms | 1.08 to 1.13 ms |
+| No pause, real-time workers       | 2.97 to 2.99 ms | 1.10 to 1.27 ms |
+| Pause of 2 ms                     | 2.64 to 2.98 ms | 1.57 to 2.62 ms |
+| Pause of 2 ms, real-time workers  | 2.59 to 3.08 ms | 2.29 to 2.55 ms |
+
+A worker that wakes up for each block costs most of the gain. Real-time
+priority did not change the times on this system. The default stays 0
+workers (see the decision log of `dev_plan.md`).
+
+### Real-time priority
+
+`sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,
+else RTKit on the system D-Bus (`zbus`, already a dependency of `eframe`).
+RTKit requires `RLIMIT_RTTIME`: Sounder sets the hard limit to the RTKit
+maximum (200 ms) and the soft limit to half of it. At the soft limit the
+`SIGXCPU` handler sets all threads that RTKit promoted back to
+`SCHED_OTHER | SCHED_RESET_ON_FORK` (without the flag a normal user gets
+`EPERM`). Without the handler the kernel kills the process at the hard
+limit: a first test with `alsa:null` (a device that never waits) got
+`SIGKILL` after 0.2 s.
+
+- The audio thread writes its thread ID (`gettid`, once) in the first
+  callback. The controller promotes it in `tick`.
+- The workers call the start function of `WorkerPool::with_start` before
+  their loop. A worker sleeps 20 µs after 20 ms without a sleep: with small
+  blocks it can otherwise spin from job to job and reach the limit.
+- Setting `realtime` (default on), console `info`.
 
 ### CPU load
 
@@ -1041,6 +1080,7 @@ for the engine without an audio device.
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
 | `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
+| `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
 | `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
@@ -1052,6 +1092,7 @@ for the engine without an audio device.
 | `src/gui/settings.rs` | Settings window                               |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
+| `crates/sounder-io/src/realtime.rs` | Real-time priority (kernel, RTKit) and the `SIGXCPU` handler |
 | `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
 | `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |

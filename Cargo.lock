@@ -4366,6 +4366,7 @@ dependencies = [
  "rtrb",
  "sounder-core",
  "sounder-dsp",
+ "sounder-io",
  "sounder-model",
 ]
 
@@ -4395,6 +4396,7 @@ dependencies = [
  "cpal",
  "flacenc",
  "hound",
+ "libc",
  "midir",
  "rtrb",
  "rubato",
@@ -4402,6 +4404,7 @@ dependencies = [
  "symphonia",
  "thiserror 2.0.21",
  "tracing",
+ "zbus",
 ]
 
 [[package]]
