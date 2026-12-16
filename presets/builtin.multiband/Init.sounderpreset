@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Init",
+    state: Some(""),
+)

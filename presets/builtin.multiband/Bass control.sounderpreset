@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Bass control",
+    state: Some("TG93IHRocmVzaG9sZCA9IC0zMApMb3cgcmF0aW8gPSA2Ck1pZCByYXRpbyA9IDEKSGlnaCByYXRpbyA9IDEK"),
+)

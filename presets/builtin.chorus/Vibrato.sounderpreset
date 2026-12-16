@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "Vibrato",
+    state: Some("TW9kZSA9IDIKUmF0ZSA9IDUKQW1vdW50ID0gMC40Cg=="),
+)

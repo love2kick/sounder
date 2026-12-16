@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.tuner",
+    name: "Baroque 415",
+    state: Some("UmVmZXJlbmNlID0gNDE1Cg=="),
+)

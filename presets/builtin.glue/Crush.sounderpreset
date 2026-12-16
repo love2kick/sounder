@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Crush",
+    state: Some("VGhyZXNob2xkID0gLTMwClJhdGlvID0gMgpBdHRhY2sgPSAwCk1ha2V1cCA9IDEwClNvZnQgY2xpcCA9IDEKTWl4ID0gMC41Cg=="),
+)

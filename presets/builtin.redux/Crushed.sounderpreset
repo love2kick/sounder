@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Crushed",
+    state: Some("Qml0cyA9IDMKUmF0ZSA9IDQwMDAKTWl4ID0gMC43Cg=="),
+)

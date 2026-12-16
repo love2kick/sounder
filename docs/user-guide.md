@@ -665,8 +665,9 @@ Right-click a track header or a mixer strip, then open **Routing**:
 - Drag a track by its handle (⠿) in the Session header or the mixer strip.
   Drop it on another track header or strip: it goes before or after that track.
 
-**Side-chain.** A compressor or a gate can take the signal of another track
-as its control signal. Right-click the device box → **Side-chain** → a track
+**Side-chain.** A compressor, a gate, a glue compressor or a vocoder can
+take the signal of another track. The dynamics devices use it as their
+control signal, the vocoder uses it as its carrier. Right-click the device box → **Side-chain** → a track
 → a tap. The title of the box shows the source: `SC ← Drums`. For example,
 put a compressor on a pad and take the kick track as the side-chain: the pad
 gets quieter on each kick.
@@ -963,7 +964,24 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Delay      | Sync (off, 1/16 to 1 bar), free time, feedback, ping-pong, low cut and high cut in the feedback, mix. |
 | Reverb     | Size, damping, width, pre-delay, mix (an algorithmic reverb, Freeverb). |
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
+| Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
+| Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
+| Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix. Side-chain. |
+| Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
+| Limiter    | Gain, ceiling, release, lookahead. No sample goes above the ceiling. The lookahead is the latency of the device. |
+| Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. |
+| Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. |
+| Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
+| Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
+| Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
+| Auto pan   | Amount, shape, free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset. |
+| Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a band-pass frequency, feedback, pan and volume (the lowest volume turns the line off). Dry level. |
+| Grain delay | Sync or time, spray (a random delay), frequency (grains in each second), pitch (−24 to +24 semitones), feedback, mix. |
+| Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, mode (mix, insert, gate), volume. It repeats only while the transport plays. |
+| Vocoder    | The input is the modulator. The carrier is the side-chain or noise. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
+| Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
+| Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
@@ -993,9 +1011,11 @@ What the boxes show:
 | Display            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
 | Meter and % in the title bar | The output peak of the device over the last 30 ms, and its CPU load. Hold the pointer on it to see the peak in dB. |
-| GR (compressor)    | The gain reduction of the compressor, from 0 to −24 dB.          |
+| GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB, the filter curve from +24 dB to −36 dB. |
-| Spectrum           | The first EQ or filter of the channel that is on also shows the spectrum of its output behind the curve. |
+| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. |
+| Auto filter curve  | The response at the cutoff of the knob, without the LFO and the envelope. |
+| Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
 | Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
 | Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. |
 | Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play (built-in instruments), the output meter and the CPU load. |
@@ -1757,7 +1777,7 @@ Tracks:
 | `fold <GROUP> on\|off`    | Hide or show the tracks of a group. |
 | `output <TRACK> master\|<TRACK>` | Send the output of a track to the master or to a track. |
 | `input <TRACK> off\|<TRACK> [TAP]` | Set the audio input of a track. TAP is `pre`, `post` or `mixer` (default). |
-| `sidechain <DEVICE> off\|<TRACK> [TAP]` | Set the side-chain of a compressor or a gate. |
+| `sidechain <DEVICE> off\|<TRACK> [TAP]` | Set the side-chain of a compressor, a gate, a glue compressor or a vocoder. |
 | `trackdelay <TRACK> <MS>` | Set the track delay in milliseconds. |
 | `xfade <TRACK> a\|b\|off` | Put a track on a side of the crossfader. |
 | `crossfader <-1..1>`      | Move the crossfader. |
@@ -1844,8 +1864,16 @@ Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 | `removereturn <RETURN>`          | Remove a return track and all sends to it.         |
 | `send <TRACK> <RETURN> <GAIN> [pre\|post]` | Set a send level. The default is post-fader. `send 1 r1 0` turns the send off. |
 
-Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is `eq`,
-`compressor`, `delay`, `reverb`, `filter` or `utility`:
+Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is one of
+these names:
+
+- Audio effects: `eq`, `filter`, `autofilter`, `compressor`, `glue`,
+  `multiband`, `limiter`, `gate`, `saturator`, `overdrive`, `redux`, `chorus`,
+  `phaser`, `autopan`, `delay`, `filterdelay`, `graindelay`, `beatrepeat`,
+  `reverb`, `vocoder`, `utility`, `spectrum`, `tuner`.
+- MIDI effects: `arp`, `chord`, `scale`, `length`, `velocity`, `random`.
+- Racks: `audiorack`, `midirack`.
+
 
 | Command                          | Function                                           |
 |----------------------------------|----------------------------------------------------|

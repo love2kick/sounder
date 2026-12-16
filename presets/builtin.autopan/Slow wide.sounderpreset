@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autopan",
+    name: "Slow wide",
+    state: Some("UmF0ZSA9IDAuMjUKQW1vdW50ID0gMC41Cg=="),
+)

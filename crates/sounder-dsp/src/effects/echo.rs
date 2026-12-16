@@ -33,7 +33,7 @@ pub const SYNC_STEPS: &[&str] = &[
 ];
 
 /// The length of each sync step in quarter notes. Step 0 (off) is not used.
-const SYNC_BEATS: [f64; 8] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
+pub(crate) const SYNC_BEATS: [f64; 8] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
 
 /// The parameters of the delay effect.
 pub static PARAMS: [ParamInfo; 7] = [

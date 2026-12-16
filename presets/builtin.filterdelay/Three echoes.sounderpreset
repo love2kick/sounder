@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filterdelay",
+    name: "Three echoes",
+    state: Some("TGluZSAyIHZvbHVtZSA9IC02Cg=="),
+)

@@ -4,15 +4,30 @@
 //! continuous parameters move in a short ramp ([`Ramps`]), so a change has no
 //! zipper noise.
 
+pub mod auto_filter;
+pub mod auto_pan;
+pub mod beat_repeat;
 pub mod biquad;
 pub mod chorus;
 pub mod compressor;
 pub mod echo;
+pub mod ensemble;
 pub mod eq;
 pub mod filter;
+pub mod filter_delay;
 pub mod gate;
+pub mod glue;
+pub mod grain_delay;
+pub mod limiter;
+pub mod multiband;
+pub mod overdrive;
+pub mod phaser;
+pub mod redux;
 pub mod reverb;
+pub mod saturator;
+pub mod tools;
 pub mod utility;
+pub mod vocoder;
 
 use crate::param::ParamInfo;
 use crate::smoothed::SmoothedValue;
@@ -150,6 +165,30 @@ impl OnePole {
 /// on most processors. The loops flush the value to 0 before it gets there.
 pub(crate) fn flush_tiny(x: f32) -> f32 {
     if x.abs() < 1e-20 { 0.0 } else { x }
+}
+
+/// The lowest detector level in dB, for silence.
+pub(crate) const FLOOR_DB: f32 = -120.0;
+
+/// Give the level in dB of a linear peak value, at least [`FLOOR_DB`].
+pub(crate) fn level_db(peak: f32) -> f32 {
+    if peak > 0.0 {
+        (20.0 * peak.log10()).max(FLOOR_DB)
+    } else {
+        FLOOR_DB
+    }
+}
+
+/// Give the coefficient of a one-pole smoother with a time constant in seconds.
+pub(crate) fn time_coefficient(seconds: f32, rate: f32) -> f32 {
+    (-1.0 / (seconds.max(1e-6) * rate)).exp()
+}
+
+/// Give the length in seconds of a delay sync step (see [`echo::SYNC_STEPS`])
+/// at a tempo in quarter notes per minute, or `None` for step 0 (off).
+pub(crate) fn sync_seconds(step: f32, bpm: f64) -> Option<f32> {
+    let index = (step.max(0.0).round() as usize).min(echo::SYNC_BEATS.len() - 1);
+    (index > 0).then(|| (echo::SYNC_BEATS[index] * 60.0 / bpm.max(1.0)) as f32)
 }
 
 /// Mix a dry and a wet frame. `mix` 0 gives the dry frame, 1 gives the wet frame.

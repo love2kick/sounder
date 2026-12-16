@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Gated eighths",
+    state: Some("U2hhcGUgPSA0ClN5bmMgPSA2CkxGTyBhbW91bnQgPSAyLjUK"),
+)

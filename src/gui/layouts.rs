@@ -49,6 +49,116 @@ const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["M
 
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
 
+const LIMITER: Layout = &[
+    ("Level", &["Gain", "Ceiling"]),
+    ("Time", &["Release", "Lookahead"]),
+];
+
+const GLUE: Layout = &[
+    ("Dynamics", &["Threshold", "Ratio", "Range"]),
+    ("Time", &["Attack", "Release"]),
+    ("Output", &["Makeup", "Soft clip", "Mix"]),
+];
+
+const MULTIBAND: Layout = &[
+    ("", &["Low split", "High split"]),
+    ("Low", &["Low threshold", "Low ratio", "Low gain"]),
+    ("Mid", &["Mid threshold", "Mid ratio", "Mid gain"]),
+    ("High", &["High threshold", "High ratio", "High gain"]),
+    ("", &["Attack", "Release", "Output"]),
+];
+
+const SATURATOR: Layout = &[("", &["Drive", "Curve"]), ("Output", &["Output", "Mix"])];
+
+const OVERDRIVE: Layout = &[
+    ("Band", &["Low", "High"]),
+    ("", &["Drive", "Tone"]),
+    ("Output", &["Output", "Mix"]),
+];
+
+const REDUX: Layout = &[("", &["Bits", "Rate", "Jitter", "Mix"])];
+
+const AUTO_FILTER: Layout = &[
+    ("Filter", &["Type", "Cutoff", "Resonance"]),
+    ("LFO", &["LFO amount", "Shape", "Rate", "Sync", "Phase"]),
+    ("Env", &["Env amount", "Env attack", "Env release"]),
+    ("", &["Mix"]),
+];
+
+const AUTO_PAN: Layout = &[
+    ("", &["Amount", "Shape"]),
+    ("LFO", &["Rate", "Sync", "Phase", "Offset"]),
+];
+
+const CHORUS: Layout = &[
+    ("", &["Mode", "Rate", "Amount", "Delay", "Feedback"]),
+    ("Output", &["Width", "Mix"]),
+];
+
+const PHASER: Layout = &[
+    ("", &["Mode", "Center", "Stages"]),
+    ("LFO", &["Rate", "Sync", "Amount", "Spread"]),
+    ("Output", &["Feedback", "Mix"]),
+];
+
+const BEAT_REPEAT: Layout = &[
+    ("Timing", &["Interval", "Offset", "Grid", "Gate", "Chance"]),
+    ("Output", &["Decay", "Mode", "Volume"]),
+];
+
+const GRAIN_DELAY: Layout = &[
+    ("Time", &["Sync", "Time", "Spray"]),
+    ("Grains", &["Frequency", "Pitch"]),
+    ("", &["Feedback", "Mix"]),
+];
+
+const FILTER_DELAY: Layout = &[
+    (
+        "Line 1",
+        &[
+            "Line 1 sync",
+            "Line 1 time",
+            "Line 1 freq",
+            "Line 1 feedback",
+            "Line 1 pan",
+            "Line 1 volume",
+        ],
+    ),
+    (
+        "Line 2",
+        &[
+            "Line 2 sync",
+            "Line 2 time",
+            "Line 2 freq",
+            "Line 2 feedback",
+            "Line 2 pan",
+            "Line 2 volume",
+        ],
+    ),
+    (
+        "Line 3",
+        &[
+            "Line 3 sync",
+            "Line 3 time",
+            "Line 3 freq",
+            "Line 3 feedback",
+            "Line 3 pan",
+            "Line 3 volume",
+        ],
+    ),
+    ("", &["Dry"]),
+];
+
+const VOCODER: Layout = &[
+    ("Carrier", &["Carrier", "Bands", "Low", "High", "Width"]),
+    ("Envelope", &["Attack", "Release"]),
+    ("Output", &["Gain", "Mix"]),
+];
+
+const SPECTRUM: Layout = &[];
+
+const TUNER: Layout = &[("", &["Reference"])];
+
 const ARPEGGIATOR: Layout = &[("", &["Style", "Rate", "Octaves", "Gate"])];
 
 const CHORD: Layout = &[("", &["Shift 1", "Shift 2", "Shift 3"])];
@@ -118,6 +228,22 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Reverb => REVERB,
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
+        DeviceKind::Limiter => LIMITER,
+        DeviceKind::Glue => GLUE,
+        DeviceKind::Multiband => MULTIBAND,
+        DeviceKind::Saturator => SATURATOR,
+        DeviceKind::Overdrive => OVERDRIVE,
+        DeviceKind::Redux => REDUX,
+        DeviceKind::AutoFilter => AUTO_FILTER,
+        DeviceKind::AutoPan => AUTO_PAN,
+        DeviceKind::Chorus => CHORUS,
+        DeviceKind::Phaser => PHASER,
+        DeviceKind::BeatRepeat => BEAT_REPEAT,
+        DeviceKind::GrainDelay => GRAIN_DELAY,
+        DeviceKind::FilterDelay => FILTER_DELAY,
+        DeviceKind::Vocoder => VOCODER,
+        DeviceKind::Spectrum => SPECTRUM,
+        DeviceKind::Tuner => TUNER,
         DeviceKind::Arpeggiator => ARPEGGIATOR,
         DeviceKind::Chord => CHORD,
         DeviceKind::Scale => SCALE,

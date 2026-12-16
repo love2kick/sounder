@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.phaser",
+    name: "Slow phase",
+    state: Some("UmF0ZSA9IDAuMQpTdGFnZXMgPSAzCkZlZWRiYWNrID0gMC42Cg=="),
+)

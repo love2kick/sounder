@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.beatrepeat",
+    name: "Random fills",
+    state: Some("Q2hhbmNlID0gMC40CkludGVydmFsID0gMQpHcmlkID0gMgpPZmZzZXQgPSA0Cg=="),
+)

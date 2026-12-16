@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "De-ess",
+    state: Some("SGlnaCBzcGxpdCA9IDUwMDAKSGlnaCB0aHJlc2hvbGQgPSAtMzAKSGlnaCByYXRpbyA9IDgKTG93IHJhdGlvID0gMQpNaWQgcmF0aW8gPSAxCg=="),
+)

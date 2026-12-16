@@ -50,6 +50,13 @@ impl Spectrum {
         }
     }
 
+    /// Give the last [`FFT_SIZE`] samples, the oldest first.
+    pub fn latest(&self) -> Vec<f32> {
+        (0..FFT_SIZE)
+            .map(|n| self.samples[(self.next + n) % FFT_SIZE])
+            .collect()
+    }
+
     /// Clear the samples and the levels.
     pub fn clear(&mut self) {
         *self = Self::default();

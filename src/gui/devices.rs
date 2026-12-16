@@ -115,9 +115,13 @@ pub fn show(
         .selected
         .filter(|selected| is_in_channel(project, target, devices, *selected));
     selection_keys(ui, controller, panel, target, devices, actions);
+    // A tuner or a spectrum analyzer comes first: else the first EQ or filter.
+    let open = |d: &&sounder_model::DeviceModel| curves::has_curve(d.kind) && !d.bypass;
     let scope = devices
         .iter()
-        .find(|d| curves::has_curve(d.kind) && !d.bypass)
+        .filter(open)
+        .find(|d| curves::is_meter(d.kind))
+        .or_else(|| devices.iter().find(open))
         .map(|d| d.id);
     if scope != controller.scope() {
         actions.push(Action::Scope(scope));
@@ -640,14 +644,14 @@ pub(crate) fn device_box(
     if collapsed {
         return;
     }
-    if device.kind == sounder_engine::DeviceKind::Compressor {
+    if is_dynamics(device.kind) {
         let reduction = controller
             .device_status(device.id)
             .map_or(0.0, |s| s.reduction);
         ui.horizontal(|ui| {
             ui.small("GR");
             sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH)
-                .on_hover_text("The gain reduction of the compressor (0 to -24 dB)");
+                .on_hover_text("The gain reduction of the device (0 to -24 dB)");
             ui.small(format!("{reduction:.1} dB"));
         });
     }
@@ -852,6 +856,19 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
             actions.push(Action::OpenSysexDialog(owner, true));
         }
     }
+}
+
+/// Tell if a device kind reduces the gain and shows a gain reduction bar.
+fn is_dynamics(kind: sounder_engine::DeviceKind) -> bool {
+    use sounder_engine::DeviceKind;
+    matches!(
+        kind,
+        DeviceKind::Compressor
+            | DeviceKind::Gate
+            | DeviceKind::Glue
+            | DeviceKind::Multiband
+            | DeviceKind::Limiter
+    )
 }
 
 #[cfg(test)]

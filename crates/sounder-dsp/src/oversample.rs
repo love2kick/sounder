@@ -13,9 +13,12 @@ pub const TAPS: usize = 31;
 pub const LATENCY: usize = TAPS / 2;
 
 /// One FIR filter with its history.
+///
+/// The history holds each sample two times, [`TAPS`] apart, so the last
+/// [`TAPS`] samples are always one slice without a wrap.
 #[derive(Debug, Clone, Copy)]
 struct Fir {
-    history: [f32; TAPS],
+    history: [f32; 2 * TAPS],
     position: usize,
 }
 
@@ -23,14 +26,13 @@ impl Fir {
     fn push(&mut self, sample: f32) {
         self.position = (self.position + 1) % TAPS;
         self.history[self.position] = sample;
+        self.history[self.position + TAPS] = sample;
     }
 
     fn output(&self, taps: &[f32; TAPS]) -> f32 {
-        let mut sum = 0.0;
-        for (i, tap) in taps.iter().enumerate() {
-            sum += tap * self.history[(self.position + TAPS - i) % TAPS];
-        }
-        sum
+        // The slice has the oldest sample first: tap `TAPS - 1` goes with it.
+        let window = &self.history[self.position + 1..=self.position + TAPS];
+        taps.iter().rev().zip(window).map(|(tap, x)| tap * x).sum()
     }
 }
 
@@ -70,7 +72,7 @@ impl Oversampler2x {
             *tap /= sum;
         }
         let empty = Fir {
-            history: [0.0; TAPS],
+            history: [0.0; 2 * TAPS],
             position: 0,
         };
         Self {
@@ -96,8 +98,8 @@ impl Oversampler2x {
 
     /// Clear the history.
     pub fn reset(&mut self) {
-        self.up.history = [0.0; TAPS];
-        self.down.history = [0.0; TAPS];
+        self.up.history = [0.0; 2 * TAPS];
+        self.down.history = [0.0; 2 * TAPS];
     }
 }
 

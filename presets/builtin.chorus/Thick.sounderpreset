@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "Thick",
+    state: Some("RmVlZGJhY2sgPSAwLjQKTWl4ID0gMC43CkRlbGF5ID0gMC4wMgo="),
+)

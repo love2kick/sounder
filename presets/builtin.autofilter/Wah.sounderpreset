@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Wah",
+    state: Some("VHlwZSA9IDIKRW52IGFtb3VudCA9IDMKTEZPIGFtb3VudCA9IDAKQ3V0b2ZmID0gNDAwClJlc29uYW5jZSA9IDAuNgo="),
+)

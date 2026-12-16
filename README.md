@@ -426,7 +426,8 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
 ### Device feedback
 
 - The engine keeps the meter values of each device in the device node: no
-  allocation, no lock. The compressor gives its gain reduction through
+  allocation, no lock. The dynamics devices (compressor, gate, glue
+  compressor, multiband, limiter) give their gain reduction through
   `Device::gain_reduction`, the built-in instruments give their voices through
   `Instrument::active_voices` (a plugin gives 0).
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
@@ -436,6 +437,9 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
 - The controller (`src/controller/feedback.rs`) keeps the last values and the
   samples. `sounder_ui::spectrum` makes the levels with an FFT of 2048 samples
   (Hann window) every 30 ms. The levels fall 48 dB per second.
+- The tuner: the controller finds the pitch of the last 2048 samples of the
+  spectrum queue with `sounder_dsp::analysis::detect_pitch` (YIN) at each
+  analysis. Only a tuner device that the display shows starts this work.
 - The curves come from the parameters, not from the signal:
   `sounder_dsp::effects::eq::response_db` (the biquad formulas) and
   `sounder_dsp::effects::filter::response_db` (the analog prototype of the
@@ -829,6 +833,21 @@ for the engine without an audio device.
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
 | `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
 | `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis and side-chain |
+| `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average) |
+| `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
+| `crates/sounder-dsp/src/effects/multiband.rs` | Three-band compressor with Linkwitz-Riley crossovers |
+| `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
+| `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
+| `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
+| `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
+| `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |
+| `crates/sounder-dsp/src/effects/ensemble.rs` | Chorus, ensemble and vibrato |
+| `crates/sounder-dsp/src/effects/phaser.rs` | Phaser and flanger, tempo sync |
+| `crates/sounder-dsp/src/effects/beat_repeat.rs` | Beat repeat on the transport grid |
+| `crates/sounder-dsp/src/effects/grain_delay.rs` | Grain delay with pitch and spray |
+| `crates/sounder-dsp/src/effects/filter_delay.rs` | Three delay lines with band-pass filters |
+| `crates/sounder-dsp/src/effects/vocoder.rs` | Vocoder with fourth-order bands and a side-chain carrier |
+| `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer and tuner (the signal passes unchanged) |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
@@ -900,7 +919,7 @@ The documentation uses these terms. Each term has one meaning.
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
 | Latency    | The delay of a device in frames.                                        |
 | Device chain | The devices of a channel, in signal order.                            |
-| Effect     | A device that changes a signal: EQ, compressor, delay, reverb, filter or utility. |
+| Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |
 | Bypass     | The state of a device that is off: the signal goes around it.           |
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |

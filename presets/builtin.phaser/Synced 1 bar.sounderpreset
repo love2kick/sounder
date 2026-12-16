@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.phaser",
+    name: "Synced 1 bar",
+    state: Some("U3luYyA9IDMKQW1vdW50ID0gMC44Cg=="),
+)

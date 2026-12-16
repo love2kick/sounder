@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Drum bus",
+    state: Some("VGhyZXNob2xkID0gLTE4ClJhdGlvID0gMQpBdHRhY2sgPSAzClJlbGVhc2UgPSAxCk1ha2V1cCA9IDQK"),
+)

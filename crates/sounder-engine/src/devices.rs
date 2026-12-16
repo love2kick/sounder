@@ -12,10 +12,16 @@
 //! device keeps its output peak, its gain reduction and its time for the
 //! meters. One device can also send its output to the spectrum display.
 
-use sounder_dsp::effects::{compressor, echo, eq, filter, gate, reverb, utility};
+use sounder_dsp::effects::{
+    auto_filter, auto_pan, beat_repeat, compressor, echo, ensemble, eq, filter, filter_delay, gate,
+    glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, tools,
+    utility, vocoder,
+};
 use sounder_dsp::{
-    Compressor, DelayLine, Device, Echo, Eq, FilterEffect, Gate, ParamInfo, Reverb, SmoothedValue,
-    TransportInfo, Utility,
+    AutoFilter, AutoPan, BeatRepeat, Compressor, DelayLine, Device, Echo, Ensemble, Eq,
+    FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LimiterEffect, Multiband, Overdrive,
+    ParamInfo, PassThrough, Phaser, Redux, Reverb, Saturator, SmoothedValue, TransportInfo,
+    Utility, Vocoder,
 };
 use std::time::Instant;
 
@@ -41,6 +47,22 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Reverb => &reverb::PARAMS,
         DeviceKind::Filter => &filter::PARAMS,
         DeviceKind::Utility => &utility::PARAMS,
+        DeviceKind::Limiter => &limiter::PARAMS,
+        DeviceKind::Glue => &glue::PARAMS,
+        DeviceKind::Multiband => &multiband::PARAMS,
+        DeviceKind::Saturator => &saturator::PARAMS,
+        DeviceKind::Overdrive => &overdrive::PARAMS,
+        DeviceKind::Redux => &redux::PARAMS,
+        DeviceKind::AutoFilter => &auto_filter::PARAMS,
+        DeviceKind::AutoPan => &auto_pan::PARAMS,
+        DeviceKind::Chorus => &ensemble::PARAMS,
+        DeviceKind::Phaser => &phaser::PARAMS,
+        DeviceKind::BeatRepeat => &beat_repeat::PARAMS,
+        DeviceKind::GrainDelay => &grain_delay::PARAMS,
+        DeviceKind::FilterDelay => &filter_delay::PARAMS,
+        DeviceKind::Vocoder => &vocoder::PARAMS,
+        DeviceKind::Spectrum => &tools::SPECTRUM_PARAMS,
+        DeviceKind::Tuner => &tools::TUNER_PARAMS,
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
         DeviceKind::AudioRack | DeviceKind::MidiRack => crate::rack::rack_params(),
@@ -52,13 +74,20 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
 pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32 {
     match kind {
         DeviceKind::Compressor => compressor::latency(params, sample_rate as f32),
+        DeviceKind::Limiter => limiter::latency(params, sample_rate as f32),
+        DeviceKind::Saturator => saturator::LATENCY,
+        DeviceKind::Overdrive => overdrive::LATENCY,
         _ => 0,
     }
 }
 
 /// Tell if a parameter changes the latency of the device. A change needs a new render graph.
 pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
-    kind == DeviceKind::Compressor && index == compressor::LOOKAHEAD
+    match kind {
+        DeviceKind::Compressor => index == compressor::LOOKAHEAD,
+        DeviceKind::Limiter => index == limiter::LOOKAHEAD,
+        _ => false,
+    }
 }
 
 /// The processing instance of a device: a device or an audio effect rack.
@@ -129,6 +158,21 @@ fn create_device(
         DeviceKind::Reverb => Box::new(Reverb::new(rate, params)),
         DeviceKind::Filter => Box::new(FilterEffect::new(rate, params)),
         DeviceKind::Utility => Box::new(Utility::new(rate, params)),
+        DeviceKind::Limiter => Box::new(LimiterEffect::new(rate, params)),
+        DeviceKind::Glue => Box::new(Glue::new(rate, params)),
+        DeviceKind::Multiband => Box::new(Multiband::new(rate, params)),
+        DeviceKind::Saturator => Box::new(Saturator::new(rate, params)),
+        DeviceKind::Overdrive => Box::new(Overdrive::new(rate, params)),
+        DeviceKind::Redux => Box::new(Redux::new(rate, params)),
+        DeviceKind::AutoFilter => Box::new(AutoFilter::new(rate, params)),
+        DeviceKind::AutoPan => Box::new(AutoPan::new(rate, params)),
+        DeviceKind::Chorus => Box::new(Ensemble::new(rate, params)),
+        DeviceKind::Phaser => Box::new(Phaser::new(rate, params)),
+        DeviceKind::BeatRepeat => Box::new(BeatRepeat::new(rate, params)),
+        DeviceKind::GrainDelay => Box::new(GrainDelay::new(rate, params)),
+        DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
+        DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
+        DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
         // `DeviceChain::new` leaves the MIDI effects out: `MidiChain` has them.
         kind => unreachable!("{kind:?} is a MIDI effect"),
     }

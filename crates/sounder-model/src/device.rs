@@ -43,6 +43,38 @@ pub enum DeviceKind {
     Filter,
     /// Gain, pan and stereo width.
     Utility,
+    /// A lookahead peak limiter.
+    Limiter,
+    /// A bus compressor with an auto release.
+    Glue,
+    /// A three-band compressor.
+    Multiband,
+    /// A wave shaper with drive.
+    Saturator,
+    /// A band-pass overdrive.
+    Overdrive,
+    /// A bit depth and sample rate reduction.
+    Redux,
+    /// A filter that an LFO and an envelope move.
+    AutoFilter,
+    /// An LFO that changes the level of each side.
+    AutoPan,
+    /// A chorus, ensemble and vibrato effect.
+    Chorus,
+    /// A phaser and flanger.
+    Phaser,
+    /// Repeats short parts of the input on the tempo grid.
+    BeatRepeat,
+    /// A delay with pitch-shifted grains.
+    GrainDelay,
+    /// Three delay lines with band-pass filters.
+    FilterDelay,
+    /// A vocoder with a side-chain carrier.
+    Vocoder,
+    /// Shows the spectrum of the signal.
+    Spectrum,
+    /// Shows the pitch of the signal.
+    Tuner,
     /// An external plugin. [`DeviceModel::plugin`] names it.
     Plugin,
     /// A MIDI effect: plays the held notes one after the other.
@@ -65,14 +97,30 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     /// All built-in audio effects, in the order of the menu.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 23] = [
         Self::Eq,
-        Self::Compressor,
-        Self::Gate,
-        Self::Delay,
-        Self::Reverb,
         Self::Filter,
+        Self::AutoFilter,
+        Self::Compressor,
+        Self::Glue,
+        Self::Multiband,
+        Self::Limiter,
+        Self::Gate,
+        Self::Saturator,
+        Self::Overdrive,
+        Self::Redux,
+        Self::Chorus,
+        Self::Phaser,
+        Self::AutoPan,
+        Self::Delay,
+        Self::FilterDelay,
+        Self::GrainDelay,
+        Self::BeatRepeat,
+        Self::Reverb,
+        Self::Vocoder,
         Self::Utility,
+        Self::Spectrum,
+        Self::Tuner,
     ];
 
     /// All built-in MIDI effects, in the order of the menu.
@@ -92,7 +140,10 @@ impl DeviceKind {
 
     /// Tell if the kind takes a side-chain input.
     pub fn takes_sidechain(self) -> bool {
-        matches!(self, Self::Compressor | Self::Gate)
+        matches!(
+            self,
+            Self::Compressor | Self::Gate | Self::Glue | Self::Vocoder
+        )
     }
 
     /// Tell if the kind is a rack.
@@ -110,6 +161,22 @@ impl DeviceKind {
             Self::Reverb => "reverb",
             Self::Filter => "filter",
             Self::Utility => "utility",
+            Self::Limiter => "limiter",
+            Self::Glue => "glue",
+            Self::Multiband => "multiband",
+            Self::Saturator => "saturator",
+            Self::Overdrive => "overdrive",
+            Self::Redux => "redux",
+            Self::AutoFilter => "autofilter",
+            Self::AutoPan => "autopan",
+            Self::Chorus => "chorus",
+            Self::Phaser => "phaser",
+            Self::BeatRepeat => "beatrepeat",
+            Self::GrainDelay => "graindelay",
+            Self::FilterDelay => "filterdelay",
+            Self::Vocoder => "vocoder",
+            Self::Spectrum => "spectrum",
+            Self::Tuner => "tuner",
             Self::Plugin => "plugin",
             Self::Arpeggiator => "arp",
             Self::Chord => "chord",
@@ -132,6 +199,22 @@ impl DeviceKind {
             Self::Reverb => "Reverb",
             Self::Filter => "Filter",
             Self::Utility => "Utility",
+            Self::Limiter => "Limiter",
+            Self::Glue => "Glue compressor",
+            Self::Multiband => "Multiband dynamics",
+            Self::Saturator => "Saturator",
+            Self::Overdrive => "Overdrive",
+            Self::Redux => "Redux",
+            Self::AutoFilter => "Auto filter",
+            Self::AutoPan => "Auto pan",
+            Self::Chorus => "Chorus-ensemble",
+            Self::Phaser => "Phaser-flanger",
+            Self::BeatRepeat => "Beat repeat",
+            Self::GrainDelay => "Grain delay",
+            Self::FilterDelay => "Filter delay",
+            Self::Vocoder => "Vocoder",
+            Self::Spectrum => "Spectrum",
+            Self::Tuner => "Tuner",
             Self::Plugin => "Plugin",
             Self::Arpeggiator => "Arpeggiator",
             Self::Chord => "Chord",
@@ -171,7 +254,7 @@ pub struct DeviceModel {
     /// The chains of a rack, or `None` for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rack: Option<Box<RackModel>>,
-    /// The side-chain input of a compressor or a gate, or `None`.
+    /// The side-chain input of a device that takes one (see [`DeviceKind::takes_sidechain`]), or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidechain: Option<crate::routing::Sidechain>,
 }
@@ -195,7 +278,7 @@ mod tests {
             assert_eq!(DeviceKind::parse(kind.label()), Some(kind));
             assert_eq!(kind.is_midi(), DeviceKind::MIDI_EFFECTS.contains(&kind));
         }
-        assert_eq!(DeviceKind::parse("chorus"), None);
+        assert_eq!(DeviceKind::parse("flute"), None);
         assert_eq!(DeviceId(3).to_string(), "d3");
     }
 }

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autopan",
+    name: "Init",
+    state: Some(""),
+)

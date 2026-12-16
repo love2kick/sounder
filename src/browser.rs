@@ -342,6 +342,22 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Reverb => "Room and hall reverb",
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
+        DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",
+        DeviceKind::Glue => "Bus compressor with fixed steps and an auto release",
+        DeviceKind::Multiband => "Three bands, each with its own compressor",
+        DeviceKind::Saturator => "Warm or hard drive with four curves",
+        DeviceKind::Overdrive => "Tube-like drive on a frequency band",
+        DeviceKind::Redux => "Bit depth and sample rate reduction",
+        DeviceKind::AutoFilter => "A filter that an LFO and the input level move",
+        DeviceKind::AutoPan => "Moves the sound between the sides, or a tremolo",
+        DeviceKind::Chorus => "Chorus, ensemble and vibrato",
+        DeviceKind::Phaser => "Phaser and flanger with tempo sync",
+        DeviceKind::BeatRepeat => "Repeats short parts on the tempo grid",
+        DeviceKind::GrainDelay => "A delay of short grains with pitch and spray",
+        DeviceKind::FilterDelay => "Three echoes, each with a band-pass filter",
+        DeviceKind::Vocoder => "The input shapes a side-chain carrier or noise",
+        DeviceKind::Spectrum => "Shows the spectrum of the signal",
+        DeviceKind::Tuner => "Shows the note and the cents of the signal",
         DeviceKind::Plugin => "A CLAP effect",
         DeviceKind::Arpeggiator => "Plays the held notes one after the other",
         DeviceKind::Chord => "Adds notes at fixed intervals to each note",
@@ -538,7 +554,10 @@ mod tests {
         // The racks are in the lists too.
         assert_eq!(catalog.category(Category::Instruments).count(), 4);
         assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
-        assert_eq!(catalog.category(Category::AudioEffects).count(), 8);
+        assert_eq!(
+            catalog.category(Category::AudioEffects).count(),
+            DeviceKind::ALL.len() + 1
+        );
         let plugins: Vec<_> = catalog.category(Category::Plugins).collect();
         assert_eq!(plugins.len(), 2);
         assert_eq!(

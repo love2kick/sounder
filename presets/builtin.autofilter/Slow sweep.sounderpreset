@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Slow sweep",
+    state: Some("U3luYyA9IDMKTEZPIGFtb3VudCA9IDMKQ3V0b2ZmID0gODAwCg=="),
+)

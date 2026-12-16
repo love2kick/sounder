@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Lo-fi",
+    state: Some("Qml0cyA9IDEwClJhdGUgPSA4MDAwCkppdHRlciA9IDAuMgo="),
+)

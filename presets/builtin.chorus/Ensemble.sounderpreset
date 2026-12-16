@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "Ensemble",
+    state: Some("TW9kZSA9IDEKQW1vdW50ID0gMC43Ck1peCA9IDAuNgo="),
+)

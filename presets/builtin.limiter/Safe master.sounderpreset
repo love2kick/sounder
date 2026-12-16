@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.limiter",
+    name: "Safe master",
+    state: Some("Q2VpbGluZyA9IC0xClJlbGVhc2UgPSAwLjEK"),
+)

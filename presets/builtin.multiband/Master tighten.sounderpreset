@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Master tighten",
+    state: Some("TG93IHRocmVzaG9sZCA9IC0xOApMb3cgcmF0aW8gPSAyCk1pZCByYXRpbyA9IDEuNQpIaWdoIHRocmVzaG9sZCA9IC0yMApIaWdoIHJhdGlvID0gMgo="),
+)

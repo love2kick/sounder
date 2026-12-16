@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Mix glue",
+    state: Some("VGhyZXNob2xkID0gLTEyCkF0dGFjayA9IDUKTWFrZXVwID0gMgo="),
+)

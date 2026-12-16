@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Init",
+    state: Some(""),
+)

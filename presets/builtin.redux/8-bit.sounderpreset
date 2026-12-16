@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "8-bit",
+    state: Some("Qml0cyA9IDgKUmF0ZSA9IDIyMDUwCg=="),
+)

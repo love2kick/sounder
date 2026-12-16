@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.beatrepeat",
+    name: "Stutter sixteenths",
+    state: Some("R3JpZCA9IDEKR2F0ZSA9IDQKTW9kZSA9IDEK"),
+)

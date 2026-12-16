@@ -5,11 +5,15 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use sounder_dsp::effects::{compressor, echo, eq, filter, reverb, utility};
+use sounder_dsp::effects::{
+    auto_filter, auto_pan, beat_repeat, compressor, echo, ensemble, eq, filter, filter_delay, glue,
+    grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, utility, vocoder,
+};
 use sounder_dsp::param::defaults;
 use sounder_dsp::{
-    Compressor, Device, DrumMachine, Echo, Eq, FilterEffect, Instrument, Reverb, Synth, Utility,
-    drums, synth,
+    AutoFilter, AutoPan, BeatRepeat, Compressor, Device, DrumMachine, Echo, Ensemble, Eq,
+    FilterDelay, FilterEffect, Glue, GrainDelay, Instrument, LimiterEffect, Multiband, Overdrive,
+    Phaser, Redux, Reverb, Saturator, Synth, TransportInfo, Utility, Vocoder, drums, synth,
 };
 
 const RATE: f32 = 48_000.0;
@@ -73,6 +77,80 @@ fn devices(c: &mut Criterion) {
         "utility",
         Box::new(Utility::new(RATE, &defaults(&utility::PARAMS))),
     );
+
+    // The effects of phase 31, each with its default values. Beat repeat
+    // runs with a playing transport, so it records and repeats.
+    let new_effects: [(&str, Box<dyn Device>); 15] = [
+        (
+            "limiter",
+            Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
+        ),
+        ("glue", Box::new(Glue::new(RATE, &defaults(&glue::PARAMS)))),
+        (
+            "multiband",
+            Box::new(Multiband::new(RATE, &defaults(&multiband::PARAMS))),
+        ),
+        (
+            "saturator",
+            Box::new(Saturator::new(RATE, &defaults(&saturator::PARAMS))),
+        ),
+        (
+            "overdrive",
+            Box::new(Overdrive::new(RATE, &defaults(&overdrive::PARAMS))),
+        ),
+        (
+            "redux",
+            Box::new(Redux::new(RATE, &defaults(&redux::PARAMS))),
+        ),
+        (
+            "auto filter",
+            Box::new(AutoFilter::new(RATE, &defaults(&auto_filter::PARAMS))),
+        ),
+        (
+            "auto pan",
+            Box::new(AutoPan::new(RATE, &defaults(&auto_pan::PARAMS))),
+        ),
+        ("chorus-ensemble", {
+            let mut params = defaults(&ensemble::PARAMS);
+            params[ensemble::MODE] = 1.0;
+            Box::new(Ensemble::new(RATE, &params))
+        }),
+        (
+            "phaser",
+            Box::new(Phaser::new(RATE, &defaults(&phaser::PARAMS))),
+        ),
+        ("beat repeat", {
+            let mut device = BeatRepeat::new(RATE, &defaults(&beat_repeat::PARAMS));
+            device.set_transport(&TransportInfo {
+                playing: true,
+                beats_per_frame: 2.0 / f64::from(RATE),
+                ..TransportInfo::default()
+            });
+            Box::new(device)
+        }),
+        (
+            "grain delay",
+            Box::new(GrainDelay::new(RATE, &defaults(&grain_delay::PARAMS))),
+        ),
+        (
+            "filter delay",
+            Box::new(FilterDelay::new(RATE, &defaults(&filter_delay::PARAMS))),
+        ),
+        ("vocoder 16 bands", {
+            let mut params = defaults(&vocoder::PARAMS);
+            params[vocoder::CARRIER] = 1.0;
+            Box::new(Vocoder::new(RATE, &params))
+        }),
+        ("vocoder 32 bands", {
+            let mut params = defaults(&vocoder::PARAMS);
+            params[vocoder::CARRIER] = 1.0;
+            params[vocoder::BANDS] = 3.0;
+            Box::new(Vocoder::new(RATE, &params))
+        }),
+    ];
+    for (name, device) in new_effects {
+        bench_device(c, name, device);
+    }
 
     // The synth with an eight-note chord.
     let mut synth = Synth::new(RATE, &defaults(&synth::PARAMS));

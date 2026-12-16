@@ -3,13 +3,14 @@
 //!
 //! The engine sends the meter values of each device and instrument about
 //! every 30 ms. One device at a time sends its output samples for the
-//! spectrum display: the device panel tells which one (the first open EQ or
-//! filter of the channel that it shows).
+//! spectrum display: the device panel tells which one (the first open tuner
+//! or spectrum, else the first open EQ or filter of the channel that it
+//! shows). For a tuner, the controller also finds the pitch of the samples.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, DeviceId, DeviceStatus, InstrumentStatus, TrackId};
+use sounder_engine::{Command, DeviceId, DeviceKind, DeviceStatus, InstrumentStatus, TrackId};
 use sounder_ui::spectrum::Spectrum;
 
 use super::Controller;
@@ -29,6 +30,8 @@ pub(crate) struct Feedback {
     /// The device of the spectrum display.
     scope: Option<DeviceId>,
     spectrum: Spectrum,
+    /// The pitch in Hz of the signal of a tuner scope, or `None`.
+    pitch: Option<f32>,
     /// The samples from the engine since the last analysis.
     samples: Vec<f32>,
     last_analysis: Instant,
@@ -42,6 +45,7 @@ impl Default for Feedback {
             notes: HashMap::new(),
             scope: None,
             spectrum: Spectrum::default(),
+            pitch: None,
             samples: Vec::new(),
             last_analysis: Instant::now(),
         }
@@ -91,6 +95,7 @@ impl Controller {
         }
         self.feedback.scope = device;
         self.feedback.spectrum.clear();
+        self.feedback.pitch = None;
         self.feedback.samples.clear();
         self.send(Command::SetScope(device));
     }
@@ -103,6 +108,13 @@ impl Controller {
     /// The spectrum of a device, if the display shows this device.
     pub fn spectrum(&self, device: DeviceId) -> Option<&Spectrum> {
         (self.feedback.scope == Some(device)).then_some(&self.feedback.spectrum)
+    }
+
+    /// The pitch in Hz that a tuner shows, if the display shows this device and the signal has a pitch.
+    pub fn tuner_pitch(&self, device: DeviceId) -> Option<f32> {
+        self.feedback
+            .pitch
+            .filter(|_| self.feedback.scope == Some(device))
     }
 
     /// Tell the new engine the device of the spectrum display.
@@ -127,6 +139,14 @@ impl Controller {
         feedback.spectrum.push(&feedback.samples);
         feedback.samples.clear();
         feedback.spectrum.update(elapsed.as_secs_f32());
+        let tuner = feedback
+            .scope
+            .and_then(|id| self.project.device(id))
+            .is_some_and(|d| d.kind == DeviceKind::Tuner);
+        let rate = audio.output.device().sample_rate() as f32;
+        feedback.pitch = tuner
+            .then(|| sounder_dsp::analysis::detect_pitch(&feedback.spectrum.latest(), rate))
+            .flatten();
     }
 }
 

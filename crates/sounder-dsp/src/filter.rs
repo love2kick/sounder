@@ -59,21 +59,51 @@ impl Svf {
         resonance: f32,
         sample_rate: f32,
     ) -> SvfOutput {
-        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
-        let g = (PI * cutoff / sample_rate).tan();
-        let k = damping(resonance);
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
+        let coefficients = SvfCoefficients::new(cutoff, damping(resonance), sample_rate);
+        self.process_with(input, &coefficients)
+    }
+
+    /// Filter one sample with coefficients that the caller keeps. Give all outputs.
+    ///
+    /// A filter with a fixed cutoff uses it: the coefficients need a `tan`.
+    pub fn process_with(&mut self, input: f32, c: &SvfCoefficients) -> SvfOutput {
         let v3 = input - self.ic2;
-        let v1 = a1 * self.ic1 + a2 * v3;
-        let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
+        let v1 = c.a1 * self.ic1 + c.a2 * v3;
+        let v2 = self.ic2 + c.a2 * self.ic1 + c.a3 * v3;
         self.ic1 = 2.0 * v1 - self.ic1;
         self.ic2 = 2.0 * v2 - self.ic2;
         SvfOutput {
             low: v2,
             band: v1,
-            high: input - k * v1 - v2,
+            high: input - c.k * v1 - v2,
+        }
+    }
+}
+
+/// The coefficients of a [`Svf`] for one cutoff and one damping.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SvfCoefficients {
+    /// The damping (1 / Q).
+    pub k: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+}
+
+impl SvfCoefficients {
+    /// Make the coefficients for a cutoff in Hz, a damping `k` (1 / Q) and a sample rate in Hz.
+    ///
+    /// `k` = `std::f32::consts::SQRT_2` gives a Butterworth response.
+    pub fn new(cutoff: f32, k: f32, sample_rate: f32) -> Self {
+        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+        let g = (PI * cutoff / sample_rate).tan();
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let a2 = g * a1;
+        Self {
+            k,
+            a1,
+            a2,
+            a3: g * a2,
         }
     }
 }

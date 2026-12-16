@@ -334,6 +334,250 @@ const RANDOM: &[Preset] = &[
     ("Small steps", &[("Chance", 0.5), ("Range", 2.0)]),
 ];
 
+/// The presets of the limiter.
+const LIMITER: &[Preset] = &[
+    ("Init", &[]),
+    ("Loud", &[("Gain", 6.0), ("Ceiling", -0.3)]),
+    ("Safe master", &[("Ceiling", -1.0), ("Release", 0.1)]),
+];
+
+/// The presets of the glue compressor.
+const GLUE: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Drum bus",
+        &[
+            ("Threshold", -18.0),
+            ("Ratio", 1.0),
+            ("Attack", 3.0),
+            ("Release", 1.0),
+            ("Makeup", 4.0),
+        ],
+    ),
+    (
+        "Mix glue",
+        &[("Threshold", -12.0), ("Attack", 5.0), ("Makeup", 2.0)],
+    ),
+    (
+        "Crush",
+        &[
+            ("Threshold", -30.0),
+            ("Ratio", 2.0),
+            ("Attack", 0.0),
+            ("Makeup", 10.0),
+            ("Soft clip", 1.0),
+            ("Mix", 0.5),
+        ],
+    ),
+];
+
+/// The presets of the multiband compressor.
+const MULTIBAND: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Master tighten",
+        &[
+            ("Low threshold", -18.0),
+            ("Low ratio", 2.0),
+            ("Mid ratio", 1.5),
+            ("High threshold", -20.0),
+            ("High ratio", 2.0),
+        ],
+    ),
+    (
+        "De-ess",
+        &[
+            ("High split", 5_000.0),
+            ("High threshold", -30.0),
+            ("High ratio", 8.0),
+            ("Low ratio", 1.0),
+            ("Mid ratio", 1.0),
+        ],
+    ),
+    (
+        "Bass control",
+        &[
+            ("Low threshold", -30.0),
+            ("Low ratio", 6.0),
+            ("Mid ratio", 1.0),
+            ("High ratio", 1.0),
+        ],
+    ),
+];
+
+/// The presets of the saturator.
+const SATURATOR: &[Preset] = &[
+    ("Init", &[]),
+    ("Warm", &[("Drive", 4.0), ("Curve", 1.0)]),
+    ("Hot", &[("Drive", 18.0), ("Curve", 0.0), ("Output", -8.0)]),
+    (
+        "Fold",
+        &[
+            ("Drive", 12.0),
+            ("Curve", 3.0),
+            ("Output", -6.0),
+            ("Mix", 0.6),
+        ],
+    ),
+];
+
+/// The presets of the overdrive.
+const OVERDRIVE: &[Preset] = &[
+    ("Init", &[]),
+    ("Crunch", &[("Drive", 12.0), ("Tone", 3_000.0)]),
+    (
+        "Fuzz bass",
+        &[
+            ("Low", 40.0),
+            ("Drive", 30.0),
+            ("Tone", 1_500.0),
+            ("Output", -12.0),
+        ],
+    ),
+    (
+        "Telephone",
+        &[("Low", 500.0), ("High", 3_000.0), ("Drive", 8.0)],
+    ),
+];
+
+/// The presets of the redux effect.
+const REDUX: &[Preset] = &[
+    ("Init", &[]),
+    ("8-bit", &[("Bits", 8.0), ("Rate", 22_050.0)]),
+    (
+        "Lo-fi",
+        &[("Bits", 10.0), ("Rate", 8_000.0), ("Jitter", 0.2)],
+    ),
+    ("Crushed", &[("Bits", 3.0), ("Rate", 4_000.0), ("Mix", 0.7)]),
+];
+
+/// The presets of the auto filter.
+const AUTO_FILTER: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Slow sweep",
+        &[("Sync", 3.0), ("LFO amount", 3.0), ("Cutoff", 800.0)],
+    ),
+    (
+        "Wah",
+        &[
+            ("Type", 2.0),
+            ("Env amount", 3.0),
+            ("LFO amount", 0.0),
+            ("Cutoff", 400.0),
+            ("Resonance", 0.6),
+        ],
+    ),
+    (
+        "Gated eighths",
+        &[("Shape", 4.0), ("Sync", 6.0), ("LFO amount", 2.5)],
+    ),
+];
+
+/// The presets of the auto pan.
+const AUTO_PAN: &[Preset] = &[
+    ("Init", &[]),
+    ("Tremolo", &[("Phase", 0.0), ("Amount", 0.6), ("Rate", 6.0)]),
+    ("Ping eighths", &[("Sync", 6.0), ("Shape", 4.0)]),
+    ("Slow wide", &[("Rate", 0.25), ("Amount", 0.5)]),
+];
+
+/// The presets of the chorus and ensemble effect.
+const CHORUS: &[Preset] = &[
+    ("Init", &[]),
+    ("Ensemble", &[("Mode", 1.0), ("Amount", 0.7), ("Mix", 0.6)]),
+    ("Vibrato", &[("Mode", 2.0), ("Rate", 5.0), ("Amount", 0.4)]),
+    ("Thick", &[("Feedback", 0.4), ("Mix", 0.7), ("Delay", 0.02)]),
+];
+
+/// The presets of the phaser and flanger.
+const PHASER: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Flanger",
+        &[("Mode", 1.0), ("Feedback", 0.7), ("Center", 500.0)],
+    ),
+    (
+        "Slow phase",
+        &[("Rate", 0.1), ("Stages", 3.0), ("Feedback", 0.6)],
+    ),
+    ("Synced 1 bar", &[("Sync", 3.0), ("Amount", 0.8)]),
+];
+
+/// The presets of beat repeat.
+const BEAT_REPEAT: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Stutter sixteenths",
+        &[("Grid", 1.0), ("Gate", 4.0), ("Mode", 1.0)],
+    ),
+    (
+        "Roll 32nds",
+        &[("Grid", 0.0), ("Gate", 8.0), ("Decay", 0.1), ("Mode", 1.0)],
+    ),
+    (
+        "Random fills",
+        &[
+            ("Chance", 0.4),
+            ("Interval", 1.0),
+            ("Grid", 2.0),
+            ("Offset", 4.0),
+        ],
+    ),
+];
+
+/// The presets of the grain delay.
+const GRAIN_DELAY: &[Preset] = &[
+    ("Init", &[]),
+    ("Octave up", &[("Pitch", 12.0), ("Mix", 0.4)]),
+    (
+        "Shimmer",
+        &[
+            ("Pitch", 12.0),
+            ("Feedback", 0.7),
+            ("Spray", 0.05),
+            ("Mix", 0.35),
+        ],
+    ),
+    (
+        "Cloud",
+        &[
+            ("Spray", 0.2),
+            ("Frequency", 8.0),
+            ("Feedback", 0.6),
+            ("Pitch", -5.0),
+        ],
+    ),
+];
+
+/// The presets of the filter delay.
+const FILTER_DELAY: &[Preset] = &[
+    ("Init", &[]),
+    ("Three echoes", &[("Line 2 volume", -6.0)]),
+    (
+        "Telephone echo",
+        &[
+            ("Line 1 freq", 1_500.0),
+            ("Line 3 freq", 1_500.0),
+            ("Line 1 feedback", 0.6),
+            ("Line 3 feedback", 0.6),
+        ],
+    ),
+];
+
+/// The presets of the vocoder.
+const VOCODER: &[Preset] = &[
+    ("Init", &[]),
+    ("Robot noise", &[("Carrier", 1.0), ("Bands", 0.0)]),
+    ("Fine 32", &[("Bands", 3.0), ("Width", 0.3)]),
+];
+
+/// The presets of the spectrum analyzer: it has no parameters.
+const SPECTRUM: &[Preset] = &[("Init", &[])];
+
+/// The presets of the tuner.
+const TUNER: &[Preset] = &[("Init", &[]), ("Baroque 415", &[("Reference", 415.0)])];
+
 /// The preset ID, the parameter list and the presets of each built-in device
 /// (the drum machine is in [`drum_presets`]).
 fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
@@ -356,6 +600,22 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         device(DeviceKind::Reverb, REVERB),
         device(DeviceKind::Filter, FILTER),
         device(DeviceKind::Utility, UTILITY),
+        device(DeviceKind::Limiter, LIMITER),
+        device(DeviceKind::Glue, GLUE),
+        device(DeviceKind::Multiband, MULTIBAND),
+        device(DeviceKind::Saturator, SATURATOR),
+        device(DeviceKind::Overdrive, OVERDRIVE),
+        device(DeviceKind::Redux, REDUX),
+        device(DeviceKind::AutoFilter, AUTO_FILTER),
+        device(DeviceKind::AutoPan, AUTO_PAN),
+        device(DeviceKind::Chorus, CHORUS),
+        device(DeviceKind::Phaser, PHASER),
+        device(DeviceKind::BeatRepeat, BEAT_REPEAT),
+        device(DeviceKind::GrainDelay, GRAIN_DELAY),
+        device(DeviceKind::FilterDelay, FILTER_DELAY),
+        device(DeviceKind::Vocoder, VOCODER),
+        device(DeviceKind::Spectrum, SPECTRUM),
+        device(DeviceKind::Tuner, TUNER),
         device(DeviceKind::Arpeggiator, ARP),
         device(DeviceKind::Chord, CHORD),
         device(DeviceKind::Scale, SCALE),

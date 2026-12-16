@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filterdelay",
+    name: "Telephone echo",
+    state: Some("TGluZSAxIGZyZXEgPSAxNTAwCkxpbmUgMyBmcmVxID0gMTUwMApMaW5lIDEgZmVlZGJhY2sgPSAwLjYKTGluZSAzIGZlZWRiYWNrID0gMC42Cg=="),
+)

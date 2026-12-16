@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.overdrive",
+    name: "Fuzz bass",
+    state: Some("TG93ID0gNDAKRHJpdmUgPSAzMApUb25lID0gMTUwMApPdXRwdXQgPSAtMTIK"),
+)

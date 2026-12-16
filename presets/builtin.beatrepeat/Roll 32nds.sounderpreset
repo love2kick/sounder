@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.beatrepeat",
+    name: "Roll 32nds",
+    state: Some("R3JpZCA9IDAKR2F0ZSA9IDgKRGVjYXkgPSAwLjEKTW9kZSA9IDEK"),
+)

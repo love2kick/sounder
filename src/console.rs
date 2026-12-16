@@ -46,7 +46,7 @@ Routing (TAP is pre, post or mixer):
   fold <GROUP> on|off Hide or show the tracks of a group in the views.
   output <TRACK> master|<TRACK>    Send the output of a track to the master or a track.
   input <TRACK> off|<TRACK> [TAP]  Take the signal of another track as audio input.
-  sidechain <DEVICE> off|<TRACK> [TAP]  Set the side-chain input of a compressor or gate.
+  sidechain <DEVICE> off|<TRACK> [TAP]  Set the side-chain input of a dynamics device or a vocoder.
   trackdelay <TRACK> <MS>  Play a track later (positive) or earlier (negative).
   xfade <TRACK> a|b|off    Assign a track to a side of the crossfader.
   crossfader <-1..1>  Move the crossfader: -1 is side A, 1 is side B.
@@ -2495,7 +2495,7 @@ mod tests {
             parse("learnfx d2 3"),
             Ok(Some(ConsoleCommand::LearnFx(DeviceId(2), 2)))
         );
-        assert!(parse("addfx 1 chorus").is_err());
+        assert!(parse("addfx 1 flute").is_err());
         assert!(parse("removefx d0").is_err());
         assert!(parse("movefx d1 0").is_err());
         assert_eq!(

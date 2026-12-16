@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.overdrive",
+    name: "Crunch",
+    state: Some("RHJpdmUgPSAxMgpUb25lID0gMzAwMAo="),
+)

@@ -106,7 +106,7 @@ impl Lfo {
         transport: &TransportInfo,
         sample_rate: f32,
     ) -> f32 {
-        let value = self.value(shape);
+        let value = self.value_at(shape, 0.0);
         let increment = match sync {
             Some(beats) if transport.playing => {
                 let phase = (transport.beats / beats).rem_euclid(1.0);
@@ -120,9 +120,11 @@ impl Lfo {
         value
     }
 
-    /// Give the value at the current phase.
-    fn value(&self, shape: LfoShape) -> f32 {
-        let t = self.phase as f32;
+    /// Give the value at the current phase plus `offset` cycles. The phase does not move.
+    ///
+    /// Stereo effects use it for the second side: the same LFO with a phase offset.
+    pub fn value_at(&self, shape: LfoShape, offset: f32) -> f32 {
+        let t = (self.phase as f32 + offset).rem_euclid(1.0);
         match shape {
             LfoShape::Sine => (t * TAU).sin(),
             LfoShape::Triangle => 1.0 - 4.0 * ((t + 0.25).rem_euclid(1.0) - 0.5).abs(),
@@ -201,9 +203,9 @@ mod tests {
     #[test]
     fn triangle_has_peaks_at_quarter_and_three_quarters() {
         let mut lfo = Lfo::new(0.25, 1);
-        assert!((lfo.value(LfoShape::Triangle) - 1.0).abs() < 1e-6);
+        assert!((lfo.value_at(LfoShape::Triangle, 0.0) - 1.0).abs() < 1e-6);
         lfo.reset(0.75);
-        assert!((lfo.value(LfoShape::Triangle) + 1.0).abs() < 1e-6);
+        assert!((lfo.value_at(LfoShape::Triangle, 0.0) + 1.0).abs() < 1e-6);
     }
 
     #[test]

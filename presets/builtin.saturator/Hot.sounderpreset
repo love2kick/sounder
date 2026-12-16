@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.saturator",
+    name: "Hot",
+    state: Some("RHJpdmUgPSAxOApDdXJ2ZSA9IDAKT3V0cHV0ID0gLTgK"),
+)

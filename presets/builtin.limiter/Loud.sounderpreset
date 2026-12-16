@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.limiter",
+    name: "Loud",
+    state: Some("R2FpbiA9IDYKQ2VpbGluZyA9IC0wLjMK"),
+)

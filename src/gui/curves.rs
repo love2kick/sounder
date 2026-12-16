@@ -1,4 +1,5 @@
-//! The response curves of the EQ and the filter in the device panel.
+//! The response curves of the EQ and the filters, and the displays of the
+//! spectrum analyzer and the tuner in the device panel.
 //!
 //! The curve comes from the parameter values (see
 //! [`sounder_dsp::effects::eq::response_db`]). The spectrum of the device
@@ -6,9 +7,11 @@
 //! band has a handle: drag it to change the frequency and the gain. The
 //! filter has one handle: drag it left and right for the cutoff, up and down
 //! for the resonance. A double-click on a band handle sets its gain to 0 dB.
+//! The auto filter shows the curve of its base cutoff, without the LFO and
+//! the envelope. The tuner shows the note name and a cents bar.
 
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
-use sounder_dsp::effects::{eq, filter};
+use sounder_dsp::effects::{auto_filter, eq, filter, tools};
 use sounder_engine::{DeviceId, DeviceKind};
 use sounder_model::DeviceModel;
 use sounder_ui::graphs::{self, FrequencyAxes};
@@ -39,9 +42,21 @@ const EQ_BANDS: [(&str, usize, usize); 4] = [
     ("H", eq::HIGH_FREQ, eq::HIGH_GAIN),
 ];
 
-/// Tell if a device kind shows a response curve.
+/// Tell if a device kind shows a curve or a display.
 pub fn has_curve(kind: DeviceKind) -> bool {
-    matches!(kind, DeviceKind::Eq | DeviceKind::Filter)
+    matches!(
+        kind,
+        DeviceKind::Eq
+            | DeviceKind::Filter
+            | DeviceKind::AutoFilter
+            | DeviceKind::Spectrum
+            | DeviceKind::Tuner
+    )
+}
+
+/// Tell if a device kind is a tool whose display needs the spectrum queue first.
+pub fn is_meter(kind: DeviceKind) -> bool {
+    matches!(kind, DeviceKind::Spectrum | DeviceKind::Tuner)
 }
 
 /// Show the response curve of an EQ or a filter with its handles. Other devices show nothing.
@@ -73,8 +88,79 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             );
             filter_handle(ui, device.id, params, &axes, actions);
         }
+        DeviceKind::AutoFilter => {
+            let value = |index: usize| value(&auto_filter::PARAMS, params, index);
+            let mut base = [0.0; 4];
+            base[filter::TYPE] = value(auto_filter::TYPE);
+            base[filter::CUTOFF] = value(auto_filter::CUTOFF);
+            base[filter::RESONANCE] = value(auto_filter::RESONANCE);
+            base[filter::MIX] = 1.0;
+            graphs::frequency_plot(
+                ui,
+                size,
+                FILTER_RANGE,
+                |hz| filter::response_db(&base, hz, rate),
+                level,
+            );
+        }
+        DeviceKind::Spectrum => {
+            let (response, _) = graphs::frequency_plot(ui, size, EQ_RANGE, |_| EQ_RANGE.1, level);
+            if spectrum.is_none() {
+                response.on_hover_text("Turn on the device to see the spectrum");
+            }
+        }
+        DeviceKind::Tuner => {
+            let reference = value(&tools::TUNER_PARAMS, params, tools::REFERENCE);
+            tuner(ui, controller.tuner_pitch(device.id), reference);
+        }
         _ => {}
     }
+}
+
+/// Show the note and the cents of a pitch against a reference pitch for A4, or a dash.
+fn tuner(ui: &mut Ui, pitch: Option<f32>, reference: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(PLOT_SIZE[0], 60.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+    let Some(hz) = pitch else {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "—",
+            FontId::proportional(22.0),
+            visuals.weak_text_color(),
+        );
+        return;
+    };
+    let note = 69.0 + 12.0 * (hz / reference).log2();
+    let nearest = note.round();
+    let cents = (note - nearest) * 100.0;
+    let name = sounder_dsp::param::note_name(nearest.clamp(0.0, 127.0) as u8);
+    let color = if cents.abs() < 5.0 {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    painter.text(
+        rect.center_top() + vec2(0.0, 18.0),
+        Align2::CENTER_CENTER,
+        format!("{name}  {cents:+.0} ct  ({hz:.1} Hz)"),
+        FontId::proportional(18.0),
+        color,
+    );
+    // A bar from -50 to +50 cents, with the mark at the current cents.
+    let bar = Rect::from_center_size(
+        rect.center_bottom() - vec2(0.0, 14.0),
+        vec2(rect.width() - 20.0, 6.0),
+    );
+    painter.rect_filled(bar, 2.0, visuals.widgets.inactive.bg_fill);
+    let x = bar.center().x + bar.width() * 0.5 * (cents / 50.0).clamp(-1.0, 1.0);
+    painter.rect_filled(
+        Rect::from_center_size(eframe::egui::pos2(x, bar.center().y), vec2(4.0, 14.0)),
+        1.0,
+        color,
+    );
 }
 
 /// Give the value of parameter `index` of `params`, or the default of `infos`.
