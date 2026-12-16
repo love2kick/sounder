@@ -1,0 +1,249 @@
+//! Tests of isolated plugins: the plugins run in a plugin process.
+//!
+//! The plugin process is the test program `sounder-plugin-host`, and the
+//! plugin file is the `cdylib` of `sounder-test-plugins` that Cargo builds
+//! for these tests. The global allocator stops the process if code inside
+//! `assert_no_alloc` allocates.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use sounder_dsp::Device;
+use sounder_engine::PluginProvider;
+use sounder_model::{DeviceId, DeviceKind, DeviceModel};
+use sounder_plugin::isolation::lag_blocks;
+use sounder_plugin::{
+    BLOCK_FRAMES, Catalog, HostProgram, Owner, PluginHost, PluginStatus, catalog,
+};
+use sounder_test_plugins::{FAULT_EXIT_CODE, FAULT_ID, GAIN_ID};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+const RATE: u32 = 48_000;
+
+/// The longest wait for the plugin process in a test.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The parameter index of the gain in the test gain plugin.
+const GAIN: usize = 0;
+
+/// The parameter index of the fault switch in the test fault plugin.
+const FAULT: usize = 0;
+
+/// Give the plugin file of the test plugins next to the test program.
+fn plugin_file() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test program has a path");
+    let name = format!(
+        "{}sounder_test_plugins{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let deps = exe.parent().expect("the test program is in a folder");
+    [deps.join(&name), deps.parent().unwrap_or(deps).join(&name)]
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("Cargo builds the test plugin file")
+}
+
+/// The audio callback size of the tests: one plugin block.
+const CALLBACK: u32 = BLOCK_FRAMES as u32;
+
+/// Make a host with the test plugin file and the test plugin process.
+fn host() -> PluginHost {
+    let plugins = catalog::scan_file(&plugin_file()).expect("the test plugin file loads");
+    let mut host = PluginHost::new(Catalog::from_plugins(plugins));
+    host.set_host_program(Some(HostProgram {
+        program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),
+        args: Vec::new(),
+    }));
+    // No plugin runs yet, so no plugin process must start again.
+    assert!(!host.set_audio_block(CALLBACK));
+    host
+}
+
+fn device(host: &mut PluginHost, id: u32, plugin_id: &str, isolated: bool) -> DeviceModel {
+    let (mut plugin, params) = host
+        .describe(plugin_id)
+        .expect("the plugin describes itself");
+    plugin.isolated = isolated;
+    DeviceModel {
+        sidechain: None,
+        id: DeviceId(id),
+        kind: DeviceKind::Plugin,
+        params,
+        bypass: false,
+        plugin: Some(plugin),
+        rack: None,
+    }
+}
+
+/// The test signal at frame `n`.
+fn signal(n: usize) -> f32 {
+    ((n as f32) * 0.05).sin() * 0.5
+}
+
+/// Process one block of the test signal from frame `start`, then wait for the
+/// plugin process. Give the left output.
+fn block(host: &PluginHost, owner: Owner, effect: &mut dyn Device, start: usize) -> Vec<f32> {
+    let out = (start..start + BLOCK_FRAMES)
+        .map(|n| effect.process(signal(n), signal(n)).0)
+        .collect();
+    assert!(host.wait_idle(owner, WAIT), "the plugin process answers");
+    out
+}
+
+/// Poll the host until the plugin of `owner` crashed, while the audio goes on.
+fn wait_for_crash(host: &mut PluginHost, owner: Owner, effect: &mut dyn Device) -> String {
+    let start = Instant::now();
+    let mut frame = 0;
+    while start.elapsed() < WAIT {
+        for _ in 0..BLOCK_FRAMES {
+            effect.process(signal(frame), signal(frame));
+            frame += 1;
+        }
+        host.poll();
+        if let Some(PluginStatus::Crashed(reason)) = host.status(owner) {
+            return reason;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("the host did not see the crash");
+}
+
+#[test]
+fn isolated_effect_matches_in_process_effect_one_block_later() {
+    let mut host = host();
+    let mut local_model = device(&mut host, 1, GAIN_ID, false);
+    let mut remote_model = device(&mut host, 2, GAIN_ID, true);
+    local_model.params[GAIN] = -6.0;
+    remote_model.params[GAIN] = -6.0;
+    let mut local = host.effect(&local_model, RATE);
+    let mut remote = host.effect(&remote_model, RATE);
+    let owner = Owner::Device(DeviceId(2));
+    assert!(host.is_isolated(owner));
+    assert!(!host.is_isolated(Owner::Device(DeviceId(1))));
+    let shift = (lag_blocks(CALLBACK) as usize) * BLOCK_FRAMES;
+    assert_eq!(remote.latency() as usize, local.latency() as usize + shift);
+
+    let blocks = 30;
+    let local_out: Vec<f32> = (0..blocks * BLOCK_FRAMES)
+        .map(|n| local.process(signal(n), signal(n)).0)
+        .collect();
+    let remote_out: Vec<f32> = (0..blocks)
+        .flat_map(|b| block(&host, owner, remote.as_mut(), b * BLOCK_FRAMES))
+        .collect();
+    assert!(local_out.iter().any(|s| s.abs() > 0.1));
+    for n in 0..blocks * BLOCK_FRAMES - shift {
+        assert_eq!(remote_out[n + shift], local_out[n], "frame {n}");
+    }
+    assert_eq!(host.dropouts(owner), Some(0));
+    assert_eq!(host.status(owner), Some(PluginStatus::Running));
+}
+
+#[test]
+fn new_callback_size_starts_plugin_processes_again() {
+    let mut host = host();
+    let model = device(&mut host, 7, GAIN_ID, true);
+    let effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(7));
+    assert!(host.is_isolated(owner));
+    assert!(!host.set_audio_block(CALLBACK), "the same lag");
+    assert!(host.set_audio_block(1024), "a new lag");
+    assert!(!host.is_isolated(owner), "the old process is retired");
+    drop(effect);
+    let effect = host.effect(&model, RATE);
+    let shift = lag_blocks(1024) * BLOCK_FRAMES as u32;
+    assert!(effect.latency() > shift);
+}
+
+#[test]
+fn state_and_presets_go_through_the_plugin_process() {
+    let mut host = host();
+    let model = device(&mut host, 3, GAIN_ID, true);
+    let _effect = host.effect(&model, RATE);
+    let owner = Owner::Device(DeviceId(3));
+    let state = host
+        .current_state(owner)
+        .expect("the plugin process gives the state");
+    let mut changed = state.clone();
+    // The test gain plugin saves the gain as the first little-endian f64.
+    changed[..8].copy_from_slice(&(-12.0f64).to_le_bytes());
+    let values = host.load_preset_state(owner, &changed).unwrap();
+    assert_eq!(values[GAIN], -12.0);
+    assert_eq!(host.current_state(owner), Some(changed));
+}
+
+#[test]
+fn crash_of_isolated_plugin_keeps_sounder_running_and_restart_works() {
+    let mut host = host();
+    let mut model = device(&mut host, 4, FAULT_ID, true);
+    let owner = Owner::Device(DeviceId(4));
+    let mut effect = host.effect(&model, RATE);
+    let start = (0..4)
+        .flat_map(|b| block(&host, owner, effect.as_mut(), b * BLOCK_FRAMES))
+        .collect::<Vec<_>>();
+    assert!(
+        start.iter().any(|s| s.abs() > 0.1),
+        "the fault effect passes the signal"
+    );
+
+    effect.set_param(FAULT, 1.0);
+    let reason = wait_for_crash(&mut host, owner, effect.as_mut());
+    assert!(reason.contains("stopped"), "{reason}");
+    assert!(reason.contains(&FAULT_EXIT_CODE.to_string()), "{reason}");
+    // After the crash each block is a dropout: the effect gives its dry input, one block late.
+    let dry: Vec<f32> = (0..BLOCK_FRAMES * 2)
+        .map(|n| effect.process(signal(n), signal(n)).0)
+        .collect();
+    assert_eq!(
+        &dry[BLOCK_FRAMES..],
+        &(0..BLOCK_FRAMES).map(signal).collect::<Vec<_>>()[..]
+    );
+    assert!(host.dropouts(owner).unwrap() > 0);
+
+    let state = host.restart(owner);
+    assert!(state.is_some(), "the last state stays");
+    model.plugin.as_mut().unwrap().state = state;
+    model.params[FAULT] = 0.0;
+    drop(effect);
+    let mut effect = host.effect(&model, RATE);
+    assert_eq!(host.status(owner), Some(PluginStatus::Running));
+    let again = (0..4)
+        .flat_map(|b| block(&host, owner, effect.as_mut(), b * BLOCK_FRAMES))
+        .collect::<Vec<_>>();
+    assert!(again.iter().any(|s| s.abs() > 0.1), "the new process plays");
+}
+
+#[test]
+fn hang_of_isolated_plugin_stops_its_process() {
+    let mut host = host();
+    host.set_hang_timeout(Duration::from_millis(300));
+    let model = device(&mut host, 5, FAULT_ID, true);
+    let owner = Owner::Device(DeviceId(5));
+    let mut effect = host.effect(&model, RATE);
+    block(&host, owner, effect.as_mut(), 0);
+    effect.set_param(FAULT, 2.0);
+    let reason = wait_for_crash(&mut host, owner, effect.as_mut());
+    assert!(reason.contains("stopped answering"), "{reason}");
+}
+
+#[test]
+fn isolated_processor_does_not_allocate() {
+    let mut host = host();
+    let model = device(&mut host, 6, GAIN_ID, true);
+    let owner = Owner::Device(DeviceId(6));
+    let mut effect = host.effect(&model, RATE);
+    for b in 0..20 {
+        assert_no_alloc(|| {
+            for n in b * BLOCK_FRAMES..(b + 1) * BLOCK_FRAMES {
+                if n % 37 == 0 {
+                    effect.set_param(GAIN, -((n % 12) as f32));
+                }
+                effect.process(signal(n), signal(n));
+            }
+        });
+        assert!(host.wait_idle(owner, WAIT));
+    }
+}

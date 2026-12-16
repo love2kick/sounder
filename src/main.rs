@@ -55,6 +55,10 @@ fn main() -> anyhow::Result<()> {
         println!("{}", sounder_plugin::catalog::scan_output(file));
         return Ok(());
     }
+    if let Some(file) = &cli.plugin_host {
+        // A plugin process: the standard output carries the replies, so no logs.
+        return sounder_plugin::isolation::run_child(file).map_err(anyhow::Error::msg);
+    }
     init_logging();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Sounder starts");
 

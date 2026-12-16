@@ -33,6 +33,12 @@ pub struct Cli {
     #[arg(long = "clap-scan", value_name = "FILE", hide = true)]
     pub clap_scan: Option<PathBuf>,
 
+    /// Run one isolated plugin and stop. Sounder starts itself with this flag
+    /// in a child process for each plugin that runs in its own process. `FILE`
+    /// is the shared memory of the plugin.
+    #[arg(long = "plugin-host", value_name = "FILE", hide = true)]
+    pub plugin_host: Option<PathBuf>,
+
     /// Show the output devices and stop.
     #[arg(long)]
     pub list_devices: bool,

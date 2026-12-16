@@ -496,7 +496,17 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
     }
     for (position, device) in devices.iter().enumerate() {
         let off = if device.bypass { ", bypass" } else { "" };
-        println!("{}. {} {}{off}", position + 1, device.id, device.name());
+        let process = if device.plugin.as_ref().is_some_and(|p| p.isolated) {
+            ", own process"
+        } else {
+            ""
+        };
+        println!(
+            "{}. {} {}{off}{process}",
+            position + 1,
+            device.id,
+            device.name()
+        );
         print_param_list(model_params(device), &device.params);
     }
     Ok(())

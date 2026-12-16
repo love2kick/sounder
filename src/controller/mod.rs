@@ -78,6 +78,10 @@ const FADE_OUT: Duration = Duration::from_millis(60);
 /// The largest number of notices that the controller keeps.
 const MAX_NOTICES: usize = 100;
 
+/// The audio callback size for plugin processes when the device does not
+/// tell its block size, in frames.
+const DEFAULT_PLUGIN_BLOCK: u32 = 1024;
+
 /// The kind of a message for the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeKind {
@@ -299,10 +303,17 @@ impl Controller {
             block_size = ?output.block_size(),
             "Audio output started"
         );
+        let restart_plugins = self
+            .plugins
+            .set_audio_block(output.block_size().unwrap_or(DEFAULT_PLUGIN_BLOCK));
         self.audio = Some(RunningAudio {
             output,
             engine: handle,
         });
+        if restart_plugins {
+            // The plugin processes need a lag that covers one audio callback.
+            self.rebuild_graph();
+        }
         self.restart_at = None;
         // The new engine starts without the MIDI states that are not in the project.
         self.send_clock_settings();

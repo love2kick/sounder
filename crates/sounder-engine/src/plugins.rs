@@ -198,6 +198,7 @@ mod tests {
             ],
             state: None,
             favorites: Vec::new(),
+            isolated: false,
         }
     }
 

@@ -1,0 +1,991 @@
+//! Plugins in a separate process.
+//!
+//! An isolated plugin runs in a child process: `sounder --plugin-host <FILE>`.
+//! A crash or a hang of the plugin then stops only the child, and Sounder
+//! keeps playing.
+//!
+//! - **Audio:** the file `<FILE>` is shared memory ([`Block`]) with a ring of
+//!   [`SLOTS`] slots. Each slot has the input, the output and the events of one
+//!   plugin block of [`BLOCK_FRAMES`] frames. At the end of block N the audio
+//!   thread writes block N into a slot and sets its state to "request", and it
+//!   reads the result of block N - lag. The audio thread of the child processes
+//!   the slots in order and sets each to "done". Thus the audio thread never
+//!   waits. The lag ([`lag_blocks`]) covers one audio callback, because the
+//!   engine processes all plugin blocks of a callback at once: the plugin gets
+//!   `lag` blocks more of latency. A result that is not done in time is a
+//!   dropout: an effect gives its dry input, an instrument gives silence.
+//! - **Control:** the main thread sends [`Request`]s as RON lines to the
+//!   standard input of the child and reads [`Reply`]s from its standard output:
+//!   start, state, presets and the window.
+//! - **Crash detection:** the UI thread sees when the child stops, or when it
+//!   does not finish a block for some time (then it stops the child). The
+//!   last state of the plugin stays, and a restart starts a new child with it.
+//!
+//! The only `unsafe` code maps the shared memory and reads it as a [`Block`].
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use memmap2::MmapMut;
+use serde::{Deserialize, Serialize};
+use sounder_core::midi::ControlKind;
+use sounder_dsp::{Device, Instrument, TransportInfo};
+use sounder_model::{DeviceId, PluginRef, TrackId};
+
+use crate::PluginError;
+use crate::catalog::{Catalog, PluginInfo};
+use crate::host::{Owner, PluginHost};
+use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};
+
+/// The command line flag of the plugin process: `sounder --plugin-host <FILE>`.
+pub const PLUGIN_HOST_FLAG: &str = "--plugin-host";
+
+/// The number of events that one block can hold. More events wait for the next block.
+const MAX_EVENTS: usize = 256;
+
+/// The number of block slots in the shared memory. The lag is at most `SLOTS - 1`.
+pub const SLOTS: usize = 40;
+
+/// Give the lag in plugin blocks for audio callbacks of `frames` frames: one
+/// callback and one block more, at least 2 and at most `SLOTS - 1`.
+pub fn lag_blocks(frames: u32) -> u32 {
+    (frames.div_ceil(BLOCK_FRAMES as u32) + 1).clamp(2, SLOTS as u32 - 1)
+}
+
+/// The longest time for the start of a plugin in the child.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The longest time for other requests to the child.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The child polls for a new block this often after a short spin.
+const CHILD_POLL: Duration = Duration::from_micros(50);
+
+/// The number of spins of the child before it sleeps.
+const CHILD_SPINS: u32 = 2_000;
+
+/// The block states.
+const IDLE: u32 = 0;
+const REQUEST: u32 = 1;
+const DONE: u32 = 2;
+
+/// The event kinds in an [`EventSlot`].
+const EVENT_PARAM: u32 = 1;
+const EVENT_NOTE_ON: u32 = 2;
+const EVENT_NOTE_OFF: u32 = 3;
+const EVENT_CONTROL: u32 = 4;
+const EVENT_RESET: u32 = 5;
+
+/// One event of a block in shared memory.
+#[repr(C)]
+struct EventSlot {
+    kind: AtomicU32,
+    frame: AtomicU32,
+    a: AtomicU32,
+    b: AtomicU32,
+}
+
+/// One plugin block in shared memory.
+#[repr(C)]
+struct Slot {
+    state: AtomicU32,
+    event_count: AtomicU32,
+    has_transport: AtomicU32,
+    _reserved: AtomicU32,
+    /// Playing, tempo, beats, beats per frame, numerator, denominator.
+    transport: [AtomicU64; 6],
+    input: [[AtomicU32; BLOCK_FRAMES]; 2],
+    output: [[AtomicU32; BLOCK_FRAMES]; 2],
+    events: [EventSlot; MAX_EVENTS],
+}
+
+/// The shared memory of one plugin.
+///
+/// All fields are atomics, so both processes can read and write them. All
+/// zero bytes are a valid start: each slot is [`IDLE`].
+#[repr(C)]
+pub(crate) struct Block {
+    quit: AtomicU32,
+    _reserved: AtomicU32,
+    /// The number of blocks that the audio thread sent.
+    sent: AtomicU64,
+    /// The number of blocks that the child processed.
+    done: AtomicU64,
+    /// The number of blocks without a result in time.
+    dropouts: AtomicU64,
+    slots: [Slot; SLOTS],
+}
+
+/// A memory map of a [`Block`].
+pub(crate) struct SharedBlock {
+    _map: MmapMut,
+    block: NonNull<Block>,
+    /// The file to remove when the map is dropped, or `None`.
+    remove: Option<PathBuf>,
+}
+
+// SAFETY: `Block` has only atomic fields, so shared access from many threads
+// is safe. The map lives as long as the `SharedBlock`.
+unsafe impl Send for SharedBlock {}
+// SAFETY: see `Send`.
+unsafe impl Sync for SharedBlock {}
+
+impl SharedBlock {
+    /// Make a new shared block in the file `path`. The file goes when the block is dropped.
+    fn create(path: &Path) -> std::io::Result<Self> {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        file.set_len(size_of::<Block>() as u64)?;
+        let mut shared = Self::map(&file)?;
+        shared.remove = Some(path.to_owned());
+        Ok(shared)
+    }
+
+    /// Open the shared block of the file `path`, in the child.
+    fn open(path: &Path) -> std::io::Result<Self> {
+        let file = File::options().read(true).write(true).open(path)?;
+        Self::map(&file)
+    }
+
+    fn map(file: &File) -> std::io::Result<Self> {
+        // SAFETY: the file is a private temporary file of Sounder and its
+        // child. Both processes change the memory only through the atomic
+        // fields of `Block`, so changes by the other process are expected.
+        let mut map = unsafe { MmapMut::map_mut(file)? };
+        let pointer = map.as_mut_ptr();
+        if map.len() < size_of::<Block>() || pointer.align_offset(align_of::<Block>()) != 0 {
+            return Err(std::io::Error::other("the shared memory has a wrong size"));
+        }
+        let block = NonNull::new(pointer.cast::<Block>())
+            .ok_or_else(|| std::io::Error::other("the shared memory has no address"))?;
+        Ok(Self {
+            _map: map,
+            block,
+            remove: None,
+        })
+    }
+
+    /// The shared block.
+    fn get(&self) -> &Block {
+        // SAFETY: `map` checked the size and the alignment, all bit patterns
+        // are valid for atomics, and the map lives as long as `self`.
+        unsafe { self.block.as_ref() }
+    }
+}
+
+impl Drop for SharedBlock {
+    fn drop(&mut self) {
+        if let Some(path) = &self.remove {
+            // The file can be gone already (it is removed after the start on Unix).
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// A request from Sounder to the plugin process.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum Request {
+    /// Load and start the plugin.
+    Start(Box<StartPlugin>),
+    /// Give the plugin state.
+    SaveState,
+    /// Load a state (a preset) and give the parameter values after it.
+    LoadState(Vec<u8>),
+    /// Open the plugin window with this title.
+    OpenWindow(String),
+    /// Stop the process.
+    Quit,
+}
+
+/// The plugin to start in a plugin process.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct StartPlugin {
+    /// The catalog entry of the plugin: the file and the ID.
+    pub(crate) info: PluginInfo,
+    /// The plugin with its parameter list and state.
+    pub(crate) plugin: PluginRef,
+    /// The parameter values of the project, in index order.
+    pub(crate) params: Vec<f32>,
+    pub(crate) sample_rate: u32,
+    /// Tells if the plugin is an instrument (else an effect).
+    pub(crate) instrument: bool,
+}
+
+/// An answer or a message of the plugin process.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum Reply {
+    /// The plugin runs. `latency` is the latency of the processor in Sounder.
+    Started { latency: u32, window: bool },
+    /// The plugin state.
+    State(Option<Vec<u8>>),
+    /// The parameter values, in index order.
+    Values(Vec<f32>),
+    /// The request is done.
+    Done,
+    /// The request failed.
+    Failed(String),
+    /// The plugin changed a parameter itself (not an answer).
+    Change { index: usize, value: f32 },
+}
+
+/// The program that runs plugin processes.
+#[derive(Debug, Clone)]
+pub struct HostProgram {
+    /// The program file.
+    pub program: PathBuf,
+    /// The arguments before [`PLUGIN_HOST_FLAG`].
+    pub args: Vec<String>,
+}
+
+impl HostProgram {
+    /// This program (`sounder`), or `None` if its path is unknown.
+    pub fn current() -> Option<Self> {
+        Some(Self {
+            program: std::env::current_exe().ok()?,
+            args: Vec::new(),
+        })
+    }
+}
+
+/// The UI thread side of one plugin process.
+pub(crate) struct Remote {
+    child: Child,
+    stdin: ChildStdin,
+    replies: mpsc::Receiver<Reply>,
+    changes: mpsc::Receiver<ParamChange>,
+    shared: Arc<SharedBlock>,
+    /// The number of done blocks at the last progress, and its time.
+    progress: (u64, Instant),
+    /// The reason of a crash, or `None` while the process runs.
+    crashed: Option<String>,
+    /// The last known plugin state.
+    pub(crate) last_state: Option<Vec<u8>>,
+    last_state_time: Instant,
+}
+
+/// The result of the start of a plugin process.
+pub(crate) struct RemoteStart {
+    pub(crate) remote: Remote,
+    pub(crate) processor: Box<RemoteProcessor>,
+    pub(crate) window: bool,
+}
+
+impl Remote {
+    /// Start a plugin process and start the plugin of `start` in it.
+    ///
+    /// `key` is the instance key of the processor, and `lag` the lag in plugin
+    /// blocks (see [`lag_blocks`]).
+    pub(crate) fn start(
+        program: &HostProgram,
+        key: u64,
+        lag: u32,
+        mut start: StartPlugin,
+    ) -> Result<RemoteStart, PluginError> {
+        let role = if start.instrument {
+            Role::Instrument
+        } else {
+            Role::Effect
+        };
+        // The plugin process runs the plugin in its own process.
+        start.plugin.isolated = false;
+        let error = |e: std::io::Error| PluginError::Load(format!("plugin process: {e}"));
+        // Each host counts its own keys: the file name also needs a number of the process.
+        static FILES: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "sounder-plugin-{}-{key}-{}.shm",
+            std::process::id(),
+            FILES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let shared = Arc::new(SharedBlock::create(&path).map_err(error)?);
+        let mut child = Command::new(&program.program)
+            .args(&program.args)
+            .arg(PLUGIN_HOST_FLAG)
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(error)?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            // Both pipes were asked for, so this does not happen.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(PluginError::Load("plugin process: no pipes".into()));
+        };
+        let (reply_tx, replies) = mpsc::channel();
+        let (change_tx, changes) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let sent = match ron::from_str::<Reply>(&line) {
+                    Ok(Reply::Change { index, value }) => {
+                        change_tx.send(ParamChange { index, value }).is_ok()
+                    }
+                    Ok(reply) => reply_tx.send(reply).is_ok(),
+                    Err(_) => true,
+                };
+                if !sent {
+                    break;
+                }
+            }
+        });
+        let mut remote = Self {
+            child,
+            stdin,
+            replies,
+            changes,
+            shared: Arc::clone(&shared),
+            progress: (0, Instant::now()),
+            crashed: None,
+            last_state: start.plugin.state.clone(),
+            last_state_time: Instant::now(),
+        };
+        let request = Request::Start(Box::new(start));
+        let (latency, window) = match remote.request(&request, START_TIMEOUT)? {
+            Reply::Started { latency, window } => (latency, window),
+            Reply::Failed(reason) => return Err(PluginError::Load(reason)),
+            other => return Err(PluginError::Load(format!("plugin process: {other:?}"))),
+        };
+        // Both processes have the map now: the file name is not necessary.
+        #[cfg(unix)]
+        let _ = fs::remove_file(&path);
+        let latency = latency + (lag - 1) * BLOCK_FRAMES as u32;
+        let processor = Box::new(RemoteProcessor::new(
+            key,
+            role,
+            shared,
+            latency,
+            u64::from(lag),
+        ));
+        Ok(RemoteStart {
+            remote,
+            processor,
+            window,
+        })
+    }
+
+    /// Send `request` and wait at most `timeout` for the answer.
+    pub(crate) fn request(
+        &mut self,
+        request: &Request,
+        timeout: Duration,
+    ) -> Result<Reply, PluginError> {
+        if let Some(reason) = &self.crashed {
+            return Err(PluginError::Load(reason.clone()));
+        }
+        let line = ron::to_string(request).map_err(|e| PluginError::Load(e.to_string()))?;
+        writeln!(self.stdin, "{line}")
+            .and_then(|()| self.stdin.flush())
+            .map_err(|e| PluginError::Load(format!("plugin process: {e}")))?;
+        self.replies
+            .recv_timeout(timeout)
+            .map_err(|_| PluginError::Load("the plugin process does not answer".into()))
+    }
+
+    /// Give the reason of the crash, or `None` while the plugin runs.
+    pub(crate) fn crashed(&self) -> Option<&str> {
+        self.crashed.as_deref()
+    }
+
+    /// The number of blocks without a result in time.
+    pub(crate) fn dropouts(&self) -> u64 {
+        self.shared.get().dropouts.load(Ordering::Relaxed)
+    }
+
+    /// Give the parameter changes that the plugin made itself.
+    pub(crate) fn take_changes(&mut self) -> Vec<ParamChange> {
+        self.changes.try_iter().collect()
+    }
+
+    /// Check the process. Gives `true` if it crashed or hung now; then it is stopped.
+    ///
+    /// `hang` is the longest time that a block can wait. `state_every` is the
+    /// time between two copies of the plugin state for a restart.
+    pub(crate) fn check(&mut self, hang: Duration, state_every: Duration) -> bool {
+        if self.crashed.is_some() {
+            return false;
+        }
+        let reason = match self.child.try_wait() {
+            Ok(Some(status)) => Some(format!("The plugin process stopped ({status}).")),
+            Ok(None) => self.hung(hang),
+            Err(error) => Some(format!("The plugin process is lost: {error}.")),
+        };
+        if let Some(reason) = reason {
+            self.kill();
+            self.crashed = Some(reason);
+            return true;
+        }
+        if self.last_state_time.elapsed() >= state_every {
+            self.last_state_time = Instant::now();
+            if let Ok(Reply::State(Some(state))) =
+                self.request(&Request::SaveState, REQUEST_TIMEOUT)
+            {
+                self.last_state = Some(state);
+            }
+        }
+        false
+    }
+
+    /// Give the reason if a block waits longer than `hang`.
+    fn hung(&mut self, hang: Duration) -> Option<String> {
+        let block = self.shared.get();
+        let done = block.done.load(Ordering::Acquire);
+        let waiting = block.sent.load(Ordering::Acquire) > done;
+        if !waiting || done != self.progress.0 {
+            self.progress = (done, Instant::now());
+            return None;
+        }
+        (self.progress.1.elapsed() >= hang)
+            .then(|| "The plugin stopped answering. Sounder stopped its process.".to_owned())
+    }
+
+    fn kill(&mut self) {
+        // The process can be gone already: then both calls fail, which is fine.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Wait until the child processed all sent blocks, at most `timeout`. For tests.
+    pub(crate) fn wait_idle(&self, timeout: Duration) -> bool {
+        let block = self.shared.get();
+        let start = Instant::now();
+        while block.done.load(Ordering::Acquire) < block.sent.load(Ordering::Acquire) {
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            thread::sleep(Duration::from_micros(100));
+        }
+        true
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        if self.crashed.is_some() {
+            return;
+        }
+        self.shared.get().quit.store(1, Ordering::Release);
+        let line = ron::to_string(&Request::Quit).unwrap_or_default();
+        // A broken pipe means that the child is gone already.
+        let _ = writeln!(self.stdin, "{line}").and_then(|()| self.stdin.flush());
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.kill();
+    }
+}
+
+/// One event that waits for the next block.
+#[derive(Clone, Copy)]
+struct PendingEvent {
+    kind: u32,
+    frame: u32,
+    a: u32,
+    b: u32,
+}
+
+/// The audio thread side of an isolated plugin: a [`Device`] and an [`Instrument`].
+///
+/// All buffers are made before the processor goes to the audio thread. The
+/// process path does not allocate and does not wait.
+pub struct RemoteProcessor {
+    key: u64,
+    role: Role,
+    latency: u32,
+    /// The number of blocks between the send of a block and the read of its result.
+    lag: u64,
+    position: usize,
+    shared: Arc<SharedBlock>,
+    input: [[f32; BLOCK_FRAMES]; 2],
+    output: [[f32; BLOCK_FRAMES]; 2],
+    events: Vec<PendingEvent>,
+    held: [bool; 128],
+    /// The last transport from the engine and the number of frames since then.
+    transport: Option<(TransportInfo, u32)>,
+    /// The transport at the first frame of the block.
+    block_transport: Option<TransportInfo>,
+    alive: Option<Arc<AtomicBool>>,
+}
+
+impl RemoteProcessor {
+    fn new(key: u64, role: Role, shared: Arc<SharedBlock>, latency: u32, lag: u64) -> Self {
+        Self {
+            key,
+            role,
+            latency,
+            lag,
+            position: 0,
+            shared,
+            input: [[0.0; BLOCK_FRAMES]; 2],
+            output: [[0.0; BLOCK_FRAMES]; 2],
+            events: Vec::with_capacity(MAX_EVENTS),
+            held: [false; 128],
+            transport: None,
+            block_transport: None,
+            alive: None,
+        }
+    }
+
+    /// Set the flag that tells the host when the processor is dropped.
+    pub(crate) fn set_alive(&mut self, alive: Arc<AtomicBool>) {
+        self.alive = Some(alive);
+    }
+
+    fn push(&mut self, kind: u32, a: u32, b: u32) {
+        if self.events.len() < MAX_EVENTS {
+            self.events.push(PendingEvent {
+                kind,
+                frame: self.position as u32,
+                a,
+                b,
+            });
+        }
+    }
+
+    fn step(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let position = self.position;
+        if position == 0 {
+            self.block_transport = self
+                .transport
+                .as_ref()
+                .map(|(info, since)| info.advanced(*since));
+        }
+        if let Some((_, since)) = &mut self.transport {
+            *since += 1;
+        }
+        self.input[0][position] = left;
+        self.input[1][position] = right;
+        let out = (self.output[0][position], self.output[1][position]);
+        self.position += 1;
+        if self.position == BLOCK_FRAMES {
+            self.position = 0;
+            self.exchange();
+        }
+        out
+    }
+
+    /// Send this block to the child and read the result of the block `lag` blocks ago.
+    fn exchange(&mut self) {
+        let block = self.shared.get();
+        let sent = block.sent.load(Ordering::Relaxed);
+        if sent >= self.lag {
+            let slot = &block.slots[((sent - self.lag) % SLOTS as u64) as usize];
+            if slot.state.load(Ordering::Acquire) == DONE {
+                for (side, output) in self.output.iter_mut().enumerate() {
+                    for (sample, shared) in output.iter_mut().zip(&slot.output[side]) {
+                        *sample = f32::from_bits(shared.load(Ordering::Relaxed));
+                    }
+                }
+                slot.state.store(IDLE, Ordering::Release);
+            } else {
+                // A dropout: an effect plays its dry input of this block, an instrument silence.
+                block.dropouts.fetch_add(1, Ordering::Relaxed);
+                self.output = match self.role {
+                    Role::Effect => self.input,
+                    Role::Instrument => [[0.0; BLOCK_FRAMES]; 2],
+                };
+            }
+        } else {
+            self.output = [[0.0; BLOCK_FRAMES]; 2];
+        }
+        let slot = &block.slots[(sent % SLOTS as u64) as usize];
+        if slot.state.load(Ordering::Acquire) == REQUEST {
+            // The child is a whole ring late or gone: the events wait for the next block.
+            return;
+        }
+        for (side, input) in self.input.iter().enumerate() {
+            for (sample, shared) in input.iter().zip(&slot.input[side]) {
+                shared.store(sample.to_bits(), Ordering::Relaxed);
+            }
+        }
+        for (event, shared) in self.events.iter().zip(&slot.events) {
+            shared.kind.store(event.kind, Ordering::Relaxed);
+            shared.frame.store(event.frame, Ordering::Relaxed);
+            shared.a.store(event.a, Ordering::Relaxed);
+            shared.b.store(event.b, Ordering::Relaxed);
+        }
+        slot.event_count
+            .store(self.events.len() as u32, Ordering::Relaxed);
+        self.events.clear();
+        match &self.block_transport {
+            Some(info) => {
+                let values = [
+                    u64::from(info.playing),
+                    info.tempo.to_bits(),
+                    info.beats.to_bits(),
+                    info.beats_per_frame.to_bits(),
+                    u64::from(info.numerator),
+                    u64::from(info.denominator),
+                ];
+                for (shared, value) in slot.transport.iter().zip(values) {
+                    shared.store(value, Ordering::Relaxed);
+                }
+                slot.has_transport.store(1, Ordering::Relaxed);
+            }
+            None => slot.has_transport.store(0, Ordering::Relaxed),
+        }
+        slot.state.store(REQUEST, Ordering::Release);
+        block.sent.store(sent + 1, Ordering::Release);
+    }
+}
+
+/// Give the code of a control kind in an event.
+fn control_code(kind: ControlKind) -> u32 {
+    match kind {
+        ControlKind::PitchBend => 0,
+        ControlKind::Cc(controller) => 0x100 | u32::from(controller),
+        ControlKind::ChannelPressure => 0x200,
+        ControlKind::PolyPressure(pitch) => 0x300 | u32::from(pitch),
+    }
+}
+
+/// Give the control kind of an event code.
+fn control_kind(code: u32) -> ControlKind {
+    let low = (code & 0xff) as u8;
+    match code >> 8 {
+        1 => ControlKind::Cc(low),
+        2 => ControlKind::ChannelPressure,
+        3 => ControlKind::PolyPressure(low),
+        _ => ControlKind::PitchBend,
+    }
+}
+
+impl Device for RemoteProcessor {
+    fn set_param(&mut self, index: usize, value: f32) {
+        self.push(EVENT_PARAM, index as u32, value.to_bits());
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        match self.role {
+            Role::Effect => self.step(left, right),
+            Role::Instrument => {
+                let (l, r) = self.step(0.0, 0.0);
+                (left + l, right + r)
+            }
+        }
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn set_transport(&mut self, transport: &TransportInfo) {
+        self.transport = Some((*transport, 0));
+    }
+
+    fn reset(&mut self) {
+        self.push(EVENT_RESET, 0, 0);
+    }
+
+    fn instance_key(&self) -> u64 {
+        self.key
+    }
+}
+
+impl Instrument for RemoteProcessor {
+    fn note_on(&mut self, pitch: u8, velocity: u8) {
+        self.held[usize::from(pitch.min(127))] = true;
+        self.push(EVENT_NOTE_ON, u32::from(pitch), u32::from(velocity));
+    }
+
+    fn note_off(&mut self, pitch: u8) {
+        self.held[usize::from(pitch.min(127))] = false;
+        self.push(EVENT_NOTE_OFF, u32::from(pitch), 0);
+    }
+
+    fn release_all(&mut self) {
+        for key in 0..128u8 {
+            if self.held[usize::from(key)] {
+                self.note_off(key);
+            }
+        }
+    }
+
+    fn next_frame(&mut self) -> (f32, f32) {
+        self.step(0.0, 0.0)
+    }
+
+    fn control(&mut self, kind: ControlKind, value: u16) {
+        self.push(EVENT_CONTROL, control_code(kind), u32::from(value));
+    }
+}
+
+impl Drop for RemoteProcessor {
+    fn drop(&mut self) {
+        if let Some(alive) = &self.alive {
+            alive.store(false, Ordering::Release);
+        }
+    }
+}
+
+// --- The plugin process ---
+
+/// Run the plugin process: `sounder --plugin-host <FILE>`.
+///
+/// The process reads [`Request`]s from its standard input and writes
+/// [`Reply`]s to its standard output. It stops at [`Request::Quit`] or at the
+/// end of the input.
+///
+/// # Errors
+///
+/// Gives an error if the shared memory file does not open.
+pub fn run_child(path: &Path) -> Result<(), String> {
+    let shared = Arc::new(SharedBlock::open(path).map_err(|e| e.to_string())?);
+    let (tx, requests) = mpsc::channel();
+    thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if let Ok(request) = ron::from_str::<Request>(&line)
+                && tx.send(request).is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut child = ChildHost {
+        host: None,
+        owner: Owner::Device(DeviceId(0)),
+        audio: None,
+        shared,
+    };
+    loop {
+        match requests.recv_timeout(Duration::from_millis(10)) {
+            Ok(Request::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(request) => {
+                let reply = child.handle(request);
+                send(&reply);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if let Some(host) = &mut child.host {
+            let (changes, _restarts) = host.poll();
+            for change in changes {
+                send(&Reply::Change {
+                    index: change.change.index,
+                    value: change.change.value,
+                });
+            }
+        }
+    }
+    child.stop();
+    Ok(())
+}
+
+/// Write one reply line to the standard output.
+fn send(reply: &Reply) {
+    let Ok(line) = ron::to_string(reply) else {
+        return;
+    };
+    let mut out = std::io::stdout().lock();
+    // Sounder is gone if the output is closed: the input then closes too.
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+/// The state of the plugin process.
+struct ChildHost {
+    host: Option<PluginHost>,
+    owner: Owner,
+    audio: Option<thread::JoinHandle<()>>,
+    shared: Arc<SharedBlock>,
+}
+
+impl ChildHost {
+    fn handle(&mut self, request: Request) -> Reply {
+        match request {
+            Request::Start(start) => self.start(*start),
+            Request::SaveState => match &mut self.host {
+                Some(host) => Reply::State(host.current_state(self.owner)),
+                None => Reply::State(None),
+            },
+            Request::LoadState(state) => match &mut self.host {
+                Some(host) => match host.load_preset_state(self.owner, &state) {
+                    Ok(values) => Reply::Values(values),
+                    Err(error) => Reply::Failed(error.to_string()),
+                },
+                None => Reply::Failed("the plugin does not run".into()),
+            },
+            Request::OpenWindow(title) => match &mut self.host {
+                Some(host) => match host.open_window(self.owner, &title) {
+                    Ok(()) => Reply::Done,
+                    Err(error) => Reply::Failed(error.to_string()),
+                },
+                None => Reply::Failed("the plugin does not run".into()),
+            },
+            Request::Quit => Reply::Done,
+        }
+    }
+
+    fn start(&mut self, start: StartPlugin) -> Reply {
+        let StartPlugin {
+            info,
+            plugin,
+            params,
+            sample_rate,
+            instrument,
+        } = start;
+        if self.host.is_some() {
+            return Reply::Failed("the plugin runs already".into());
+        }
+        let (role, owner) = if instrument {
+            (Role::Instrument, Owner::Instrument(TrackId(0)))
+        } else {
+            (Role::Effect, Owner::Device(DeviceId(0)))
+        };
+        let mut host = PluginHost::new(Catalog::from_plugins(vec![info]));
+        let processor = match host.start_local(owner, &plugin, &params, sample_rate, role) {
+            Ok(processor) => processor,
+            Err(error) => return Reply::Failed(error.to_string()),
+        };
+        let latency = processor.latency() + BLOCK_FRAMES as u32;
+        let window = host.has_window(owner);
+        let shared = Arc::clone(&self.shared);
+        self.audio = Some(thread::spawn(move || serve(processor, &shared)));
+        self.host = Some(host);
+        self.owner = owner;
+        Reply::Started { latency, window }
+    }
+
+    /// Stop the audio thread, then deactivate and free the plugin.
+    fn stop(&mut self) {
+        self.shared.get().quit.store(1, Ordering::Release);
+        if let Some(audio) = self.audio.take() {
+            // A panic in the audio thread is a plugin crash: the process stops anyway.
+            let _ = audio.join();
+        }
+        if let Some(host) = &mut self.host {
+            host.retire_all();
+            host.collect(&[]);
+        }
+    }
+}
+
+/// The audio thread of the plugin process: process the requested slots in order.
+fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
+    let block = shared.get();
+    let mut input = [[0.0f32; BLOCK_FRAMES]; 2];
+    let mut output = [[0.0f32; BLOCK_FRAMES]; 2];
+    let mut next = 0u64;
+    let mut spins = 0;
+    while block.quit.load(Ordering::Acquire) == 0 {
+        let slot = &block.slots[(next % SLOTS as u64) as usize];
+        if slot.state.load(Ordering::Acquire) != REQUEST {
+            spins += 1;
+            if spins < CHILD_SPINS {
+                std::hint::spin_loop();
+            } else {
+                thread::sleep(CHILD_POLL);
+            }
+            continue;
+        }
+        spins = 0;
+        for (side, input) in input.iter_mut().enumerate() {
+            for (sample, shared) in input.iter_mut().zip(&slot.input[side]) {
+                *sample = f32::from_bits(shared.load(Ordering::Relaxed));
+            }
+        }
+        let count = (slot.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
+        for event in &slot.events[..count] {
+            let frame = event.frame.load(Ordering::Relaxed) as usize;
+            let a = event.a.load(Ordering::Relaxed);
+            let b = event.b.load(Ordering::Relaxed);
+            processor.set_event_frame(frame);
+            match event.kind.load(Ordering::Relaxed) {
+                EVENT_PARAM => processor.set_param(a as usize, f32::from_bits(b)),
+                EVENT_NOTE_ON => processor.note_on(a as u8, b as u8),
+                EVENT_NOTE_OFF => processor.note_off(a as u8),
+                EVENT_CONTROL => processor.control(control_kind(a), b as u16),
+                EVENT_RESET => Device::reset(&mut processor),
+                _ => {}
+            }
+        }
+        let transport = (slot.has_transport.load(Ordering::Relaxed) == 1).then(|| {
+            let value = |i: usize| slot.transport[i].load(Ordering::Relaxed);
+            TransportInfo {
+                playing: value(0) != 0,
+                tempo: f64::from_bits(value(1)),
+                beats: f64::from_bits(value(2)),
+                beats_per_frame: f64::from_bits(value(3)),
+                numerator: value(4) as u16,
+                denominator: value(5) as u16,
+            }
+        });
+        let [left, right] = &mut output;
+        processor.run_whole_block(
+            [&input[0], &input[1]],
+            [left.as_mut_slice(), right.as_mut_slice()],
+            transport.as_ref(),
+        );
+        for (side, output) in output.iter().enumerate() {
+            for (sample, shared) in output.iter().zip(&slot.output[side]) {
+                shared.store(sample.to_bits(), Ordering::Relaxed);
+            }
+        }
+        slot.state.store(DONE, Ordering::Release);
+        next += 1;
+        block.done.store(next, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lag_covers_one_callback_and_one_block() {
+        assert_eq!(lag_blocks(64), 2);
+        assert_eq!(lag_blocks(512), 9);
+        assert_eq!(lag_blocks(500), 9);
+        assert_eq!(lag_blocks(1), 2);
+        assert_eq!(lag_blocks(1 << 20), SLOTS as u32 - 1);
+    }
+
+    #[test]
+    fn control_codes_round_trip() {
+        for kind in [
+            ControlKind::PitchBend,
+            ControlKind::Cc(74),
+            ControlKind::ChannelPressure,
+            ControlKind::PolyPressure(60),
+        ] {
+            assert_eq!(control_kind(control_code(kind)), kind);
+        }
+    }
+
+    #[test]
+    fn requests_are_one_line_of_text() {
+        let line = ron::to_string(&Request::LoadState(vec![1, 2, 3])).unwrap();
+        assert!(!line.contains('\n'));
+        assert!(matches!(
+            ron::from_str::<Request>(&line).unwrap(),
+            Request::LoadState(bytes) if bytes == [1, 2, 3]
+        ));
+    }
+
+    #[test]
+    fn shared_block_starts_idle_and_removes_its_file() {
+        let path =
+            std::env::temp_dir().join(format!("sounder-test-block-{}.shm", std::process::id()));
+        let shared = SharedBlock::create(&path).unwrap();
+        let other = SharedBlock::open(&path).unwrap();
+        assert_eq!(shared.get().slots[0].state.load(Ordering::Acquire), IDLE);
+        shared.get().done.store(7, Ordering::Release);
+        assert_eq!(other.get().done.load(Ordering::Acquire), 7);
+        drop(other);
+        drop(shared);
+        assert!(!path.exists());
+    }
+}

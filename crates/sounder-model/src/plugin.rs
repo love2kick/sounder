@@ -59,6 +59,10 @@ pub struct PluginRef {
     /// user. The device panel shows them in one row. Empty for none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<u32>,
+    /// Tells if the plugin runs in its own process. A crash of the plugin
+    /// then does not stop Sounder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated: bool,
 }
 
 impl PluginRef {
@@ -166,6 +170,7 @@ mod tests {
             }],
             state: Some(vec![0, 1, 2, 250, 255]),
             favorites: Vec::new(),
+            isolated: false,
         }
     }
 

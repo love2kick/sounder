@@ -18,13 +18,13 @@ const GAIN: usize = 0;
 const MUTE: usize = 1;
 
 #[test]
-fn catalog_lists_both_test_plugins() {
+fn catalog_lists_the_test_plugins() {
     let host = host();
     let catalog = host.catalog();
-    assert_eq!(catalog.plugins().len(), 2);
+    assert_eq!(catalog.plugins().len(), 3);
     assert!(catalog.find(SINE_ID).unwrap().is_instrument());
     assert!(!catalog.find(GAIN_ID).unwrap().is_instrument());
-    assert_eq!(catalog.effects().count(), 1);
+    assert_eq!(catalog.effects().count(), 2);
     assert_eq!(catalog.instruments().count(), 1);
 }
 
@@ -301,5 +301,6 @@ fn unknown_plugin() -> PluginRef {
         params: Vec::new(),
         state: Some(vec![1, 2, 3]),
         favorites: Vec::new(),
+        isolated: false,
     }
 }

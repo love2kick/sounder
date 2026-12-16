@@ -25,6 +25,7 @@ clack-extensions = { workspace = true, features = [
     "timer",
 ] }
 clack-host.workspace = true
+memmap2.workspace = true
 rtrb.workspace = true
 serde.workspace = true
 ron.workspace = true

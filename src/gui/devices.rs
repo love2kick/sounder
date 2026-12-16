@@ -767,7 +767,8 @@ pub fn plugin_menu(
     }
 }
 
-/// Show the state of a plugin: "missing" with the reason, or a window button.
+/// Show the state of a plugin: "missing" or "crashed" with the reason, or
+/// the process mark and a window button.
 pub fn plugin_status(
     ui: &mut Ui,
     controller: &Controller,
@@ -781,7 +782,31 @@ pub fn plugin_status(
                     "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
                 ));
         }
+        Some(PluginStatus::Crashed(reason)) => {
+            ui.colored_label(ui.visuals().error_fg_color, "crashed")
+                .hint(format!(
+                    "{reason}\nThe project keeps the last state of the plugin."
+                ));
+            if ui
+                .button("Restart")
+                .hint("Start the plugin process again with the last state")
+                .clicked()
+            {
+                actions.push(Action::RestartPlugin(owner));
+            }
+        }
         Some(PluginStatus::Running) => {
+            if let Some(dropouts) = controller.plugin_dropouts(owner) {
+                let text = if dropouts == 0 {
+                    "own process".to_owned()
+                } else {
+                    format!("own process · {dropouts} dropouts")
+                };
+                ui.weak(text).hint(
+                    "The plugin runs in its own process: a crash does not stop Sounder. \
+                     A dropout is a block that came too late.",
+                );
+            }
             if controller.plugin_has_window(owner)
                 && ui
                     .button("Open window")

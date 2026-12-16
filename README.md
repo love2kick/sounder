@@ -606,9 +606,37 @@ The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
     or in the source tree), user presets in `presets/` in the data folder.
 
 Crash protection: the scan runs each new file in a child process. A
-running plugin is in the Sounder process: a crash of a plugin during play
-stops Sounder. The design for a full protection is in `dev_plan.md` (phase 12
-notes): a plugin host process with shared-memory audio.
+running plugin is in the Sounder process by default. The option "Run in own
+process" (`PluginRef::isolated`, saved in the project) runs it in a plugin
+process (`sounder_plugin::isolation`):
+
+1. Sounder starts itself as `sounder --plugin-host <FILE>`. `<FILE>` is a
+   temporary file with shared memory (`memmap2`): a ring of 40 slots, each
+   with the input, the output, the transport and the events of one plugin
+   block of 64 frames. All fields are atomics. On Unix the file is removed
+   after the start, and the map stays.
+2. At the end of each plugin block, the `RemoteProcessor` in the audio
+   thread writes the block into the next slot and reads the result of the
+   block `lag` blocks ago. The child processes the slots in order. The
+   audio thread never waits. The engine processes all plugin blocks of one
+   audio callback at once, so the lag covers one callback and one block
+   (`isolation::lag_blocks`: 9 blocks for 512 frames). The plugin gets
+   `lag × 64` frames more latency, and the engine compensates it.
+3. A slot that is not done in time is a dropout: an effect plays its dry
+   input, an instrument plays silence. The device box shows the dropouts.
+4. The control channel is the standard input and output of the child: one
+   RON line for each request (start, state, preset load, window) and each
+   reply. Parameter changes that the plugin makes itself come as lines too.
+5. The UI thread checks each child: a child that stops, or that does not
+   finish a block for 2 s, is a crash. Sounder stops a hung child, keeps the
+   last state of the plugin (a copy every 5 s) and shows "crashed" with a
+   "Restart" button.
+6. A change of the audio callback size can change the lag. Then the plugin
+   processes start again (`PluginHost::set_audio_block`).
+
+The test plugin `org.sounder.test.fault` stops its process or hangs on
+request. The tests in `crates/sounder-plugin/tests/isolation.rs` use it with
+the test program `sounder-plugin-host`.
 
 ### Audio clips
 

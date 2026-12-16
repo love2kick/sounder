@@ -128,6 +128,59 @@ impl Controller {
         self.plugins.has_window(owner)
     }
 
+    /// Tell if the plugin of `owner` runs in its own process.
+    pub fn plugin_isolated(&self, owner: Owner) -> bool {
+        self.plugin_ref(owner).is_some_and(|p| p.isolated)
+    }
+
+    /// The number of blocks of the plugin process of `owner` that had no result
+    /// in time, or `None` for a plugin in the Sounder process.
+    pub fn plugin_dropouts(&self, owner: Owner) -> Option<u64> {
+        self.plugins.dropouts(owner)
+    }
+
+    /// Run the plugin of `owner` in its own process (`on`) or in the Sounder
+    /// process. The plugin starts again with its current state. This is an undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `owner` has no plugin.
+    pub fn set_plugin_isolated(&mut self, owner: Owner, on: bool) -> Result<(), String> {
+        if self.plugin_ref(owner).is_none() {
+            return Err("The device is not a plugin.".into());
+        }
+        self.store_plugin_states();
+        let label = if on {
+            "Run plugin in own process"
+        } else {
+            "Run plugin in Sounder"
+        };
+        self.checkpoint(label, None);
+        if let Some(plugin) = self.plugin_ref_mut(owner) {
+            plugin.isolated = on;
+        }
+        self.plugins.retire(owner);
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Start the plugin of `owner` again, after a crash, with its last state.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if `owner` has no plugin.
+    pub fn restart_plugin(&mut self, owner: Owner) -> Result<(), String> {
+        if self.plugin_ref(owner).is_none() {
+            return Err("The device is not a plugin.".into());
+        }
+        let state = self.plugins.restart(owner);
+        if let (Some(state), Some(plugin)) = (state, self.plugin_ref_mut(owner)) {
+            plugin.state = Some(state);
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Open the window of the plugin of `owner`.
     ///
     /// # Errors

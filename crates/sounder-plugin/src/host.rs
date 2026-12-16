@@ -5,6 +5,10 @@
 //! freed only after its processor is dropped: the processor sets its "alive"
 //! flag to `false`, and [`PluginHost::collect`] then deactivates and frees the
 //! instance.
+//!
+//! A plugin with [`PluginRef::isolated`] runs in a plugin process instead
+//! (see [`crate::isolation`]). Its record keeps the process, and the render
+//! graph gets a [`RemoteProcessor`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -32,6 +36,7 @@ use sounder_engine::{MissingPlugin, PluginProvider};
 use sounder_model::{DeviceId, DeviceModel, InstrumentModel, PluginParam, PluginRef, TrackId};
 
 use crate::catalog::{Catalog, PluginInfo};
+use crate::isolation::{self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin};
 use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role, Running};
 use crate::{PluginError, load_entry};
 
@@ -40,6 +45,20 @@ const CHANGE_QUEUE_CAPACITY: usize = 1024;
 
 /// The shortest timer period that a plugin gets, in milliseconds.
 const MIN_TIMER_MS: u32 = 10;
+
+/// The longest time that a plugin process can wait for one block before
+/// Sounder stops it as hung.
+const HANG_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The time between two copies of the state of an isolated plugin. A restart
+/// after a crash uses the last copy.
+const STATE_COPY_PERIOD: Duration = Duration::from_secs(5);
+
+/// The audio callback size that the host expects before the output starts, in frames.
+const DEFAULT_AUDIO_BLOCK: u32 = 512;
+
+/// The longest time for a state request to a plugin process.
+const STATE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The largest number of steps of a parameter whose step names the host reads.
 const MAX_STEP_NAMES: f64 = 32.0;
@@ -212,6 +231,26 @@ pub enum PluginStatus {
     Running,
     /// The plugin is not installed or did not load. The text tells why.
     Missing(String),
+    /// The plugin process stopped (a crash or a hang). The text tells why.
+    /// The project keeps the last state, and [`PluginHost::restart`] starts it again.
+    Crashed(String),
+}
+
+/// Where a plugin instance runs.
+enum Backend {
+    /// In the Sounder process.
+    Local {
+        instance: PluginInstance<SounderHost>,
+        changes: rtrb::Consumer<ParamChange>,
+    },
+    /// In a plugin process.
+    Remote(Box<Remote>),
+}
+
+/// The processor of a new or running instance.
+enum Started {
+    Local(PluginProcessor),
+    Remote(Box<RemoteProcessor>),
 }
 
 /// One plugin instance on the UI thread.
@@ -221,9 +260,8 @@ struct Record {
     sample_rate: u32,
     /// The total latency of the processor (block and plugin latency).
     latency: u32,
-    instance: PluginInstance<SounderHost>,
+    backend: Backend,
     alive: Arc<AtomicBool>,
-    changes: rtrb::Consumer<ParamChange>,
     /// Tells if the plugin has a floating window for this system.
     window: bool,
     gui_open: bool,
@@ -242,6 +280,33 @@ pub struct PluginHost {
     messages: Vec<String>,
     /// New descriptions of parameter lists that the project has in an older form.
     param_updates: Vec<(Owner, Vec<PluginParam>)>,
+    /// The program of plugin processes, or `None` if no isolation is possible.
+    host_program: Option<HostProgram>,
+    hang_timeout: Duration,
+    /// The lag of plugin processes in plugin blocks (see [`isolation::lag_blocks`]).
+    lag: u32,
+}
+
+impl Record {
+    fn isolated(&self) -> bool {
+        matches!(self.backend, Backend::Remote(_))
+    }
+
+    /// Give the plugin state. A crashed plugin process gives its last state.
+    fn state(&mut self) -> Option<Vec<u8>> {
+        match &mut self.backend {
+            Backend::Local { instance, .. } => save_state(instance),
+            Backend::Remote(remote) => {
+                if remote.crashed().is_none()
+                    && let Ok(Reply::State(Some(state))) =
+                        remote.request(&Request::SaveState, STATE_TIMEOUT)
+                {
+                    remote.last_state = Some(state);
+                }
+                remote.last_state.clone()
+            }
+        }
+    }
 }
 
 /// A parameter change that a plugin made itself.
@@ -268,6 +333,72 @@ impl PluginHost {
             host_info,
             messages: Vec::new(),
             param_updates: Vec::new(),
+            host_program: HostProgram::current(),
+            hang_timeout: HANG_TIMEOUT,
+            lag: isolation::lag_blocks(DEFAULT_AUDIO_BLOCK),
+        }
+    }
+
+    /// Tell the host the size of the audio callbacks in frames. Plugin
+    /// processes need a lag that covers one callback. Give `true` if plugin
+    /// processes must start again with a new lag: then compile a new graph.
+    pub fn set_audio_block(&mut self, frames: u32) -> bool {
+        let lag = isolation::lag_blocks(frames);
+        if lag == self.lag {
+            return false;
+        }
+        self.lag = lag;
+        let isolated: Vec<Owner> = self
+            .records
+            .iter()
+            .filter(|(_, record)| record.isolated())
+            .map(|(owner, _)| *owner)
+            .collect();
+        for owner in &isolated {
+            self.retire(*owner);
+        }
+        !isolated.is_empty()
+    }
+
+    /// Use `program` for plugin processes. `None` runs isolated plugins in
+    /// the Sounder process. Tests use a test program here.
+    pub fn set_host_program(&mut self, program: Option<HostProgram>) {
+        self.host_program = program;
+    }
+
+    /// Set the longest time that a plugin process can wait for one block.
+    pub fn set_hang_timeout(&mut self, timeout: Duration) {
+        self.hang_timeout = timeout;
+    }
+
+    /// Tell if the plugin of `owner` runs in a plugin process.
+    pub fn is_isolated(&self, owner: Owner) -> bool {
+        self.records.get(&owner).is_some_and(Record::isolated)
+    }
+
+    /// The number of blocks of the plugin process of `owner` that had no
+    /// result in time, or `None` for a plugin in the Sounder process.
+    pub fn dropouts(&self, owner: Owner) -> Option<u64> {
+        match &self.records.get(&owner)?.backend {
+            Backend::Remote(remote) => Some(remote.dropouts()),
+            Backend::Local { .. } => None,
+        }
+    }
+
+    /// Stop the instance of `owner` so that the next compile starts it again.
+    /// Give the last state of the plugin: put it into the project first.
+    pub fn restart(&mut self, owner: Owner) -> Option<Vec<u8>> {
+        let state = self.records.get_mut(&owner)?.state();
+        self.retire(owner);
+        state
+    }
+
+    /// Wait until the plugin process of `owner` processed all sent blocks,
+    /// at most `timeout`. Gives `false` on a timeout. For tests.
+    pub fn wait_idle(&self, owner: Owner, timeout: Duration) -> bool {
+        match self.records.get(&owner).map(|r| &r.backend) {
+            Some(Backend::Remote(remote)) => remote.wait_idle(timeout),
+            _ => true,
         }
     }
 
@@ -299,7 +430,14 @@ impl PluginHost {
         if let Some(reason) = self.missing.get(&owner) {
             return Some(PluginStatus::Missing(reason.clone()));
         }
-        self.records.get(&owner).map(|_| PluginStatus::Running)
+        self.records
+            .get(&owner)
+            .map(|record| match &record.backend {
+                Backend::Remote(remote) => remote.crashed().map_or(PluginStatus::Running, |r| {
+                    PluginStatus::Crashed(r.to_owned())
+                }),
+                Backend::Local { .. } => PluginStatus::Running,
+            })
     }
 
     /// Give the parameter lists that the running plugins describe in a new way
@@ -341,6 +479,7 @@ impl PluginHost {
             params,
             state,
             favorites: Vec::new(),
+            isolated: false,
         };
         Ok((plugin, values))
     }
@@ -357,7 +496,7 @@ impl PluginHost {
             if let (Some(record), Some(plugin)) = (
                 self.records.get_mut(&Owner::Device(device.id)),
                 device.plugin.as_mut(),
-            ) && let Some(state) = save_state(&mut record.instance)
+            ) && let Some(state) = record.state()
             {
                 plugin.state = Some(state);
             }
@@ -366,7 +505,7 @@ impl PluginHost {
             if let (Some(record), Some(plugin)) = (
                 self.records.get_mut(&Owner::Instrument(*track)),
                 instrument.plugin.as_mut(),
-            ) && let Some(state) = save_state(&mut record.instance)
+            ) && let Some(state) = record.state()
             {
                 plugin.state = Some(state);
             }
@@ -375,7 +514,7 @@ impl PluginHost {
 
     /// Give the current state of the running plugin of `owner`, for a preset.
     pub fn current_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
-        save_state(&mut self.records.get_mut(&owner)?.instance)
+        self.records.get_mut(&owner)?.state()
     }
 
     /// Load a state (a preset) into the running plugin of `owner`. Give the
@@ -393,7 +532,19 @@ impl PluginHost {
             .records
             .get_mut(&owner)
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
-        let instance = &mut record.instance;
+        let instance = match &mut record.backend {
+            Backend::Local { instance, .. } => instance,
+            Backend::Remote(remote) => {
+                return match remote.request(&Request::LoadState(state.to_vec()), STATE_TIMEOUT)? {
+                    Reply::Values(values) => {
+                        remote.last_state = Some(state.to_vec());
+                        Ok(values)
+                    }
+                    Reply::Failed(reason) => Err(PluginError::Load(reason)),
+                    other => Err(PluginError::Load(format!("plugin process: {other:?}"))),
+                };
+            }
+        };
         if extensions(instance).and_then(|e| e.state).is_none() {
             return Err(PluginError::Load("the plugin cannot load a state".into()));
         }
@@ -413,7 +564,23 @@ impl PluginHost {
         let mut restarts = Vec::new();
         let now = Instant::now();
         for (owner, record) in &mut self.records {
-            let shared = record.instance.access_shared_handler(|s| {
+            let (instance, queue) = match &mut record.backend {
+                Backend::Local { instance, changes } => (instance, changes),
+                Backend::Remote(remote) => {
+                    if remote.check(self.hang_timeout, STATE_COPY_PERIOD)
+                        && let Some(reason) = remote.crashed()
+                    {
+                        self.messages
+                            .push(format!("Plugin {}: {reason}", record.plugin_id));
+                    }
+                    changes.extend(remote.take_changes().into_iter().map(|change| OwnerChange {
+                        owner: *owner,
+                        change,
+                    }));
+                    continue;
+                }
+            };
+            let shared = instance.access_shared_handler(|s| {
                 (
                     s.callback.swap(false, Ordering::AcqRel),
                     s.restart.swap(false, Ordering::AcqRel),
@@ -422,7 +589,7 @@ impl PluginHost {
             });
             let (callback, restart, gui_closed) = shared;
             if callback {
-                record.instance.call_on_main_thread_callback();
+                instance.call_on_main_thread_callback();
             }
             if restart {
                 restarts.push(*owner);
@@ -430,8 +597,8 @@ impl PluginHost {
             if gui_closed {
                 record.gui_open = false;
             }
-            run_timers(&mut record.instance, now);
-            while let Ok(change) = record.changes.pop() {
+            run_timers(instance, now);
+            while let Ok(change) = queue.pop() {
                 changes.push(OwnerChange {
                     owner: *owner,
                     change,
@@ -477,7 +644,13 @@ impl PluginHost {
                 return true;
             }
             // The processor is gone: now the instance can deactivate and go.
-            record.instance.try_deactivate().is_err() && record.instance.is_active()
+            // Dropping a remote record stops its process.
+            match &mut record.backend {
+                Backend::Local { instance, .. } => {
+                    instance.try_deactivate().is_err() && instance.is_active()
+                }
+                Backend::Remote(_) => false,
+            }
         });
     }
 
@@ -494,14 +667,26 @@ impl PluginHost {
         if record.gui_open {
             return Ok(());
         }
-        let gui = extensions(&record.instance)
+        let instance = match &mut record.backend {
+            Backend::Local { instance, .. } => instance,
+            Backend::Remote(remote) => {
+                return match remote
+                    .request(&Request::OpenWindow(title.to_owned()), STATE_TIMEOUT)?
+                {
+                    Reply::Done => Ok(()),
+                    Reply::Failed(reason) => Err(PluginError::Load(reason)),
+                    _ => Err(PluginError::NoWindow),
+                };
+            }
+        };
+        let gui = extensions(instance)
             .and_then(|e| e.gui)
             .ok_or(PluginError::NoWindow)?;
         let config = GuiConfiguration {
             api_type: GuiApiType::default_for_current_platform().ok_or(PluginError::NoWindow)?,
             is_floating: true,
         };
-        let handle = record.instance.plugin_handle();
+        let handle = instance.plugin_handle();
         if !gui.is_api_supported(&handle, config) {
             return Err(PluginError::NoWindow);
         }
@@ -550,8 +735,61 @@ impl PluginHost {
         .map_err(|e| PluginError::Load(e.to_string()))
     }
 
-    /// Make and start a new instance of `plugin` with the values `params`.
+    /// Make and start a new instance of `plugin` with the values `params`:
+    /// in a plugin process if the plugin is isolated, else in this process.
     fn start(
+        &mut self,
+        owner: Owner,
+        plugin: &PluginRef,
+        params: &[f32],
+        sample_rate: u32,
+        role: Role,
+    ) -> Result<Started, PluginError> {
+        let Some(program) = self.host_program.clone().filter(|_| plugin.isolated) else {
+            return self
+                .start_local(owner, plugin, params, sample_rate, role)
+                .map(Started::Local);
+        };
+        let info = self
+            .catalog
+            .find(&plugin.id)
+            .cloned()
+            .ok_or_else(|| PluginError::NotFound(plugin.id.clone()))?;
+        let key = self.next_key;
+        self.next_key += 1;
+        let mut start = Remote::start(
+            &program,
+            key,
+            self.lag,
+            StartPlugin {
+                info,
+                plugin: plugin.clone(),
+                params: params.to_vec(),
+                sample_rate,
+                instrument: role == Role::Instrument,
+            },
+        )?;
+        let alive = Arc::new(AtomicBool::new(true));
+        start.processor.set_alive(Arc::clone(&alive));
+        self.records.insert(
+            owner,
+            Record {
+                key,
+                plugin_id: plugin.id.clone(),
+                sample_rate,
+                latency: start.processor.latency(),
+                backend: Backend::Remote(Box::new(start.remote)),
+                alive,
+                window: start.window,
+                gui_open: false,
+            },
+        );
+        self.missing.remove(&owner);
+        Ok(Started::Remote(start.processor))
+    }
+
+    /// Make and start a new instance of `plugin` in this process, with the values `params`.
+    pub(crate) fn start_local(
         &mut self,
         owner: Owner,
         plugin: &PluginRef,
@@ -618,9 +856,11 @@ impl PluginHost {
                 plugin_id: plugin.id.clone(),
                 sample_rate,
                 latency: processor.latency(),
-                instance,
+                backend: Backend::Local {
+                    instance,
+                    changes: consumer,
+                },
                 alive,
-                changes: consumer,
                 window,
                 gui_open: false,
             },
@@ -638,13 +878,19 @@ impl PluginHost {
         params: &[f32],
         sample_rate: u32,
         role: Role,
-    ) -> Option<PluginProcessor> {
+    ) -> Option<Started> {
         let plugin = plugin?;
         if let Some(record) = self.records.get(&owner) {
-            let same = record.plugin_id == plugin.id && record.sample_rate == sample_rate;
+            let same = record.plugin_id == plugin.id
+                && record.sample_rate == sample_rate
+                && record.isolated() == (plugin.isolated && self.host_program.is_some());
             if same && record.alive.load(Ordering::Acquire) {
                 // The swap moves the running processor into the new graph.
-                return Some(PluginProcessor::stand_in(record.key, role, record.latency));
+                return Some(Started::Local(PluginProcessor::stand_in(
+                    record.key,
+                    role,
+                    record.latency,
+                )));
             }
             self.retire(owner);
         }
@@ -671,7 +917,8 @@ impl PluginProvider for PluginHost {
             sample_rate,
             Role::Effect,
         ) {
-            Some(processor) => Box::new(processor),
+            Some(Started::Local(processor)) => Box::new(processor),
+            Some(Started::Remote(processor)) => processor,
             None => Box::new(MissingPlugin),
         }
     }
@@ -689,7 +936,8 @@ impl PluginProvider for PluginHost {
             sample_rate,
             Role::Instrument,
         ) {
-            Some(processor) => Box::new(processor),
+            Some(Started::Local(processor)) => Box::new(processor),
+            Some(Started::Remote(processor)) => processor,
             None => Box::new(MissingPlugin),
         }
     }
@@ -880,8 +1128,11 @@ fn close_gui(record: &mut Record) {
     if !record.gui_open {
         return;
     }
-    if let Some(gui) = extensions(&record.instance).and_then(|e| e.gui) {
-        gui.destroy(&record.instance.plugin_handle());
+    // The window of a plugin process closes with the process.
+    if let Backend::Local { instance, .. } = &mut record.backend
+        && let Some(gui) = extensions(instance).and_then(|e| e.gui)
+    {
+        gui.destroy(&instance.plugin_handle());
     }
     record.gui_open = false;
 }

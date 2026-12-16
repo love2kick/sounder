@@ -1219,6 +1219,9 @@ In the window:
 | ◀ and ▶                      | Load the previous or the next preset of the list.     |
 | Save…                        | Save the current plugin state as your preset. A preset with the same name is replaced. |
 | missing (red)                | The plugin is not installed or did not load. Point to it for the reason. |
+| Right-click → Run in own process | Run the plugin in a separate process. A crash or a hang of the plugin then does not stop Sounder. |
+| own process · N dropouts     | The plugin runs in its own process. A dropout is a block that came too late. |
+| crashed (red) and Restart    | The plugin process stopped. Click "Restart" to start it again with its last state. |
 
 - The device panel shows the parameters of a plugin like the parameters of
   a built-in device. Automation and MIDI learn work in the same way.
@@ -1238,6 +1241,25 @@ In the window:
   so nothing is lost when the plugin comes back.
 - A plugin adds 64 frames of latency (see "Plugin host"). The engine
   compensates it like the compressor lookahead.
+
+Plugins in their own process:
+
+- Use this for a plugin that is not stable. Right-click the device box (or
+  the instrument box) and select "Run in own process". The project keeps
+  the setting. The change is one undo step.
+- The plugin then has more latency: one audio callback and one plugin block
+  (about 12 ms at 48 kHz with 512 frames). The engine compensates it.
+- If the plugin crashes or does not answer for 2 seconds, Sounder stops its
+  process and shows "crashed" with the reason. The rest of the project
+  continues to play: the effect passes its input, the instrument is silent.
+- "Restart" starts the plugin again with its last state (Sounder copies the
+  state every 5 seconds). If a parameter value made the crash, change the
+  value before the restart.
+- If the computer is busy, a block can come too late: a dropout. The device
+  box shows the number. Many dropouts make clicks: then use a larger block
+  size in Settings.
+- Console: `isolate <DEVICE>|<TRACK> on|off`, `restartplugin <DEVICE>|<TRACK>`.
+  `fx` shows ", own process" for these devices.
 - A change of the sample rate or a restart of the audio device starts all
   plugins again with their saved state.
 - Each plugin gets the tempo, the song position, the time signature and the
@@ -2010,6 +2032,8 @@ these names:
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
 | `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
+| `isolate <DEVICE> on\|off`, `isolate <TRACK> on\|off` | Run a plugin in its own process, or in the Sounder process. |
+| `restartplugin <DEVICE>`, `restartplugin <TRACK>` | Start a crashed plugin process again with the last state. |
 | `presets <DEVICE>`, `presets <TRACK>` | Show the presets of an effect or of an instrument, with numbers. |
 | `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
 | `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the state of the device as your preset NAME. |

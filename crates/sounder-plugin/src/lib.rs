@@ -4,12 +4,16 @@
 //! - [`PluginHost`] makes plugin instances on the UI thread and gives their
 //!   processors to the render graph (it is a [`sounder_engine::PluginProvider`]).
 //! - [`PluginProcessor`] runs a plugin in the audio thread, block by block.
+//! - [`isolation`] runs a plugin in a separate process, so that a crash of the
+//!   plugin does not stop Sounder.
 //!
-//! The crate uses `clack-host`. The only `unsafe` code is the load of a
-//! plugin file: a plugin is foreign code that Rust cannot check.
+//! The crate uses `clack-host`. The `unsafe` code is the load of a plugin
+//! file (a plugin is foreign code that Rust cannot check) and the map of the
+//! shared memory of a plugin process.
 
 pub mod catalog;
 mod host;
+pub mod isolation;
 mod processor;
 
 use std::path::Path;
@@ -18,6 +22,7 @@ use clack_host::prelude::PluginEntry;
 
 pub use catalog::{Catalog, PluginInfo, SCAN_FLAG, ScanError, Scanner};
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, SounderHost};
+pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
 pub use processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};
 
 /// An error of the plugin host.

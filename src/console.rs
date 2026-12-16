@@ -220,6 +220,8 @@ CLAP plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
   presets <DEVICE>|<TRACK>  Show the presets of an effect or of an instrument.
+  isolate <DEVICE>|<TRACK> on|off  Run a plugin in its own process (a crash does not stop Sounder).
+  restartplugin <DEVICE>|<TRACK>  Start a crashed plugin process again with the last state.
   preset <DEVICE>|<TRACK> <N>  Load preset N of the list.
   savepreset <DEVICE>|<TRACK> <NAME>  Save the device state as a user preset.
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
@@ -442,6 +444,10 @@ pub enum ConsoleCommand {
     InstrumentWindow(TrackId),
     /// Show the presets of a device or an instrument.
     Presets(PluginOwner),
+    /// Run a plugin in its own process or in the Sounder process.
+    Isolate(PluginOwner, bool),
+    /// Start a crashed plugin process again.
+    RestartPlugin(PluginOwner),
     /// Load a preset (a number from 1 in the preset list) into a plugin.
     Preset(PluginOwner, usize),
     /// Save the state of a plugin as a user preset with a name.
@@ -1145,6 +1151,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("window", [track]) => ConsoleCommand::InstrumentWindow(parse_track(track)?),
         ("presets", [owner]) => ConsoleCommand::Presets(parse_plugin_owner(owner)?),
+        ("isolate", [owner, on]) => {
+            ConsoleCommand::Isolate(parse_plugin_owner(owner)?, parse_on_off(on)?)
+        }
+        ("restartplugin", [owner]) => ConsoleCommand::RestartPlugin(parse_plugin_owner(owner)?),
         ("preset", [owner, number]) => {
             ConsoleCommand::Preset(parse_plugin_owner(owner)?, parse_list_number(number)?)
         }
@@ -1507,7 +1517,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
-            | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "preset" | "savepreset"
+            | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "preset" | "savepreset"
             | "importsyx" | "exportsyx" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
@@ -2776,6 +2786,20 @@ mod tests {
         );
         assert!(parse("addplugin 2").is_err());
         assert!(parse("window").is_err());
+        assert_eq!(
+            parse("isolate d4 on"),
+            Ok(Some(ConsoleCommand::Isolate(
+                PluginOwner::Device(DeviceId(4)),
+                true
+            )))
+        );
+        assert_eq!(
+            parse("restartplugin 2"),
+            Ok(Some(ConsoleCommand::RestartPlugin(
+                PluginOwner::Instrument(TrackId(2))
+            )))
+        );
+        assert!(parse("isolate d4").is_err());
         assert_eq!(
             parse("browse round bass"),
             Ok(Some(ConsoleCommand::Browse("round bass".into())))

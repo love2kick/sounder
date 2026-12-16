@@ -509,6 +509,17 @@ fn handle_line(controller: &mut Controller, line: &str, quit_warned: &mut bool) 
         ConsoleCommand::DeviceWindow(id) => {
             controller.open_plugin_window(sounder_plugin::Owner::Device(id))
         }
+        ConsoleCommand::Isolate(owner, on) => controller.set_plugin_isolated(owner, on).map(|()| {
+            let place = if on {
+                "its own process"
+            } else {
+                "the Sounder process"
+            };
+            println!("The plugin runs in {place}.");
+        }),
+        ConsoleCommand::RestartPlugin(owner) => controller
+            .restart_plugin(owner)
+            .map(|()| println!("The plugin starts again.")),
         ConsoleCommand::Presets(owner) => {
             let list = controller.presets(owner);
             if list.is_empty() {

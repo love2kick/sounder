@@ -1188,6 +1188,7 @@ mod tests {
             }],
             state: Some(vec![9, 8, 7, 0, 255]),
             favorites: Vec::new(),
+            isolated: false,
         };
         let mut project = Project::new();
         let track = project.add_midi_track(

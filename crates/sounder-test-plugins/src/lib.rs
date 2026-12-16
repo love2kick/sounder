@@ -1,13 +1,16 @@
 //! CLAP test plugins of Sounder.
 //!
 //! The tests and the live checks of the plugin host use these plugins, because
-//! the build machine has no CLAP plugins. One entry has two plugins:
+//! the build machine has no CLAP plugins. One entry has three plugins:
 //!
 //! - [`GAIN_ID`]: a stereo gain effect with a mute switch. It delays the
 //!   signal by [`GAIN_LATENCY`] frames and reports this latency.
 //! - [`SINE_ID`]: a polyphonic sine instrument with a volume and a release time.
 //!   For the transport tests, the parameter [`SINE_PARAM_TEMPO_PITCH`] plays
 //!   all notes at a pitch in Hz that is the tempo of the host transport.
+//! - [`FAULT_ID`]: an effect that passes the signal through, and stops its
+//!   process or hangs on request ([`FAULT_PARAM_FAULT`]). Use it only in a
+//!   separate plugin process.
 //!
 //! Both plugins save their parameter values with the state extension. Build
 //! the crate (`cargo build -p sounder-test-plugins`) and copy
@@ -45,6 +48,19 @@ pub const GAIN_ID: &str = "org.sounder.test.gain";
 
 /// The ID of the sine instrument.
 pub const SINE_ID: &str = "org.sounder.test.sine";
+
+/// The ID of the fault effect.
+pub const FAULT_ID: &str = "org.sounder.test.fault";
+
+/// The parameter ID of the fault effect: 0 passes the signal, 1 stops the
+/// process at once like a crash, 2 hangs in the audio thread.
+///
+/// The "crash" is an exit with [`FAULT_EXIT_CODE`], not `abort`: an abort
+/// would leave a core dump in the system for each test run.
+pub const FAULT_PARAM_FAULT: u32 = 1;
+
+/// The exit code of the process when the fault effect "crashes".
+pub const FAULT_EXIT_CODE: i32 = 70;
 
 /// The latency of the gain effect in frames.
 pub const GAIN_LATENCY: u32 = 16;
@@ -119,6 +135,15 @@ const SINE_PARAMS: [ParamSpec; 3] = [
         stepped: true,
     },
 ];
+
+const FAULT_PARAMS: [ParamSpec; 1] = [ParamSpec {
+    id: FAULT_PARAM_FAULT,
+    name: "Fault",
+    min: 0.0,
+    max: 2.0,
+    default: 0.0,
+    stepped: true,
+}];
 
 /// Parameter values that the main thread and the audio thread share.
 pub struct Params {
@@ -413,6 +438,77 @@ impl PluginAudioProcessorParams for GainProcessor<'_> {
     }
 }
 
+// --- Fault effect ---
+
+/// The fault effect.
+pub struct FaultPlugin;
+
+impl Plugin for FaultPlugin {
+    type AudioProcessor<'a> = FaultProcessor<'a>;
+    type Shared<'a> = Params;
+    type MainThread<'a> = MainThread<'a>;
+
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&Params>) {
+        builder
+            .register::<PluginAudioPorts>()
+            .register::<PluginParams>()
+            .register::<PluginState>();
+    }
+}
+
+/// The audio processor of the fault effect.
+pub struct FaultProcessor<'a> {
+    params: &'a Params,
+}
+
+impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a> {
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &MainThread<'a>,
+        shared: &'a Params,
+        _config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        Ok(Self { params: shared })
+    }
+
+    fn process(
+        &mut self,
+        _process: Process,
+        mut audio: Audio,
+        events: Events,
+    ) -> Result<ProcessStatus, PluginError> {
+        self.params.apply(events.input);
+        match self.params.get(FAULT_PARAM_FAULT).unwrap_or(0.0).round() as u32 {
+            1 => std::process::exit(FAULT_EXIT_CODE),
+            2 => loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            },
+            _ => {}
+        }
+        let mut port = audio
+            .port_pair(0)
+            .ok_or(PluginError::Message("no audio port"))?;
+        let mut channels = port
+            .channels()?
+            .into_f32()
+            .ok_or(PluginError::Message("no 32-bit audio"))?;
+        for pair in channels.iter_mut().take(2) {
+            match pair {
+                ChannelPair::InputOutput(input, output) => output.copy_from_slice(input),
+                ChannelPair::OutputOnly(buffer) => buffer.fill(0.0),
+                ChannelPair::InPlace(_) | ChannelPair::InputOnly(_) => {}
+            }
+        }
+        Ok(ProcessStatus::Continue)
+    }
+}
+
+impl PluginAudioProcessorParams for FaultProcessor<'_> {
+    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+        self.params.apply(input);
+    }
+}
+
 // --- Sine instrument ---
 
 /// The sine instrument.
@@ -582,21 +678,23 @@ impl PluginAudioProcessorParams for SineProcessor<'_> {
 
 // --- Entry ---
 
-/// The plugin factory with both test plugins.
+/// The plugin factory with the test plugins.
 pub struct TestFactory {
     gain: PluginDescriptor,
     sine: PluginDescriptor,
+    fault: PluginDescriptor,
 }
 
 impl PluginFactoryImpl for TestFactory {
     fn plugin_count(&self) -> u32 {
-        2
+        3
     }
 
     fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
         match index {
             0 => Some(&self.gain),
             1 => Some(&self.sine),
+            2 => Some(&self.fault),
             _ => None,
         }
     }
@@ -632,6 +730,19 @@ impl PluginFactoryImpl for TestFactory {
                     })
                 },
             ))
+        } else if plugin_id == self.fault.id()? {
+            Some(PluginInstance::new::<FaultPlugin>(
+                host_info,
+                &self.fault,
+                |_| Ok(Params::new(&FAULT_PARAMS)),
+                |_, params| {
+                    Ok(MainThread {
+                        params,
+                        latency: 0,
+                        has_input: true,
+                    })
+                },
+            ))
         } else {
             None
         }
@@ -653,8 +764,12 @@ impl Entry for TestEntry {
             .with_vendor("Sounder")
             .with_version("1.0.0")
             .with_features([c"instrument", c"synthesizer"]);
+        let fault = PluginDescriptor::new(FAULT_ID, "Sounder Test Fault")
+            .with_vendor("Sounder")
+            .with_version("1.0.0")
+            .with_features([c"audio-effect", c"stereo"]);
         Ok(Self {
-            factory: PluginFactoryWrapper::new(TestFactory { gain, sine }),
+            factory: PluginFactoryWrapper::new(TestFactory { gain, sine, fault }),
         })
     }
 

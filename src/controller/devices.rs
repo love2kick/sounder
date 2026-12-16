@@ -347,7 +347,7 @@ impl Controller {
         }
     }
 
-    fn plugin_ref_mut(&mut self, owner: Owner) -> Option<&mut PluginRef> {
+    pub(super) fn plugin_ref_mut(&mut self, owner: Owner) -> Option<&mut PluginRef> {
         match owner {
             Owner::Device(id) => self.project.device_mut(id)?.plugin.as_mut(),
             Owner::Instrument(track) => self
@@ -744,6 +744,7 @@ mod tests {
             params,
             state: None,
             favorites: Vec::new(),
+            isolated: false,
         };
         let id = controller
             .project

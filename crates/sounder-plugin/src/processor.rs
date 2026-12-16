@@ -154,6 +154,38 @@ impl PluginProcessor {
         self.active.is_some()
     }
 
+    /// Set the frame inside the block for the events that follow. The plugin
+    /// process uses this: it gets whole blocks with events at their frames.
+    pub(crate) fn set_event_frame(&mut self, frame: usize) {
+        self.position = frame.min(BLOCK_FRAMES - 1);
+    }
+
+    /// Run one whole block at once, in the plugin process.
+    ///
+    /// `input` and `output` have [`BLOCK_FRAMES`] frames for each side.
+    /// `transport` is the transport at the first frame. The events since the
+    /// last block go to the plugin with this block. A stand-in gives silence.
+    pub(crate) fn run_whole_block(
+        &mut self,
+        input: [&[f32]; 2],
+        output: [&mut [f32]; 2],
+        transport: Option<&TransportInfo>,
+    ) {
+        self.position = 0;
+        let [out_left, out_right] = output;
+        let Some(active) = &mut self.active else {
+            out_left.fill(0.0);
+            out_right.fill(0.0);
+            return;
+        };
+        active.transport = transport.map(clap_transport);
+        active.input[0].copy_from_slice(input[0]);
+        active.input[1].copy_from_slice(input[1]);
+        active.run_block();
+        out_left.copy_from_slice(&active.output[0]);
+        out_right.copy_from_slice(&active.output[1]);
+    }
+
     /// Process one frame: give the output of the frame one block ago.
     fn step(&mut self, left: f32, right: f32) -> (f32, f32) {
         let Some(active) = &mut self.active else {

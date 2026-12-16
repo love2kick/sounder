@@ -1,6 +1,6 @@
 [package]
 name = "sounder-test-plugins"
-description = "CLAP test plugins of Sounder: a gain effect and a sine instrument."
+description = "CLAP test plugins of Sounder: a gain effect, a sine instrument and a fault effect."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

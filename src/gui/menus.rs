@@ -683,7 +683,8 @@ pub fn is_midi_track(controller: &Controller, target: ChannelTarget) -> bool {
     }
 }
 
-/// Show "Show plugin window" if the owner has a running plugin with a window.
+/// Show "Show plugin window" if the owner has a running plugin with a window,
+/// and the "Run in own process" switch for a plugin.
 fn plugin_window_item(
     ui: &mut Ui,
     controller: &Controller,
@@ -694,6 +695,17 @@ fn plugin_window_item(
     if running && controller.plugin_has_window(owner) && ui.button("Show plugin window").clicked() {
         actions.push(Action::OpenPluginWindow(owner));
         ui.close();
+    }
+    if controller.plugin_status(owner).is_some() {
+        let mut isolated = controller.plugin_isolated(owner);
+        if ui
+            .checkbox(&mut isolated, "Run in own process")
+            .hint("A crash or a hang of the plugin then does not stop Sounder. Adds one block of latency.")
+            .clicked()
+        {
+            actions.push(Action::SetPluginIsolated(owner, isolated));
+            ui.close();
+        }
     }
 }
 
