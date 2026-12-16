@@ -783,6 +783,29 @@ pub enum ConsoleCommand {
     Quit,
 }
 
+impl ConsoleCommand {
+    /// Give the files and folders that the command reads or writes.
+    pub fn paths(&self) -> Vec<&std::path::Path> {
+        match self {
+            Self::Load(path)
+            | Self::ImportSysex(_, path)
+            | Self::ExportSysex(_, path)
+            | Self::AddClip(_, _, path)
+            | Self::LoadSlot(_, _, path)
+            | Self::ExportMidi(_, path)
+            | Self::LoadKit(_, path)
+            | Self::SaveKit(_, path)
+            | Self::Sample(_, _, path)
+            | Self::Open(path)
+            | Self::Collect(path)
+            | Self::Relink(_, path)
+            | Self::Save(Some(path)) => vec![path.as_path()],
+            Self::Export(request) => vec![request.path.as_path()],
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// A scene for a console command: a scene number, the selected scene, or a selection move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneChoice {
@@ -2057,7 +2080,7 @@ fn parse_pad(value: &str) -> Result<usize, String> {
 
 /// Read an instrument: `synth`, `classic` (the first synth), `sampler`,
 /// `drums`, `rack`, or `none` for no instrument.
-fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
+pub fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
     match value {
         "none" => Ok(None),
         "synth" => Ok(Some(InstrumentKind::Synth2)),
@@ -2339,7 +2362,7 @@ fn parse_clip_ref(value: &str) -> Result<ClipRef, String> {
 }
 
 /// Read an automation owner: a track (`3`) or a slot (`TRACK:SCENE`, like `10:2`).
-fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
+pub fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
     match value.split_once(':') {
         Some((track, scene)) => Ok(AutomationOwner::Slot(
             parse_track(track)?,
@@ -2363,7 +2386,7 @@ fn parse_automation_target(value: &str) -> Result<AutomationTarget, String> {
 }
 
 /// Read an automation value: a number, a gain in dB (`-6db`), or `on` and `off` (1 and 0).
-fn parse_automation_value(value: &str) -> Result<f32, String> {
+pub fn parse_automation_value(value: &str) -> Result<f32, String> {
     match value {
         "on" => return Ok(1.0),
         "off" => return Ok(0.0),
@@ -2577,7 +2600,7 @@ fn parse_tempo(value: &str) -> Result<f64, String> {
     Ok(bpm)
 }
 
-fn parse_signature(value: &str) -> Result<TimeSignature, String> {
+pub fn parse_signature(value: &str) -> Result<TimeSignature, String> {
     let message =
         || format!("`{value}` is not a correct time signature. Type for example `4/4` or `6/8`.");
     let (numerator, denominator) = value.split_once('/').ok_or_else(message)?;

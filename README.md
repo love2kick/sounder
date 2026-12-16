@@ -78,6 +78,9 @@ Quick start:
   starts each new project.
 - Export (Ctrl+Shift+R) to WAV or FLAC, with dither, for a bar range, as
   stems or as one file for each session clip.
+- AI agents use Sounder through MCP: `sounder --mcp` (no window, standard
+  input and output), or Settings → Agents → "Allow MCP connections" (HTTP on
+  `127.0.0.1` with a token). See "Use Sounder with an AI agent" in the user guide.
 
 ### Synth plugins
 
@@ -614,6 +617,41 @@ wait. Thus the default is 0 workers (Settings: "Worker threads").
   let go. The engine plays the buffer once with a 5 ms fade in and out,
   before the output limiter, at about -3 dB.
 
+### MCP server for agents
+
+The module `src/mcp` is an MCP server with `rmcp` (Apache-2.0, the official
+Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
+
+1. The server runs on its own thread with a current-thread Tokio runtime:
+   `mcp::stdio` (`--mcp`) or `mcp::server::HttpServer` (the window). It never
+   touches the project. `SounderServer` sends each tool call as an
+   `mcp::Call` through a channel to the thread that owns the `Controller`,
+   and waits for the answer on a `oneshot` channel.
+2. `mcp::agent::Agent::handle` runs on the controller thread: each frame of
+   the window (`gui::agents`), or a 20 ms loop in `--mcp`. The tools make the
+   same controller calls as the window and the console. `console` parses a
+   console line and runs `console_app::execute`. After a call,
+   `Controller::squash_history` makes one undo step "Agent: <tool>" from all
+   steps of the call.
+3. `render` takes `Controller::export_task` (the same export as the window)
+   and runs it with the analysis (`mcp::analysis`) in a worker thread, so the
+   window does not wait. The loudness is `sounder_dsp::analysis::integrated_loudness`
+   (BS.1770 K-weighting and gates).
+4. `--mcp` moves the standard output to a new file descriptor for the MCP
+   messages and puts a pipe in its place (`libc::dup`, `pipe`, `dup2`). A
+   thread copies the pipe to the standard error and keeps the lines for the
+   answer of `console`. Thus `println!` and the log cannot break the protocol.
+5. Safety: `mcp::paths::Roots` checks each path (no `..`, the real path must
+   be in the project folder, the data folder or an allowed folder). The
+   console tool checks the paths of the command (`ConsoleCommand::paths`) and
+   refuses `rescan` and `quit`. HTTP listens on `127.0.0.1` only, needs the
+   bearer token (constant-time compare), and refuses requests with an
+   `Origin` header (no calls from web pages). The `rmcp` config accepts only
+   loopback host names (DNS rebinding).
+6. The tool schemas come from the input types (`schemars`). The test
+   `tool_schemas_match_snapshot` compares them with `src/mcp/tools.snapshot.json`:
+   a change of the agent interface must be on purpose.
+
 ### Plugin host
 
 The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0).
@@ -919,6 +957,9 @@ for the engine without an audio device.
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
+| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
+| `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/project_io.rs`   | Data folder, autosave paths, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
 | `src/demo.rs`         | Finds the demo folder                         |

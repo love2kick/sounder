@@ -1,0 +1,249 @@
+//! The MCP server from the side of an agent: an `rmcp` client starts
+//! `sounder --mcp --no-audio`, makes a song, renders it and reads the analysis.
+//! The safety limits are tested through the same client.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use rmcp::model::{CallToolRequestParams, CallToolResult, ReadResourceRequestParams};
+use rmcp::service::RunningService;
+use rmcp::transport::{ConfigureCommandExt, TokioChildProcess};
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Value, json};
+
+type Client = RunningService<RoleClient, ()>;
+
+/// Make an empty home folder for one test, so the test does not touch the user files.
+fn home(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sounder-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("make the home folder");
+    dir
+}
+
+async fn start(home: &Path) -> Client {
+    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_sounder")).configure(|cmd| {
+        cmd.args(["--mcp", "--no-audio"])
+            .env("HOME", home)
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("RUST_LOG", "warn")
+            .env_remove("CLAP_PATH");
+    });
+    let (transport, _) = TokioChildProcess::builder(command)
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start sounder --mcp");
+    ().serve(transport).await.expect("start the MCP session")
+}
+
+/// Call a tool and give the result.
+async fn call(client: &Client, tool: &str, args: Value) -> CallToolResult {
+    let Value::Object(args) = args else {
+        panic!("the arguments must be an object");
+    };
+    client
+        .call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(args))
+        .await
+        .expect("call the tool")
+}
+
+/// Give the text of a result.
+fn text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect()
+}
+
+/// Call a tool that must work and give its JSON result.
+async fn ok(client: &Client, tool: &str, args: Value) -> Value {
+    let result = call(client, tool, args).await;
+    assert_ne!(result.is_error, Some(true), "{tool}: {}", text(&result));
+    let value: Value = serde_json::from_str(&text(&result)).unwrap_or(Value::String(text(&result)));
+    // A result with messages has the value in `result`.
+    match value.get("result") {
+        Some(inner) if value.get("messages").is_some() => inner.clone(),
+        _ => value,
+    }
+}
+
+/// Call a tool that must fail and give the error text.
+async fn fails(client: &Client, tool: &str, args: Value) -> String {
+    let result = call(client, tool, args).await;
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "{tool} did not fail: {}",
+        text(&result)
+    );
+    text(&result)
+}
+
+fn notes(list: &[(u8, f64, f64)]) -> Value {
+    json!(
+        list.iter()
+            .map(
+                |(pitch, start, length)| json!({ "pitch": pitch, "start": start, "length": length })
+            )
+            .collect::<Vec<_>>()
+    )
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn agent_makes_renders_and_hears_a_song() {
+    let home = home("song");
+    let client = start(&home).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    for name in [
+        "project_info",
+        "notes_write",
+        "render",
+        "console",
+        "screenshot",
+    ] {
+        assert!(tools.iter().any(|t| t.name == name), "{name}");
+    }
+
+    ok(&client, "transport", json!({ "tempo": 120.0 })).await;
+    let drums = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "midi", "instrument": "drums", "name": "Beat" }),
+    )
+    .await;
+    let drums = drums["track"].as_u64().unwrap();
+    let clip = ok(
+        &client,
+        "clip_create",
+        json!({ "track": drums, "bar": 1, "bars": 1 }),
+    )
+    .await;
+    let beat: Vec<(u8, f64, f64)> = (0..4).map(|b| (36, f64::from(b), 0.25)).collect();
+    ok(
+        &client,
+        "notes_write",
+        json!({ "clip": clip["clip"], "notes": notes(&beat) }),
+    )
+    .await;
+
+    let synth = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "midi", "instrument": "synth" }),
+    )
+    .await;
+    let synth = synth["track"].as_u64().unwrap();
+    let lead = ok(
+        &client,
+        "clip_create",
+        json!({ "track": synth, "bar": 1, "bars": 1, "name": "Lead" }),
+    )
+    .await;
+    ok(
+        &client,
+        "notes_write",
+        json!({ "clip": lead["clip"], "notes": notes(&[(57, 0.0, 4.0)]) }),
+    )
+    .await;
+    let set = ok(
+        &client,
+        "param_set",
+        json!({ "track": synth, "param": "Volume", "value": "-6 dB" }),
+    )
+    .await;
+    assert!(set["text"].as_str().unwrap().contains("dB"), "{set}");
+
+    let read = ok(&client, "notes_read", json!({ "clip": clip["clip"] })).await;
+    assert_eq!(read["notes"].as_array().unwrap().len(), 4);
+    assert_eq!(read["notes"][1]["start"], json!(1.0));
+
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(info["undo"][0], json!("Agent: param_set"));
+
+    let render = ok(
+        &client,
+        "render",
+        json!({ "range": "1-1", "tail_seconds": 1.0 }),
+    )
+    .await;
+    let analysis = &render["files"][0]["analysis"];
+    assert!(analysis["peak_dbfs"].as_f64().unwrap() > -40.0, "{render}");
+    assert!(analysis["peak_dbfs"].as_f64().unwrap() <= 0.0, "{render}");
+    assert!(analysis["onset_count"].as_u64().unwrap() >= 3, "{render}");
+    assert!(
+        (analysis["seconds"].as_f64().unwrap() - 3.0).abs() < 0.1,
+        "{render}"
+    );
+    let file = PathBuf::from(render["files"][0]["file"].as_str().unwrap());
+    assert!(file.starts_with(home.join("data")), "{}", file.display());
+
+    // The console gives its printed answer.
+    let tracks = ok(&client, "console", json!({ "line": "tracks" })).await;
+    assert!(tracks.as_str().unwrap().contains("Beat"), "{tracks}");
+
+    // Undo takes back one whole tool call.
+    ok(&client, "undo", json!({})).await;
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["undo"][0], json!("Agent: notes_write"));
+
+    let help = client
+        .read_resource(ReadResourceRequestParams::new("sounder://console-help"))
+        .await
+        .unwrap();
+    assert!(!help.contents.is_empty());
+
+    let saved = ok(&client, "project_save", json!({})).await;
+    assert!(PathBuf::from(saved["saved"].as_str().unwrap()).is_file());
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn safety_limits_hold() {
+    let home = home("safety");
+    let client = start(&home).await;
+
+    let outside = fails(&client, "project_open", json!({ "path": "/etc/passwd" })).await;
+    assert!(outside.contains("does not let agents"), "{outside}");
+    let parent = fails(
+        &client,
+        "analyze_file",
+        json!({ "path": "../../etc/hosts" }),
+    )
+    .await;
+    assert!(parent.contains(".."), "{parent}");
+    let load = fails(&client, "console", json!({ "line": "load /etc/hosts" })).await;
+    assert!(load.contains("does not let agents"), "{load}");
+    let scan = fails(&client, "console", json!({ "line": "rescan" })).await;
+    assert!(scan.contains("plugin scan"), "{scan}");
+    fails(&client, "console", json!({ "line": "quit" })).await;
+    fails(&client, "screenshot", json!({})).await;
+
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let clip = ok(
+        &client,
+        "clip_create",
+        json!({ "track": track["track"], "bar": 1 }),
+    )
+    .await;
+    let many: Vec<(u8, f64, f64)> = (0..1001).map(|i| (60, f64::from(i) * 0.01, 0.01)).collect();
+    let too_many = fails(
+        &client,
+        "notes_write",
+        json!({ "clip": clip["clip"], "notes": notes(&many) }),
+    )
+    .await;
+    assert!(too_many.contains("1000"), "{too_many}");
+    let long = fails(&client, "render", json!({ "range": "1-400" })).await;
+    assert!(long.contains("At most 600"), "{long}");
+    let unknown = fails(&client, "transport", json!({ "speed": 2 })).await;
+    assert!(unknown.contains("Incorrect input"), "{unknown}");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}

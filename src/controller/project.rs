@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, LoopRange};
+use sounder_io::import::ImportOptions;
 use sounder_model::{
     ClipModel, LoadedProject, Project, ProjectFile, SlotClip, TimelineContent, TransportFile,
     project_file::write_atomic,
@@ -358,6 +359,25 @@ impl Controller {
         if self.file.export.is_some() {
             return Err("An export runs already.".into());
         }
+        let progress = Arc::new(AtomicU32::new(0));
+        let (tx, rx) = mpsc::channel();
+        let task = self.export_task(request, Arc::clone(&progress));
+        thread::spawn(move || {
+            // The receiver is gone only when Sounder stops.
+            let _ = tx.send(task());
+        });
+        self.file.export = Some(ExportJob { progress, done: rx });
+        self.notice(NoticeKind::Info, "Export started.".into());
+        Ok(())
+    }
+
+    /// Give an export of the current project as a task for a worker thread.
+    /// The task writes the progress from 0 to 1 into `progress`.
+    pub fn export_task(
+        &mut self,
+        request: ExportRequest,
+        progress: Arc<AtomicU32>,
+    ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         // The export plugins start from the current plugin states.
         self.store_plugin_states();
@@ -365,25 +385,16 @@ impl Controller {
         let plugins = self.plugins.catalog().clone();
         let settings = self.settings;
         let options = self.importer.options(rate);
-        let progress = Arc::new(AtomicU32::new(0));
-        let (tx, rx) = mpsc::channel();
-        let worker_progress = Arc::clone(&progress);
-        thread::spawn(move || {
-            let result = project_io::export(
-                &project,
-                &settings,
-                &request,
-                rate,
-                &plugins,
-                &options,
-                &worker_progress,
-            );
-            // The receiver is gone only when Sounder stops.
-            let _ = tx.send(result);
-        });
-        self.file.export = Some(ExportJob { progress, done: rx });
-        self.notice(NoticeKind::Info, "Export started.".into());
-        Ok(())
+        move || {
+            project_io::export(
+                &project, &settings, &request, rate, &plugins, &options, &progress,
+            )
+        }
+    }
+
+    /// The import options of the disk thread for audio at `sample_rate` Hz.
+    pub fn import_options(&self, sample_rate: u32) -> ImportOptions {
+        self.importer.options(sample_rate)
     }
 
     // --- Internal ---

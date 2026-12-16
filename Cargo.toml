@@ -46,9 +46,19 @@ memmap2 = "0.9.12"
 rtrb = "0.4.1"
 ron = "0.12.3"
 rubato = "5.1.1"
+rmcp = { version = "3.15.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = "1.0.157"
+schemars = "1.2.3"
 symphonia = { version = "0.6.1", features = ["aac", "aiff", "alac", "isomp4", "mp3"] }
 thiserror = "2.0.21"
+tokio = "1.54.2"
+hyper = "1.13.1"
+hyper-util = "0.1.22"
+http-body-util = "0.1.5"
+bytes = "1.12.2"
+tower-service = "0.3.3"
+libc = "0.2.191"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
@@ -84,6 +94,16 @@ sounder-fm6.workspace = true
 anyhow.workspace = true
 rtrb.workspace = true
 assert_no_alloc.workspace = true
+base64.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+rmcp = { workspace = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
+schemars.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "net", "io-std", "fs", "time", "macros"] }
+tower-service.workspace = true
 clap.workspace = true
 eframe.workspace = true
 midly.workspace = true
@@ -93,6 +113,13 @@ ron.workspace = true
 serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+tokio = { workspace = true, features = ["rt", "macros", "process"] }
 
 [lints]
 workspace = true

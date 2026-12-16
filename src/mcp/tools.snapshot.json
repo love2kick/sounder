@@ -1,0 +1,1071 @@
+[
+  {
+    "name": "project_info",
+    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the file and the undo history. Call it first.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "No input.",
+      "title": "NoArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_new",
+    "description": "Start a new empty project. The old project closes without a save.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "No input.",
+      "title": "NoArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_open",
+    "description": "Open a project file (`.sounder`).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A file path.",
+      "properties": {
+        "path": {
+          "description": "The path. A relative path is in the project folder (or the agent folder of a new project).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "PathArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_save",
+    "description": "Save the project. A new project without a path goes into the agent folder of Sounder.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `project_save`.",
+      "properties": {
+        "path": {
+          "description": "The new path of the project file (`.sounder`). Leave it out to save to the current file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "SaveArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Undo the last change. A tool call is one undo step.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "No input.",
+      "title": "NoArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "redo",
+    "description": "Do the last undone change again.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "No input.",
+      "title": "NoArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transport",
+    "description": "Play or stop, and set the tempo, the time signature, the position, the loop and the metronome.",
+    "inputSchema": {
+      "$defs": {
+        "PlayAction": {
+          "description": "Play or stop.",
+          "oneOf": [
+            {
+              "const": "play",
+              "description": "Start to play from the current position.",
+              "type": "string"
+            },
+            {
+              "const": "stop",
+              "description": "Stop.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `transport`. Each field is optional: only the given fields change.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Play or stop."
+        },
+        "bar": {
+          "description": "Go to the start of this bar (1 is the first bar).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "loop_bars": {
+          "description": "The length of the loop in bars.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "loop_enabled": {
+          "description": "Turn the loop on or off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "loop_start_bar": {
+          "description": "The first bar of the loop.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "metronome": {
+          "description": "Turn the metronome on or off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "signature": {
+          "description": "The time signature, for example `4/4` or `6/8`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tempo": {
+          "description": "The tempo in BPM (20 to 999).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "TransportArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "track_add",
+    "description": "Add an audio or MIDI track. Gives the track number.",
+    "inputSchema": {
+      "$defs": {
+        "TrackKind": {
+          "description": "The kind of a new track.",
+          "oneOf": [
+            {
+              "const": "audio",
+              "description": "An audio track.",
+              "type": "string"
+            },
+            {
+              "const": "midi",
+              "description": "A MIDI track with an instrument.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `track_add`.",
+      "properties": {
+        "instrument": {
+          "description": "The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,\n`rack`, or a browser key such as `plugin:org.sounder.mono`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TrackKind",
+          "description": "The kind of the track."
+        },
+        "name": {
+          "description": "The name of the track.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "TrackAddArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "track_remove",
+    "description": "Remove a track with its clips and devices.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A track.",
+      "properties": {
+        "track": {
+          "description": "The track number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "TrackArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "track_set",
+    "description": "Change the name, mute, solo, arm, volume or pan of a track.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `track_set`. Only the given fields change.",
+      "properties": {
+        "arm": {
+          "description": "Arm the track for recording.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mute": {
+          "description": "Mute the track.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The new name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pan": {
+          "description": "The pan from -1 (left) to 1 (right).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "solo": {
+          "description": "Solo the track.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "volume_db": {
+          "description": "The volume in dB (-70 to 6).",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "TrackSetArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "clip_create",
+    "description": "Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). Gives the clip.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `clip_create`.",
+      "properties": {
+        "bar": {
+          "description": "Put the clip on the timeline at the start of this bar (1 is the first bar).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bars": {
+          "description": "The length in bars (default 1).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name of the clip.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "Put the clip in the session slot of this scene (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The MIDI track.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "ClipCreateArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "notes_read",
+    "description": "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A clip: a timeline clip (`clip`) or a session slot (`track` and `scene`).",
+      "properties": {
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "ClipArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "notes_write",
+    "description": "Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. At most 1000 notes.",
+    "inputSchema": {
+      "$defs": {
+        "NoteArgs": {
+          "additionalProperties": false,
+          "description": "One note. Times are in beats (quarter notes) from the clip start.",
+          "properties": {
+            "chance": {
+              "description": "The chance in percent (1 to 100) that the note plays at each pass (default 100).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "length": {
+              "description": "The length in beats.",
+              "format": "double",
+              "type": "number"
+            },
+            "muted": {
+              "description": "Mute the note.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "pitch": {
+              "description": "The MIDI note number (60 is C4, 36 is the first drum pad).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start": {
+              "description": "The start in beats from the clip start.",
+              "format": "double",
+              "type": "number"
+            },
+            "velocity": {
+              "description": "The velocity from 1 to 127 (default 100).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "pitch",
+            "start",
+            "length"
+          ],
+          "type": "object"
+        },
+        "NotesMode": {
+          "description": "How `notes_write` changes the notes.",
+          "oneOf": [
+            {
+              "const": "replace",
+              "description": "Remove all notes, then add the given notes.",
+              "type": "string"
+            },
+            {
+              "const": "add",
+              "description": "Add the given notes to the notes of the clip.",
+              "type": "string"
+            },
+            {
+              "const": "remove",
+              "description": "Remove the notes with the given indices (from `notes_read`).",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `notes_write`.",
+      "properties": {
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "indices": {
+          "default": [],
+          "description": "The indices of the notes to remove (for `remove`).",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/$defs/NotesMode",
+          "description": "How the notes change (default `replace`)."
+        },
+        "notes": {
+          "description": "The notes to add (for `replace` and `add`). At most 1000.",
+          "items": {
+            "$ref": "#/$defs/NoteArgs"
+          },
+          "type": "array"
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "NotesWriteArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "launch",
+    "description": "Launch a scene, or the slot of one track in a scene, in the Session view.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `launch`.",
+      "properties": {
+        "scene": {
+          "description": "The scene (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "track": {
+          "description": "Launch only the slot of this track. Leave it out to launch the whole scene.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scene"
+      ],
+      "title": "LaunchArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "stop_clips",
+    "description": "Stop the session clips of one track or of all tracks.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `stop_clips`.",
+      "properties": {
+        "track": {
+          "description": "Stop only this track. Leave it out to stop all session clips.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "StopArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_search",
+    "description": "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `browser_search`.",
+      "properties": {
+        "category": {
+          "description": "Only this category: `instruments`, `midi_effects`, `audio_effects`, `plugins`,\n`presets`, `kits` or `samples`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "The most entries in the result (default 50, at most 200).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "query": {
+          "default": "",
+          "description": "Words that the name, the group or the tags must contain, for example `bass` or `reverb`.\nEmpty gives all entries.",
+          "type": "string"
+        }
+      },
+      "title": "BrowserArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "device_add",
+    "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `device_add`.",
+      "properties": {
+        "channel": {
+          "description": "A return track (`r1`) or `master` instead of a track.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The browser key of the item (from `browser_search`), for example `effect:reverb`,\n`instrument:drums` or `preset:...`.",
+          "type": "string"
+        },
+        "pad": {
+          "description": "Put a sample or an effect on this drum pad of `track` (1 is the first pad).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "position": {
+          "description": "The position in the device chain (1 is the first). Leave it out for the end.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "replace_device": {
+          "description": "Replace this device (hot-swap), or load a preset into it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "Put a sample into the session slot of this scene of `track`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track. An instrument replaces the instrument of a MIDI track.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "DeviceAddArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "device_remove",
+    "description": "Remove a device.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A device.",
+      "properties": {
+        "bypass": {
+          "description": "For `device_bypass`: turn the bypass on (the device does nothing) or off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "The device number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "title": "DeviceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "device_bypass",
+    "description": "Turn the bypass of a device on or off.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A device.",
+      "properties": {
+        "bypass": {
+          "description": "For `device_bypass`: turn the bypass on (the device does nothing) or off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "The device number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "title": "DeviceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "params_read",
+    "description": "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The owner of parameters: a device, or the instrument of a track.",
+      "properties": {
+        "device": {
+          "description": "The device number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of the instrument (when `device` is not given).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "ParamsArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "param_set",
+    "description": "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `param_set`.",
+      "properties": {
+        "device": {
+          "description": "The device number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "param": {
+          "description": "The parameter name (for example `Cutoff`) or number (1 is the first).",
+          "type": "string"
+        },
+        "track": {
+          "description": "The track of the instrument (when `device` is not given).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The value: a number in the unit of the parameter, or a text with the unit,\nfor example `800 Hz`, `-6 dB` or `Saw`."
+        }
+      },
+      "required": [
+        "param",
+        "value"
+      ],
+      "title": "ParamSetArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "automation_read",
+    "description": "Give the points of an automation lane in beats.",
+    "inputSchema": {
+      "$defs": {
+        "PointArgs": {
+          "additionalProperties": false,
+          "description": "One automation point.",
+          "properties": {
+            "beat": {
+              "description": "The time in beats from the song start (or the clip start for a slot).",
+              "format": "double",
+              "type": "number"
+            },
+            "value": {
+              "description": "The value in the unit of the target: a gain for volume (or a text `-6db`),\n-1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device parameter."
+            }
+          },
+          "required": [
+            "beat",
+            "value"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `automation_read` and `automation_write`.",
+      "properties": {
+        "owner": {
+          "description": "The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.",
+          "type": "string"
+        },
+        "points": {
+          "description": "For `automation_write`: the points to add.",
+          "items": {
+            "$ref": "#/$defs/PointArgs"
+          },
+          "type": "array"
+        },
+        "replace": {
+          "default": false,
+          "description": "For `automation_write`: remove the old points first.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)\nor `inst:4` (instrument parameter 4).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "target"
+      ],
+      "title": "AutomationArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "automation_write",
+    "description": "Add points to an automation lane, or replace its points.",
+    "inputSchema": {
+      "$defs": {
+        "PointArgs": {
+          "additionalProperties": false,
+          "description": "One automation point.",
+          "properties": {
+            "beat": {
+              "description": "The time in beats from the song start (or the clip start for a slot).",
+              "format": "double",
+              "type": "number"
+            },
+            "value": {
+              "description": "The value in the unit of the target: a gain for volume (or a text `-6db`),\n-1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device parameter."
+            }
+          },
+          "required": [
+            "beat",
+            "value"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `automation_read` and `automation_write`.",
+      "properties": {
+        "owner": {
+          "description": "The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.",
+          "type": "string"
+        },
+        "points": {
+          "description": "For `automation_write`: the points to add.",
+          "items": {
+            "$ref": "#/$defs/PointArgs"
+          },
+          "type": "array"
+        },
+        "replace": {
+          "default": false,
+          "description": "For `automation_write`: remove the old points first.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)\nor `inst:4` (instrument parameter 4).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "target"
+      ],
+      "title": "AutomationArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "render",
+    "description": "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes.",
+    "inputSchema": {
+      "$defs": {
+        "RenderContent": {
+          "description": "What a render plays.",
+          "oneOf": [
+            {
+              "const": "mix",
+              "description": "The mix of the arrangement (the timeline).",
+              "type": "string"
+            },
+            {
+              "const": "session_clips",
+              "description": "One file for each clip of the Session view.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `render`.",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/RenderContent",
+          "description": "What plays (default `mix`)."
+        },
+        "range": {
+          "description": "`all` (the arrangement), `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tail_seconds": {
+          "description": "The tail after the range in seconds (0 to 10, default 2).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "RenderArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "analyze_file",
+    "description": "Analyze an audio file like `render` does.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A file path.",
+      "properties": {
+        "path": {
+          "description": "The path. A relative path is in the project folder (or the agent folder of a new project).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "PathArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "screenshot",
+    "description": "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `screenshot`.",
+      "properties": {
+        "view": {
+          "description": "Show this view first: `session`, `arrangement` or `mixer`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "ScreenshotArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "console",
+    "description": "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `console`.",
+      "properties": {
+        "line": {
+          "description": "One console command line, for example `transform 2:1 strum 30` or `generate c4 euclid 16 5 0 36`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "title": "ConsoleArgs",
+      "type": "object"
+    }
+  }
+]

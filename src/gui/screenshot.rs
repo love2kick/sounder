@@ -151,10 +151,19 @@ impl Startup {
 
 /// Write an image as an 8-bit RGBA PNG file.
 fn write_png(path: &Path, image: &ColorImage) -> Result<(), String> {
-    let error = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(|e| error(&e))?;
+    let data = encode_png(image)?;
+    std::fs::write(path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Encode an image as an 8-bit RGBA PNG file in memory.
+///
+/// # Errors
+///
+/// Gives a message if the encoder fails.
+pub fn encode_png(image: &ColorImage) -> Result<Vec<u8>, String> {
     let [width, height] = image.resolution();
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width as u32, height as u32);
+    let mut data = Vec::new();
+    let mut encoder = png::Encoder::new(&mut data, width as u32, height as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let pixels: Vec<u8> = image
@@ -165,5 +174,6 @@ fn write_png(path: &Path, image: &ColorImage) -> Result<(), String> {
     encoder
         .write_header()
         .and_then(|mut writer| writer.write_image_data(&pixels))
-        .map_err(|e| error(&e))
+        .map_err(|e| format!("cannot encode the screenshot: {e}"))?;
+    Ok(data)
 }

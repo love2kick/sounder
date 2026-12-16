@@ -12,6 +12,7 @@ mod factory_presets;
 mod gui;
 mod importer;
 mod kit;
+mod mcp;
 mod midi_file;
 mod midi_io;
 mod presets;
@@ -104,9 +105,11 @@ fn main() -> anyhow::Result<()> {
     if let Err(message) = controller.set_threads(settings.threads) {
         tracing::warn!(message, "Tracks run on the audio thread only");
     }
-    controller
-        .start_audio()
-        .context("cannot start the audio output")?;
+    if !cli.no_audio {
+        controller
+            .start_audio()
+            .context("cannot start the audio output")?;
+    }
     open_midi_ports(&mut controller, &settings);
     let recovery = project_io::recovery_candidate(project.as_deref());
     match &project {
@@ -122,7 +125,7 @@ fn main() -> anyhow::Result<()> {
                     tracing::warn!(message, "Cannot open the default template");
                 }
             }
-            None if !cli.no_demo => load_demo(&mut controller),
+            None if !cli.no_demo && !cli.mcp => load_demo(&mut controller),
             None => {}
         },
         None => {}
@@ -135,7 +138,11 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    if cli.console {
+    if cli.mcp {
+        let mut allowed = settings.agent_paths.clone();
+        allowed.extend(cli.allow_path.iter().cloned());
+        mcp::stdio::run(controller, mcp::paths::Roots { allowed })
+    } else if cli.console {
         console_app::run(controller);
         Ok(())
     } else {

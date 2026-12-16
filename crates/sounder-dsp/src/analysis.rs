@@ -107,6 +107,106 @@ pub fn has_subnormal(signal: &[f32]) -> bool {
     signal.iter().any(|x| x.is_subnormal())
 }
 
+/// The lowest loudness that [`integrated_loudness`] gives, in LUFS (the absolute gate).
+pub const LOUDNESS_FLOOR: f64 = -70.0;
+
+/// Give the integrated loudness of a signal in LUFS (ITU-R BS.1770-4, EBU R 128).
+///
+/// `channels` holds one slice for each channel (left and right, or one for
+/// mono). The method: the K-weighting filter (a high shelf and a high-pass),
+/// the mean square in blocks of 400 ms with 75 % overlap, an absolute gate at
+/// -70 LUFS and a relative gate 10 LU below the mean of the blocks that pass.
+/// Silence and signals shorter than one block give [`LOUDNESS_FLOOR`].
+pub fn integrated_loudness(channels: &[&[f32]], sample_rate: f32) -> f64 {
+    let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    let block = (0.4 * f64::from(sample_rate)) as usize;
+    let hop = block / 4;
+    if channels.is_empty() || block == 0 || frames < block {
+        return LOUDNESS_FLOOR;
+    }
+    let weighted: Vec<Vec<f64>> = channels
+        .iter()
+        .map(|c| k_weighting(&c[..frames], f64::from(sample_rate)))
+        .collect();
+    // The power of each block: the sum of the mean squares of the channels.
+    let powers: Vec<f64> = (0..=(frames - block) / hop)
+        .map(|k| {
+            weighted
+                .iter()
+                .map(|c| {
+                    c[k * hop..k * hop + block]
+                        .iter()
+                        .map(|x| x * x)
+                        .sum::<f64>()
+                })
+                .sum::<f64>()
+                / block as f64
+        })
+        .collect();
+    let loudness = |power: f64| -0.691 + 10.0 * power.max(1e-20).log10();
+    let mean = |gate: f64| {
+        let passed: Vec<f64> = powers
+            .iter()
+            .copied()
+            .filter(|p| loudness(*p) > gate)
+            .collect();
+        (!passed.is_empty()).then(|| passed.iter().sum::<f64>() / passed.len() as f64)
+    };
+    let Some(absolute) = mean(LOUDNESS_FLOOR) else {
+        return LOUDNESS_FLOOR;
+    };
+    mean(loudness(absolute) - 10.0)
+        .map_or(LOUDNESS_FLOOR, |power| loudness(power).max(LOUDNESS_FLOOR))
+}
+
+/// Filter a signal with the K-weighting of BS.1770 at any sample rate.
+///
+/// The coefficients come from the analog prototypes (the method of
+/// `libebur128`), so they match the table of the standard at 48 kHz.
+fn k_weighting(signal: &[f32], rate: f64) -> Vec<f64> {
+    use std::f64::consts::PI;
+    // Stage 1: a high shelf of about +4 dB above 1.5 kHz.
+    let k = (PI * 1_681.974_450_955_533 / rate).tan();
+    let (vh, q) = (
+        10f64.powf(3.999_843_853_973_347 / 20.0),
+        0.707_175_236_955_419_6,
+    );
+    let vb = vh.powf(0.499_666_774_154_541_6);
+    let a0 = 1.0 + k / q + k * k;
+    let shelf = [
+        (vh + vb * k / q + k * k) / a0,
+        2.0 * (k * k - vh) / a0,
+        (vh - vb * k / q + k * k) / a0,
+        2.0 * (k * k - 1.0) / a0,
+        (1.0 - k / q + k * k) / a0,
+    ];
+    // Stage 2: a high-pass at about 38 Hz.
+    let k = (PI * 38.135_470_876_024_44 / rate).tan();
+    let q = 0.500_327_037_323_877_3;
+    let a0 = 1.0 + k / q + k * k;
+    let high_pass = [
+        1.0,
+        -2.0,
+        1.0,
+        2.0 * (k * k - 1.0) / a0,
+        (1.0 - k / q + k * k) / a0,
+    ];
+    let first: Vec<f64> = biquad(signal.iter().map(|x| f64::from(*x)), shelf);
+    biquad(first.into_iter(), high_pass)
+}
+
+/// Run a direct form I biquad with the coefficients `[b0, b1, b2, a1, a2]`.
+fn biquad(signal: impl Iterator<Item = f64>, [b0, b1, b2, a1, a2]: [f64; 5]) -> Vec<f64> {
+    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+    signal
+        .map(|x| {
+            let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            (x2, x1, y2, y1) = (x1, x, y1, y);
+            y
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::PI;
@@ -162,5 +262,26 @@ mod tests {
             assert!(cents.abs() < 1.0, "{hz}: {found}");
         }
         assert_eq!(detect_pitch(&[0.0; 2_048], rate), None);
+    }
+    #[test]
+    fn loudness_of_sine_and_silence() {
+        // A 1 kHz sine in both channels: the K-weighting is about 0 dB at
+        // 1 kHz, so the loudness is the peak level in dB.
+        let signal = sine(1_000.0, 0.5);
+        let lufs = integrated_loudness(&[&signal, &signal], RATE);
+        assert!((lufs + 6.02).abs() < 0.2, "{lufs}");
+        let mono = integrated_loudness(&[&signal], RATE);
+        assert!((mono - lufs + 3.01).abs() < 0.1, "{mono}");
+        assert_eq!(integrated_loudness(&[&[0.0; 48_000]], RATE), LOUDNESS_FLOOR);
+        assert_eq!(integrated_loudness(&[&signal[..100]], RATE), LOUDNESS_FLOOR);
+    }
+
+    #[test]
+    fn loudness_gate_ignores_silence() {
+        let mut signal = sine(1_000.0, 0.5);
+        signal.extend(std::iter::repeat_n(0.0, 96_000));
+        // Only the blocks at the end of the sine lower the value a little.
+        let lufs = integrated_loudness(&[&signal, &signal], RATE);
+        assert!((lufs + 6.02).abs() < 1.0, "{lufs}");
     }
 }

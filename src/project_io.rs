@@ -579,7 +579,7 @@ pub fn export(
 }
 
 /// Give the range of an export in ticks.
-fn range_ticks(project: &Project, settings: &EngineSettings, range: ExportRange) -> (f64, f64) {
+pub fn range_ticks(project: &Project, settings: &EngineSettings, range: ExportRange) -> (f64, f64) {
     match range {
         ExportRange::Arrangement => (0.0, project.arrangement_end(settings.tempo)),
         ExportRange::Loop => (settings.loop_range.start(), settings.loop_range.end()),

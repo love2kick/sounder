@@ -119,6 +119,28 @@ impl History {
             .map(|step| &mut step.project)
     }
 
+    /// The number of undo steps.
+    pub fn len(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Tell if there is no undo step.
+    pub fn is_empty(&self) -> bool {
+        self.undo.is_empty()
+    }
+
+    /// Make one step with the name `label` from the undo steps after the
+    /// first `from` steps. Undo of the new step puts back the project before
+    /// all of them. Nothing changes if there are no such steps.
+    pub fn squash(&mut self, from: usize, label: &str) {
+        if from >= self.undo.len() {
+            return;
+        }
+        self.undo.truncate(from + 1);
+        self.undo[from].label = label.to_owned();
+        self.last = None;
+    }
+
     /// Remove all steps.
     pub fn clear(&mut self) {
         self.undo.clear();
@@ -217,5 +239,28 @@ mod tests {
         assert_eq!(history.states_mut().count(), 2);
         history.redo(&mut project);
         assert!(names(&project).contains(&"x".to_owned()));
+    }
+
+    #[test]
+    fn squash_makes_one_step() {
+        let mut history = History::new();
+        let mut project = Project::default();
+        history.record("A", None, &project);
+        let after_a = project.clone();
+        project.add_scene("x");
+        history.record("B", None, &project);
+        project.add_scene("x");
+        history.record("C", None, &project);
+        project.add_scene("x");
+        history.squash(1, "Agent: notes_write");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history.undo_label(), Some("Agent: notes_write"));
+        assert_eq!(
+            history.undo(&mut project).as_deref(),
+            Some("Agent: notes_write")
+        );
+        assert_eq!(project.scenes().len(), after_a.scenes().len() + 1);
+        history.squash(5, "nothing");
+        assert_eq!(history.undo_label(), Some("A"));
     }
 }

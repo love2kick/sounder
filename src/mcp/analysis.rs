@@ -1,0 +1,317 @@
+//! The ear of an agent: numbers that describe a rendered audio file.
+//!
+//! An agent cannot hear. After a render it gets the level, the loudness, the
+//! balance of the frequency bands, the transients, the tempo and the main
+//! pitch of the file. The functions allocate: never call them from the audio
+//! thread.
+
+use std::path::Path;
+
+use serde::Serialize;
+use sounder_core::buffer::AudioBuffer;
+use sounder_core::level::gain_to_db;
+use sounder_dsp::analysis::{detect_pitch, integrated_loudness, peak, rms};
+use sounder_dsp::fft::{Fft, hann};
+use sounder_dsp::onset;
+use sounder_dsp::param::note_name;
+use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
+
+/// The size of the spectrum frames.
+const FFT_SIZE: usize = 4_096;
+
+/// The most transient times in an analysis.
+const MAX_ONSETS: usize = 64;
+
+/// The frequency bands of the spectrum: name, low edge and high edge in Hz.
+const BANDS: [(&str, f32, f32); 7] = [
+    ("sub 20-60 Hz", 20.0, 60.0),
+    ("bass 60-250 Hz", 60.0, 250.0),
+    ("low mid 250-500 Hz", 250.0, 500.0),
+    ("mid 500-2000 Hz", 500.0, 2_000.0),
+    ("high mid 2-4 kHz", 2_000.0, 4_000.0),
+    ("presence 4-6 kHz", 4_000.0, 6_000.0),
+    ("air 6-20 kHz", 6_000.0, 20_000.0),
+];
+
+/// The level of a level-less signal in dB.
+const SILENCE_DB: f64 = -120.0;
+
+/// The share of the energy in one frequency band.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Band {
+    /// The name of the band with its range.
+    pub band: String,
+    /// The share of the energy in percent.
+    pub percent: f64,
+}
+
+/// The analysis of one audio file.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Analysis {
+    /// The length in seconds.
+    pub seconds: f64,
+    /// The sample rate in Hz.
+    pub sample_rate: u32,
+    /// The number of channels.
+    pub channels: usize,
+    /// The highest sample level in dBFS.
+    pub peak_dbfs: f64,
+    /// The RMS level of all channels in dBFS.
+    pub rms_dbfs: f64,
+    /// The integrated loudness in LUFS (EBU R 128).
+    pub loudness_lufs: f64,
+    /// The number of samples at or above full scale.
+    pub clipped_samples: usize,
+    /// The mean value of all samples (DC offset).
+    pub dc_offset: f64,
+    /// The correlation of left and right from -1 to 1 (1 is mono), or `None` for one channel.
+    pub stereo_correlation: Option<f64>,
+    /// The share of the energy in each frequency band, in percent.
+    pub bands: Vec<Band>,
+    /// The times of the first transients in seconds.
+    pub onsets_seconds: Vec<f64>,
+    /// The number of transients.
+    pub onset_count: usize,
+    /// The tempo in BPM, or `None` if the file has no clear beat.
+    pub tempo_bpm: Option<f64>,
+    /// The pitch of the loudest second in Hz, or `None` for noise, chords or silence.
+    pub pitch_hz: Option<f64>,
+    /// The note name of the pitch, for example `A3`.
+    pub pitch_note: Option<String>,
+    /// The time of the first sound in seconds (above -60 dBFS), or `None` for silence.
+    pub sound_start_seconds: Option<f64>,
+    /// The time of the last sound in seconds (above -60 dBFS), or `None` for silence.
+    pub sound_end_seconds: Option<f64>,
+}
+
+/// Read an audio file and analyze it.
+///
+/// # Errors
+///
+/// Gives a message if the file cannot be read.
+pub fn analyze_file(path: &Path, options: &ImportOptions) -> Result<Analysis, String> {
+    let options = ImportOptions {
+        stream_threshold: u64::MAX,
+        ..options.clone()
+    };
+    let imported = import_audio_file(path, &options)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    match imported.source {
+        ImportedSource::Memory(buffer) => Ok(analyze(&buffer)),
+        _ => Err(format!("{} is too long to analyze.", path.display())),
+    }
+}
+
+/// Analyze a buffer.
+pub fn analyze(buffer: &AudioBuffer) -> Analysis {
+    let rate = buffer.sample_rate();
+    let channels: Vec<&[f32]> = (0..buffer.channel_count())
+        .filter_map(|c| buffer.channel(c))
+        .collect();
+    let all: Vec<f32> = channels.iter().flat_map(|c| c.iter().copied()).collect();
+    let mono = mono(&channels);
+    let onsets = onset::transients(buffer, 0.5);
+    let pitch_hz = loudest_second(&mono, rate as usize)
+        .and_then(|part| detect_pitch(part, rate as f32))
+        .map(|hz| round(f64::from(hz), 1));
+    let (sound_start, sound_end) = sound_range(&mono);
+    let seconds = |frame: usize| frame as f64 / f64::from(rate);
+    Analysis {
+        seconds: seconds(buffer.frames()),
+        sample_rate: rate,
+        channels: channels.len(),
+        peak_dbfs: db(peak(&all)),
+        rms_dbfs: db(rms(&all)),
+        loudness_lufs: round(integrated_loudness(&channels, rate as f32), 1),
+        clipped_samples: all.iter().filter(|x| x.abs() >= 1.0).count(),
+        dc_offset: round(
+            f64::from(all.iter().sum::<f32>()) / all.len().max(1) as f64,
+            5,
+        ),
+        stereo_correlation: (channels.len() == 2).then(|| correlation(channels[0], channels[1])),
+        bands: bands(&mono, rate as f32),
+        onsets_seconds: onsets
+            .iter()
+            .take(MAX_ONSETS)
+            .map(|frame| round(seconds(*frame as usize), 3))
+            .collect(),
+        onset_count: onsets.len(),
+        tempo_bpm: onset::tempo(buffer).map(|bpm| round(bpm, 1)),
+        pitch_hz,
+        pitch_note: pitch_hz.map(|hz| {
+            note_name(
+                (69.0 + 12.0 * (hz / 440.0).log2())
+                    .round()
+                    .clamp(0.0, 127.0) as u8,
+            )
+        }),
+        sound_start_seconds: sound_start.map(|f| round(seconds(f), 3)),
+        sound_end_seconds: sound_end.map(|f| round(seconds(f), 3)),
+    }
+}
+
+/// Give a level in dB, with [`SILENCE_DB`] for silence.
+fn db(gain: f32) -> f64 {
+    let db = f64::from(gain_to_db(gain));
+    if db.is_finite() {
+        round(db, 1)
+    } else {
+        SILENCE_DB
+    }
+}
+
+/// Round a value to `places` decimals.
+fn round(value: f64, places: i32) -> f64 {
+    let scale = 10f64.powi(places);
+    (value * scale).round() / scale
+}
+
+/// Give the mean of the channels.
+fn mono(channels: &[&[f32]]) -> Vec<f32> {
+    let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    let scale = 1.0 / channels.len().max(1) as f32;
+    (0..frames)
+        .map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * scale)
+        .collect()
+}
+
+/// Give the second (or the whole signal, if shorter) with the highest RMS level.
+fn loudest_second(signal: &[f32], rate: usize) -> Option<&[f32]> {
+    if signal.is_empty() || rate == 0 {
+        return None;
+    }
+    if signal.len() <= rate {
+        return Some(signal);
+    }
+    signal
+        .chunks(rate / 2)
+        .enumerate()
+        .map(|(k, _)| &signal[k * rate / 2..(k * rate / 2 + rate).min(signal.len())])
+        .filter(|part| part.len() == rate)
+        .max_by(|a, b| rms(a).total_cmp(&rms(b)))
+}
+
+/// Give the first and the last frame above -60 dBFS.
+fn sound_range(signal: &[f32]) -> (Option<usize>, Option<usize>) {
+    const THRESHOLD: f32 = 0.001;
+    (
+        signal.iter().position(|x| x.abs() > THRESHOLD),
+        signal.iter().rposition(|x| x.abs() > THRESHOLD),
+    )
+}
+
+/// Give the correlation of two channels from -1 to 1. Silence gives 1.
+fn correlation(left: &[f32], right: &[f32]) -> f64 {
+    let (mut lr, mut ll, mut rr) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (l, r) in left.iter().zip(right) {
+        let (l, r) = (f64::from(*l), f64::from(*r));
+        lr += l * r;
+        ll += l * l;
+        rr += r * r;
+    }
+    if ll * rr <= 0.0 {
+        return 1.0;
+    }
+    round(lr / (ll * rr).sqrt(), 2)
+}
+
+/// Give the share of the energy in each band of [`BANDS`] in percent.
+fn bands(signal: &[f32], rate: f32) -> Vec<Band> {
+    let fft = Fft::new(FFT_SIZE);
+    let window = hann(FFT_SIZE);
+    let mut power = vec![0.0_f64; FFT_SIZE / 2];
+    let (mut re, mut im) = (vec![0.0; FFT_SIZE], vec![0.0; FFT_SIZE]);
+    // Frames with half overlap. A signal shorter than one frame gets one
+    // frame with zeros after it.
+    let starts = (0..signal.len().saturating_sub(FFT_SIZE).max(1)).step_by(FFT_SIZE / 2);
+    for start in starts {
+        let frame = &signal[start..(start + FFT_SIZE).min(signal.len())];
+        for (i, (r, x)) in re.iter_mut().zip(im.iter_mut()).enumerate() {
+            *r = frame.get(i).copied().unwrap_or(0.0) * window[i];
+            *x = 0.0;
+        }
+        fft.forward(&mut re, &mut im);
+        for (bin, p) in power.iter_mut().enumerate() {
+            *p += f64::from(re[bin].hypot(im[bin])).powi(2);
+        }
+    }
+    let bin_hz = rate / FFT_SIZE as f32;
+    let energy: Vec<f64> = BANDS
+        .iter()
+        .map(|(_, low, high)| {
+            power
+                .iter()
+                .enumerate()
+                .filter(|(bin, _)| (*low..*high).contains(&(*bin as f32 * bin_hz)))
+                .map(|(_, p)| p)
+                .sum()
+        })
+        .collect();
+    let total: f64 = energy.iter().sum();
+    BANDS
+        .iter()
+        .zip(energy)
+        .map(|((name, ..), e)| {
+            let percent = if total > 0.0 { 100.0 * e / total } else { 0.0 };
+            Band {
+                band: (*name).to_owned(),
+                percent: round(percent, 1),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::PI;
+
+    use super::*;
+
+    const RATE: u32 = 48_000;
+
+    fn tone(frequency: f32, amplitude: f32, seconds: f32) -> Vec<f32> {
+        (0..(seconds * RATE as f32) as usize)
+            .map(|i| amplitude * (2.0 * PI * frequency * i as f32 / RATE as f32).sin())
+            .collect()
+    }
+
+    #[test]
+    fn sine_gives_level_pitch_and_band() {
+        let signal = tone(220.0, 0.5, 2.0);
+        let analysis = analyze(&AudioBuffer::new(RATE, vec![signal.clone(), signal]));
+        assert!(
+            (analysis.peak_dbfs + 6.0).abs() < 0.1,
+            "{}",
+            analysis.peak_dbfs
+        );
+        assert!(
+            (analysis.rms_dbfs + 9.0).abs() < 0.1,
+            "{}",
+            analysis.rms_dbfs
+        );
+        assert_eq!(analysis.stereo_correlation, Some(1.0));
+        assert_eq!(analysis.pitch_note.as_deref(), Some("A3"));
+        assert_eq!(analysis.clipped_samples, 0);
+        let bass = &analysis.bands[1];
+        assert!(bass.percent > 95.0, "{bass:?}");
+        assert!((analysis.seconds - 2.0).abs() < 1e-9);
+        assert_eq!(analysis.sound_start_seconds, Some(0.0));
+    }
+
+    #[test]
+    fn clicks_give_onsets_and_silence_gives_floor() {
+        let mut signal = vec![0.0; RATE as usize * 2];
+        for start in [12_000, 36_000, 60_000, 84_000] {
+            for (i, x) in signal[start..start + 2_000].iter_mut().enumerate() {
+                *x = (1.0 - i as f32 / 2_000.0) * if i % 2 == 0 { 0.8 } else { -0.8 };
+            }
+        }
+        let analysis = analyze(&AudioBuffer::new(RATE, vec![signal]));
+        assert_eq!(analysis.onset_count, 4, "{:?}", analysis.onsets_seconds);
+        assert_eq!(analysis.stereo_correlation, None);
+        let silent = analyze(&AudioBuffer::new(RATE, vec![vec![0.0; 4_800]]));
+        assert_eq!(silent.peak_dbfs, SILENCE_DB);
+        assert_eq!(silent.sound_start_seconds, None);
+        assert_eq!(silent.pitch_hz, None);
+    }
+}

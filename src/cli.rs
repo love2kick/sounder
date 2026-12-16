@@ -47,6 +47,20 @@ pub struct Cli {
     #[arg(long)]
     pub console: bool,
 
+    /// Run an MCP server for AI agents on the standard input and output,
+    /// without a window. The project starts empty (no demo).
+    #[arg(long, conflicts_with = "console")]
+    pub mcp: bool,
+
+    /// With `--mcp`: do not open an audio output. Renders work, playback and file imports do not.
+    #[arg(long, requires = "mcp")]
+    pub no_audio: bool,
+
+    /// With `--mcp`: a folder that agents can read and write, in addition to
+    /// the project folder and the data folder. Give the flag again for more folders.
+    #[arg(long, value_name = "PATH", requires = "mcp")]
+    pub allow_path: Vec<PathBuf>,
+
     /// A project file (.sounder) to open, and audio files to load into new
     /// tracks. Without files, Sounder opens the demo project.
     #[arg(value_name = "FILE")]

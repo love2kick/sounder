@@ -102,7 +102,7 @@ pub fn run_window_line(controller: &mut Controller, line: &str) -> Result<(), St
 }
 
 /// Run one console command. The caller handles `quit`.
-fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(), String> {
+pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(), String> {
     match command {
         ConsoleCommand::Play => {
             controller.play();

@@ -15,6 +15,7 @@
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
+mod agents;
 mod arrangement;
 mod browser;
 mod clip_editor;
@@ -308,6 +309,8 @@ struct SounderApp {
     browser: browser::BrowserUi,
     /// The screenshot that `SOUNDER_SCREENSHOT` asks for, or `None`.
     screenshot: Option<screenshot::Screenshot>,
+    /// The MCP server for AI agents and its log.
+    agents: agents::AgentsUi,
 }
 
 impl SounderApp {
@@ -315,6 +318,7 @@ impl SounderApp {
         let show_whats_new = window_from_env("whats_new")
             || (settings.saved().whats_new_seen != whats_new_title()
                 && std::env::var_os("SOUNDER_SCREENSHOT").is_none());
+        let agents = agents::AgentsUi::new(settings.saved());
         Self {
             controller: Some(controller),
             meters: MeterDisplay::new(),
@@ -349,6 +353,7 @@ impl SounderApp {
             info_area: None,
             browser: browser::BrowserUi::default(),
             screenshot: screenshot::Screenshot::from_env(),
+            agents,
         }
     }
 
@@ -1287,6 +1292,7 @@ impl SounderApp {
             if ui.button("Messages").clicked() {
                 self.show_log = !self.show_log;
             }
+            self.agents.status(ui);
             if ui.button("Settings").hint("Ctrl+,").clicked() {
                 self.settings.toggle(controller);
             }
@@ -1401,6 +1407,14 @@ impl eframe::App for SounderApp {
         controller.tick();
         for notice in controller.take_notices() {
             self.add_notice(notice);
+        }
+        self.agents.sync(&ctx, self.settings.saved());
+        let polled = self.agents.poll(&ctx, &mut controller);
+        for notice in polled.notices {
+            self.add_notice(notice);
+        }
+        if let Some(view) = polled.view {
+            self.view = view;
         }
         if let Some(&(track, scene)) = controller.take_recorded_slots().last()
             && self.settings.saved().open_recorded_clip
@@ -1729,7 +1743,9 @@ impl eframe::App for SounderApp {
                 }
             }
         });
-        self.settings.show(&ctx, &mut controller);
+        self.settings
+            .show(&ctx, &mut controller, &self.agents.state_text());
+        self.agents.log_window(&ctx);
         if let Some(request) = file_request {
             self.file_request(&ctx, &mut controller, request);
         }

@@ -170,6 +170,17 @@ impl Controller {
 
     // --- Undo history ---
 
+    /// The number of undo steps.
+    pub fn history_depth(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Make one undo step with the name `label` from the undo steps after the
+    /// first `from` steps (see [`sounder_model::History::squash`]).
+    pub fn squash_history(&mut self, from: usize, label: &str) {
+        self.history.squash(from, label);
+    }
+
     /// The labels of the undo steps, the oldest first, and of the redo steps,
     /// the next redo first.
     pub fn history_labels(&self) -> (Vec<&str>, Vec<&str>) {

@@ -1,0 +1,169 @@
+//! The folders that an agent can read and write.
+//!
+//! A path in the input of a tool must be inside one of these folders:
+//!
+//! - the folder of the project file,
+//! - the data folder of Sounder (presets, templates, agent projects and renders),
+//! - the folders that the user allows in the settings or with `--allow-path`.
+//!
+//! A path with `..` is refused before any check, so a path cannot leave a
+//! folder by name. Links are followed: the real path of the nearest folder
+//! that exists must be inside an allowed folder.
+
+use std::path::{Component, Path, PathBuf};
+
+/// The folder in the data folder for the projects and renders of agents.
+pub const AGENT_FOLDER: &str = "agent";
+
+/// The folders that an agent can use.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Roots {
+    /// The folders that the user allows, in addition to the project and data folders.
+    pub allowed: Vec<PathBuf>,
+}
+
+impl Roots {
+    /// Give the allowed folders for a project file `project` (or `None` for a new project).
+    pub fn folders(&self, project: Option<&Path>) -> Vec<PathBuf> {
+        let mut folders = vec![crate::project_io::data_dir()];
+        folders.extend(project.and_then(Path::parent).map(Path::to_path_buf));
+        folders.extend(self.allowed.iter().cloned());
+        folders
+    }
+
+    /// Check that an agent can use `path`. Give the path with the folder of
+    /// the agent before a relative path.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the path has `..` or is outside the allowed folders.
+    pub fn check(&self, path: &str, project: Option<&Path>) -> Result<PathBuf, String> {
+        let path = Path::new(path.trim());
+        if path.as_os_str().is_empty() {
+            return Err("The path is empty.".into());
+        }
+        if path.components().any(|c| c == Component::ParentDir) {
+            return Err(format!(
+                "The path {} has `..`. Give a full path.",
+                path.display()
+            ));
+        }
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            project
+                .and_then(Path::parent)
+                .map_or_else(agent_dir, Path::to_path_buf)
+                .join(path)
+        };
+        let real = real_path(&path);
+        let inside = self
+            .folders(project)
+            .iter()
+            .any(|folder| real.starts_with(real_path(folder)));
+        if inside {
+            Ok(path)
+        } else {
+            Err(format!(
+                "Sounder does not let agents use {}. Allowed folders: {}. The user can allow more folders in Settings → Agents.",
+                path.display(),
+                self.folders(project)
+                    .iter()
+                    .map(|f| f.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }
+    }
+}
+
+/// Give the folder for the projects and renders of agents.
+pub fn agent_dir() -> PathBuf {
+    crate::project_io::data_dir().join(AGENT_FOLDER)
+}
+
+/// Give the real path: the real path of the nearest folder that exists, and
+/// the rest of the path after it.
+fn real_path(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sounder-mcp-paths-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn project_folder_and_allowed_folders_pass() {
+        let dir = temp("pass");
+        let project = dir.join("song.sounder");
+        let roots = Roots::default();
+        let inside = dir.join("renders").join("mix.wav");
+        assert_eq!(
+            roots.check(inside.to_str().unwrap(), Some(&project)),
+            Ok(inside)
+        );
+        assert_eq!(
+            roots.check("loop.wav", Some(&project)),
+            Ok(dir.join("loop.wav"))
+        );
+        let other = temp("pass-other");
+        assert!(
+            roots
+                .check(other.join("a.wav").to_str().unwrap(), Some(&project))
+                .is_err()
+        );
+        let roots = Roots {
+            allowed: vec![other.clone()],
+        };
+        assert!(
+            roots
+                .check(other.join("a.wav").to_str().unwrap(), Some(&project))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn parent_folders_and_outside_paths_fail() {
+        let dir = temp("fail");
+        let project = dir.join("song.sounder");
+        let roots = Roots::default();
+        let up = format!("{}/../x.wav", dir.display());
+        assert!(roots.check(&up, Some(&project)).unwrap_err().contains(".."));
+        assert!(roots.check("/etc/passwd", Some(&project)).is_err());
+        assert!(roots.check("", Some(&project)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_out_of_a_folder_fails() {
+        let dir = temp("link");
+        let project = dir.join("song.sounder");
+        std::os::unix::fs::symlink("/etc", dir.join("etc")).unwrap();
+        let roots = Roots::default();
+        assert!(
+            roots
+                .check(dir.join("etc/passwd").to_str().unwrap(), Some(&project))
+                .is_err()
+        );
+    }
+}

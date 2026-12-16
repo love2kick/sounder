@@ -106,7 +106,18 @@ pub struct Settings {
     /// The first line of the "What's new" text that the user saw last. Another
     /// line opens the "What's new" window at the start.
     pub whats_new_seen: String,
+    /// Tells if the window runs the MCP server for AI agents (Settings → Agents). Off by default.
+    pub agent_server: bool,
+    /// The port of the MCP server on `127.0.0.1`.
+    pub agent_port: u16,
+    /// The token that agents send as `Authorization: Bearer <token>`. Empty until the first start.
+    pub agent_token: String,
+    /// The folders that agents can read and write, in addition to the project and data folders.
+    pub agent_paths: Vec<PathBuf>,
 }
+
+/// The default port of the MCP server.
+pub const DEFAULT_AGENT_PORT: u16 = 7_343;
 
 /// The largest number of items in the recent list of the browser.
 pub const MAX_RECENT: usize = 12;
@@ -149,6 +160,10 @@ impl Default for Settings {
             favorites: Vec::new(),
             recent: Vec::new(),
             whats_new_seen: String::new(),
+            agent_server: false,
+            agent_port: DEFAULT_AGENT_PORT,
+            agent_token: String::new(),
+            agent_paths: Vec::new(),
         }
     }
 }

@@ -140,7 +140,12 @@ impl SettingsUi {
     }
 
     /// Show the window if it is open.
-    pub fn show(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        agent_state: &(bool, String),
+    ) {
         let mut open = self.open;
         egui::Window::new("Settings")
             .open(&mut open)
@@ -153,6 +158,8 @@ impl SettingsUi {
                 self.other_section(ui);
                 ui.separator();
                 self.folder_section(ui);
+                ui.separator();
+                self.agent_section(ui, agent_state);
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("Apply").clicked() {
@@ -395,6 +402,112 @@ impl SettingsUi {
                     ctx.request_repaint();
                 });
                 self.folder_dialog = Some(receiver);
+            }
+        });
+    }
+
+    /// Show the MCP server for AI agents. A change applies and saves at once.
+    fn agent_section(&mut self, ui: &mut Ui, (error, state): &(bool, String)) {
+        ui.strong("Agents");
+        ui.weak(
+            "AI agents (for example Claude Code) can use Sounder through the Model Context \
+             Protocol (MCP). The server listens only on this computer and needs the token.",
+        );
+        let mut on = self.saved.agent_server;
+        if ui
+            .checkbox(&mut on, "Allow MCP connections")
+            .hint("Start a server on 127.0.0.1. Agents can change and render the project.")
+            .changed()
+        {
+            let token = if self.saved.agent_token.is_empty() {
+                match crate::mcp::server::new_token() {
+                    Ok(token) => token,
+                    Err(error) => {
+                        self.message = Some((true, error));
+                        return;
+                    }
+                }
+            } else {
+                self.saved.agent_token.clone()
+            };
+            let result = self.update(|s| {
+                s.agent_server = on;
+                s.agent_token.clone_from(&token);
+            });
+            self.report(result);
+        }
+        let mut port = self.saved.agent_port;
+        ui.horizontal(|ui| {
+            ui.label("Port");
+            if ui
+                .add(DragValue::new(&mut port).range(1_024..=65_535))
+                .changed()
+            {
+                let result = self.update(|s| s.agent_port = port);
+                self.report(result);
+            }
+            let text = RichText::new(state);
+            ui.label(if *error {
+                text.color(egui::Color32::LIGHT_RED)
+            } else {
+                text
+            });
+        });
+        if self.saved.agent_token.is_empty() {
+            return;
+        }
+        let config = format!(
+            "claude mcp add --transport http sounder http://127.0.0.1:{}/mcp --header \"Authorization: Bearer {}\"",
+            self.saved.agent_port, self.saved.agent_token
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .button("Copy the command for Claude Code")
+                .hint(
+                    "Copy the command that connects Claude Code to this server. It has the token.",
+                )
+                .clicked()
+            {
+                ui.ctx().copy_text(config.clone());
+            }
+            if ui
+                .button("New token")
+                .hint("Make a new token. Agents with the old token cannot connect.")
+                .clicked()
+            {
+                let result = crate::mcp::server::new_token()
+                    .and_then(|token| self.update(|s| s.agent_token.clone_from(&token)));
+                self.report(result);
+            }
+        });
+        ui.weak(format!(
+            "Agents can use files in the project folder, the Sounder data folder{}.",
+            if self.saved.agent_paths.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " and {}",
+                    self.saved
+                        .agent_paths
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        ));
+        ui.horizontal(|ui| {
+            if ui
+                .button("Allow the browser folders")
+                .hint("Agents can also use the browser folders above.")
+                .clicked()
+            {
+                let result = self.update(|s| s.agent_paths.clone_from(&s.user_folders));
+                self.report(result);
+            }
+            if !self.saved.agent_paths.is_empty() && ui.button("Allow no other folders").clicked() {
+                let result = self.update(|s| s.agent_paths.clear());
+                self.report(result);
             }
         });
     }

@@ -25,6 +25,7 @@ tells developers how Sounder works inside.
 14. [Console mode and command line](#14-console-mode-and-command-line)
 15. [Audio files, devices and transport](#15-audio-files-devices-and-transport)
 16. [Troubleshooting](#16-troubleshooting)
+17. [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)
 
 ## 1. Install
 
@@ -2170,6 +2171,7 @@ window. "Apply" changes the running program and writes the settings file.
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. The change applies at once, without "Apply". |
+| Agents                   | "Allow MCP connections" starts the server for AI agents, with the port and the token. "Allow the browser folders" lets agents use the browser folders too. The change applies at once (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -2283,6 +2285,9 @@ shortcuts.
 | `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. Without this flag, the settings give the folder (default `sounder-cache` in the system temporary folder). |
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. Without this flag, the settings give the value (default 60 seconds). |
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
+| `--mcp`                | Run an MCP server for AI agents on the standard input and output, without a window (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). The project starts empty. |
+| `--no-audio`           | With `--mcp`: open no audio output. Renders work. Playback and audio file imports do not. |
+| `--allow-path <PATH>`  | With `--mcp`: agents can also use the files in this folder. Give the flag again for more folders. |
 | `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, Sounder opens the demo project. |
 | `--export <PATH>`      | Render the project (or the demo) to this WAV or FLAC file (from the extension) and stop. Sounder opens no audio device. |
 | `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
@@ -2661,6 +2666,8 @@ Other:
 | A CLAP plugin is "missing". | The plugin file is not in a plugin folder, or it did not load. Run `plugins` in the console to see the scan errors. Add the folder to `CLAP_PATH`, then "Rescan plugins". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |
 | The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Click "Apply" in the Settings window to write a new file. |
+| An agent cannot connect to Sounder. | Settings → Agents shows the state of the server. "Cannot use the port" means that another program uses the port: set another port. Check the token in the agent configuration. |
+| An agent gets "does not let agents use". | The file is outside the allowed folders. Save the project first, or allow the folder (Settings → Agents, or `--allow-path`). |
 
 ### Logs
 
@@ -2671,3 +2678,89 @@ The `RUST_LOG` environment variable sets the log level. The default level is
 RUST_LOG=debug ./sounder
 RUST_LOG=sounder_engine=trace ./sounder
 ```
+
+## 17. Use Sounder with an AI agent
+
+AI agents (for example Claude Code or Claude Desktop) can use Sounder through
+the Model Context Protocol (MCP). The agent reads and changes the project,
+plays it and renders it. An agent cannot hear: after a render it gets an
+analysis of the sound.
+
+### Connect an agent
+
+There are two ways.
+
+**Without a window.** The agent starts Sounder as a child process. For Claude
+Code, type this command in a terminal:
+
+```sh
+claude mcp add sounder -- /path/to/sounder --mcp
+```
+
+Add `--no-audio` if the computer has no audio output, and `--allow-path <FOLDER>`
+for a folder with your samples or projects. For other agents, use the same
+command in their MCP configuration, for example:
+
+```json
+{ "mcpServers": { "sounder": { "command": "/path/to/sounder", "args": ["--mcp"] } } }
+```
+
+`--mcp` needs Linux or macOS.
+
+**With the window.** You see what the agent does, and you can undo it.
+
+1. Open Settings → Agents.
+2. Select "Allow MCP connections". Sounder makes a token and starts a server
+   on `http://127.0.0.1:7343/mcp`. The server accepts connections only from
+   this computer.
+3. Click "Copy the command for Claude Code" and run the command in a
+   terminal. It has the token:
+
+   ```sh
+   claude mcp add --transport http sounder http://127.0.0.1:7343/mcp --header "Authorization: Bearer <TOKEN>"
+   ```
+
+While an agent works, the status bar shows "● Agent". Click it to see the
+last 20 tool calls. "New token" in Settings → Agents disconnects all agents
+that have the old token.
+
+### What an agent can do
+
+| Tool | Function |
+|------|----------|
+| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. |
+| `project_new`, `project_open`, `project_save` | Make, open and save projects. |
+| `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
+| `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
+| `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. |
+| `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). |
+| `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |
+| `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. |
+| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
+| `automation_read`, `automation_write` | Read and write automation points. |
+| `render` | Render the song, a bar range or the session clips, and analyze the result. |
+| `analyze_file` | Analyze an audio file. |
+| `screenshot` | Give a picture of the window (only with the window). |
+| `console` | Run any console command (see [Console commands](#console-commands)), for example `transform` and `generate`. |
+
+The analysis of a render has the peak and RMS level, the loudness in LUFS,
+the clipped samples, the DC offset, the stereo correlation, the share of the
+energy in 7 frequency bands, the transients, the tempo, the main pitch, and
+the start and end of the sound.
+
+The server also gives three resources (the project as JSON, the console
+commands and this guide) and three prompts ("make a drum pattern", "mix
+check", "explain the project").
+
+### Limits and safety
+
+- An agent can use files only in the project folder, the Sounder data folder
+  (presets, templates, `agent` for its projects and renders) and the folders
+  that you allow. A path with `..` is refused.
+- Renders go to `Renders` in the project folder, or to `agent/Renders` in the
+  data folder for a project without a file.
+- A render is at most 10 minutes long. A call writes at most 1000 notes.
+- An agent cannot start a plugin scan, cannot stop Sounder and has no network
+  access through Sounder.
+- With the window, an agent changes the project that you see. Each change is
+  one undo step. Save your work before you let an agent work.

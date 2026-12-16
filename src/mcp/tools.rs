@@ -1,0 +1,505 @@
+//! The tools of the MCP server: names, descriptions and input types.
+//!
+//! The input types make the JSON schemas that agents see. Their doc comments
+//! are the descriptions of the fields. Times in tools are in beats (quarter
+//! notes) from the clip start or the song start. Track, device and clip
+//! numbers are the numbers that `project_info` gives. Scene numbers start at 1.
+
+use std::sync::Arc;
+
+use rmcp::handler::server::common::schema_for_type;
+use rmcp::model::Tool;
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// The most notes in one call of `notes_write`.
+pub const MAX_NOTES: usize = 1_000;
+
+/// The longest render in seconds.
+pub const MAX_RENDER_SECONDS: f64 = 600.0;
+
+/// The most session clips in one render.
+pub const MAX_RENDER_CLIPS: usize = 64;
+
+/// No input.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArgs {}
+
+/// A file path.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PathArgs {
+    /// The path. A relative path is in the project folder (or the agent folder of a new project).
+    pub path: String,
+}
+
+/// The input of `project_save`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveArgs {
+    /// The new path of the project file (`.sounder`). Leave it out to save to the current file.
+    pub path: Option<String>,
+}
+
+/// Play or stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayAction {
+    /// Start to play from the current position.
+    Play,
+    /// Stop.
+    Stop,
+}
+
+/// The input of `transport`. Each field is optional: only the given fields change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportArgs {
+    /// Play or stop.
+    pub action: Option<PlayAction>,
+    /// The tempo in BPM (20 to 999).
+    pub tempo: Option<f64>,
+    /// The time signature, for example `4/4` or `6/8`.
+    pub signature: Option<String>,
+    /// Go to the start of this bar (1 is the first bar).
+    pub bar: Option<u64>,
+    /// The first bar of the loop.
+    pub loop_start_bar: Option<u64>,
+    /// The length of the loop in bars.
+    pub loop_bars: Option<u64>,
+    /// Turn the loop on or off.
+    pub loop_enabled: Option<bool>,
+    /// Turn the metronome on or off.
+    pub metronome: Option<bool>,
+}
+
+/// The kind of a new track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    /// An audio track.
+    Audio,
+    /// A MIDI track with an instrument.
+    Midi,
+}
+
+/// The input of `track_add`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackAddArgs {
+    /// The kind of the track.
+    pub kind: TrackKind,
+    /// The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,
+    /// `rack`, or a browser key such as `plugin:org.sounder.mono`.
+    pub instrument: Option<String>,
+    /// The name of the track.
+    pub name: Option<String>,
+}
+
+/// A track.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackArgs {
+    /// The track number.
+    pub track: u32,
+}
+
+/// The input of `track_set`. Only the given fields change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSetArgs {
+    /// The track number.
+    pub track: u32,
+    /// The new name.
+    pub name: Option<String>,
+    /// Mute the track.
+    pub mute: Option<bool>,
+    /// Solo the track.
+    pub solo: Option<bool>,
+    /// Arm the track for recording.
+    pub arm: Option<bool>,
+    /// The volume in dB (-70 to 6).
+    pub volume_db: Option<f32>,
+    /// The pan from -1 (left) to 1 (right).
+    pub pan: Option<f32>,
+}
+
+/// A clip: a timeline clip (`clip`) or a session slot (`track` and `scene`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+}
+
+/// The input of `clip_create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipCreateArgs {
+    /// The MIDI track.
+    pub track: u32,
+    /// Put the clip in the session slot of this scene (1 is the first scene).
+    pub scene: Option<usize>,
+    /// Put the clip on the timeline at the start of this bar (1 is the first bar).
+    pub bar: Option<u64>,
+    /// The length in bars (default 1).
+    pub bars: Option<f64>,
+    /// The name of the clip.
+    pub name: Option<String>,
+}
+
+/// One note. Times are in beats (quarter notes) from the clip start.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteArgs {
+    /// The MIDI note number (60 is C4, 36 is the first drum pad).
+    pub pitch: u8,
+    /// The start in beats from the clip start.
+    pub start: f64,
+    /// The length in beats.
+    pub length: f64,
+    /// The velocity from 1 to 127 (default 100).
+    pub velocity: Option<u8>,
+    /// The chance in percent (1 to 100) that the note plays at each pass (default 100).
+    pub chance: Option<u8>,
+    /// Mute the note.
+    pub muted: Option<bool>,
+}
+
+/// How `notes_write` changes the notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesMode {
+    /// Remove all notes, then add the given notes.
+    #[default]
+    Replace,
+    /// Add the given notes to the notes of the clip.
+    Add,
+    /// Remove the notes with the given indices (from `notes_read`).
+    Remove,
+}
+
+/// The input of `notes_write`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesWriteArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+    /// How the notes change (default `replace`).
+    #[serde(default)]
+    pub mode: NotesMode,
+    /// The notes to add (for `replace` and `add`). At most 1000.
+    #[serde(default)]
+    pub notes: Vec<NoteArgs>,
+    /// The indices of the notes to remove (for `remove`).
+    #[serde(default)]
+    pub indices: Vec<usize>,
+}
+
+/// The input of `launch`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchArgs {
+    /// The scene (1 is the first scene).
+    pub scene: usize,
+    /// Launch only the slot of this track. Leave it out to launch the whole scene.
+    pub track: Option<u32>,
+}
+
+/// The input of `stop_clips`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopArgs {
+    /// Stop only this track. Leave it out to stop all session clips.
+    pub track: Option<u32>,
+}
+
+/// The input of `browser_search`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserArgs {
+    /// Words that the name, the group or the tags must contain, for example `bass` or `reverb`.
+    /// Empty gives all entries.
+    #[serde(default)]
+    pub query: String,
+    /// Only this category: `instruments`, `midi_effects`, `audio_effects`, `plugins`,
+    /// `presets`, `kits` or `samples`.
+    pub category: Option<String>,
+    /// The most entries in the result (default 50, at most 200).
+    pub limit: Option<usize>,
+}
+
+/// The input of `device_add`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceAddArgs {
+    /// The browser key of the item (from `browser_search`), for example `effect:reverb`,
+    /// `instrument:drums` or `preset:...`.
+    pub key: String,
+    /// The track. An instrument replaces the instrument of a MIDI track.
+    pub track: Option<u32>,
+    /// A return track (`r1`) or `master` instead of a track.
+    pub channel: Option<String>,
+    /// The position in the device chain (1 is the first). Leave it out for the end.
+    pub position: Option<usize>,
+    /// Put a sample into the session slot of this scene of `track`.
+    pub scene: Option<usize>,
+    /// Put a sample or an effect on this drum pad of `track` (1 is the first pad).
+    pub pad: Option<usize>,
+    /// Replace this device (hot-swap), or load a preset into it.
+    pub replace_device: Option<u32>,
+}
+
+/// A device.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceArgs {
+    /// The device number.
+    pub device: u32,
+    /// For `device_bypass`: turn the bypass on (the device does nothing) or off.
+    pub bypass: Option<bool>,
+}
+
+/// The owner of parameters: a device, or the instrument of a track.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ParamsArgs {
+    /// The device number.
+    pub device: Option<u32>,
+    /// The track of the instrument (when `device` is not given).
+    pub track: Option<u32>,
+}
+
+/// The input of `param_set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ParamSetArgs {
+    /// The device number.
+    pub device: Option<u32>,
+    /// The track of the instrument (when `device` is not given).
+    pub track: Option<u32>,
+    /// The parameter name (for example `Cutoff`) or number (1 is the first).
+    pub param: String,
+    /// The value: a number in the unit of the parameter, or a text with the unit,
+    /// for example `800 Hz`, `-6 dB` or `Saw`.
+    pub value: serde_json::Value,
+}
+
+/// One automation point.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointArgs {
+    /// The time in beats from the song start (or the clip start for a slot).
+    pub beat: f64,
+    /// The value in the unit of the target: a gain for volume (or a text `-6db`),
+    /// -1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device parameter.
+    pub value: serde_json::Value,
+}
+
+/// The input of `automation_read` and `automation_write`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationArgs {
+    /// The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.
+    pub owner: String,
+    /// The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)
+    /// or `inst:4` (instrument parameter 4).
+    pub target: String,
+    /// For `automation_write`: the points to add.
+    #[serde(default)]
+    pub points: Vec<PointArgs>,
+    /// For `automation_write`: remove the old points first.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// What a render plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderContent {
+    /// The mix of the arrangement (the timeline).
+    #[default]
+    Mix,
+    /// One file for each clip of the Session view.
+    SessionClips,
+}
+
+/// The input of `render`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderArgs {
+    /// `all` (the arrangement), `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// What plays (default `mix`).
+    #[serde(default)]
+    pub content: RenderContent,
+    /// The tail after the range in seconds (0 to 10, default 2).
+    pub tail_seconds: Option<f64>,
+}
+
+/// The input of `screenshot`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotArgs {
+    /// Show this view first: `session`, `arrangement` or `mixer`.
+    pub view: Option<String>,
+}
+
+/// The input of `console`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsoleArgs {
+    /// One console command line, for example `transform 2:1 strum 30` or `generate c4 euclid 16 5 0 36`.
+    pub line: String,
+}
+
+/// Give the definition of a tool with the schema of its input type `T`.
+fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
+    Tool::new(name, description, Arc::clone(&schema_for_type::<T>()))
+}
+
+/// Give the definitions of all tools, in a fixed order.
+pub fn definitions() -> Vec<Tool> {
+    vec![
+        tool::<NoArgs>(
+            "project_info",
+            "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the file and the undo history. Call it first.",
+        ),
+        tool::<NoArgs>(
+            "project_new",
+            "Start a new empty project. The old project closes without a save.",
+        ),
+        tool::<PathArgs>("project_open", "Open a project file (`.sounder`)."),
+        tool::<SaveArgs>(
+            "project_save",
+            "Save the project. A new project without a path goes into the agent folder of Sounder.",
+        ),
+        tool::<NoArgs>(
+            "undo",
+            "Undo the last change. A tool call is one undo step.",
+        ),
+        tool::<NoArgs>("redo", "Do the last undone change again."),
+        tool::<TransportArgs>(
+            "transport",
+            "Play or stop, and set the tempo, the time signature, the position, the loop and the metronome.",
+        ),
+        tool::<TrackAddArgs>(
+            "track_add",
+            "Add an audio or MIDI track. Gives the track number.",
+        ),
+        tool::<TrackArgs>("track_remove", "Remove a track with its clips and devices."),
+        tool::<TrackSetArgs>(
+            "track_set",
+            "Change the name, mute, solo, arm, volume or pan of a track.",
+        ),
+        tool::<ClipCreateArgs>(
+            "clip_create",
+            "Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). Gives the clip.",
+        ),
+        tool::<ClipArgs>(
+            "notes_read",
+            "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted.",
+        ),
+        tool::<NotesWriteArgs>(
+            "notes_write",
+            "Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. At most 1000 notes.",
+        ),
+        tool::<LaunchArgs>(
+            "launch",
+            "Launch a scene, or the slot of one track in a scene, in the Session view.",
+        ),
+        tool::<StopArgs>(
+            "stop_clips",
+            "Stop the session clips of one track or of all tracks.",
+        ),
+        tool::<BrowserArgs>(
+            "browser_search",
+            "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`.",
+        ),
+        tool::<DeviceAddArgs>(
+            "device_add",
+            "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices.",
+        ),
+        tool::<DeviceArgs>("device_remove", "Remove a device."),
+        tool::<DeviceArgs>("device_bypass", "Turn the bypass of a device on or off."),
+        tool::<ParamsArgs>(
+            "params_read",
+            "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps.",
+        ),
+        tool::<ParamSetArgs>(
+            "param_set",
+            "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
+        ),
+        tool::<AutomationArgs>(
+            "automation_read",
+            "Give the points of an automation lane in beats.",
+        ),
+        tool::<AutomationArgs>(
+            "automation_write",
+            "Add points to an automation lane, or replace its points.",
+        ),
+        tool::<RenderArgs>(
+            "render",
+            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes.",
+        ),
+        tool::<PathArgs>("analyze_file", "Analyze an audio file like `render` does."),
+        tool::<ScreenshotArgs>(
+            "screenshot",
+            "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",
+        ),
+        tool::<ConsoleArgs>(
+            "console",
+            "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique_and_schemas_are_objects() {
+        let tools = definitions();
+        let mut names: Vec<_> = tools.iter().map(|t| t.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), tools.len());
+        for tool in &tools {
+            assert_eq!(
+                tool.input_schema.get("type").and_then(|t| t.as_str()),
+                Some("object"),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    /// The tool schemas are a contract with the agents: a change must be on purpose.
+    /// After a planned change, write the new snapshot with
+    /// `SOUNDER_UPDATE_SNAPSHOT=1 cargo test tool_schemas_match_snapshot`.
+    #[test]
+    fn tool_schemas_match_snapshot() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mcp/tools.snapshot.json");
+        let text = serde_json::to_string_pretty(&definitions()).unwrap() + "\n";
+        if std::env::var_os("SOUNDER_UPDATE_SNAPSHOT").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let snapshot = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            snapshot == text,
+            "The tool schemas changed. Check the change, then update {} (see the test doc).",
+            path.display()
+        );
+    }
+}
