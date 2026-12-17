@@ -109,6 +109,8 @@ impl Device for ExternalInstrument {
             MEASURE if changed => {
                 self.click = true;
                 self.measure = Measure::Waiting(0);
+                // The old result must not answer for this measure.
+                self.result = -1.0;
             }
             _ => {}
         }
@@ -201,6 +203,28 @@ mod tests {
     fn no_signal_back_gives_no_result() {
         let mut external = ExternalInstrument::new(48_000.0, &defaults(&PARAMS));
         external.set_param(MEASURE, 1.0);
+        for _ in 0..50_000 {
+            external.next_frame_input((0.0, 0.0));
+        }
+        assert_eq!(external.display_value(), -2.0);
+    }
+
+    #[test]
+    fn a_new_measure_forgets_the_last_result() {
+        // A first measure with a cable, then a second one without: while the
+        // second measure runs, the old result must not show as its result.
+        let mut external = ExternalInstrument::new(48_000.0, &defaults(&PARAMS));
+        external.set_param(MEASURE, 1.0);
+        let mut back = 0.0;
+        for _ in 0..100 {
+            back = external.next_frame_input((back, back)).0;
+        }
+        assert!(external.display_value() > 0.0);
+        external.set_param(MEASURE, 0.0);
+        for _ in 0..7_200 {
+            external.next_frame_input((0.0, 0.0));
+        }
+        assert_eq!(external.display_value(), -1.0);
         for _ in 0..50_000 {
             external.next_frame_input((0.0, 0.0));
         }

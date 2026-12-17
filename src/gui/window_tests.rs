@@ -939,7 +939,20 @@ fn free_session_point(harness: &Harness<'static, SounderApp>) -> Pos2 {
 /// the bar under the pointer, not in a slot.
 #[test]
 fn a_sample_dropped_on_a_lane_lands_on_the_timeline_at_the_pointer() {
-    let mut harness = window();
+    drop_sample_on_lane(window());
+}
+
+/// The same drop with the detail area at the height "L": the Arrangement
+/// view shows about two tracks (phase 73 saw "Nothing takes the drop here").
+#[test]
+fn a_sample_dropped_on_a_lane_lands_with_a_high_detail_area() {
+    let high = crate::settings::PANEL_HEIGHTS[2].1;
+    drop_sample_on_lane(window_with(|s| s.device_panel_height = high));
+}
+
+/// Drag a demo sample from the browser onto a free bar of track 2 in the
+/// Arrangement view. Check the drop label and the new clip at that bar.
+fn drop_sample_on_lane(mut harness: Harness<'static, SounderApp>) {
     harness.state_mut().view = View::Arrangement;
     frames(&mut harness, 2);
     let track = TrackId(2);
@@ -992,6 +1005,12 @@ fn a_sample_dropped_on_a_lane_lands_on_the_timeline_at_the_pointer() {
         frames(&mut harness, 1);
     }
     // The label next to the pointer tells the place before the drop.
+    // The views keep their place during the drag (the info view stays one
+    // line): the lane is still under the pointer.
+    assert!(
+        harness.state().arrangement.timeline.contains(to),
+        "the lane moved away from the pointer"
+    );
     assert!(
         shows_text(&harness, "Put perc_crossed_120 on 2 Funky beat at bar"),
         "the drop label names the timeline"

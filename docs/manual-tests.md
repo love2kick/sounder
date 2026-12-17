@@ -653,6 +653,7 @@ Result: date ____ · pass / fail · note ____
 Source: phase 73 (D54, D55, D56, D57).
 
 Done by: automatic in part. `a_sample_dropped_on_a_lane_lands_on_the_timeline_at_the_pointer`,
+`a_sample_dropped_on_a_lane_lands_with_a_high_detail_area`,
 `a_sample_dropped_on_the_free_session_area_makes_a_track`,
 `agent_drag_of_the_last_visible_browser_row_starts`,
 `vocals_and_fx_sounds_get_no_loop_tempo` and `imported_loop_gets_warp` do the drops and
@@ -667,11 +668,34 @@ the tempo guesses in `cargo test`. A person listens and checks the pointer.
 4. Play each new clip.
 5. Scroll the browser list so that the last row is only half visible. Drag it by its
    visible part.
+6. Click "L" in the title row of the detail area. Drag a sample to the lane of the lowest
+   visible track in the Arrangement view (phase 74).
 
 Expected: on a lane the label says "Put … on <track> at bar 5", and the clip starts at bar
 5 on that track. On the free Session area each drop makes a new track. The loop plays at
 100 BPM in time with the metronome and has a "W". The vocal and the FX sound play at their
-own speed and have no "W". In step 5 the drag starts and the drop works.
+own speed and have no "W". In step 5 the drag starts and the drop works. In step 6 the
+views do not move during the drag, and the clip lands at the bar under the pointer.
+
+Result: date ____ · pass / fail · note ____
+
+### W-025 Duplicate a track with a modulator
+
+Source: phase 74 (D61).
+
+Done by: automatic in part. `a_duplicated_track_keeps_its_modulation_on_its_own_devices`
+and `a_duplicated_track_keeps_its_modulation_on_a_device_in_a_rack` check the model in
+`cargo test`. A person checks the window and listens.
+
+1. Make a MIDI track with "Synth (classic)" and a "Filter". Add an "LFO" and map it to the
+   cutoff of the filter ("Map", then a click on the cutoff knob).
+2. Right-click the track and select "Duplicate".
+3. Play a held chord on the copy.
+4. Turn the LFO of the copy off (bypass).
+
+Expected: the LFO of the copy shows the target "Filter · Cutoff", not "(gone)". The cutoff
+of the copy moves with its own LFO. In step 4 the cutoff of the copy stops moving, and the
+original still moves.
 
 Result: date ____ · pass / fail · note ____
 
@@ -1078,6 +1102,29 @@ Done by: automatic in part. `warp_on_a_pad_with_no_beat_gives_two_bars_at_the_pr
 Expected: step 2 shows the notice "Warp on: 2 bars at 128.0 BPM …" and the clip is 2
 bars long. "÷2" makes the clip 4 bars long and "×2" makes it 2 bars again, with the same
 pitch. In step 4 the long file has a grey "W" and follows the tempo with the same pitch.
+
+Result: date ____ · pass / fail · note ____
+
+### L-019 Convolution reverb: new space, round robin sets
+
+Source: phase 74 (D59, D60).
+
+Done by: automatic in part. `a_new_space_after_a_swap_gives_the_tail_of_the_new_space`,
+`a_reverb_sounds_after_its_impulse_file_loads` and
+`each_round_robin_set_takes_its_own_turns` check the audio in `cargo test`. A person
+listens.
+
+1. Put a "Convolution reverb" on a track with "Space" at Room. Play a held chord.
+2. While the chord plays, set "Space" to Hall.
+3. Save the project with an impulse file on the reverb (drop a WAV file from the browser on
+   the impulse row). Close and open the project. Play the track.
+4. Load a folder with two round robin samples for each of two notes into a Sampler (for
+   example `piano_C3_1.wav`, `piano_C3_2.wav`, `piano_C4_1.wav`, `piano_C4_2.wav`). Play
+   C3, C4, C3, C4.
+
+Expected: in step 2 the tail becomes long like a hall. In step 3 the reverb sounds after
+the open, with the tail of the impulse file. In step 4 each note plays its first sample,
+then its second sample.
 
 Result: date ____ · pass / fail · note ____
 

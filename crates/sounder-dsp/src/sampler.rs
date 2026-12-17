@@ -56,9 +56,6 @@ pub const PARAMS: [ParamInfo; 7] = [
     ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels),
 ];
 
-/// The number of round-robin groups. A higher group number wraps.
-const GROUPS: usize = 16;
-
 /// One zone of the sampler: a sample, the keys and the velocities that play it.
 #[derive(Debug, Clone)]
 pub struct Zone {
@@ -91,15 +88,22 @@ impl Zone {
 
 /// Give the zone that a note plays: the first zone with the key and the
 /// velocity, or the next zone of its round-robin set. `turns` has one
-/// counter for each group and moves on.
-fn pick_zone(zones: &[Zone], turns: &mut [u32; GROUPS], key: u8, velocity: u8) -> Option<usize> {
+/// counter for each zone: a set counts at the index of its first zone, so
+/// two sets of the same group take turns on their own.
+fn pick_zone(zones: &[Zone], turns: &mut [u32], key: u8, velocity: u8) -> Option<usize> {
     let first = zones.iter().position(|z| z.plays(key, velocity))?;
     let zone = &zones[first];
     if zone.group == 0 {
         return Some(first);
     }
     let count = zones.iter().filter(|z| z.turns_with(zone)).count();
-    let turn = &mut turns[usize::from(zone.group) % GROUPS];
+    let set = zones
+        .iter()
+        .position(|z| z.turns_with(zone))
+        .unwrap_or(first);
+    let Some(turn) = turns.get_mut(set) else {
+        return Some(first);
+    };
     let n = *turn as usize % count;
     *turn = turn.wrapping_add(1);
     zones
@@ -145,7 +149,8 @@ pub struct Sampler {
     /// Tells if the zones come from the zone list. Else zone 0 is the one sample
     /// on all keys with the root of the parameter.
     zoned: bool,
-    turns: [u32; GROUPS],
+    /// One round-robin counter for each zone (see [`pick_zone`]).
+    turns: Box<[u32]>,
     params: [f32; PARAMS.len()],
     voices: [SamplerVoice; VOICES],
     clock: u64,
@@ -196,10 +201,11 @@ impl Sampler {
             next_zone: 0,
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
+        let turns = vec![0; zones.len()].into_boxed_slice();
         Self {
             zones,
             zoned,
-            turns: [0; GROUPS],
+            turns,
             voices: [voice; VOICES],
             clock: 0,
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
@@ -451,6 +457,30 @@ mod tests {
         assert!(
             low(turns[0]) && high(turns[1]) && low(turns[2]) && high(turns[3]),
             "{turns:?}"
+        );
+    }
+
+    #[test]
+    fn each_round_robin_set_takes_its_own_turns() {
+        // Two sets of group 1 on two key ranges, played in turn: each key
+        // must alternate between its two samples.
+        let zones = vec![
+            zone(sine(100.0), (0, 59), 48, (1, 127), 1),
+            zone(sine(50.0), (0, 59), 48, (1, 127), 1),
+            zone(sine(100.0), (60, 127), 72, (1, 127), 1),
+            zone(sine(50.0), (60, 127), 72, (1, 127), 1),
+        ];
+        let mut sampler = Sampler::with_zones(RATE, &defaults(&PARAMS), zones);
+        let cycles: Vec<usize> = (0..4)
+            .map(|i| cycles_of_note(&mut sampler, if i % 2 == 0 { 48 } else { 72 }, 100))
+            .collect();
+        let near = |c: usize, n: usize| (n - 1..=n + 1).contains(&c);
+        assert!(
+            near(cycles[0], 120)
+                && near(cycles[1], 120)
+                && near(cycles[2], 240)
+                && near(cycles[3], 240),
+            "{cycles:?}"
         );
     }
 

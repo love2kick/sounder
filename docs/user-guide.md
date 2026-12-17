@@ -326,6 +326,10 @@ value and the mouse gestures. Without a control under the pointer, the info
 view tells what the part of the window under the pointer does (transport
 bar, browser, view, device panel, status bar).
 
+The info view is always one line, so the views above it do not move. A text of
+more lines shows its lines in one line with " · " between them. A long text ends
+with "…": put the pointer on it to see all of it.
+
 The right end of the info view shows the frame rate of the window and the
 time of the Sounder code in one frame, for example "Window: 4 fps · UI 1.3
 ms". Without a change on the screen, the window draws 4 frames per second.

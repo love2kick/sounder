@@ -111,14 +111,28 @@ impl Area {
 }
 
 /// Show the info view: `text` from a control, or the text of `area`.
+///
+/// The view is one line: the lines of the text join with " · ", and a long
+/// text ends with "…" (the pointer on it shows all). A view that grows with
+/// its text moves the views above it, and a drop target slides away from
+/// the pointer during a drag.
 pub fn show(ui: &mut Ui, text: Option<&str>, area: Option<Area>) {
     let text = text.or(area.map(Area::text)).unwrap_or(
         "Info view: move the pointer over a control to see what it does. F2 shows or hides it.",
     );
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.label(RichText::new("ⓘ").strong());
-        ui.label(text);
+        ui.add(egui::Label::new(one_line(text)).truncate());
     });
+}
+
+/// Give `text` in one line: its lines join with " · ".
+fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Show the info view in a bottom panel of `ui`, with the frame rate text `meter` on the right.

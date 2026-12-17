@@ -248,8 +248,9 @@ impl SongModel {
     /// points and time signature changes in the range go, and the later ones
     /// move `end - start` ticks earlier. Give `true` if one changed.
     ///
-    /// The tempo of the last tempo point in the range goes to a point at
-    /// `start`, so the music after the cut keeps its tempo.
+    /// The tempo of the last tempo point and the meter of the last signature
+    /// change in the range go to `start`, so the music after the cut keeps
+    /// its tempo and its meter.
     pub fn delete_time(&mut self, start: f64, end: f64) -> bool {
         let length = end - start;
         if length <= 0.0 {
@@ -265,6 +266,12 @@ impl SongModel {
             .chain(self.signatures.iter().map(|c| c.tick))
             .any(|tick| tick >= start);
         let last_tempo = self.tempo.iter().rev().find(|p| inside(p.tick)).copied();
+        let last_signature = self
+            .signatures
+            .iter()
+            .rev()
+            .find(|c| inside(c.tick))
+            .copied();
         self.locators.retain(|l| !inside(l.tick));
         self.tempo.retain(|p| !inside(p.tick));
         self.signatures.retain(|c| !inside(c.tick));
@@ -285,6 +292,20 @@ impl SongModel {
             self.tempo.push(TempoPoint {
                 tick: start,
                 ..point
+            });
+        }
+        // The music after the cut keeps the meter that the range ended with.
+        // A later change keeps its distance from the cut: it applies at the
+        // next bar line, as each change does.
+        if let Some(change) = last_signature
+            && !self
+                .signatures
+                .iter()
+                .any(|c| (c.tick - start).abs() < 1e-6)
+        {
+            self.signatures.push(SignatureChange {
+                tick: start,
+                ..change
             });
         }
         self.sort();
@@ -379,6 +400,35 @@ mod tests {
             chance: crate::FULL_CHANCE,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn delete_time_keeps_the_signature_of_the_range_at_the_cut() {
+        // 4/4, then 3/4 from bar 5 (tick 15360) and 6/8 from bar 9. Delete
+        // bars 4 to 5: the music after the cut stays in 3/4, and the 6/8
+        // change moves back with the time.
+        let bar = 3840.0;
+        let change = |tick: f64, numerator, denominator| SignatureChange {
+            tick,
+            numerator,
+            denominator,
+        };
+        let mut song = SongModel {
+            signatures: vec![change(4.0 * bar, 3, 4), change(8.0 * bar, 6, 8)],
+            ..SongModel::default()
+        };
+        assert!(song.delete_time(3.0 * bar, 4.5 * bar));
+        assert_eq!(
+            song.signatures,
+            [change(3.0 * bar, 3, 4), change(6.5 * bar, 6, 8)]
+        );
+        // A change at the cut wins over the change of the range.
+        let mut song = SongModel {
+            signatures: vec![change(2.0 * bar, 7, 8), change(3.0 * bar, 5, 4)],
+            ..SongModel::default()
+        };
+        song.delete_time(2.0 * bar, 3.0 * bar);
+        assert_eq!(song.signatures, [change(2.0 * bar, 5, 4)]);
     }
 
     #[test]

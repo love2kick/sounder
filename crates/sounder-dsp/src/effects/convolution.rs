@@ -102,6 +102,8 @@ pub struct Convolution {
     pre: [Box<[f32]>; 2],
     pre_index: usize,
     sample_rate: f32,
+    /// A hash of the impulse, so a graph swap keeps the instance only for the same impulse.
+    key: u64,
 }
 
 impl Convolution {
@@ -144,6 +146,7 @@ impl Convolution {
             }
             out
         };
+        let key = impulse_key(sides, length);
         let left = spectra(&sides[0][..sides[0].len().min(length)], &mut re, &mut im);
         let right = spectra(&sides[1][..sides[1].len().min(length)], &mut re, &mut im);
         let ring = || vec![Complex::default(); parts * BINS].into_boxed_slice();
@@ -169,6 +172,7 @@ impl Convolution {
             pre: [block(pre_len), block(pre_len)],
             pre_index: 0,
             sample_rate,
+            key,
         }
     }
 
@@ -279,6 +283,10 @@ impl Device for Convolution {
         BLOCK as u32
     }
 
+    fn instance_key(&self) -> u64 {
+        self.key
+    }
+
     fn reset(&mut self) {
         for side in 0..2 {
             self.history[side].fill(Complex::default());
@@ -289,6 +297,24 @@ impl Device for Convolution {
         }
         self.fill = 0;
     }
+}
+
+/// Give a hash (FNV-1a) of the first `length` frames of both impulse sides.
+/// Never 0, the key of the other built-in devices.
+fn impulse_key(sides: [&[f32]; 2], length: usize) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |value: u64| {
+        hash ^= value;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    };
+    add(length as u64);
+    for side in sides {
+        add(side.len() as u64);
+        for value in side.iter().take(length) {
+            add(u64::from(value.to_bits()));
+        }
+    }
+    hash | 1
 }
 
 /// Make the impulse of factory space `space` (see [`SPACES`]) at a sample rate in Hz.

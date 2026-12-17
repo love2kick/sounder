@@ -42,10 +42,12 @@ pub(super) type RenderKey = (WarpTarget, u64, u64);
 
 /// A finished warp render.
 pub(super) struct WarpDone {
-    pub(super) target: WarpTarget,
+    /// The key of the job.
+    pub(super) key: RenderKey,
     /// The source that the render used.
     pub(super) original: Arc<AudioBuffer>,
-    pub(super) stretched: Stretched,
+    /// The render, or `None` if the render failed (a panic).
+    pub(super) stretched: Option<Stretched>,
 }
 
 /// One render that waits in the queue.
@@ -67,13 +69,28 @@ impl WarpQueue {
     /// Make a queue that sends each finished render to `done`. A machine
     /// with 4 or more cores renders two clips at the same time.
     pub(super) fn new(done: Sender<WarpDone>) -> Self {
+        Self::with_render(done, |job| {
+            crate::warp_render::render(&job.audio, &job.original, &job.tempo)
+        })
+    }
+
+    /// Make a queue that renders each job with `render`. Each job sends one
+    /// [`WarpDone`], also when `render` panics: then the render is `None`.
+    pub(super) fn with_render(
+        done: Sender<WarpDone>,
+        render: impl Fn(&WarpJob) -> Stretched + Send + Sync + 'static,
+    ) -> Self {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let workers = if cores >= 4 { 2 } else { 1 };
         let queue = JobQueue::with_workers("sounder-warp", workers, move |job: WarpJob| {
-            let stretched = crate::warp_render::render(&job.audio, &job.original, &job.tempo);
+            let stretched =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(&job))).ok();
+            if stretched.is_none() {
+                tracing::error!(?job.key, "A warp render panicked");
+            }
             // The receiver is gone only when Sounder stops.
             let _ = done.send(WarpDone {
-                target: job.key.0,
+                key: job.key,
                 original: job.original,
                 stretched,
             });
@@ -111,6 +128,18 @@ impl WarpQueue {
         self.queue
             .push_with(priority, job, |waiting| waiting.key.0 == target)
             .map(|old| old.key)
+    }
+
+    /// Give the waiting job of `target` the priority `priority`. Tell if it changed.
+    pub(super) fn set_priority(&self, priority: u8, target: WarpTarget) -> bool {
+        self.queue
+            .set_priority(priority, |waiting| waiting.key.0 == target)
+    }
+
+    /// Give the priority of the waiting job of `target`.
+    #[cfg(test)]
+    pub(super) fn waiting_priority(&self, target: WarpTarget) -> Option<u8> {
+        self.queue.priority_of(|waiting| waiting.key.0 == target)
     }
 
     /// Remove the waiting jobs of clips that `keep` refuses (deleted clips).

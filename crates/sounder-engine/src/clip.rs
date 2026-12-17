@@ -145,6 +145,7 @@ impl Voice {
 ///
 /// The source stays in the player after the fade: a drop of the last
 /// reference would free memory in the audio thread.
+#[derive(Clone)]
 struct Handover {
     source: ClipSource,
     params: ClipParams,
@@ -292,6 +293,10 @@ impl ClipPlayer {
         }
         self.current = old.current;
         self.fading = old.fading;
+        // A second swap during the crossfade of a new render keeps the old
+        // render fading out. The clone copies a reference, not the audio.
+        self.handover.clone_from(&old.handover);
+        self.next_fade_in = old.next_fade_in;
         self.playing = old.playing;
         self.released = old.released;
         self.slot_hint = old.slot_hint;
@@ -1081,6 +1086,43 @@ mod tests {
         // A 440 Hz sine of amplitude 0.5 moves at most 0.029 for each sample.
         let step = max_step(&out[4_800..]);
         assert!(step < 0.06, "a step of {step} at the swap");
+    }
+
+    #[test]
+    fn a_second_swap_during_the_crossfade_keeps_the_old_render() {
+        // Play a render swap and give the 1000 samples 5 ms after it, with a
+        // second graph swap at that time (another clip got its render) or not.
+        let play = |second_swap: bool| {
+            let sine = sine_samples();
+            let mut old = sine_player(memory(sine.clone()));
+            let mut t = transport();
+            t.set_tempo(140.0);
+            t.play();
+            run(&mut old, &mut t, 20_000);
+            let render = memory(sine);
+            let mut new = sine_player(render.clone());
+            new.set_render_tempo(Some(140.0), false);
+            new.take_state_from(&old);
+            run(&mut new, &mut t, 240);
+            if second_swap {
+                // The same data: the player continues with the fade of the old render.
+                let mut again = sine_player(render);
+                again.set_render_tempo(Some(140.0), false);
+                again.take_state_from(&new);
+                new = again;
+            }
+            run(&mut new, &mut t, 1_000)
+        };
+        let (kept, swapped) = (play(false), play(true));
+        let difference = kept
+            .iter()
+            .zip(&swapped)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            difference < 1e-6,
+            "the second swap changed the output by {difference}"
+        );
     }
 
     #[test]

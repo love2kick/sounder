@@ -387,6 +387,20 @@ fn plugin_devices<'a>(list: &'a mut [DeviceModel], out: &mut Vec<&'a mut DeviceM
     }
 }
 
+/// Change the device IDs in the modulation targets of the devices in `list`
+/// (and in their racks) from old to new.
+fn follow_modulation(list: &mut [DeviceModel], new_ids: &[(DeviceId, DeviceId)]) {
+    visit_devices_mut(list, &mut |device| {
+        for route in &mut device.modulation {
+            if let AutomationTarget::Device(old, param) = route.target
+                && let Some(&(_, new)) = new_ids.iter().find(|(from, _)| *from == old)
+            {
+                route.target = AutomationTarget::Device(new, param);
+            }
+        }
+    });
+}
+
 /// Change the device IDs in the macro mappings of a rack from old to new.
 fn follow_maps(rack: &mut RackModel, new_ids: &[(DeviceId, DeviceId)]) {
     for map in &mut rack.maps {
@@ -1176,6 +1190,13 @@ impl Project {
                 self.renumber_chain_plugins(rack);
             }
         }
+        // A modulator can move a device of its track in another list (an instrument chain).
+        follow_modulation(&mut copy.devices, &new_ids);
+        if let Some(instrument) = &mut copy.instrument {
+            for list in instrument.device_lists_mut() {
+                follow_modulation(list, &new_ids);
+            }
+        }
         let follow = |lane: &mut AutomationLane| {
             if let AutomationTarget::Device(old, param) = lane.target
                 && let Some(&(_, new)) = new_ids.iter().find(|(from, _)| *from == old)
@@ -1203,6 +1224,9 @@ impl Project {
         let mut new_ids = Vec::new();
         for list in copy.device_lists_mut() {
             self.renumber_list(list, &mut new_ids);
+        }
+        for list in copy.device_lists_mut() {
+            follow_modulation(list, &new_ids);
         }
         if let Some(rack) = &mut copy.rack {
             follow_maps(rack, &new_ids);
@@ -2065,6 +2089,7 @@ impl Project {
                 follow_maps(rack, changed);
             }
         });
+        follow_modulation(list, changed);
     }
 
     /// Remove a device and its automation lanes. Give the removed device.
@@ -2609,6 +2634,65 @@ mod tests {
         // The original keeps its device.
         assert_eq!(project.device_location(eq), Some((target, 0)));
         assert!(project.duplicate_track(TrackId(9)).is_none());
+    }
+
+    #[test]
+    fn a_duplicated_track_keeps_its_modulation_on_its_own_devices() {
+        let mut project = Project::new();
+        let a = project.add_track("a");
+        let target = ChannelTarget::Track(a);
+        let filter = project
+            .add_device(target, DeviceKind::Filter, vec![])
+            .unwrap();
+        let lfo = project.add_device(target, DeviceKind::Lfo, vec![]).unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Device(filter, 0), Some(0.5))
+            .unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Volume, Some(0.2))
+            .unwrap();
+
+        let copy = project.duplicate_track(a).unwrap();
+        let track = project.track(copy).unwrap();
+        let (new_filter, new_lfo) = (&track.devices[0], &track.devices[1]);
+        let targets: Vec<_> = new_lfo.modulation.iter().map(|m| m.target).collect();
+        assert_eq!(
+            targets,
+            [
+                AutomationTarget::Device(new_filter.id, 0),
+                AutomationTarget::Volume
+            ]
+        );
+        // The original still moves its own filter.
+        let original = &project.track(a).unwrap().devices[1].modulation[0];
+        assert_eq!(original.target, AutomationTarget::Device(filter, 0));
+    }
+
+    #[test]
+    fn a_duplicated_track_keeps_its_modulation_on_a_device_in_a_rack() {
+        let mut project = Project::new();
+        let a = project.add_track("a");
+        let target = ChannelTarget::Track(a);
+        let filter = project
+            .add_device(target, DeviceKind::Filter, vec![])
+            .unwrap();
+        project
+            .group_device(filter, DeviceKind::AudioRack, vec![])
+            .unwrap();
+        let lfo = project.add_device(target, DeviceKind::Lfo, vec![]).unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Device(filter, 0), Some(0.5))
+            .unwrap();
+
+        let copy = project.duplicate_track(a).unwrap();
+        let track = project.track(copy).unwrap();
+        let rack = track.devices[0].rack.as_ref().unwrap();
+        let new_filter = rack.chains[0].devices[0].id;
+        assert_ne!(new_filter, filter);
+        assert_eq!(
+            track.devices[1].modulation[0].target,
+            AutomationTarget::Device(new_filter, 0)
+        );
     }
 
     #[test]

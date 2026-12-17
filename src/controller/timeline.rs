@@ -84,6 +84,8 @@ pub(super) struct TimelineState {
     warp_rx: Receiver<WarpDone>,
     /// The warp renders in progress or in the queue: clip, tempo and render key.
     warp_pending: Vec<RenderKey>,
+    /// The renders that failed. A clip does not ask again for the same render.
+    warp_failed: Vec<RenderKey>,
     /// The number of finished warp renders.
     warp_renders: usize,
     /// Tells if an imported loop gets warp with its tempo.
@@ -114,6 +116,7 @@ impl TimelineState {
             warp_queue: WarpQueue::new(warp_tx),
             warp_rx,
             warp_pending: Vec::new(),
+            warp_failed: Vec::new(),
             warp_renders: 0,
             warp_new_loops: true,
             takes: 0,
@@ -689,7 +692,12 @@ impl Controller {
             .retain(|key| !stale.contains(key));
         for (priority, target, original, audio, tempo) in jobs {
             let key = (target, tempo.key(), audio.render_key_for(&tempo));
+            if self.timeline.warp_failed.contains(&key) {
+                continue;
+            }
             if self.timeline.warp_pending.contains(&key) {
+                // A clip that starts to play moves its waiting render to the front.
+                self.timeline.warp_queue.set_priority(priority, target);
                 continue;
             }
             self.timeline.warp_pending.push(key);
@@ -717,13 +725,23 @@ impl Controller {
         while let Ok(done) = self.timeline.warp_rx.try_recv() {
             self.timeline.warp_renders += 1;
             let WarpDone {
-                target,
+                key,
                 original,
                 stretched,
             } = done;
-            self.timeline
-                .warp_pending
-                .retain(|key| *key != (target, stretched.tempo.key(), stretched.key));
+            let target = key.0;
+            self.timeline.warp_pending.retain(|pending| *pending != key);
+            let Some(stretched) = stretched else {
+                // The clip plays the real-time stretch. One notice for each render.
+                self.timeline.warp_failed.push(key);
+                self.notice(
+                    NoticeKind::Error,
+                    "A warp render failed. The clip plays with the real-time stretch. \
+                     Change the warp of the clip to try again."
+                        .into(),
+                );
+                continue;
+            };
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
             let slot_tempo = ClipTempo::constant(self.settings.tempo);
@@ -1706,6 +1724,49 @@ mod tests {
         assert_eq!(controller.warp_renders_pending(), 1);
         wait_for_warp(&mut controller);
         assert!(audio_of(&controller, copy).is_rendered(&tempo));
+    }
+
+    #[test]
+    fn a_render_that_panics_leaves_no_pending_render() {
+        let mut controller = offline_controller();
+        let (tx, rx) = mpsc::channel();
+        controller.timeline.warp_queue =
+            WarpQueue::with_render(tx, |_| panic!("a defect in the render"));
+        controller.timeline.warp_rx = rx;
+        let notices = controller.notices.len();
+        warped_loop(&mut controller);
+        assert_eq!(controller.warp_renders_pending(), 1);
+        // Before phase 74 no result came: the render stayed pending for ever.
+        wait_for_warp(&mut controller);
+        assert_eq!(controller.warp_renders_pending(), 0);
+        assert_eq!(controller.notices.len(), notices + 1);
+        // The clip does not ask again for the same render, and no second notice comes.
+        controller.refresh_warp();
+        assert_eq!(controller.warp_renders_pending(), 0);
+        assert_eq!(controller.notices.len(), notices + 1);
+    }
+
+    #[test]
+    fn a_waiting_render_takes_the_priority_of_a_clip_that_starts_to_play() {
+        let mut controller = offline_controller();
+        let clip = warped_loop(&mut controller);
+        wait_for_warp(&mut controller);
+        // Hold the queue (a drag of the tempo), with the play position after the clip.
+        controller.settings.position = 8.0 * 3_840.0;
+        controller.set_tempo(121.0);
+        controller.set_tempo(122.0);
+        let target = WarpTarget::Clip(clip);
+        assert_eq!(
+            controller.timeline.warp_queue.waiting_priority(target),
+            Some(TIMELINE)
+        );
+        // The user plays the clip: its waiting render must come first.
+        controller.settings.position = 0.0;
+        controller.refresh_warp();
+        assert_eq!(
+            controller.timeline.warp_queue.waiting_priority(target),
+            Some(PLAYING)
+        );
     }
 
     #[test]

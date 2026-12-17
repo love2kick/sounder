@@ -218,7 +218,7 @@ pub struct ArrangementUi {
     /// A drag of an automation point.
     lanes: LaneState,
     /// The timeline area of the last frame.
-    timeline: Rect,
+    pub(super) timeline: Rect,
     /// The top of the ruler of the last frame.
     ruler_top: f32,
     /// More selected clips: Ctrl+click adds a clip to the selection.

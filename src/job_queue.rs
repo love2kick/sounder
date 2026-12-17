@@ -104,6 +104,30 @@ impl<J: Send + 'static> JobQueue<J> {
         old
     }
 
+    /// Give the waiting jobs for which `same` is true the priority
+    /// `priority`. A running job does not change. Tell if a job changed.
+    pub fn set_priority(&self, priority: u8, same: impl Fn(&J) -> bool) -> bool {
+        let mut changed = false;
+        for (old, job) in &mut self.shared.lock().jobs {
+            if same(job) && *old != priority {
+                *old = priority;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Give the priority of the first waiting job for which `same` is true.
+    #[cfg(test)]
+    pub fn priority_of(&self, same: impl Fn(&J) -> bool) -> Option<u8> {
+        let state = self.shared.lock();
+        state
+            .jobs
+            .iter()
+            .find(|(_, job)| same(job))
+            .map(|(p, _)| *p)
+    }
+
     /// Remove the waiting jobs for which `keep` is false. The running jobs
     /// continue.
     pub fn retain(&self, mut keep: impl FnMut(&J) -> bool) {
