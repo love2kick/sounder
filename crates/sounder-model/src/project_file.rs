@@ -53,6 +53,9 @@
 //!     can belong to one note (`NoteBend`, `NoteSlide`, MPE). MIDI input
 //!     routes have an MPE switch (`mpe`). The file has the project scale
 //!     (`scale`). All new fields have defaults.
+//! 11. Session clips follow the tempo: audio slots have the warp settings of
+//!     timeline clips (`warp`, `warp_mode`, `markers`, `transpose`). A slot
+//!     of an older file has no warp. All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -87,7 +90,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -190,6 +193,10 @@ fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
+fn is_default_mode(mode: &WarpMode) -> bool {
+    *mode == WarpMode::default()
+}
+
 /// A take lane in a project file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TakeLaneFile {
@@ -226,6 +233,18 @@ pub struct SlotFile {
     pub color: Option<u8>,
     /// The content.
     pub content: SlotContentFile,
+    /// The original tempo in BPM if warp is on (audio slots, version 11 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warp: Option<f64>,
+    /// The warp mode (audio slots, version 11 and later).
+    #[serde(default, skip_serializing_if = "is_default_mode")]
+    pub warp_mode: WarpMode,
+    /// The warp markers (audio slots, version 11 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<WarpMarker>,
+    /// The transpose in semitones (audio slots, version 11 and later).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transpose: f32,
 }
 
 /// The instrument of a MIDI track in a project file.
@@ -462,7 +481,7 @@ impl ProjectFile {
                         let slot = slot.as_ref()?;
                         let content = match (&slot.clip, &slot.file) {
                             (SlotClip::Midi(clip), _) => SlotContentFile::Midi(MidiClip::clone(clip)),
-                            (SlotClip::Audio(clip), Some(file)) => SlotContentFile::Audio(audio_ref(file, clip)),
+                            (SlotClip::Audio(audio), Some(file)) => SlotContentFile::Audio(audio_ref(file, &audio.clip)),
                             (SlotClip::Audio(_), None) => {
                                 warnings.push(format!(
                                     "Slot {} of track {} has no source file. The project file does not keep it.",
@@ -478,6 +497,10 @@ impl ProjectFile {
                             launch: slot.launch,
                             color: slot.color,
                             content,
+                            warp: slot.clip.audio().and_then(|a| a.warp),
+                            warp_mode: slot.clip.audio().map(|a| a.warp_mode).unwrap_or_default(),
+                            markers: slot.clip.audio().map(|a| a.markers.clone()).unwrap_or_default(),
+                            transpose: slot.clip.audio().map_or(0.0, |a| a.transpose),
                         })
                     })
                     .collect();
@@ -658,7 +681,14 @@ impl ProjectFile {
                                 }
                                 SlotContentFile::Audio(audio) => {
                                     let (file, model) = audio_clip(audio);
-                                    (Some(file), SlotClip::Audio(model))
+                                    let audio = AudioTimelineClip {
+                                        warp: slot.warp,
+                                        warp_mode: slot.warp_mode,
+                                        markers: slot.markers,
+                                        transpose: slot.transpose,
+                                        ..AudioTimelineClip::new(model)
+                                    };
+                                    (Some(file), SlotClip::Audio(audio))
                                 }
                             };
                             SlotModel {
@@ -1118,7 +1148,7 @@ mod tests {
             color: None,
             name: "loop".into(),
             file: Some(PathBuf::from("/elsewhere/loop.wav")),
-            clip: SlotClip::Audio(audio_clip(500, 0.0)),
+            clip: SlotClip::Audio(audio_clip(500, 0.0).into()),
             mode: LaunchMode::Gate,
             envelopes: vec![AutomationLane::new(AutomationTarget::Volume)],
             launch: ClipLaunch {
@@ -1405,6 +1435,66 @@ mod tests {
         // A new clip ID is after the take clips.
         let mut copy = loaded.project.clone();
         assert!(copy.new_clip_id().0 > model.takes[0].clips[0].id.0);
+    }
+
+    #[test]
+    fn slot_warp_round_trips_and_version_10_slots_have_no_warp() {
+        let mut project = Project::new();
+        let track = project.add_track("t");
+        project.add_scene("one");
+        let mut audio = AudioTimelineClip::new(audio_clip(48_000, 0.0));
+        audio.warp = Some(100.0);
+        audio.warp_mode = WarpMode::Complex;
+        audio.markers = vec![WarpMarker {
+            frame: 24_000,
+            tick: 960.0,
+        }];
+        audio.transpose = 2.0;
+        let slot = SlotModel::new(
+            "loop",
+            Some(PathBuf::from("/a.wav")),
+            SlotClip::Audio(audio),
+        );
+        project.set_slot(track, 0, Some(slot)).unwrap();
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let read = loaded
+            .project
+            .slot(track, 0)
+            .and_then(|s| s.clip.audio())
+            .unwrap();
+        assert_eq!(
+            (read.warp, read.warp_mode),
+            (Some(100.0), WarpMode::Complex)
+        );
+        assert_eq!((read.markers.len(), read.transpose), (1, 2.0));
+
+        // A slot of a version 10 file has no warp fields: it gets no warp.
+        let mut plain = Project::new();
+        let track = plain.add_track("t");
+        plain.add_scene("one");
+        let slot = SlotModel::new(
+            "loop",
+            Some(PathBuf::from("/a.wav")),
+            SlotClip::Audio(audio_clip(48_000, 0.0).into()),
+        );
+        plain.set_slot(track, 0, Some(slot)).unwrap();
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 10");
+        assert!(!text.contains("warp"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        let audio = loaded
+            .project
+            .slot(track, 0)
+            .and_then(|s| s.clip.audio())
+            .unwrap();
+        assert_eq!(audio.warp, None);
     }
 
     #[test]

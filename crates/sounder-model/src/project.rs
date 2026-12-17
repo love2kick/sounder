@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use sounder_core::time::TimeSignature;
 
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
@@ -286,6 +287,24 @@ pub struct Project {
     /// its original. The project file does not keep this list: a save writes
     /// the originals. The undo history keeps it with the tracks.
     frozen: Vec<TrackModel>,
+    /// The transport values that the user set, for the undo history. The
+    /// project file keeps the transport in its own part.
+    pub transport: TransportValues,
+}
+
+/// The transport values that the undo history keeps: the tempo, the time
+/// signature and the loop. A scene launch, the tempo nudge and the external
+/// clock change the transport, but not these values.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TransportValues {
+    /// The tempo in BPM.
+    pub tempo: f64,
+    /// The time signature.
+    pub signature: TimeSignature,
+    /// The loop start and end in ticks.
+    pub loop_range: (f64, f64),
+    /// Tells if the loop is on.
+    pub loop_enabled: bool,
 }
 
 /// Give the number of MIDI effects at the start of a device chain.
@@ -378,6 +397,7 @@ impl Project {
             next_device: 1,
             next_clip: 1,
             frozen: Vec::new(),
+            transport: TransportValues::default(),
         }
     }
 
@@ -436,6 +456,7 @@ impl Project {
             master,
             master_devices,
             frozen: Vec::new(),
+            transport: TransportValues::default(),
         }
     }
 
@@ -1998,11 +2019,14 @@ mod tests {
             color: None,
             name: name.into(),
             file: None,
-            clip: crate::SlotClip::Audio(crate::ClipModel {
-                source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0]]))),
-                sample_rate: 48_000,
-                params: ClipParams::full(1, 0.0, 48_000.0),
-            }),
+            clip: crate::SlotClip::Audio(
+                crate::ClipModel {
+                    source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![vec![0.0]]))),
+                    sample_rate: 48_000,
+                    params: ClipParams::full(1, 0.0, 48_000.0),
+                }
+                .into(),
+            ),
             mode: crate::LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: crate::ClipLaunch::default(),

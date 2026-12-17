@@ -367,6 +367,14 @@ pub enum Action {
     ClipColor(ClipRef, Option<u8>),
     /// Set the gain of the audio clip of a slot (track, scene) in dB.
     SlotGain(TrackId, usize, f32),
+    /// Turn warp of the audio clip of a slot on with the original tempo in
+    /// BPM, or off (`None`).
+    SlotWarp(TrackId, usize, Option<f64>),
+    /// Turn warp of the audio clip of a slot on with the tempo of the audio
+    /// (see `Controller::turn_slot_warp_on`).
+    SlotWarpOn(TrackId, usize),
+    /// Set the warp mode of the audio clip of a slot.
+    SlotWarpMode(TrackId, usize, WarpMode),
     /// Set the length of a MIDI clip in ticks.
     ClipLength(ClipRef, f64),
     /// Make an empty MIDI clip on the timeline of a track (track, start tick,
@@ -840,6 +848,13 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RenameClip(clip, name) => controller.rename_clip(clip, &name)?,
         Action::ClipColor(clip, color) => controller.set_clip_color(clip, color)?,
         Action::SlotGain(track, scene, db) => controller.set_slot_gain(track, scene, db)?,
+        Action::SlotWarp(track, scene, bpm) => controller.set_slot_warp(track, scene, bpm)?,
+        Action::SlotWarpOn(track, scene) => {
+            controller.turn_slot_warp_on(track, scene)?;
+        }
+        Action::SlotWarpMode(track, scene, mode) => {
+            controller.set_slot_warp_mode(track, scene, mode)?;
+        }
         Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
         Action::InsertTimelineMidiClip(track, at, length) => {
             controller.insert_timeline_midi_clip(track, at, length)?;

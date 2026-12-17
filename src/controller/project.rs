@@ -507,15 +507,16 @@ impl Controller {
     }
 
     fn apply_transport(&mut self, transport: &TransportFile) {
-        self.set_tempo(transport.tempo);
+        self.apply_tempo(transport.tempo);
         if let Some(signature) = TimeSignature::new(transport.numerator, transport.denominator) {
-            self.set_signature(signature);
+            self.apply_signature(signature);
         }
         if let Some(range) = LoopRange::new(transport.loop_start, transport.loop_end) {
             self.settings.loop_range = range;
             self.send(Command::SetLoopRange(range));
         }
-        self.set_loop_enabled(transport.loop_enabled);
+        self.apply_loop_enabled(transport.loop_enabled);
+        self.keep_transport_values();
         self.set_metronome(transport.metronome);
         self.set_launch_quantization(transport.launch_quantization);
         self.locate(0.0);
@@ -554,7 +555,8 @@ impl Controller {
                     if slot.file.as_deref() == Some(path)
                         && let SlotClip::Audio(old) = &mut slot.clip
                     {
-                        *old = rescaled(old);
+                        old.clip = rescaled(&old.clip);
+                        old.stretched = None;
                         changed = true;
                     }
                 }

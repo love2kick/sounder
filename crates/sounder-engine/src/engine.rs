@@ -1772,13 +1772,16 @@ mod tests {
                     color: None,
                     name: "loop".into(),
                     file: None,
-                    clip: sounder_model::SlotClip::Audio(sounder_model::ClipModel {
-                        params: ClipParams {
-                            looped: true,
-                            ..clip.params
-                        },
-                        ..clip
-                    }),
+                    clip: sounder_model::SlotClip::Audio(
+                        sounder_model::ClipModel {
+                            params: ClipParams {
+                                looped: true,
+                                ..clip.params
+                            },
+                            ..clip
+                        }
+                        .into(),
+                    ),
                     mode: LaunchMode::Trigger,
                     envelopes: Vec::new(),
                     launch: sounder_model::ClipLaunch::default(),
@@ -2384,11 +2387,90 @@ mod tests {
             *project.scene_mut(index).unwrap() = scene;
             let mut model = clip.clone();
             model.params.looped = true;
-            let slot =
-                sounder_model::SlotModel::new("loop", None, sounder_model::SlotClip::Audio(model));
+            let slot = sounder_model::SlotModel::new(
+                "loop",
+                None,
+                sounder_model::SlotClip::Audio(model.into()),
+            );
             project.set_slot(TrackId(1), index, Some(slot)).unwrap();
         }
         project
+    }
+
+    /// Play scene 1 of a project with one warped slot loop at `tempo` BPM: a
+    /// click on each beat of one bar at 120 BPM, with its render for 120 BPM.
+    /// Give the frames of the clicks in the first 4 s after the launch. The
+    /// fade in of the launch hides the first click.
+    fn warped_scene_clicks(tempo: f64) -> Vec<usize> {
+        use std::sync::Arc;
+
+        use sounder_core::buffer::AudioBuffer;
+        use sounder_model::{ClipModel, ClipSource, ClipTempo, SlotClip, SlotModel, Stretched};
+
+        let mut samples = vec![0.0; 96_000];
+        for beat in 0..4 {
+            samples[beat * 24_000] = 1.0;
+        }
+        let buffer = AudioBuffer::new(48_000, vec![samples.clone(), samples]);
+        let model = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: ClipParams {
+                looped: true,
+                fade_in: 0,
+                fade_out: 0,
+                seam_fade: 0,
+                ..ClipParams::full(96_000, 0.0, SAMPLE_RATE)
+            },
+        };
+        let mut audio = sounder_model::AudioTimelineClip::new(model);
+        audio.warp = Some(120.0);
+        let render_tempo = ClipTempo::constant(120.0);
+        audio.stretched = Some(Stretched {
+            key: audio.render_key_for(&render_tempo),
+            tempo: render_tempo,
+            source: audio.clip.source.clone(),
+        });
+        let mut project = sounder_model::Project::new();
+        let track = project.add_track("loop");
+        project.add_scene("one");
+        let slot = SlotModel::new("loop", None, SlotClip::Audio(audio));
+        project.set_slot(track, 0, Some(slot)).unwrap();
+        let settings = EngineSettings {
+            tempo,
+            ..silent_settings()
+        };
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &settings);
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::LaunchScene(0, 127)).unwrap();
+        handle.send(Command::Play).unwrap();
+        let mut left: Vec<f32> = Vec::new();
+        let mut block = vec![0.0; BLOCK_FRAMES * 2];
+        for _ in 0..(192_000 / BLOCK_FRAMES) {
+            engine.process(&mut block, 2);
+            left.extend(block.iter().step_by(2));
+        }
+        let peak = left.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let mut clicks: Vec<usize> = Vec::new();
+        for (frame, sample) in left.iter().enumerate() {
+            if sample.abs() > peak * 0.5 && clicks.last().is_none_or(|last| frame - last > 100) {
+                clicks.push(frame);
+            }
+        }
+        clicks
+    }
+
+    #[test]
+    fn a_scene_of_warped_slot_loops_plays_on_the_grid_at_each_tempo() {
+        // 120 BPM: a beat is 24000 frames. 140 BPM: 6/7 of it, before the new render.
+        for (tempo, beat) in [(120.0, 24_000.0), (140.0, 24_000.0 * 6.0 / 7.0)] {
+            let clicks = warped_scene_clicks(tempo);
+            assert!(clicks.len() >= 4, "{tempo} BPM: {clicks:?}");
+            for pair in clicks.windows(2) {
+                let distance = (pair[1] - pair[0]) as f64;
+                assert!((distance - beat).abs() <= 2.0, "{tempo} BPM: {clicks:?}");
+            }
+        }
     }
 
     /// Run `blocks` blocks. Give the status messages.

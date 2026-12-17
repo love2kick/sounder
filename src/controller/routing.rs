@@ -343,7 +343,7 @@ impl Controller {
             }
         }
         if (bpm - self.settings.tempo).abs() >= FOLLOW_STEP {
-            self.set_tempo((bpm * 100.0).round() / 100.0);
+            self.apply_tempo((bpm * 100.0).round() / 100.0);
         }
     }
 

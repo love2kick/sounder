@@ -13,17 +13,25 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sounder_core::buffer::AudioBuffer;
-use sounder_model::{AudioTimelineClip, ClipId, ClipTempo, Stretched};
+use sounder_model::{AudioTimelineClip, ClipId, ClipTempo, Stretched, TrackId};
 
 /// The wait after the last tempo change before a render starts.
 pub(super) const TEMPO_WAIT: Duration = Duration::from_millis(150);
 
+/// The clip of a render: a timeline clip, or the clip of a session slot
+/// (track and scene).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WarpTarget {
+    Clip(ClipId),
+    Slot(TrackId, usize),
+}
+
 /// The key of a render: the clip, the tempo key and the render key.
-pub(super) type RenderKey = (ClipId, u64, u64);
+pub(super) type RenderKey = (WarpTarget, u64, u64);
 
 /// A finished warp render.
 pub(super) struct WarpDone {
-    pub(super) clip: ClipId,
+    pub(super) target: WarpTarget,
     /// The source that the render used.
     pub(super) original: Arc<AudioBuffer>,
     pub(super) stretched: Stretched,
@@ -130,7 +138,7 @@ fn worker(shared: &Shared, done: &Sender<WarpDone>) {
     while let Some(job) = next_job(shared) {
         let stretched = crate::warp_render::render(&job.audio, &job.original, &job.tempo);
         let result = WarpDone {
-            clip: job.key.0,
+            target: job.key.0,
             original: job.original,
             stretched,
         };

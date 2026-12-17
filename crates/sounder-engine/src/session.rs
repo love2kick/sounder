@@ -32,7 +32,7 @@
 use sounder_core::time::TimeSignature;
 use sounder_dsp::SmoothedValue;
 use sounder_model::{
-    ClipLaunch, ClipParams, FollowKind, LaunchMode, Quantization, SlotClip, TrackModel,
+    ClipLaunch, ClipParams, ClipSource, FollowKind, LaunchMode, Quantization, SlotClip, TrackModel,
 };
 
 use crate::clip::{ClipPlayer, TransportFrame};
@@ -137,9 +137,13 @@ enum VoiceState {
 )]
 enum SlotPlayer {
     /// An audio clip with its settings from the model. A launch sets the start.
+    ///
+    /// `origin` is the original audio of the clip: a warped clip plays a
+    /// render, and a new render is the same clip.
     Audio {
         player: ClipPlayer,
         base: ClipParams,
+        origin: ClipSource,
     },
     /// A MIDI clip.
     Midi(MidiPlayer),
@@ -149,9 +153,7 @@ impl SlotPlayer {
     /// Tell if both players use the same clip data.
     fn same_data(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Audio { player: a, .. }, Self::Audio { player: b, .. }) => {
-                a.source().same_data(b.source())
-            }
+            (Self::Audio { origin: a, .. }, Self::Audio { origin: b, .. }) => a.same_data(b),
             (Self::Midi(a), Self::Midi(b)) => a.same_clip(b),
             _ => false,
         }
@@ -162,7 +164,7 @@ impl SlotPlayer {
     /// A MIDI clip ignores the gain: the lane scales the note velocities.
     fn launch(&mut self, tick: f64, gain: f32) {
         match self {
-            Self::Audio { player, base } => player.set_params(ClipParams {
+            Self::Audio { player, base, .. } => player.set_params(ClipParams {
                 start: tick,
                 loop_length: if base.looped { f64::INFINITY } else { 0.0 },
                 gain: base.gain * gain,
@@ -191,9 +193,10 @@ impl SlotPlayer {
     /// Give the content length in ticks at `samples_per_tick`, and tell if the content repeats.
     fn length(&self, samples_per_tick: f64) -> (f64, bool) {
         match self {
-            Self::Audio { base, .. } => {
-                (base.content_frames() as f64 / samples_per_tick, base.looped)
-            }
+            Self::Audio { player, base, .. } => (
+                base.content_frames() as f64 / player.content_samples_per_tick(samples_per_tick),
+                base.looped,
+            ),
             Self::Midi(player) => (player.clip().length(), player.clip().looped),
         }
     }
@@ -246,7 +249,12 @@ impl SlotPlayer {
     fn take_play_state_from(&mut self, old: &Self) -> bool {
         match (self, old) {
             (Self::Audio { player, .. }, Self::Audio { player: old, .. }) => {
-                player.take_play_state_from(old);
+                if player.source().same_data(old.source()) {
+                    player.take_play_state_from(old);
+                } else {
+                    // A new warp render of the same clip.
+                    player.take_launch_from(old);
+                }
                 true
             }
             (Self::Midi(player), Self::Midi(old)) if player.same_clip(old) => {
@@ -317,10 +325,17 @@ impl SessionLane {
             .map(|slot| {
                 let slot = slot.as_ref()?;
                 let player = match &slot.clip {
-                    SlotClip::Audio(clip) => {
-                        (clip.sample_rate == sample_rate).then(|| SlotPlayer::Audio {
-                            player: ClipPlayer::new(clip.source.clone(), clip.params, rate),
-                            base: clip.params,
+                    SlotClip::Audio(audio) => {
+                        // A warped clip plays its render and reads it at the tempo ratio.
+                        let clip = audio.playback();
+                        (clip.sample_rate == sample_rate).then(|| {
+                            let mut player = ClipPlayer::new(clip.source, clip.params, rate);
+                            player.set_render_tempo(audio.playback_tempo());
+                            SlotPlayer::Audio {
+                                player,
+                                base: clip.params,
+                                origin: audio.clip.source.clone(),
+                            }
                         })?
                     }
                     SlotClip::Midi(clip) => {
@@ -1114,16 +1129,19 @@ mod tests {
             color: None,
             name: "clip".into(),
             file: None,
-            clip: SlotClip::Audio(ClipModel {
-                source: ClipSource::Memory(buffer),
-                sample_rate: RATE,
-                params: ClipParams {
-                    looped,
-                    fade_in: 0,
-                    fade_out: 0,
-                    ..ClipParams::full(frames, 0.0, RATE as f32)
-                },
-            }),
+            clip: SlotClip::Audio(
+                ClipModel {
+                    source: ClipSource::Memory(buffer),
+                    sample_rate: RATE,
+                    params: ClipParams {
+                        looped,
+                        fade_in: 0,
+                        fade_out: 0,
+                        ..ClipParams::full(frames, 0.0, RATE as f32)
+                    },
+                }
+                .into(),
+            ),
             mode,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
@@ -1239,6 +1257,73 @@ mod tests {
 
     fn first_sound(samples: &[f32]) -> Option<usize> {
         samples.iter().position(|&s| s != 0.0)
+    }
+
+    /// A looped slot of one bar at 120 BPM with warp on: a ramp from 0 to 1.
+    /// Its render for 120 BPM is the audio itself.
+    fn warped_ramp_slot() -> SlotModel {
+        let samples: Vec<f32> = (0..BAR).map(|n| n as f32 / BAR as f32).collect();
+        let mut slot = slot_with(samples, true, LaunchMode::Trigger);
+        let SlotClip::Audio(audio) = &mut slot.clip else {
+            unreachable!()
+        };
+        audio.warp = Some(120.0);
+        let tempo = sounder_model::ClipTempo::constant(120.0);
+        audio.stretched = Some(sounder_model::Stretched {
+            key: audio.render_key_for(&tempo),
+            tempo,
+            source: audio.clip.source.clone(),
+        });
+        slot
+    }
+
+    #[test]
+    fn warped_slot_clip_follows_the_tempo_before_the_render() {
+        let mut lane = lane(vec![Some(warped_ramp_slot())]);
+        let mut t = transport();
+        t.set_tempo(140.0);
+        t.play();
+        lane.press(0, true);
+        let out = run(&mut lane, &mut t, 24_000, None);
+        let start = first_sound(&out).unwrap_or(0).saturating_sub(1);
+        // At 140 BPM the render of 120 BPM plays 7/6 as fast: on the grid.
+        let read = f64::from(out[start + 12_000]) * BAR as f64;
+        assert!((read - 14_000.0).abs() < 50.0, "read frame {read}");
+        // The length for the follow actions is one bar in ticks at any tempo.
+        let length = lane.slot_length(0, t.samples_per_tick()).unwrap();
+        assert!((length - BAR_TICKS).abs() < 0.5, "{length}");
+    }
+
+    #[test]
+    fn a_new_render_of_a_playing_slot_clip_continues_at_the_same_place() {
+        let base = warped_ramp_slot();
+        let mut old = lane(vec![Some(base.clone())]);
+        let mut t = transport();
+        t.set_tempo(140.0);
+        t.play();
+        old.press(0, true);
+        run(&mut old, &mut t, 12_000, None);
+        // The render for 140 BPM: 6/7 of the frames, the same ramp.
+        let frames = BAR * 6 / 7;
+        let samples: Vec<f32> = (0..frames).map(|n| n as f32 / frames as f32).collect();
+        let mut slot = base;
+        let SlotClip::Audio(audio) = &mut slot.clip else {
+            unreachable!()
+        };
+        let tempo = sounder_model::ClipTempo::constant(140.0);
+        audio.stretched = Some(sounder_model::Stretched {
+            key: audio.render_key_for(&tempo),
+            tempo,
+            source: ClipSource::Memory(Arc::new(AudioBuffer::new(RATE, vec![samples]))),
+        });
+        let mut new = lane(vec![Some(slot)]);
+        assert!(new.take_state_from(&old, None, std::iter::empty()));
+        assert_eq!(new.status().playing, Some(0));
+        let out = run(&mut new, &mut t, 1_000, None);
+        // The ramp continues near 14000 / 96000 after the fade in of 4 ms.
+        let phase = f64::from(*out.last().unwrap());
+        let expected = (12_000.0 + 1_000.0) * 7.0 / 6.0 / BAR as f64;
+        assert!((phase - expected).abs() < 0.002, "{phase} {expected}");
     }
 
     #[test]

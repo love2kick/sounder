@@ -25,7 +25,7 @@ use sounder_engine::{
 use sounder_model::automation::{lane, lane_or_insert};
 use sounder_model::{
     AutomationOwner, AutomationPoint, AutomationTarget, ClipId, MidiClip, Note, Quantization,
-    SlotClip, TimelineContent, frames_per_tick, humanize_notes, legato_notes, quantize_notes,
+    SlotClip, TimelineContent, humanize_notes, legato_notes, quantize_notes,
 };
 
 use super::{Controller, NoticeKind};
@@ -832,9 +832,8 @@ impl Controller {
         let tick = match &slot.clip {
             SlotClip::Midi(clip) => clip.loop_position(elapsed).1,
             SlotClip::Audio(clip) => {
-                let length = clip.params.content_frames() as f64
-                    / frames_per_tick(clip.sample_rate, self.settings.tempo);
-                if clip.params.looped && length > 0.0 {
+                let length = clip.content_ticks(self.settings.tempo);
+                if clip.clip.params.looped && length > 0.0 {
                     elapsed % length
                 } else {
                     elapsed

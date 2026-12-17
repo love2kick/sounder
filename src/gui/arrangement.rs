@@ -2302,7 +2302,7 @@ fn clip_block(
         Stroke::new(1.0, Color32::from_black_alpha(120))
     };
     painter.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
-    painter
+    let name = painter
         .with_clip_rect(title.intersect(state.timeline))
         .text(
             Pos2::new(left.max(state.timeline.left()) + 4.0, rect.top() + 1.0),
@@ -2311,6 +2311,13 @@ fn clip_block(
             FontId::proportional(11.0),
             Color32::BLACK,
         );
+    // The "W" of a warped clip, where the name leaves room for it.
+    let corner = Pos2::new(right.min(state.timeline.right()) - 3.0, rect.top() + 1.0);
+    if matches!(&clip.content, TimelineContent::Audio(a) if a.warp.is_some())
+        && corner.x - name.right() > 12.0
+    {
+        super::session::warp_mark(&painter.with_clip_rect(visible), corner, Color32::BLACK);
+    }
 
     let response = ui
         .interact(

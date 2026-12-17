@@ -24,7 +24,7 @@ use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEv
 use sounder_io::import::ImportedAudio;
 use sounder_model::{
     AudioTimelineClip, AutomationTarget, ClipModel, DeviceModel, History, Project, SlotClip,
-    SlotModel, SlotState, TimelineClip, TimelineContent,
+    SlotModel, SlotState, TimelineClip, TimelineContent, TransportValues,
 };
 use sounder_plugin::{Catalog, PluginHost};
 
@@ -238,7 +238,7 @@ impl Controller {
     ///
     /// `plugin_cache` is the folder for the plugin scan cache, or `None` for no cache.
     pub fn new(request: OutputRequest, importer: Importer, plugin_cache: Option<PathBuf>) -> Self {
-        Self {
+        let mut controller = Self {
             request,
             settings: EngineSettings::default(),
             project: Project::new(),
@@ -276,7 +276,9 @@ impl Controller {
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
             note_repeat: None,
-        }
+        };
+        controller.keep_transport_values();
+        controller
     }
 
     /// Open the output device and start a new engine on it.
@@ -298,6 +300,7 @@ impl Controller {
 
         // Clips with a different sample rate need a new import. They play when it is ready.
         let wrong_rate = |clip: &ClipModel| clip.sample_rate != rate;
+        let wrong_slot_rate = |audio: &AudioTimelineClip| wrong_rate(&audio.clip);
         let mut reload = Vec::new();
         for track in self.project.tracks() {
             for clip in &track.clips {
@@ -312,7 +315,7 @@ impl Controller {
             for (scene, slot) in track.slots.iter().enumerate() {
                 if let Some(slot) = slot
                     .as_ref()
-                    .filter(|s| s.clip.audio().is_some_and(wrong_rate))
+                    .filter(|s| s.clip.audio().is_some_and(wrong_slot_rate))
                     && let Some(file) = &slot.file
                 {
                     reload.push((file.clone(), ImportKind::ReloadSlot(track.id, scene)));
@@ -563,8 +566,15 @@ impl Controller {
         self.send(Command::Locate(ticks.max(0.0)));
     }
 
-    /// Set the tempo in BPM. The engine clamps the value.
+    /// Set the tempo in BPM as an edit of the user: one undo step. The
+    /// changes of a drag of the tempo field merge into one step.
     pub fn set_tempo(&mut self, bpm: f64) {
+        self.transport_edit("Tempo", "tempo", |c| c.apply_tempo(bpm));
+    }
+
+    /// Set the tempo in BPM without an undo step: a project load or the
+    /// external clock. The engine clamps the value.
+    pub(super) fn apply_tempo(&mut self, bpm: f64) {
         self.settings.tempo =
             bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
         self.send(Command::SetTempo(bpm));
@@ -577,12 +587,73 @@ impl Controller {
         }
     }
 
-    /// Set the time signature.
+    /// Set the time signature as an edit of the user: one undo step.
     pub fn set_signature(&mut self, signature: TimeSignature) {
+        self.transport_edit("Time signature", "signature", |c| {
+            c.apply_signature(signature);
+        });
+    }
+
+    /// Set the time signature without an undo step.
+    pub(super) fn apply_signature(&mut self, signature: TimeSignature) {
         self.settings.time_signature = signature;
         self.send(Command::SetTimeSignature(signature));
         if self.project.song().has_tempo_changes() {
             self.rebuild_graph();
+        }
+    }
+
+    /// The transport values of the engine settings, for the undo history.
+    fn transport_values(&self) -> TransportValues {
+        let s = &self.settings;
+        TransportValues {
+            tempo: s.tempo,
+            signature: s.time_signature,
+            loop_range: (s.loop_range.start(), s.loop_range.end()),
+            loop_enabled: s.loop_enabled,
+        }
+    }
+
+    /// Keep the transport values of the engine settings in the project, without an undo step.
+    pub(super) fn keep_transport_values(&mut self) {
+        self.project.transport = self.transport_values();
+    }
+
+    /// Change the transport with `apply` as one undo step with the merge key
+    /// `merge`. Nothing is recorded if the values do not change.
+    fn transport_edit(&mut self, label: &str, merge: &str, apply: impl FnOnce(&mut Self)) {
+        apply(self);
+        let values = self.transport_values();
+        if values == self.project.transport {
+            return;
+        }
+        // The transport changes do not change the project: it still has the
+        // old values for the undo step.
+        self.checkpoint(label, Some(merge));
+        self.project.transport = values;
+    }
+
+    /// Send the transport values of the project to the engine after an undo
+    /// or a redo, if they are not the values of the state before (`old`).
+    pub(super) fn restore_transport(&mut self, old: TransportValues) {
+        let values = self.project.transport;
+        if values == old {
+            return;
+        }
+        if values.tempo != old.tempo {
+            self.apply_tempo(values.tempo);
+        }
+        if values.signature != old.signature {
+            self.apply_signature(values.signature);
+        }
+        if values.loop_range != old.loop_range
+            && let Some(range) = LoopRange::new(values.loop_range.0, values.loop_range.1)
+        {
+            self.settings.loop_range = range;
+            self.send(Command::SetLoopRange(range));
+        }
+        if values.loop_enabled != old.loop_enabled {
+            self.apply_loop_enabled(values.loop_enabled);
         }
     }
 
@@ -602,6 +673,15 @@ impl Controller {
     ///
     /// Gives a message if the range is not valid.
     pub fn set_loop_bars(&mut self, start_bar: u64, bars: u64) -> Result<(), String> {
+        let mut result = Ok(());
+        self.transport_edit("Loop", "loop", |c| {
+            result = c.apply_loop_bars(start_bar, bars);
+        });
+        result
+    }
+
+    /// Set the loop range in bars and turn the loop on, without an undo step.
+    fn apply_loop_bars(&mut self, start_bar: u64, bars: u64) -> Result<(), String> {
         let end_bar = start_bar
             .checked_add(bars)
             .filter(|end| *end <= sounder_model::MAX_BARS + 1)
@@ -623,8 +703,13 @@ impl Controller {
         Ok(())
     }
 
-    /// Turn the loop on or off.
+    /// Turn the loop on or off. One undo step.
     pub fn set_loop_enabled(&mut self, enabled: bool) {
+        self.transport_edit("Loop", "loop", |c| c.apply_loop_enabled(enabled));
+    }
+
+    /// Turn the loop on or off without an undo step.
+    pub(super) fn apply_loop_enabled(&mut self, enabled: bool) {
         self.settings.loop_enabled = enabled;
         self.send(Command::SetLoopEnabled(enabled));
     }
@@ -1405,23 +1490,28 @@ impl Controller {
                 if self.check_slot(track, scene).is_err() {
                     return;
                 }
+                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
                 // A slot is narrow: its name has no file extension.
                 let slot_name = path
                     .file_stem()
                     .map_or(name, |stem| stem.to_string_lossy().into_owned());
-                let slot = SlotModel::new(
-                    slot_name,
-                    Some(path.clone()),
-                    SlotClip::Audio(ClipModel {
-                        params: ClipParams {
-                            looped,
-                            ..ClipParams::full(audio.frames, 0.0, audio.sample_rate as f32)
-                        },
-                        ..clip
-                    }),
-                );
+                let mut slot_clip = AudioTimelineClip::new(ClipModel {
+                    params: ClipParams {
+                        looped,
+                        ..ClipParams::full(audio.frames, 0.0, audio.sample_rate as f32)
+                    },
+                    ..clip
+                });
+                if let Some((bpm, mode)) = warp {
+                    (slot_clip.warp, slot_clip.warp_mode) = (Some(bpm), mode);
+                }
+                let slot =
+                    SlotModel::new(slot_name, Some(path.clone()), SlotClip::Audio(slot_clip));
                 self.checkpoint("Load into slot", None);
                 let _ = self.project.set_slot(track, scene, Some(slot));
+                if warp.is_some() {
+                    self.refresh_warp();
+                }
                 ImportKind::ReloadSlot(track, scene)
             }
             ImportKind::ReloadSlot(track, scene) => {
@@ -1430,13 +1520,14 @@ impl Controller {
                     if let Some(slot) = project.slot_mut(track, scene)
                         && slot.file.as_ref() == Some(&path)
                         && let SlotClip::Audio(old) = &mut slot.clip
-                        && old.sample_rate != clip_rate
+                        && old.clip.sample_rate != clip_rate
                     {
-                        let ratio = f64::from(clip_rate) / f64::from(old.sample_rate);
-                        *old = ClipModel {
-                            params: old.params.rescaled(ratio, frames),
+                        let ratio = f64::from(clip_rate) / f64::from(old.clip.sample_rate);
+                        old.clip = ClipModel {
+                            params: old.clip.params.rescaled(ratio, frames),
                             ..clip.clone()
                         };
+                        old.stretched = None;
                     }
                 });
                 ImportKind::ReloadSlot(track, scene)

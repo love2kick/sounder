@@ -38,7 +38,7 @@ pub use midi::{
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{
     ChainRef, ChannelModel, ChannelTarget, MidiInputRoute, MidiOutputRoute, Monitor, Project,
-    RackOwner, ReturnId, ReturnModel, SendModel, TrackId, TrackModel,
+    RackOwner, ReturnId, ReturnModel, SendModel, TrackId, TrackModel, TransportValues,
 };
 pub use project_file::{
     FORMAT_VERSION, LoadedProject, PROJECT_EXTENSION, ProjectFile, ProjectFileError, TransportFile,

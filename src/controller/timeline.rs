@@ -17,11 +17,11 @@ use sounder_model::automation::lane_or_insert;
 use sounder_model::{
     AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource, ClipTempo,
     MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, TimelineClip,
-    TimelineContent, frames_per_tick,
+    TimelineContent,
 };
 
 use super::scenes::{keys_scene_map, scene_keys};
-use super::warp_queue::{RenderKey, WarpDone, WarpJob, WarpQueue};
+use super::warp_queue::{RenderKey, WarpDone, WarpJob, WarpQueue, WarpTarget};
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
 
@@ -137,10 +137,12 @@ impl Controller {
     pub fn undo(&mut self) -> Result<String, String> {
         let flags = self.track_flags();
         let scenes = scene_keys(&self.project);
+        let transport = self.project.transport;
         let label = self
             .history
             .undo(&mut self.project)
             .ok_or("Nothing to undo.")?;
+        self.restore_transport(transport);
         self.after_history_change(&flags, &scenes);
         Ok(label)
     }
@@ -153,10 +155,12 @@ impl Controller {
     pub fn redo(&mut self) -> Result<String, String> {
         let flags = self.track_flags();
         let scenes = scene_keys(&self.project);
+        let transport = self.project.transport;
         let label = self
             .history
             .redo(&mut self.project)
             .ok_or("Nothing to redo.")?;
+        self.restore_transport(transport);
         self.after_history_change(&flags, &scenes);
         Ok(label)
     }
@@ -494,6 +498,103 @@ impl Controller {
         Ok(tempo)
     }
 
+    /// Give the audio clip of a slot.
+    fn slot_audio(&self, track: TrackId, scene: usize) -> Result<&AudioTimelineClip, String> {
+        let slot = self
+            .project
+            .slot(track, scene)
+            .ok_or_else(|| format!("Slot {} of track {track} is empty.", scene + 1))?;
+        slot.clip
+            .audio()
+            .ok_or_else(|| "Warp is for audio clips only.".to_owned())
+    }
+
+    /// Change the audio clip of a slot with an undo step, then start the
+    /// renders and send the new render graph.
+    fn edit_slot_audio(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        label: &str,
+        change: impl FnOnce(&mut AudioTimelineClip),
+    ) -> Result<(), String> {
+        self.slot_audio(track, scene)?;
+        self.checkpoint(label, None);
+        if let Some(slot) = self.project.slot_mut(track, scene)
+            && let SlotClip::Audio(audio) = &mut slot.clip
+        {
+            change(audio);
+            audio.stretched = None;
+        }
+        self.refresh_warp();
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Set the original tempo of the audio clip of a slot in BPM, or turn
+    /// warp off (`None`). One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip in memory, or the tempo is not valid.
+    pub fn set_slot_warp(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        bpm: Option<f64>,
+    ) -> Result<(), String> {
+        let audio = self.slot_audio(track, scene)?;
+        if bpm.is_some() && !matches!(audio.clip.source, ClipSource::Memory(_)) {
+            return Err("Warp needs a clip in memory. This clip streams from disk.".into());
+        }
+        if let Some(bpm) = bpm
+            && !WARP_TEMPO_RANGE.contains(&bpm)
+        {
+            return Err("The original tempo must be 20 to 999 BPM.".into());
+        }
+        self.edit_slot_audio(track, scene, "Warp", |audio| audio.warp = bpm)
+    }
+
+    /// Turn warp on for the audio clip of a slot with the original tempo of
+    /// the audio: the tempo in the file name, a guess of the audio, or else
+    /// the project tempo. Give the tempo.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip in memory.
+    pub fn turn_slot_warp_on(&mut self, track: TrackId, scene: usize) -> Result<f64, String> {
+        let audio = self.slot_audio(track, scene)?;
+        let slot = self.project.slot(track, scene);
+        let name = slot
+            .and_then(|s| s.file.as_ref())
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .or(slot.map(|s| s.name.as_str()))
+            .unwrap_or_default();
+        let tempo = match &audio.clip.source {
+            ClipSource::Memory(buffer) => crate::sample_info::audio_tempo(name, buffer),
+            ClipSource::Stream(_) => None,
+        }
+        .filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))
+        .unwrap_or(self.settings.tempo);
+        self.set_slot_warp(track, scene, Some(tempo))?;
+        Ok(tempo)
+    }
+
+    /// Set the warp mode of the audio clip of a slot. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip.
+    pub fn set_slot_warp_mode(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        mode: sounder_core::warp::WarpMode,
+    ) -> Result<(), String> {
+        self.edit_slot_audio(track, scene, "Warp mode", |audio| audio.warp_mode = mode)
+    }
+
     /// Turn warp on or off for the loops of later imports. See
     /// [`crate::sample_info::loop_tempo`].
     pub fn set_warp_new_loops(&mut self, on: bool) {
@@ -515,29 +616,39 @@ impl Controller {
     }
 
     /// Start the render of each clip with warp or a transpose that has no
-    /// audio for its settings and the current tempo.
+    /// audio for its settings and the current tempo: the timeline clips and
+    /// the audio clips of the session slots.
     pub(super) fn refresh_warp(&mut self) {
-        // A warped clip follows the tempo map over its length.
+        // A warped timeline clip follows the tempo map over its length. A
+        // slot clip has no place on the timeline: it renders for the tempo now.
         let timeline = self.tempo_timeline(48_000.0);
-        let jobs: Vec<(ClipId, Arc<AudioBuffer>, AudioTimelineClip, ClipTempo)> = self
-            .project
-            .tracks()
-            .iter()
-            .flat_map(|t| &t.clips)
-            .filter_map(|clip| {
-                let TimelineContent::Audio(audio) = &clip.content else {
-                    return None;
-                };
-                let ClipSource::Memory(buffer) = &audio.clip.source else {
-                    return None;
-                };
-                let tempo = audio.clip_tempo(&timeline, clip.start());
-                (audio.needs_render() && !audio.is_rendered(&tempo) && buffer.frames() > 0)
-                    .then(|| (clip.id, Arc::clone(buffer), audio.clone(), tempo))
-            })
-            .collect();
-        for (clip, original, audio, tempo) in jobs {
-            let key = (clip, tempo.key(), audio.render_key_for(&tempo));
+        let slot_tempo = ClipTempo::constant(self.settings.tempo);
+        let mut jobs: Vec<(WarpTarget, Arc<AudioBuffer>, AudioTimelineClip, ClipTempo)> =
+            Vec::new();
+        let mut add = |target, audio: &AudioTimelineClip, tempo: ClipTempo| {
+            if let ClipSource::Memory(buffer) = &audio.clip.source
+                && audio.needs_render()
+                && !audio.is_rendered(&tempo)
+                && buffer.frames() > 0
+            {
+                jobs.push((target, Arc::clone(buffer), audio.clone(), tempo));
+            }
+        };
+        for track in self.project.tracks() {
+            for clip in &track.clips {
+                if let TimelineContent::Audio(audio) = &clip.content {
+                    let tempo = audio.clip_tempo(&timeline, clip.start());
+                    add(WarpTarget::Clip(clip.id), audio, tempo);
+                }
+            }
+            for (scene, slot) in track.slots.iter().enumerate() {
+                if let Some(audio) = slot.as_ref().and_then(|s| s.clip.audio()) {
+                    add(WarpTarget::Slot(track.id, scene), audio, slot_tempo.clone());
+                }
+            }
+        }
+        for (target, original, audio, tempo) in jobs {
+            let key = (target, tempo.key(), audio.render_key_for(&tempo));
             if self.timeline.warp_pending.contains(&key) {
                 continue;
             }
@@ -561,29 +672,43 @@ impl Controller {
         while let Ok(done) = self.timeline.warp_rx.try_recv() {
             self.timeline.warp_renders += 1;
             let WarpDone {
-                clip,
+                target,
                 original,
                 stretched,
             } = done;
             self.timeline
                 .warp_pending
-                .retain(|key| *key != (clip, stretched.tempo.key(), stretched.key));
+                .retain(|key| *key != (target, stretched.tempo.key(), stretched.key));
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
+            let slot_tempo = ClipTempo::constant(self.settings.tempo);
             // A render for an old tempo or old settings is not used: a newer render comes.
-            self.apply_everywhere(|project| {
-                project.change_clip(clip, |clip| {
-                    let start = clip.start();
-                    if let TimelineContent::Audio(audio) = &mut clip.content
-                        && audio.render_key_for(&stretched.tempo) == stretched.key
-                        && (audio.warp.is_none()
-                            || stretched.tempo == audio.clip_tempo(&timeline, start))
-                        && audio.clip.source.same_data(&original)
+            let fits = |audio: &AudioTimelineClip, tempo: &ClipTempo| {
+                audio.render_key_for(&stretched.tempo) == stretched.key
+                    && (audio.warp.is_none() || stretched.tempo == *tempo)
+                    && audio.clip.source.same_data(&original)
+            };
+            self.apply_everywhere(|project| match target {
+                WarpTarget::Clip(clip) => {
+                    project.change_clip(clip, |clip| {
+                        let start = clip.start();
+                        if let TimelineContent::Audio(audio) = &mut clip.content
+                            && fits(audio, &audio.clip_tempo(&timeline, start))
+                        {
+                            audio.stretched = Some(stretched.clone());
+                            changed = true;
+                        }
+                    });
+                }
+                WarpTarget::Slot(track, scene) => {
+                    if let Some(slot) = project.slot_mut(track, scene)
+                        && let SlotClip::Audio(audio) = &mut slot.clip
+                        && fits(audio, &slot_tempo)
                     {
                         audio.stretched = Some(stretched.clone());
                         changed = true;
                     }
-                });
+                }
             });
         }
         if changed {
@@ -998,9 +1123,12 @@ impl Controller {
         };
         let content = match &model.clip {
             SlotClip::Audio(clip) => {
-                let mut clip: ClipModel = clip.clone();
-                clip.params.start = since;
-                let mut audio = AudioTimelineClip::new(clip);
+                // The arrangement clip keeps the warp settings of the slot.
+                let mut audio = AudioTimelineClip {
+                    stretched: None,
+                    ..clip.clone()
+                };
+                audio.clip.params.start = since;
                 if audio.clip.params.looped {
                     audio.clip.params.loop_length = end - since;
                 }
@@ -1046,9 +1174,8 @@ impl Controller {
         let (length, looped) = match &slot.clip {
             SlotClip::Midi(clip) => (clip.length(), clip.looped),
             SlotClip::Audio(clip) => (
-                clip.params.content_frames() as f64
-                    / frames_per_tick(clip.sample_rate, self.settings.tempo),
-                clip.params.looped,
+                clip.content_ticks(self.settings.tempo),
+                clip.clip.params.looped,
             ),
         };
         let Some(lanes) = self.project.lanes_mut(AutomationOwner::Track(track)) else {
@@ -1258,7 +1385,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crate::controller::offline_controller;
+    use crate::controller::{NewTrack, offline_controller};
 
     /// Add an audio track with a loop of 2 s in memory, with warp at 120 BPM.
     /// Give the clip.
@@ -1377,7 +1504,142 @@ mod tests {
         assert_eq!(audio.playback_tempo(), Some(140.0));
     }
 
+    #[test]
+    fn a_tempo_drag_is_one_undo_step() {
+        let mut controller = offline_controller();
+        let start = controller.history_depth();
+        // A drag of the tempo field: one tempo change for each frame.
+        for step in 1..=20 {
+            controller.set_tempo(120.0 + f64::from(step));
+        }
+        assert_eq!(controller.history_depth(), start + 1);
+        assert_eq!(controller.undo_label(), Some("Tempo"));
+        controller.undo().unwrap();
+        assert_eq!(controller.settings().tempo, 120.0);
+        controller.redo().unwrap();
+        assert_eq!(controller.settings().tempo, 140.0);
+        // The same tempo again makes no step.
+        controller.set_tempo(140.0);
+        assert_eq!(controller.history_depth(), start + 1);
+    }
+
+    #[test]
+    fn signature_and_loop_are_in_the_undo_history_and_other_undos_keep_them() {
+        let mut controller = offline_controller();
+        let signature = sounder_core::time::TimeSignature::new(3, 4).unwrap();
+        controller.set_signature(signature);
+        controller.set_loop_bars(2, 4).unwrap();
+        controller.set_tempo(90.0);
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        // The undo of the new track keeps the transport.
+        controller.undo().unwrap();
+        assert!(controller.project().track(track).is_none());
+        assert_eq!(controller.settings().tempo, 90.0);
+        controller.undo().unwrap();
+        assert_eq!(controller.settings().tempo, 120.0);
+        let loop_start = controller.settings().loop_range.start();
+        controller.undo().unwrap();
+        assert_ne!(controller.settings().loop_range.start(), loop_start);
+        controller.undo().unwrap();
+        assert_eq!(
+            controller.settings().time_signature,
+            sounder_core::time::TimeSignature::default()
+        );
+        // The external clock and a project load make no undo step.
+        let depth = controller.history_depth();
+        controller.apply_tempo(100.0);
+        assert_eq!(controller.history_depth(), depth);
+    }
+
+    /// Put a loop of 2 s in memory into slot 1 of a new audio track. Give the track.
+    fn slot_loop(controller: &mut Controller) -> TrackId {
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        controller.add_scene("1");
+        let buffer = AudioBuffer::new(48_000, vec![vec![0.1; 96_000]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: sounder_model::ClipParams {
+                looped: true,
+                ..sounder_model::ClipParams::full(96_000, 0.0, 48_000.0)
+            },
+        };
+        let slot = sounder_model::SlotModel::new("loop", None, SlotClip::Audio(clip.into()));
+        controller.project.set_slot(track, 0, Some(slot)).unwrap();
+        track
+    }
+
+    fn slot_audio_of(controller: &Controller, track: TrackId) -> AudioTimelineClip {
+        controller
+            .project
+            .slot(track, 0)
+            .and_then(|s| s.clip.audio())
+            .cloned()
+            .expect("an audio slot")
+    }
+
+    #[test]
+    fn a_warped_slot_clip_renders_for_the_tempo() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        controller.set_slot_warp(track, 0, Some(120.0)).unwrap();
+        wait_for_warp(&mut controller);
+        let audio = slot_audio_of(&controller, track);
+        assert_eq!(audio.playback_tempo(), Some(120.0));
+        assert_eq!(audio.playback().source.frames(), 96_000);
+        controller.set_tempo(140.0);
+        wait_for_warp(&mut controller);
+        let audio = slot_audio_of(&controller, track);
+        assert_eq!(audio.playback_tempo(), Some(140.0));
+        // One bar at 140 BPM: 6/7 of the frames.
+        let frames = audio.playback().source.frames();
+        assert!(frames.abs_diff(82_286) <= 2, "{frames}");
+        // Warp off and undo.
+        controller.set_slot_warp(track, 0, None).unwrap();
+        assert_eq!(slot_audio_of(&controller, track).warp, None);
+        controller.undo().unwrap();
+        assert_eq!(slot_audio_of(&controller, track).warp, Some(120.0));
+        assert!(controller.set_slot_warp(track, 0, Some(5.0)).is_err());
+    }
+
+    #[test]
+    fn a_loop_in_a_slot_gets_warp() {
+        use sounder_core::warp::WarpMode;
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        controller.add_scene("1");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums_main_120.wav");
+        let kind = ImportKind::Slot {
+            track,
+            scene: 0,
+            looped: true,
+        };
+        controller.importer.start(path, kind, 48_000);
+        let start = Instant::now();
+        let done = loop {
+            if let Some(done) = controller.importer.poll() {
+                break done;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the import hangs"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        controller.handle_import(done);
+        let audio = slot_audio_of(&controller, track);
+        assert_eq!(
+            (audio.warp, audio.warp_mode),
+            (Some(120.0), WarpMode::Beats)
+        );
+        // The session clip length comes from the warp map: 4 bars at any tempo.
+        controller.set_tempo(100.0);
+        assert!((audio.content_ticks(100.0) - 4.0 * 3_840.0).abs() < 1.0);
+    }
+
     /// Give the start, the skipped ticks and the length in ticks of each
+    /// placement, at one tick per second.    /// Give the start, the skipped ticks and the length in ticks of each
     /// placement, at one tick per second.
     fn parts(take: Take, loop_on: bool, punch: (bool, bool)) -> Vec<(f64, f64, f64)> {
         take_placements(take, (1_920.0, 3_840.0), loop_on, punch, 1.0)

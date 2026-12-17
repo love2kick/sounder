@@ -310,6 +310,7 @@ impl Agent {
             "track_input" => track_input(c, input(args)?),
             "chain_instrument" => chain_instrument(c, input(args)?),
             "clip_groove" => clip_groove(c, input(args)?),
+            "clip_warp" => clip_warp(c, input(args)?),
             "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
             _ => Err(format!("Sounder has no tool `{tool}`.")),
@@ -557,14 +558,19 @@ fn project_info(c: &Controller) -> Value {
                         SlotClip::Midi(clip) => {
                             ("midi", Some(beats(clip.length())), Some(clip.notes().len()))
                         }
-                        SlotClip::Audio(_) => ("audio", None, None),
+                        SlotClip::Audio(audio) => {
+                            ("audio", Some(beats(audio.content_ticks(tempo))), None)
+                        }
                     };
+                    let audio = slot.clip.audio();
                     Some(json!({
                         "scene": scene + 1,
                         "name": slot.name,
                         "kind": kind,
                         "length_beats": length,
                         "notes": notes,
+                        "warp_bpm": audio.and_then(|a| a.warp),
+                        "warp_mode": audio.filter(|a| a.warp.is_some()).map(|a| a.warp_mode.name()),
                         "state": format!("{:?}", c.slot_state(t.id, scene)).to_lowercase(),
                     }))
                 })
@@ -573,9 +579,11 @@ fn project_info(c: &Controller) -> Value {
                 .clips
                 .iter()
                 .map(|clip| {
-                    let (kind, notes) = match &clip.content {
-                        TimelineContent::Midi(midi) => ("midi", Some(midi.clip.notes().len())),
-                        TimelineContent::Audio(_) => ("audio", None),
+                    let (kind, notes, audio) = match &clip.content {
+                        TimelineContent::Midi(midi) => {
+                            ("midi", Some(midi.clip.notes().len()), None)
+                        }
+                        TimelineContent::Audio(audio) => ("audio", None, Some(audio)),
                     };
                     json!({
                         "clip": clip.id.0,
@@ -584,6 +592,8 @@ fn project_info(c: &Controller) -> Value {
                         "start_beat": beats(clip.start()),
                         "length_beats": beats(clip.length(tempo)),
                         "notes": notes,
+                        "warp_bpm": audio.and_then(|a| a.warp),
+                        "warp_mode": audio.filter(|a| a.warp.is_some()).map(|a| a.warp_mode.name()),
                     })
                 })
                 .collect();
@@ -1102,6 +1112,48 @@ fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String
     Ok(json!("Done."))
 }
 
+fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
+    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    if args.warp.is_none() && args.bpm.is_none() && args.mode.is_none() {
+        return Err("Give `warp`, `bpm` or `mode`.".into());
+    }
+    if args.warp == Some(false) && args.bpm.is_some() {
+        return Err("Give `bpm` only with warp on.".into());
+    }
+    if let Some(mode) = args.mode {
+        let mode = match mode {
+            WarpModeArg::Beats => sounder_model::WarpMode::Beats,
+            WarpModeArg::Tones => sounder_model::WarpMode::Tones,
+            WarpModeArg::Texture => sounder_model::WarpMode::Texture,
+            WarpModeArg::RePitch => sounder_model::WarpMode::RePitch,
+            WarpModeArg::Complex => sounder_model::WarpMode::Complex,
+        };
+        match clip {
+            ClipRef::Timeline(id) => c.set_warp_mode(id, mode)?,
+            ClipRef::Slot(track, scene) => c.set_slot_warp_mode(track, scene, mode)?,
+        }
+    }
+    let warp = match (args.warp, args.bpm) {
+        (_, Some(bpm)) => Some(Some(bpm)),
+        (Some(false), None) => Some(None),
+        (Some(true), None) => {
+            let bpm = match clip {
+                ClipRef::Timeline(id) => c.turn_warp_on(id)?,
+                ClipRef::Slot(track, scene) => c.turn_slot_warp_on(track, scene)?,
+            };
+            return Ok(json!({ "warp_bpm": bpm }));
+        }
+        (None, None) => None,
+    };
+    if let Some(bpm) = warp {
+        match clip {
+            ClipRef::Timeline(id) => c.set_warp(id, bpm)?,
+            ClipRef::Slot(track, scene) => c.set_slot_warp(track, scene, bpm)?,
+        }
+    }
+    Ok(json!("Done."))
+}
+
 fn plugin_restart(c: &mut Controller, args: PluginRestartArgs) -> Result<Value, String> {
     let owner = match (args.device, args.track) {
         (Some(device), None) => Owner::Device(DeviceId(device)),
@@ -1597,6 +1649,48 @@ mod tests {
             call(&mut agent, &mut c, "project_info", json!({})),
             Answer::Json(_)
         ));
+    }
+
+    #[test]
+    fn clip_warp_sets_the_warp_of_a_slot_and_project_info_gives_it() {
+        use sounder_model::{ClipModel, ClipParams, ClipSource, SlotModel};
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
+        let track = c.project().tracks()[0].id;
+        c.add_scene("one");
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![vec![0.0; 96_000]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: ClipParams::full(96_000, 0.0, 48_000.0),
+        };
+        let slot = SlotModel::new("loop", None, SlotClip::Audio(clip.into()));
+        c.set_slot_for_test(track, 0, slot);
+        let args = json!({ "track": track.0, "scene": 1, "bpm": 100.0, "mode": "complex" });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
+            panic!("project_info gives JSON");
+        };
+        let slot = &info["tracks"][0]["slots"][0];
+        assert_eq!(slot["warp_bpm"], 100.0);
+        assert_eq!(slot["warp_mode"], "Complex");
+        // 2 s of audio at its original tempo of 100 BPM.
+        assert_eq!(slot["length_beats"], 3.333);
+        let args = json!({ "track": track.0, "scene": 1, "warp": false, "bpm": 90.0 });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+        let args = json!({ "track": track.0, "scene": 1, "warp": false });
+        call(&mut agent, &mut c, "clip_warp", args);
+        assert_eq!(
+            c.project()
+                .slot(track, 0)
+                .and_then(|s| s.clip.audio())
+                .unwrap()
+                .warp,
+            None
+        );
     }
 
     #[test]

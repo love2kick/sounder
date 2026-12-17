@@ -96,7 +96,7 @@ pub struct ImportDone {
     pub path: PathBuf,
     /// The imported audio or the error.
     pub result: Result<ImportedAudio, ImportError>,
-    /// The tempo of a loop in BPM for an import onto the timeline (see
+    /// The tempo of a loop in BPM for an import onto the timeline or into a slot (see
     /// [`crate::sample_info::loop_tempo`]), or `None`.
     pub loop_tempo: Option<f64>,
 }
@@ -149,6 +149,7 @@ impl Importer {
             let loop_tempo = match (&kind, &result) {
                 (
                     ImportKind::NewTrack
+                    | ImportKind::Slot { .. }
                     | ImportKind::Place {
                         replace: false,
                         takes: false,

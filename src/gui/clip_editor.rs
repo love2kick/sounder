@@ -63,9 +63,9 @@ use sounder_dsp::param::note_name;
 use sounder_engine::{LaunchMode, TrackId};
 use sounder_model::automation::lane;
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ClipLaunch, FULL_CHANCE, MIN_CLIP_TICKS,
-    MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip, TimelineContent,
-    frames_per_tick, quantize_notes,
+    AudioTimelineClip, AutomationOwner, AutomationTarget, ClipLaunch, ClipTempo, FULL_CHANCE,
+    MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip,
+    TimelineContent, WarpMode, quantize_notes,
 };
 
 use super::actions::{Action, EditAction};
@@ -1055,10 +1055,7 @@ pub fn show(
         let rect = Rect::from_min_max(Pos2::new(area.left(), notes_bottom), area.max);
         let length = match &slot.clip {
             SlotClip::Midi(clip) => clip.length(),
-            SlotClip::Audio(audio) => {
-                audio.params.content_frames() as f64
-                    / frames_per_tick(audio.sample_rate, controller.settings().tempo)
-            }
+            SlotClip::Audio(audio) => audio.content_ticks(controller.settings().tempo),
         };
         clip_envelopes(
             ui,
@@ -1262,7 +1259,8 @@ fn header(
                             .hint("Show the clip envelopes of the slot under the notes");
                     }
                     if let SlotClip::Audio(audio) = &slot.clip {
-                        slot_gain_field(ui, track, scene, audio.params.gain, actions);
+                        slot_gain_field(ui, track, scene, audio.clip.params.gain, actions);
+                        slot_warp_fields(ui, controller, (track, scene), audio, actions);
                     }
                 }
             }
@@ -1483,6 +1481,58 @@ fn slot_gain_field(
     });
     if let Some(db) = db {
         actions.push(Action::SlotGain(track, scene, db as f32));
+    }
+}
+
+/// "Warp", the original tempo and the warp mode of the audio clip of a slot.
+fn slot_warp_fields(
+    ui: &mut Ui,
+    controller: &Controller,
+    (track, scene): (TrackId, usize),
+    audio: &AudioTimelineClip,
+    actions: &mut Vec<Action>,
+) {
+    ui.separator();
+    let tempo = controller.settings().tempo;
+    let mut warp = audio.warp.is_some();
+    let mut bpm = audio.warp.unwrap_or(tempo);
+    let changed = ui
+        .checkbox(&mut warp, "Warp")
+        .hint("Follow the project tempo. Set the original tempo of the file.")
+        .changed();
+    let bpm_changed = ui
+        .add_enabled(
+            warp,
+            DragValue::new(&mut bpm)
+                .range(20.0..=999.0)
+                .speed(0.1)
+                .fixed_decimals(1)
+                .suffix(" BPM"),
+        )
+        .hint("The original tempo of the file")
+        .changed();
+    if changed && warp {
+        actions.push(Action::SlotWarpOn(track, scene));
+    } else if changed || (warp && bpm_changed) {
+        actions.push(Action::SlotWarp(track, scene, warp.then_some(bpm)));
+    }
+    let mut mode = audio.warp_mode;
+    egui::ComboBox::from_id_salt(("slot warp mode", track, scene))
+        .selected_text(mode.name())
+        .width(80.0)
+        .show_ui(ui, |ui| {
+            for choice in WarpMode::ALL {
+                ui.selectable_value(&mut mode, choice, choice.name());
+            }
+        })
+        .response
+        .hint("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
+    if mode != audio.warp_mode {
+        actions.push(Action::SlotWarpMode(track, scene, mode));
+    }
+    if audio.needs_render() && !audio.is_rendered(&ClipTempo::constant(tempo)) {
+        ui.spinner()
+            .hint("The render for the tempo and the settings is in progress");
     }
 }
 

@@ -1874,6 +1874,104 @@
     }
   },
   {
+    "name": "clip_warp",
+    "description": "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio and the warp mode. `project_info` gives the warp of each audio clip.",
+    "inputSchema": {
+      "$defs": {
+        "WarpModeArg": {
+          "description": "The warp mode of an audio clip.",
+          "oneOf": [
+            {
+              "const": "beats",
+              "description": "Cut at the transients. Good for drums.",
+              "type": "string"
+            },
+            {
+              "const": "tones",
+              "description": "Keep the pitch. Good for a melody.",
+              "type": "string"
+            },
+            {
+              "const": "texture",
+              "description": "Grains. Good for pads.",
+              "type": "string"
+            },
+            {
+              "const": "re_pitch",
+              "description": "Like a tape: the pitch follows the tempo.",
+              "type": "string"
+            },
+            {
+              "const": "complex",
+              "description": "A phase vocoder. Good for full mixes.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `clip_warp`.",
+      "properties": {
+        "bpm": {
+          "description": "The original tempo of the audio in BPM (20 to 999). Turns warp on.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarpModeArg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The warp mode."
+        },
+        "scene": {
+          "description": "The scene of a session slot (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track of a session slot.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "warp": {
+          "description": "`true` turns warp on with the tempo of the audio, `false` turns it off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "ClipWarpArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "plugin_restart",
     "description": "Start a crashed plugin process again, with the last state or with the default values.",
     "inputSchema": {

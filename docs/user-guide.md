@@ -228,8 +228,10 @@ Other actions:
   [Keyboard shortcuts](#13-keyboard-shortcuts) for all keys.
 - Press Ctrl+Z to undo the last edit, Ctrl+Shift+Z or Ctrl+Y to redo it. Undo
   works for the timeline, the mixer, the sends, the devices, the instruments,
-  the tracks, the scenes and the clip slots. Undo does not change the
-  transport (tempo, loop) and the arm state.
+  the tracks, the scenes, the clip slots, the tempo, the time signature and
+  the loop. A drag of the BPM field is one undo step. Undo does not change
+  the arm state. A scene launch, the tempo nudge, tap tempo with no edit and
+  the external clock change the tempo without an undo step.
 - Click "Messages" in the status bar to see all messages. Errors are red.
   The same message shows once, with the count, for example "(×3)". Select
   "Errors only" to see only the errors.
@@ -788,6 +790,13 @@ Clip loop and warp:
   off in Settings → "Warp new loops".
 - A clip without warp plays at the original speed of the file. If the tempo
   changes, its length in bars changes.
+- A warped clip shows a small "W" in its title (Arrangement view) and before
+  its name (Session view).
+- Session clips: the clip header of an audio slot has the same "Warp"
+  checkbox, the original tempo and the warp mode. A loop that you drop into a
+  slot gets warp like a new loop on the timeline. A warped slot clip renders
+  for the project tempo, plays on the grid at each tempo, and its length for
+  the follow actions comes from its warp map.
 
 Arrangement recording ("● Rec" or `rec on` in the console):
 
@@ -3082,6 +3091,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
+| `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo and the warp mode. `project_info` gives `warp_bpm` and `warp_mode` of each audio clip. |
 | `track_input` | Set the input monitor of a track, or record the master output on an audio track (resampling). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
@@ -3145,7 +3155,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 34 tools.
+   `sounder` shows as connected with 39 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

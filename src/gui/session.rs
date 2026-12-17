@@ -736,7 +736,7 @@ fn slot_cell(
             match slot {
                 Some(slot) => {
                     let mut launch = Button::new(RichText::new(state_mark(slot_state)).color(Color32::WHITE));
-                    let mut name = Button::new(RichText::new(slot_name(slot)).color(Color32::WHITE))
+                    let mut name = Button::new(slot_label(slot, ui.style()))
                         .truncate()
                         .sense(Sense::click_and_drag());
                     if let Some(fill) = fill {
@@ -833,6 +833,39 @@ fn slot_cell(
     (press, whole.rect)
 }
 
+/// Give the label of a slot button: the name with its launch mode mark, and
+/// a small "W" first for a warped audio clip (it follows the project tempo).
+fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Button.resolve(style);
+    if slot.clip.audio().is_some_and(|a| a.warp.is_some()) {
+        let small = egui::FontId::proportional(font.size * 0.75);
+        job.append(
+            "W ",
+            0.0,
+            egui::TextFormat::simple(small, Color32::from_white_alpha(170)),
+        );
+    }
+    job.append(
+        &slot_name(slot),
+        0.0,
+        egui::TextFormat::simple(font, Color32::WHITE),
+    );
+    job
+}
+
+/// Draw the small "W" of a warped audio clip with its top right corner at
+/// `corner`: the clip follows the project tempo.
+pub(super) fn warp_mark(painter: &egui::Painter, corner: egui::Pos2, color: Color32) {
+    painter.text(
+        corner,
+        egui::Align2::RIGHT_TOP,
+        "W",
+        egui::FontId::proportional(9.0),
+        color,
+    );
+}
+
 /// Make the button of an empty slot. It shows the state of a recording: the
 /// count-in beats ("3…"), the wait for the grid, the recorded bars ("● 3
 /// bars"). An armed MIDI track shows "○ rec". The first slot of the selected
@@ -913,8 +946,14 @@ fn launch_hover(state: SlotState) -> String {
 
 /// Give the hover text of the clip name of a full slot.
 fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState) -> String {
+    let warp = slot
+        .clip
+        .audio()
+        .and_then(|a| a.warp)
+        .map(|bpm| format!(" Warp: {bpm:.1} BPM (W)."))
+        .unwrap_or_default();
     format!(
-        "{}: {}. Mode: {}. {} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",
+        "{}: {}. Mode: {}. {}{warp} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",
         slot.name,
         state_text(state),
         slot.mode.label(),

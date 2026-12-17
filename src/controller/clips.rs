@@ -8,7 +8,7 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::TrackId;
 use sounder_model::{
     AudioTimelineClip, ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, SlotClip,
-    StepSettings, TimelineContent, frames_per_tick,
+    StepSettings, TimelineContent,
 };
 
 use super::{ClipRef, Controller};
@@ -79,10 +79,22 @@ impl Controller {
         if let Some(slot) = self.project.slot_mut(track, scene)
             && let SlotClip::Audio(audio) = &mut slot.clip
         {
-            audio.params.gain = gain;
+            audio.clip.params.gain = gain;
         }
         self.rebuild_graph();
         Ok(())
+    }
+
+    /// Put `slot` into a slot without an undo step, for the tests of other modules.
+    #[cfg(test)]
+    pub(crate) fn set_slot_for_test(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        slot: sounder_model::SlotModel,
+    ) {
+        self.project.set_slot(track, scene, Some(slot)).unwrap();
+        self.rebuild_graph();
     }
 
     /// Set the length of a MIDI clip in ticks. One undo step.
@@ -196,11 +208,7 @@ impl Controller {
                 let slot = self.project.slot(track, scene)?;
                 let (length, loop_start) = match &slot.clip {
                     SlotClip::Midi(midi) => (midi.length(), midi.loop_start()),
-                    SlotClip::Audio(audio) => (
-                        audio.params.content_frames() as f64
-                            / frames_per_tick(audio.sample_rate, self.settings.tempo),
-                        0.0,
-                    ),
+                    SlotClip::Audio(audio) => (audio.content_ticks(self.settings.tempo), 0.0),
                 };
                 content_tick(
                     position - lane.since,
@@ -402,10 +410,10 @@ mod tests {
             sample_rate: 44_100,
             params: ClipParams::full(100, 0.0, 44_100.0),
         };
-        let slot = SlotModel::new("loop", None, SlotClip::Audio(clip));
+        let slot = SlotModel::new("loop", None, SlotClip::Audio(clip.into()));
         controller.project.set_slot(track, 0, Some(slot)).unwrap();
         let gain = |c: &Controller| match &c.project().slot(track, 0).unwrap().clip {
-            SlotClip::Audio(audio) => audio.params.gain,
+            SlotClip::Audio(audio) => audio.clip.params.gain,
             SlotClip::Midi(_) => 0.0,
         };
         controller.set_slot_gain(track, 0, -6.0).unwrap();

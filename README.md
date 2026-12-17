@@ -307,6 +307,12 @@ only if `SOUNDER_WINDOWS` names it.
   next grid step after the new position.
 - The lane uses the read-ahead position of the latency compensation, so
   session clips stay in time with the arrangement clips.
+- A warped audio slot (phase 65) plays its render for one tempo and reads it
+  at the ratio of the render tempo and the transport tempo, like a warped
+  timeline clip. The controller renders the slot clips for the current tempo
+  (`WarpTarget::Slot` in `src/controller/warp_queue.rs`). The lane matches a
+  slot by its original audio, so a playing slot continues at the same place
+  when the new render comes (`ClipPlayer::take_launch_from`).
 - A stopped slot fades out in 4 ms and reads its content during the fade. A
   launch over a clip that plays gives a 4 ms crossfade.
 - The arrangement clip of a track has a level ramp (4 ms): 0 while a session
@@ -1054,6 +1060,10 @@ the test program `sounder-plugin-host`.
   velocity, the loop start of a MIDI clip, the MPE switch of a MIDI input
   route and the project scale. All have defaults, so the migration changes
   nothing. A version 9 build cannot open a version 10 file.
+- Version 11 (phase 65) adds the warp settings of audio slots (`warp`,
+  `warp_mode`, `markers`, `transpose` in the slot). A slot of an older file
+  has no warp. The undo history keeps the transport values that the user set
+  (`Project::transport`): the file keeps the transport in its own part.
 
 ### Offline render and export
 

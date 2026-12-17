@@ -2919,7 +2919,7 @@ mod tests {
             },
         };
         let mut slot =
-            sounder_model::SlotModel::new("s", None, sounder_model::SlotClip::Audio(clip));
+            sounder_model::SlotModel::new("s", None, sounder_model::SlotClip::Audio(clip.into()));
         // The clip is 1920 ticks long: the envelope repeats with it.
         slot.envelopes = vec![lane(
             sounder_model::AutomationTarget::Volume,

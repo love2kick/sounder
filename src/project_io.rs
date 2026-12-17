@@ -379,10 +379,11 @@ pub fn memory_project(
         }
         // The export plays the arrangement only: the clip slots are not needed.
         for slot in track.slots.iter_mut().flatten() {
-            if let SlotClip::Audio(clip) = &mut slot.clip
-                && matches!(clip.source, ClipSource::Stream(_))
+            if let SlotClip::Audio(audio) = &mut slot.clip
+                && matches!(audio.clip.source, ClipSource::Stream(_))
             {
-                clip.source = ClipSource::placeholder(clip.sample_rate);
+                audio.clip.source = ClipSource::placeholder(audio.clip.sample_rate);
+                audio.stretched = None;
             }
         }
     }
@@ -698,11 +699,15 @@ fn export_jobs(
 /// Give the timeline content for the export of a slot clip: one pass from tick 0.
 fn slot_content(clip: &SlotClip) -> TimelineContent {
     match clip {
-        SlotClip::Audio(clip) => {
-            let mut clip = clip.clone();
-            clip.params.start = 0.0;
-            clip.params.looped = false;
-            TimelineContent::Audio(AudioTimelineClip::new(clip))
+        SlotClip::Audio(audio) => {
+            // The warp settings stay: the export renders the clip for its tempo.
+            let mut audio = AudioTimelineClip {
+                stretched: None,
+                ..audio.clone()
+            };
+            audio.clip.params.start = 0.0;
+            audio.clip.params.looped = false;
+            TimelineContent::Audio(audio)
         }
         SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
             clip: Arc::clone(clip),

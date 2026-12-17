@@ -158,7 +158,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-004 Session view launches
 
-Source: phases 6, 15.
+Source: phases 6, 15, 65.
 
 Done by: a person.
 
@@ -167,9 +167,13 @@ Done by: a person.
 3. Drag an audio file from the file manager onto an empty slot.
 4. Drag a clip to another slot. Drag it with Ctrl. Drag a scene.
 5. Open the launch settings window of a clip and the settings window of a scene.
+6. Open the demo. Launch scene 3 ("Full"). While it plays, set 140 BPM in the BPM field.
+   Press Ctrl+Z.
 
 Expected: clips start on the launch grid, "Gate" plays only while you hold, Ctrl copies,
-and the windows change the clip and the scene.
+and the windows change the clip and the scene. In step 6, the loops (with "W" before the
+name) play faster at once and stay on the beat of the metronome, with no click and no
+gap when the new render comes. Ctrl+Z sets 120 BPM again in one step.
 
 Result: date ____ · pass / fail · note ____
 

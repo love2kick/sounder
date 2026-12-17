@@ -157,6 +157,12 @@ pub struct AudioTimelineClip {
     pub stretched: Option<Stretched>,
 }
 
+impl From<ClipModel> for AudioTimelineClip {
+    fn from(clip: ClipModel) -> Self {
+        Self::new(clip)
+    }
+}
+
 impl AudioTimelineClip {
     /// Make a clip without warp.
     pub fn new(clip: ClipModel) -> Self {
@@ -204,6 +210,14 @@ impl AudioTimelineClip {
             }
             None => tick * frames_per_tick(self.clip.sample_rate, tempo),
         }
+    }
+
+    /// Give the length in ticks of the content from `source_start` to
+    /// `source_end` at the project tempo `tempo`. A warped clip uses its warp
+    /// map and does not depend on `tempo`.
+    pub fn content_ticks(&self, tempo: f64) -> f64 {
+        let p = &self.clip.params;
+        self.tick_of(p.source_end as f64, tempo) - self.tick_of(p.source_start as f64, tempo)
     }
 
     /// Give the tempo in BPM of the audio that [`AudioTimelineClip::playback`]

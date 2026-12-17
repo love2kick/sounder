@@ -182,7 +182,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
         color: None,
         name: "slot".into(),
         file: None,
-        clip: SlotClip::Audio(clip),
+        clip: SlotClip::Audio(clip.into()),
         mode,
         envelopes: Vec::new(),
         launch: sounder_model::ClipLaunch::default(),

@@ -690,6 +690,40 @@ pub struct ClipGrooveArgs {
     pub velocity_percent: Option<f32>,
 }
 
+/// The warp mode of an audio clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WarpModeArg {
+    /// Cut at the transients. Good for drums.
+    Beats,
+    /// Keep the pitch. Good for a melody.
+    Tones,
+    /// Grains. Good for pads.
+    Texture,
+    /// Like a tape: the pitch follows the tempo.
+    RePitch,
+    /// A phase vocoder. Good for full mixes.
+    Complex,
+}
+
+/// The input of `clip_warp`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipWarpArgs {
+    /// The number of a timeline clip.
+    pub clip: Option<u32>,
+    /// The track of a session slot.
+    pub track: Option<u32>,
+    /// The scene of a session slot (1 is the first scene).
+    pub scene: Option<usize>,
+    /// `true` turns warp on with the tempo of the audio, `false` turns it off.
+    pub warp: Option<bool>,
+    /// The original tempo of the audio in BPM (20 to 999). Turns warp on.
+    pub bpm: Option<f64>,
+    /// The warp mode.
+    pub mode: Option<WarpModeArg>,
+}
+
 /// The input of `plugin_restart`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -811,6 +845,10 @@ pub fn definitions() -> Vec<Tool> {
         tool::<ClipGrooveArgs>(
             "clip_groove",
             "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change.",
+        ),
+        tool::<ClipWarpArgs>(
+            "clip_warp",
+            "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio and the warp mode. `project_info` gives the warp of each audio clip.",
         ),
         tool::<PluginRestartArgs>(
             "plugin_restart",

@@ -160,7 +160,7 @@ impl ClipPlayer {
 
     /// The samples in one tick of the content at the transport rate
     /// `samples_per_tick`: the render rate for a warped clip without a tempo map.
-    fn content_samples_per_tick(&self, samples_per_tick: f64) -> f64 {
+    pub(crate) fn content_samples_per_tick(&self, samples_per_tick: f64) -> f64 {
         match (self.render_samples_per_tick, &self.timeline) {
             (Some(render), None) => render,
             _ => samples_per_tick,
@@ -220,6 +220,24 @@ impl ClipPlayer {
             // With the same settings, `take_state_from` also keeps the sync state.
             self.params = old.params;
             self.take_state_from(old);
+        }
+    }
+
+    /// Continue the launch of `old`, a player of other audio data for the same
+    /// clip: a new warp render of a session clip.
+    ///
+    /// The player takes the launch position, the loop length and the gain of
+    /// `old` and syncs to the transport again, so it continues at the same
+    /// place in the content.
+    pub(crate) fn take_launch_from(&mut self, old: &ClipPlayer) {
+        self.set_params(ClipParams {
+            start: old.params.start,
+            loop_length: old.params.loop_length,
+            gain: old.params.gain,
+            ..self.params
+        });
+        if old.released {
+            self.release();
         }
     }
 

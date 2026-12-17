@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 
 use crate::automation::AutomationLane;
-use crate::clip::ClipModel;
 use crate::midi::MidiClip;
+use crate::timeline::AudioTimelineClip;
 
 /// The grid for clip launches and clip stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -326,8 +326,9 @@ pub enum SlotState {
 /// The content of a clip slot: an audio clip or a MIDI clip.
 #[derive(Debug, Clone)]
 pub enum SlotClip {
-    /// An audio clip. Its `params.start` is not used: a launch sets the start.
-    Audio(ClipModel),
+    /// An audio clip with its warp settings. Its `clip.params.start` is not
+    /// used: a launch sets the start.
+    Audio(AudioTimelineClip),
     /// A MIDI clip.
     Midi(Arc<MidiClip>),
 }
@@ -336,7 +337,7 @@ impl SlotClip {
     /// Tell if the content repeats until a stop.
     pub fn looped(&self) -> bool {
         match self {
-            Self::Audio(clip) => clip.params.looped,
+            Self::Audio(clip) => clip.clip.params.looped,
             Self::Midi(clip) => clip.looped,
         }
     }
@@ -344,13 +345,13 @@ impl SlotClip {
     /// Set if the content repeats until a stop.
     pub fn set_looped(&mut self, looped: bool) {
         match self {
-            Self::Audio(clip) => clip.params.looped = looped,
+            Self::Audio(clip) => clip.clip.params.looped = looped,
             Self::Midi(clip) => Arc::make_mut(clip).looped = looped,
         }
     }
 
     /// The audio clip, or `None` for a MIDI clip.
-    pub fn audio(&self) -> Option<&ClipModel> {
+    pub fn audio(&self) -> Option<&AudioTimelineClip> {
         match self {
             Self::Audio(clip) => Some(clip),
             Self::Midi(_) => None,

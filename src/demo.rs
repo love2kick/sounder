@@ -112,6 +112,26 @@ mod tests {
     }
 
     #[test]
+    fn demo_slot_loops_follow_the_tempo() {
+        let loaded = demo();
+        let slots: Vec<_> = loaded
+            .project
+            .tracks()
+            .iter()
+            .flat_map(|t| t.slots.iter().flatten())
+            .filter_map(|s| s.clip.audio().map(|a| (s.name.as_str(), a)))
+            .collect();
+        assert!(!slots.is_empty());
+        for (name, audio) in slots {
+            let looped = audio.clip.params.looped;
+            assert_eq!(audio.warp.is_some(), looped, "{name}");
+            if name.starts_with("bass") {
+                assert_eq!(audio.warp_mode, sounder_model::WarpMode::Complex);
+            }
+        }
+    }
+
+    #[test]
     fn loops_are_whole_bars_at_demo_tempo() {
         let loaded = demo();
         let options = ImportOptions {
