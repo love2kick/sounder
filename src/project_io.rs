@@ -173,11 +173,16 @@ pub fn add_recent_project(path: &Path) {
     }
 }
 
-/// Give the audio files of a project: the timeline clips, the clip slots and the samples, each one time.
+/// Give the audio files of a project: the timeline clips (also of the take
+/// lanes), the clip slots and the samples, each one time.
 pub fn used_files(project: &Project) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for track in project.tracks() {
-        let clips = track.clips.iter().filter_map(|c| c.file.as_ref());
+        let clips = track
+            .clips
+            .iter()
+            .chain(track.takes.iter().flat_map(|take| &take.clips))
+            .filter_map(|c| c.file.as_ref());
         let slots = track.slots.iter().flatten().filter_map(|s| s.file.as_ref());
         let samples = track
             .instrument
@@ -205,7 +210,11 @@ pub fn replace_files(project: &mut Project, paths: &HashMap<PathBuf, PathBuf>) {
         let Some(track) = project.track_mut(id) else {
             continue;
         };
-        track.clips.iter_mut().for_each(|c| replace(&mut c.file));
+        track
+            .clips
+            .iter_mut()
+            .chain(track.takes.iter_mut().flat_map(|take| &mut take.clips))
+            .for_each(|c| replace(&mut c.file));
         track
             .slots
             .iter_mut()
@@ -858,6 +867,30 @@ mod tests {
             with_project_extension("a/song.wav".into()),
             PathBuf::from("a/song.wav.sounder")
         );
+    }
+
+    #[test]
+    fn used_files_and_replace_files_see_the_take_lanes() {
+        // D37: collect and relink read only the clips of the main lane.
+        use sounder_model::{MidiArrangementClip, MidiClip, TimelineContent};
+
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        let content = TimelineContent::Midi(MidiArrangementClip {
+            clip: std::sync::Arc::new(MidiClip::new(Vec::new(), 960.0, false)),
+            start: 0.0,
+            length: 960.0,
+            offset: 0.0,
+        });
+        let id = project
+            .add_clip(track, "take", Some("/x/take.wav".into()), content)
+            .unwrap();
+        let (_, clip) = project.remove_clip(id).unwrap();
+        project.add_take(track, &[clip]).unwrap();
+        assert_eq!(used_files(&project), [PathBuf::from("/x/take.wav")]);
+        let paths = HashMap::from([(PathBuf::from("/x/take.wav"), PathBuf::from("/y/take.wav"))]);
+        replace_files(&mut project, &paths);
+        assert_eq!(used_files(&project), [PathBuf::from("/y/take.wav")]);
     }
 
     #[test]

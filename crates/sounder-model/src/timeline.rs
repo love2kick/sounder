@@ -631,6 +631,25 @@ impl TimelineClip {
         right.trim_start(at, tempo);
         Some((left, right))
     }
+
+    /// Give the part of the clip from `start` to `end` ticks, with the same ID.
+    ///
+    /// Gives `None` if the part is shorter than [`MIN_CLIP_TICKS`]: a trim
+    /// cannot make a shorter clip, so the part would grow out of the range.
+    pub fn part(&self, start: f64, end: f64, tempo: f64) -> Option<TimelineClip> {
+        let clip_end = self.end(tempo);
+        if end.min(clip_end) - start.max(self.start()) < MIN_CLIP_TICKS {
+            return None;
+        }
+        let mut part = self.clone();
+        if end < clip_end {
+            part.trim_end(end, tempo);
+        }
+        if start > part.start() {
+            part.trim_start(start, tempo);
+        }
+        Some(part)
+    }
 }
 
 #[cfg(test)]

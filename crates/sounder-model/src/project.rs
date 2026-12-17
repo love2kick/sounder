@@ -234,6 +234,17 @@ impl TrackModel {
         self.clips.iter().find_map(|clip| clip.file.as_ref())
     }
 
+    /// Give the device that a lane of the track can automate: a device of the
+    /// chain, a device in a rack of the chain, or a device in a chain of the
+    /// instrument rack. The engine plays these lanes. A pad chain device is
+    /// not one of them.
+    pub fn automation_device(&self, id: DeviceId) -> Option<&DeviceModel> {
+        find_device(&self.devices, id).or_else(|| {
+            let rack = self.instrument.as_ref()?.rack.as_ref()?;
+            rack.chains.iter().find_map(|c| find_device(&c.devices, id))
+        })
+    }
+
     fn sort_clips(&mut self) {
         self.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
     }
@@ -271,6 +282,10 @@ pub struct Project {
     next_return: u32,
     next_device: u32,
     next_clip: u32,
+    /// The original tracks of the frozen tracks. A frozen track has the ID of
+    /// its original. The project file does not keep this list: a save writes
+    /// the originals. The undo history keeps it with the tracks.
+    frozen: Vec<TrackModel>,
 }
 
 /// Give the number of MIDI effects at the start of a device chain.
@@ -362,6 +377,7 @@ impl Project {
             next_return: 1,
             next_device: 1,
             next_clip: 1,
+            frozen: Vec::new(),
         }
     }
 
@@ -392,6 +408,14 @@ impl Project {
         {
             all_device_ids(list, &mut ids);
         }
+        // A plugin instrument in an instrument rack chain has an ID from the same counter.
+        ids.extend(
+            tracks
+                .iter()
+                .filter_map(|t| t.instrument.as_ref()?.rack.as_ref())
+                .flat_map(|rack| &rack.chains)
+                .filter_map(|chain| chain.instrument.as_ref()?.id),
+        );
         let device_ids = ids.into_iter().map(|d| d.0);
         let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
         Self {
@@ -411,6 +435,7 @@ impl Project {
             scenes,
             master,
             master_devices,
+            frozen: Vec::new(),
         }
     }
 
@@ -616,6 +641,38 @@ impl Project {
     pub fn insert_track(&mut self, index: usize, track: TrackModel) {
         let index = index.min(self.tracks.len());
         self.tracks.insert(index, track);
+    }
+
+    /// Put `track` in the place of the track with the same ID. Give the old
+    /// track, or `None` if no track has the ID.
+    ///
+    /// The routing, the side-chains and the audio inputs that point to the
+    /// ID stay: a remove and an insert would clear them.
+    pub fn replace_track(&mut self, track: TrackModel) -> Option<TrackModel> {
+        let index = self.track_index(track.id)?;
+        Some(std::mem::replace(&mut self.tracks[index], track))
+    }
+
+    /// Give the original of a frozen track, or `None` if the track is not frozen.
+    pub fn frozen_original(&self, id: TrackId) -> Option<&TrackModel> {
+        self.frozen.iter().find(|t| t.id == id)
+    }
+
+    /// Keep `original` as the original of the frozen track with its ID.
+    pub fn set_frozen_original(&mut self, original: TrackModel) {
+        self.frozen.retain(|t| t.id != original.id);
+        self.frozen.push(original);
+    }
+
+    /// Remove and give the original of a frozen track.
+    pub fn take_frozen_original(&mut self, id: TrackId) -> Option<TrackModel> {
+        let index = self.frozen.iter().position(|t| t.id == id)?;
+        Some(self.frozen.remove(index))
+    }
+
+    /// The originals of the frozen tracks.
+    pub fn frozen_originals(&self) -> &[TrackModel] {
+        &self.frozen
     }
 
     /// The position of a track in the track list, or `None`.
@@ -1129,14 +1186,11 @@ impl Project {
                 continue;
             };
             let clip_end = clip.end(tempo);
-            if clip.start() < start {
-                let mut left = clip.clone();
-                left.trim_end(start, tempo);
+            // A part shorter than `MIN_CLIP_TICKS` goes: it cannot stay outside the range.
+            if let Some(left) = clip.part(clip.start(), start, tempo) {
                 self.insert_clip(track, left);
             }
-            if clip_end > end {
-                let mut right = clip;
-                right.trim_start(end, tempo);
+            if let Some(mut right) = clip.part(end, clip_end, tempo) {
                 right.id = self.new_clip_id();
                 self.insert_clip(track, right);
             }
@@ -1790,6 +1844,32 @@ impl Project {
         &mut self.song
     }
 
+    /// All automation lanes: of the tracks, the slots, the return tracks and the master.
+    pub fn all_lanes(&self) -> impl Iterator<Item = &AutomationLane> {
+        self.tracks
+            .iter()
+            .flat_map(|t| {
+                t.automation
+                    .iter()
+                    .chain(t.slots.iter().flatten().flat_map(|s| &s.envelopes))
+            })
+            .chain(self.returns.iter().flat_map(|r| &r.automation))
+            .chain(&self.song.master_automation)
+    }
+
+    /// All automation lanes, for a change. See [`Self::all_lanes`].
+    pub fn all_lanes_mut(&mut self) -> impl Iterator<Item = &mut AutomationLane> {
+        self.tracks
+            .iter_mut()
+            .flat_map(|t| {
+                t.automation
+                    .iter_mut()
+                    .chain(t.slots.iter_mut().flatten().flat_map(|s| &mut s.envelopes))
+            })
+            .chain(self.returns.iter_mut().flat_map(|r| &mut r.automation))
+            .chain(&mut self.song.master_automation)
+    }
+
     /// Keep only the lanes (of all channels and slots) with a target that `keep` accepts.
     fn retain_lanes(&mut self, keep: impl Fn(AutomationTarget) -> bool) {
         for track in &mut self.tracks {
@@ -2300,6 +2380,23 @@ mod tests {
         assert_eq!(clips[0].end(120.0), 500.0);
         assert_eq!(clips[1].start(), 1_000.0);
         assert_eq!(clips[1].end(120.0), 1_920.0);
+    }
+
+    #[test]
+    fn delete_time_leaves_no_stub() {
+        // D40: a part shorter than MIN_CLIP_TICKS grew to 60 ticks inside the range.
+        let mut project = Project::new();
+        let track = project.add_track("a");
+        // 96000 frames at 120 BPM are 3840 ticks.
+        project
+            .add_clip(track, "a", None, audio_content(96_000, 0.0))
+            .unwrap();
+        project.clear_range(track, 30.0, 3_000.0, 120.0);
+        let clips = &project.track(track).unwrap().clips;
+        let parts: Vec<(f64, f64)> = clips.iter().map(|c| (c.start(), c.end(120.0))).collect();
+        assert_eq!(parts, [(3_000.0, 3_840.0)]);
+        project.clear_range(track, 3_000.0, 3_800.0, 120.0);
+        assert!(project.track(track).unwrap().clips.is_empty());
     }
 
     #[test]

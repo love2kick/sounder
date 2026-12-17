@@ -348,7 +348,7 @@ impl Controller {
             .collect();
         self.start_project_import(new.clone(), ImportKind::Open)?;
         for (track, index) in samples {
-            self.start_project_import(new.clone(), ImportKind::Sample(track, index))?;
+            self.start_project_import(new.clone(), ImportKind::ReloadSample(track, index))?;
         }
         Ok(())
     }
@@ -476,7 +476,7 @@ impl Controller {
             .chain(
                 samples
                     .into_iter()
-                    .map(|(track, index, file)| (file, ImportKind::Sample(track, index))),
+                    .map(|(track, index, file)| (file, ImportKind::ReloadSample(track, index))),
             );
         for (file, kind) in imports {
             if let Err(message) = self.start_project_import(file, kind) {

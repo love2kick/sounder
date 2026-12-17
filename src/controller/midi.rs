@@ -186,7 +186,11 @@ impl Controller {
             self.apply_macro(sounder_model::RackOwner::Instrument(track), index, value);
         }
         self.send(Command::SetInstrumentParam(track, index, value));
-        self.touch_parameter(track, AutomationTarget::Instrument(index), value);
+        self.touch_parameter(
+            sounder_engine::ChannelTarget::Track(track),
+            AutomationTarget::Instrument(index),
+            value,
+        );
         Ok(value)
     }
 
@@ -263,13 +267,17 @@ impl Controller {
 
     /// Put an imported sample into the sampler of a track or into a drum machine pad.
     ///
-    /// A pad that gets its first sample also gets the voice "Sample" and full sustain.
+    /// A load by the user (`user`) is one undo step, and a pad that gets its
+    /// first sample also gets the voice "Sample" and full sustain. A reload of
+    /// the same file (a project load, a kit, a relink or a new sample rate)
+    /// changes the sample in all undo states and makes no undo step.
     pub(super) fn set_sample(
         &mut self,
         track: TrackId,
         index: usize,
         path: PathBuf,
         audio: ImportedAudio,
+        user: bool,
     ) {
         let ImportedSource::Memory(buffer) = audio.source else {
             self.notice(
@@ -281,37 +289,48 @@ impl Controller {
             );
             return;
         };
-        let Some(instrument) = self
+        if self
             .project
-            .track_mut(track)
-            .and_then(|t| t.instrument.as_mut())
-        else {
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .is_none()
+        {
             // The user removed the track during the import.
             return;
+        }
+        let sample = SamplerSample {
+            buffer,
+            file: Some(path.clone()),
         };
-        instrument.set_sample(
-            index,
-            Some(SamplerSample {
-                buffer,
-                file: Some(path.clone()),
-            }),
-        );
-        if instrument.kind == InstrumentKind::Drums {
-            use sounder_dsp::drums::{SUSTAIN, VOICE, Voice, pad_param};
-            // A new sample plays to its end: full sustain, unless the pad plays a sample already.
-            let voice = pad_param(index, VOICE);
-            if instrument.params.get(voice) != Some(&Voice::Sample.value()) {
-                for (param, value) in [(VOICE, Voice::Sample.value()), (SUSTAIN, 1.0)] {
-                    if let Some(slot) = instrument.params.get_mut(pad_param(index, param)) {
-                        *slot = value;
-                    }
-                }
+        if user {
+            self.checkpoint("Load sample", None);
+            if let Some(instrument) = self
+                .project
+                .track_mut(track)
+                .and_then(|t| t.instrument.as_mut())
+            {
+                instrument.set_sample(index, Some(sample));
+                sample_voice(instrument, index);
             }
+        } else {
+            self.apply_everywhere(|project| {
+                let Some(instrument) = project.track_mut(track).and_then(|t| t.instrument.as_mut())
+                else {
+                    return;
+                };
+                // An undo state with another file at the index keeps it.
+                if instrument
+                    .sample(index)
+                    .is_some_and(|old| old.file.as_ref() == Some(&path))
+                {
+                    instrument.set_sample(index, Some(sample.clone()));
+                }
+            });
         }
         match self.sample_rate() {
             Some(rate) if rate != audio.sample_rate => {
                 self.importer
-                    .start(path, ImportKind::Sample(track, index), rate);
+                    .start(path, ImportKind::ReloadSample(track, index), rate);
             }
             Some(_) => self.rebuild_graph(),
             None => {}
@@ -526,11 +545,77 @@ impl Controller {
     }
 }
 
+/// Give a drum pad that gets its first sample the voice "Sample" and full
+/// sustain: a new sample plays to its end. A pad that plays a sample keeps its values.
+fn sample_voice(instrument: &mut InstrumentModel, index: usize) {
+    use sounder_dsp::drums::{SUSTAIN, VOICE, Voice, pad_param};
+    if instrument.kind != InstrumentKind::Drums {
+        return;
+    }
+    let voice = pad_param(index, VOICE);
+    if instrument.params.get(voice) != Some(&Voice::Sample.value()) {
+        for (param, value) in [(VOICE, Voice::Sample.value()), (SUSTAIN, 1.0)] {
+            if let Some(slot) = instrument.params.get_mut(pad_param(index, param)) {
+                *slot = value;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sounder_engine::{ChannelTarget, DeviceId};
 
     use super::*;
+
+    fn imported(rate: u32, value: f32) -> ImportedAudio {
+        let buffer = sounder_core::buffer::AudioBuffer::new(rate, vec![vec![value; 64]]);
+        ImportedAudio {
+            source_rate: Some(rate),
+            sample_rate: rate,
+            channels: 1,
+            frames: 64,
+            source: ImportedSource::Memory(std::sync::Arc::new(buffer)),
+        }
+    }
+
+    fn sample_value(controller: &Controller, track: TrackId, pad: usize) -> Option<f32> {
+        let instrument = controller.project().track(track)?.instrument.as_ref()?;
+        let sample = instrument.sample(pad)?;
+        sample.buffer.channel(0)?.first().copied()
+    }
+
+    #[test]
+    fn a_sample_load_is_one_undo_step() {
+        // D38: a user load of a sample changed the project with no undo step.
+        use crate::controller::{InstrumentChoice, NewTrack};
+
+        let mut controller = crate::controller::offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(drums)), None)
+            .unwrap();
+        let depth = controller.history_depth();
+        controller.set_sample(track, 0, "/x/kick.wav".into(), imported(44_100, 0.5), true);
+        assert_eq!(controller.history_depth(), depth + 1);
+        assert_eq!(controller.undo_label(), Some("Load sample"));
+        assert_eq!(sample_value(&controller, track, 0), Some(0.5));
+        controller.undo().unwrap();
+        assert_eq!(sample_value(&controller, track, 0), None);
+        controller.redo().unwrap();
+        // A reload of the same file (a new sample rate) changes all states, with no step.
+        controller.set_sample(
+            track,
+            0,
+            "/x/kick.wav".into(),
+            imported(48_000, 0.25),
+            false,
+        );
+        assert_eq!(controller.history_depth(), depth + 1);
+        controller.undo().unwrap();
+        controller.redo().unwrap();
+        assert_eq!(sample_value(&controller, track, 0), Some(0.25));
+    }
 
     #[test]
     fn map_mode_off_cancels_the_waiting_learn() {

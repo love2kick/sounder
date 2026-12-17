@@ -70,16 +70,7 @@ impl Project {
             .clips
             .iter()
             .filter(|c| c.start() < end && c.end(tempo) > start)
-            .map(|clip| {
-                let mut part = clip.clone();
-                if part.end(tempo) > end {
-                    part.trim_end(end, tempo);
-                }
-                if part.start() < start {
-                    part.trim_start(start, tempo);
-                }
-                part
-            })
+            .filter_map(|clip| clip.part(start, end, tempo))
             .collect();
         self.clear_range(track, start, end, tempo);
         let count = parts.len();

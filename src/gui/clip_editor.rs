@@ -3147,12 +3147,31 @@ fn paste(state: &mut ClipEditorUi, clip: ClipRef, midi: &MidiClip, actions: &mut
             start: n.start + state.insert,
             ..*n
         })
-        .filter(|n| n.start < midi.length())
         .collect();
+    let pasted = as_stored(midi, pasted);
+    if pasted.is_empty() {
+        return;
+    }
+    let span = state
+        .clipboard
+        .iter()
+        .map(|n| n.start + n.length)
+        .fold(0.0, f64::max);
+    // The next paste goes after this one, not on top of it.
+    state.insert += span;
     let mut notes = midi.notes().to_vec();
     notes.extend(&pasted);
     state.selection = pasted;
     actions.push(Action::SetNotes(clip, notes, "Paste notes".into()));
+}
+
+/// Give the notes as the clip `midi` stores them: without the notes after
+/// the clip end, and with the notes over the end cut at the end. A selection
+/// must hold the stored notes, or Delete and the moves do not find them.
+fn as_stored(midi: &MidiClip, notes: Vec<Note>) -> Vec<Note> {
+    MidiClip::new(notes, midi.length(), midi.looped)
+        .notes()
+        .to_vec()
 }
 
 /// Delete the selected notes.
@@ -3204,8 +3223,11 @@ fn duplicate_selection(
             start: n.start + span,
             ..*n
         })
-        .filter(|n| n.start < midi.length())
         .collect();
+    let copies = as_stored(midi, copies);
+    if copies.is_empty() {
+        return;
+    }
     let mut notes = midi.notes().to_vec();
     notes.extend(&copies);
     state.selection = copies;
@@ -3793,6 +3815,87 @@ mod tests {
         }
         assert_eq!(state.views.len(), MAX_VIEWS);
         assert!(!state.restore_view(first), "the oldest view goes away");
+    }
+
+    #[test]
+    fn paste_after_the_clip_end_makes_no_edit() {
+        // D39: an empty paste made an undo step that changed nothing.
+        let midi = MidiClip::new(vec![note(0.0, 10.0, 60)], 1_000.0, true);
+        let mut state = ClipEditorUi {
+            clipboard: vec![note(0.0, 10.0, 62)],
+            insert: 2_000.0,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        paste(
+            &mut state,
+            ClipRef::Slot(TrackId(1), 0),
+            &midi,
+            &mut actions,
+        );
+        assert!(actions.is_empty(), "{actions:?}");
+        state.selection = vec![note(900.0, 50.0, 60)];
+        duplicate_selection(
+            &mut state,
+            ClipRef::Slot(TrackId(1), 0),
+            &midi,
+            TimeSignature::default(),
+            &mut actions,
+        );
+        assert!(actions.is_empty(), "{actions:?}");
+    }
+
+    #[test]
+    fn a_pasted_note_over_the_end_is_selected_as_stored() {
+        // D42: the selection kept the long note, the clip stored a short one.
+        let midi = MidiClip::new(Vec::new(), 1_000.0, true);
+        let mut state = ClipEditorUi {
+            clipboard: vec![note(0.0, 200.0, 62)],
+            insert: 900.0,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        paste(
+            &mut state,
+            ClipRef::Slot(TrackId(1), 0),
+            &midi,
+            &mut actions,
+        );
+        let Some(Action::SetNotes(_, notes, _)) = actions.pop() else {
+            panic!("no paste");
+        };
+        let stored = midi.with_notes(notes);
+        assert_eq!(stored.notes(), state.selection);
+        // Delete finds the note.
+        delete_selection(
+            &mut state,
+            ClipRef::Slot(TrackId(1), 0),
+            &stored,
+            &mut actions,
+        );
+        let Some(Action::SetNotes(_, notes, _)) = actions.pop() else {
+            panic!("no delete");
+        };
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn paste_moves_the_insert_position() {
+        // D42: a second paste put the notes on top of the first ones.
+        let midi = MidiClip::new(Vec::new(), 3_840.0, true);
+        let mut state = ClipEditorUi {
+            clipboard: vec![note(0.0, 240.0, 60), note(480.0, 240.0, 62)],
+            insert: 960.0,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        paste(
+            &mut state,
+            ClipRef::Slot(TrackId(1), 0),
+            &midi,
+            &mut actions,
+        );
+        assert_eq!(state.insert, 960.0 + 720.0);
     }
 
     #[test]

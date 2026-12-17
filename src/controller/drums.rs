@@ -117,7 +117,7 @@ impl Controller {
         self.rebuild_graph();
         for (pad, file) in files {
             self.importer
-                .start(file, ImportKind::Sample(track, pad), rate);
+                .start(file, ImportKind::ReloadSample(track, pad), rate);
         }
         Ok(())
     }

@@ -1824,6 +1824,8 @@ mod tests {
             .add_device(ChannelTarget::Master, DeviceKind::Eq, vec![])
             .unwrap();
         assert!(next.0 > inner.0);
+        // D34: the ID of a chain plugin instrument counts too.
+        assert!(next.0 > 77, "{next} takes the ID of a chain instrument");
     }
 
     #[test]

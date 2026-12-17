@@ -327,7 +327,7 @@ impl Controller {
                     && sample.buffer.sample_rate() != rate
                     && let Some(file) = &sample.file
                 {
-                    reload.push((file.clone(), ImportKind::Sample(track.id, index)));
+                    reload.push((file.clone(), ImportKind::ReloadSample(track.id, index)));
                 }
             }
         }
@@ -730,18 +730,14 @@ impl Controller {
             ChannelParam::Solo(solo) => channel.solo = solo,
         }
         self.send(Command::SetChannel(target, param));
-        if let ChannelTarget::Track(track) = target {
-            let automation = match param {
-                ChannelParam::Volume(volume) => Some((AutomationTarget::Volume, volume)),
-                ChannelParam::Pan(pan) => Some((AutomationTarget::Pan, pan)),
-                ChannelParam::Mute(mute) => {
-                    Some((AutomationTarget::Mute, f32::from(u8::from(mute))))
-                }
-                ChannelParam::Solo(_) => None,
-            };
-            if let Some((automation, value)) = automation {
-                self.touch_parameter(track, automation, value);
-            }
+        let automation = match param {
+            ChannelParam::Volume(volume) => Some((AutomationTarget::Volume, volume)),
+            ChannelParam::Pan(pan) => Some((AutomationTarget::Pan, pan)),
+            ChannelParam::Mute(mute) => Some((AutomationTarget::Mute, f32::from(u8::from(mute)))),
+            ChannelParam::Solo(_) => None,
+        };
+        if let Some((automation, value)) = automation {
+            self.touch_parameter(target, automation, value);
         }
         Ok(())
     }
@@ -805,7 +801,11 @@ impl Controller {
             level,
             pre_fader,
         });
-        self.touch_parameter(track, AutomationTarget::Send(target), level);
+        self.touch_parameter(
+            ChannelTarget::Track(track),
+            AutomationTarget::Send(target),
+            level,
+        );
         Ok(())
     }
 
@@ -1254,7 +1254,10 @@ impl Controller {
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
-                if matches!(kind, ImportKind::Open | ImportKind::Sample(..)) {
+                if matches!(
+                    kind,
+                    ImportKind::Open | ImportKind::Sample(..) | ImportKind::ReloadSample(..)
+                ) {
                     self.notice(
                         NoticeKind::Error,
                         format!(
@@ -1272,8 +1275,9 @@ impl Controller {
                 return;
             }
         };
-        if let ImportKind::Sample(track, index) = kind {
-            self.set_sample(track, index, path, audio);
+        if let ImportKind::Sample(track, index) | ImportKind::ReloadSample(track, index) = kind {
+            let user = matches!(kind, ImportKind::Sample(..));
+            self.set_sample(track, index, path, audio, user);
             return;
         }
         if let ImportKind::Preview = kind {
@@ -1441,7 +1445,7 @@ impl Controller {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
             }
-            ImportKind::Sample(..) | ImportKind::Preview => return,
+            ImportKind::Sample(..) | ImportKind::ReloadSample(..) | ImportKind::Preview => return,
         };
 
         match self.sample_rate() {

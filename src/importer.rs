@@ -44,8 +44,12 @@ pub enum ImportKind {
     /// Replace the clip of a clip slot (track, scene index). The engine sample rate changed.
     ReloadSlot(TrackId, usize),
     /// Put the audio into the sampler of a track, or into a drum machine pad
-    /// (track, sample index).
+    /// (track, sample index). A load by the user: one undo step.
     Sample(TrackId, usize),
+    /// Put the audio into a sample that has the file already (track, sample
+    /// index): a project load, a kit, a relink or a new sample rate. All undo
+    /// states get it, with no undo step.
+    ReloadSample(TrackId, usize),
     /// Play the audio once through the preview voice of the engine (the browser).
     Preview,
     /// Put the audio into all clips and slots of the file: a project load.

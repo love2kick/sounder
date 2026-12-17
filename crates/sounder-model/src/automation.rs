@@ -204,7 +204,7 @@ pub struct Envelope {
 
 impl Envelope {
     /// Make an envelope. Points before tick 0 and points with a value that is
-    /// not a number are removed. Of two points at the same position, the last one stays.
+    /// not finite are removed. Of two points at the same position, the last one stays.
     pub fn new(points: Vec<AutomationPoint>) -> Self {
         let mut envelope = Self::default();
         for point in points {
@@ -225,10 +225,14 @@ impl Envelope {
 
     /// Add a point. A point at the same position gets the new value. Give the
     /// index of the point, or `None` if the point is not valid.
-    pub fn insert(&mut self, point: AutomationPoint) -> Option<usize> {
-        if !point.tick.is_finite() || point.tick < 0.0 || point.value.is_nan() {
+    ///
+    /// A curve that is not finite becomes a straight line, and a curve
+    /// outside `-MAX_CURVE` to `MAX_CURVE` is clamped.
+    pub fn insert(&mut self, mut point: AutomationPoint) -> Option<usize> {
+        if !is_valid(&point) {
             return None;
         }
+        point.curve = clean_curve(point.curve);
         let index = self
             .points
             .partition_point(|p| p.tick < point.tick - POINT_EPSILON);
@@ -248,6 +252,10 @@ impl Envelope {
 
     /// Move the point at `index` to a new position and value. Give its new index.
     pub fn move_point(&mut self, index: usize, point: AutomationPoint) -> Option<usize> {
+        // Check before the removal: a bad point must not delete the old one.
+        if !is_valid(&point) {
+            return None;
+        }
         self.remove(index)?;
         self.insert(point)
     }
@@ -258,11 +266,7 @@ impl Envelope {
         let Some(point) = self.points.get_mut(index) else {
             return false;
         };
-        point.curve = if curve.is_finite() {
-            curve.clamp(-MAX_CURVE, MAX_CURVE)
-        } else {
-            0.0
-        };
+        point.curve = clean_curve(curve);
         true
     }
 
@@ -280,6 +284,25 @@ impl Envelope {
     pub fn clear_range(&mut self, start: f64, end: f64) {
         self.points
             .retain(|p| p.tick <= start + POINT_EPSILON || p.tick > end + POINT_EPSILON);
+    }
+
+    /// Insert `length` ticks of time at `at`: the points at and after `at`
+    /// move later. If points come before and after `at`, a point at `at`
+    /// keeps the value there, so the curve before `at` does not change.
+    pub fn insert_time(&mut self, at: f64, length: f64) {
+        let first_after = self.points.partition_point(|p| p.tick < at - POINT_EPSILON);
+        if first_after == self.points.len() || length <= 0.0 {
+            return;
+        }
+        let value = self.value_at(at, false);
+        for point in &mut self.points[first_after..] {
+            point.tick += length;
+        }
+        if first_after > 0
+            && let Some(value) = value
+        {
+            self.insert(AutomationPoint::new(at, value));
+        }
     }
 
     /// Give the value at `tick`, or `None` for an empty envelope.
@@ -303,6 +326,20 @@ impl Envelope {
         let span = after.tick - before.tick;
         let part = shape(((tick - before.tick) / span) as f32, before.curve);
         Some(before.value + (after.value - before.value) * part)
+    }
+}
+
+/// Tell if a point has a finite position at or after tick 0 and a finite value.
+fn is_valid(point: &AutomationPoint) -> bool {
+    point.tick.is_finite() && point.tick >= 0.0 && point.value.is_finite()
+}
+
+/// Give a curve in the range of [`shape`]. A curve that is not finite becomes 0.
+fn clean_curve(curve: f32) -> f32 {
+    if curve.is_finite() {
+        curve.clamp(-MAX_CURVE, MAX_CURVE)
+    } else {
+        0.0
     }
 }
 
@@ -447,6 +484,45 @@ mod tests {
         envelope.clear_range(100.0, 200.0);
         let ticks: Vec<f64> = envelope.points().iter().map(|p| p.tick).collect();
         assert_eq!(ticks, [0.0, 100.0, 300.0]);
+    }
+
+    #[test]
+    fn values_that_are_not_finite_are_refused() {
+        // D44: a project file can hold an infinite value or a NaN curve.
+        let envelope = Envelope::new(vec![
+            AutomationPoint {
+                tick: 0.0,
+                value: 0.0,
+                curve: f32::NAN,
+            },
+            point(100.0, 1.0),
+            point(200.0, f32::INFINITY),
+        ]);
+        assert_eq!(envelope.points().len(), 2);
+        assert_eq!(envelope.points()[0].curve, 0.0);
+        assert_eq!(envelope.value_at(50.0, false), Some(0.5));
+    }
+
+    #[test]
+    fn a_move_to_a_bad_point_keeps_the_old_point() {
+        // D44: the move removed the point first, then the insert failed.
+        let mut envelope = Envelope::new(vec![point(0.0, 0.0), point(100.0, 1.0)]);
+        assert_eq!(envelope.move_point(1, point(f64::INFINITY, 1.0)), None);
+        assert_eq!(envelope.move_point(1, point(50.0, f32::NAN)), None);
+        assert_eq!(envelope.points(), [point(0.0, 0.0), point(100.0, 1.0)]);
+    }
+
+    #[test]
+    fn insert_time_moves_the_later_points() {
+        let mut envelope = Envelope::new(vec![point(0.0, 0.0), point(200.0, 1.0)]);
+        envelope.insert_time(100.0, 50.0);
+        assert_eq!(
+            envelope.points(),
+            [point(0.0, 0.0), point(100.0, 0.5), point(250.0, 1.0)]
+        );
+        // Nothing after the position: no change.
+        envelope.insert_time(300.0, 50.0);
+        assert_eq!(envelope.points().len(), 3);
     }
 
     #[test]

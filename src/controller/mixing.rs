@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, TrackId};
-use sounder_model::{AudioInput, ChannelModel, Crossfade, Project, Sidechain, TrackModel};
+use sounder_model::{
+    AudioInput, AutomationTarget, ChannelModel, Crossfade, Project, Sidechain, TrackModel,
+};
 
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
@@ -50,8 +52,6 @@ pub(super) struct RenderJob {
 pub(super) struct MixState {
     /// The render that runs, or `None`.
     render: Option<RenderJob>,
-    /// The original tracks of the frozen tracks: the ID of the audio track and the original.
-    frozen: Vec<(TrackId, TrackModel)>,
 }
 
 impl Controller {
@@ -244,7 +244,13 @@ impl Controller {
     pub fn set_crossfader(&mut self, position: f32) {
         self.checkpoint("Crossfader", Some("crossfader"));
         self.project.set_crossfader(position);
-        self.send(Command::SetCrossfader(self.project.crossfader()));
+        let position = self.project.crossfader();
+        self.send(Command::SetCrossfader(position));
+        self.touch_parameter(
+            ChannelTarget::Master,
+            AutomationTarget::Crossfader,
+            position,
+        );
     }
 
     /// The crossfader position: -1 is side A, 1 is side B.
@@ -297,7 +303,7 @@ impl Controller {
 
     /// Tell if a track is a frozen track: an audio track with an original to unfreeze.
     pub fn is_frozen(&self, id: TrackId) -> bool {
-        self.mix.frozen.iter().any(|(frozen, _)| *frozen == id)
+        self.project.frozen_original(id).is_some()
     }
 
     /// Start a render of the arrangement of a track into an audio file in a
@@ -371,26 +377,19 @@ impl Controller {
     ///
     /// Gives a message if the track is not frozen.
     pub fn unfreeze(&mut self, id: TrackId) -> Result<(), String> {
-        let position = self
-            .mix
-            .frozen
-            .iter()
-            .position(|(frozen, _)| *frozen == id)
-            .ok_or_else(|| format!("Track {id} is not frozen."))?;
-        let index = self
+        let mut original = self
             .project
-            .track_index(id)
+            .frozen_original(id)
+            .cloned()
+            .ok_or_else(|| format!("Track {id} is not frozen."))?;
+        let frozen = self
+            .project
+            .track(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        keep_mixer_settings(&mut original, frozen);
         self.checkpoint("Unfreeze track", None);
-        let (_, mut original) = self.mix.frozen.remove(position);
-        if let Some(frozen) = self.project.track(id) {
-            // The mixer settings of the frozen track stay.
-            original.channel = frozen.channel;
-            original.sends.clone_from(&frozen.sends);
-            original.routing.output = frozen.routing.output;
-        }
-        self.project.remove_track(id);
-        self.project.insert_track(index, original);
+        self.project.take_frozen_original(id);
+        self.project.replace_track(original);
         self.rebuild_graph();
         Ok(())
     }
@@ -399,16 +398,12 @@ impl Controller {
     /// so the file never loses the instrument, the clips and the devices.
     pub(super) fn project_to_save(&self) -> Project {
         let mut project = self.project.clone();
-        for (frozen, original) in &self.mix.frozen {
-            if let Some(index) = project.track_index(*frozen) {
-                let mut original = original.clone();
-                if let Some(track) = project.track(*frozen) {
-                    original.channel = track.channel;
-                    original.sends.clone_from(&track.sends);
-                    original.routing.output = track.routing.output;
-                }
-                project.remove_track(*frozen);
-                project.insert_track(index, original);
+        let originals = project.frozen_originals().to_vec();
+        for mut original in originals {
+            project.take_frozen_original(original.id);
+            if let Some(frozen) = project.track(original.id) {
+                keep_mixer_settings(&mut original, frozen);
+                project.replace_track(original);
             }
         }
         project
@@ -446,34 +441,7 @@ impl Controller {
             .track_index(job.source)
             .ok_or("The rendered track is gone.")?;
         self.checkpoint(job.mode.label(), None);
-        let id = self.project.add_track(match job.mode {
-            RenderMode::Bounce => format!("{} (bounce)", source.name),
-            RenderMode::Freeze | RenderMode::Flatten => source.name.clone(),
-        });
-        if let Some(track) = self.project.track_mut(id) {
-            track.color = source.color;
-            track.routing.output = source.routing.output;
-            track.routing.crossfade = source.routing.crossfade;
-            if job.mode != RenderMode::Bounce {
-                track.channel = source.channel;
-                track.sends.clone_from(&source.sends);
-            }
-        }
-        match job.mode {
-            RenderMode::Bounce => {
-                self.project.move_track(id, index + 1);
-                if let Some(channel) = self.project.channel_mut(ChannelTarget::Track(job.source)) {
-                    channel.mute = true;
-                }
-            }
-            RenderMode::Freeze | RenderMode::Flatten => {
-                self.project.remove_track(job.source);
-                self.project.move_track(id, index);
-                if job.mode == RenderMode::Freeze {
-                    self.mix.frozen.push((id, source));
-                }
-            }
-        }
+        let id = self.put_render_track(&source, index, job.mode);
         self.rebuild_graph();
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         let placement = ClipPlacement {
@@ -499,6 +467,45 @@ impl Controller {
         Ok(())
     }
 
+    /// Make the audio track for a render of `source` (at `index` in the track
+    /// list) and put it in its place. Give its ID. The caller makes the undo step.
+    fn put_render_track(&mut self, source: &TrackModel, index: usize, mode: RenderMode) -> TrackId {
+        let id = self.project.add_track(match mode {
+            RenderMode::Bounce => format!("{} (bounce)", source.name),
+            RenderMode::Freeze | RenderMode::Flatten => source.name.clone(),
+        });
+        if let Some(track) = self.project.track_mut(id) {
+            track.color = source.color;
+            track.routing.output = source.routing.output;
+            track.routing.crossfade = source.routing.crossfade;
+            if mode != RenderMode::Bounce {
+                track.channel = source.channel;
+                track.sends.clone_from(&source.sends);
+            }
+        }
+        match mode {
+            RenderMode::Bounce => {
+                self.project.move_track(id, index + 1);
+                if let Some(channel) = self.project.channel_mut(ChannelTarget::Track(source.id)) {
+                    channel.mute = true;
+                }
+            }
+            RenderMode::Freeze | RenderMode::Flatten => {
+                // The new track takes the ID and the place of the source, so
+                // the side-chains and audio inputs from the source stay.
+                if let Some(mut track) = self.project.remove_track(id) {
+                    track.id = source.id;
+                    self.project.replace_track(track);
+                }
+                if mode == RenderMode::Freeze {
+                    self.project.set_frozen_original(source.clone());
+                }
+                return source.id;
+            }
+        }
+        id
+    }
+
     /// The folder of the rendered files: `Renders` next to the project file,
     /// or in the recording folder for a project without a file.
     pub(super) fn render_folder(&self) -> PathBuf {
@@ -507,6 +514,14 @@ impl Controller {
             .map_or_else(|| self.timeline.record_dir.clone(), Path::to_path_buf)
             .join("Renders")
     }
+}
+
+/// Give `original` the mixer settings of its frozen track: the user can
+/// change them while the track is frozen.
+fn keep_mixer_settings(original: &mut TrackModel, frozen: &TrackModel) {
+    original.channel = frozen.channel;
+    original.sends.clone_from(&frozen.sends);
+    original.routing.output = frozen.routing.output;
 }
 
 /// Give the project for the render of track `id`: only the signal of the
@@ -629,17 +644,109 @@ mod tests {
         controller.rename_track(original, "Lead").unwrap();
         let model = controller.project().track(original).unwrap().clone();
         // Freeze without the render: the frozen track replaces the original.
-        let frozen = controller.project.add_track("Lead");
-        controller.project.remove_track(original);
-        controller.mix.frozen.push((frozen, model));
+        let frozen = controller.put_render_track(&model, 0, RenderMode::Freeze);
+        assert_eq!(frozen, original);
+        controller
+            .set_channel(
+                ChannelTarget::Track(frozen),
+                sounder_engine::ChannelParam::Volume(0.5),
+            )
+            .unwrap();
         let saved = controller.project_to_save();
-        assert!(saved.track(original).is_some());
-        assert!(saved.track(frozen).is_none());
+        assert!(saved.frozen_originals().is_empty());
+        assert_eq!(saved.track(original).unwrap().name, "Lead");
+        assert_eq!(saved.track(original).unwrap().channel.volume, 0.5);
         assert!(controller.is_frozen(frozen));
         controller.unfreeze(frozen).unwrap();
         assert!(controller.project().track(original).is_some());
-        assert!(controller.project().track(frozen).is_none());
         assert!(!controller.is_frozen(frozen));
+        assert_eq!(
+            controller.project().track(original).unwrap().channel.volume,
+            0.5
+        );
+    }
+
+    /// Give a controller with track A and track B. A compressor on B takes
+    /// its side-chain from A.
+    fn sidechain_setup() -> (Controller, TrackId, TrackId, DeviceId) {
+        use crate::controller::{DeviceChoice, NewTrack, offline_controller};
+
+        let mut controller = offline_controller();
+        let a = controller.add_track(NewTrack::Audio, None).unwrap();
+        let b = controller.add_track(NewTrack::Audio, None).unwrap();
+        let comp = controller
+            .insert_device(
+                ChannelTarget::Track(b),
+                None,
+                &DeviceChoice::Builtin(DeviceKind::Compressor),
+            )
+            .unwrap();
+        let sidechain = Sidechain {
+            track: a,
+            tap: sounder_model::Tap::PostFx,
+        };
+        controller.set_sidechain(comp, Some(sidechain)).unwrap();
+        (controller, a, b, comp)
+    }
+
+    fn sidechain_of(controller: &Controller, comp: DeviceId) -> Option<TrackId> {
+        controller
+            .project()
+            .device(comp)
+            .and_then(|d| d.sidechain)
+            .map(|s| s.track)
+    }
+
+    #[test]
+    fn freeze_save_and_unfreeze_keep_the_sidechain() {
+        // D35: the swap of a frozen track was a remove and an insert, and the
+        // remove cleared the side-chains that point to the track.
+        let (mut controller, a, _, comp) = sidechain_setup();
+        let source = controller.project().track(a).unwrap().clone();
+        controller.checkpoint("Freeze", None);
+        let frozen = controller.put_render_track(&source, 0, RenderMode::Freeze);
+        assert!(controller.is_frozen(frozen));
+        assert_eq!(sidechain_of(&controller, comp), Some(frozen));
+        let saved = controller.project_to_save();
+        assert_eq!(
+            saved
+                .device(comp)
+                .and_then(|d| d.sidechain)
+                .map(|s| s.track),
+            Some(source.id)
+        );
+        controller.unfreeze(frozen).unwrap();
+        assert_eq!(sidechain_of(&controller, comp), Some(source.id));
+    }
+
+    #[test]
+    fn undo_of_a_freeze_forgets_the_frozen_track() {
+        // D36: the frozen tracks were outside the undo history.
+        let (mut controller, a, _, _) = sidechain_setup();
+        let source = controller.project().track(a).unwrap().clone();
+        controller.checkpoint("Freeze", None);
+        let frozen = controller.put_render_track(&source, 0, RenderMode::Freeze);
+        controller.undo().unwrap();
+        assert!(!controller.is_frozen(frozen));
+        controller.redo().unwrap();
+        assert!(controller.is_frozen(frozen));
+        controller.undo().unwrap();
+        assert!(controller.project_to_save().track(a).is_some());
+        // A new track can get the next ID: it is not frozen.
+        let new = controller
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        assert!(!controller.is_frozen(new));
+        // A new project has no frozen tracks.
+        controller.redo().unwrap_err();
+        let source = controller.project().track(a).unwrap().clone();
+        let frozen = controller.put_render_track(&source, 0, RenderMode::Freeze);
+        controller.new_project();
+        let new = controller
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        assert_eq!(new, frozen, "the IDs start again");
+        assert!(!controller.is_frozen(new));
     }
 
     #[test]

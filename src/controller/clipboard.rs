@@ -6,7 +6,7 @@
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{DeviceId, TrackId};
-use sounder_model::{ClipId, TimelineClip, TimelineContent};
+use sounder_model::{ClipId, MIN_CLIP_TICKS, TimelineClip, TimelineContent, TrackModel};
 
 use super::Controller;
 
@@ -106,13 +106,9 @@ impl Controller {
                 if clip.start() >= end || clip.end(tempo) <= start {
                     continue;
                 }
-                let mut part = clip.clone();
-                if part.start() < start {
-                    part.trim_start(start, tempo);
-                }
-                if part.end(tempo) > end {
-                    part.trim_end(end, tempo);
-                }
+                let Some(mut part) = clip.part(start, end, tempo) else {
+                    continue;
+                };
                 part.set_start(part.start() - start);
                 clips.push((row - top, part));
             }
@@ -306,14 +302,29 @@ impl Controller {
     }
 
     /// Insert `length` ticks of silence at `at` on `tracks`: the clips after
-    /// `at` move later, and a clip over `at` is cut in two.
+    /// `at` move later, and a clip over `at` is cut in two. The clips of the
+    /// take lanes and the automation points of the tracks move the same way.
     pub fn insert_time(&mut self, tracks: &[TrackId], at: f64, length: f64) {
+        let tempo = self.settings.tempo;
+        let changes = |track: &TrackModel| {
+            let later = |clips: &[TimelineClip]| clips.iter().any(|c| c.end(tempo) > at);
+            later(&track.clips)
+                || track.takes.iter().any(|take| later(&take.clips))
+                || track
+                    .automation
+                    .iter()
+                    .any(|lane| lane.envelope.points().iter().any(|p| p.tick >= at))
+        };
+        let tracks: Vec<TrackId> = tracks
+            .iter()
+            .copied()
+            .filter(|t| self.project.track(*t).is_some_and(changes))
+            .collect();
         if length <= 0.0 || tracks.is_empty() {
             return;
         }
         self.checkpoint("Insert time", None);
-        let tempo = self.settings.tempo;
-        for &track in tracks {
+        for track in tracks {
             let Some(model) = self.project.track(track) else {
                 continue;
             };
@@ -327,16 +338,37 @@ impl Controller {
                 let Some((_, clip)) = self.project.remove_clip(id) else {
                     continue;
                 };
-                let mut right = clip.clone();
-                if clip.start() < at {
-                    let mut left = clip;
-                    left.trim_end(at, tempo);
-                    self.project.insert_clip(track, left);
-                    right.trim_start(at, tempo);
+                let (first, right) = insert_time_into(clip, at, length, tempo);
+                self.project.insert_clip(track, first);
+                if let Some(mut right) = right {
                     right.id = self.project.new_clip_id();
+                    self.project.insert_clip(track, right);
                 }
-                right.set_start(right.start() + length);
-                self.project.insert_clip(track, right);
+            }
+            let takes = self.project.track(track).map_or(0, |t| t.takes.len());
+            for lane in 0..takes {
+                let Some(model) = self.project.track_mut(track) else {
+                    continue;
+                };
+                let clips = std::mem::take(&mut model.takes[lane].clips);
+                let mut parts = Vec::with_capacity(clips.len());
+                for clip in clips {
+                    let (first, right) = insert_time_into(clip, at, length, tempo);
+                    parts.push(first);
+                    if let Some(mut right) = right {
+                        right.id = self.project.new_clip_id();
+                        parts.push(right);
+                    }
+                }
+                parts.sort_by(|a, b| a.start().total_cmp(&b.start()));
+                if let Some(model) = self.project.track_mut(track) {
+                    model.takes[lane].clips = parts;
+                }
+            }
+            if let Some(model) = self.project.track_mut(track) {
+                for lane in &mut model.automation {
+                    lane.envelope.insert_time(at, length);
+                }
             }
         }
         self.rebuild_graph();
@@ -399,6 +431,33 @@ impl Controller {
     }
 }
 
+/// Insert `length` ticks of time at `at` into one clip. Give the clip, or its
+/// left part, and the right part that needs a new ID.
+///
+/// A part shorter than [`MIN_CLIP_TICKS`] is not cut off: the whole clip
+/// moves (a short left part) or stays (a short right part).
+fn insert_time_into(
+    mut clip: TimelineClip,
+    at: f64,
+    length: f64,
+    tempo: f64,
+) -> (TimelineClip, Option<TimelineClip>) {
+    if clip.end(tempo) <= at {
+        return (clip, None);
+    }
+    if clip.start() < at {
+        if let Some((left, mut right)) = clip.split(at, tempo) {
+            right.set_start(right.start() + length);
+            return (left, Some(right));
+        }
+        if at - clip.start() >= MIN_CLIP_TICKS {
+            return (clip, None);
+        }
+    }
+    clip.set_start(clip.start() + length);
+    (clip, None)
+}
+
 #[cfg(test)]
 mod tests {
     use sounder_engine::DeviceKind;
@@ -432,6 +491,52 @@ mod tests {
             .collect();
         starts.sort_by(f64::total_cmp);
         starts
+    }
+
+    #[test]
+    fn insert_time_moves_automation_and_takes() {
+        // D41: only the clips of the main lane moved.
+        use sounder_model::{AutomationOwner, AutomationTarget, automation::lane};
+
+        let (mut controller, [a, _, _], [ca, _]) = setup();
+        let owner = AutomationOwner::Track(a);
+        for tick in [0.0, 2.0 * BAR] {
+            controller
+                .add_automation_point(owner, AutomationTarget::Pan, tick, 0.5)
+                .unwrap();
+        }
+        let take = controller.project().clip(ca).unwrap().1.clone();
+        let mut later = take.clone();
+        later.set_start(2.0 * BAR);
+        controller.project.add_take(a, &[take, later]).unwrap();
+        controller.insert_time(&[a], BAR, BAR);
+        let lanes = controller.project().lanes(owner).unwrap();
+        let ticks: Vec<f64> = lane(lanes, AutomationTarget::Pan)
+            .unwrap()
+            .envelope
+            .points()
+            .iter()
+            .map(|p| p.tick)
+            .collect();
+        // A point at the insert position keeps the curve before it.
+        assert_eq!(ticks, [0.0, BAR, 3.0 * BAR]);
+        let takes: Vec<f64> = controller.project().track(a).unwrap().takes[0]
+            .clips
+            .iter()
+            .map(TimelineClip::start)
+            .collect();
+        assert_eq!(takes, [0.0, 3.0 * BAR]);
+    }
+
+    #[test]
+    fn insert_time_with_no_change_makes_no_undo_step() {
+        // D39: the checkpoint came before the check for clips after the position.
+        let (mut controller, [a, _, _], _) = setup();
+        let depth = controller.history_depth();
+        controller.insert_time(&[a], 4.0 * BAR, BAR);
+        assert_eq!(controller.history_depth(), depth);
+        controller.insert_time(&[a], 0.0, BAR);
+        assert_eq!(controller.history_depth(), depth + 1);
     }
 
     #[test]

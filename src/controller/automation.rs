@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::midi::ControlPoint;
+use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
     ChannelTarget, Command, TrackId, instrument_model_params, model_params, param_changes_latency,
@@ -163,6 +164,8 @@ pub struct TargetInfo {
 pub(super) struct Touch {
     /// The position of the last written point in ticks.
     tick: f64,
+    /// The value of the last written point.
+    value: f32,
     time: Instant,
 }
 
@@ -334,7 +337,10 @@ impl Controller {
                 (format!("Send to {}", ret.name), ValueScale::Gain)
             }
             AutomationTarget::Device(id, index) => {
-                let device = devices.iter().find(|d| d.id == id)?;
+                let device = match track {
+                    Some(track) => track.automation_device(id)?,
+                    None => sounder_model::rack::find_device(devices, id)?,
+                };
                 // A latency change needs a new render graph: automation cannot change it.
                 if param_changes_latency(device.kind, index) {
                     return None;
@@ -432,9 +438,7 @@ impl Controller {
             ),
             AutomationTarget::Device(id, index) => self
                 .project
-                .devices(channel)?
-                .iter()
-                .find(|d| d.id == id)
+                .device(id)
                 .and_then(|d| d.params.get(index).copied()),
             AutomationTarget::Instrument(index) => {
                 track?.instrument.as_ref()?.params.get(index).copied()
@@ -512,9 +516,14 @@ impl Controller {
         value: f32,
     ) -> Result<usize, String> {
         let info = self.check_target(owner, target)?;
+        let point = AutomationPoint::new(tick.max(0.0), info.scale.clamp(value));
+        if !point.tick.is_finite() || !point.value.is_finite() {
+            return Err(
+                "The point is not valid. Give a number for the position and the value.".into(),
+            );
+        }
         self.checkpoint("Add automation point", None);
         let lanes = self.lanes_mut(owner)?;
-        let point = AutomationPoint::new(tick.max(0.0), info.scale.clamp(value));
         let index = lane_or_insert(lanes, target)
             .envelope
             .insert(point)
@@ -538,18 +547,24 @@ impl Controller {
     ) -> Result<usize, String> {
         let info = self.check_target(owner, target)?;
         let lane_index = self.lane_index(owner, target)?;
-        self.checkpoint("Move automation point", None);
-        let lanes = self.lanes_mut(owner)?;
-        let curve = lanes[lane_index]
-            .envelope
-            .points()
-            .get(index)
-            .map_or(0.0, |p| p.curve);
+        let curve = self
+            .project
+            .lanes(owner)
+            .and_then(|lanes| lanes[lane_index].envelope.points().get(index))
+            .map(|p| p.curve)
+            .ok_or_else(|| format!("Point {} is gone. Select another point.", index + 1))?;
         let point = AutomationPoint {
             tick: tick.max(0.0),
             value: info.scale.clamp(value),
             curve,
         };
+        if !point.tick.is_finite() || !point.value.is_finite() {
+            return Err(
+                "The point is not valid. Give a number for the position and the value.".into(),
+            );
+        }
+        self.checkpoint("Move automation point", None);
+        let lanes = self.lanes_mut(owner)?;
         let new_index = lanes[lane_index]
             .envelope
             .move_point(index, point)
@@ -616,28 +631,21 @@ impl Controller {
         Ok(())
     }
 
-    /// Tell if a manual change turned off an arrangement lane.
+    /// Tell if a manual change turned off a lane: of a track, a clip
+    /// envelope, a return track or the master.
     pub fn has_automation_overrides(&self) -> bool {
-        self.project
-            .tracks()
-            .iter()
-            .flat_map(|t| &t.automation)
-            .any(|lane| lane.overridden)
+        self.project.all_lanes().any(|lane| lane.overridden)
     }
 
-    /// Turn all lanes that a manual change turned off on again.
+    /// Turn all lanes that a manual change turned off on again: the lanes of
+    /// all owners, also the lanes of touches that did not end yet.
     pub fn reenable_automation(&mut self) {
         if !self.has_automation_overrides() {
             return;
         }
         self.apply_everywhere(|project| {
-            let ids: Vec<TrackId> = project.tracks().iter().map(|t| t.id).collect();
-            for id in ids {
-                if let Some(track) = project.track_mut(id) {
-                    for lane in &mut track.automation {
-                        lane.overridden = false;
-                    }
-                }
+            for lane in project.all_lanes_mut() {
+                lane.overridden = false;
             }
         });
         self.automation.touches.clear();
@@ -662,39 +670,41 @@ impl Controller {
     /// The setters of the mixer, the devices and the instruments call this
     /// after the change. MIDI learn uses the same setters, so a MIDI
     /// controller also writes automation.
-    pub(super) fn touch_parameter(&mut self, track: TrackId, target: AutomationTarget, value: f32) {
+    ///
+    /// The channel can be a track, a return track or the master. A target
+    /// that a lane cannot play (a device in a pad chain) writes nothing.
+    pub(super) fn touch_parameter(
+        &mut self,
+        channel: ChannelTarget,
+        target: AutomationTarget,
+        value: f32,
+    ) {
+        let Some(info) = self.target_info(channel, target) else {
+            return;
+        };
         if self.automation.write && self.settings.playing {
-            self.write_automation(track, target, value);
+            self.write_automation(channel, target, value);
             return;
         }
+        let owner = AutomationOwner::of_channel(channel);
         let active = self
             .project
-            .track(track)
-            .and_then(|t| lane(&t.automation, target))
+            .lanes(owner)
+            .and_then(|lanes| lane(lanes, target))
             .is_some_and(|lane| !lane.overridden && !lane.envelope.is_empty());
         if !active {
             return;
         }
-        self.set_overridden(AutomationOwner::Track(track), target, true);
-        let name = self
-            .target_info(track, target)
-            .map_or_else(|| target.to_string(), |info| info.name);
+        self.set_overridden(owner, target, true);
         self.notice(
             NoticeKind::Info,
             format!(
-                "The automation of {name} on track {track} is off now. \
-                 Use \"Re-enable automation\" to turn it on."
+                "The automation of {} on {owner} is off now. \
+                 Use \"Re-enable automation\" to turn it on.",
+                info.name
             ),
         );
         self.rebuild_graph();
-    }
-
-    /// The track that a mixer channel or a device belongs to, or `None` for return tracks and the master.
-    pub(super) fn track_of_device(&self, device: sounder_engine::DeviceId) -> Option<TrackId> {
-        match self.project.device_channel(device)? {
-            ChannelTarget::Track(track) => Some(track),
-            _ => None,
-        }
     }
 
     /// End the touches that had no change for [`TOUCH_TIMEOUT`], or all touches.
@@ -705,22 +715,53 @@ impl Controller {
         self.automation.touches.retain(|(key, touch)| {
             let done = all || now.duration_since(touch.time) >= TOUCH_TIMEOUT;
             if done {
-                ended.push(*key);
+                ended.push((*key, *touch));
             }
             !done
         });
         if ended.is_empty() {
             return;
         }
-        for (owner, target) in ended {
-            self.set_overridden(owner, target, false);
+        for (key, touch) in ended {
+            self.hold_touch_value(key, touch, now);
+            self.set_overridden(key.0, key.1, false);
         }
         self.rebuild_graph();
     }
 
+    /// Keep the last value of an ended touch up to the time of the end.
+    ///
+    /// Without this point, the playback goes from the last written point to
+    /// the next old point in a ramp: the value that the user heard does not stay.
+    fn hold_touch_value(
+        &mut self,
+        (owner, target): (AutomationOwner, AutomationTarget),
+        touch: Touch,
+        now: Instant,
+    ) {
+        let seconds = now
+            .duration_since(touch.time)
+            .min(TOUCH_TIMEOUT)
+            .as_secs_f64();
+        let ticks = seconds * self.settings.tempo / 60.0 * f64::from(TICKS_PER_QUARTER);
+        let end = touch.tick + ticks.max(ANCHOR_TICKS);
+        let Some(lanes) = self.project.lanes_mut(owner) else {
+            return;
+        };
+        let Some(lane) = lanes.iter_mut().find(|lane| lane.target == target) else {
+            return;
+        };
+        // Only old points after the touch need the hold.
+        if !lane.envelope.points().iter().any(|p| p.tick > end) {
+            return;
+        }
+        lane.envelope.clear_range(touch.tick, end);
+        lane.envelope.insert(AutomationPoint::new(end, touch.value));
+    }
+
     /// Write one point of a touch at the current position.
-    fn write_automation(&mut self, track: TrackId, target: AutomationTarget, value: f32) {
-        let Some((owner, tick)) = self.write_position(track) else {
+    fn write_automation(&mut self, channel: ChannelTarget, target: AutomationTarget, value: f32) {
+        let Some((owner, tick)) = self.write_position(channel) else {
             return;
         };
         let now = Instant::now();
@@ -756,19 +797,27 @@ impl Controller {
         // The user value plays during the touch.
         lane.overridden = true;
         self.automation.touches.retain(|(k, _)| *k != key);
-        self.automation
-            .touches
-            .push((key, Touch { tick, time: now }));
+        self.automation.touches.push((
+            key,
+            Touch {
+                tick,
+                value,
+                time: now,
+            },
+        ));
         if started {
             self.rebuild_graph();
         }
     }
 
-    /// Give the owner and the position for an automation point of a track
+    /// Give the owner and the position for an automation point of a channel
     /// now: the clip envelope of the session clip that plays on the track, or
-    /// the arrangement lane.
-    fn write_position(&self, track: TrackId) -> Option<(AutomationOwner, f64)> {
+    /// the arrangement lane. A return track and the master have only arrangement lanes.
+    fn write_position(&self, channel: ChannelTarget) -> Option<(AutomationOwner, f64)> {
         let position = self.settings.position;
+        let ChannelTarget::Track(track) = channel else {
+            return Some((AutomationOwner::of_channel(channel), position));
+        };
         let lane_status = self.lane_status(track);
         let Some((scene, since)) = lane_status
             .filter(|lane| !lane.arrangement)
@@ -777,18 +826,20 @@ impl Controller {
             return Some((AutomationOwner::Track(track), position));
         };
         let slot = self.project.slot(track, scene)?;
-        let length = match &slot.clip {
-            SlotClip::Midi(clip) => clip.length(),
-            SlotClip::Audio(clip) => {
-                clip.params.content_frames() as f64
-                    / frames_per_tick(clip.sample_rate, self.settings.tempo)
-            }
-        };
         let elapsed = (position - since).max(0.0);
-        let tick = if slot.clip.looped() && length > 0.0 {
-            elapsed % length
-        } else {
-            elapsed
+        // The same phase as the engine (`SlotPlayer::phase`): a MIDI clip
+        // repeats from its loop start, an audio clip from its content start.
+        let tick = match &slot.clip {
+            SlotClip::Midi(clip) => clip.loop_position(elapsed).1,
+            SlotClip::Audio(clip) => {
+                let length = clip.params.content_frames() as f64
+                    / frames_per_tick(clip.sample_rate, self.settings.tempo);
+                if clip.params.looped && length > 0.0 {
+                    elapsed % length
+                } else {
+                    elapsed
+                }
+            }
         };
         Some((AutomationOwner::Slot(track, scene), tick))
     }
@@ -924,6 +975,298 @@ mod tests {
         controller.undo().unwrap();
         let lanes = controller.project().lanes(owner).unwrap();
         assert!(lane(lanes, AutomationTarget::Mute).is_none());
+    }
+
+    mod defects {
+        use sounder_engine::{ChannelParam, DeviceKind, LaneStatus};
+        use sounder_model::{SlotModel, automation::lane};
+
+        use super::*;
+        use crate::controller::{DeviceChoice, NewTrack, offline_controller};
+
+        fn ticks(c: &Controller, owner: AutomationOwner, target: AutomationTarget) -> Vec<f64> {
+            lane(c.project().lanes(owner).unwrap(), target)
+                .unwrap()
+                .envelope
+                .points()
+                .iter()
+                .map(|p| p.tick)
+                .collect()
+        }
+
+        fn overridden(c: &Controller, owner: AutomationOwner, target: AutomationTarget) -> bool {
+            lane(c.project().lanes(owner).unwrap(), target)
+                .unwrap()
+                .overridden
+        }
+
+        fn play_slot(c: &mut Controller, track: TrackId, scene: usize, since: f64) {
+            c.session.insert(
+                track,
+                LaneStatus {
+                    playing: Some(scene),
+                    queued: None,
+                    arrangement: false,
+                    recording: None,
+                    record_start: 0.0,
+                    since,
+                    changed_at: since,
+                },
+            );
+        }
+
+        #[test]
+        fn curve_edits_on_two_lanes_are_two_undo_steps() {
+            // D39: the merge key had no owner and no target.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
+                c.add_automation_point(owner, target, 0.0, 0.5).unwrap();
+                c.add_automation_point(owner, target, 960.0, 0.5).unwrap();
+            }
+            let depth = c.history_depth();
+            c.set_automation_curve(owner, AutomationTarget::Volume, 0, 0.5)
+                .unwrap();
+            c.set_automation_curve(owner, AutomationTarget::Pan, 0, -0.5)
+                .unwrap();
+            assert_eq!(c.history_depth() - depth, 2);
+            // Two drags of two lanes are two steps too.
+            let depth = c.history_depth();
+            c.move_automation_points(owner, AutomationTarget::Volume, &[1], 10.0, 0.0)
+                .unwrap();
+            c.move_automation_points(owner, AutomationTarget::Pan, &[1], 10.0, 0.0)
+                .unwrap();
+            assert_eq!(c.history_depth() - depth, 2);
+        }
+
+        #[test]
+        fn failed_automation_edits_make_no_undo_step() {
+            // D39: the checkpoint came before the checks.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            let target = AutomationTarget::Volume;
+            c.add_automation_point(owner, target, 0.0, 1.0).unwrap();
+            let depth = c.history_depth();
+            assert!(
+                c.move_automation_point(owner, target, 7, 100.0, 0.5)
+                    .is_err()
+            );
+            assert!(
+                c.add_automation_point(owner, target, 10.0, f32::NAN)
+                    .is_err()
+            );
+            assert!(
+                c.move_automation_point(owner, target, 0, 10.0, f32::NAN)
+                    .is_err()
+            );
+            assert_eq!(c.history_depth(), depth, "{:?}", c.history_labels());
+        }
+
+        #[test]
+        fn a_drag_past_tick_zero_keeps_all_points() {
+            // D43: each point was clamped to 0 on its own, then the points merged.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            let target = AutomationTarget::Pan;
+            for (tick, value) in [(0.0, 0.0), (480.0, 0.5), (960.0, -0.5), (1920.0, 1.0)] {
+                c.add_automation_point(owner, target, tick, value).unwrap();
+            }
+            let moved = c
+                .move_automation_points(owner, target, &[1, 2], -960.0, 0.0)
+                .unwrap();
+            // The shift stops at -480: the first moved point lands on tick 0.
+            assert_eq!(ticks(&c, owner, target), [0.0, 480.0, 1920.0]);
+            assert_eq!(moved.len(), 2);
+            let moved = c
+                .move_automation_points(owner, target, &[0, 1, 2], -100.0, 0.0)
+                .unwrap();
+            assert_eq!(moved.len(), 3);
+            assert_eq!(ticks(&c, owner, target), [0.0, 480.0, 1920.0]);
+        }
+
+        #[test]
+        fn a_move_with_a_bad_value_keeps_the_point() {
+            // D44: the point was removed, then the insert of NaN failed.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            let target = AutomationTarget::Volume;
+            c.add_automation_point(owner, target, 0.0, 1.0).unwrap();
+            c.add_automation_point(owner, target, 960.0, 0.5).unwrap();
+            assert!(
+                c.move_automation_point(owner, target, 1, 1000.0, f32::NAN)
+                    .is_err()
+            );
+            assert_eq!(ticks(&c, owner, target), [0.0, 960.0]);
+        }
+
+        #[test]
+        fn manual_changes_override_return_master_and_crossfader_lanes() {
+            // D45: only track lanes knew a touch.
+            let mut c = offline_controller();
+            let ret = c.add_return("Verb");
+            let eq = c
+                .insert_device(
+                    ChannelTarget::Return(ret),
+                    None,
+                    &DeviceChoice::Builtin(DeviceKind::Eq),
+                )
+                .unwrap();
+            let cases = [
+                (AutomationOwner::Master, AutomationTarget::Volume),
+                (AutomationOwner::Master, AutomationTarget::Crossfader),
+                (AutomationOwner::Return(ret), AutomationTarget::Pan),
+                (
+                    AutomationOwner::Return(ret),
+                    AutomationTarget::Device(eq, 1),
+                ),
+            ];
+            for (owner, target) in cases {
+                c.add_automation_point(owner, target, 0.0, 0.2).unwrap();
+                c.add_automation_point(owner, target, 960.0, 0.4).unwrap();
+            }
+            c.set_channel(ChannelTarget::Master, ChannelParam::Volume(0.3))
+                .unwrap();
+            c.set_crossfader(0.5);
+            c.set_channel(ChannelTarget::Return(ret), ChannelParam::Pan(0.1))
+                .unwrap();
+            c.set_device_param(eq, 1, 0.0).unwrap();
+            for (owner, target) in cases {
+                assert!(overridden(&c, owner, target), "{owner} {target}");
+            }
+            assert!(c.has_automation_overrides());
+            c.reenable_automation();
+            for (owner, target) in cases {
+                assert!(!overridden(&c, owner, target), "{owner} {target}");
+            }
+        }
+
+        #[test]
+        fn automation_record_writes_master_and_return_lanes() {
+            // D45: nothing was written for the master and the return tracks.
+            let mut c = offline_controller();
+            let ret = c.add_return("Verb");
+            c.set_automation_write(true);
+            c.settings.playing = true;
+            c.settings.position = 1920.0;
+            c.set_channel(ChannelTarget::Master, ChannelParam::Volume(0.3))
+                .unwrap();
+            c.set_channel(ChannelTarget::Return(ret), ChannelParam::Pan(0.1))
+                .unwrap();
+            c.set_crossfader(-0.5);
+            assert_eq!(
+                ticks(&c, AutomationOwner::Master, AutomationTarget::Volume),
+                [1920.0]
+            );
+            assert_eq!(
+                ticks(&c, AutomationOwner::Master, AutomationTarget::Crossfader),
+                [1920.0]
+            );
+            assert_eq!(
+                ticks(&c, AutomationOwner::Return(ret), AutomationTarget::Pan),
+                [1920.0]
+            );
+        }
+
+        #[test]
+        fn clip_envelope_record_uses_the_loop_start() {
+            // D46: the write position was the elapsed time modulo the length.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Midi(None), None).unwrap();
+            c.add_scene("");
+            let clip = Arc::new(MidiClip::new(Vec::new(), 1920.0, true).with_loop(960.0, 1920.0));
+            let slot = SlotModel::new("a", None, SlotClip::Midi(Arc::clone(&clip)));
+            c.project.set_slot(track, 0, Some(slot)).unwrap();
+            play_slot(&mut c, track, 0, 0.0);
+            c.set_automation_write(true);
+            c.settings.playing = true;
+            c.settings.position = 2400.0;
+            c.set_channel(ChannelTarget::Track(track), ChannelParam::Pan(0.3))
+                .unwrap();
+            let expect = clip.loop_position(2400.0).1;
+            assert_eq!(expect, 1440.0);
+            let written = ticks(&c, AutomationOwner::Slot(track, 0), AutomationTarget::Pan);
+            assert!(written.contains(&expect), "{written:?}");
+        }
+
+        #[test]
+        fn reenable_turns_on_touched_clip_envelopes() {
+            // D47: the slot lane stayed off after "Re-enable automation".
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Midi(None), None).unwrap();
+            c.add_scene("");
+            let clip = Arc::new(MidiClip::new(Vec::new(), 1920.0, true));
+            let slot = SlotModel::new("a", None, SlotClip::Midi(clip));
+            c.project.set_slot(track, 0, Some(slot)).unwrap();
+            play_slot(&mut c, track, 0, 0.0);
+            c.set_automation_write(true);
+            c.settings.playing = true;
+            c.settings.position = 480.0;
+            c.set_channel(ChannelTarget::Track(track), ChannelParam::Pan(0.3))
+                .unwrap();
+            let owner = AutomationOwner::Slot(track, 0);
+            assert!(overridden(&c, owner, AutomationTarget::Pan));
+            assert!(c.has_automation_overrides());
+            c.reenable_automation();
+            assert!(!overridden(&c, owner, AutomationTarget::Pan));
+            assert!(c.automation.touches.is_empty());
+        }
+
+        #[test]
+        fn a_device_in_a_rack_chain_has_a_lane_that_plays() {
+            // D48: the lane of a device inside a rack had no target.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let channel = ChannelTarget::Track(track);
+            let eq = c
+                .insert_device(channel, None, &DeviceChoice::Builtin(DeviceKind::Eq))
+                .unwrap();
+            let owner = AutomationOwner::Track(track);
+            c.add_automation_point(owner, AutomationTarget::Device(eq, 1), 0.0, 0.2)
+                .unwrap();
+            c.group_into_rack(eq).unwrap();
+            assert!(
+                c.target_info(channel, AutomationTarget::Device(eq, 1))
+                    .is_some()
+            );
+            c.add_automation_point(owner, AutomationTarget::Device(eq, 1), 960.0, 0.4)
+                .unwrap();
+            assert_eq!(
+                c.automated_value(owner, AutomationTarget::Device(eq, 1)),
+                Some(0.2)
+            );
+        }
+
+        #[test]
+        fn a_touch_end_holds_the_last_value() {
+            // D49: after the touch, the playback ramped back to the old points.
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            let target = AutomationTarget::Pan;
+            c.add_automation_point(owner, target, 0.0, -1.0).unwrap();
+            c.add_automation_point(owner, target, 7680.0, 1.0).unwrap();
+            c.set_automation_write(true);
+            c.settings.playing = true;
+            c.settings.position = 960.0;
+            c.set_channel(ChannelTarget::Track(track), ChannelParam::Pan(0.5))
+                .unwrap();
+            c.settings.position = 1920.0;
+            c.set_channel(ChannelTarget::Track(track), ChannelParam::Pan(0.5))
+                .unwrap();
+            c.end_touches(true);
+            let lanes = c.project().lanes(owner).unwrap();
+            let envelope = &lane(lanes, target).unwrap().envelope;
+            let points = envelope.points();
+            let last_written = points.iter().position(|p| p.tick == 1920.0).unwrap();
+            let hold = points[last_written + 1];
+            assert!(hold.tick > 1920.0 && hold.tick < 7680.0, "{points:?}");
+            assert_eq!(hold.value, 0.5);
+            assert_eq!(points.last().unwrap().tick, 7680.0);
+        }
     }
 
     #[test]

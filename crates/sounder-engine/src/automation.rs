@@ -136,7 +136,7 @@ fn resolve(
             Some((LaneTarget::Send(index), false))
         }
         AutomationTarget::Device(id, index) => {
-            let device = track.devices.iter().find(|d| d.id == id)?;
+            let device = track.automation_device(id)?;
             // A latency change needs a new render graph: automation cannot change it.
             if param_changes_latency(device.kind, index) {
                 return None;
@@ -172,7 +172,7 @@ pub(crate) fn compile_channel_lanes(
                 AutomationTarget::Mute => (LaneTarget::Mute, true),
                 AutomationTarget::Crossfader if master => (LaneTarget::Crossfader, false),
                 AutomationTarget::Device(id, index) => {
-                    let device = devices.iter().find(|d| d.id == id)?;
+                    let device = sounder_model::rack::find_device(devices, id)?;
                     if param_changes_latency(device.kind, index) {
                         return None;
                     }
@@ -312,6 +312,47 @@ mod tests {
         let lanes = compile_lanes(&track.automation, track, project.returns());
         assert_eq!(lanes.len(), 1);
         assert_eq!(lanes[0].target, LaneTarget::Volume);
+    }
+
+    #[test]
+    fn lanes_of_devices_in_racks_compile() {
+        // D48: the lane of a device inside a rack had no target.
+        use sounder_model::{ChannelTarget, DeviceKind};
+
+        let mut project = Project::new();
+        let id = project.add_track("t");
+        let params = sounder_dsp::param::defaults(crate::device_params(DeviceKind::Eq));
+        let eq = project
+            .add_device(ChannelTarget::Track(id), DeviceKind::Eq, params.clone())
+            .unwrap();
+        let rack_params = sounder_dsp::param::defaults(crate::device_params(DeviceKind::AudioRack));
+        project
+            .group_device(eq, DeviceKind::AudioRack, rack_params)
+            .unwrap();
+        let ret = project.add_return("r".to_owned());
+        let verb = project
+            .add_device(ChannelTarget::Return(ret), DeviceKind::Eq, params)
+            .unwrap();
+        let rack_params = sounder_dsp::param::defaults(crate::device_params(DeviceKind::AudioRack));
+        project
+            .group_device(verb, DeviceKind::AudioRack, rack_params)
+            .unwrap();
+        let lane = |target| AutomationLane {
+            target,
+            envelope: Envelope::new(vec![AutomationPoint::new(0.0, 0.5)]),
+            overridden: false,
+        };
+        let track = project.track(id).unwrap();
+        let lanes = compile_lanes(
+            &[lane(AutomationTarget::Device(eq, 1))],
+            track,
+            project.returns(),
+        );
+        assert_eq!(lanes.len(), 1);
+        let devices = &project.return_track(ret).unwrap().devices;
+        let lanes =
+            compile_channel_lanes(&[lane(AutomationTarget::Device(verb, 1))], devices, false);
+        assert_eq!(lanes.len(), 1);
     }
 
     #[test]

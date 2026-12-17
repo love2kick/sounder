@@ -530,8 +530,8 @@ impl Controller {
         } else {
             self.send(Command::SetDeviceParam(id, index, value));
         }
-        if let Some(track) = self.track_of_device(id) {
-            self.touch_parameter(track, AutomationTarget::Device(id, index), value);
+        if let Some(channel) = self.project.device_channel(id) {
+            self.touch_parameter(channel, AutomationTarget::Device(id, index), value);
         }
         Ok(value)
     }

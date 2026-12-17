@@ -381,13 +381,17 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48, 54, 56, 61, 62.
+Source: phases 30, 48, 54, 56, 61, 62, 64.
 
 Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both` (step
 4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6),
 `duplicate_button_duplicates_all_selected_clips` (step 15, D16),
-`automation_lanes_show_the_target_and_the_values` (steps 16 and 17, D14 and D15). A person
-does the other steps.
+`automation_lanes_show_the_target_and_the_values` (steps 16 and 17, D14 and D15). The
+controller tests of phase 64 check the result of steps 19 to 22
+(`manual_changes_override_return_master_and_crossfader_lanes`,
+`automation_record_writes_master_and_return_lanes`, `a_touch_end_holds_the_last_value`,
+`insert_time_moves_automation_and_takes`, `freeze_save_and_unfreeze_keep_the_sidechain`). A
+person does the other steps.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
@@ -413,6 +417,16 @@ does the other steps.
     clip and select a clip envelope.
 18. Play the demo in the Arrangement view. Hold a chord on the computer keyboard. Drag the
     BPM field from 120 to 140 and back (D19).
+19. Add a volume lane to the master and a pan lane to a return track, each with two points.
+    Play. Move the master fader and the pan knob of the return track. Click "Re-enable
+    automation".
+20. Turn on the automation recording (● Automation). Play. Move the master fader and the
+    crossfader for two seconds each. Stop. Then move the fader of a track over a lane with a
+    point later in the song, and let go of the fader.
+21. Put a volume point at bar 3 on a track with a take lane. Press Shift+Insert with the
+    insert marker at bar 2.
+22. Put a compressor on track B with the side-chain from track A. Freeze track A. Save,
+    close and open the project. Unfreeze track A.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
@@ -431,7 +445,13 @@ The left edge of the lane shows the top, middle and bottom values. In step 17 a 
 the pointer shows the time and the value ("5.3.400 · -9.0 dB"), also while the point moves.
 An empty clip envelope shows the track value as a dashed line, and the header shows the
 value. In step 18 the tempo changes smoothly: the loops follow the tempo at once, with no
-jump and no click, and the held chord does not restart.
+jump and no click, and the held chord does not restart. In step 19 each manual change turns
+off its lane (a notice names the lane), and "Re-enable automation" turns all of them on
+again. In step 20 the master lane and the crossfader lane get the written points. After you
+let go of the track fader, its last value stays for a short time and then the line goes to
+the old point. In step 21 the volume point and the take clips move one bar later. In step 22
+the compressor of track B keeps the side-chain from track A after the freeze, the save, the
+open and the unfreeze.
 
 Result: date ____ · pass / fail · note ____
 

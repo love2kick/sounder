@@ -763,7 +763,7 @@ Keys (when no text field has the focus):
 | Ctrl+C, Ctrl+X  | Copy or cut the selected clips, or the clips in the time selection. The copy keeps the tracks and the distances of the clips. |
 | Ctrl+V          | Paste at the insert marker: after the last clicked clip, or at the last click on an empty part of a track. Without a click, at the play position. The clips of the first copied track go to the selected track, the other clips to the tracks below it. The copy is selected, and the next paste goes after it. A MIDI clip needs a MIDI track, an audio clip an audio track: else a message tells what to select. |
 | Insert          | Put a new MIDI clip at the insert marker of the selected MIDI track. |
-| Shift+Insert    | Insert silence: the length of the time selection at its start, or one bar at the insert marker of the selected track. The later clips move, a clip over the place is cut. |
+| Shift+Insert    | Insert silence: the length of the time selection at its start, or one bar at the insert marker of the selected track. The later clips, the clips of the take lanes and the automation points move, a clip over the place is cut. |
 | Esc             | Clear the clip selection and the time selection.               |
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
@@ -1021,7 +1021,7 @@ file, the folder is in the recording folder.
 | Item | Result |
 |------|--------|
 | Bounce to new track | A new audio track with the audio after the track. The track gets muted. |
-| Freeze | An audio track with the audio replaces the track and uses less CPU. **Unfreeze** gives back the track with its clips, instrument and devices. A save writes the original track, so the file never loses it. |
+| Freeze | An audio track with the audio replaces the track and uses less CPU. It keeps the place and the number of the track, so the side-chains and audio inputs from the track stay. **Unfreeze** gives back the track with its clips, instrument and devices. A save writes the original track, so the file never loses it. Undo of the freeze gives back the original track. |
 | Flatten | An audio track with the audio replaces the track. The original track is gone (Undo gives it back). |
 
 A group track can only be bounced, not frozen or flattened.
@@ -2317,21 +2317,29 @@ Override (as in Ableton Live):
 
 - A manual change of a parameter with an arrangement lane (with the mouse,
   in the console or from a MIDI controller) turns that lane off. The lane is
-  gray, with "off".
-- "Re-enable automation" in the transport bar turns all these lanes on again.
+  gray, with "off". This applies to the lanes of the tracks, the return
+  tracks, the master and the crossfader.
+- "Re-enable automation" in the transport bar turns all these lanes on again,
+  also the clip envelopes that a recording turned off.
 
 Automation recording ("● Automation" in the transport bar):
 
 1. Push "● Automation".
 2. Play, and change a parameter: move a fader or a slider, or turn a MIDI
    controller that MIDI learn connects to the parameter.
-3. The changes write points into the arrangement lane of the track. If a
-   session clip plays on the track, they write into the clip envelope of its slot.
+3. The changes write points into the arrangement lane of the track, the
+   return track or the master. If a session clip plays on the track, they
+   write into the clip envelope of its slot, at the position that the clip
+   plays (a looped clip repeats from its loop start).
 4. While you change a parameter, your value plays. 0.4 s after the last
    change, or when the transport stops, the lane plays again.
 
 - The new points replace the old points between two changes. The curve
   before your first change stays.
+- When the touch ends, a point keeps your last value up to the end of the
+  touch. Then the line goes to the next old point.
+- A device inside a rack has its own lane, as a device of the chain. A
+  device in a drum pad chain cannot have a lane.
 - All changes of one control in a short time are one undo step.
 
 ## 11. Projects and export
@@ -2362,7 +2370,7 @@ The File menu (in the window) and the shortcuts:
 | Open recent         |              | Open one of the last 8 projects. |
 | Save                | Ctrl+S       | Save the project. A project without a file asks for a file. |
 | Save as…            | Ctrl+Shift+S | Save the project to a new file. |
-| Collect and save…   |              | Copy all audio files into the `audio` folder next to the new project file, then save. The source files do not change. |
+| Collect and save…   |              | Copy all audio files (also of the take lanes and the samples) into the `audio` folder next to the new project file, then save. The source files do not change. |
 | Save as template…   |              | Save the project as a template. See "Templates" below. |
 | Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV or FLAC. |
 

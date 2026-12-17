@@ -61,10 +61,9 @@ impl Controller {
     ///
     /// Gives a message if the locator does not exist.
     pub fn move_locator(&mut self, index: usize, tick: f64) -> Result<usize, String> {
-        self.locator(index)?;
-        self.checkpoint("Move locator", Some("move locator"));
+        let name = self.locator(index)?.name.clone();
+        self.checkpoint("Move locator", Some(&format!("move locator {name}")));
         let song = self.project.song_mut();
-        let name = song.locators[index].name.clone();
         song.locators[index].tick = tick.max(0.0);
         song.sort();
         Ok(song
@@ -168,7 +167,10 @@ impl Controller {
     ) -> Result<usize, String> {
         check_tempo(tempo)?;
         let ramp = self.tempo_point(index)?.ramp;
-        self.checkpoint("Move tempo point", Some("move tempo point"));
+        self.checkpoint(
+            "Move tempo point",
+            Some(&format!("move tempo point {index}")),
+        );
         let tick = tick.max(0.0);
         let song = self.project.song_mut();
         song.tempo.remove(index);
@@ -306,7 +308,10 @@ impl Controller {
         if index + 1 >= count {
             return Err(format!("Point {} has no segment after it.", index + 1));
         }
-        self.checkpoint("Automation curve", Some("automation curve"));
+        self.checkpoint(
+            "Automation curve",
+            Some(&format!("automation curve {owner} {target} {index}")),
+        );
         let lanes = self.lanes_mut(owner)?;
         lanes[lane].envelope.set_curve(index, curve);
         self.rebuild_graph();
@@ -358,16 +363,39 @@ impl Controller {
             .project
             .lanes(owner)
             .map_or_else(Vec::new, |l| l[lane].envelope.points().to_vec());
-        let moved: Vec<AutomationPoint> = indexes
+        let selected: Vec<&AutomationPoint> =
+            indexes.iter().filter_map(|&i| points.get(i)).collect();
+        // One shift for all points: the first point stops at tick 0, and the
+        // points keep their distances.
+        let first = selected
             .iter()
-            .filter_map(|&i| points.get(i))
+            .map(|p| p.tick)
+            .fold(f64::INFINITY, f64::min);
+        let ticks = if first.is_finite() {
+            ticks.max(-first)
+        } else {
+            ticks
+        };
+        let moved: Vec<AutomationPoint> = selected
+            .into_iter()
             .map(|p| AutomationPoint {
                 tick: (p.tick + ticks).max(0.0),
                 value: info.scale.clamp(p.value + value),
                 curve: p.curve,
             })
             .collect();
-        self.checkpoint("Move automation points", Some("move automation points"));
+        if moved
+            .iter()
+            .any(|p| !p.tick.is_finite() || !p.value.is_finite())
+        {
+            return Err(
+                "The move is not valid. Give a number for the distance and the value.".into(),
+            );
+        }
+        self.checkpoint(
+            "Move automation points",
+            Some(&format!("move automation points {owner} {target}")),
+        );
         let lanes = self.lanes_mut(owner)?;
         let envelope = &mut lanes[lane].envelope;
         envelope.remove_many(indexes);
@@ -414,7 +442,8 @@ impl Controller {
         ) else {
             return Ok(());
         };
-        self.checkpoint("Draw automation", merge.then_some("draw automation"));
+        let key = format!("draw automation {owner} {target}");
+        self.checkpoint("Draw automation", merge.then_some(key.as_str()));
         let lanes = self.lanes_mut(owner)?;
         let envelope = &mut lane_or_insert(lanes, target).envelope;
         envelope.clear_range(first - 2.0 * POINT_EPSILON, last);
