@@ -67,7 +67,7 @@ pub fn show(
             None => {
                 ui.weak("Warp is off.");
                 if ui.button("Turn warp on").clicked() {
-                    actions.push(Action::Warp(id, Some(tempo)));
+                    actions.push(Action::WarpOn(id));
                 }
             }
         }
@@ -218,7 +218,7 @@ pub fn show(
                 .max(1.0) as u64
         });
         if audio.warp.is_none() {
-            actions.push(Action::Warp(id, Some(tempo)));
+            actions.push(Action::WarpOn(id));
         }
         actions.push(Action::Edit(EditAction::AddMarker(id, frame)));
     }

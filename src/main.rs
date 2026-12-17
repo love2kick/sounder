@@ -106,6 +106,7 @@ fn main() -> anyhow::Result<()> {
     }
     controller.set_input_device(settings.input_device.clone());
     controller.set_realtime(settings.realtime);
+    controller.set_warp_new_loops(settings.warp_new_loops);
     if let Err(message) = controller.set_threads(settings.threads) {
         tracing::warn!(message, "Tracks run on the audio thread only");
     }

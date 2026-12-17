@@ -381,7 +381,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48, 54, 56, 61.
+Source: phases 30, 48, 54, 56, 61, 62.
 
 Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both` (step
 4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6),
@@ -411,6 +411,8 @@ does the other steps.
     "Volume". Do the same for a parameter of a device.
 17. Hold the pointer on the line of a lane, then on a point. Drag the point. Open a session
     clip and select a clip envelope.
+18. Play the demo in the Arrangement view. Hold a chord on the computer keyboard. Drag the
+    BPM field from 120 to 140 and back (D19).
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
@@ -428,7 +430,8 @@ value), and its header shows the name of the target and the value at the play po
 The left edge of the lane shows the top, middle and bottom values. In step 17 a label next to
 the pointer shows the time and the value ("5.3.400 · -9.0 dB"), also while the point moves.
 An empty clip envelope shows the track value as a dashed line, and the header shows the
-value.
+value. In step 18 the tempo changes smoothly: the loops follow the tempo at once, with no
+jump and no click, and the held chord does not restart.
 
 Result: date ____ · pass / fail · note ____
 
@@ -734,23 +737,28 @@ Result: date ____ · pass / fail · note ____
 
 ### L-009 Warp and audio clips
 
-Source: phases 9, 29, 46.
+Source: phases 9, 29, 46, 62.
 
-Done by: a person.
+Done by: a person. `warped_demo_loops_follow_the_tempo_in_an_offline_render` checks the
+timing of step 1 in an offline render.
 
-1. Set the tempo to 90 BPM, then 140 BPM. Play the demo loops.
+1. Set the tempo to 90 BPM, then 140 BPM, while the demo loops play. Import a loop with a
+   tempo in its name (for example `drums_120.wav`) and a one-shot.
 2. Play a loop in each warp mode: Beats, Tones, Texture, Re-Pitch, Complex.
 3. Move warp markers. Listen to the loop seam fade, the clip crossfades and a transpose.
 4. Play a warped loop over a tempo change and over a 3/4 bar.
 
-Expected: the stretch quality is good for the material of each mode, the seam and the
-crossfades have no click, and the loop stays on the grid after the tempo change.
+Expected: in step 1 the loops follow the tempo at once, with no jump and no click. The
+sound gets the quality of the warp mode a moment later. The imported loop gets warp with
+its tempo ("Warp new loops" in Settings), the one-shot keeps its speed. The stretch quality
+is good for the material of each mode, the seam and the crossfades have no click, and the
+loop stays on the grid after the tempo change.
 
 Result: date ____ · pass / fail · note ____
 
 ### L-010 Tempo map, tap and nudge
 
-Source: phases 30, 32, 46.
+Source: phases 30, 32, 46, 62.
 
 Done by: a person.
 
@@ -758,9 +766,10 @@ Done by: a person.
 2. Use Capture MIDI after you play a part.
 3. Tap a tempo. Hold the nudge buttons while a warped clip plays with a drum track.
 
-Expected: the tempo follows the map in the playback and in the export, the capture keeps
-the timing, and the nudge moves the warped clip against the other tracks with a pitch
-change of about 3 %.
+Expected: the tempo follows the map in the playback and in the export, and the capture
+keeps the timing. While a nudge button is held, all tracks play about 3 % faster or slower
+and the warped clip stays on the grid with a pitch change of about 3 %. The press and the
+release give no jump (D20).
 
 Result: date ____ · pass / fail · note ____
 
@@ -821,7 +830,7 @@ Result: date ____ · pass / fail · note ____
 
 ### A-001 Real-time priority and worker threads
 
-Source: phases 13, 52, 54, 56.
+Source: phases 13, 52, 54, 56, 62.
 
 Done by: a person.
 
@@ -834,12 +843,15 @@ Done by: a person.
    for 10 s and look at Sounder in `top`.
 6. Play the demo in the Arrangement view for 10 s and look at Sounder in `top -H`. Set
    Settings → Play frame rate to 60 fps and do it again.
+7. Start Sounder with no input device (or Settings → Input: none). Arm an audio track and
+   play (D26).
 
 Expected: `info` shows "Real-time: on". No dropout in steps 2 and 3. Write which worker
 setting gives fewer dropouts. The frame time stays under 16 ms. In step 5 the log shows
 about 4 frames per second, and Sounder uses less than 3 % of a core plus the audio thread
 (the "CPU" figure of the status bar). In step 6 the window thread uses about half of the
-CPU at 30 fps than at 60 fps, and the play head moves without jumps.
+CPU at 30 fps than at 60 fps, and the play head moves without jumps. In step 7 the audio
+does not stop and the armed track is silent.
 
 Result: date ____ · pass / fail · note ____
 

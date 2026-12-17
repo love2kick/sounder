@@ -1,6 +1,7 @@
 (
   format: "sounder-project",
-  version: 5,
+  version: 10,
+  saved_by: Some("Sounder 0.5.0"),
   transport: (
     tempo: 120.0,
     numerator: 4,
@@ -82,12 +83,12 @@
         (
           id: 15,
           name: "drums_main_120.wav",
-          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 7680.0, source_start: 0, source_end: 384000, looped: true, loop_length: 30720.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 7680.0, source_start: 0, source_end: 384000, looped: true, loop_length: 30720.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
         (
           id: 16,
           name: "drums_main_120.wav",
-          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
       ],
       slots: [
@@ -96,13 +97,13 @@
           name: "drums_main_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         Some((
           name: "drums_main_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/drums_main_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -125,12 +126,12 @@
         (
           id: 5,
           name: "beat_funky_120.wav",
-          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 192000, looped: true, loop_length: 7680.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 192000, looped: true, loop_length: 7680.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
         (
           id: 6,
           name: "beat_funky_120.wav",
-          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
       ],
       slots: [
@@ -140,7 +141,7 @@
           name: "beat_funky_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/beat_funky_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -168,12 +169,12 @@
         (
           id: 11,
           name: "hats_filtered_120.wav",
-          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 38400.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 38400.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
         (
           id: 12,
           name: "hats_filtered_120.wav",
-          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
       ],
       slots: [
@@ -181,19 +182,19 @@
           name: "hats_filtered_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         Some((
           name: "hats_filtered_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         Some((
           name: "hats_filtered_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/hats_filtered_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -216,12 +217,12 @@
         (
           id: 9,
           name: "perc_crossed_120.wav",
-          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 23040.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 23040.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
         (
           id: 10,
           name: "perc_crossed_120.wav",
-          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 192000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Beats),
         ),
       ],
       slots: [
@@ -231,7 +232,7 @@
           name: "perc_crossed_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/perc_crossed_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 192000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -261,12 +262,12 @@
         (
           id: 13,
           name: "bass_sounder_120.wav",
-          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 15360.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 15360.0, source_start: 0, source_end: 384000, looped: true, loop_length: 23040.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Complex),
         ),
         (
           id: 14,
           name: "bass_sounder_120.wav",
-          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 384000, looped: true, loop_length: 15360.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: Some(120.0), warp_mode: Complex),
         ),
       ],
       slots: [
@@ -275,13 +276,13 @@
           name: "bass_sounder_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         Some((
           name: "bass_sounder_120",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/bass_sounder_120.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 384000, looped: true, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -310,12 +311,12 @@
         (
           id: 7,
           name: "vocal_count_in.wav",
-          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: None, warp_mode: Tones),
         ),
         (
           id: 8,
           name: "vocal_count_in.wav",
-          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 38400.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: None, warp_mode: Tones),
         ),
       ],
       slots: [
@@ -323,7 +324,7 @@
           name: "vocal_count_in",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/vocal_count_in.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 141066, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         None,
         None,
@@ -354,7 +355,7 @@
         (
           id: 3,
           name: "vocal_word_up.wav",
-          content: Audio(audio: (file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 30720.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: None, warp_mode: Tones),
         ),
       ],
       slots: [
@@ -363,7 +364,7 @@
           name: "vocal_word_up",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/vocal_word_up.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 96000, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
         None,
       ],
@@ -393,7 +394,7 @@
         (
           id: 2,
           name: "vocal_check_this_out.wav",
-          content: Audio(audio: (file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 46080.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: None, warp_mode: Tones),
         ),
       ],
       slots: [
@@ -403,7 +404,7 @@
           name: "vocal_check_this_out",
           mode: Trigger,
           envelopes: [],
-          content: Audio((file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192))),
+          content: Audio((file: "audio/vocal_check_this_out.wav", sample_rate: 48000, params: (start: 0.0, source_start: 0, source_end: 57814, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192))),
         )),
       ],
     ),
@@ -432,7 +433,7 @@
         (
           id: 4,
           name: "fx_alien_shot.wav",
-          content: Audio(audio: (file: "audio/fx_alien_shot.wav", sample_rate: 48000, params: (start: 61440.0, source_start: 0, source_end: 201600, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192)), warp: None),
+          content: Audio(audio: (file: "audio/fx_alien_shot.wav", sample_rate: 48000, params: (start: 61440.0, source_start: 0, source_end: 201600, looped: false, loop_length: 0.0, loop_offset: 0, gain: 1.0, fade_in: 192, fade_out: 192, reverse: false, seam_fade: 192)), warp: None, warp_mode: Tones),
         ),
       ],
       slots: [

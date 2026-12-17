@@ -202,10 +202,11 @@ impl ScenePlayer {
     }
 
     /// Note that a scene started at `tick`. A follow time in ticks (more than
-    /// 0) starts the follow action.
+    /// 0) starts the follow action. It waits at least one tick: a smaller time
+    /// can round to the launch tick and launch again in the same frame.
     pub(crate) fn started(&mut self, scene: usize, tick: f64, follow_time: Option<f64>) {
         self.playing = Some(scene);
-        self.follow_at = follow_time.filter(|&t| t > 0.0).map(|t| tick + t);
+        self.follow_at = follow_time.filter(|&t| t > 0.0).map(|t| tick + t.max(1.0));
         self.dirty = true;
     }
 
@@ -253,6 +254,14 @@ mod tests {
             };
             count
         ]
+    }
+
+    #[test]
+    fn a_tiny_follow_time_waits_one_tick() {
+        let mut player = ScenePlayer::default();
+        player.started(0, 1_000.0, Some(1e-13));
+        // The follow action is not due at the launch tick: it waits one tick.
+        assert_eq!(player.follow_at, Some(1_001.0));
     }
 
     #[test]

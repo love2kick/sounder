@@ -179,4 +179,83 @@ mod tests {
             }
         }
     }
+
+    /// Render the drum loop track of the demo, bars 3 to 6, at `tempo`. Give the left channel.
+    fn render_drums(tempo: f64) -> Vec<f32> {
+        let mut project = demo().project;
+        let ids: Vec<_> = project
+            .tracks()
+            .iter()
+            .filter(|t| {
+                !t.clips.iter().any(|c| {
+                    c.file
+                        .as_ref()
+                        .is_some_and(|f| f.ends_with("drums_main_120.wav"))
+                })
+            })
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            project.remove_track(id);
+        }
+        let options = ImportOptions {
+            sample_rate: 48_000,
+            cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+            stream_threshold: u64::MAX,
+        };
+        let (memory, warnings) =
+            crate::project_io::memory_project(&project, tempo, 48_000, &options);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let settings = sounder_engine::EngineSettings {
+            tempo,
+            ..sounder_engine::EngineSettings::default()
+        };
+        let render = sounder_engine::RenderSettings {
+            sample_rate: 48_000,
+            start: 7_680.0,
+            end: 23_040.0,
+            tail_seconds: 0.0,
+            limiter: false,
+        };
+        let mut left = Vec::new();
+        sounder_engine::render(
+            &memory,
+            &settings,
+            &render,
+            |block| {
+                left.extend(block.iter().step_by(2));
+                Ok::<_, ()>(())
+            },
+            |_| {},
+        )
+        .unwrap();
+        left
+    }
+
+    #[test]
+    fn warped_demo_loops_follow_the_tempo_in_an_offline_render() {
+        let slow = render_drums(120.0);
+        let fast = render_drums(140.0);
+        // Four bars: 8 s at 120 BPM, 6/7 of it at 140 BPM.
+        assert_eq!(slow.len(), 384_000);
+        assert_eq!(fast.len(), 329_143);
+        let hits = |samples: &[f32]| {
+            let buffer = AudioBuffer::new(48_000, vec![samples.to_vec()]);
+            sounder_dsp::onset::transients(&buffer, 0.5)
+        };
+        let (slow_hits, fast_hits) = (hits(&slow), hits(&fast));
+        assert!(slow_hits.len() >= 8, "{slow_hits:?}");
+        // Each hit of the slow render is at 6/7 of its time in the fast render.
+        for hit in &slow_hits[..8] {
+            let expected = *hit as f64 * 6.0 / 7.0;
+            let nearest = fast_hits
+                .iter()
+                .map(|h| (*h as f64 - expected).abs())
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                nearest < 0.015 * 48_000.0,
+                "hit {hit}: {nearest} frames off"
+            );
+        }
+    }
 }

@@ -101,9 +101,9 @@ The tracks show "Loading..." until their files are ready.
   files are relative to the `demo` folder.
 - The demo opens as a template: it has no file after the load. "Save" asks
   for a new file, so the `demo` folder does not change.
-- All loops are whole bars at 120 BPM. Warp is off in the demo: if you change
-  the tempo, the loops do not follow it. Turn on warp for a clip (Arrangement
-  view, "Warp" with 120 BPM) to make it follow the tempo.
+- All loops are whole bars at 120 BPM. The loops of the Arrangement view have
+  warp (Beats for the drums, Complex for the bass): they follow a new tempo.
+  The clips of the Session view do not follow the tempo yet.
 - A load is not an undo step: undo starts with your first edit.
 
 ## 3. The window
@@ -190,7 +190,7 @@ Transport bar, from left to right:
 | Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
-| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with a small pitch change while you hold), so the whole set moves. The set tempo and the undo history do not change. |
+| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with a small pitch change while you hold), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
@@ -772,11 +772,20 @@ Clip loop and warp:
 
 - "Loop" repeats the clip content in the clip length. Drag the right edge to
   set the length.
-- "Warp" makes an audio clip follow the tempo. Set the original tempo of the
-  file in BPM. A worker thread stretches the audio for the current tempo
-  (the pitch does not change). The spinner shows a stretch in progress: until
-  it is ready, the clip plays at its original speed. Warp needs a clip in
-  memory, not a clip that streams from disk.
+- "Warp" makes an audio clip follow the tempo. When you turn it on, Sounder
+  sets the original tempo from the file name (`drums_120.wav`, `bass 92bpm.wav`)
+  or from the beat of the audio, else the project tempo. Correct it in BPM if
+  necessary. A worker thread stretches the audio for the current tempo (the
+  pitch does not change). The spinner shows a stretch in progress: until it is
+  ready, the clip plays the last stretch faster or slower, so it stays on the
+  grid (with a small pitch change). After a tempo change the stretch starts
+  0.15 s after the last change, so a drag of the BPM field stretches one time.
+  Warp needs a clip in memory, not a clip that streams from disk.
+- A new loop gets warp: an imported file of at most 60 s with a tempo in its
+  name, or with a clear beat and a whole number of bars. The warp mode is
+  Beats for drums (a name with "drum", "beat", "perc", "hat" and similar) and
+  Complex for the rest. One-shots and long files keep their speed. Turn this
+  off in Settings → "Warp new loops".
 - A clip without warp plays at the original speed of the file. If the tempo
   changes, its length in bars changes.
 
@@ -2445,6 +2454,7 @@ window. "Apply" changes the running program and writes the settings file.
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
+| Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. |

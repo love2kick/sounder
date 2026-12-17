@@ -87,6 +87,9 @@ pub struct Settings {
     pub realtime: bool,
     /// Audio files longer than this (in seconds) stream from disk.
     pub stream_threshold: f64,
+    /// Tells if an imported loop gets warp with its tempo (see
+    /// `sample_info::loop_tempo`), so it follows the project tempo.
+    pub warp_new_loops: bool,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
     /// The height of the detail area (devices or clip editor) in points.
@@ -179,6 +182,7 @@ impl Default for Settings {
             threads: 0,
             realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
+            warp_new_loops: true,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_tab: DetailTab::Devices,
@@ -350,6 +354,7 @@ mod tests {
             theme: Theme::Light,
             threads: 3,
             stream_threshold: 30.0,
+            warp_new_loops: false,
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
             browser_window: true,

@@ -10,7 +10,8 @@
 //! The tempo map gives tempo and time signature changes at ticks. The
 //! transport sets a new anchor on the first sample at or after each change.
 //! This anchor is not a jump: the generation does not change, so the clip
-//! players continue. Between two changes the tempo is constant. Without
+//! players continue. A manual tempo or time signature change is also not a
+//! jump. Between two changes the tempo is constant. Without
 //! changes, the transport works as with one tempo.
 
 use sounder_core::time::{TempoChange, TempoMap, TempoState, TimeSignature};
@@ -84,6 +85,8 @@ pub struct Transport {
     /// The number of anchor changes. A change tells the clip players that the
     /// position can jump.
     generation: u64,
+    /// The number of tempo changes. See [`Transport::tempo_generation`].
+    tempo_generation: u64,
 }
 
 impl Transport {
@@ -109,6 +112,7 @@ impl Transport {
             loop_end: None,
             next_beat: (0, 0),
             generation: 0,
+            tempo_generation: 0,
         };
         transport.set_anchor(0.0);
         transport
@@ -126,11 +130,22 @@ impl Transport {
 
     /// The number of anchor changes since the start.
     ///
-    /// The value changes on play, locate, tempo change, time signature change,
-    /// loop change and loop wrap. Between two changes, the position moves
-    /// exactly one sample for each [`Transport::step`].
+    /// The value changes on play, locate, loop change and loop wrap. Between
+    /// two changes, the position moves exactly one sample for each
+    /// [`Transport::step`]. A tempo change does not change it: see
+    /// [`Transport::tempo_generation`].
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The number of tempo and time signature changes since the start.
+    ///
+    /// The value changes on a tempo change, a time signature change and a
+    /// change of the tempo map. These are not jumps: the position moves on,
+    /// but the samples to a later tick change. A player that waits for its
+    /// start finds the start again.
+    pub fn tempo_generation(&self) -> u64 {
+        self.tempo_generation
     }
 
     /// The number of samples in one tick.
@@ -185,25 +200,38 @@ impl Transport {
         self.set_anchor(ticks.max(0.0));
     }
 
-    /// Change the tempo. The tick position does not change.
+    /// Change the tempo. The tick position does not change and it is not a
+    /// jump: the generation stays, so the players continue.
     ///
     /// With a tempo map, the value is the tempo before the first change, and
-    /// it applies until the next change.
+    /// it applies until the next change. A position after a change keeps the
+    /// tempo of its part.
     pub fn set_tempo(&mut self, tempo: f64) {
         let position = self.position();
         self.tempo_map.set_tempo(tempo);
         self.start.tempo = self.tempo_map.tempo();
-        self.set_anchor_with(position, false);
+        self.retime(position);
     }
 
-    /// Change the time signature. The tick position does not change.
+    /// Change the time signature. The tick position does not change and it
+    /// is not a jump.
     ///
     /// With a tempo map, the value is the signature before the first change,
     /// and it applies until the next change.
     pub fn set_signature(&mut self, signature: TimeSignature) {
+        let position = self.position();
         self.signature = signature;
         self.start.signature = signature;
-        self.set_anchor_with(self.position(), false);
+        self.retime(position);
+    }
+
+    /// Set a new anchor at `tick` with the tempo map state at `tick`, without
+    /// a jump: the generation stays and the tempo generation changes.
+    fn retime(&mut self, tick: f64) {
+        let generation = self.generation;
+        self.set_anchor(tick);
+        self.generation = generation;
+        self.tempo_generation += 1;
     }
 
     /// Use the changes of a tempo map. Does not allocate: changes after
@@ -271,29 +299,20 @@ impl Transport {
         {
             // The position moves on without a jump: the players continue,
             // so the generation stays.
-            let generation = self.generation;
-            self.set_anchor(self.changes[index].tick);
-            self.generation = generation;
+            self.retime(self.changes[index].tick);
         }
         beat
     }
 
-    /// Set a new anchor at `tick` with the tempo map state at `tick`.
+    /// Set a new anchor at `tick` with the tempo map state at `tick`, and
+    /// calculate the next beat, the next change and the loop end again.
     fn set_anchor(&mut self, tick: f64) {
-        self.set_anchor_with(tick, true);
-    }
-
-    /// Set a new anchor at `tick` and calculate the next beat, the next
-    /// change and the loop end again. `map` takes the tempo and the time
-    /// signature from the tempo map, else the current values stay (a manual
-    /// change before the next change of the map).
-    fn set_anchor_with(&mut self, tick: f64, map: bool) {
         self.anchor_tick = tick;
         self.elapsed = 0;
         self.generation += 1;
 
         let next = self.changes.partition_point(|c| c.tick <= tick);
-        if map && !self.changes.is_empty() {
+        if !self.changes.is_empty() {
             let state = next
                 .checked_sub(1)
                 .map_or(self.start, |i| self.changes[i].state);
@@ -338,6 +357,7 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sounder_core::time::TempoTimeline;
 
     const SAMPLE_RATE: f64 = 48_000.0;
 
@@ -576,5 +596,48 @@ mod tests {
         assert!(LoopRange::new(-1.0, 100.0).is_none());
         assert!(LoopRange::new(100.0, 100.5).is_none());
         assert!(LoopRange::new(0.0, 1.0).is_some());
+    }
+
+    #[test]
+    fn set_tempo_after_a_map_change_keeps_the_part_tempo() {
+        let mut t = Transport::new(
+            TempoMap::new(48_000.0, 120.0),
+            TimeSignature::default(),
+            LoopRange::new(0.0, 3_840.0).unwrap(),
+            false,
+        );
+        // 90 BPM from bar 2.
+        let map = TempoTimeline::new(
+            48_000.0,
+            120.0,
+            TimeSignature::default(),
+            &[(3_840.0, 90.0)],
+            &[],
+        );
+        t.set_changes(map.changes());
+        t.locate(4_000.0);
+        assert_eq!(t.tempo(), 90.0);
+        // A new start tempo applies before bar 2 only.
+        t.set_tempo(125.0);
+        assert_eq!(t.tempo(), 90.0);
+        t.locate(0.0);
+        assert_eq!(t.tempo(), 125.0);
+    }
+
+    #[test]
+    fn tempo_and_signature_changes_keep_the_generation() {
+        let mut t = Transport::new(
+            TempoMap::new(48_000.0, 120.0),
+            TimeSignature::default(),
+            LoopRange::new(0.0, 3_840.0).unwrap(),
+            false,
+        );
+        t.play();
+        let generation = t.generation();
+        let tempo_generation = t.tempo_generation();
+        t.set_tempo(140.0);
+        t.set_signature(TimeSignature::new(3, 4).unwrap());
+        assert_eq!(t.generation(), generation);
+        assert_eq!(t.tempo_generation(), tempo_generation + 2);
     }
 }

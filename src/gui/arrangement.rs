@@ -982,7 +982,9 @@ fn selected_clip_controls(
             )
             .hint("The original tempo of the file")
             .changed();
-        if changed || (warp && bpm_changed) {
+        if changed && warp {
+            actions.push(Action::WarpOn(clip.id));
+        } else if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
         }
         if audio.needs_render() && !audio.is_rendered(&controller.clip_tempo(audio, clip.start())) {

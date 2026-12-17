@@ -20,6 +20,22 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The longest file in seconds that gets a tempo guess. Longer files are songs, not loops.
 const MAX_TEMPO_SECONDS: f64 = 60.0;
 
+/// The tempo range in BPM of a number in a file name.
+const NAME_TEMPO: std::ops::RangeInclusive<f64> = 50.0..=250.0;
+
+/// The shortest loop in beats.
+const MIN_LOOP_BEATS: f64 = 2.0;
+
+/// The shortest loop in beats with a guessed tempo: one bar of 4/4.
+const MIN_GUESSED_BEATS: f64 = 4.0;
+
+/// The range in BPM of a guessed loop tempo. A guess out of it is often a
+/// half or double tempo, or a one-shot.
+const GUESSED_TEMPO: std::ops::RangeInclusive<f64> = 60.0..=180.0;
+
+/// The largest distance in beats between the length of a loop and a whole number of beats.
+const BEAT_TOLERANCE: f64 = 0.05;
+
 /// Facts about an audio file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SampleInfo {
@@ -88,6 +104,83 @@ pub fn read(path: &Path) -> Result<SampleInfo, String> {
     })
 }
 
+/// Give the tempo of a loop in BPM, or `None` for a one-shot or a long file.
+///
+/// The tempo comes from the file name (`drums_120.wav`, `bass 92bpm.wav`) or
+/// from a guess of the audio. A loop is at most [`MAX_TEMPO_SECONDS`] long
+/// and has at least [`MIN_LOOP_BEATS`]. A guessed tempo needs more: a tempo
+/// in [`GUESSED_TEMPO`] and a whole number of beats, at least
+/// [`MIN_GUESSED_BEATS`].
+pub fn loop_tempo(path: &Path, buffer: &AudioBuffer) -> Option<f64> {
+    let seconds = buffer.frames() as f64 / f64::from(buffer.sample_rate());
+    if seconds > MAX_TEMPO_SECONDS {
+        return None;
+    }
+    let beats = |tempo: f64| seconds * tempo / 60.0;
+    let named = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(name_tempo);
+    if let Some(tempo) = named {
+        return (beats(tempo) >= MIN_LOOP_BEATS - BEAT_TOLERANCE).then_some(tempo);
+    }
+    let tempo = sounder_dsp::onset::tempo(buffer).filter(|t| GUESSED_TEMPO.contains(t))?;
+    let count = beats(tempo);
+    let whole = (count - count.round()).abs() < BEAT_TOLERANCE;
+    (whole && count >= MIN_GUESSED_BEATS - BEAT_TOLERANCE).then_some(tempo)
+}
+
+/// Give the original tempo of audio from the file `name` in BPM: the tempo in
+/// the name, or a guess of the audio rounded to 0.01 BPM. Gives `None` for
+/// audio with no clear beat.
+pub fn audio_tempo(name: &str, buffer: &AudioBuffer) -> Option<f64> {
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(name);
+    name_tempo(stem)
+        .or_else(|| sounder_dsp::onset::tempo(buffer).map(|bpm| (bpm * 100.0).round() / 100.0))
+}
+
+/// Give the tempo in a file name: a number with `bpm` after it, or else the
+/// last number in [`NAME_TEMPO`] (`drums_main_120`).
+fn name_tempo(name: &str) -> Option<f64> {
+    let lower = name.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let number = |word: &str| {
+        (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| word.parse::<f64>().ok())
+            .flatten()
+            .filter(|value| NAME_TEMPO.contains(value))
+    };
+    let with_bpm = words.iter().enumerate().find_map(|(index, word)| {
+        let before = word.strip_suffix("bpm")?;
+        if before.is_empty() {
+            number(words.get(index.checked_sub(1)?)?)
+        } else {
+            number(before)
+        }
+    });
+    with_bpm.or_else(|| words.iter().rev().find_map(|word| number(word)))
+}
+
+/// Give the warp mode for a loop with the file name `name`: Beats for drums,
+/// Complex for the rest.
+pub fn loop_warp_mode(name: &str) -> sounder_core::warp::WarpMode {
+    const DRUM_WORDS: [&str; 10] = [
+        "drum", "beat", "perc", "hat", "kick", "snare", "clap", "break", "groove", "cymbal",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if DRUM_WORDS.iter().any(|word| lower.contains(word)) {
+        sounder_core::warp::WarpMode::Beats
+    } else {
+        sounder_core::warp::WarpMode::Complex
+    }
+}
+
 /// Give the highest level of all channels in each of `count` equal parts of the buffer.
 pub fn peaks(buffer: &AudioBuffer, count: usize) -> Vec<f32> {
     let frames = buffer.frames();
@@ -144,5 +237,21 @@ mod tests {
         assert!(info.summary().starts_with("1.0 s · 44.1 kHz · stereo"));
         assert!(read(&dir.join("missing.wav")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn name_tempo_reads_the_tempo_of_a_loop_name() {
+        assert_eq!(name_tempo("drums_main_120"), Some(120.0));
+        assert_eq!(name_tempo("Bass 92bpm"), Some(92.0));
+        assert_eq!(name_tempo("pad_174_BPM_take2"), Some(174.0));
+        assert_eq!(name_tempo("kick_808"), None);
+        assert_eq!(name_tempo("vocal_word_up"), None);
+    }
+
+    #[test]
+    fn loop_warp_mode_is_beats_for_drums() {
+        use sounder_core::warp::WarpMode;
+        assert_eq!(loop_warp_mode("hats_filtered_120"), WarpMode::Beats);
+        assert_eq!(loop_warp_mode("bass_sounder_120"), WarpMode::Complex);
     }
 }

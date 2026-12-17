@@ -202,6 +202,26 @@ impl AudioTimelineClip {
         }
     }
 
+    /// Give the tempo in BPM of the audio that [`AudioTimelineClip::playback`]
+    /// gives for a warped clip: the tempo of the render, or the original
+    /// tempo while no render fits. Gives `None` without warp and for a render
+    /// of a tempo map with changes inside the clip.
+    pub fn playback_tempo(&self) -> Option<f64> {
+        let warp = self.warp?;
+        match self
+            .stretched
+            .as_ref()
+            .filter(|s| s.key == self.render_key_for(&s.tempo))
+        {
+            Some(stretched) => stretched
+                .tempo
+                .changes
+                .is_empty()
+                .then_some(stretched.tempo.start),
+            None => Some(warp),
+        }
+    }
+
     /// Tell if the clip plays rendered audio: with warp or with a transpose.
     pub fn needs_render(&self) -> bool {
         self.warp.is_some() || self.transpose != 0.0

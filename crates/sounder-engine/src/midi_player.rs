@@ -433,7 +433,7 @@ mod tests {
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
             read_ahead: 0.0,
-            tempo_map: false,
+            tempo_generation: transport.tempo_generation(),
         }
     }
 
@@ -481,6 +481,21 @@ mod tests {
             })
             .collect();
         Arc::new(MidiClip::new(notes, length, looped))
+    }
+
+    #[test]
+    fn notes_hold_over_a_tempo_change() {
+        // One long note from tick 0 to tick 960.
+        let mut player = MidiPlayer::new(clip(&[(0.0, 960.0, 60)], 960.0, false), 0.0, 960.0);
+        let mut t = transport();
+        t.play();
+        let events = run(&mut player, &mut t, 1_000);
+        assert_eq!(events, [(0, on(60, 100))]);
+        // A drag of the tempo field: many small changes while the note plays.
+        for tempo in [124.0, 128.0, 132.0, 140.0] {
+            t.set_tempo(tempo);
+            assert!(run(&mut player, &mut t, 100).is_empty(), "{tempo}");
+        }
     }
 
     #[test]

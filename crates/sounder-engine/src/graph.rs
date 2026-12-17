@@ -181,10 +181,15 @@ pub(crate) struct BlockInput<'a> {
 impl BlockInput<'_> {
     /// Give the input device signal of `input` at frame `frame` of the block.
     /// A channel that the device does not have falls back to channel 0, like
-    /// the recorder. A mono input plays on both sides.
+    /// the recorder. A mono input plays on both sides. Without an input
+    /// stream (no channels) the signal is silence.
     fn device_frame(&self, frame: usize, input: ExternalInput) -> (f32, f32) {
         let channels = self.audio_channels;
-        let Some(samples) = self.audio_in.get(frame * channels..(frame + 1) * channels) else {
+        let Some(samples) = self
+            .audio_in
+            .get(frame * channels..(frame + 1) * channels)
+            .filter(|samples| !samples.is_empty())
+        else {
             return (0.0, 0.0);
         };
         let first = usize::from(input.first);
@@ -507,7 +512,7 @@ pub fn compile_with(
                         let model = audio.playback();
                         if model.sample_rate == sample_rate {
                             let mut player = ClipPlayer::new(model.source, model.params, rate);
-                            player.set_follows_tempo(audio.warp.is_some());
+                            player.set_render_tempo(audio.playback_tempo());
                             players.push((clip.id, player));
                         }
                     }
@@ -886,16 +891,6 @@ impl RenderGraph {
         for track in &mut self.tracks {
             for (_, player) in &mut track.players {
                 player.set_tempo_timeline(shared.clone());
-            }
-        }
-    }
-
-    /// Read the warped timeline clips at `speed` frames for each sample: the
-    /// tempo nudge. 1 is the normal speed.
-    pub fn set_read_speed(&mut self, speed: f64) {
-        for track in &mut self.tracks {
-            for (_, player) in &mut track.players {
-                player.set_speed(speed);
             }
         }
     }
@@ -2382,7 +2377,7 @@ mod tests {
                         samples_per_tick: transport.samples_per_tick(),
                         loop_start: transport.active_loop_start(),
                         read_ahead: 0.0,
-                        tempo_map: false,
+                        tempo_generation: transport.tempo_generation(),
                     };
                     transport.step();
                     frame

@@ -6,8 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sounder_core::buffer::AudioBuffer;
@@ -17,11 +16,12 @@ use sounder_io::record::{AudioRecorder, QueueRecorder, RecordOutput, RecordingRe
 use sounder_model::automation::lane_or_insert;
 use sounder_model::{
     AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource, ClipTempo,
-    MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, Stretched,
-    TimelineClip, TimelineContent, frames_per_tick,
+    MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, TimelineClip,
+    TimelineContent, frames_per_tick,
 };
 
 use super::scenes::{keys_scene_map, scene_keys};
+use super::warp_queue::{RenderKey, WarpDone, WarpJob, WarpQueue};
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
 
@@ -68,10 +68,14 @@ pub(super) struct TimelineState {
     pub(super) capture: HashMap<TrackId, Capture>,
     /// The timing of the last blocks, for the placement of recordings.
     pub(super) timings: VecDeque<BlockStatus>,
-    warp_tx: Sender<WarpDone>,
+    pub(super) warp_queue: WarpQueue,
     warp_rx: Receiver<WarpDone>,
-    /// The warp renders in progress: clip, tempo and render key.
-    warp_pending: Vec<(ClipId, u64, u64)>,
+    /// The warp renders in progress or in the queue: clip, tempo and render key.
+    warp_pending: Vec<RenderKey>,
+    /// The number of finished warp renders.
+    warp_renders: usize,
+    /// Tells if an imported loop gets warp with its tempo.
+    warp_new_loops: bool,
     takes: u32,
 }
 
@@ -95,9 +99,11 @@ impl TimelineState {
             input_device: None,
             capture: HashMap::new(),
             timings: VecDeque::new(),
-            warp_tx,
+            warp_queue: WarpQueue::new(warp_tx),
             warp_rx,
             warp_pending: Vec::new(),
+            warp_renders: 0,
+            warp_new_loops: true,
             takes: 0,
         }
     }
@@ -113,14 +119,6 @@ pub(super) struct Capture {
     since: f64,
     /// The position where the clip started to play, or where the recording started.
     start: f64,
-}
-
-/// A finished warp render.
-struct WarpDone {
-    clip: ClipId,
-    /// The source that the render used.
-    original: Arc<AudioBuffer>,
-    stretched: Stretched,
 }
 
 impl Controller {
@@ -466,6 +464,56 @@ impl Controller {
         Ok(())
     }
 
+    /// Turn warp on with the original tempo of the audio: the tempo in the
+    /// file name, a guess of the audio, or else the project tempo. Give the tempo.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not an audio clip in memory.
+    pub fn turn_warp_on(&mut self, id: ClipId) -> Result<f64, String> {
+        let (_, clip) = self
+            .project
+            .clip(id)
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
+        let TimelineContent::Audio(audio) = &clip.content else {
+            return Err("Warp is for audio clips only.".into());
+        };
+        let name = clip
+            .file
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or(&clip.name);
+        let tempo = match &audio.clip.source {
+            ClipSource::Memory(buffer) => crate::sample_info::audio_tempo(name, buffer),
+            ClipSource::Stream(_) => None,
+        }
+        .filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))
+        .unwrap_or(self.settings.tempo);
+        self.set_warp(id, Some(tempo))?;
+        Ok(tempo)
+    }
+
+    /// Turn warp on or off for the loops of later imports. See
+    /// [`crate::sample_info::loop_tempo`].
+    pub fn set_warp_new_loops(&mut self, on: bool) {
+        self.timeline.warp_new_loops = on;
+    }
+
+    /// Give the warp of a new clip of `clip` from the file `name`: the loop
+    /// tempo and the warp mode, or `None` for a one-shot, a clip that streams
+    /// from disk, or with the setting "Warp new loops" off.
+    pub(super) fn new_loop_warp(
+        &self,
+        name: &str,
+        loop_tempo: Option<f64>,
+        clip: &ClipModel,
+    ) -> Option<(f64, sounder_core::warp::WarpMode)> {
+        let tempo = loop_tempo.filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))?;
+        (self.timeline.warp_new_loops && matches!(clip.source, ClipSource::Memory(_)))
+            .then(|| (tempo, crate::sample_info::loop_warp_mode(name)))
+    }
+
     /// Start the render of each clip with warp or a transpose that has no
     /// audio for its settings and the current tempo.
     pub(super) fn refresh_warp(&mut self) {
@@ -494,16 +542,16 @@ impl Controller {
                 continue;
             }
             self.timeline.warp_pending.push(key);
-            let done = self.timeline.warp_tx.clone();
-            thread::spawn(move || {
-                let stretched = crate::warp_render::render(&audio, &original, &tempo);
-                // The receiver is gone only when Sounder stops.
-                let _ = done.send(WarpDone {
-                    clip,
-                    original,
-                    stretched,
-                });
-            });
+            let job = WarpJob {
+                key,
+                original,
+                audio,
+                tempo,
+            };
+            if let Some(old) = self.timeline.warp_queue.push(job) {
+                // The newer job replaced a job that did not start.
+                self.timeline.warp_pending.retain(|k| *k != old);
+            }
         }
     }
 
@@ -511,6 +559,7 @@ impl Controller {
     pub(super) fn handle_warp_results(&mut self) {
         let mut changed = false;
         while let Ok(done) = self.timeline.warp_rx.try_recv() {
+            self.timeline.warp_renders += 1;
             let WarpDone {
                 clip,
                 original,
@@ -1206,6 +1255,127 @@ fn take_placements(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use crate::controller::offline_controller;
+
+    /// Add an audio track with a loop of 2 s in memory, with warp at 120 BPM.
+    /// Give the clip.
+    fn warped_loop(controller: &mut Controller) -> ClipId {
+        let buffer = AudioBuffer::new(48_000, vec![vec![0.1; 96_000]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: sounder_model::ClipParams::full(96_000, 0.0, 48_000.0),
+        };
+        let track = controller.project.add_audio_track("loop", None, clip);
+        let id = controller.project.track(track).unwrap().clips[0].id;
+        controller.set_warp(id, Some(120.0)).unwrap();
+        id
+    }
+
+    /// Wait until no warp render is in progress.
+    fn wait_for_warp(controller: &mut Controller) {
+        let start = Instant::now();
+        loop {
+            controller.handle_warp_results();
+            if controller.timeline.warp_pending.is_empty() {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the render hangs"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Import a demo file into a new track. Give the audio of its clip.
+    fn import_demo(controller: &mut Controller, name: &str) -> AudioTimelineClip {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("demo/audio")
+            .join(name);
+        controller
+            .importer
+            .start(path, ImportKind::NewTrack, 48_000);
+        let start = Instant::now();
+        let done = loop {
+            if let Some(done) = controller.importer.poll() {
+                break done;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the import hangs"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        controller.handle_import(done);
+        let clip = &controller.project.tracks().last().unwrap().clips[0];
+        let TimelineContent::Audio(audio) = &clip.content else {
+            panic!("an audio clip");
+        };
+        audio.clone()
+    }
+
+    #[test]
+    fn imported_loop_gets_warp() {
+        use sounder_core::warp::WarpMode;
+        let mut controller = offline_controller();
+        let drums = import_demo(&mut controller, "drums_main_120.wav");
+        assert_eq!(
+            (drums.warp, drums.warp_mode),
+            (Some(120.0), WarpMode::Beats)
+        );
+        let bass = import_demo(&mut controller, "bass_sounder_120.wav");
+        assert_eq!(
+            (bass.warp, bass.warp_mode),
+            (Some(120.0), WarpMode::Complex)
+        );
+        // A one-shot keeps its own speed.
+        let shot = import_demo(&mut controller, "vocal_check_this_out.wav");
+        assert_eq!(shot.warp, None);
+        // The setting "Warp new loops" is off.
+        controller.set_warp_new_loops(false);
+        assert_eq!(
+            import_demo(&mut controller, "beat_funky_120.wav").warp,
+            None
+        );
+    }
+
+    #[test]
+    fn turn_warp_on_uses_the_tempo_of_the_audio() {
+        let mut controller = offline_controller();
+        controller.set_warp_new_loops(false);
+        controller.set_tempo(140.0);
+        import_demo(&mut controller, "drums_main_120.wav");
+        let clip = controller.project.tracks()[0].clips[0].id;
+        // Not the project tempo: the loop then plays at 120 BPM marked as 140 BPM.
+        assert_eq!(controller.turn_warp_on(clip), Ok(120.0));
+        let warped = warped_loop(&mut controller);
+        controller.set_warp(warped, None).unwrap();
+        // A file with no tempo in its name and no clear beat gets the project tempo.
+        assert_eq!(controller.turn_warp_on(warped), Ok(140.0));
+    }
+
+    #[test]
+    fn a_drag_of_the_tempo_renders_one_time() {
+        let mut controller = offline_controller();
+        let clip = warped_loop(&mut controller);
+        wait_for_warp(&mut controller);
+        let before = controller.timeline.warp_renders;
+        // A drag of the tempo field: one tempo change for each frame.
+        for step in 1..=20 {
+            controller.set_tempo(120.0 + f64::from(step));
+        }
+        wait_for_warp(&mut controller);
+        assert_eq!(controller.timeline.warp_renders - before, 1);
+        let (_, clip) = controller.project.clip(clip).unwrap();
+        let TimelineContent::Audio(audio) = &clip.content else {
+            panic!("an audio clip");
+        };
+        assert_eq!(audio.playback_tempo(), Some(140.0));
+    }
 
     /// Give the start, the skipped ticks and the length in ticks of each
     /// placement, at one tick per second.

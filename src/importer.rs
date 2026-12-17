@@ -92,6 +92,9 @@ pub struct ImportDone {
     pub path: PathBuf,
     /// The imported audio or the error.
     pub result: Result<ImportedAudio, ImportError>,
+    /// The tempo of a loop in BPM for an import onto the timeline (see
+    /// [`crate::sample_info::loop_tempo`]), or `None`.
+    pub loop_tempo: Option<f64>,
 }
 
 /// The import workers and the disk thread.
@@ -139,8 +142,28 @@ impl Importer {
         self.pending += 1;
         thread::spawn(move || {
             let result = import_audio_file(&path, &options);
+            let loop_tempo = match (&kind, &result) {
+                (
+                    ImportKind::NewTrack
+                    | ImportKind::Place {
+                        replace: false,
+                        takes: false,
+                        ..
+                    },
+                    Ok(ImportedAudio {
+                        source: ImportedSource::Memory(buffer),
+                        ..
+                    }),
+                ) => crate::sample_info::loop_tempo(&path, buffer),
+                _ => None,
+            };
             // The receiver is gone only when Sounder stops.
-            let _ = done_tx.send(ImportDone { kind, path, result });
+            let _ = done_tx.send(ImportDone {
+                kind,
+                path,
+                result,
+                loop_tempo,
+            });
         });
     }
 

@@ -86,10 +86,6 @@ pub enum Command {
     Locate(f64),
     /// Change the tempo in quarter notes per minute. The engine clamps the value.
     SetTempo(f64),
-    /// Read the warped timeline clips at this speed (frames for each sample).
-    /// A tempo nudge sends the ratio of the nudge tempo to the set tempo with
-    /// [`Command::SetTempo`], so warped audio stays on the grid.
-    SetReadSpeed(f64),
     /// Change the time signature.
     SetTimeSignature(TimeSignature),
     /// Change the loop range.
@@ -448,8 +444,6 @@ pub struct Engine {
     frequency: SmoothedValue,
     volume: SmoothedValue,
     transport: Transport,
-    /// The read speed of the warped timeline clips: see [`Command::SetReadSpeed`].
-    read_speed: f64,
     metronome: Metronome,
     /// The count-in that runs, or `None`.
     count_in: Option<CountIn>,
@@ -532,7 +526,6 @@ impl Engine {
             frequency: SmoothedValue::new(tone.frequency.clamp(MIN_FREQUENCY, max_frequency), ramp),
             volume: SmoothedValue::new(0.0, ramp),
             transport,
-            read_speed: 1.0,
             metronome: Metronome::new(sample_rate, settings.metronome),
             count_in: None,
             preview: Preview::new(f64::from(sample_rate)),
@@ -561,7 +554,7 @@ impl Engine {
                     samples_per_tick: 1.0,
                     loop_start: None,
                     read_ahead: 0.0,
-                    tempo_map: false,
+                    tempo_generation: 0,
                 };
                 MAX_BLOCK
             ]
@@ -683,7 +676,7 @@ impl Engine {
                     samples_per_tick: self.transport.samples_per_tick(),
                     loop_start: self.transport.active_loop_start(),
                     read_ahead: 0.0,
-                    tempo_map: self.transport.has_changes(),
+                    tempo_generation: self.transport.tempo_generation(),
                 };
                 self.block_times[frame] =
                     output_time(now, done + frame, block_frames, self.sample_rate);
@@ -882,10 +875,6 @@ impl Engine {
                 }
                 Command::Locate(ticks) => self.transport.locate(ticks),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
-                Command::SetReadSpeed(speed) => {
-                    self.read_speed = speed;
-                    self.graph.set_read_speed(speed);
-                }
                 Command::SetTimeSignature(signature) => self.transport.set_signature(signature),
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
@@ -905,7 +894,6 @@ impl Engine {
                         self.place_instrument_scope(scope);
                     }
                     self.return_graph(old);
-                    self.graph.set_read_speed(self.read_speed);
                     self.transport.set_changes(self.graph.tempo_changes());
                     match self.graph.scene_map() {
                         Some(map) => self.scenes.remap(map),
@@ -2455,6 +2443,47 @@ mod tests {
             "{}",
             block.position
         );
+    }
+
+    #[test]
+    fn armed_track_without_input_is_silent() {
+        // The engine has no input stream: the input reader gives no channels.
+        let mut project = constant_project(&[0.0]);
+        project.track_mut(TrackId(1)).unwrap().armed = true;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::Play).unwrap();
+        let mut block = vec![1.0; BLOCK_FRAMES * 2];
+        for _ in 0..4 {
+            engine.process(&mut block, 2);
+        }
+        assert!(block.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn scenes_keep_the_pending_tick_over_a_tempo_change() {
+        let project = scene_project(vec![
+            sounder_model::SceneModel::new("one"),
+            sounder_model::SceneModel::new("two"),
+        ]);
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::Play).unwrap();
+        run_statuses(&mut engine, &mut handle, 1);
+        handle.send(Command::LaunchScene(1, 127)).unwrap();
+        run_statuses(&mut engine, &mut handle, 100);
+        // A tempo drag while the launch waits for the bar line.
+        for tempo in [130.0, 140.0, 150.0] {
+            handle.send(Command::SetTempo(tempo)).unwrap();
+            run_statuses(&mut engine, &mut handle, 10);
+        }
+        let statuses = run_statuses(&mut engine, &mut handle, 400);
+        let since = statuses.iter().find_map(|s| match s {
+            Status::Session(_, lane) if lane.playing == Some(1) => Some(lane.since),
+            _ => None,
+        });
+        // The launch stays on the bar line.
+        assert_eq!(since, Some(3_840.0));
     }
 
     #[test]

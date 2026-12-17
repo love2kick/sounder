@@ -108,7 +108,7 @@ mod tests {
             samples_per_tick: 25.0,
             loop_start: None,
             read_ahead: 0.0,
-            tempo_map: false,
+            tempo_generation: 0,
         }
     }
 

@@ -1,8 +1,10 @@
 //! Audio clips and the clip player.
 //!
 //! A clip is a part of an audio source at a position on the timeline. The
-//! clip content plays at its original speed: the content does not follow the
-//! tempo (warp comes later).
+//! content of a clip without warp plays at its original speed: it does not
+//! follow the tempo. A warped clip plays the render of one tempo (see
+//! [`ClipPlayer::set_render_tempo`]) and reads it faster or slower at other
+//! tempos, so it stays on the grid until the render of the new tempo comes.
 //!
 //! The player has two voices. When the transport position jumps (locate, loop
 //! wrap, play after stop), the old voice fades out and a new voice fades in at
@@ -12,7 +14,7 @@
 use std::sync::Arc;
 
 use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamHint};
-use sounder_core::time::TempoTimeline;
+use sounder_core::time::{TempoTimeline, samples_per_tick};
 use sounder_dsp::SmoothedValue;
 use sounder_model::{ClipParams, ClipSource};
 
@@ -51,10 +53,10 @@ pub struct TransportFrame {
     /// listener hears now. It is the latency of the graph for the players
     /// that read ahead, else 0.
     pub read_ahead: f64,
-    /// Tells if the tempo map has changes. The tempo can then change without a
-    /// new generation, so a player that waits for its start follows the tick
-    /// position instead of a count of samples.
-    pub tempo_map: bool,
+    /// The tempo generation. See [`crate::Transport::tempo_generation`]. The
+    /// tempo can change without a new generation, so a player that waits for
+    /// its start finds the samples to its start again on a change.
+    pub tempo_generation: u64,
 }
 
 /// One read position with its own fade.
@@ -103,10 +105,12 @@ pub struct ClipPlayer {
     /// The frames of a looped clip on the tempo map `timeline`, or `None`
     /// for the length at the tempo of the transport.
     map_region: Option<u64>,
-    /// Tells if the clip follows the tempo (a warped clip): it then reads at `speed`.
-    follows_tempo: bool,
-    /// The read speed in frames for each sample. See [`ClipPlayer::set_speed`].
-    speed: f64,
+    /// The samples in one tick at the tempo of the render of a warped clip,
+    /// or `None` for a clip without warp.
+    render_samples_per_tick: Option<f64>,
+    /// The tempo generation of the last start search. See [`TransportFrame::tempo_generation`].
+    tempo_generation: u64,
+    sample_rate: f32,
 }
 
 impl ClipPlayer {
@@ -126,8 +130,9 @@ impl ClipPlayer {
             declick,
             timeline: None,
             map_region: None,
-            follows_tempo: false,
-            speed: 1.0,
+            render_samples_per_tick: None,
+            tempo_generation: 0,
+            sample_rate,
         };
         player.set_params(params);
         player
@@ -140,20 +145,25 @@ impl ClipPlayer {
         self.update_map_region();
     }
 
-    /// Tell the player that its audio follows the tempo (a warped clip).
-    pub(crate) fn set_follows_tempo(&mut self, follows: bool) {
-        self.follows_tempo = follows;
-        if !follows {
-            self.speed = 1.0;
-        }
+    /// Tell the player that its audio follows the tempo (a warped clip): the
+    /// audio is a render for the constant tempo `tempo` in BPM. `None` is a
+    /// clip without warp, or a render for a tempo map.
+    ///
+    /// At another transport tempo the player reads the render faster or
+    /// slower: a tempo change and the tempo nudge are heard at once and stay
+    /// on the grid. The render of the new tempo replaces the audio later.
+    pub(crate) fn set_render_tempo(&mut self, tempo: Option<f64>) {
+        self.render_samples_per_tick = tempo
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .map(|t| samples_per_tick(f64::from(self.sample_rate), t));
     }
 
-    /// Read `speed` frames for each sample if the clip follows the tempo. A
-    /// tempo nudge uses it: the render of the set tempo plays faster or
-    /// slower, so the clip stays on the grid without a new render.
-    pub(crate) fn set_speed(&mut self, speed: f64) {
-        if self.follows_tempo {
-            self.speed = speed;
+    /// The samples in one tick of the content at the transport rate
+    /// `samples_per_tick`: the render rate for a warped clip without a tempo map.
+    fn content_samples_per_tick(&self, samples_per_tick: f64) -> f64 {
+        match (self.render_samples_per_tick, &self.timeline) {
+            (Some(render), None) => render,
+            _ => samples_per_tick,
         }
     }
 
@@ -228,7 +238,7 @@ impl ClipPlayer {
 
     /// Tell if the clip played to its end and the fade of a jump is complete.
     pub(crate) fn has_ended(&self, samples_per_tick: f64) -> bool {
-        let region = region_frames(&self.params, samples_per_tick, self.map_region);
+        let region = self.region(samples_per_tick);
         self.current.frame >= 0 && self.current.frame as u64 >= region && !self.fading.is_active()
     }
 
@@ -261,10 +271,19 @@ impl ClipPlayer {
             self.generation != Some(transport.generation) || self.playing != transport.playing;
         if moved && !self.released {
             self.sync(transport);
-        } else if transport.tempo_map && transport.playing && self.current.frame < 0 {
-            // Before the clip start, the samples to the start depend on the tempo map.
+        } else if self.tempo_generation != transport.tempo_generation
+            && transport.playing
+            && self.current.frame < 0
+        {
+            // Before the clip start, the samples to the start depend on the tempo.
             self.current.frame = self.frame_at(transport.position, transport.samples_per_tick);
         }
+        self.tempo_generation = transport.tempo_generation;
+        let speed = match (self.render_samples_per_tick, &self.timeline) {
+            (Some(render), None) => render / transport.samples_per_tick,
+            _ => 1.0,
+        };
+        let region = self.region(transport.samples_per_tick);
 
         let Self {
             source,
@@ -272,11 +291,8 @@ impl ClipPlayer {
             current,
             fading,
             slot_hint,
-            map_region,
-            speed,
             ..
         } = self;
-        let region = region_frames(params, transport.samples_per_tick, *map_region);
         let mut out = (0.0, 0.0);
         for voice in [current, fading] {
             if !voice.is_active() {
@@ -294,10 +310,10 @@ impl ClipPlayer {
             }
             out.0 += left * level;
             out.1 += right * level;
-            if *speed == 1.0 && voice.frac == 0.0 {
+            if speed == 1.0 && voice.frac == 0.0 {
                 voice.frame += 1;
             } else {
-                voice.frac += *speed;
+                voice.frac += speed;
                 let whole = voice.frac.floor();
                 voice.frame += whole as i64;
                 voice.frac -= whole;
@@ -340,14 +356,20 @@ impl ClipPlayer {
 
     /// Give the frames of the clip region at `samples_per_tick`.
     fn region(&self, samples_per_tick: f64) -> u64 {
-        region_frames(&self.params, samples_per_tick, self.map_region)
+        region_frames(
+            &self.params,
+            self.content_samples_per_tick(samples_per_tick),
+            self.map_region,
+        )
     }
 
     /// Give the frame from the clip start at the tick `position`.
     fn frame_at(&self, position: f64, samples_per_tick: f64) -> i64 {
         let frames = match &self.timeline {
             Some(map) => map.ticks_to_samples(position) - map.ticks_to_samples(self.params.start),
-            None => (position - self.params.start) * samples_per_tick,
+            None => {
+                (position - self.params.start) * self.content_samples_per_tick(samples_per_tick)
+            }
         };
         frames.round() as i64
     }
@@ -522,7 +544,7 @@ mod tests {
             samples_per_tick: transport.samples_per_tick(),
             loop_start: transport.active_loop_start(),
             read_ahead: 0.0,
-            tempo_map: false,
+            tempo_generation: transport.tempo_generation(),
         }
     }
 
@@ -595,29 +617,55 @@ mod tests {
         assert_eq!(out[1_999], 72_000.0 + 1_999.0);
     }
 
+    /// A player of a ramp from tick 0: the content value is its frame number.
+    fn ramp_player() -> ClipPlayer {
+        let content: Vec<f32> = (0..400_000).map(|i| i as f32).collect();
+        let params = no_fades(ClipParams::full(400_000, 0.0, SAMPLE_RATE));
+        ClipPlayer::new(memory(content), params, SAMPLE_RATE)
+    }
+
     #[test]
-    fn a_warped_clip_reads_at_the_nudge_speed() {
-        // A ramp: the content value is its frame number. The clip starts at
-        // tick 960 (sample 24000), after the declick of the play start.
-        let content: Vec<f32> = (0..10_000).map(|i| i as f32).collect();
-        let params = no_fades(ClipParams::full(10_000, 960.0, SAMPLE_RATE));
-        let mut warped = ClipPlayer::new(memory(content.clone()), params, SAMPLE_RATE);
-        warped.set_follows_tempo(true);
-        let mut plain = ClipPlayer::new(memory(content), params, SAMPLE_RATE);
+    fn tempo_change_does_not_move_a_clip_without_warp() {
+        let mut player = ramp_player();
         let mut t = transport();
         t.play();
-        let mut t2 = transport();
-        t2.play();
-        run(&mut warped, &mut t, 24_000);
-        run(&mut plain, &mut t2, 24_000);
-        warped.set_speed(1.5);
-        plain.set_speed(1.5);
-        let out = run(&mut warped, &mut t, 101);
-        // Frame 1.5 is between 1 and 2: the read is a straight line.
-        assert_eq!(out[1], 1.5);
-        assert_eq!(out[100], 150.0);
-        // A clip without warp ignores the speed.
-        assert_eq!(run(&mut plain, &mut t2, 101)[100], 100.0);
+        run(&mut player, &mut t, 96_000);
+        t.set_tempo(140.0);
+        assert_eq!(run(&mut player, &mut t, 2), [96_000.0, 96_001.0]);
+    }
+
+    #[test]
+    fn warped_clip_follows_the_tempo_before_the_render() {
+        // The render is for 120 BPM: 25 frames for each tick.
+        let mut player = ramp_player();
+        player.set_render_tempo(Some(120.0));
+        let mut t = transport();
+        t.play();
+        run(&mut player, &mut t, 24_000);
+        t.set_tempo(140.0);
+        let out = run(&mut player, &mut t, 1_200);
+        // At 140 BPM a tick is 21.43 samples: the player reads 7/6 frames for each sample.
+        assert!(max_step(&out) < 1.2, "{}", max_step(&out));
+        let expected = 24_000.0 + 1_199.0 * 140.0 / 120.0;
+        assert!((out[1_199] - expected).abs() < 1.0, "{}", out[1_199]);
+    }
+
+    #[test]
+    fn nudge_does_not_move_a_warped_clip() {
+        let mut player = ramp_player();
+        player.set_render_tempo(Some(120.0));
+        let mut t = transport();
+        t.play();
+        run(&mut player, &mut t, 48_000);
+        // The nudge plays 3 % faster for a moment, then the set tempo comes back.
+        t.set_tempo(120.0 * 1.03);
+        let mut out = run(&mut player, &mut t, 4_800);
+        t.set_tempo(120.0);
+        out.extend(run(&mut player, &mut t, 100));
+        assert!(max_step(&out) < 1.1, "{}", max_step(&out));
+        // The clip is on the grid: its frame is the tick position at 25 frames a tick.
+        let position = t.position() - 1.0 / 25.0;
+        assert!((out.last().unwrap() - (position * 25.0) as f32).abs() < 1.0);
     }
 
     #[test]

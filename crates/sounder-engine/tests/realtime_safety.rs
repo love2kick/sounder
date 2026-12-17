@@ -678,10 +678,8 @@ fn timeline_clips_and_warp_need_no_allocation() {
         if i == 150 {
             // A tempo nudge: the warped clip reads its render faster.
             handle.send(Command::SetTempo(123.6)).unwrap();
-            handle.send(Command::SetReadSpeed(1.03)).unwrap();
         }
         if i == 200 {
-            handle.send(Command::SetReadSpeed(1.0)).unwrap();
             handle.send(Command::SetTempo(97.0)).unwrap();
             handle.send(Command::Locate(3_000.0)).unwrap();
         }

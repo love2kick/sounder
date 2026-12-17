@@ -106,6 +106,8 @@ pub enum Action {
     ClipLoop(ClipId, Option<f64>),
     /// Turn warp on with the original tempo in BPM, or off (`None`).
     Warp(ClipId, Option<f64>),
+    /// Turn warp on with the tempo of the audio (see `Controller::turn_warp_on`).
+    WarpOn(ClipId),
     /// An audio clip edit, a take edit or a recording setting.
     Edit(EditAction),
     /// Load an audio file into a new clip on a track at a position in ticks.
@@ -646,6 +648,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DeleteClip(id) => controller.delete_clip(id)?,
         Action::ClipLoop(id, length) => controller.set_clip_loop(id, length)?,
         Action::Warp(id, bpm) => controller.set_warp(id, bpm)?,
+        Action::WarpOn(id) => {
+            controller.turn_warp_on(id)?;
+        }
         Action::Edit(edit) => apply_edit(controller, edit)?,
         Action::AddClipFromFile(track, path, at) => {
             controller.add_clip_from_file(track, path, at)?

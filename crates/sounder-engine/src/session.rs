@@ -1017,7 +1017,8 @@ impl SessionLane {
             } else {
                 follow.time
             };
-            (time > 0.0).then_some(tick + time)
+            // At least one tick, as for a scene: see `ScenePlayer::started`.
+            (time > 0.0).then_some(tick + time.max(1.0))
         });
         self.since = start;
         self.changed_at = tick;
@@ -1211,7 +1212,7 @@ mod tests {
             samples_per_tick: t.samples_per_tick(),
             loop_start: t.active_loop_start(),
             read_ahead: 0.0,
-            tempo_map: false,
+            tempo_generation: 0,
         }
     }
 

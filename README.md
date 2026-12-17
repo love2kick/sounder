@@ -922,11 +922,19 @@ the test program `sounder-plugin-host`.
     locking. All channels use the phase advance of their sum.
 - A transpose renders longer by `2^(semitones / 12)` and reads the result
   faster (all modes except Re-Pitch).
-- The render runs in a worker thread (`src/warp_render.rs`), never in the
-  audio thread. The result (`Stretched`) has the tempo and a key of the
-  settings (`AudioTimelineClip::render_key`). The engine plays it as a normal
-  clip: `AudioTimelineClip::playback` maps the frame values of the clip
-  settings through the warp map.
+- The render runs in one worker thread (`src/warp_render.rs`, the queue in
+  `src/controller/warp_queue.rs`), never in the audio thread. The queue keeps
+  the newest job of each clip, and after a tempo change the jobs wait 150 ms:
+  a drag of the tempo renders one time. The result (`Stretched`) has the tempo
+  and a key of the settings (`AudioTimelineClip::render_key`). The engine
+  plays it as a normal clip: `AudioTimelineClip::playback` maps the frame
+  values of the clip settings through the warp map.
+- A tempo change is not a jump for the engine: the transport keeps its
+  generation and counts a tempo generation. The player of a warped clip knows
+  the tempo of its render (`AudioTimelineClip::playback_tempo`) and reads it
+  at `render samples per tick / transport samples per tick`. Thus a tempo
+  change and the tempo nudge are heard at once and stay on the grid, and the
+  new render replaces the audio later.
 - `sounder_dsp::onset` finds transients (spectral flux of the log magnitude,
   a moving median threshold, a search for the start of the rise), the tempo
   (autocorrelation of a pulse train at the transients, loop lengths of 1 to

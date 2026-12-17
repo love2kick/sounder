@@ -321,6 +321,17 @@ impl SettingsUi {
             );
             ui.end_row();
 
+            ui.label("Warp new loops");
+            ui.checkbox(
+                &mut self.draft.warp_new_loops,
+                "Loops follow the project tempo",
+            )
+            .hint(
+                "An imported loop with a tempo in its name, or with a clear beat, gets warp \
+                     with its tempo. Other files keep their speed.",
+            );
+            ui.end_row();
+
             ui.label("Cache folder");
             ui.add(
                 egui::TextEdit::singleline(&mut self.cache_text)
@@ -625,6 +636,7 @@ impl SettingsUi {
             errors.push(error);
         }
         controller.set_stream_threshold(draft.stream_threshold);
+        controller.set_warp_new_loops(draft.warp_new_loops);
         apply_theme(ctx, draft.theme);
 
         if let Some(path) = &self.path

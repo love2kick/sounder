@@ -58,6 +58,7 @@ mod scenes;
 mod song;
 mod timeline;
 mod tracks;
+mod warp_queue;
 
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;
@@ -567,6 +568,8 @@ impl Controller {
         self.settings.tempo =
             bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
         self.send(Command::SetTempo(bpm));
+        // A drag sends many changes: the renders wait for the last one.
+        self.timeline.warp_queue.wait_for_tempo();
         self.refresh_warp();
         // The changes of the tempo map carry the start tempo.
         if self.project.song().has_tempo_changes() {
@@ -1233,7 +1236,12 @@ impl Controller {
     /// Use the result of an import: make a new track, put clips on a track or
     /// into a slot, or replace audio after a sample rate change.
     fn handle_import(&mut self, done: ImportDone) {
-        let ImportDone { kind, path, result } = done;
+        let ImportDone {
+            kind,
+            path,
+            result,
+            loop_tempo,
+        } = done;
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
@@ -1283,9 +1291,21 @@ impl Controller {
                 };
                 let seconds = audio.frames as f64 / f64::from(audio.sample_rate);
                 self.checkpoint(&format!("Load {name}"), None);
+                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
                 let id = self
                     .project
                     .add_audio_track(name.clone(), Some(path.clone()), clip);
+                if let Some(warp) = warp
+                    && let Some(clip) = self.project.track(id).and_then(|t| t.clips.first())
+                {
+                    let clip = clip.id;
+                    self.project.change_clip(clip, |clip| {
+                        if let TimelineContent::Audio(audio) = &mut clip.content {
+                            (audio.warp, audio.warp_mode) = (Some(warp.0), warp.1);
+                        }
+                    });
+                    self.refresh_warp();
+                }
                 self.notice(
                     NoticeKind::Info,
                     format!("Track {id}: {name} ({seconds:.1} s, {storage})."),
@@ -1305,11 +1325,16 @@ impl Controller {
                 self.checkpoint(&format!("Add {name}"), None);
                 let tempo = self.settings.tempo;
                 let count = placements.len();
+                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
                 for (index, placement) in placements.iter().enumerate() {
-                    let content = TimelineContent::Audio(AudioTimelineClip::new(ClipModel {
+                    let mut audio_clip = AudioTimelineClip::new(ClipModel {
                         params: placement.params(audio.frames, audio.sample_rate),
                         ..clip.clone()
-                    }));
+                    });
+                    if let Some((bpm, mode)) = warp {
+                        (audio_clip.warp, audio_clip.warp_mode) = (Some(bpm), mode);
+                    }
+                    let content = TimelineContent::Audio(audio_clip);
                     let timeline_clip = TimelineClip {
                         color: None,
                         id: self.project.new_clip_id(),
@@ -1330,6 +1355,9 @@ impl Controller {
                         self.project.clear_range(track, start, end, tempo);
                     }
                     self.project.insert_clip(track, timeline_clip);
+                }
+                if warp.is_some() {
+                    self.refresh_warp();
                 }
                 ImportKind::ReloadClips
             }

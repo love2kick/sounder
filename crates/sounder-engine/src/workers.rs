@@ -10,8 +10,9 @@
 //! 2. Workers and the audio thread take tasks with a compare-and-swap on the
 //!    claim word. A claim of an old generation fails, so a late worker never
 //!    takes a task of the next job.
-//! 3. After each task, the done counter goes up. The audio thread waits until
-//!    all tasks are done.
+//! 3. After each task, the done counter goes up, also after a panic of the
+//!    task. The audio thread waits until all tasks are done. After a panic on
+//!    a worker, the audio thread does all tasks of later jobs itself.
 //!
 //! A worker spins for [`SPIN_TIME`] after its last task, then parks. The audio
 //! thread wakes a parked worker with `unpark`: a system call that does not
@@ -60,6 +61,9 @@ struct Shared {
     stop: AtomicBool,
     /// One flag for each worker: `true` while the worker parks.
     parked: Box<[AtomicBool]>,
+    /// Tells if a task panicked on a worker. The worker thread is gone, so
+    /// the calling thread then does all tasks.
+    broken: AtomicBool,
 }
 
 /// The worker pool. Share it with `Arc<WorkerPool>`: the last owner stops the threads.
@@ -111,6 +115,7 @@ impl WorkerPool {
             run: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             parked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            broken: AtomicBool::new(false),
         });
         let (started, results) = mpsc::channel();
         let mut threads = Vec::with_capacity(workers);
@@ -164,6 +169,13 @@ impl WorkerPool {
             return;
         }
         let shared = &*self.shared;
+        if shared.broken.load(Ordering::Relaxed) {
+            for task in 0..count {
+                // SAFETY: the caller guarantees the job contract.
+                unsafe { run(data, task) };
+            }
+            return;
+        }
         // Generation 0 is the start value of the workers: skip it after a wrap.
         let generation = (self.generation.load(Ordering::Relaxed) + 1) & INDEX_MASK;
         let generation = generation.max(1);
@@ -172,10 +184,12 @@ impl WorkerPool {
         shared.count.store(count, Ordering::Relaxed);
         shared.data.store(data, Ordering::Relaxed);
         shared.run.store(run as usize, Ordering::Relaxed);
-        // Publish the job: the release order makes the stores above visible to a claim.
+        // Publish the job: the order makes the stores above visible to a
+        // claim. It is `SeqCst`, not only release: the load of `parked` below
+        // must not come before it, else a worker that parks now can miss the job.
         shared
             .claim
-            .store(generation << INDEX_BITS, Ordering::Release);
+            .store(generation << INDEX_BITS, Ordering::SeqCst);
         for (parked, handle) in shared.parked.iter().zip(&self.handles) {
             if parked.load(Ordering::SeqCst) {
                 handle.unpark();
@@ -238,10 +252,23 @@ unsafe fn work(shared: &Shared, generation: u64) {
         // SAFETY: `address` is the `TaskFn` that `WorkerPool::run` stored for
         // this generation, and the claim above makes it visible.
         let run: TaskFn = unsafe { std::mem::transmute::<usize, TaskFn>(address) };
+        let _done = TaskDone(shared);
         // SAFETY: the task index is claimed only once, so no other thread runs
         // this task; the caller of `WorkerPool::run` guarantees the rest.
         unsafe { run(data, task) };
-        shared.done.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Count a task as done when it ends, also when it panics: the audio thread
+/// waits for the count.
+struct TaskDone<'a>(&'a Shared);
+
+impl Drop for TaskDone<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.broken.store(true, Ordering::Relaxed);
+        }
+        self.0.done.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -324,6 +351,41 @@ mod tests {
         assert_eq!(pool.start_errors(), ["refused", "refused", "refused"]);
         let pool = WorkerPool::with_start(2, || Ok(())).unwrap();
         assert!(pool.start_errors().is_empty());
+    }
+
+    /// Panic on a worker thread. The calling thread does the task.
+    unsafe fn panic_on_a_worker(data: *mut (), task: usize) {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("sounder-worker"))
+        {
+            panic!("a broken task");
+        }
+        // SAFETY: as in `increment`.
+        unsafe { increment(data, task) };
+    }
+
+    #[test]
+    fn a_panic_in_a_task_does_not_hang_the_pool() {
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            let pool = WorkerPool::new(2).unwrap();
+            let mut counters = vec![0_u32; 64];
+            for _ in 0..50 {
+                let data = counters.as_mut_ptr().cast::<()>();
+                // SAFETY: as above.
+                unsafe { pool.run(counters.len(), data, panic_on_a_worker) };
+            }
+            // After the workers broke, the calling thread does all tasks.
+            for _ in 0..3 {
+                let data = counters.as_mut_ptr().cast::<()>();
+                // SAFETY: as above.
+                unsafe { pool.run(counters.len(), data, increment) };
+            }
+            let _ = done.send(counters.iter().all(|&c| c >= 3));
+        });
+        let result = finished.recv_timeout(Duration::from_secs(10));
+        assert_eq!(result, Ok(true));
     }
 
     #[test]
