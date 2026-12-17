@@ -43,6 +43,7 @@ pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
         // The plugin has the list: see `crate::instrument_model_params`.
         InstrumentKind::Plugin => &[],
         InstrumentKind::Rack => crate::rack::rack_params(),
+        InstrumentKind::External => &sounder_dsp::external::PARAMS,
     }
 }
 

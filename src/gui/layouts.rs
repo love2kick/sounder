@@ -161,6 +161,13 @@ const TUNER: Layout = &[("", &["Reference"])];
 
 const LOUDNESS: Layout = &[("", &["Target"])];
 
+const CONVOLUTION: Layout = &[("Space", &["Space", "Pre-delay"]), ("", &["Dry", "Wet"])];
+
+const EXTERNAL: Layout = &[
+    ("Audio input", &["Input", "Channels", "Gain"]),
+    ("Hardware", &["Latency"]),
+];
+
 const ARPEGGIATOR: Layout = &[(
     "",
     &["Style", "Rate", "Octaves", "Gate", "Swing", "Retrigger"],
@@ -267,6 +274,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
         DeviceKind::Loudness => LOUDNESS,
+        DeviceKind::Convolution => CONVOLUTION,
         DeviceKind::Arpeggiator => ARPEGGIATOR,
         DeviceKind::Chord => CHORD,
         DeviceKind::Scale => SCALE,
@@ -309,6 +317,7 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::Vocoder => &["Carrier", "Bands", "Mix"],
         DeviceKind::Tuner => &["Reference"],
         DeviceKind::Loudness => &["Target"],
+        DeviceKind::Convolution => &["Space", "Pre-delay", "Wet"],
         DeviceKind::Arpeggiator => &["Style", "Rate", "Octaves"],
         DeviceKind::Chord => &["Shift 1", "Shift 2", "Shift 3"],
         DeviceKind::Scale => &["Root", "Scale"],
@@ -332,6 +341,7 @@ pub fn main_instrument_params(kind: InstrumentKind) -> &'static [&'static str] {
         InstrumentKind::Synth2 => &["Filter 1 cutoff", "Filter 1 resonance", "Volume"],
         InstrumentKind::Sampler => &["Tune", "Release", "Volume"],
         InstrumentKind::Rack => &["Macro 1", "Macro 2", "Macro 3"],
+        InstrumentKind::External => &["Gain", "Latency"],
         InstrumentKind::Drums | InstrumentKind::Plugin => &[],
     }
 }
@@ -344,6 +354,7 @@ pub fn instrument_layout(kind: InstrumentKind) -> Option<Layout> {
         InstrumentKind::Synth => Some(SYNTH),
         InstrumentKind::Sampler => Some(SAMPLER),
         InstrumentKind::Rack => Some(RACK),
+        InstrumentKind::External => Some(EXTERNAL),
         InstrumentKind::Drums | InstrumentKind::Plugin | InstrumentKind::Synth2 => None,
     }
 }

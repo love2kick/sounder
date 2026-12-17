@@ -67,6 +67,7 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
         plugin: None,
         rack,
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     }
 }
 
@@ -160,7 +161,7 @@ impl Controller {
     }
 
     /// Change an instrument parameter without an undo step. Give the clamped value.
-    fn apply_instrument_param(
+    pub(super) fn apply_instrument_param(
         &mut self,
         track: TrackId,
         index: usize,
@@ -182,8 +183,19 @@ impl Controller {
             self.plugins
                 .sync_param(sounder_plugin::Owner::Instrument(track), index, value);
         }
+        // The input channels and the latency of an external instrument are parts of the graph.
+        let rebuild = instrument.kind == InstrumentKind::External
+            && matches!(
+                index,
+                sounder_dsp::external::INPUT
+                    | sounder_dsp::external::STEREO
+                    | sounder_dsp::external::LATENCY
+            );
         if instrument.kind == InstrumentKind::Rack {
             self.apply_macro(sounder_model::RackOwner::Instrument(track), index, value);
+        }
+        if rebuild {
+            self.rebuild_graph();
         }
         self.send(Command::SetInstrumentParam(track, index, value));
         self.touch_parameter(
@@ -242,8 +254,13 @@ impl Controller {
             .track(track)
             .and_then(|t| t.instrument.as_ref())
             .map(|i| i.kind);
+        let samples = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .map_or(0, |i| i.samples.len());
         match kind {
-            Some(InstrumentKind::Sampler) if index == 0 => Ok(()),
+            Some(InstrumentKind::Sampler) if index == 0 || index < samples => Ok(()),
             Some(InstrumentKind::Drums) if index < sounder_dsp::drums::PADS => Ok(()),
             Some(InstrumentKind::Drums) => Err(format!("Pad {} does not exist.", index + 1)),
             // The samples of an instrument rack belong to its chain samplers.

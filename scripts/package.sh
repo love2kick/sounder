@@ -35,6 +35,7 @@ cp "target/dist/sounder$exe" "$stage/"
 cp -R target/dist/plugins "$stage/plugins"
 cp -R presets "$stage/presets"
 cp -R demo "$stage/demo"
+cp -R impulses "$stage/impulses"
 cp README.md "$stage/"
 cp docs/user-guide.md "$stage/docs/"
 

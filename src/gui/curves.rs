@@ -56,6 +56,7 @@ pub fn has_curve(kind: DeviceKind) -> bool {
             | DeviceKind::Spectrum
             | DeviceKind::Tuner
             | DeviceKind::Loudness
+            | DeviceKind::Convolution
     )
 }
 
@@ -138,6 +139,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
                 actions.push(Action::ResetLoudness(Some(device.id)));
             }
         }
+        DeviceKind::Convolution => super::hardware::impulse(ui, controller, device, actions),
         _ => {}
     }
 }

@@ -160,6 +160,7 @@ fn rack_project(chains: usize) -> Project {
                         bypass: false,
                         plugin: None,
                         rack: None,
+                        impulse: None,
                     });
                 }
                 chain

@@ -412,6 +412,65 @@ async fn typed_tools_and_long_render_with_progress_and_cancel() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_midi_track_plays_another_track_and_new_kinds_add() {
+    let home = home("hardware");
+    let client = start(&home).await;
+
+    let keys = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let keys = keys["track"].as_u64().unwrap();
+    let layer = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "midi", "instrument": "external" }),
+    )
+    .await;
+    let layer = layer["track"].as_u64().unwrap();
+    ok(
+        &client,
+        "track_input",
+        json!({ "track": layer, "midi_from_track": keys }),
+    )
+    .await;
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["tracks"][1]["midi_from_track"], json!(keys), "{info}");
+    assert_eq!(
+        info["tracks"][1]["instrument"],
+        json!("External instrument")
+    );
+    // A cycle is refused.
+    let wrong = fails(
+        &client,
+        "track_input",
+        json!({ "track": keys, "midi_from_track": layer }),
+    )
+    .await;
+    assert!(wrong.contains("cycle"), "{wrong}");
+    ok(
+        &client,
+        "track_input",
+        json!({ "track": layer, "midi_from_track": 0 }),
+    )
+    .await;
+    let info = ok(&client, "project_info", json!({})).await;
+    assert!(info["tracks"][1].get("midi_from_track").is_none(), "{info}");
+
+    let added = ok(
+        &client,
+        "device_add",
+        json!({ "key": "effect:convolution", "track": keys }),
+    )
+    .await;
+    assert_eq!(
+        added["new_devices"][0]["name"],
+        json!("Convolution reverb"),
+        "{added}"
+    );
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn modulators_move_parameters_of_their_track() {
     let home = home("modulation");
     let client = start(&home).await;

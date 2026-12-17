@@ -172,12 +172,18 @@ pub fn show(
         return;
     }
     if instrument.kind == InstrumentKind::Sampler {
-        sample_zone(
-            ui,
-            track,
-            instrument.sample(0).and_then(|s| s.file.as_ref()),
-            actions,
-        );
+        if instrument.zones.is_empty() {
+            sample_zone(
+                ui,
+                track,
+                instrument.sample(0).and_then(|s| s.file.as_ref()),
+                actions,
+            );
+        }
+        super::hardware::zones(ui, track.id, instrument, actions);
+    }
+    if instrument.kind == InstrumentKind::External {
+        super::hardware::external(ui, controller, track.id, actions);
     }
 
     let id = track.id;
@@ -411,7 +417,7 @@ fn sample_zone(
     );
     let text = match file.and_then(|f| f.file_name()) {
         Some(name) => format!("Sample: {}", name.to_string_lossy()),
-        None => "Drop a sample here, or click to load".to_owned(),
+        None => "Drop a sample or a folder here, or click to load".to_owned(),
     };
     painter.text(
         rect.center(),

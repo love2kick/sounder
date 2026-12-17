@@ -51,12 +51,13 @@ use rtrb::Producer;
 use sounder_core::midi::MidiEvent;
 use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSignature};
 use sounder_dsp::{
-    DelayLine, DrumMachine, Instrument, Sampler, SmoothedValue, Synth, Synth2, TransportInfo,
+    DelayLine, DrumMachine, ExternalInstrument, Instrument, Sampler, SamplerZone, SmoothedValue,
+    Synth, Synth2, TransportInfo,
 };
 use sounder_model::{
     ChannelTarget, ClipId, Crossfade, DeviceId, ExternalInput, InstrumentKind, InstrumentModel,
     LaunchMode, MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent,
-    ReturnId, Tap, TimelineContent, TrackId,
+    ReturnId, SampleZone, Tap, TimelineContent, TrackId,
 };
 
 use crate::automation::{
@@ -137,6 +138,8 @@ pub(crate) struct InstrumentMeter {
     pub notes: bool,
     /// The processing time of the instrument and the clips of the track in nanoseconds.
     pub nanos: u64,
+    /// The display value of the instrument (see `Device::display_value`).
+    pub display: f32,
 }
 
 /// The instrument of a MIDI track in the render graph.
@@ -146,6 +149,8 @@ struct InstrumentNode {
     samples: Vec<usize>,
     /// The parameter values from the model.
     params: Vec<f32>,
+    /// The zones of a sampler from the model.
+    zones: Vec<SampleZone>,
     instrument: Box<dyn Instrument>,
 }
 
@@ -351,6 +356,18 @@ struct TrackNode {
     /// The channels of the input device that the track monitors, or `None`
     /// for MIDI tracks, group tracks and tracks with an audio input.
     device_input: Option<ExternalInput>,
+    /// The channels of the audio input device that an external instrument plays, or `None`.
+    instrument_device: Option<ExternalInput>,
+    /// The track whose MIDI this track plays (index in the graph), or `None`.
+    midi_source: Option<usize>,
+    /// Tells if another track plays the MIDI of this track.
+    routes_midi: bool,
+    /// The MIDI events of this block after the MIDI effects (frame, event), for other tracks.
+    routed: Vec<(usize, MidiEvent)>,
+    /// The MIDI events of the source track for this block (frame, event).
+    track_midi: Vec<(usize, MidiEvent)>,
+    /// The next event of `track_midi`.
+    track_midi_cursor: usize,
     /// The signal of the members and of the audio input for each frame of the block.
     /// Empty if the track gets no signal from other tracks.
     ext_in: Box<[(f32, f32)]>,
@@ -502,6 +519,18 @@ pub fn compile_with(
         .unwrap_or(0);
     let routing = Routing::new(project, &track_latencies, sample_rate);
     let master_latency = routing.master;
+    // The MIDI source track of each track. A routing with a cycle has none.
+    let midi_sources: Vec<Option<usize>> = project
+        .tracks()
+        .iter()
+        .map(|track| {
+            track
+                .midi_input
+                .track
+                .filter(|_| track.is_midi() && project.routing_levels().is_ok())
+                .and_then(|id| project.track_index(id))
+        })
+        .collect();
 
     let tracks = project
         .tracks()
@@ -633,6 +662,11 @@ pub fn compile_with(
                     .map(|_| DelayLine::new(master_latency as usize))
                     .collect(),
                 midi_events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+                midi_source: midi_sources[index],
+                routes_midi: midi_sources.contains(&Some(index)),
+                routed: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+                track_midi: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+                track_midi_cursor: 0,
                 midi_cursor: 0,
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
                 busy_nanos: 0,
@@ -644,6 +678,11 @@ pub fn compile_with(
                 members: route.members.clone().into_boxed_slice(),
                 audio_input: route.audio_input,
                 instrument_input,
+                instrument_device: track
+                    .instrument
+                    .as_ref()
+                    .filter(|i| i.kind == InstrumentKind::External)
+                    .map(|i| external_channels(&i.params)),
                 device_input: (!track.is_midi()
                     && !track.routing.group
                     && !track.routing.resample
@@ -806,7 +845,26 @@ fn instrument_node(
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
         InstrumentKind::Synth2 => Box::new(Synth2::new(rate, &model.params)),
-        InstrumentKind::Sampler => Box::new(Sampler::new(rate, &model.params, sample(0))),
+        InstrumentKind::Sampler if model.zones.is_empty() => {
+            Box::new(Sampler::new(rate, &model.params, sample(0)))
+        }
+        InstrumentKind::Sampler => {
+            let zones = model
+                .zones
+                .iter()
+                .filter_map(|zone| {
+                    Some(SamplerZone {
+                        sample: sample(zone.sample)?,
+                        keys: zone.keys,
+                        root: zone.root,
+                        velocities: zone.velocities,
+                        group: zone.group,
+                    })
+                })
+                .collect();
+            Box::new(Sampler::with_zones(rate, &model.params, zones))
+        }
+        InstrumentKind::External => Box::new(ExternalInstrument::new(rate, &model.params)),
         InstrumentKind::Drums => Box::new(Rack::drums(
             DrumMachine::new(rate, &model.params, std::array::from_fn(sample)),
             &model.pad_chains,
@@ -832,7 +890,20 @@ fn instrument_node(
             .map(|index| sample(index).map_or(0, |buffer| Arc::as_ptr(&buffer) as usize))
             .collect(),
         params: model.params.clone(),
+        zones: model.zones.clone(),
         instrument,
+    }
+}
+
+/// Give the input device channels of an external instrument from its parameter values.
+fn external_channels(params: &[f32]) -> ExternalInput {
+    use sounder_dsp::external::{INPUT, PARAMS, STEREO};
+    let value = |index: usize| {
+        PARAMS[index].clamp(params.get(index).copied().unwrap_or(PARAMS[index].default))
+    };
+    ExternalInput {
+        first: value(INPUT).round() as u16,
+        stereo: value(STEREO) >= 0.5,
     }
 }
 
@@ -998,6 +1069,7 @@ impl RenderGraph {
                 && node.kind == old_node.kind
                 && !matches!(node.kind, InstrumentKind::Drums | InstrumentKind::Rack)
                 && node.samples == old_node.samples
+                && node.zones == old_node.zones
                 && node.instrument.instance_key() == old_node.instrument.instance_key()
                 && node.instrument.latency() == old_node.instrument.latency()
             {
@@ -1367,6 +1439,7 @@ impl RenderGraph {
             let mut meter = std::mem::take(&mut track.instrument_meter);
             if let Some(node) = &track.instrument {
                 meter.voices = node.instrument.active_voices().min(usize::from(u16::MAX)) as u16;
+                meter.display = node.instrument.display_value();
             }
             report(track.id, meter);
         }
@@ -1883,6 +1956,13 @@ fn solo_kept(tracks: &[TrackNode], index: usize) -> bool {
 /// Runs on the audio thread between two levels. Does not allocate: the
 /// buffers move out of the track and back.
 fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
+    if let Some(source) = tracks[index].midi_source {
+        let mut events = std::mem::take(&mut tracks[index].track_midi);
+        events.clear();
+        // The capacity of both lists is the same: the copy does not allocate.
+        events.extend_from_slice(&tracks[source].routed);
+        tracks[index].track_midi = events;
+    }
     let mut external = std::mem::take(&mut tracks[index].ext_in);
     if let Some(block) = external.get_mut(..frames) {
         block.fill((0.0, 0.0));
@@ -1958,6 +2038,8 @@ impl TrackNode {
         let started = Instant::now();
         let input = context.input;
         let frames = input.transports.len().min(MAX_BLOCK);
+        self.routed.clear();
+        self.track_midi_cursor = 0;
         let mut next_input = input
             .midi_in
             .partition_point(|m| m.frame < input.frame_offset);
@@ -2064,10 +2146,20 @@ impl TrackNode {
             input.signature,
             &mut self.notes,
         );
+        while let Some(&(at, event)) = self.track_midi.get(self.track_midi_cursor) {
+            if at > frame {
+                break;
+            }
+            self.notes.push(event);
+            self.track_midi_cursor += 1;
+        }
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
         }
         for &event in self.notes.events() {
+            if self.routes_midi && self.routed.len() < TRACK_MIDI_OUT_CAPACITY {
+                self.routed.push((frame, event));
+            }
             if matches!(event, MidiEvent::NoteOn { .. }) {
                 self.instrument_meter.notes = true;
             }
@@ -2108,7 +2200,10 @@ impl TrackNode {
             }
             Some(node) if self.instrument_input => {
                 // The instrument takes the audio input: the input is not mixed in.
-                let external = self.ext_in.get(frame).copied().unwrap_or((0.0, 0.0));
+                let external = match self.instrument_device {
+                    Some(device) => input.device_frame(frame, device),
+                    None => self.ext_in.get(frame).copied().unwrap_or((0.0, 0.0)),
+                };
                 node.instrument.next_frame_input(external)
             }
             Some(node) => node.instrument.next_frame(),
@@ -2549,6 +2644,100 @@ mod tests {
         out
     }
 
+    /// Run the graph with a cable from the output to input channel 0 with a
+    /// delay of `delay` frames, in blocks of `block` frames. Give the frames.
+    fn run_loopback(
+        graph: &mut RenderGraph,
+        transport: &mut Transport,
+        frames: usize,
+        block: usize,
+        delay: usize,
+    ) -> Vec<f32> {
+        let (mut midi_out, _midi_rx) = rtrb::RingBuffer::new(16);
+        let mut out: Vec<f32> = Vec::with_capacity(frames);
+        while out.len() < frames {
+            let count = block.min(frames - out.len());
+            let start = out.len();
+            // The input of frame n is the output of frame n - delay: one channel.
+            let audio_in: Vec<f32> = (start..start + count)
+                .map(|n| n.checked_sub(delay).map_or(0.0, |m| out[m]))
+                .collect();
+            let transports: Vec<TransportFrame> = (0..count)
+                .map(|_| {
+                    let frame = TransportFrame {
+                        playing: transport.is_playing(),
+                        position: transport.position(),
+                        generation: transport.generation(),
+                        samples_per_tick: transport.samples_per_tick(),
+                        loop_start: transport.active_loop_start(),
+                        read_ahead: 0.0,
+                        tempo_generation: transport.tempo_generation(),
+                    };
+                    transport.step();
+                    frame
+                })
+                .collect();
+            let times = vec![0; count];
+            let input = BlockInput {
+                audio_in: &audio_in,
+                audio_channels: 1,
+                transports: &transports,
+                times: &times,
+                grid: None,
+                bar_origin: 0.0,
+                signature: transport.signature(),
+                midi_in: &[],
+                clock: &[],
+                clock_ports: 0,
+                frame_offset: 0,
+            };
+            let mut mix = vec![(0.0, 0.0); count];
+            graph.process_block(&input, &mut mix, &mut midi_out, None);
+            out.extend(mix.iter().map(|frame| frame.0));
+        }
+        out
+    }
+
+    #[test]
+    fn the_measure_of_an_external_instrument_finds_the_delay_of_a_cable() {
+        use sounder_dsp::external::{MEASURE, PARAMS, STEREO};
+        for delay in [256, 1_000, 4_800] {
+            let mut project = Project::new();
+            let mut params = sounder_dsp::param::defaults(&PARAMS);
+            params[STEREO] = 0.0;
+            let track = project.add_midi_track(
+                "hardware",
+                Some(InstrumentModel {
+                    kind: InstrumentKind::External,
+                    params,
+                    samples: Vec::new(),
+                    plugin: None,
+                    rack: None,
+                    pad_chains: Vec::new(),
+                    zones: Vec::new(),
+                }),
+            );
+            let mut graph = compile(&project, RATE);
+            let mut transport = playing_transport();
+            run_loopback(&mut graph, &mut transport, 1_024, 128, delay);
+            graph.set_instrument_param(track, MEASURE, 1.0);
+            run_loopback(&mut graph, &mut transport, 12_000, 128, delay);
+            let mut display = None;
+            graph.take_instrument_meters(|id, meter| {
+                if id == track {
+                    display = Some(meter.display);
+                }
+            });
+            let measured = display.unwrap() * RATE as f32 / 1000.0;
+            // The click goes out at the block start after the change: the measure
+            // is exact to one block.
+            assert!(
+                (measured - delay as f32).abs() <= 128.0,
+                "delay {delay}: measured {measured} frames"
+            );
+        }
+    }
+
     fn last(graph: &mut RenderGraph, transport: &mut Transport, frames: usize) -> f32 {
         run(graph, transport, frames).pop().unwrap()
     }
@@ -2811,6 +3000,7 @@ mod tests {
             plugin: None,
             rack: Some(Box::new(rack)),
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -2826,6 +3016,7 @@ mod tests {
                     plugin: None,
                     rack: None,
                     sidechain: None,
+                    impulse: None,
                 },
             )
             .unwrap();
@@ -3119,6 +3310,7 @@ mod tests {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -3152,7 +3344,9 @@ mod tests {
                 bypass: false,
                 plugin: None,
                 rack: None,
+                impulse: None,
             }]],
+            zones: Vec::new(),
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

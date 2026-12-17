@@ -587,6 +587,32 @@ const SPECTRUM: &[Preset] = &[("Init", &[])];
 const TUNER: &[Preset] = &[("Init", &[]), ("Baroque 415", &[("Reference", 415.0)])];
 
 /// The presets of the loudness meter: the target of the display.
+const CONVOLUTION: &[Preset] = &[
+    ("Init", &[]),
+    ("Small room", &[("Space", 0.0), ("Wet", 0.25)]),
+    (
+        "Vocal plate",
+        &[("Space", 1.0), ("Pre-delay", 20.0), ("Wet", 0.3)],
+    ),
+    (
+        "Big hall",
+        &[("Space", 2.0), ("Pre-delay", 30.0), ("Wet", 0.35)],
+    ),
+    (
+        "Send (full wet)",
+        &[("Space", 2.0), ("Dry", 0.0), ("Wet", 1.0)],
+    ),
+];
+
+const EXTERNAL: &[Preset] = &[
+    ("Init", &[]),
+    ("Mono synth", &[("Channels", 0.0)]),
+    (
+        "Stereo synth, inputs 3 and 4",
+        &[("Input", 2.0), ("Channels", 1.0)],
+    ),
+];
+
 const LOUDNESS: &[Preset] = &[
     ("Init", &[]),
     ("Streaming -14", &[("Target", -14.0)]),
@@ -647,6 +673,7 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
     vec![
         instrument(InstrumentKind::Synth, SYNTH),
         instrument(InstrumentKind::Sampler, SAMPLER),
+        instrument(InstrumentKind::External, EXTERNAL),
         device(DeviceKind::Eq, EQ),
         device(DeviceKind::Compressor, COMPRESSOR),
         device(DeviceKind::Gate, GATE),
@@ -677,6 +704,7 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         device(DeviceKind::Velocity, VELOCITY),
         device(DeviceKind::Random, RANDOM),
         device(DeviceKind::Loudness, LOUDNESS),
+        device(DeviceKind::Convolution, CONVOLUTION),
         device(DeviceKind::Lfo, LFO_MODULATOR),
         device(DeviceKind::EnvelopeFollower, FOLLOWER),
         device(DeviceKind::StepModulator, STEP_MODULATOR),
@@ -768,6 +796,7 @@ fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
         bypass: false,
         plugin: None,
         rack: None,
+        impulse: None,
     }
 }
 

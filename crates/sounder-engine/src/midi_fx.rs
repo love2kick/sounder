@@ -974,6 +974,7 @@ mod tests {
             bypass: false,
             plugin: None,
             rack: None,
+            impulse: None,
         }
     }
 

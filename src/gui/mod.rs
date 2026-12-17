@@ -28,6 +28,7 @@ mod drums;
 mod envelope;
 mod file;
 mod frame_stats;
+mod hardware;
 mod help;
 mod info;
 mod instrument;
@@ -215,6 +216,10 @@ enum DialogTarget {
     Sample(TrackId, usize),
     /// The sample of the sampler of a rack chain (track, chain index).
     ChainSample(TrackId, usize),
+    /// A folder of samples for the zones of a sampler.
+    SampleFolder(TrackId),
+    /// The impulse file of a convolution reverb.
+    Impulse(DeviceId),
     /// A drum kit file to load (`false`) or to save (`true`).
     Kit(TrackId, bool),
     /// A project file to open.
@@ -757,6 +762,14 @@ impl SounderApp {
                     .set_title("Load a sample")
                     .pick_file()
                     .map(|file| vec![file]),
+                DialogTarget::SampleFolder(_) => rfd::FileDialog::new()
+                    .set_title("Load a folder of samples: the file names give the notes (C3 or 60)")
+                    .pick_folder()
+                    .map(|folder| vec![folder]),
+                DialogTarget::Impulse(_) => dialog
+                    .set_title("Load an impulse response")
+                    .pick_file()
+                    .map(|file| vec![file]),
                 DialogTarget::Kit(_, save) => {
                     let kit = rfd::FileDialog::new()
                         .add_filter("Drum kit", &[crate::kit::KIT_EXTENSION]);
@@ -860,6 +873,14 @@ impl SounderApp {
             }
             DialogTarget::ChainSample(track, chain) => {
                 actions.push(Action::ChainSample(track, chain, first));
+                Ok(())
+            }
+            DialogTarget::SampleFolder(track) => {
+                actions.push(Action::LoadSampleFolder(track, first));
+                Ok(())
+            }
+            DialogTarget::Impulse(device) => {
+                actions.push(Action::Impulse(device, Some(first)));
                 Ok(())
             }
             DialogTarget::Kit(track, save) => {
@@ -2314,7 +2335,13 @@ impl eframe::App for SounderApp {
             drop_position.and_then(|position| instrument::sampler_at(&ctx, position))
             && !dropped.is_empty()
         {
-            actions.push(Action::LoadSample(dropped.remove(0), track, 0));
+            // A folder gives the zones of the sampler, a file its one sample.
+            let first = dropped.remove(0);
+            actions.push(if first.is_dir() {
+                Action::LoadSampleFolder(track, first)
+            } else {
+                Action::LoadSample(first, track, 0)
+            });
         }
         if !dropped.is_empty() {
             let slot = drop_position
@@ -2428,6 +2455,14 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenChainSampleDialog(track, chain) => {
                     self.open_file_dialog(&ctx, DialogTarget::ChainSample(track, chain));
+                    continue;
+                }
+                Action::OpenSampleFolderDialog(track) => {
+                    self.open_file_dialog(&ctx, DialogTarget::SampleFolder(track));
+                    continue;
+                }
+                Action::OpenImpulseDialog(device) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Impulse(device));
                     continue;
                 }
                 Action::OpenKitDialog(track, save) => {

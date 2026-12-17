@@ -612,7 +612,11 @@ impl Controller {
     }
 
     /// Start an import for a project load, or keep it for the next audio start.
-    fn start_project_import(&mut self, file: PathBuf, kind: ImportKind) -> Result<(), String> {
+    pub(super) fn start_project_import(
+        &mut self,
+        file: PathBuf,
+        kind: ImportKind,
+    ) -> Result<(), String> {
         match self.sample_rate() {
             Some(rate) => {
                 self.importer.start(file, kind, rate);

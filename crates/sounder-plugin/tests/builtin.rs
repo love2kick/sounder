@@ -79,6 +79,7 @@ fn builtin_instrument_plays_from_its_path() {
         plugin: Some(plugin),
         rack: None,
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     };
     let mut synth = host.instrument(TrackId(1), &model, RATE);
     synth.note_on(69, 100);

@@ -620,6 +620,34 @@ many saves.
 
 Result: date ____ · pass / fail · note ____
 
+### W-023 Sampler zones, track MIDI input and impulse drops
+
+Source: phase 72.
+
+Done by: automatic in part. `a_folder_of_samples_maps_the_notes_in_one_undo_step`,
+`a_track_plays_the_midi_of_another_track_after_its_midi_effects` and
+`an_impulse_file_belongs_to_a_convolution_reverb` do the edits in `cargo test`. A person
+does the dialogs, the drops and the hover texts.
+
+1. Make a folder with samples named by their notes, for example `piano_C3.wav`,
+   `piano_E3_v60.wav`, `piano_E3_v127.wav`, `piano_G3_1.wav`, `piano_G3_2.wav`.
+2. Add a Sampler to a MIDI track. Click "Load folder…" and select the folder. Also drop
+   the folder from the file manager on the sample zone of a second sampler.
+3. Point at each block of the zone map. Play C3, E3 soft and hard, and G3 four times.
+4. Add a second MIDI track with a synth. In its MIDI input menu ("In") select the first
+   track. Play the computer keyboard on the first track.
+5. In the menu of the first track, select the second track as the MIDI input.
+6. Add a "Convolution reverb" to a track. Open "Samples → impulses" in the browser and
+   drag "Room.wav" on the impulse row of the reverb. Click "Use the factory space".
+
+Expected: step 2 shows "Sampler: 5 zones" and a map with one block for each zone, the
+white line at the root. The hover names the file, the keys, the root and the velocities.
+G3 plays the two files in turn. In step 4 both tracks play: the second track plays the
+notes of the first one after its MIDI effects. Step 5 shows an error about a cycle and
+changes nothing. In step 6 the row shows "Impulse: Room.wav", then "Factory space: …".
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -983,6 +1011,28 @@ export and of the other meter are within 0.3 LU and 0.3 dB.
 
 Result: date ____ · pass / fail · note ____
 
+### L-017 Convolution reverb and sampler zones
+
+Source: phase 72.
+
+Done by: a person. `the_output_is_the_direct_convolution_one_block_later` checks the
+math and `zones_of_one_group_take_turns` the turns.
+
+1. Put a "Convolution reverb" on a return track. Send a drum track and a vocal to it.
+   Select each factory space (Room, Plate, Hall) with the Space knob while the demo plays.
+2. Turn Pre-delay from 0 to 100 ms, and Wet from 0 to 1.
+3. Drag `impulses/Hall.wav`, then an impulse file of your own, on the impulse row.
+4. Play a sampler with a folder of velocity layers and round-robin files.
+
+Expected: each space sounds like its name, the tail is smooth and has no clicks or
+metallic ringing. A change of the space gives a short gap (the device starts again). The
+pre-delay moves the start of the tail, the wet knob has no zipper noise. The dry signal
+stays in time with the other tracks (the latency of 512 frames is compensated). The
+sampler changes the sample with the velocity, the round-robin files alternate, and the
+pitch follows the root of each zone.
+
+Result: date ____ · pass / fail · note ____
+
 ## A: Audio hardware
 
 ### A-001 Real-time priority and worker threads
@@ -1125,6 +1175,29 @@ Done by: a person.
 Expected: the log shows about 30 frames per second ("Play frame rate" 30). The window
 thread uses less than 8 % of a core in each view. The waveforms, the meters and the strips
 look the same as before phase 68, also after the zoom and the scroll.
+
+Result: date ____ · pass / fail · note ____
+
+### A-010 External instrument with a loopback cable
+
+Source: phase 72.
+
+Done by: automatic in part. `the_measure_of_an_external_instrument_finds_the_delay_of_a_cable`
+measures a delay line in the graph. A person uses a real cable and a hardware synth.
+
+1. Connect the audio output 1 and 2 to the input 1 and 2 with a cable. Start Sounder on
+   this device.
+2. Add a MIDI track with "External instrument". Set Input 1, Channels Stereo. Click
+   "Measure". Turn the output down before the click if a speaker is on the output.
+3. Remove the cable. Connect a hardware synth: MIDI out of the computer to the synth, the
+   audio of the synth to input 1 and 2. Set the MIDI output ("Out") of the track to the
+   port of the synth.
+4. Record a MIDI clip on the track and play it with a drum loop.
+
+Expected: step 2 shows "Latency of the instrument: … ms" and the Latency knob takes the
+value, the round trip of the device (often 5 to 30 ms). Without the cable the message
+says that no click came back. In step 4 the synth plays in time with the drums, also in
+an export.
 
 Result: date ____ · pass / fail · note ____
 

@@ -297,6 +297,17 @@ impl Controller {
                     self.chain_name(ChainRef::InstrumentRack(track, chain)),
                 ));
             }
+            Place::Replace(Owner::Device(id))
+                if self
+                    .project
+                    .device(id)
+                    .is_some_and(|d| d.kind == DeviceKind::Convolution) =>
+            {
+                return Ok(DropPlan::new(
+                    format!("Use {file} as the impulse of the convolution reverb"),
+                    format!("{file} is the impulse"),
+                ));
+            }
             Place::Chain(..) | Place::RackChain(..) | Place::Replace(_) => {
                 return Err("Drop a sample on a track, a slot or a pad.".into());
             }

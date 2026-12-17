@@ -127,6 +127,10 @@ impl Controller {
             return Err("A MIDI channel is from 1 to 16.".into());
         }
         self.midi_track(track)?;
+        // Check the source track (a cycle) before the undo step.
+        let before = self.project.track(track).and_then(|t| t.midi_input.track);
+        self.project.set_midi_input_track(track, route.track)?;
+        self.project.set_midi_input_track(track, before)?;
         self.checkpoint("MIDI input", None);
         if let Some(model) = self.project.track_mut(track) {
             model.midi_input = route;

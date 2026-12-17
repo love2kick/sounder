@@ -49,6 +49,9 @@ pub struct Widget {
     pub rect: Rect,
     /// Tells if the widget takes input.
     pub enabled: bool,
+    /// Tells if the text is the value of the widget (a plain label, a text
+    /// field), not its name.
+    pub text: bool,
 }
 
 /// A tool call that waits for the tree or for its input frames.
@@ -140,13 +143,17 @@ impl egui::Plugin for UiDriver {
     }
 }
 
-/// Give the widgets with a label of a tree update, from the top left to the bottom right.
+/// Give the widgets with a label or a text of a tree update, from the top left to the bottom right.
 fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
     let mut widgets: Vec<Widget> = update
         .nodes
         .iter()
         .filter_map(|(_, node)| {
-            let label = node.label().filter(|l| !l.trim().is_empty())?;
+            // A plain egui label keeps its text in the value, not in the label.
+            let named = node.label().filter(|l| !l.trim().is_empty());
+            let label = named
+                .or_else(|| node.value())
+                .filter(|l| !l.trim().is_empty())?;
             let bounds = node.bounds()?;
             Some(Widget {
                 label: label.to_owned(),
@@ -156,6 +163,7 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
                     Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
                 ),
                 enabled: !node.is_disabled(),
+                text: named.is_none(),
             })
         })
         .collect();
@@ -230,9 +238,11 @@ fn point(widgets: &[Widget], place: &UiPlace) -> Result<(Pos2, String), String> 
                 .collect();
             let widget = match place.index {
                 Some(index) => found.get(index).copied(),
+                // A widget that takes input before a plain text with the same words.
                 None => found
                     .iter()
-                    .find(|w| w.label.to_lowercase() == text)
+                    .find(|w| w.label.to_lowercase() == text && !w.text)
+                    .or_else(|| found.iter().find(|w| w.label.to_lowercase() == text))
                     .or(found.first())
                     .copied(),
             };
@@ -422,6 +432,7 @@ mod tests {
             role: "Button".into(),
             rect: Rect::from_min_size(Pos2::new(x, 10.0), egui::vec2(20.0, 10.0)),
             enabled: true,
+            text: false,
         }
     }
 

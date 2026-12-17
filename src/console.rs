@@ -2172,7 +2172,7 @@ pub fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
             .map(Some)
             .ok_or_else(|| {
                 format!(
-                    "`{value}` is not an instrument. Type synth, classic, sampler, drums, rack or none."
+                    "`{value}` is not an instrument. Type synth, classic, sampler, drums, rack, external or none."
                 )
             }),
     }

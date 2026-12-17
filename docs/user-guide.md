@@ -1543,6 +1543,44 @@ Sampler parameters: Root, Tune, Attack, Decay, Sustain, Release, Volume. The
 sampler has 16 voices. The sample plays one time. A sample longer than the
 stream threshold is not accepted.
 
+Sampler zones: one sampler can play many samples. Click "Load folder…" in the
+sampler box, or drop a folder from the file manager on its sample zone. The file
+names give the zones:
+
+- The note of the sample: a note name (`piano_C3.wav`, `bass_F#1.wav`, middle C
+  is C3) or a MIDI number (`harp_60.wav`).
+- The velocity: `v` and the highest velocity of the sample (`piano_C3_v60.wav`
+  plays the velocities 1 to 60, `piano_C3_v127.wav` the rest).
+- Files with the same note and velocity take turns (round robin):
+  `snare_D1_1.wav`, `snare_D1_2.wav`.
+
+A file without a note is not used. Each note plays the sample of the nearest
+root, at the pitch of the note. The zone map shows keys from left to right and
+velocities from the bottom to the top: point at a block to see its file. "One
+sample" removes the zones. The Root knob applies only without zones.
+
+### External instrument
+
+The external instrument plays a hardware synth like a built-in instrument. The
+notes go out through the MIDI output of the track ("Out" in the track routing).
+The sound of the synth comes back on the audio input: "Input" is the first
+channel (0 is channel 1), "Channels" is Mono or Stereo, "Gain" sets the level.
+
+"Latency" is the delay of the hardware in milliseconds: Sounder delays the other
+tracks by it, so the synth plays in time. To measure it, connect a cable from
+the audio output to the input channels of the instrument and click "Measure":
+a click goes out and Sounder sets the latency that it measures. Turn the
+speakers down first. The value is the delay of the audio path. Add the delay of
+the synth itself if its manual gives one.
+
+### MIDI from another track
+
+A MIDI track can play the notes of another MIDI track: select the track in the
+MIDI input menu ("In") of the track routing. The track gets the notes after the
+MIDI effects of the source track: clips, the keyboard and the arpeggiator of
+the source. Two tracks with one input play two instruments from one keyboard
+(layers). A route back to the source (a cycle) is refused.
+
 ### Drum machine
 
 The drum machine is a built-in instrument with 16 pads. Add it with
@@ -1946,6 +1984,21 @@ gain into the limiter), "Glue" (the glue threshold) and "Air" (the high
 shelf). Put it on the master, play the loudest part and turn "Loudness" until
 the integrated value is near the target. The limiter ceiling is a sample
 peak: the true peak can be some tenths of a dB higher.
+
+### Convolution reverb
+
+The convolution reverb plays the signal through an impulse response: the sound
+of a real room, a plate or a hall. Without a file the "Space" knob selects a
+factory space (Room, Plate, Hall). To use a file, click the impulse row of the
+device, or drag an audio file from the browser on it. "Samples → impulses" in
+the browser has the factory spaces as files. "Use the factory space" removes the
+file. The impulse can be 10 s long at most.
+
+Parameters: Space, Pre-delay (0 to 250 ms before the reverb), Dry and Wet. The
+device delays its output by 512 frames, and Sounder compensates it like the
+lookahead of a compressor. A change of the Space knob or of the file starts the
+device again: the tail stops. The project keeps the path of an impulse file. A
+collect does not copy it.
 
 ### Play an instrument
 
@@ -3241,7 +3294,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
 | `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo and the warp mode. `project_info` gives `warp_bpm` and `warp_mode` of each audio clip. |
-| `track_input` | Set the input monitor of a track, or record the master output on an audio track (resampling). |
+| `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |

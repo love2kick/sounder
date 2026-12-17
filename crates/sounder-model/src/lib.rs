@@ -21,6 +21,7 @@ pub mod steps;
 pub mod takes;
 pub mod timeline;
 pub mod transform;
+pub mod zones;
 
 pub use automation::{
     AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE,
@@ -32,7 +33,7 @@ pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,
-    MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SamplerSample,
+    MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SampleZone, SamplerSample,
     controls_from_recording, humanize_notes, legato_notes, notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};

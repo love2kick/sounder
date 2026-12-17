@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.external",
+    name: "Stereo synth, inputs 3 and 4",
+    state: Some("SW5wdXQgPSAyCkNoYW5uZWxzID0gMQo="),
+)

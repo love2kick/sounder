@@ -166,12 +166,18 @@ pub struct MidiInputRoute {
     /// to its note. The channel setting is ignored.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mpe: bool,
+    /// The source track of the MIDI (version 14 and later), or `None` for the
+    /// MIDI ports. The track plays the notes of the source track after its
+    /// MIDI effects, and no port input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<TrackId>,
 }
 
 impl MidiInputRoute {
     /// Tell if a message from the port `port` on the channel `channel` goes to the track.
     pub fn accepts(&self, port: &str, channel: u8) -> bool {
-        self.port.as_deref().is_none_or(|p| p == port)
+        self.track.is_none()
+            && self.port.as_deref().is_none_or(|p| p == port)
             && (self.mpe || self.channel.is_none_or(|c| c == channel))
     }
 }
@@ -817,6 +823,7 @@ impl Project {
             .audio_input
             .map(|input| input.track)
             .into_iter()
+            .chain(track.midi_input.track)
             .chain(
                 std::iter::once(&track.devices)
                     .chain(
@@ -933,6 +940,51 @@ impl Project {
                 track.routing.resample = false;
             }
         })
+    }
+
+    /// Let a MIDI track play the MIDI of another track (after the MIDI effects
+    /// of that track), or the MIDI ports again (`None`).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a track does not exist, a track is not a MIDI
+    /// track, the source is the track itself, or the change makes a cycle.
+    /// Then nothing changes.
+    pub fn set_midi_input_track(
+        &mut self,
+        id: TrackId,
+        source: Option<TrackId>,
+    ) -> Result<(), String> {
+        self.touch();
+        let index = self
+            .track_index(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        if !self.tracks[index].is_midi() {
+            return Err("Only a MIDI track can play the MIDI of another track.".to_owned());
+        }
+        if let Some(source) = source {
+            if source == id {
+                return Err("A track cannot play its own MIDI.".to_owned());
+            }
+            let track = self
+                .track(source)
+                .ok_or_else(|| format!("Track {source} is gone. Select another track."))?;
+            if !track.is_midi() {
+                return Err(format!(
+                    "Track \"{}\" is an audio track. Select a MIDI track.",
+                    track.name
+                ));
+            }
+        }
+        let before = self.tracks[index].midi_input.track;
+        self.tracks[index].midi_input.track = source;
+        if let Err(name) = self.routing_levels() {
+            self.tracks[index].midi_input.track = before;
+            return Err(format!(
+                "The MIDI routing makes a cycle through track \"{name}\"."
+            ));
+        }
+        Ok(())
     }
 
     /// Let an audio track take the master output as its input (resampling),
@@ -1587,6 +1639,7 @@ impl Project {
             bypass: false,
             plugin,
             rack: kind.is_rack().then(Box::default),
+            impulse: None,
         };
         let position = if kind.is_midi() {
             midi_effect_count(chain)
@@ -1650,6 +1703,19 @@ impl Project {
             .chain(self.returns.iter().map(|r| &r.devices))
             .chain(std::iter::once(&self.master_devices))
             .find_map(|list| find_device(list, id))
+    }
+
+    /// Give the impulse files of all convolution reverbs, also in rack chains and pad chains.
+    pub fn impulse_files(&self) -> Vec<PathBuf> {
+        let tracks = self.tracks.iter().flat_map(|t| {
+            std::iter::once(&t.devices)
+                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
+        });
+        tracks
+            .chain(self.returns.iter().map(|r| &r.devices))
+            .chain(std::iter::once(&self.master_devices))
+            .flat_map(|list| crate::rack::impulse_files(list))
+            .collect()
     }
 
     /// The device with the ID `id`, for a change.
@@ -1835,6 +1901,7 @@ impl Project {
                     chains: vec![chain],
                     ..RackModel::default()
                 })),
+                impulse: None,
             },
         );
         self.next_device += 1;
@@ -2470,6 +2537,7 @@ mod tests {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         }
     }
 

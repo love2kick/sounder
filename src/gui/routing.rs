@@ -1,19 +1,21 @@
 //! The MIDI controls of a MIDI track: arm, monitor, input route and output route.
 
 use eframe::egui::{Button, ComboBox, RichText, Ui};
-use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackModel};
+use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackId, TrackModel};
 
 use super::actions::Action;
 use crate::controller::{Controller, KEYBOARD_PORT_NAME};
 use crate::gui::info::Hint;
 
-/// The names of the open MIDI ports, for the route menus.
+/// The names of the open MIDI ports and of the MIDI tracks, for the route menus.
 #[derive(Debug, Clone, Default)]
 pub struct PortNames {
     /// The open input ports.
     pub inputs: Vec<String>,
     /// The open output ports.
     pub outputs: Vec<String>,
+    /// The MIDI tracks (ID and name): a track can play the MIDI of another track.
+    pub tracks: Vec<(TrackId, String)>,
 }
 
 impl PortNames {
@@ -29,6 +31,13 @@ impl PortNames {
                 .midi_output_ports()
                 .into_iter()
                 .map(|p| p.name)
+                .collect(),
+            tracks: controller
+                .project()
+                .tracks()
+                .iter()
+                .filter(|t| t.is_midi())
+                .map(|t| (t.id, t.name.clone()))
                 .collect(),
         }
     }
@@ -151,7 +160,17 @@ fn input_route(
     actions: &mut Vec<Action>,
 ) {
     let route = &track.midi_input;
-    let port_text = route.port.as_deref().unwrap_or("All ports");
+    let source_name = route.track.map(|id| {
+        ports
+            .tracks
+            .iter()
+            .find(|(t, _)| *t == id)
+            .map_or_else(|| format!("Track {id}"), |(_, name)| name.clone())
+    });
+    let port_text = match &source_name {
+        Some(name) => name.as_str(),
+        None => route.port.as_deref().unwrap_or("All ports"),
+    };
     ui.horizontal(|ui| {
         ui.label("In");
         ComboBox::from_id_salt(("midi in", track.id.0))
@@ -162,13 +181,28 @@ fn input_route(
                     .chain(ports.inputs.iter().map(String::as_str));
                 let choices = std::iter::once(None).chain(names.map(Some));
                 for port in choices {
-                    let selected = route.port.as_deref() == port;
+                    let selected = route.track.is_none() && route.port.as_deref() == port;
                     if ui
                         .selectable_label(selected, port.unwrap_or("All ports"))
                         .clicked()
                     {
                         let new = MidiInputRoute {
                             port: port.map(str::to_owned),
+                            track: None,
+                            ..route.clone()
+                        };
+                        actions.push(Action::MidiInputRoute(track.id, new));
+                    }
+                }
+                let sources = ports.tracks.iter().filter(|(id, _)| *id != track.id);
+                for (id, name) in sources {
+                    if ui
+                        .selectable_label(route.track == Some(*id), name.as_str())
+                        .hint("Play the notes of this track, after its MIDI effects")
+                        .clicked()
+                    {
+                        let new = MidiInputRoute {
+                            track: Some(*id),
                             ..route.clone()
                         };
                         actions.push(Action::MidiInputRoute(track.id, new));

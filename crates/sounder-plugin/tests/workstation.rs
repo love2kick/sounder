@@ -38,6 +38,7 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         plugin: Some(plugin),
         rack: None,
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     }
 }
 

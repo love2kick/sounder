@@ -41,6 +41,7 @@ mod drop_plan;
 mod drums;
 mod edits;
 mod feedback;
+mod hardware;
 mod load;
 #[cfg(test)]
 mod message_style;
@@ -238,6 +239,8 @@ pub struct Controller {
     edits: edits::EditState,
     /// The track with the note repeat on and the step length in ticks.
     note_repeat: Option<(TrackId, f64)>,
+    /// The latency measures of external instruments and the loads of impulse files.
+    hardware: hardware::HardwareState,
 }
 
 impl Controller {
@@ -284,6 +287,7 @@ impl Controller {
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
             note_repeat: None,
+            hardware: hardware::HardwareState::default(),
         };
         controller.keep_transport_values();
         controller
@@ -1332,6 +1336,7 @@ impl Controller {
             self.send(Command::SwapGraph(graph));
         }
         self.refresh_warp();
+        self.load_impulses();
     }
 
     fn read_engine_status(&mut self) {
@@ -1341,6 +1346,7 @@ impl Controller {
         let mut recorded = Vec::new();
         let mut finished = Vec::new();
         let mut sessions = Vec::new();
+        let mut displays = Vec::new();
         let mut timings = Vec::new();
         let mut stops = false;
         let mut tempo_changed = false;
@@ -1377,7 +1383,10 @@ impl Controller {
                     self.load.tracks.insert(track, load);
                 }
                 Status::Device(id, status) => self.feedback.device(id, status),
-                Status::Instrument(track, status) => self.feedback.instrument(track, status),
+                Status::Instrument(track, status) => {
+                    self.feedback.instrument(track, status);
+                    displays.push((track, status.display));
+                }
                 Status::Scene(scene) => self.scenes.status = scene,
                 Status::Transport(tempo, signature) => {
                     self.settings.tempo = tempo;
@@ -1407,6 +1416,9 @@ impl Controller {
         for block in timings {
             self.keep_timing(block);
             self.follow_take_position(block.position);
+        }
+        for (track, display) in displays {
+            self.measured(track, display);
         }
         for (track, lane) in sessions {
             self.capture_session(track, &lane);
@@ -1456,7 +1468,10 @@ impl Controller {
             Err(error) => {
                 if matches!(
                     kind,
-                    ImportKind::Open | ImportKind::Sample(..) | ImportKind::ReloadSample(..)
+                    ImportKind::Open
+                        | ImportKind::Sample(..)
+                        | ImportKind::ReloadSample(..)
+                        | ImportKind::Impulse
                 ) {
                     self.notice(
                         NoticeKind::Error,
@@ -1478,6 +1493,10 @@ impl Controller {
         if let ImportKind::Sample(track, index) | ImportKind::ReloadSample(track, index) = kind {
             let user = matches!(kind, ImportKind::Sample(..));
             self.set_sample(track, index, path, audio, user);
+            return;
+        }
+        if let ImportKind::Impulse = kind {
+            self.set_impulse_audio(&path, audio);
             return;
         }
         if let ImportKind::Preview = kind {
@@ -1651,7 +1670,10 @@ impl Controller {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
             }
-            ImportKind::Sample(..) | ImportKind::ReloadSample(..) | ImportKind::Preview => return,
+            ImportKind::Sample(..)
+            | ImportKind::ReloadSample(..)
+            | ImportKind::Preview
+            | ImportKind::Impulse => return,
         };
 
         match self.sample_rate() {

@@ -665,15 +665,19 @@ pub enum InstrumentKind {
     Plugin,
     /// A rack of parallel instrument chains. [`InstrumentModel::rack`] has the chains.
     Rack,
+    /// A hardware synth: the notes go out through the MIDI output of the
+    /// track, the sound comes back on two channels of the audio input.
+    External,
 }
 
 impl InstrumentKind {
     /// All built-in kinds, in the order of the menu.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Synth2,
         Self::Sampler,
         Self::Drums,
         Self::Rack,
+        Self::External,
         Self::Synth,
     ];
 
@@ -689,12 +693,42 @@ impl InstrumentKind {
             Self::Drums => "drums",
             Self::Plugin => "plugin",
             Self::Rack => "instrumentrack",
+            Self::External => "external",
         }
     }
 
     /// Read a lower-case name (see [`InstrumentKind::label`]).
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.label() == text)
+    }
+}
+
+/// One zone of a sampler: a sample, the keys and the velocities that play it.
+///
+/// A sampler without zones plays sample 0 on all keys. With zones, a note
+/// plays the first zone that has its key and its velocity. Zones with the
+/// same keys, the same velocities and the same `group` above 0 take turns
+/// (round robin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampleZone {
+    /// The index of the sample in [`InstrumentModel::samples`].
+    pub sample: usize,
+    /// The lowest and the highest key, from 0 to 127.
+    pub keys: (u8, u8),
+    /// The key that plays the sample at its original speed.
+    pub root: u8,
+    /// The lowest and the highest velocity, from 1 to 127.
+    pub velocities: (u8, u8),
+    /// The round-robin group: 0 for none.
+    #[serde(default)]
+    pub group: u8,
+}
+
+impl SampleZone {
+    /// Tell if the zone plays a note with this key and velocity.
+    pub fn plays(&self, key: u8, velocity: u8) -> bool {
+        (self.keys.0..=self.keys.1).contains(&key)
+            && (self.velocities.0..=self.velocities.1).contains(&velocity)
     }
 }
 
@@ -725,6 +759,8 @@ pub struct InstrumentModel {
     /// The effect chain of each drum machine pad. The list can be shorter
     /// than the number of pads: the missing pads have no chain.
     pub pad_chains: Vec<Vec<DeviceModel>>,
+    /// The zones of a sampler (see [`SampleZone`]). Empty: sample 0 on all keys.
+    pub zones: Vec<SampleZone>,
 }
 
 impl InstrumentModel {
@@ -782,6 +818,7 @@ impl InstrumentModel {
             (None, InstrumentKind::Drums) => "Drum machine",
             (None, InstrumentKind::Plugin) => "Plugin",
             (None, InstrumentKind::Rack) => "Instrument rack",
+            (None, InstrumentKind::External) => "External instrument",
         }
     }
 }

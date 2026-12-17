@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Vocal plate",
+    state: Some("U3BhY2UgPSAxClByZS1kZWxheSA9IDIwCldldCA9IDAuMwo="),
+)

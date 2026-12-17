@@ -78,6 +78,8 @@ pub enum DeviceKind {
     Tuner,
     /// Shows the loudness (LUFS), the loudness range and the true peak of the signal.
     Loudness,
+    /// A reverb from an impulse response: a file ([`DeviceModel::impulse`]) or a factory space.
+    Convolution,
     /// An external plugin. [`DeviceModel::plugin`] names it.
     Plugin,
     /// A MIDI effect: plays the held notes one after the other.
@@ -108,7 +110,7 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     /// All built-in audio effects and the modulators, in the order of the menu.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -128,6 +130,7 @@ impl DeviceKind {
         Self::GrainDelay,
         Self::BeatRepeat,
         Self::Reverb,
+        Self::Convolution,
         Self::Vocoder,
         Self::Utility,
         Self::Spectrum,
@@ -213,6 +216,7 @@ impl DeviceKind {
             Self::Spectrum => "spectrum",
             Self::Tuner => "tuner",
             Self::Loudness => "loudness",
+            Self::Convolution => "convolution",
             Self::Plugin => "plugin",
             Self::Arpeggiator => "arp",
             Self::Chord => "chord",
@@ -256,6 +260,7 @@ impl DeviceKind {
             Self::Spectrum => "Spectrum",
             Self::Tuner => "Tuner",
             Self::Loudness => "Loudness meter",
+            Self::Convolution => "Convolution reverb",
             Self::Plugin => "Plugin",
             Self::Arpeggiator => "Arpeggiator",
             Self::Chord => "Chord",
@@ -305,6 +310,10 @@ pub struct DeviceModel {
     /// The targets of a modulator (see [`DeviceKind::is_modulator`]). Empty for other kinds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modulation: Vec<ModulationTarget>,
+    /// The impulse response file of a convolution reverb (version 14 and
+    /// later), or `None` for the factory space of its "Space" parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impulse: Option<std::path::PathBuf>,
 }
 
 /// One target of a modulator: a parameter of the same channel and an amount.

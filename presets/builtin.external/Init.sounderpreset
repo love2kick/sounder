@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.external",
+    name: "Init",
+    state: Some(""),
+)

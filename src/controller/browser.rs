@@ -230,6 +230,14 @@ impl Controller {
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
                 return self.load_chain_sample(track, chain, path);
             }
+            Place::Replace(Owner::Device(id))
+                if self
+                    .project
+                    .device(id)
+                    .is_some_and(|d| d.kind == DeviceKind::Convolution) =>
+            {
+                return self.set_impulse(id, Some(path));
+            }
             Place::Chain(..)
             | Place::RackChain(..)
             | Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {

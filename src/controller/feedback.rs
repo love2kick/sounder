@@ -276,6 +276,7 @@ mod tests {
             voices: 0,
             notes: false,
             load: 0.0,
+            display: 0.0,
         };
         controller.feedback.instrument(track, quiet);
         assert!(!controller.midi_activity(track));

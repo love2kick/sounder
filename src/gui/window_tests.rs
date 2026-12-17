@@ -173,6 +173,14 @@ fn drag(harness: &mut Harness<'static, SounderApp>, from: Pos2, to: Pos2) {
     play(harness, ui_driver::drag_events(from, to, Modifiers::NONE));
 }
 
+/// Search the browser for `text` (Ctrl+F, then the text).
+fn find_in_browser(harness: &mut Harness<'static, SounderApp>, text: &str) {
+    press_key(harness, Key::F, Modifiers::COMMAND);
+    type_text(harness, text);
+    press_key(harness, Key::Escape, Modifiers::NONE);
+    frames(harness, 2);
+}
+
 /// Type `text` into the widget with the keyboard focus.
 fn type_text(harness: &mut Harness<'static, SounderApp>, text: &str) {
     play(
@@ -377,6 +385,9 @@ fn browser_drag_of_an_effect_to_a_track_header_adds_it() {
             .map_or(0, |t| t.devices.len())
     };
     let before = count(&harness);
+    // The search puts the row of the EQ at the top of the list: in the full
+    // list it is the last visible row.
+    find_in_browser(&mut harness, "EQ");
     let from = rects_of(&harness, "EQ")[0].center();
     // The header of the first track: right of its drag handle.
     let handle = rects_of(&harness, "Drag the track to a new position")[0];
@@ -699,6 +710,50 @@ fn agent_tab_goes_through_all_views() {
     }
 }
 
+/// W-023: the device panel shows the impulse row of a convolution reverb and
+/// the measure of an external instrument.
+#[test]
+fn device_panel_shows_the_impulse_and_the_measure() {
+    use crate::controller::{DeviceChoice, InstrumentChoice, NewTrack};
+    let mut harness = window();
+    let track = {
+        let controller = harness.state_mut().controller.as_mut().unwrap();
+        let track = controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::External))),
+                None,
+            )
+            .unwrap();
+        controller
+            .insert_device(
+                sounder_engine::ChannelTarget::Track(track),
+                None,
+                &DeviceChoice::Builtin(sounder_engine::DeviceKind::Convolution),
+            )
+            .unwrap();
+        track
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    frames(&mut harness, 4);
+    assert!(shows_text(&harness, "Factory space: Hall"));
+    assert!(!rects_of(&harness, "Measure").is_empty());
+}
+
+/// Quick win of the v5.4 review: `ui_find` also finds the texts of plain labels.
+#[test]
+fn agent_window_tools_find_plain_labels() {
+    use serde_json::json;
+    let mut harness = window();
+    let Answer::Json(found) = agent_call(&mut harness, "ui_find", json!({ "label": "underruns" }))
+    else {
+        panic!("ui_find gives JSON");
+    };
+    assert!(found["count"].as_u64().unwrap() >= 1, "{found}");
+}
+
 /// The MCP window tools: find a widget, click it, press keys and drag.
 #[test]
 fn agent_window_tools_find_click_press_and_drag() {
@@ -726,6 +781,7 @@ fn agent_window_tools_find_click_press_and_drag() {
 
     harness.state_mut().view = View::Session;
     frames(&mut harness, 2);
+    find_in_browser(&mut harness, "EQ");
     let handle = rects_of(&harness, "Drag the track to a new position")[0];
     let to = handle.right_center() + egui::vec2(40.0, 0.0);
     let before = controller(&harness)

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.external",
+    name: "Mono synth",
+    state: Some("Q2hhbm5lbHMgPSAwCg=="),
+)

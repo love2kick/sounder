@@ -69,6 +69,7 @@ impl Controller {
             bypass: false,
             plugin,
             rack: kind.is_rack().then(Box::default),
+            impulse: None,
         };
         let id = self
             .project

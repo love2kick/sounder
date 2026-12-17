@@ -385,7 +385,13 @@ only if `SOUNDER_WINDOWS` names it.
    the instrument (`Instrument::control` for controller values) and to the
    output route (port, channel) with the output time of the frame. The MIDI
    clock messages join the output in time order.
-6. Controllers with a MIDI learn connection go only to the UI thread.
+6. A track with a source track in its input route (`midi_input.track`)
+   takes the events of the source after its MIDI effects, and no port input.
+   The source keeps its events of the block in a list with a fixed capacity.
+   The play level of the target track is above the level of the source (see
+   `Project::routing_levels`), so the source processes the block first, and
+   `gather_inputs` copies the list without an allocation. A cycle is refused.
+7. Controllers with a MIDI learn connection go only to the UI thread.
 
 ### Time model
 
@@ -612,6 +618,26 @@ limit: a first test with `alsa:null` (a device that never waits) got
   kind, parameter values and bypass. That is the saved state of a device.
   A plugin reference (`PluginRef`) also keeps the favorite parameters, as
   CLAP parameter IDs, so a new plugin version with other indices keeps them.
+- Instruments and hardware (phase 72):
+  - The sampler plays zones (`sounder_model::SampleZone`): a sample, keys,
+    a root, velocities and a round-robin group. `sounder_model::zones` maps a
+    folder by the file names. A voice keeps its zone, and a stolen voice gets
+    the new zone after its fast release.
+  - The external instrument (`sounder_dsp::external`) gives the device input
+    channels of its parameters as its output, and reports its latency
+    parameter, so the graph compensates it. A change of its `Measure` counter
+    sends one click and counts the frames until the input passes 0.1. The
+    result reaches the controller as the display value of the instrument
+    status. The input, the channels and the latency are parts of the graph:
+    a change makes a new graph.
+  - The convolution reverb (`sounder_dsp::effects::convolution`) is a
+    uniformly partitioned overlap-save convolution: parts of 512 frames, one
+    complex FFT of 1024 points for both channels (left real, right
+    imaginary), a frequency-domain delay line and one inverse FFT for each
+    block. Its latency is 512 frames. The hall (340 parts) uses about 4 % of
+    one core in a release build. The controller imports impulse files into
+    `sounder_engine::impulses()` at the engine rate, then makes a new graph.
+    A device with a file that is not loaded yet is silent.
 - A copy of a device (duplicate, paste, a move to another channel) is a new
   device with a new ID: the plugin host starts a new instance with the saved
   state. A graph swap moves a device state only inside the same chain, so a
@@ -1165,6 +1191,12 @@ the test program `sounder-plugin-host`.
   return track plays while other return tracks are soloed. A channel of an
   older file is not solo safe. A version 12 build cannot open a version 13
   file.
+- Version 14 (phase 72) adds the zones of a sampler (`zones` of the
+  instrument: a sample index, the keys, the root, the velocities and a
+  round-robin group), the instrument kind `External`, the source track of a
+  MIDI input (`midi_input.track`), and the device kind `Convolution` with an
+  impulse file (`impulse`, an absolute path). An instrument without zones plays
+  sample 0 on all keys. A version 13 build cannot open a version 14 file.
 
 ### Offline render and export
 

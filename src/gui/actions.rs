@@ -211,6 +211,18 @@ pub enum Action {
     LoadSample(PathBuf, TrackId, usize),
     /// Remove the sample of a sampler (index 0) or of a drum pad.
     ClearSample(TrackId, usize),
+    /// Open the folder dialog for the zones of the sampler of a track.
+    OpenSampleFolderDialog(TrackId),
+    /// Map the audio files of a folder to the zones of the sampler of a track.
+    LoadSampleFolder(TrackId, PathBuf),
+    /// Set the zones of the sampler of a track (an empty list: one sample on all keys).
+    SampleZones(TrackId, Vec<sounder_model::SampleZone>),
+    /// Measure the latency of the external instrument of a track.
+    MeasureLatency(TrackId),
+    /// Set the impulse file of a convolution reverb, or its factory space (`None`).
+    Impulse(DeviceId, Option<PathBuf>),
+    /// Open the file dialog for the impulse file of a convolution reverb.
+    OpenImpulseDialog(DeviceId),
     /// Play a drum pad (track, pad, velocity), or end it (velocity 0).
     PreviewPad(TrackId, usize, u8),
     /// Turn the note repeat of a track on with a step length in ticks, or off (`None`).
@@ -616,6 +628,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::OpenFileDialog
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(..)
+        | Action::OpenSampleFolderDialog(..)
+        | Action::OpenImpulseDialog(..)
         | Action::OpenChainSampleDialog(..)
         | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
@@ -775,6 +789,12 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::InstrumentScope(track) => controller.set_instrument_scope(track),
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
+        Action::LoadSampleFolder(track, folder) => {
+            controller.load_sample_folder(track, &folder)?;
+        }
+        Action::SampleZones(track, zones) => controller.set_sample_zones(track, zones)?,
+        Action::MeasureLatency(track) => controller.measure_latency(track)?,
+        Action::Impulse(device, file) => controller.set_impulse(device, file)?,
         Action::ClearSample(track, index) => controller.clear_sample(track, index)?,
         Action::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
         Action::NoteRepeat(track, rate) => controller.set_note_repeat(track, rate)?,

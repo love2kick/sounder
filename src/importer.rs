@@ -52,6 +52,8 @@ pub enum ImportKind {
     ReloadSample(TrackId, usize),
     /// Play the audio once through the preview voice of the engine (the browser).
     Preview,
+    /// Keep the audio as the impulse of the convolution reverbs with this file.
+    Impulse,
     /// Put the audio into all clips and slots of the file: a project load.
     /// The clips have placeholder audio and the settings from the project file.
     Open,

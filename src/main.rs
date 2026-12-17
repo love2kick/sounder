@@ -13,6 +13,7 @@ mod demo;
 mod factory_presets;
 mod gui;
 mod importer;
+mod impulses;
 mod job_queue;
 mod kit;
 mod mcp;

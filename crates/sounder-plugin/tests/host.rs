@@ -258,6 +258,7 @@ fn missing_plugin_passes_signal_and_keeps_its_state() {
         bypass: false,
         plugin: Some(unknown_plugin()),
         rack: None,
+        impulse: None,
     };
     let mut effect = host.effect(&model, RATE);
     assert_eq!(effect.process(0.3, -0.2), (0.3, -0.2));

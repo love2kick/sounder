@@ -122,6 +122,7 @@ impl ChainInstrument {
             plugin: self.plugin.clone(),
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         }
     }
 
@@ -279,6 +280,20 @@ pub fn sidechains(list: &[DeviceModel]) -> Vec<crate::routing::Sidechain> {
         .collect()
 }
 
+/// Give the impulse files of the convolution reverbs in `list` and in the racks in it.
+pub fn impulse_files(list: &[DeviceModel]) -> Vec<std::path::PathBuf> {
+    list.iter()
+        .flat_map(|device| {
+            let nested = device
+                .rack
+                .iter()
+                .flat_map(|rack| &rack.chains)
+                .flat_map(|chain| impulse_files(&chain.devices));
+            device.impulse.clone().into_iter().chain(nested)
+        })
+        .collect()
+}
+
 /// Remove the side-chain inputs from the track `track` in `list` and in the racks in it.
 pub fn remove_sidechains(list: &mut [DeviceModel], track: crate::TrackId) {
     for device in list {
@@ -368,6 +383,7 @@ mod tests {
             bypass: false,
             plugin: None,
             rack: rack.map(Box::new),
+            impulse: None,
         }
     }
 

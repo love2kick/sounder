@@ -41,7 +41,7 @@ mod workers;
 
 pub use automation::instrument_params;
 pub use clip::{ClipPlayer, TransportFrame};
-pub use devices::{device_latency, device_params, param_changes_latency};
+pub use devices::{Impulse, device_latency, device_params, impulses, param_changes_latency};
 pub use engine::{
     BlockStatus, Command, DeviceStatus, Engine, EngineHandle, EngineSettings, InstrumentStatus,
     MAX_FREQUENCY, MIN_FREQUENCY, Status, ToneParams,

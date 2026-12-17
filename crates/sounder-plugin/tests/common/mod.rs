@@ -40,6 +40,7 @@ pub fn device(host: &mut PluginHost, id: u32, plugin_id: &str) -> DeviceModel {
         bypass: false,
         plugin: Some(plugin),
         rack: None,
+        impulse: None,
     }
 }
 
@@ -55,5 +56,6 @@ pub fn instrument(host: &mut PluginHost, plugin_id: &str) -> InstrumentModel {
         plugin: Some(plugin),
         rack: None,
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     }
 }

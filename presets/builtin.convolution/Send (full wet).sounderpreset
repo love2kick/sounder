@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Send (full wet)",
+    state: Some("U3BhY2UgPSAyCkRyeSA9IDAKV2V0ID0gMQo="),
+)

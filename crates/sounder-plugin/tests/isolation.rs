@@ -77,6 +77,7 @@ fn device(host: &mut PluginHost, id: u32, plugin_id: &str, isolated: bool) -> De
         bypass: false,
         plugin: Some(plugin),
         rack: None,
+        impulse: None,
     }
 }
 
@@ -261,6 +262,7 @@ fn isolated_instrument_takes_the_audio_input_of_its_track() {
         plugin: Some(plugin),
         rack: None,
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     };
     let owner = Owner::Instrument(TrackId(1));
     let mut instrument = host.instrument(TrackId(1), &model, RATE);

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Big hall",
+    state: Some("U3BhY2UgPSAyClByZS1kZWxheSA9IDMwCldldCA9IDAuMzUK"),
+)

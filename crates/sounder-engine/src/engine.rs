@@ -265,6 +265,9 @@ pub struct InstrumentStatus {
     pub notes: bool,
     /// The processing time of the instrument and the clips as a part of the audio time.
     pub load: f32,
+    /// The display value of the instrument: the last latency measure of an
+    /// external instrument in ms (-1 before a result, -2 for no signal), else 0.
+    pub display: f32,
 }
 
 /// The status of the engine after one block.
@@ -876,6 +879,7 @@ impl Engine {
                             voices: meter.voices,
                             notes: meter.notes,
                             load: load(meter.nanos),
+                            display: meter.display,
                         },
                     ));
                 });
@@ -1801,6 +1805,7 @@ mod tests {
                 plugin: None,
                 rack: None,
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -1983,6 +1988,7 @@ mod tests {
                 plugin: None,
                 rack: None,
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             }),
         );
         project.track_mut(track).unwrap().armed = true;
@@ -2162,6 +2168,7 @@ mod tests {
             port: Some("keys".into()),
             channel: Some(2),
             mpe: false,
+            track: None,
         };
         track.midi_output = Some(MidiOutputRoute {
             port: Some("synth".into()),
@@ -2201,6 +2208,74 @@ mod tests {
                 velocity: 100
             }
         );
+    }
+
+    #[test]
+    fn a_track_plays_the_midi_of_another_track_after_its_midi_effects() {
+        let mut project = synth_project();
+        // Track 1 takes the keys and adds a fifth with its chord effect.
+        let chord = sounder_model::DeviceModel {
+            id: sounder_model::DeviceId(50),
+            kind: sounder_model::DeviceKind::Chord,
+            params: vec![7.0, 0.0, 0.0],
+            bypass: false,
+            plugin: None,
+            rack: None,
+            sidechain: None,
+            modulation: Vec::new(),
+            impulse: None,
+        };
+        project.track_mut(TrackId(1)).unwrap().devices.push(chord);
+        let layer = project.add_midi_track(
+            "layer",
+            project.track(TrackId(1)).unwrap().instrument.clone(),
+        );
+        project
+            .set_midi_input_track(layer, Some(TrackId(1)))
+            .unwrap();
+        project.track_mut(layer).unwrap().midi_output = Some(MidiOutputRoute {
+            port: Some("synth".into()),
+            channel: 0,
+            mpe: false,
+        });
+        // A cycle back to track 1 is refused.
+        assert!(
+            project
+                .set_midi_input_track(TrackId(1), Some(layer))
+                .is_err()
+        );
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let mut graph = crate::graph::compile(&project, 48_000);
+        graph.set_midi_ports(&["keys".into()], &["synth".into()]);
+        engine.set_graph(graph);
+        let mut input = handle.take_midi_input().unwrap();
+        let mut output = handle.take_midi_output().unwrap();
+        input.push(note_on(995 * MS, 60)).unwrap();
+        block_at(&mut engine, 1_000 * MS);
+        let pitches: Vec<u8> = drain(&mut output)
+            .into_iter()
+            .filter_map(|m| match m.message {
+                crate::midi::MidiMessage::NoteOn { pitch, .. } => Some(pitch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pitches,
+            [60, 67],
+            "the layer track plays the notes of the chord"
+        );
+        // The instrument of the layer track plays too.
+        for n in 1..40 {
+            block_at(&mut engine, (1_000 + n * 2) * MS);
+        }
+        let voices = std::iter::from_fn(|| handle.pop_status())
+            .filter_map(|status| match status {
+                Status::Instrument(id, status) if id == layer => Some(status.voices),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        assert!(voices >= 2, "voices {voices}");
     }
 
     #[test]

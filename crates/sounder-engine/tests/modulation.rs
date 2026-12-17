@@ -78,6 +78,7 @@ fn synth_with_lfo(amount: f32) -> Project {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         }),
     );
     let note = Note {

@@ -1,8 +1,13 @@
-//! A simple polyphonic sampler: one sample, the pitch from the note, an ADSR envelope.
+//! A polyphonic sampler: samples in zones, the pitch from the note, an ADSR envelope.
 //!
 //! The root note plays the sample at its original speed. Each semitone above
 //! or below changes the speed by a factor of 2^(1/12). The sample plays one
 //! time: a voice stops at the sample end.
+//!
+//! Without zones the sampler plays one sample on all keys with the root of
+//! the [`ROOT`] parameter. With zones (see [`Zone`]) a note plays the first
+//! zone that has its key and its velocity. Zones with the same keys, the same
+//! velocities and the same group above 0 take turns (round robin).
 
 use std::sync::Arc;
 
@@ -51,12 +56,70 @@ pub const PARAMS: [ParamInfo; 7] = [
     ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels),
 ];
 
+/// The number of round-robin groups. A higher group number wraps.
+const GROUPS: usize = 16;
+
+/// One zone of the sampler: a sample, the keys and the velocities that play it.
+#[derive(Debug, Clone)]
+pub struct Zone {
+    /// The sample.
+    pub sample: Arc<AudioBuffer>,
+    /// The lowest and the highest key.
+    pub keys: (u8, u8),
+    /// The key that plays the sample at its original speed.
+    pub root: u8,
+    /// The lowest and the highest velocity.
+    pub velocities: (u8, u8),
+    /// The round-robin group: 0 for none.
+    pub group: u8,
+}
+
+impl Zone {
+    fn plays(&self, key: u8, velocity: u8) -> bool {
+        (self.keys.0..=self.keys.1).contains(&key)
+            && (self.velocities.0..=self.velocities.1).contains(&velocity)
+    }
+
+    /// Tell if two zones take turns: the same keys, velocities and group.
+    fn turns_with(&self, other: &Self) -> bool {
+        self.group > 0
+            && self.group == other.group
+            && self.keys == other.keys
+            && self.velocities == other.velocities
+    }
+}
+
+/// Give the zone that a note plays: the first zone with the key and the
+/// velocity, or the next zone of its round-robin set. `turns` has one
+/// counter for each group and moves on.
+fn pick_zone(zones: &[Zone], turns: &mut [u32; GROUPS], key: u8, velocity: u8) -> Option<usize> {
+    let first = zones.iter().position(|z| z.plays(key, velocity))?;
+    let zone = &zones[first];
+    if zone.group == 0 {
+        return Some(first);
+    }
+    let count = zones.iter().filter(|z| z.turns_with(zone)).count();
+    let turn = &mut turns[usize::from(zone.group) % GROUPS];
+    let n = *turn as usize % count;
+    *turn = turn.wrapping_add(1);
+    zones
+        .iter()
+        .enumerate()
+        .filter(|(_, z)| z.turns_with(zone))
+        .nth(n)
+        .map(|(index, _)| index)
+}
+
 /// One sampler voice.
 #[derive(Debug, Clone, Copy)]
 struct SamplerVoice {
     state: NoteState,
     /// The read position in the sample, in frames.
     position: f64,
+    /// The zone that the voice plays.
+    zone: usize,
+    /// The zone of a note that waits for the fast release of this stolen voice.
+    next_zone: usize,
 }
 
 impl Voice for SamplerVoice {
@@ -70,6 +133,7 @@ impl Voice for SamplerVoice {
 
     fn reset(&mut self) {
         self.position = 0.0;
+        self.zone = self.next_zone;
     }
 
     const RETRIGGER_IN_PLACE: bool = false;
@@ -77,7 +141,11 @@ impl Voice for SamplerVoice {
 
 /// The sampler. See the module documentation.
 pub struct Sampler {
-    sample: Option<Arc<AudioBuffer>>,
+    zones: Vec<Zone>,
+    /// Tells if the zones come from the zone list. Else zone 0 is the one sample
+    /// on all keys with the root of the parameter.
+    zoned: bool,
+    turns: [u32; GROUPS],
     params: [f32; PARAMS.len()],
     voices: [SamplerVoice; VOICES],
     clock: u64,
@@ -91,6 +159,26 @@ impl Sampler {
     ///
     /// The sample must have the same sample rate. Without a sample, the sampler is silent.
     pub fn new(sample_rate: f32, values: &[f32], sample: Option<Arc<AudioBuffer>>) -> Self {
+        let zones = sample
+            .map(|sample| Zone {
+                sample,
+                keys: (0, 127),
+                root: 60,
+                velocities: (0, 127),
+                group: 0,
+            })
+            .into_iter()
+            .collect();
+        Self::make(sample_rate, values, zones, false)
+    }
+
+    /// Make a sampler with zones. The samples must have the sample rate of the
+    /// sampler. Without zones, the sampler is silent.
+    pub fn with_zones(sample_rate: f32, values: &[f32], zones: Vec<Zone>) -> Self {
+        Self::make(sample_rate, values, zones, true)
+    }
+
+    fn make(sample_rate: f32, values: &[f32], zones: Vec<Zone>, zoned: bool) -> Self {
         let params: [f32; PARAMS.len()] = std::array::from_fn(|i| {
             PARAMS[i].clamp(values.get(i).copied().unwrap_or(PARAMS[i].default))
         });
@@ -104,10 +192,14 @@ impl Sampler {
         let voice = SamplerVoice {
             state: NoteState::new(amp),
             position: 0.0,
+            zone: 0,
+            next_zone: 0,
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         Self {
-            sample,
+            zones,
+            zoned,
+            turns: [0; GROUPS],
             voices: [voice; VOICES],
             clock: 0,
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
@@ -129,8 +221,17 @@ impl Instrument for Sampler {
     }
 
     fn note_on(&mut self, pitch: u8, velocity: u8) {
-        if self.sample.is_some() {
-            instrument::note_on(&mut self.voices, &mut self.clock, pitch, velocity);
+        let Some(zone) = pick_zone(&self.zones, &mut self.turns, pitch, velocity) else {
+            return;
+        };
+        instrument::note_on(&mut self.voices, &mut self.clock, pitch, velocity);
+        let clock = self.clock;
+        if let Some(voice) = self.voices.iter_mut().find(|v| v.state.age == clock) {
+            // A stolen voice plays its old zone until the fast release ends.
+            voice.next_zone = zone;
+            if voice.state.pending.is_none() {
+                voice.zone = zone;
+            }
         }
     }
 
@@ -151,11 +252,10 @@ impl Instrument for Sampler {
 
     fn next_frame(&mut self) -> (f32, f32) {
         let volume = self.volume.next_value();
-        let Some(sample) = &self.sample else {
+        if self.zones.is_empty() {
             return (0.0, 0.0);
-        };
-        let frames = sample.frames() as f64;
-        let root = f64::from(self.params[ROOT]) - f64::from(self.params[TUNE]) / 100.0;
+        }
+        let tune = f64::from(self.params[TUNE]) / 100.0;
         let bend = f64::from(self.expression.next_semitones());
 
         let mut out = (0.0, 0.0);
@@ -164,6 +264,14 @@ impl Instrument for Sampler {
             if voice.state.amp.is_idle() {
                 continue;
             }
+            let zone = &self.zones[voice.zone.min(self.zones.len() - 1)];
+            let sample = &zone.sample;
+            let frames = sample.frames() as f64;
+            let root = if self.zoned {
+                f64::from(zone.root)
+            } else {
+                f64::from(self.params[ROOT])
+            } - tune;
             if voice.position >= frames - 1.0 {
                 // The sample ended. The end fade already brought the level to 0.
                 voice.state.amp.reset();
@@ -276,6 +384,83 @@ mod tests {
             .fold(0.0, f32::max);
         // The sine moves at most 0.5 * 2 * pi / 100 = 0.032 for each sample.
         assert!(max_step < 0.035, "max step {max_step}");
+    }
+
+    /// A sine sample with `period` samples for each cycle, one second long.
+    fn sine(period: f32) -> Arc<AudioBuffer> {
+        let samples = (0..48_000)
+            .map(|n| (std::f32::consts::TAU * n as f32 / period).sin() * 0.5)
+            .collect();
+        Arc::new(AudioBuffer::new(48_000, vec![samples]))
+    }
+
+    fn zone(
+        sample: Arc<AudioBuffer>,
+        keys: (u8, u8),
+        root: u8,
+        velocities: (u8, u8),
+        group: u8,
+    ) -> Zone {
+        Zone {
+            sample,
+            keys,
+            root,
+            velocities,
+            group,
+        }
+    }
+
+    /// Give the cycles of the first 0.25 s after a note.
+    fn cycles_of_note(sampler: &mut Sampler, pitch: u8, velocity: u8) -> usize {
+        sampler.release_all();
+        render(sampler, 24_000);
+        sampler.note_on(pitch, velocity);
+        let cycles = rising_zero_crossings(&render(sampler, 12_000));
+        sampler.note_off(pitch);
+        cycles
+    }
+
+    #[test]
+    fn a_note_plays_the_zone_of_its_key_and_velocity() {
+        // Low keys: 480 Hz at the root. High keys, soft: 240 Hz. High keys, hard: 960 Hz.
+        let zones = vec![
+            zone(sine(100.0), (0, 59), 48, (1, 127), 0),
+            zone(sine(200.0), (60, 127), 72, (1, 63), 0),
+            zone(sine(50.0), (60, 127), 72, (64, 127), 0),
+        ];
+        let mut sampler = Sampler::with_zones(RATE, &defaults(&PARAMS), zones);
+        assert!((119..=121).contains(&cycles_of_note(&mut sampler, 48, 100)));
+        assert!((59..=61).contains(&cycles_of_note(&mut sampler, 72, 40)));
+        assert!((239..=241).contains(&cycles_of_note(&mut sampler, 72, 100)));
+        // An octave below the root of the low zone halves its pitch.
+        assert!((59..=61).contains(&cycles_of_note(&mut sampler, 36, 100)));
+    }
+
+    #[test]
+    fn zones_of_one_group_take_turns() {
+        let zones = vec![
+            zone(sine(100.0), (0, 127), 60, (1, 127), 1),
+            zone(sine(50.0), (0, 127), 60, (1, 127), 1),
+        ];
+        let mut sampler = Sampler::with_zones(RATE, &defaults(&PARAMS), zones);
+        let turns: Vec<usize> = (0..4)
+            .map(|_| cycles_of_note(&mut sampler, 60, 100))
+            .collect();
+        let low = |c: usize| (119..=121).contains(&c);
+        let high = |c: usize| (239..=241).contains(&c);
+        assert!(
+            low(turns[0]) && high(turns[1]) && low(turns[2]) && high(turns[3]),
+            "{turns:?}"
+        );
+    }
+
+    #[test]
+    fn a_note_outside_all_zones_is_silent() {
+        let zones = vec![zone(sine(100.0), (60, 72), 60, (1, 127), 0)];
+        let mut sampler = Sampler::with_zones(RATE, &defaults(&PARAMS), zones);
+        sampler.note_on(40, 100);
+        assert_eq!(sampler.active_voices(), 0);
+        assert!(render(&mut sampler, 1_000).iter().all(|&s| s == 0.0));
     }
 
     #[test]

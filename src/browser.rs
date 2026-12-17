@@ -307,6 +307,8 @@ pub struct ScanInput {
     pub user_presets: Option<PathBuf>,
     /// The demo folder: its kits and audio files.
     pub demo: Option<PathBuf>,
+    /// The folder of the factory impulses (see [`crate::impulses`]).
+    pub impulses: Option<PathBuf>,
     /// The user folders of the settings.
     pub folders: Vec<PathBuf>,
 }
@@ -325,6 +327,7 @@ impl ScanInput {
             factory_presets: presets::factory_root(),
             user_presets: presets::user_root(),
             demo: crate::demo::find_dir(),
+            impulses: crate::impulses::find_dir(),
             folders,
         }
     }
@@ -414,6 +417,15 @@ pub fn scan(input: &ScanInput) -> Catalog {
             }
         }
     }
+    // The impulses show as the folder "impulses" of the samples.
+    if let Some(impulses) = &input.impulses {
+        let root = impulses.parent().unwrap_or(impulses);
+        for file in files(impulses) {
+            if let Some(entry) = file_entry(&file, root, Category::Samples) {
+                entries.push(entry);
+            }
+        }
+    }
     for (index, folder) in input.folders.iter().enumerate() {
         for file in files(folder) {
             if let Some(entry) = file_entry(&file, folder, Category::Folder(index)) {
@@ -461,6 +473,7 @@ pub fn instrument_name(kind: InstrumentKind) -> &'static str {
         InstrumentKind::Drums => "Drum machine",
         InstrumentKind::Plugin => "Plugin",
         InstrumentKind::Rack => "Instrument rack",
+        InstrumentKind::External => "External instrument",
     }
 }
 
@@ -473,10 +486,15 @@ fn instrument_detail(kind: InstrumentKind) -> &'static str {
         InstrumentKind::Synth => {
             "The first synth: two oscillators, one filter. Old projects use it"
         }
-        InstrumentKind::Sampler => "Plays one sample at the pitch of each note",
+        InstrumentKind::Sampler => {
+            "Plays samples at the pitch of each note, in zones of keys and velocities"
+        }
         InstrumentKind::Drums => "16 pads with samples or drum voices, and a step view",
         InstrumentKind::Plugin => "A CLAP instrument",
         InstrumentKind::Rack => "Parallel chains of synths and effects, with key zones and macros",
+        InstrumentKind::External => {
+            "A hardware synth: notes out through a MIDI port, sound back on the audio input"
+        }
     }
 }
 
@@ -488,6 +506,7 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
         DeviceKind::Reverb => "Room and hall reverb",
+        DeviceKind::Convolution => "Reverb from an impulse file or a factory space",
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
         DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",
@@ -735,11 +754,12 @@ mod tests {
             factory_presets: presets::factory_root(),
             user_presets: None,
             demo: crate::demo::find_dir(),
+            impulses: None,
             folders: Vec::new(),
         };
         let catalog = scan(&input);
         // The racks are in the lists too.
-        assert_eq!(catalog.category(Category::Instruments).count(), 5);
+        assert_eq!(catalog.category(Category::Instruments).count(), 6);
         assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
         assert_eq!(
             catalog.category(Category::AudioEffects).count(),
@@ -810,6 +830,7 @@ mod tests {
         fs::write(root.join(".hidden/x.wav"), b"").unwrap();
         fs::write(root.join("Mine.sounderkit"), b"").unwrap();
         let catalog = scan(&ScanInput {
+            impulses: None,
             folders: vec![root.clone()],
             ..ScanInput::default()
         });

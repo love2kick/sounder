@@ -62,6 +62,11 @@
 //!     no targets. All new fields have defaults.
 //! 13. Solo safe: mixer channels have a `solo_safe` switch. A channel of an
 //!     older file is not solo safe. The new field has a default.
+//! 14. Instruments and hardware: samplers have zones (`zones`: a sample, the
+//!     keys, the root, the velocities and a round-robin group), the
+//!     instrument kind `External`, MIDI input routes from another track
+//!     (`midi_input.track`), and the device kind `Convolution` with an
+//!     impulse file (`impulse`). All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -75,7 +80,9 @@ use crate::automation::AutomationLane;
 use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::DeviceModel;
 use crate::mapping::{KeyMapping, MidiMapping};
-use crate::midi::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SamplerSample};
+use crate::midi::{
+    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleZone, SamplerSample,
+};
 use crate::plugin::PluginRef;
 use crate::project::{
     ChannelModel, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnModel, SendModel,
@@ -96,7 +103,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 13;
+pub const FORMAT_VERSION: u32 = 14;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -284,6 +291,9 @@ pub struct InstrumentFile {
     /// The effect chain of each drum pad (version 6 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pad_chains: Vec<Vec<DeviceModel>>,
+    /// The zones of a sampler (version 14 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<SampleZone>,
 }
 
 /// A track in a project file.
@@ -539,6 +549,7 @@ impl ProjectFile {
                         plugin: instrument.plugin.clone(),
                         rack: instrument.rack.clone(),
                         pad_chains: instrument.pad_chains.clone(),
+                        zones: instrument.zones.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -746,6 +757,7 @@ impl ProjectFile {
                         plugin: instrument.plugin,
                         rack: instrument.rack,
                         pad_chains: instrument.pad_chains,
+                        zones: instrument.zones,
                     }
                 });
                 TrackModel {
@@ -1224,6 +1236,7 @@ mod tests {
                 plugin: None,
                 rack: None,
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             }),
         );
         let id = project.new_clip_id();
@@ -1366,6 +1379,7 @@ mod tests {
                 plugin: Some(plugin.clone()),
                 rack: None,
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             }),
         );
         let device = project
@@ -1570,6 +1584,70 @@ mod tests {
     }
 
     #[test]
+    fn zones_routes_and_impulses_round_trip_and_version_13_files_have_none() {
+        let mut project = Project::new();
+        let source = project.add_midi_track("keys", None);
+        let sampler = project.add_midi_track(
+            "piano",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Sampler,
+                params: Vec::new(),
+                samples: vec![Some(SamplerSample {
+                    buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 4]])),
+                    file: Some(PathBuf::from("/samples/C3.wav")),
+                })],
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: vec![SampleZone {
+                    sample: 0,
+                    keys: (0, 72),
+                    root: 60,
+                    velocities: (1, 100),
+                    group: 2,
+                }],
+            }),
+        );
+        project.set_midi_input_track(sampler, Some(source)).unwrap();
+        let reverb = project
+            .add_device(
+                ChannelTarget::Track(sampler),
+                DeviceKind::Convolution,
+                Vec::new(),
+            )
+            .unwrap();
+        project.device_mut(reverb).unwrap().impulse = Some(PathBuf::from("/ir/hall.wav"));
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let track = loaded.project.track(sampler).unwrap();
+        assert_eq!(track.instrument.as_ref().unwrap().zones[0].keys, (0, 72));
+        assert_eq!(track.instrument.as_ref().unwrap().zones[0].group, 2);
+        assert_eq!(track.midi_input.track, Some(source));
+        assert_eq!(
+            loaded.project.device(reverb).unwrap().impulse,
+            Some(PathBuf::from("/ir/hall.wav"))
+        );
+
+        // A version 13 file has none of the new fields.
+        let mut plain = Project::new();
+        plain.add_midi_track("keys", None);
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 13");
+        assert!(
+            !text.contains("zones") && !text.contains("impulse"),
+            "{text}"
+        );
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        assert_eq!(loaded.project.tracks()[0].midi_input.track, None);
+    }
+
+    #[test]
     fn modulator_targets_round_trip_and_version_11_devices_have_none() {
         let mut project = Project::new();
         let track = project.add_track("t");
@@ -1765,6 +1843,7 @@ mod tests {
             port: Some("Keyboard".into()),
             channel: Some(9),
             mpe: false,
+            track: None,
         };
         track.monitor = Monitor::In;
         track.midi_output = Some(MidiOutputRoute {
@@ -1957,6 +2036,7 @@ mod tests {
                     bypass: true,
                     plugin: None,
                     rack: None,
+                    impulse: None,
                 },
             )
             .unwrap();
@@ -2003,6 +2083,7 @@ mod tests {
                     ..RackModel::default()
                 })),
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

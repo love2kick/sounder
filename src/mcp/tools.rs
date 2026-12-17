@@ -91,7 +91,8 @@ pub struct TrackAddArgs {
     /// The kind of the track.
     pub kind: TrackKind,
     /// The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,
-    /// `rack`, or a browser key such as `plugin:org.sounder.mono`.
+    /// `rack`, `external` (a hardware synth on a MIDI port and an audio input), or a browser
+    /// key such as `plugin:org.sounder.mono`.
     pub instrument: Option<String>,
     /// The name of the track.
     pub name: Option<String>,
@@ -243,7 +244,7 @@ pub struct BrowserArgs {
 #[serde(deny_unknown_fields)]
 pub struct DeviceAddArgs {
     /// The browser key of the item (from `browser_search`), for example `effect:reverb`,
-    /// `instrument:drums` or `preset:...`.
+    /// `effect:convolution`, `instrument:drums`, `instrument:external` or `preset:...`.
     pub key: String,
     /// The track. An instrument replaces the instrument of a MIDI track.
     pub track: Option<u32>,
@@ -672,6 +673,9 @@ pub struct TrackInputArgs {
     pub monitor: Option<MonitorMode>,
     /// `true`: an audio track records the master output (resampling). `false` stops it.
     pub resample_master: Option<bool>,
+    /// A MIDI track plays the notes of this MIDI track, after its MIDI effects (two
+    /// instruments from one keyboard). 0 plays the MIDI ports again.
+    pub midi_from_track: Option<u32>,
 }
 
 /// The input of `chain_instrument`.
@@ -855,7 +859,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<TrackInputArgs>(
             "track_input",
-            "Set when a track plays its input (monitor), or let an armed audio track record the master output (resampling).",
+            "Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track.",
         ),
         tool::<ChainInstrumentArgs>(
             "chain_instrument",

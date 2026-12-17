@@ -298,6 +298,7 @@ impl BrowserUi {
             factory_presets: crate::presets::factory_root(),
             user_presets: crate::presets::user_root(),
             demo: crate::demo::find_dir(),
+            impulses: crate::impulses::find_dir(),
             folders: settings.user_folders.clone(),
         };
         let (sender, receiver) = mpsc::channel();

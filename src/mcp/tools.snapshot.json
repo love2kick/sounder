@@ -206,7 +206,7 @@
       "description": "The input of `track_add`.",
       "properties": {
         "instrument": {
-          "description": "The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,\n`rack`, or a browser key such as `plugin:org.sounder.mono`.",
+          "description": "The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,\n`rack`, `external` (a hardware synth on a MIDI port and an audio input), or a browser\nkey such as `plugin:org.sounder.mono`.",
           "type": [
             "string",
             "null"
@@ -656,7 +656,7 @@
           ]
         },
         "key": {
-          "description": "The browser key of the item (from `browser_search`), for example `effect:reverb`,\n`instrument:drums` or `preset:...`.",
+          "description": "The browser key of the item (from `browser_search`), for example `effect:reverb`,\n`effect:convolution`, `instrument:drums`, `instrument:external` or `preset:...`.",
           "type": "string"
         },
         "pad": {
@@ -1749,7 +1749,7 @@
   },
   {
     "name": "track_input",
-    "description": "Set when a track plays its input (monitor), or let an armed audio track record the master output (resampling).",
+    "description": "Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track.",
     "inputSchema": {
       "$defs": {
         "MonitorMode": {
@@ -1777,6 +1777,15 @@
       "additionalProperties": false,
       "description": "The input of `track_input`. Only the given fields change.",
       "properties": {
+        "midi_from_track": {
+          "description": "A MIDI track plays the notes of this MIDI track, after its MIDI effects (two\ninstruments from one keyboard). 0 plays the MIDI ports again.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "monitor": {
           "anyOf": [
             {

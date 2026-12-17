@@ -355,6 +355,7 @@ fn midi_project() -> Project {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         }),
     );
     let sampler = project.add_midi_track(
@@ -369,6 +370,7 @@ fn midi_project() -> Project {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -390,10 +392,69 @@ fn midi_project() -> Project {
             plugin: None,
             rack: None,
             pad_chains: Vec::new(),
+            zones: Vec::new(),
+        }),
+    );
+    // A sampler with zones: two velocity layers and a round-robin pair.
+    let zone_sample = || {
+        Some(SamplerSample {
+            buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.1; 9_600]])),
+            file: None,
+        })
+    };
+    let zone = |sample, velocities, group| sounder_model::SampleZone {
+        sample,
+        keys: (0, 127),
+        root: 60,
+        velocities,
+        group,
+    };
+    let zoned = project.add_midi_track(
+        "zones",
+        Some(InstrumentModel {
+            kind: InstrumentKind::Sampler,
+            params: defaults(&sounder_dsp::sampler::PARAMS),
+            samples: vec![zone_sample(), zone_sample(), zone_sample()],
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: vec![
+                zone(0, (1, 63), 0),
+                zone(1, (64, 127), 1),
+                zone(2, (64, 127), 1),
+            ],
+        }),
+    );
+    // A layer track that plays the MIDI of the synth, and an external instrument.
+    let layer = project.add_midi_track(
+        "layer",
+        Some(InstrumentModel {
+            kind: InstrumentKind::Synth,
+            params: defaults(&sounder_dsp::synth::PARAMS),
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
+        }),
+    );
+    project
+        .set_midi_input_track(layer, Some(synth))
+        .expect("the layer takes the synth");
+    project.add_midi_track(
+        "external",
+        Some(InstrumentModel {
+            kind: InstrumentKind::External,
+            params: defaults(&sounder_dsp::external::PARAMS),
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
         }),
     );
     project.add_return("pads");
-    for track in [synth, sampler, drums] {
+    for track in [synth, sampler, drums, zoned] {
         project.track_mut(track).expect("the track exists").armed = true;
         let content = TimelineContent::Midi(MidiArrangementClip {
             clip: Arc::clone(&clip),
@@ -1030,6 +1091,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         bypass: false,
                         plugin: None,
                         rack: None,
+                        impulse: None,
                     });
                 }
                 chain
@@ -1066,6 +1128,7 @@ fn racks_need_no_allocation() {
         plugin: None,
         rack: Some(Box::new(rack_chains(2, 200, true))),
         pad_chains: Vec::new(),
+        zones: Vec::new(),
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1083,6 +1146,7 @@ fn racks_need_no_allocation() {
             .into_iter()
             .map(|d| vec![d])
             .collect(),
+        zones: Vec::new(),
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));

@@ -553,6 +553,7 @@ mod tests {
                 plugin: Some(plugin),
                 rack: None,
                 pad_chains: Vec::new(),
+                zones: Vec::new(),
             };
             let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
             synth.note_on(60, 110);

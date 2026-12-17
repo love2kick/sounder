@@ -1134,7 +1134,15 @@ fn input_route(
         PortChoice::Keyboard => Some(controller::KEYBOARD_PORT_NAME.to_owned()),
         PortChoice::Port(index) => Some(port_name(index, true)?),
     };
-    controller.set_midi_input(track, MidiInputRoute { port, channel, mpe })
+    controller.set_midi_input(
+        track,
+        MidiInputRoute {
+            port,
+            channel,
+            mpe,
+            track: None,
+        },
+    )
 }
 
 /// Set the MIDI output route of a track. `None` stops the MIDI output.

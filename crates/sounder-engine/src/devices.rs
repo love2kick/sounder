@@ -13,19 +13,22 @@
 //! meters. One device can also send its output to the spectrum display.
 
 use sounder_dsp::effects::{
-    auto_filter, auto_pan, beat_repeat, compressor, echo, ensemble, eq, filter, filter_delay, gate,
-    glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, tools,
-    utility, vocoder,
+    auto_filter, auto_pan, beat_repeat, compressor, convolution, echo, ensemble, eq, filter,
+    filter_delay, gate, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
+    saturator, tools, utility, vocoder,
 };
 use sounder_dsp::loudness::Loudness;
 use sounder_dsp::modulator;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Compressor, DelayLine, Device, Echo, Ensemble,
+    AutoFilter, AutoPan, BeatRepeat, Compressor, Convolution, DelayLine, Device, Echo, Ensemble,
     EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LfoModulator,
     LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo, PassThrough, Phaser,
     RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator, TransportInfo,
     Utility, Vocoder,
 };
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use rtrb::Producer;
@@ -67,6 +70,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Spectrum => &tools::SPECTRUM_PARAMS,
         DeviceKind::Tuner => &tools::TUNER_PARAMS,
         DeviceKind::Loudness => &tools::LOUDNESS_PARAMS,
+        DeviceKind::Convolution => &convolution::PARAMS,
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
         DeviceKind::AudioRack | DeviceKind::MidiRack => crate::rack::rack_params(),
@@ -85,16 +89,48 @@ pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32
         DeviceKind::Limiter => limiter::latency(params, sample_rate as f32),
         DeviceKind::Saturator => saturator::LATENCY,
         DeviceKind::Overdrive => overdrive::LATENCY,
+        DeviceKind::Convolution => convolution::BLOCK as u32,
         _ => 0,
     }
 }
 
-/// Tell if a parameter changes the latency of the device. A change needs a new render graph.
+/// Tell if a parameter changes the latency of the device, or another part that
+/// the device makes at its start (the factory space of a convolution reverb).
+/// A change needs a new render graph.
 pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     match kind {
         DeviceKind::Compressor => index == compressor::LOOKAHEAD,
         DeviceKind::Limiter => index == limiter::LOOKAHEAD,
+        DeviceKind::Convolution => index == convolution::SPACE,
         _ => false,
+    }
+}
+
+/// The impulse of a convolution reverb: the left and the right side at the engine rate.
+pub type Impulse = Arc<[Vec<f32>; 2]>;
+
+/// The impulse files that the application loaded, by file and sample rate.
+///
+/// The application puts an impulse here after its import, then makes a new
+/// render graph. A convolution reverb with a file that is not here is silent.
+pub fn impulses() -> &'static Mutex<HashMap<(PathBuf, u32), Impulse>> {
+    static IMPULSES: OnceLock<Mutex<HashMap<(PathBuf, u32), Impulse>>> = OnceLock::new();
+    IMPULSES.get_or_init(Mutex::default)
+}
+
+/// Make a convolution reverb for a device model. Call this in the UI thread.
+fn convolution_device(model: &DeviceModel, sample_rate: u32) -> Convolution {
+    let rate = sample_rate as f32;
+    let Some(file) = &model.impulse else {
+        return Convolution::new(rate, &model.params, None);
+    };
+    let impulse = impulses()
+        .lock()
+        .ok()
+        .and_then(|store| store.get(&(file.clone(), sample_rate)).cloned());
+    match impulse {
+        Some(sides) => Convolution::new(rate, &model.params, Some([&sides[0], &sides[1]])),
+        None => Convolution::new(rate, &model.params, Some([&[], &[]])),
     }
 }
 
@@ -182,6 +218,7 @@ fn create_device(
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
         DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
         DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate)),
+        DeviceKind::Convolution => Box::new(convolution_device(model, sample_rate)),
         DeviceKind::Lfo => Box::new(LfoModulator::new(rate, params)),
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
         DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
@@ -771,6 +808,7 @@ mod tests {
             bypass: false,
             plugin: None,
             rack: None,
+            impulse: None,
         }
     }
 
@@ -787,6 +825,7 @@ mod tests {
                 bypass: false,
                 plugin: None,
                 rack: None,
+                impulse: None,
             };
             let mut device = create_device(&model, RATE, &mut NoPlugins);
             let (l, r) = device.process(0.1, 0.1);

@@ -619,7 +619,7 @@ fn project_info(c: &Controller) -> Value {
                 Some(plugin) => plugin.name.clone(),
                 None => browser::instrument_name(i.kind).to_owned(),
             });
-            json!({
+            let mut track = json!({
                 "track": t.id.0,
                 "name": t.name,
                 "kind": if t.is_midi() { "midi" } else { "audio" },
@@ -632,7 +632,11 @@ fn project_info(c: &Controller) -> Value {
                 "devices": devices(&t.devices),
                 "slots": slots,
                 "clips": clips,
-            })
+            });
+            if let Some(source) = t.midi_input.track {
+                track["midi_from_track"] = json!(source.0);
+            }
+            track
         })
         .collect();
     let returns: Vec<Value> = project
@@ -1075,8 +1079,8 @@ fn scale_set(c: &mut Controller, args: ScaleArgs) -> Result<Value, String> {
 
 fn track_input(c: &mut Controller, args: TrackInputArgs) -> Result<Value, String> {
     let track = TrackId(args.track);
-    if args.monitor.is_none() && args.resample_master.is_none() {
-        return Err("Give `monitor` or `resample_master`.".into());
+    if args.monitor.is_none() && args.resample_master.is_none() && args.midi_from_track.is_none() {
+        return Err("Give `monitor`, `resample_master` or `midi_from_track`.".into());
     }
     if let Some(mode) = args.monitor {
         c.set_monitor(
@@ -1090,6 +1094,16 @@ fn track_input(c: &mut Controller, args: TrackInputArgs) -> Result<Value, String
     }
     if let Some(on) = args.resample_master {
         c.set_resample(track, on)?;
+    }
+    if let Some(source) = args.midi_from_track {
+        let mut route = c
+            .project()
+            .track(track)
+            .ok_or_else(|| format!("Track {track} does not exist."))?
+            .midi_input
+            .clone();
+        route.track = (source != 0).then_some(TrackId(source));
+        c.set_midi_input(track, route)?;
     }
     Ok(json!("Done."))
 }

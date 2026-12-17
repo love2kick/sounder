@@ -563,7 +563,7 @@ fn chain_instrument(
             let id = model.id?;
             Some(plugins.chain_instrument(id, model, sample_rate))
         }
-        InstrumentKind::Drums | InstrumentKind::Rack => None,
+        InstrumentKind::Drums | InstrumentKind::Rack | InstrumentKind::External => None,
     }
 }
 
@@ -756,6 +756,7 @@ mod tests {
             bypass: false,
             plugin: None,
             rack: None,
+            impulse: None,
         }
     }
 
@@ -858,6 +859,7 @@ mod tests {
             bypass: false,
             plugin: None,
             rack: None,
+            impulse: None,
         };
         let model = RackModel {
             chains: vec![chain(vec![slow]), chain(Vec::new())],

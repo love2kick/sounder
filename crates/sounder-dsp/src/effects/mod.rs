@@ -10,6 +10,7 @@ pub mod beat_repeat;
 pub mod biquad;
 pub mod chorus;
 pub mod compressor;
+pub mod convolution;
 pub mod echo;
 pub mod ensemble;
 pub mod eq;
