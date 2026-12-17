@@ -148,6 +148,10 @@ async fn agent_makes_renders_and_hears_a_song() {
         "render",
         "console",
         "screenshot",
+        "ui_find",
+        "ui_click",
+        "ui_drag",
+        "ui_key",
     ] {
         assert!(tools.iter().any(|t| t.name == name), "{name}");
     }
@@ -268,6 +272,13 @@ async fn safety_limits_hold() {
     assert!(scan.contains("plugin scan"), "{scan}");
     fails(&client, "console", json!({ "line": "quit" })).await;
     fails(&client, "screenshot", json!({})).await;
+    let click = fails(
+        &client,
+        "ui_click",
+        json!({ "target": { "label": "Arrangement" } }),
+    )
+    .await;
+    assert!(click.contains("needs the window"), "{click}");
 
     let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
     let clip = ok(

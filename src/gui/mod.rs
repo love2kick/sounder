@@ -49,7 +49,10 @@ mod shortcuts;
 mod synth_panel;
 mod tools;
 mod transport;
+mod ui_driver;
 mod warp_view;
+#[cfg(test)]
+mod window_tests;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -1853,6 +1856,15 @@ impl eframe::App for SounderApp {
         }
         if let Some(view) = polled.view {
             self.view = view;
+        }
+        // The window tools act like the mouse: an agent must not change the
+        // settings, for example the folders that agents can use.
+        if self.settings.open && ui_driver::busy(&ctx) {
+            self.settings.open = false;
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text: "Agents cannot use the Settings window. Change the settings yourself.".into(),
+            });
         }
         if let Some(&(track, scene)) = controller.take_recorded_slots().last()
             && self.settings.saved().open_recorded_clip

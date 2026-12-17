@@ -3066,6 +3066,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `render` | Render the song, a bar range or the session clips, and analyze the result. Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file. |
 | `screenshot` | Give a picture of the window (only with the window). |
+| `ui_find`, `ui_click`, `ui_drag`, `ui_key` | Find widgets by their label, click them, drag from one to another, press keys and type text, like a person (only with the window). |
 | `console` | Run any other console command (see [Console commands](#console-commands)), for example `addscene` or `follow`. |
 
 The analysis of a render has the peak and RMS level, the loudness in LUFS,
@@ -3091,6 +3092,11 @@ check", "explain the project").
   access through Sounder.
 - With the window, an agent changes the project that you see. Each change is
   one undo step. Save your work before you let an agent work.
+- The window tools (`ui_click`, `ui_drag`, `ui_key`) act like your mouse and
+  keyboard: an agent can click each button that you can click, for example in
+  Settings. They do not make one undo step for each call, the actions of the
+  window make the undo steps. While an agent uses them, do not use the mouse:
+  the events of both go to the same window.
 - A render sends a progress message about 4 times each second when the agent
   asks for progress. When the agent cancels a render, the render stops and
   removes its file that is not complete.

@@ -433,6 +433,25 @@ impl ArrangementUi {
         self.selected == Some(id) || self.extra.contains(&id)
     }
 
+    /// Give the screen rectangle of the clip row part from `start` to `end`
+    /// (ticks) of a track in the last frame, or `None` if the track has no row.
+    #[cfg(test)]
+    pub(super) fn timeline_rect(&self, track: TrackId, start: f64, end: f64) -> Option<Rect> {
+        // The first row of a track is its clip row, the lanes follow.
+        let (_, row) = self.rows.iter().find(|(id, _)| *id == track)?;
+        let rect = Rect::from_x_y_ranges(
+            self.x_of(start)..=self.x_of(end),
+            row.top() + 2.0..=row.bottom() - 2.0,
+        );
+        Some(rect.intersect(self.timeline))
+    }
+
+    /// The selected clips, for the window tests.
+    #[cfg(test)]
+    pub(super) fn selected_clips(&self) -> Vec<ClipId> {
+        self.selection()
+    }
+
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
     pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
         if !self.timeline.contains(position) {

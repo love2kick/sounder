@@ -1,4 +1,5 @@
-//! The window side of the MCP server: start and stop, the agent panel and screenshots.
+//! The window side of the MCP server: start and stop, the agent panel, screenshots
+//! and the window tools (see [`super::ui_driver`]).
 //!
 //! Settings → Agents turns the server on. Each frame [`AgentsUi::poll`] runs
 //! the tool calls on the UI thread, which owns the controller. The status bar
@@ -129,7 +130,11 @@ impl AgentsUi {
             let handled = self.agent.handle(controller, call);
             polled.notices.extend(handled.notices);
             if let Some(call) = handled.window_call {
-                polled.view = screenshot(ctx, call).or(polled.view);
+                if call.tool == "screenshot" {
+                    polled.view = screenshot(ctx, call).or(polled.view);
+                } else {
+                    super::ui_driver::start(ctx, call);
+                }
             }
         }
         polled

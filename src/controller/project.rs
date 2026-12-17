@@ -567,6 +567,12 @@ impl Controller {
         }
     }
 
+    /// Stop the autosave for a test: the autosave file of the user stays as it is.
+    #[cfg(test)]
+    pub(crate) fn stop_autosave(&mut self) {
+        self.file.next_autosave = Instant::now() + Duration::from_secs(365 * 24 * 3600);
+    }
+
     /// Write the autosave file when the project changed. `tick` calls this.
     pub(super) fn autosave_tick(&mut self) {
         if Instant::now() < self.file.next_autosave {

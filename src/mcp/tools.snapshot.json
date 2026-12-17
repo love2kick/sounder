@@ -1999,6 +1999,206 @@
     }
   },
   {
+    "name": "ui_find",
+    "description": "Find widgets of the Sounder window by their label: gives the label, the kind, the place (x, y, width, height in points) and if the widget is enabled. Only when Sounder runs with its window.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `ui_find`.",
+      "properties": {
+        "label": {
+          "default": "",
+          "description": "A text of the labels to find (case is ignored). Empty: all widgets with a label.",
+          "type": "string"
+        }
+      },
+      "title": "UiFindArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "ui_click",
+    "description": "Click a widget of the window (by its label) or a point, like a person with the mouse. Use `screenshot` or `project_info` to see the result. Only when Sounder runs with its window.",
+    "inputSchema": {
+      "$defs": {
+        "UiPlace": {
+          "additionalProperties": false,
+          "description": "A place in the window: a widget by its label, or a point.",
+          "properties": {
+            "index": {
+              "description": "Which widget when more labels have the text, from 0 (default: an exact label first, else the first).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "label": {
+              "description": "A text of the widget label (case is ignored). `ui_find` gives the labels.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x": {
+              "description": "The x position in points from the left of the window (with `y`, instead of `label`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "y": {
+              "description": "The y position in points from the top of the window.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `ui_click`.",
+      "properties": {
+        "button": {
+          "description": "`left` (default), `right` or `middle`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "double": {
+          "default": false,
+          "description": "Click two times (a double-click).",
+          "type": "boolean"
+        },
+        "modifiers": {
+          "default": [],
+          "description": "The keys to hold: `ctrl`, `shift`, `alt`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/$defs/UiPlace",
+          "description": "The widget or the point to click."
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "UiClickArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "ui_drag",
+    "description": "Drag with the mouse from one widget or point of the window to another, for example a browser item to a track. Only when Sounder runs with its window.",
+    "inputSchema": {
+      "$defs": {
+        "UiPlace": {
+          "additionalProperties": false,
+          "description": "A place in the window: a widget by its label, or a point.",
+          "properties": {
+            "index": {
+              "description": "Which widget when more labels have the text, from 0 (default: an exact label first, else the first).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "label": {
+              "description": "A text of the widget label (case is ignored). `ui_find` gives the labels.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x": {
+              "description": "The x position in points from the left of the window (with `y`, instead of `label`).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "y": {
+              "description": "The y position in points from the top of the window.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `ui_drag`.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/UiPlace",
+          "description": "Where the drag starts."
+        },
+        "modifiers": {
+          "default": [],
+          "description": "The keys to hold: `ctrl`, `shift`, `alt`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "$ref": "#/$defs/UiPlace",
+          "description": "Where the drag ends."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "UiDragArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "ui_key",
+    "description": "Press a key with its modifiers in the window, or type a text into the focused field. Only when Sounder runs with its window.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `ui_key`.",
+      "properties": {
+        "key": {
+          "description": "A key with its modifiers, for example `Space`, `Ctrl+D`, `Ctrl+Shift+P`, `F1`, `ArrowDown`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "A text to type into the widget with the keyboard focus (after the key).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "UiKeyArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "console",
     "description": "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
     "inputSchema": {

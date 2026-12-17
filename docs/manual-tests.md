@@ -11,6 +11,17 @@ starts with the functions that people use most.
 If a test fails, write what you did and what you saw in the note. The next development
 phase starts from the failed tests.
 
+The line "Done by" under each test tells who does it:
+
+- "a person": only a person can do the test.
+- "automatic in part": the window tests do the named steps in `cargo test`. The test names
+  are in `src/gui/window_tests.rs`. A person does the other steps. A test that is "off until
+  phase 61" shows a known defect: it runs with `cargo test window_tests -- --ignored`.
+
+The window tests start the real Sounder window without a display and without an audio
+device, then click, drag and press keys like a person. Run only them with
+`cargo test window_tests`.
+
 ## Contents
 
 - [Start](#start)
@@ -46,6 +57,8 @@ Result line format: `Result: date ____ · pass / fail · note ____`.
 
 Source: phases 14, 23.
 
+Done by: a person.
+
 1. Start the playback of the demo.
 2. In the Session, Arrangement and Mixer views, add an audio track and a MIDI track with
    the right-click menu of a track header.
@@ -61,6 +74,8 @@ Result: date ____ · pass / fail · note ____
 ### W-002 Device panel and knobs
 
 Source: phases 23, 24, 48, 57.
+
+Done by: a person.
 
 1. Select a track with an instrument and effects. Open the "Devices" tab.
 2. Drag a knob up and down. Drag it again with Shift. Double-click it.
@@ -84,6 +99,12 @@ Result: date ____ · pass / fail · note ____
 ### W-003 Browser
 
 Source: phases 26, 40, 54, 55, 56.
+
+Done by: automatic in part. `browser_drag_of_an_effect_to_a_track_header_adds_it` (step 3,
+the track header), `browser_search_shows_the_result_count_or_tags` (step 14). Off until
+phase 61: `browser_click_selects_a_row` (D17),
+`browser_sample_folders_have_one_header_each_and_open` (step 17, D13),
+`browser_samples_show_no_text_over_text` (D12). A person does the other steps.
 
 1. Show the browser (Ctrl+Alt+B). Press Ctrl+F and type `reverb`.
 2. Double-click an effect: it goes to the selected track.
@@ -133,6 +154,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 6, 15.
 
+Done by: a person.
+
 1. Click slots and scene buttons to start and stop clips.
 2. Set a clip to "Gate" and hold the mouse button on it. Set it to "Repeat" and hold.
 3. Drag an audio file from the file manager onto an empty slot.
@@ -147,6 +170,8 @@ Result: date ____ · pass / fail · note ____
 ### W-005 Make and record MIDI clips
 
 Source: phases 37, 47.
+
+Done by: a person.
 
 1. Add a MIDI track. Double-click an empty slot.
 2. In the Arrangement view, double-click an empty place of the MIDI track.
@@ -164,6 +189,8 @@ Result: date ____ · pass / fail · note ____
 ### W-006 Detail area and clip header
 
 Source: phases 34, 36, 51, 57.
+
+Done by: a person.
 
 1. Click a MIDI clip. Press Shift+Tab to switch "Devices" and "Clip".
 2. Change the clip name, the color, the length and the launch settings in the header.
@@ -189,6 +216,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 35, 36.
 
+Done by: a person.
+
 1. Open a MIDI clip. Double-click to add a note. Ctrl+Alt+click to add a note off the grid.
 2. Drag a note. Drag its right end and its left end.
 3. Drag a note with Ctrl (copy) and with Shift (only time or only pitch).
@@ -205,6 +234,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 16, 35, 47.
 
+Done by: a person.
+
 1. In the velocity lane, drag a line over several notes.
 2. Select the "Chance" lane and drag a line.
 3. Select a CC lane. Click to add points. Shift+drag on an empty place (ramp).
@@ -219,6 +250,8 @@ Result: date ____ · pass / fail · note ____
 ### W-009 Piano roll menus and tools
 
 Source: phases 35, 36.
+
+Done by: a person.
 
 1. Right-click a note. Use Quantize, Velocity, Chance, Length ×2 and Octave.
 2. Right-click an empty place. Use "Paste here" and "Quantize all".
@@ -237,6 +270,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 17, 38, 47, 51.
 
+Done by: a person.
+
 1. Click a drum clip. Click pads, then click steps.
 2. Alt+drag a step (velocity). Drag a line in the velocity lane.
 3. Right-click a row name and use copy, paste, shift, fill, Random and Euclid.
@@ -254,6 +289,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 40, 48.
 
+Done by: a person.
+
 1. Add a MIDI track with the Synth. Open each page: Osc, Mix, Filter, Env, LFO, Matrix, FX,
    Voice.
 2. Drag on a wave picture. Drag the filter curve handle. Drag the envelope handles.
@@ -270,6 +307,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 26, 40.
 
+Done by: a person.
+
 1. On the Synth, open the preset menu and select a category and a preset.
 2. Click ◀ and ▶.
 3. Change a knob: a dot shows after the name. Click "A/B", change a knob, click "A/B" again.
@@ -284,6 +323,8 @@ Result: date ____ · pass / fail · note ____
 ### W-013 Racks
 
 Source: phases 27, 48.
+
+Done by: a person.
 
 1. Add an "Instrument rack". Add two chains with a key split.
 2. Set chain 1 to the Synth, chain 2 to "Sampler" and "Load sample…". Set a third chain
@@ -301,6 +342,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 25, 48.
 
+Done by: a person.
+
 1. Play the demo. Look at the meters, the gain reduction of the compressor and the CPU
    value of each device.
 2. Drag the handles of the EQ curve. Turn the wheel on handle 1 and Alt+drag handle 2.
@@ -315,6 +358,8 @@ Result: date ____ · pass / fail · note ____
 ### W-015 Audio clip edits and warp markers
 
 Source: phases 29, 51.
+
+Done by: a person.
 
 1. In the Arrangement view, use the clip bar controls: gain, transpose, reverse, fades.
 2. Double-click an audio clip. In the warp view, double-click to add a marker, drag it,
@@ -331,6 +376,11 @@ Result: date ____ · pass / fail · note ____
 ### W-016 Arrangement, tempo and automation
 
 Source: phases 30, 48, 54, 56.
+
+Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both` (step
+4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6).
+Off until phase 61: `duplicate_button_duplicates_all_selected_clips` (D16). A person does
+the other steps.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
@@ -368,6 +418,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 5, 28.
 
+Done by: a person.
+
 1. Move each control of a mixer channel: volume, pan, sends, mute, solo, arm.
 2. Group two tracks. Open the routing menu and send a track to a return.
 3. Set a side-chain on a compressor from another track.
@@ -383,6 +435,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 5, 9, 11.
 
+Done by: a person.
+
 1. Use File → Open, File → Save as and File → Export. Use the system dialogs.
 2. Drag an audio file and a MIDI file from the file manager onto a timeline track.
 3. Drag a folder onto the browser.
@@ -394,6 +448,8 @@ Result: date ____ · pass / fail · note ____
 ### W-019 Export window
 
 Source: phases 11, 32, 51.
+
+Done by: a person.
 
 1. Open File → Export. Set a bar range, FLAC, 16 bit with dither.
 2. Export. Then export the session clips.
@@ -407,6 +463,9 @@ Result: date ____ · pass / fail · note ____
 ### W-020 Help, palette, info view and history
 
 Source: phases 32, 41, 59.
+
+Done by: automatic in part. `f1_opens_the_help_and_ctrl_shift_p_the_palette` (the help and
+the palette open). A person does the other steps.
 
 1. Press Ctrl+Shift+P. Type `export midi` and run it. Type `> tracks` and run it.
 2. Press F1. Open each tab. Search a key. Click a key in the table.
@@ -435,6 +494,10 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 34, 41, 51.
 
+Done by: automatic in part. `views_show_no_text_over_text_at_1400_by_860` (no text on top of
+another text in the Session, Arrangement and Mixer views). A person looks at the cut texts,
+the editors and the windows.
+
 1. Set the window size to 1400 × 860 points.
 2. Look at the Session, Arrangement and Mixer views, the "Clip" tab with the piano roll
    and the step view, the "Devices" tab with the Synth, Settings, the palette and the help.
@@ -451,6 +514,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 7, 23.
 
+Done by: a person.
+
 1. Arm a MIDI track. Press Ctrl+Shift+K.
 2. Play notes on the keys A to K. Change the octave and the velocity.
 3. Press Ctrl+Shift+K again and type in a text field.
@@ -464,6 +529,10 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 13, 41.
 
+Done by: automatic in part. `window_opens_with_the_demo_and_tab_changes_the_view`,
+`f1_opens_the_help_and_ctrl_shift_p_the_palette`. Off until phase 61:
+`tab_goes_through_all_views` (D18). A person does the other keys.
+
 1. Press F1 and open the "Global" tab.
 2. Use each key of the table once: Space, Tab, Ctrl+Z, Ctrl+S, Ctrl+K, Ctrl+Shift+C,
    Ctrl+Alt+B, Ctrl+Shift+M, Ctrl+H, Ctrl+Shift+G and the others.
@@ -475,6 +544,8 @@ Result: date ____ · pass / fail · note ____
 ### K-003 Clip editor keys
 
 Source: phases 34, 35, 36, 54.
+
+Done by: a person.
 
 1. Double-click a timeline clip. Press Ctrl+C and Ctrl+V. Look at "Edit keys" in the status
    bar.
@@ -494,6 +565,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 36, 37, 47.
 
+Done by: a person.
+
 1. Arm the track of a MIDI clip and stop the transport. Press Ctrl+Shift+E.
 2. Play notes and chords on the computer keyboard.
 3. Press Right (rest), Left (back) and Backspace (back and remove).
@@ -507,6 +580,8 @@ Result: date ____ · pass / fail · note ____
 ### K-005 Key map
 
 Source: phase 32.
+
+Done by: a person.
 
 1. Right-click a scene button → map a key. Right-click a knob → map a key.
 2. Open Ctrl+Shift+M and look at the list.
@@ -524,6 +599,8 @@ Use headphones or good speakers. Listen for clicks, noise, wrong timing and wron
 
 Source: phase 11.
 
+Done by: a person.
+
 1. Play the demo and listen.
 2. Export the demo to WAV and play the file in another program.
 
@@ -534,6 +611,8 @@ Result: date ____ · pass / fail · note ____
 ### L-002 Session launches and scenes
 
 Source: phases 6, 15.
+
+Done by: a person.
 
 1. Turn on the metronome. Launch clips and scenes on the grid. Stop and switch them.
 2. Make a short song with follow actions and scene tempos. Use legato launches.
@@ -547,6 +626,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 7, 39, 48.
 
+Done by: a person.
+
 1. Play each preset category of the Synth: bass, lead, pad, keys, pluck, arp, FX, drums.
 2. Play chords of 17 or more notes with Synth (classic).
 3. Play glide and mono presets.
@@ -558,6 +639,8 @@ Result: date ____ · pass / fail · note ____
 ### L-004 Sampler and drum machine
 
 Source: phases 7, 17, 38.
+
+Done by: a person.
 
 1. Play a sample at different pitches with the sampler.
 2. Play a drum pattern against the metronome. Add swing. Use a choke group.
@@ -572,6 +655,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 16, 47.
 
+Done by: a person.
+
 1. Add an arpeggiator to a synth track. Launch the clip on the grid.
 2. Set Swing to 50 % and Retrigger to Note.
 3. Set the gate of the Note length effect to 50 % and 150 %.
@@ -584,6 +669,8 @@ Result: date ____ · pass / fail · note ____
 ### L-006 Device parameters and bypass
 
 Source: phases 8, 31, 48.
+
+Done by: a person.
 
 1. Turn each knob of each built-in effect fast while a drum loop plays.
 2. Turn bypass on and off during the playback.
@@ -602,6 +689,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 27.
 
+Done by: a person.
+
 1. Switch the chains of a rack with the chain selector while it plays.
 2. Turn the macros fast.
 3. Play pad chains of the drum machine.
@@ -615,6 +704,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 10, 30.
 
+Done by: a person.
+
 1. Automate the volume, the pan, a filter cutoff and a send with fast curves.
 2. Play the arrangement and export it.
 
@@ -625,6 +716,8 @@ Result: date ____ · pass / fail · note ____
 ### L-009 Warp and audio clips
 
 Source: phases 9, 29, 46.
+
+Done by: a person.
 
 1. Set the tempo to 90 BPM, then 140 BPM. Play the demo loops.
 2. Play a loop in each warp mode: Beats, Tones, Texture, Re-Pitch, Complex.
@@ -640,6 +733,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 30, 32, 46.
 
+Done by: a person.
+
 1. Play the arrangement over tempo changes and ramps. Export it.
 2. Use Capture MIDI after you play a part.
 3. Tap a tempo. Hold the nudge buttons while a warped clip plays with a drum track.
@@ -654,6 +749,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 30, 48.
 
+Done by: a person.
+
 1. Apply a groove of the pool to a MIDI clip.
 2. Set a live groove on another clip.
 
@@ -664,6 +761,8 @@ Result: date ____ · pass / fail · note ____
 ### L-012 Sounder synth plugins
 
 Source: phases 19, 20, 21, 22.
+
+Done by: a person.
 
 1. Play the presets of Sketch, Mono, Supernova, FM6 and Workstation.
 2. Load a SysEx bank into FM6 (`importsyx`) if you have one.
@@ -678,6 +777,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 4, 12.
 
+Done by: a person.
+
 1. Play the demo. Add a return track, remove a track, add and remove a plugin.
 
 Expected: no click when the graph changes.
@@ -687,6 +788,8 @@ Result: date ____ · pass / fail · note ____
 ### L-014 Metronome and loops over time
 
 Source: phases 2, 3.
+
+Done by: a person.
 
 1. Play the metronome at 60, 120 and 174 BPM against an external metronome for 10 minutes.
 2. Play several loops against the metronome for 10 minutes.
@@ -700,6 +803,8 @@ Result: date ____ · pass / fail · note ____
 ### A-001 Real-time priority and worker threads
 
 Source: phases 13, 52, 54, 56.
+
+Done by: a person.
 
 1. Start Sounder on a real audio device. Type `info` in the console (`--console`) or in the
    palette (`> info`).
@@ -723,6 +828,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 9, 29, 46.
 
+Done by: a person.
+
 1. Connect a microphone or an instrument. Set the input channels of an audio track.
 2. Set Monitor to "In", then to "Auto". Arm the track and play.
 3. Record with the monitoring on, with count-in, and with punch in and punch out.
@@ -738,6 +845,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 46.
 
+Done by: a person.
+
 1. Set the audio input of an armed track to "Resampling (master output)". Record while the
    transport plays.
 2. Set the input of another track to a track. Record.
@@ -751,6 +860,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 9.
 
+Done by: a person.
+
 1. Connect the output to the input with a cable.
 2. Record the metronome on an audio track.
 
@@ -761,6 +872,8 @@ Result: date ____ · pass / fail · note ____
 ### A-005 Device and sample rate changes
 
 Source: phases 3, 11.
+
+Done by: a person.
 
 1. Change the device from 48 kHz to 44.1 kHz and back in Settings while a project plays.
 2. Open the demo on a 44.1 kHz device.
@@ -773,6 +886,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 1.
 
+Done by: a person.
+
 1. Disconnect a USB audio interface while Sounder plays.
 2. Connect it again.
 
@@ -784,6 +899,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 1.
 
+Done by: a person.
+
 1. Run Sounder with JACK and with the native PipeWire host (build with the `cpal`
    features `jack` and `pipewire`).
 
@@ -794,6 +911,8 @@ Result: date ____ · pass / fail · note ____
 ### A-008 Slow disk
 
 Source: phase 3.
+
+Done by: a person.
 
 1. Put 8 long audio files on a USB stick. Play them on 8 tracks.
 
@@ -807,6 +926,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 7, 16.
 
+Done by: a person.
+
 1. Connect a MIDI keyboard. Play notes on the Synth, the sampler and a plugin.
 2. Use pitch bend, the mod wheel, the sustain pedal and aftertouch.
 3. Record a clip with these controllers. Play it back.
@@ -818,6 +939,8 @@ Result: date ____ · pass / fail · note ____
 ### M-002 MIDI learn and map mode
 
 Source: phases 8, 10, 15, 47.
+
+Done by: a person.
 
 1. Right-click a device knob → MIDI learn. Move a controller knob.
 2. Map a scene button to a controller button.
@@ -833,6 +956,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 30, 36, 37, 38.
 
+Done by: a person.
+
 1. Record into a slot with count-in and quantize on input.
 2. Play a part without recording, then use Capture MIDI.
 3. Use step input from the MIDI keyboard.
@@ -847,6 +972,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 16.
 
+Done by: a person.
+
 1. Connect two MIDI devices. Set different input ports and channels for two tracks.
 2. Set the output channel of a track to an external synth.
 
@@ -859,6 +986,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 7.
 
+Done by: a person.
+
 1. Send a clip to an external synth or a MIDI monitor while the metronome plays.
 
 Expected: the notes come on time with the audio, with a constant delay.
@@ -868,6 +997,8 @@ Result: date ____ · pass / fail · note ____
 ### M-006 MIDI clock
 
 Source: phases 16, 47.
+
+Done by: a person.
 
 1. Send clock, start and stop to an external device.
 2. Follow an external clock. Change its tempo while Sounder plays.
@@ -880,6 +1011,8 @@ Result: date ____ · pass / fail · note ____
 ### M-007 MPE
 
 Source: phases 36, 47.
+
+Done by: a person.
 
 1. Connect an MPE controller. Set the track input to "MPE".
 2. Play the Synth with per-note bend, slide and pressure. Record a clip.
@@ -901,6 +1034,8 @@ TAL-NoiseMaker.
 
 Source: phases 12, 33, 35, 44.
 
+Done by: a person.
+
 1. Start Sounder. Look at the browser and at Settings → Plugins.
 2. Put a broken file into the plugin folder. Click "Scan again" next to it.
 3. Add each plugin as an effect or an instrument. Play notes.
@@ -913,6 +1048,8 @@ Result: date ____ · pass / fail · note ____
 ### P-002 Parameters, automation and state
 
 Source: phases 12, 35, 43, 49.
+
+Done by: a person.
 
 1. Change parameters on the device panel. Open "Parameters…" for a large plugin and search.
 2. Automate one parameter in the arrangement.
@@ -927,6 +1064,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 12, 33.
 
+Done by: a person.
+
 1. Open the floating window of a plugin. Change a value in the window.
 
 Expected: the knob in Sounder moves. If the plugin has no window, write it in the note.
@@ -937,6 +1076,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 12.
 
+Done by: a person.
+
 1. Change the sample rate and the block size in Settings while plugins play.
 
 Expected: the plugins play again with the correct pitch.
@@ -946,6 +1087,8 @@ Result: date ____ · pass / fail · note ____
 ### P-005 Own process, crash and restart
 
 Source: phases 33, 49.
+
+Done by: a person.
 
 1. Right-click a plugin → "Run in own process". Play for one minute. Type `dropouts <DEVICE>`.
 2. Compare the sound with the plugin in the Sounder process.
@@ -959,6 +1102,8 @@ Result: date ____ · pass / fail · note ____
 ### P-006 VST3 presets, side-chain and MPE
 
 Source: phases 35, 43, 49.
+
+Done by: a person.
 
 1. Type `vst3` in the browser search.
 2. Click "Save .vstpreset…", change a parameter, click "Load .vstpreset…". Do it again
@@ -976,6 +1121,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 48.
 
+Done by: a person.
+
 1. Set a chain of an instrument rack to a third-party instrument plugin. Open its window
    and "Parameters…".
 2. Copy the track. Save and open the project.
@@ -989,6 +1136,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 12.
 
+Done by: a person.
+
 1. Play a plugin effect and a plugin instrument. Turn bypass on and off.
 2. Add and remove tracks while they play.
 
@@ -999,6 +1148,8 @@ Result: date ____ · pass / fail · note ____
 ### P-009 Sounder synths in another host
 
 Source: phase 45.
+
+Done by: a person.
 
 1. Run `scripts/build-plugins.sh release`.
 2. Load `target/release/plugins/*.clap` in another CLAP host.
@@ -1013,6 +1164,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phases 42, 50.
 
+Done by: a person.
+
 Do the steps of the user guide, section 17, "Test Sounder with Claude Code".
 
 Expected: the agent makes a 4-bar song, renders it, tells the loudness, and the saved
@@ -1023,6 +1176,10 @@ Result: date ____ · pass / fail · note ____
 ### G-002 Agent in the open window
 
 Source: phases 42, 44.
+
+Done by: automatic in part. `agent_window_tools_find_click_press_and_drag` (the window tools
+`ui_find`, `ui_click`, `ui_drag` and `ui_key`). A person does steps 1 to 3 with a real
+agent.
 
 1. Open Settings → Agents. Select "Allow MCP connections". Click "Test connection".
 2. Click "Copy the command for Claude Code" and run the command.
@@ -1036,6 +1193,8 @@ Result: date ____ · pass / fail · note ____
 ### G-003 Agent panel and undo
 
 Source: phases 44, 50.
+
+Done by: a person.
 
 1. Press Ctrl+Shift+G while an agent works.
 2. Select "Pause agent". Ask the agent for a change. Clear "Pause agent".
@@ -1051,6 +1210,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 50.
 
+Done by: a person.
+
 1. Ask the agent to render a long range.
 2. Cancel the request in the agent.
 
@@ -1063,6 +1224,8 @@ Result: date ____ · pass / fail · note ____
 
 Source: phase 42.
 
+Done by: a person.
+
 1. Ask the agent to open or write a file outside the project folder and the allowed
    folders.
 2. Add the folder in Settings → Agents → "Allow". Ask again.
@@ -1071,11 +1234,31 @@ Expected: the first request fails with a message, the second works.
 
 Result: date ____ · pass / fail · note ____
 
+### G-006 Agent window tools
+
+Source: phase 60.
+
+Done by: a person.
+
+1. Do steps 1 and 2 of G-002.
+2. Ask the agent: "Use `ui_find` to find the Arrangement button, click it with `ui_click`,
+   then take a screenshot."
+3. Ask the agent to drag the EQ from the browser to the header of track 1 with `ui_drag`.
+4. Ask the agent to press Ctrl+Shift+P with `ui_key` and type `mixer`.
+
+Expected: the window changes like after a click, a drag and the keys of a person. The
+Arrangement view shows, the EQ goes to the end of the chain of track 1, and the palette
+shows the mixer commands. The agent log in the agent panel has one line for each tool.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package
 
 Source: phases 13, 45.
+
+Done by: a person.
 
 1. Run `scripts/package.sh`. Extract the package from `target/package` into a new folder.
 2. Start `./sounder` from that folder.
@@ -1088,6 +1271,8 @@ Result: date ____ · pass / fail · note ____
 ### R-002 macOS and Windows builds
 
 Source: phases 13, 18, 45.
+
+Done by: a person.
 
 1. Run `.github/workflows/release.yml` (only when you decide to run it).
 2. Start the packages on macOS and on Windows.

@@ -38,9 +38,10 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
             Ok(call) => {
                 if let Some(call) = agent.handle(&mut controller, call).window_call {
                     // The agent is gone if the receiver is gone: no answer is needed.
-                    let _ = call.reply.send(super::Answer::Error(
-                        "Sounder runs without a window: no screenshot.".into(),
-                    ));
+                    let _ = call.reply.send(super::Answer::Error(format!(
+                        "Sounder runs without a window: `{}` needs the window.",
+                        call.tool
+                    )));
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}

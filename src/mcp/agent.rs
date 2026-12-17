@@ -45,6 +45,9 @@ const MAX_TAIL_SECONDS: f64 = 10.0;
 /// The folder for renders in the project folder.
 const RENDER_FOLDER: &str = "Renders";
 
+/// The tools that only the window can answer.
+pub const WINDOW_TOOLS: [&str; 5] = ["screenshot", "ui_find", "ui_click", "ui_drag", "ui_key"];
+
 /// The time after the last call in which an agent counts as connected, in seconds.
 const CONNECTED_SECONDS: u64 = 120;
 
@@ -73,7 +76,7 @@ Wait until the user tells you to go on.";
 pub struct Handled {
     /// The messages of Sounder during the call. The window shows them too.
     pub notices: Vec<Notice>,
-    /// A call that only the window can answer (`screenshot`), or `None`.
+    /// A call that only the window can answer (see [`WINDOW_TOOLS`]), or `None`.
     pub window_call: Option<Call>,
 }
 
@@ -157,7 +160,7 @@ impl Agent {
                 window_call: None,
             };
         }
-        if call.tool == "screenshot" {
+        if WINDOW_TOOLS.contains(&call.tool.as_str()) {
             self.add_log(&call.tool, Ok(()), None);
             return Handled {
                 notices: Vec::new(),

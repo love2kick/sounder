@@ -57,7 +57,8 @@ settings, keyboard shortcuts, the console commands and troubleshooting.
 
 The tests that need a person (mouse, listening, audio and MIDI hardware,
 third-party plugins, AI agents, release packages) are in
-[`docs/manual-tests.md`](docs/manual-tests.md). Each test has a result line.
+[`docs/manual-tests.md`](docs/manual-tests.md). Each test has a result line
+and tells which steps the window tests do automatically.
 
 Quick start:
 
@@ -162,6 +163,12 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+The window tests (`src/gui/window_tests.rs`) are part of `cargo test`. They start the
+real window with `egui_kittest`, without a display and without an audio device, and
+click, drag and press keys like a person. `cargo test window_tests` runs only them.
+`cargo test window_tests -- --ignored` runs the tests of known defects, which fail
+until their fix.
 
 Screenshot of the window for a check (no X11 capture, so other windows are
 never in the picture):
@@ -1066,6 +1073,8 @@ for the engine without an audio device.
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
+| `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
+| `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |
 | `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/project_io.rs`   | Data folder, autosave paths, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
