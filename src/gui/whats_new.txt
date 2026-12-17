@@ -24,3 +24,5 @@ Ctrl+C, Ctrl+X and Ctrl+V now work in the views and the device panel. Copies kee
 Drag on an empty part of a track to select a time range. Delete, Ctrl+C, Ctrl+X and Ctrl+D act on it. Ctrl+drag selects clips in a box.
 "Clipboard: …" in the status bar shows the copy. Insert and Shift+Insert put a MIDI clip or silence at the insert marker.
 The window draws 30 frames per second while the transport plays (Settings → "Play frame rate"): half of the CPU.
+The detail area has one title row with the channel or the clip, the height buttons "S", "M", "L" and the tabs.
+Collapsed device boxes show a row of their main knobs. A strip of small boxes under the title row maps the chain: click to scroll, drag to move.

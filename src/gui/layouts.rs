@@ -258,6 +258,55 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     })
 }
 
+/// The most knobs that a collapsed box shows.
+pub const MAIN_PARAMS: usize = 3;
+
+/// Give the names of the most used parameters of a built-in effect: a
+/// collapsed box shows them in one row. An empty list (a plugin, the
+/// spectrum) lets the box take the favorites or the first parameters.
+pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
+    match kind {
+        DeviceKind::Eq => &["Low gain", "Mid 1 gain", "High gain"],
+        DeviceKind::Compressor | DeviceKind::Glue => &["Threshold", "Ratio", "Makeup"],
+        DeviceKind::Gate => &["Threshold", "Release"],
+        DeviceKind::Delay => &["Time", "Feedback", "Mix"],
+        DeviceKind::Reverb => &["Size", "Pre-delay", "Mix"],
+        DeviceKind::Filter | DeviceKind::AutoFilter => &["Cutoff", "Resonance"],
+        DeviceKind::Utility => &["Gain", "Pan", "Width"],
+        DeviceKind::Limiter => &["Gain", "Ceiling"],
+        DeviceKind::Multiband => &["Low gain", "Mid gain", "High gain"],
+        DeviceKind::Saturator | DeviceKind::Overdrive => &["Drive", "Output", "Mix"],
+        DeviceKind::Redux => &["Bits", "Rate", "Mix"],
+        DeviceKind::AutoPan => &["Amount", "Rate"],
+        DeviceKind::Chorus | DeviceKind::Phaser => &["Rate", "Amount", "Mix"],
+        DeviceKind::BeatRepeat => &["Interval", "Grid", "Chance"],
+        DeviceKind::GrainDelay => &["Time", "Pitch", "Mix"],
+        DeviceKind::FilterDelay => &["Line 1 time", "Line 2 time", "Line 3 time"],
+        DeviceKind::Vocoder => &["Carrier", "Bands", "Mix"],
+        DeviceKind::Tuner => &["Reference"],
+        DeviceKind::Arpeggiator => &["Style", "Rate", "Octaves"],
+        DeviceKind::Chord => &["Shift 1", "Shift 2", "Shift 3"],
+        DeviceKind::Scale => &["Root", "Scale"],
+        DeviceKind::NoteLength => &["Length", "Gate"],
+        DeviceKind::Velocity => &["Out low", "Out high", "Random"],
+        DeviceKind::Random => &["Chance", "Range"],
+        DeviceKind::AudioRack | DeviceKind::MidiRack => &["Macro 1", "Macro 2", "Macro 3"],
+        DeviceKind::Spectrum | DeviceKind::Plugin => &[],
+    }
+}
+
+/// Give the names of the most used parameters of a built-in instrument for a
+/// collapsed box. An empty list lets the box take the first parameters.
+pub fn main_instrument_params(kind: InstrumentKind) -> &'static [&'static str] {
+    match kind {
+        InstrumentKind::Synth => &["Cutoff", "Resonance", "Volume"],
+        InstrumentKind::Synth2 => &["Filter 1 cutoff", "Filter 1 resonance", "Volume"],
+        InstrumentKind::Sampler => &["Tune", "Release", "Volume"],
+        InstrumentKind::Rack => &["Macro 1", "Macro 2", "Macro 3"],
+        InstrumentKind::Drums | InstrumentKind::Plugin => &[],
+    }
+}
+
 /// Give the layout of a built-in instrument, or `None` for a plugin, the
 /// drum machine (its pad view has [`PAD`]) and the synth version 2 (its
 /// parameter groups are the sections).
@@ -307,5 +356,33 @@ mod tests {
             .collect();
         pad.push(infos[sounder_dsp::drums::VOLUME]);
         assert_complete(PAD, &pad, "drum pad");
+    }
+
+    #[test]
+    fn main_params_exist_and_fit_one_row() {
+        for kind in DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS) {
+            let names = main_params(kind);
+            assert!(names.len() <= MAIN_PARAMS, "{}", kind.name());
+            for name in names {
+                assert!(
+                    device_params(kind).iter().any(|i| i.name == *name),
+                    "{}: {name}",
+                    kind.name()
+                );
+            }
+        }
+        for kind in [
+            InstrumentKind::Synth,
+            InstrumentKind::Synth2,
+            InstrumentKind::Sampler,
+            InstrumentKind::Rack,
+        ] {
+            for name in main_instrument_params(kind) {
+                assert!(
+                    instrument_params(kind).iter().any(|i| i.name == *name),
+                    "{kind:?}: {name}"
+                );
+            }
+        }
     }
 }

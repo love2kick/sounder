@@ -86,6 +86,15 @@ pub fn show(
             }
         }
         super::browser::hot_swap_button(ui, Place::Replace(owner), instrument.name(), actions);
+        if ui
+            .small_button("✎ Notes")
+            .hint(
+                "Open the notes of a clip of this track in the Clip tab. Shift+Tab switches back.",
+            )
+            .clicked()
+        {
+            actions.push(Action::EditNotes(track.id));
+        }
         // A plugin does not tell its voices.
         if instrument.plugin.is_none() {
             let voices = status.map_or(0, |s| s.voices);
@@ -105,11 +114,34 @@ pub fn show(
             status.map_or(0.0, |s| s.peak),
             status.map_or(0.0, |s| s.load),
         );
-        if track.armed && keys {
+        if track.armed && keys && !collapsed {
             ui.weak("Press A to K to play (Z and X: octave) · Ctrl+Shift+K: keys off.");
         }
     });
     if collapsed {
+        // One row of the main knobs: the chain fits more devices.
+        let id = track.id;
+        let favorites = instrument
+            .plugin
+            .as_ref()
+            .map(sounder_model::PluginRef::favorite_indices)
+            .unwrap_or_default();
+        params::show_main(
+            ui,
+            controller,
+            ("instrument", id.0),
+            instrument_model_params(instrument),
+            &instrument.params,
+            layouts::main_instrument_params(instrument.kind),
+            &ParamTarget {
+                learn: |index| Some(LearnTarget::Instrument(id, index)),
+                action: |index, value| Action::InstrumentParam(id, index, value),
+                favorites_of: instrument.plugin.as_ref().map(|_| owner),
+                favorites,
+                mapping: None,
+            },
+            actions,
+        );
         return;
     }
     if has_preset_header(instrument.kind) {

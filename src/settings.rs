@@ -96,6 +96,9 @@ pub struct Settings {
     /// Tells if a window wider than [`SIDE_BY_SIDE_WIDTH`] shows the devices
     /// and the clip editor side by side.
     pub side_by_side: bool,
+    /// The part of the detail area width for the devices in the side-by-side
+    /// mode, from [`MIN_SIDE_PART`] to [`MAX_SIDE_PART`].
+    pub side_part: f32,
     /// Tells if the clip editor opens the clip of a slot recording when the recording ends.
     pub open_recorded_clip: bool,
     /// The frames per second of the window while the transport plays (see
@@ -137,6 +140,20 @@ pub const MAX_RECENT: usize = 12;
 /// The default height of the detail area in points. The synth box fits.
 pub const DEFAULT_PANEL_HEIGHT: f32 = 360.0;
 
+/// The heights of the detail area for the buttons "S", "M" and "L" in points.
+/// "M" is [`DEFAULT_PANEL_HEIGHT`].
+pub const PANEL_HEIGHTS: [(&str, f32); 3] =
+    [("S", 240.0), ("M", DEFAULT_PANEL_HEIGHT), ("L", 520.0)];
+
+/// The default part of the detail area width for the devices in the side-by-side mode.
+pub const DEFAULT_SIDE_PART: f32 = 0.4;
+
+/// The smallest part of the detail area width for the devices in the side-by-side mode.
+pub const MIN_SIDE_PART: f32 = 0.2;
+
+/// The largest part of the detail area width for the devices in the side-by-side mode.
+pub const MAX_SIDE_PART: f32 = 0.8;
+
 /// The default height of the lane under the notes of the clip editor in points.
 pub const DEFAULT_LANE_HEIGHT: f32 = 80.0;
 
@@ -164,6 +181,7 @@ impl Default for Settings {
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_tab: DetailTab::Devices,
             side_by_side: false,
+            side_part: DEFAULT_SIDE_PART,
             open_recorded_clip: true,
             play_frame_rate: DEFAULT_PLAY_FRAME_RATE,
             play_steps: true,

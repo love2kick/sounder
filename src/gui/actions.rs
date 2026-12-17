@@ -356,6 +356,9 @@ pub enum Action {
     SelectClip(ClipRef),
     /// Show a tab of the detail area at the bottom of the window.
     ShowDetail(crate::settings::DetailTab),
+    /// Show the notes of a clip of a track in the "Clip" tab: the open clip
+    /// if it is on the track, else the first clip of the track.
+    EditNotes(TrackId),
     /// Give a clip a new name.
     RenameClip(ClipRef, String),
     /// Give a clip a color index, or the color of its track (`None`).
@@ -528,6 +531,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenEditor(_)
         | Action::SelectClip(_)
         | Action::ShowDetail(_)
+        | Action::EditNotes(_)
         | Action::OpenRecordedClip(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)

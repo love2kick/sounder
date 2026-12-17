@@ -60,7 +60,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-002 Device panel and knobs
 
-Source: phases 23, 24, 48.
+Source: phases 23, 24, 48, 57.
 
 1. Select a track with an instrument and effects. Open the "Devices" tab.
 2. Drag a knob up and down. Drag it again with Shift. Double-click it.
@@ -69,9 +69,15 @@ Source: phases 23, 24, 48.
 5. Click a device box, then press Delete, Ctrl+D, Ctrl+C and Ctrl+V.
 6. Drag a device to a new place in the chain. Drag it with Ctrl to another track header.
 7. Mark a parameter as a favorite. Open the section menu of a plugin with sections.
+8. Make a chain of six effects. Collapse all boxes. Turn a knob in a collapsed box.
+9. Click a box of the chain strip under the title row. Drag a strip box onto another one.
+10. Scroll the chain to the right. Select another track, then the first track again.
 
 Expected: Shift gives fine steps, a double-click sets the default, typed values use the
-unit, the collapse state stays after the load, and a Ctrl drag copies the device.
+unit, the collapse state stays after the load, and a Ctrl drag copies the device. A
+collapsed box shows one row of main knobs, and the six collapsed devices fit without a
+scroll at 1400 points. A strip click selects the device and scrolls to it, a strip drag
+moves it. Each channel keeps its own scroll position.
 
 Result: date ____ · pass / fail · note ____
 
@@ -144,17 +150,25 @@ Result: date ____ · pass / fail · note ____
 
 ### W-006 Detail area and clip header
 
-Source: phases 34, 36, 51.
+Source: phases 34, 36, 51, 57.
 
 1. Click a MIDI clip. Press Shift+Tab to switch "Devices" and "Clip".
 2. Change the clip name, the color, the length and the launch settings in the header.
 3. Drag the start, the middle and the end of the loop brace. Type a value in "Loop from".
 4. Play the clip and wait 30 seconds.
 5. Make the window wider than 1600 points.
+6. Drag the border between the devices and the editor. Close Sounder and start it again.
+7. Make the window narrower again. Click "S", "L", then "M" in the title row. Drag the top
+   edge of the detail area, then double-click it.
+8. Open the "Devices" tab of a MIDI track and click "✎ Notes" in the instrument box. Do it
+   again on a track without a clip.
 
 Expected: the header changes the clip, the brace moves the loop, the green play line
 follows the playback, and the panel keeps its height. A wide window shows the devices and
-the editor side by side.
+the editor side by side, and the dragged part stays after the start. The title row names
+the channel or the clip and has the tabs on the right. "S", "M" and "L" give 240, 360 and
+520 points, and a double-click on the edge gives 360. "✎ Notes" opens a clip of the track,
+or a message says that the track has no clip.
 
 Result: date ____ · pass / fail · note ____
 

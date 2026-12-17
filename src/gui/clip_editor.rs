@@ -64,8 +64,8 @@ use sounder_engine::{LaunchMode, TrackId};
 use sounder_model::automation::lane;
 use sounder_model::{
     AutomationOwner, AutomationTarget, ClipLaunch, FULL_CHANCE, MIN_CLIP_TICKS,
-    MidiArrangementClip, MidiClip, Note, Quantization, SlotClip, TimelineContent, frames_per_tick,
-    quantize_notes,
+    MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip, TimelineContent,
+    frames_per_tick, quantize_notes,
 };
 
 use super::actions::{Action, EditAction};
@@ -1078,6 +1078,43 @@ fn clip_track(controller: &Controller, clip: ClipRef) -> Option<TrackId> {
         ClipRef::Slot(track, scene) => controller.project().slot(track, scene).map(|_| track),
         ClipRef::Timeline(id) => controller.project().clip(id).map(|(track, _)| track),
     }
+}
+
+/// Give the clip that "Edit notes" opens for `track`: the `open` clip if it is
+/// on the track, else the first timeline clip, else the first slot with a
+/// clip. `None` if the track has no clip.
+pub fn track_clip(project: &Project, track: TrackId, open: Option<ClipRef>) -> Option<ClipRef> {
+    let on_track = |clip: ClipRef| match clip {
+        ClipRef::Slot(t, scene) => t == track && project.slot(t, scene).is_some(),
+        ClipRef::Timeline(id) => project.clip(id).is_some_and(|(t, _)| t == track),
+    };
+    if let Some(clip) = open.filter(|c| on_track(*c)) {
+        return Some(clip);
+    }
+    let model = project.track(track)?;
+    model
+        .clips
+        .first()
+        .map(|c| ClipRef::Timeline(c.id))
+        .or_else(|| {
+            model
+                .slots
+                .iter()
+                .position(Option::is_some)
+                .map(|scene| ClipRef::Slot(track, scene))
+        })
+}
+
+/// Give the track of the open clip and the clip name for the title row of the
+/// detail area, or `None` if the editor shows no clip.
+pub fn title(controller: &Controller, state: &ClipEditorUi) -> Option<(TrackId, String)> {
+    let clip = state.clip?;
+    let track = clip_track(controller, clip)?;
+    let name = controller
+        .clip_name(clip)
+        .filter(|n| !n.is_empty())
+        .map_or_else(|| clip_title(controller, clip, track), str::to_owned);
+    Some((track, name))
 }
 
 /// Give the title of a clip: the track name and the scene, or the track name
@@ -3336,6 +3373,46 @@ fn is_black(pitch: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_notes_opens_the_open_clip_then_the_first_clip() {
+        let mut project = Project::new();
+        project.add_scene("1");
+        project.add_scene("2");
+        let track = project.add_midi_track("Keys", None);
+        let other = project.add_midi_track("Bass", None);
+        assert_eq!(track_clip(&project, track, None), None);
+        let midi = MidiClip::new(vec![note(0.0, 10.0, 60)], 1_000.0, true);
+        project.set_slot(
+            track,
+            1,
+            Some(sounder_model::SlotModel::new(
+                "A",
+                None,
+                SlotClip::Midi(std::sync::Arc::new(midi.clone())),
+            )),
+        );
+        project.set_slot(
+            other,
+            0,
+            Some(sounder_model::SlotModel::new(
+                "B",
+                None,
+                SlotClip::Midi(std::sync::Arc::new(midi)),
+            )),
+        );
+        assert_eq!(
+            track_clip(&project, track, None),
+            Some(ClipRef::Slot(track, 1))
+        );
+        // An open clip of another track does not count.
+        let open = Some(ClipRef::Slot(other, 0));
+        assert_eq!(
+            track_clip(&project, track, open),
+            Some(ClipRef::Slot(track, 1))
+        );
+        assert_eq!(track_clip(&project, other, open), open);
+    }
 
     #[test]
     fn quantize_text_counts_moved_notes() {

@@ -66,7 +66,10 @@ use crate::controller::{
     percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
-use crate::settings::{DetailTab, SIDE_BY_SIDE_WIDTH};
+use crate::settings::{
+    DEFAULT_PANEL_HEIGHT, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS,
+    SIDE_BY_SIDE_WIDTH,
+};
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
@@ -108,9 +111,6 @@ const HIGH_LOAD: f32 = 0.8;
 
 /// The smallest height of the detail area in points.
 const MIN_PANEL_HEIGHT: f32 = 120.0;
-
-/// The part of the detail area width that the devices get beside the clip editor.
-const SIDE_DEVICES_PART: f32 = 0.4;
 
 /// The default width of the browser in points.
 const BROWSER_WIDTH: f32 = 260.0;
@@ -303,6 +303,11 @@ struct SounderApp {
     selected_track: Option<TrackId>,
     /// Tells if the user changes the height of the device panel with the mouse now.
     panel_resized: bool,
+    /// The height that the detail area gets in the next frame: a click on a
+    /// height button or a double-click on its border.
+    forced_panel_height: Option<f32>,
+    /// Tells if the user changes the part of the devices in the side-by-side mode now.
+    side_resized: bool,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
     /// The tags of the preset that the save window saves, separated by commas.
@@ -368,6 +373,8 @@ impl SounderApp {
             startup: screenshot::Startup::from_env(),
             selected_track: None,
             panel_resized: false,
+            forced_panel_height: None,
+            side_resized: false,
             rename: None,
             preset_tags: String::new(),
             file: FileUi::default(),
@@ -419,11 +426,18 @@ impl SounderApp {
         let mut lane_height = saved_lane_height;
         self.editor.set_piano(self.keyboard.enabled);
         let mut editor_rect = None;
+        self.title_row(ui, controller, tab, side_by_side, actions);
         if side_by_side {
-            let width = ui.available_width() * SIDE_DEVICES_PART;
-            egui::Panel::right("detail devices")
-                .resizable(false)
-                .exact_size(width)
+            let available = ui.available_width();
+            let part = self
+                .settings
+                .saved()
+                .side_part
+                .clamp(MIN_SIDE_PART, MAX_SIDE_PART);
+            let panel = egui::Panel::right("detail devices")
+                .resizable(true)
+                .default_size(available * part)
+                .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART)
                 .show(ui, |ui| {
                     devices::show(
                         ui,
@@ -433,6 +447,7 @@ impl SounderApp {
                         actions,
                     );
                 });
+            self.keep_side_part(ui, panel.response.rect.width() / available, part);
             editor_rect = Some(ui.available_rect_before_wrap());
             clip_editor::show(
                 ui,
@@ -444,28 +459,6 @@ impl SounderApp {
                 actions,
             );
         } else {
-            ui.horizontal(|ui| {
-                for (value, text, hint) in [
-                    (
-                        DetailTab::Devices,
-                        "Devices",
-                        "The instrument and the effects of the selected track (Ctrl+5)",
-                    ),
-                    (
-                        DetailTab::Clip,
-                        "Clip",
-                        "The notes or the envelopes of the selected clip (Ctrl+4)",
-                    ),
-                ] {
-                    if ui
-                        .selectable_label(tab == value, text)
-                        .hint(format!("{hint}. Shift+Tab switches."))
-                        .clicked()
-                    {
-                        actions.push(Action::ShowDetail(value));
-                    }
-                }
-            });
             match tab {
                 DetailTab::Devices => {
                     devices::show(
@@ -495,6 +488,112 @@ impl SounderApp {
             self.update_settings(move |s| s.lane_height = lane_height);
         }
         editor_rect
+    }
+
+    /// Show the title row of the detail area: the channel of the devices or
+    /// the clip of the editor on the left, the height buttons and the tabs on
+    /// the right. The side-by-side mode has no tabs: it shows both parts.
+    fn title_row(
+        &mut self,
+        ui: &mut Ui,
+        controller: &Controller,
+        tab: DetailTab,
+        side_by_side: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.horizontal(|ui| {
+            if side_by_side || tab == DetailTab::Devices {
+                devices::title(ui, controller, &mut self.devices, actions);
+            } else if let Some((track, name)) = clip_editor::title(controller, &self.editor) {
+                devices::clip_title(ui, controller, track, &name);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !side_by_side {
+                    for (value, text, hint) in [
+                        (
+                            DetailTab::Clip,
+                            "Clip",
+                            "The notes or the envelopes of the selected clip (Ctrl+4)",
+                        ),
+                        (
+                            DetailTab::Devices,
+                            "Devices",
+                            "The instrument and the effects of the selected track (Ctrl+5)",
+                        ),
+                    ] {
+                        if ui
+                            .selectable_label(tab == value, text)
+                            .hint(format!("{hint}. Shift+Tab switches."))
+                            .clicked()
+                        {
+                            actions.push(Action::ShowDetail(value));
+                        }
+                    }
+                    ui.separator();
+                }
+                let height = self.settings.device_panel_height();
+                for (text, value) in PANEL_HEIGHTS.iter().rev() {
+                    if ui
+                        .selectable_label((height - value).abs() < 2.0, *text)
+                        .hint(format!(
+                            "Make the detail area {value:.0} points high. \
+                             A double-click on its top border gives {DEFAULT_PANEL_HEIGHT:.0}."
+                        ))
+                        .clicked()
+                    {
+                        self.set_panel_height(ui.ctx(), *value);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Give the detail area a new height in the next frame and keep it in the settings.
+    fn set_panel_height(&mut self, ctx: &egui::Context, height: f32) {
+        self.forced_panel_height = Some(height);
+        if let Err(text) = self.settings.set_device_panel_height(height) {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
+        ctx.request_repaint();
+    }
+
+    /// Keep the part of the devices in the side-by-side mode after the user
+    /// drags the border. `part` is the part now, `saved` the part of the settings.
+    fn keep_side_part(&mut self, ui: &Ui, part: f32, saved: f32) {
+        let changed = (part - saved).abs() > 0.005;
+        if ui.input(|i| i.pointer.any_down()) {
+            self.side_resized |= changed;
+        } else if std::mem::take(&mut self.side_resized) && changed {
+            let part = part.clamp(MIN_SIDE_PART, MAX_SIDE_PART);
+            self.update_settings(move |s| s.side_part = part);
+        }
+    }
+
+    /// Show the notes of a clip of `track` in the "Clip" tab (the button
+    /// "✎ Notes" of the instrument box), or tell that the track has no clip.
+    fn edit_notes(&mut self, controller: &Controller, track: TrackId) {
+        match clip_editor::track_clip(controller.project(), track, self.editor.clip()) {
+            Some(clip) => {
+                self.editor.open(clip);
+                self.show_detail(DetailTab::Clip);
+            }
+            None => {
+                let name = controller
+                    .project()
+                    .track(track)
+                    .map_or_else(String::new, |t| t.name.clone());
+                self.add_notice(Notice {
+                    kind: NoticeKind::Info,
+                    text: format!(
+                        "{name} has no clip. Double-click an empty slot or a timeline row \
+                         of the track to make one."
+                    ),
+                });
+            }
+        }
     }
 
     /// Select a track and show its first timeline clip in the "Clip" tab.
@@ -1778,21 +1877,24 @@ impl eframe::App for SounderApp {
             self.editor
                 .set_focus(editor_rect.is_some_and(|rect| rect.contains(position)));
         }
-        let panel = egui::Panel::bottom("devices")
+        let mut panel = egui::Panel::bottom("devices")
             .resizable(true)
             .default_size(self.settings.device_panel_height())
-            .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART)
-            .show(ui, |ui| {
-                // The content gets a child area of the panel size. A view that
-                // fills all the room (the piano roll) could otherwise make the
-                // panel a little higher in each frame.
-                let rect = ui.available_rect_before_wrap();
-                ui.allocate_rect(rect, egui::Sense::hover());
-                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                content.shrink_clip_rect(rect);
-                content.add_space(4.0);
-                self.detail_area(&mut content, &controller, &mut actions)
-            });
+            .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART);
+        if let Some(height) = self.forced_panel_height.take() {
+            panel = panel.exact_size(height);
+        }
+        let panel = panel.show(ui, |ui| {
+            // The content gets a child area of the panel size. A view that
+            // fills all the room (the piano roll) could otherwise make the
+            // panel a little higher in each frame.
+            let rect = ui.available_rect_before_wrap();
+            ui.allocate_rect(rect, egui::Sense::hover());
+            let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            content.shrink_clip_rect(rect);
+            content.add_space(4.0);
+            self.detail_area(&mut content, &controller, &mut actions)
+        });
         self.editor_rect = panel.inner;
         // A click outside the device panel ends the device selection: the
         // Delete key and the copy keys go to the views again.
@@ -1802,6 +1904,18 @@ impl eframe::App for SounderApp {
                 || self.editor_rect.is_some_and(|rect| rect.contains(position))
         }) {
             self.devices.deselect();
+        }
+        // A double-click on the top border gives the normal height.
+        let grab = ctx.global_style().interaction.resize_grab_radius_side;
+        let border_double_click = ctx.input(|i| {
+            i.pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+                && i.pointer.interact_pos().is_some_and(|p| {
+                    (p.y - panel_rect.top()).abs() <= grab && panel_rect.x_range().contains(p.x)
+                })
+        });
+        if border_double_click {
+            self.set_panel_height(&ctx, DEFAULT_PANEL_HEIGHT);
         }
         // Keep the height that the user dragged, after the drag ends.
         let height = panel.response.rect.height();
@@ -2117,6 +2231,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::ShowDetail(tab) => {
                     self.show_detail(tab);
+                    continue;
+                }
+                Action::EditNotes(track) => {
+                    self.edit_notes(&controller, track);
                     continue;
                 }
                 Action::CaptureMidi => {

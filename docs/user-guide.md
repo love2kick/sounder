@@ -126,12 +126,21 @@ The window has six parts:
    - "Clip": the clip editor of the selected clip (see
      [Clip editor](#7-clip-editor)).
 
+   One title row is at the top of the area. On the left, it shows what the
+   area shows: the track color, the channel menu, the instrument and the
+   effect count ("Devices"), or the track and the clip name ("Clip"). On the
+   right are the height buttons "S", "M" and "L" and the tabs.
+
    Click a tab, or press Shift+Tab to switch the tab (while the clip editor
    has the keys, Tab and Shift+Tab select notes). Ctrl+4 shows "Clip",
-   Ctrl+5 shows "Devices". Drag the top edge of the area to make it higher
-   or lower. Sounder keeps the height and the tab in the settings. In a
-   window wider than 1600 points, the setting "Devices and clip side by side"
-   shows the clip editor and the devices (on the right) at the same time.
+   Ctrl+5 shows "Devices". The button "✎ Notes" of the instrument box shows
+   the notes of a clip of the track: the open clip, else the first clip.
+   Drag the top edge of the area to make it higher or lower. A double-click
+   on the top edge gives the normal height ("M"). Sounder keeps the height
+   and the tab in the settings. In a window wider than 1600 points, the
+   setting "Devices and clip side by side" shows the clip editor and the
+   devices (on the right) at the same time. Drag the border between them to
+   give one part more room. Sounder keeps the part in the settings.
 5. The info view above the status bar: it tells what the control under the
    pointer does. See [Info view](#info-view) below.
 6. The status bar at the bottom: the audio device, the CPU load, the
@@ -1605,12 +1614,14 @@ parameter groups.
 
 | Control            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
-| Channel (menu)     | Select the channel: a track, a return track or the master. At the start, the armed track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. |
+| Channel (menu)     | In the title row of the detail area. Select the channel: a track, a return track or the master. At the start, the armed track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. Each channel keeps its scroll position of the chain. |
+| Chain strip        | A chain with two or more devices shows a row of small boxes under the title row: the power state (● on, ○ off), the name and the meter of each device. Click a box to select the device and scroll the chain to it. Drag a box onto another box to move the device there (Ctrl at the drop makes a copy). |
 | + Add effect       | Add a device at the end of the chain. The large "+" at the end of the chain does the same. Its menu also has "Paste device" when you copied a device. |
 | Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
 | Click on a box     | Select the device. The box gets a frame in the selection color. |
 | Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
-| ▾ and ▸            | Show only the title bar of the box, or show the knobs again. The project file keeps this state. |
+| ▾ and ▸            | Collapse the box to its title bar and one row of its main knobs (for example the cutoff and the resonance of a filter, the threshold, the ratio and the makeup of a compressor, the first macros of a rack, or the favorites of a plugin), or show all knobs again. A collapsed chain fits about six devices in a window of 1400 points. The project file keeps this state. |
+| ✎ Notes            | In the instrument box: show the notes of a clip of the track in the "Clip" tab. |
 | ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
 | Name               | Drag the name to move the device (see below).                   |
 | ✕                  | Remove the device.                                              |

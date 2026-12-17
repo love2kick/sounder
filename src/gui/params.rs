@@ -196,6 +196,68 @@ pub fn show_device<L, A>(
     }
 }
 
+/// Give the parameters that a collapsed box shows: the favorites, else the
+/// parameters of `names` that exist, else the first parameters. At most
+/// [`super::layouts::MAIN_PARAMS`].
+pub fn main_indices(infos: &[ParamInfo], names: &[&str], favorites: &[usize]) -> Vec<usize> {
+    let max = super::layouts::MAIN_PARAMS;
+    let mut list: Vec<usize> = favorites
+        .iter()
+        .copied()
+        .filter(|i| *i < infos.len())
+        .collect();
+    if list.is_empty() {
+        list = names
+            .iter()
+            .filter_map(|name| infos.iter().position(|info| info.name == *name))
+            .collect();
+    }
+    if list.is_empty() {
+        list = (0..infos.len()).collect();
+    }
+    list.truncate(max);
+    list
+}
+
+/// Show one row of knobs: the main parameters of a collapsed box (see
+/// [`main_indices`]). The other arguments are the same as for [`show_device`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row needs the parameters, their values, the names and the targets of one device"
+)]
+pub fn show_main<L, A>(
+    ui: &mut Ui,
+    controller: &Controller,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    infos: &[ParamInfo],
+    values: &[f32],
+    names: &[&str],
+    target: &ParamTarget<L, A>,
+    actions: &mut Vec<Action>,
+) where
+    L: Fn(usize) -> Option<LearnTarget>,
+    A: Fn(usize, f32) -> Action,
+{
+    let params = main_indices(infos, names, &target.favorites);
+    if params.is_empty() {
+        return;
+    }
+    let all: Vec<f32> = (0..infos.len())
+        .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
+        .collect();
+    let knobs = Knobs::new(
+        controller,
+        Id::unique((id_salt, "main")),
+        infos,
+        &all,
+        target,
+    );
+    let section = Section { name: "", params };
+    ui.horizontal_top(|ui| {
+        knobs.section(ui, &section, section.params.len(), false, actions);
+    });
+}
+
 /// Give the sections of a device: the hand-made layout, or the runs of the
 /// same parameter group. A parameter that the layout does not name goes to
 /// a last section "More".
@@ -893,6 +955,23 @@ mod tests {
     const ARP_RATE: ParamInfo = ParamInfo::stepped("Arp rate", &["1/8", "1/16"], 0);
     const OSCILLATORS: ParamInfo = ParamInfo::stepped("Oscillators", &["Single", "Double"], 0);
     const OSC2_LEVEL: ParamInfo = ParamInfo::linear("Osc 2 level", -48.0, 0.0, 0.0, Unit::Decibels);
+
+    #[test]
+    fn main_knobs_take_favorites_then_names_then_the_first() {
+        let infos = [SYNC, TIME, LFO_RATE, LFO_SYNC, UNISON, DETUNE];
+        assert_eq!(main_indices(&infos, &["Time"], &[5, 0]), [5, 0]);
+        assert_eq!(
+            main_indices(&infos, &["Time", "Nothing", "Unison"], &[]),
+            [1, 4]
+        );
+        assert_eq!(main_indices(&infos, &[], &[]), [0, 1, 2]);
+        assert_eq!(
+            main_indices(&infos, &[], &[9]),
+            [0, 1, 2],
+            "no such favorite"
+        );
+        assert!(main_indices(&[], &["Time"], &[]).is_empty());
+    }
 
     #[test]
     fn time_is_inactive_while_sync_follows_the_tempo() {

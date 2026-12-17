@@ -1,9 +1,11 @@
 //! The device panel: the instrument and the effect chain of one channel.
 //!
-//! A menu selects the channel: a track, a return track or the master. The
-//! title shows the channel color, the instrument and the number of effects.
-//! A MIDI track shows its MIDI effects, then its instrument, then its audio
-//! effects. Each device is a compact box: a title bar (collapse, power switch,
+//! A menu in the title row of the detail area selects the channel: a track, a
+//! return track or the master (see [`title`]). The title shows the channel
+//! color, the instrument and the number of effects. A strip of small boxes
+//! under it is the map of the chain: a click scrolls to the device, a drag
+//! moves it. A MIDI track shows its MIDI effects, then its instrument, then
+//! its audio effects. The panel keeps the scroll position of each channel. Each device is a compact box: a title bar (collapse, power switch,
 //! name, plugin preset bar, remove) and knobs in sections (see
 //! [`super::params`]).
 //!
@@ -19,9 +21,11 @@
 //! response curve of the EQ and the filter (see [`super::curves`]). The first
 //! EQ or filter of the channel that is on also shows the spectrum of its output.
 
+use std::collections::HashMap;
+
 use eframe::egui::{
     Button, ComboBox, DragAndDrop, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText,
-    ScrollArea, Sense, Stroke, Ui, pos2, vec2,
+    ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
 use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
@@ -53,6 +57,12 @@ const METER_WIDTH: f32 = 36.0;
 /// The width of the gain reduction bar of the compressor, in points.
 const REDUCTION_WIDTH: f32 = 140.0;
 
+/// The width of the meter in a box of the chain strip, in points.
+const STRIP_METER_WIDTH: f32 = 18.0;
+
+/// The longest device name in a box of the chain strip, in characters.
+const STRIP_NAME_CHARS: usize = 18;
+
 /// The payload of a device drag: the dragged device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceDrag(pub DeviceId);
@@ -77,6 +87,10 @@ pub struct DevicePanelUi {
     /// The chain position under a dragged item in the last frame: the boxes
     /// move apart there, so the place of the drop is clear.
     gap: Option<usize>,
+    /// The scroll position of the chain of each channel that the panel showed.
+    offsets: HashMap<ChannelTarget, Vec2>,
+    /// The channel of the last frame: a new channel gets its own scroll position back.
+    shown: Option<ChannelTarget>,
 }
 
 impl DevicePanelUi {
@@ -117,10 +131,76 @@ impl DevicePanelUi {
     }
 }
 
+/// Give the channel that the panel shows. A channel that does not exist
+/// selects the armed track (or the first track, or the master).
+fn resolve_channel(controller: &Controller, panel: &mut DevicePanelUi) -> ChannelTarget {
+    let target = match panel.channel {
+        Some(target) if controller.project().has_channel(target) => target,
+        _ => default_channel(controller),
+    };
+    panel.channel = Some(target);
+    target
+}
+
+/// Show the channel part of the title row of the detail area: the channel
+/// color, the channel menu, the instrument and the effect count, and the
+/// "+ Add effect" menu.
+pub fn title(
+    ui: &mut Ui,
+    controller: &Controller,
+    panel: &mut DevicePanelUi,
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    let target = resolve_channel(controller, panel);
+    color_bar(ui, channel_color(project, target));
+    let mut selected = target;
+    ComboBox::from_id_salt("device_channel")
+        .selected_text(RichText::new(channel_name(project, target)).strong())
+        .show_ui(ui, |ui| {
+            for channel in channels(project) {
+                ui.selectable_value(&mut selected, channel, channel_name(project, channel));
+            }
+        })
+        .response
+        .hint("The channel that the device panel shows");
+    if selected != target {
+        panel.channel = Some(selected);
+        panel.selected = None;
+    }
+    ui.label(channel_summary(controller, target));
+    ui.menu_button("+ Add effect", |ui| {
+        menus::effect_items(
+            ui,
+            controller,
+            menus::is_midi_track(controller, target),
+            |choice| Action::InsertDevice(target, None, choice),
+            actions,
+        );
+    });
+}
+
+/// Show the title of a clip in the title row of the detail area: the color
+/// of its track, the track, the clip and the devices of the track, for
+/// example "3 Bass · Chords · Synth · 2 effects".
+pub fn clip_title(ui: &mut Ui, controller: &Controller, track: TrackId, clip: &str) {
+    let project = controller.project();
+    let target = ChannelTarget::Track(track);
+    color_bar(ui, channel_color(project, target));
+    ui.label(RichText::new(format!("{} · {clip}", channel_name(project, target))).strong());
+    ui.label(channel_summary(controller, target));
+}
+
+/// Show the color bar of a channel at the start of the title row.
+fn color_bar(ui: &mut Ui, color: eframe::egui::Color32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+    ui.painter().rect_filled(bar, 1.0, color);
+}
+
 /// Show the panel. Add the actions of the user to `actions`.
 ///
-/// A channel that does not exist selects the armed track (or the first
-/// track, or the master). `keys` tells if the computer keyboard plays notes.
+/// The title row of the detail area shows the channel menu (see [`title`]).
+/// `keys` tells if the computer keyboard plays notes.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
@@ -129,11 +209,7 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
-    let target = match panel.channel {
-        Some(target) if project.has_channel(target) => target,
-        _ => default_channel(controller),
-    };
-    panel.channel = Some(target);
+    let target = resolve_channel(controller, panel);
     let devices = project.devices(target).unwrap_or_default();
     panel.selected = panel
         .selected
@@ -151,87 +227,135 @@ pub fn show(
         actions.push(Action::Scope(scope));
     }
 
-    ui.horizontal(|ui| {
-        let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
-        ui.painter()
-            .rect_filled(bar, 1.0, channel_color(project, target));
-        let mut selected = target;
-        ComboBox::from_id_salt("device_channel")
-            .selected_text(RichText::new(channel_name(project, target)).strong())
-            .show_ui(ui, |ui| {
-                for channel in channels(project) {
-                    ui.selectable_value(&mut selected, channel, channel_name(project, channel));
-                }
-            })
-            .response
-            .hint("The channel that the device panel shows");
-        if selected != target {
-            panel.channel = Some(selected);
-            panel.selected = None;
-        }
-        ui.label(channel_summary(controller, target));
-        ui.menu_button("+ Add effect", |ui| {
-            menus::effect_items(
-                ui,
-                controller,
-                menus::is_midi_track(controller, target),
-                |choice| Action::InsertDevice(target, None, choice),
-                actions,
-            );
-        });
-    });
+    if devices.len() > 1 {
+        chain_strip(ui, controller, panel, target, devices, actions);
+    }
 
     // The chain scrolls inside the panel: the panel keeps the height that the user set.
     // Solid scroll bars show that more of the chain is below or to the right.
     ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
-    ScrollArea::both()
+    let mut area = ScrollArea::both()
         .id_salt("device_chain")
         .auto_shrink([false, false])
-        .max_height(ui.available_height())
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                let gap = panel.gap.take();
-                // The MIDI effects come first, then the instrument, then the audio effects.
-                let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
-                for (position, device) in devices.iter().enumerate() {
-                    if position == midi_count {
-                        instrument_box(ui, controller, panel, target, midi_count, keys, actions);
-                    }
-                    if gap == Some(position) {
-                        ui.add_space(DROP_GAP);
-                    }
-                    let selected = panel.selected == Some(Selected::Device(device.id));
-                    let response = device_frame(ui, ("device box", device.id.0), selected, |ui| {
-                        device_box(ui, controller, device, actions);
-                    });
-                    if selected && std::mem::take(&mut panel.scroll) {
-                        response.scroll_to_me(None);
-                    }
-                    if response.clicked() || response.drag_started() {
-                        panel.selected = Some(Selected::Device(device.id));
-                    }
-                    drop_target(ui, &response, controller, panel, target, position, actions);
-                    response.context_menu(|ui| {
-                        menus::device_menu(
-                            ui,
-                            controller,
-                            target,
-                            device,
-                            position,
-                            devices.len(),
-                            actions,
-                        );
-                    });
-                }
-                if midi_count == devices.len() {
+        .max_height(ui.available_height());
+    if panel.shown != Some(target) {
+        area = area.scroll_offset(panel.offsets.get(&target).copied().unwrap_or_default());
+    }
+    let output = area.show(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            let gap = panel.gap.take();
+            // The MIDI effects come first, then the instrument, then the audio effects.
+            let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
+            for (position, device) in devices.iter().enumerate() {
+                if position == midi_count {
                     instrument_box(ui, controller, panel, target, midi_count, keys, actions);
                 }
-                if gap == Some(devices.len()) {
+                if gap == Some(position) {
                     ui.add_space(DROP_GAP);
                 }
-                add_target(ui, controller, target, devices.is_empty(), actions);
-            });
+                let selected = panel.selected == Some(Selected::Device(device.id));
+                let response = device_frame(ui, ("device box", device.id.0), selected, |ui| {
+                    device_box(ui, controller, device, actions);
+                });
+                if selected && std::mem::take(&mut panel.scroll) {
+                    response.scroll_to_me(None);
+                }
+                if response.clicked() || response.drag_started() {
+                    panel.selected = Some(Selected::Device(device.id));
+                }
+                drop_target(ui, &response, controller, panel, target, position, actions);
+                response.context_menu(|ui| {
+                    menus::device_menu(
+                        ui,
+                        controller,
+                        target,
+                        device,
+                        position,
+                        devices.len(),
+                        actions,
+                    );
+                });
+            }
+            if midi_count == devices.len() {
+                instrument_box(ui, controller, panel, target, midi_count, keys, actions);
+            }
+            if gap == Some(devices.len()) {
+                ui.add_space(DROP_GAP);
+            }
+            add_target(ui, controller, target, devices.is_empty(), actions);
         });
+    });
+    panel.offsets.insert(target, output.state.clamped_offset());
+    panel.shown = Some(target);
+}
+
+/// Show the map of the chain: one small box for each device with its power
+/// state, its name and its meter. A click selects the device and scrolls the
+/// chain to it. A drag moves the device, and a box takes dropped devices.
+fn chain_strip(
+    ui: &mut Ui,
+    controller: &Controller,
+    panel: &mut DevicePanelUi,
+    target: ChannelTarget,
+    devices: &[DeviceModel],
+    actions: &mut Vec<Action>,
+) {
+    let chain = sounder_model::ChainRef::Channel(target);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for (position, device) in devices.iter().enumerate() {
+            let selected = panel.selected == Some(Selected::Device(device.id));
+            let peak = controller.device_status(device.id).map_or(0.0, |s| s.peak);
+            let rect = strip_box(ui, device, selected, peak);
+            let response = ui
+                .interact(rect, Id::unique(("strip box", device.id.0)), Sense::click_and_drag())
+                .hint(format!(
+                    "{}: click to show it in the chain, drag to move it. Ctrl at the drop makes a copy.",
+                    device.name()
+                ));
+            if response.drag_started() {
+                response.dnd_set_drag_payload(DeviceDrag(device.id));
+            }
+            if response.clicked() {
+                panel.selected = Some(Selected::Device(device.id));
+                panel.scroll = true;
+            }
+            super::dnd::device_target(ui, &response, controller, chain, Some(position), actions);
+        }
+    });
+}
+
+/// Show one box of the chain strip. Give its rectangle.
+fn strip_box(ui: &mut Ui, device: &DeviceModel, selected: bool, peak: f32) -> Rect {
+    let mut frame = Frame::group(ui.style()).inner_margin(vec2(4.0, 1.0));
+    if selected {
+        frame = frame.stroke(Stroke::new(2.0, ui.visuals().selection.stroke.color));
+    }
+    frame
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let power = if device.bypass { "○" } else { "●" };
+                let mut text =
+                    RichText::new(format!("{power} {}", strip_name(device.name()))).small();
+                if device.bypass {
+                    text = text.weak();
+                }
+                ui.add(eframe::egui::Label::new(text).selectable(false));
+                sounder_ui::widgets::device_meter(ui, peak, STRIP_METER_WIDTH);
+            });
+        })
+        .response
+        .rect
+}
+
+/// Give the name of a device for the chain strip: at most
+/// [`STRIP_NAME_CHARS`] characters, with "…" at the end of a longer name.
+fn strip_name(name: &str) -> String {
+    if name.chars().count() <= STRIP_NAME_CHARS {
+        return name.to_owned();
+    }
+    let short: String = name.chars().take(STRIP_NAME_CHARS - 1).collect();
+    format!("{short}…")
 }
 
 /// Tell if the selection is a device of the channel, or the instrument of the channel.
@@ -662,18 +786,20 @@ pub(crate) fn device_box(
                 preset_bar(ui, controller, Owner::Device(device.id), actions);
             }
         }
-        browser::hot_swap_button(
-            ui,
-            Place::Replace(Owner::Device(device.id)),
-            device.name(),
-            actions,
-        );
         let status = controller.device_status(device.id);
-        output_meter(
-            ui,
-            status.map_or(0.0, |s| s.peak),
-            status.map_or(0.0, |s| s.load),
-        );
+        let peak = status.map_or(0.0, |s| s.peak);
+        if collapsed {
+            // A narrow title bar: the collapsed chain fits more devices.
+            sounder_ui::widgets::device_meter(ui, peak, METER_WIDTH);
+        } else {
+            browser::hot_swap_button(
+                ui,
+                Place::Replace(Owner::Device(device.id)),
+                device.name(),
+                actions,
+            );
+            output_meter(ui, peak, status.map_or(0.0, |s| s.load));
+        }
         if ui
             .add(Button::new("✕").frame(false))
             .hint("Remove the device (Delete)")
@@ -682,7 +808,34 @@ pub(crate) fn device_box(
             actions.push(Action::RemoveDevice(device.id));
         }
     });
+    let id = device.id;
+    let favorites_of = device.plugin.as_ref().map(|_| Owner::Device(id));
+    let favorites = device
+        .plugin
+        .as_ref()
+        .map(sounder_model::PluginRef::favorite_indices)
+        .unwrap_or_default();
+    let target = ParamTarget {
+        learn: |index| Some(LearnTarget::Device(id, index)),
+        action: |index, value| Action::DeviceParam(id, index, value),
+        favorites_of,
+        favorites,
+        mapping: controller
+            .rack_of_device(id)
+            .map(|owner| (owner, params::MacroSource::Device(id))),
+    };
     if collapsed {
+        // One row of the main knobs: the chain fits more devices.
+        params::show_main(
+            ui,
+            controller,
+            ("device", id.0),
+            model_params(device),
+            &device.params,
+            layouts::main_params(device.kind),
+            &target,
+            actions,
+        );
         return;
     }
     if is_dynamics(device.kind) {
@@ -699,13 +852,6 @@ pub(crate) fn device_box(
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
     }
-    let id = device.id;
-    let favorites_of = device.plugin.as_ref().map(|_| Owner::Device(id));
-    let favorites = device
-        .plugin
-        .as_ref()
-        .map(sounder_model::PluginRef::favorite_indices)
-        .unwrap_or_default();
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
         params::show_device(
             ui,
@@ -714,15 +860,7 @@ pub(crate) fn device_box(
             model_params(device),
             &device.params,
             layouts::device_layout(device.kind),
-            &ParamTarget {
-                learn: |index| Some(LearnTarget::Device(id, index)),
-                action: |index, value| Action::DeviceParam(id, index, value),
-                favorites_of,
-                favorites,
-                mapping: controller
-                    .rack_of_device(id)
-                    .map(|owner| (owner, params::MacroSource::Device(id))),
-            },
+            &target,
             actions,
         );
     };
