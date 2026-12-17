@@ -98,8 +98,8 @@ pub fn show(
                     .suffix(" BPM"),
             )
             .hint(
-                "Tempo. Drag or double-click to type. Clips with warp follow the tempo. \
-                 Clips without warp keep their speed.",
+                "Tempo. Drag or double-click to type. Clips with warp follow the tempo \
+                 and keep their pitch. Clips without warp keep their speed.",
             )
             .changed()
         {

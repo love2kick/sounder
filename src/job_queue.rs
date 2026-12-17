@@ -1,12 +1,14 @@
-//! A queue of slow jobs with one worker thread.
+//! A queue of slow jobs with one or more worker threads.
 //!
 //! The warp renders and the facts of the audio files in the browser use a
 //! queue each. A queue keeps the jobs that did not start:
 //! - A new job replaces a waiting job of the same thing (the same clip or the
 //!   same list), so a fast series of requests runs one time.
+//! - Each job has a priority: the next job is the first job of the lowest
+//!   priority number.
 //! - [`JobQueue::wait_until`] holds the next job, for example during a drag of
 //!   the tempo.
-//! - The worker thread starts with the first job and stops when the queue is
+//! - The worker threads start with the first job and stop when the queue is
 //!   dropped.
 
 use std::panic::{self, AssertUnwindSafe};
@@ -16,11 +18,12 @@ use std::time::Instant;
 
 /// The jobs and the wait time. The worker and the owner share it.
 struct State<J> {
-    jobs: Vec<J>,
+    /// The waiting jobs with their priority.
+    jobs: Vec<(u8, J)>,
     /// No job starts before this time.
     not_before: Instant,
-    /// Tells if the worker runs a job now.
-    running: bool,
+    /// The number of jobs that the workers run now.
+    running: usize,
     stop: bool,
 }
 
@@ -36,30 +39,40 @@ impl<J> Shared<J> {
     }
 }
 
-/// The function that the worker runs for each job.
-type Run<J> = Box<dyn FnMut(J) + Send>;
+/// The function that the workers run for each job.
+type Run<J> = Arc<dyn Fn(J) + Send + Sync>;
 
-/// A queue of jobs of type `J` with one worker thread.
+/// A queue of jobs of type `J` with worker threads.
 pub struct JobQueue<J> {
     shared: Arc<Shared<J>>,
-    /// The thread name and the job function until the thread starts.
-    worker: Option<(String, Run<J>)>,
+    /// The thread name, the number of threads and the job function until
+    /// the threads start.
+    worker: Option<(String, usize, Run<J>)>,
 }
 
 impl<J: Send + 'static> JobQueue<J> {
-    /// Make a queue. The worker thread `name` runs `run` for each job.
-    pub fn new(name: &str, run: impl FnMut(J) + Send + 'static) -> Self {
+    /// Make a queue with one worker thread `name` that runs `run` for each job.
+    pub fn new(name: &str, run: impl Fn(J) + Send + Sync + 'static) -> Self {
+        Self::with_workers(name, 1, run)
+    }
+
+    /// Make a queue with `workers` threads (at least one) that run `run` for each job.
+    pub fn with_workers(
+        name: &str,
+        workers: usize,
+        run: impl Fn(J) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
                     jobs: Vec::new(),
                     not_before: Instant::now(),
-                    running: false,
+                    running: 0,
                     stop: false,
                 }),
                 wake: Condvar::new(),
             }),
-            worker: Some((name.to_owned(), Box::new(run))),
+            worker: Some((name.to_owned(), workers.max(1), Arc::new(run))),
         }
     }
 
@@ -68,15 +81,21 @@ impl<J: Send + 'static> JobQueue<J> {
         self.shared.lock().not_before = time;
     }
 
-    /// Add a job at the end. A waiting job for which `same` is true is
-    /// replaced in its place: give it back, so the caller can forget it.
+    /// Add a job at the end with the priority 0. See [`JobQueue::push_with`].
     pub fn push(&mut self, job: J, same: impl Fn(&J) -> bool) -> Option<J> {
+        self.push_with(0, job, same)
+    }
+
+    /// Add a job with the priority `priority` (0 is the first). A waiting job
+    /// for which `same` is true is replaced in its place and takes the new
+    /// priority: give it back, so the caller can forget it.
+    pub fn push_with(&mut self, priority: u8, job: J, same: impl Fn(&J) -> bool) -> Option<J> {
         self.start();
         let mut state = self.shared.lock();
-        let old = match state.jobs.iter_mut().find(|waiting| same(waiting)) {
-            Some(waiting) => Some(std::mem::replace(waiting, job)),
+        let old = match state.jobs.iter_mut().find(|(_, waiting)| same(waiting)) {
+            Some(waiting) => Some(std::mem::replace(waiting, (priority, job)).1),
             None => {
-                state.jobs.push(job);
+                state.jobs.push((priority, job));
                 None
             }
         };
@@ -85,17 +104,23 @@ impl<J: Send + 'static> JobQueue<J> {
         old
     }
 
-    /// Remove the waiting jobs for which `keep` is false. The running job
-    /// continues.
-    pub fn retain(&self, keep: impl FnMut(&J) -> bool) {
-        self.shared.lock().jobs.retain(keep);
+    /// Remove the waiting jobs for which `keep` is false. The running jobs
+    /// continue.
+    pub fn retain(&self, mut keep: impl FnMut(&J) -> bool) {
+        self.shared.lock().jobs.retain(|(_, job)| keep(job));
     }
 
-    /// The number of the waiting jobs and the running job.
+    /// The number of the waiting jobs and the running jobs.
     #[cfg(test)]
     pub fn len(&self) -> usize {
         let state = self.shared.lock();
-        state.jobs.len() + usize::from(state.running)
+        state.jobs.len() + state.running
+    }
+
+    /// Tell if [`JobQueue::wait_until`] holds the next job now.
+    #[cfg(test)]
+    pub fn is_holding(&self) -> bool {
+        self.shared.lock().not_before > Instant::now()
     }
 
     /// Tell if no job waits or runs.
@@ -104,26 +129,29 @@ impl<J: Send + 'static> JobQueue<J> {
         self.len() == 0
     }
 
-    /// Start the worker thread if it does not run.
+    /// Start the worker threads if they do not run.
     fn start(&mut self) {
-        let Some((name, mut run)) = self.worker.take() else {
+        let Some((name, workers, run)) = self.worker.take() else {
             return;
         };
-        let shared = Arc::clone(&self.shared);
-        let thread_name = name.clone();
-        let spawned = thread::Builder::new().name(name.clone()).spawn(move || {
-            while let Some(job) = next_job(&shared) {
-                // A panic ends this job only: the next jobs still run.
-                let result = panic::catch_unwind(AssertUnwindSafe(|| run(job)));
-                if result.is_err() {
-                    tracing::error!(name = thread_name, "A job of the worker thread panicked");
+        for _ in 0..workers {
+            let shared = Arc::clone(&self.shared);
+            let run = Arc::clone(&run);
+            let thread_name = name.clone();
+            let spawned = thread::Builder::new().name(name.clone()).spawn(move || {
+                while let Some(job) = next_job(&shared) {
+                    // A panic ends this job only: the next jobs still run.
+                    let result = panic::catch_unwind(AssertUnwindSafe(|| run(job)));
+                    if result.is_err() {
+                        tracing::error!(name = thread_name, "A job of the worker thread panicked");
+                    }
+                    shared.lock().running -= 1;
                 }
-                shared.lock().running = false;
+            });
+            if let Err(error) = spawned {
+                // Without a thread the jobs wait: the clips play the old render.
+                tracing::warn!(%error, name, "Cannot start a worker thread");
             }
-        });
-        if let Err(error) = spawned {
-            // Without the thread the jobs wait: the clips play the old render.
-            tracing::warn!(%error, name, "Cannot start a worker thread");
         }
     }
 }
@@ -157,8 +185,12 @@ fn next_job<J>(shared: &Shared<J>) -> Option<J> {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         } else {
-            state.running = true;
-            return Some(state.jobs.remove(0));
+            // The first job of the lowest priority number.
+            let next = (0..state.jobs.len())
+                .min_by_key(|&i| state.jobs[i].0)
+                .unwrap_or(0);
+            state.running += 1;
+            return Some(state.jobs.remove(next).1);
         }
     }
 }
@@ -201,6 +233,41 @@ mod tests {
         queue.retain(|job| *job == 3);
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 3);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn jobs_of_a_lower_priority_number_run_first() {
+        let (tx, rx) = mpsc::channel();
+        let mut queue = JobQueue::new("test-queue", move |job: u32| {
+            tx.send(job).unwrap();
+        });
+        queue.wait_until(Instant::now() + Duration::from_millis(200));
+        queue.push_with(2, 1, |_| false);
+        queue.push_with(1, 2, |_| false);
+        queue.push_with(0, 3, |_| false);
+        queue.push_with(1, 4, |_| false);
+        let order: Vec<u32> = (0..4)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(order, [3, 2, 4, 1]);
+    }
+
+    #[test]
+    fn two_workers_run_two_jobs_at_the_same_time() {
+        let (tx, rx) = mpsc::channel();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let mut queue = JobQueue::with_workers("test-queue", 2, move |job: u32| {
+            // Each job waits for the other: one worker alone never passes.
+            gate.wait();
+            tx.send(job).unwrap();
+        });
+        queue.push(1, |_| false);
+        queue.push(2, |_| false);
+        let mut done: Vec<u32> = (0..2)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        done.sort_unstable();
+        assert_eq!(done, [1, 2]);
     }
 
     #[test]

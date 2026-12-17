@@ -512,7 +512,10 @@ pub fn compile_with(
                         let model = audio.playback();
                         if model.sample_rate == sample_rate {
                             let mut player = ClipPlayer::new(model.source, model.params, rate);
-                            player.set_render_tempo(audio.playback_tempo());
+                            player.set_render_tempo(
+                                audio.playback_tempo(),
+                                audio.warp_mode == sounder_core::warp::WarpMode::RePitch,
+                            );
                             players.push((clip.id, player));
                         }
                     }

@@ -2398,19 +2398,34 @@ mod tests {
     }
 
     /// Play scene 1 of a project with one warped slot loop at `tempo` BPM: a
-    /// click on each beat of one bar at 120 BPM, with its render for 120 BPM.
-    /// Give the frames of the clicks in the first 4 s after the launch. The
-    /// fade in of the launch hides the first click.
-    fn warped_scene_clicks(tempo: f64) -> Vec<usize> {
+    /// pulse of 50 ms on each beat of one bar at 120 BPM, with its render for
+    /// 120 BPM. Give the frames of the pulse starts in the first 4 s after the
+    /// launch. The fade in of the launch hides the first pulse.
+    fn warped_scene_pulses(tempo: f64) -> Vec<usize> {
+        let mut samples = vec![0.0; 96_000];
+        for beat in 0..4 {
+            samples[beat * 24_000..beat * 24_000 + 2_400].fill(1.0);
+        }
+        let left = play_warped_slot(samples, tempo);
+        let peak = left.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let mut pulses: Vec<usize> = Vec::new();
+        for (frame, sample) in left.iter().enumerate() {
+            if sample.abs() > peak * 0.5 && pulses.last().is_none_or(|last| frame - last > 6_000) {
+                pulses.push(frame);
+            }
+        }
+        pulses
+    }
+
+    /// Launch scene 1 with one warped slot loop of one bar at 120 BPM of
+    /// `samples`, with its render for 120 BPM, and play it at `tempo` BPM.
+    /// Give the left channel of the first 4 s.
+    fn play_warped_slot(samples: Vec<f32>, tempo: f64) -> Vec<f32> {
         use std::sync::Arc;
 
         use sounder_core::buffer::AudioBuffer;
         use sounder_model::{ClipModel, ClipSource, ClipTempo, SlotClip, SlotModel, Stretched};
 
-        let mut samples = vec![0.0; 96_000];
-        for beat in 0..4 {
-            samples[beat * 24_000] = 1.0;
-        }
         let buffer = AudioBuffer::new(48_000, vec![samples.clone(), samples]);
         let model = ClipModel {
             source: ClipSource::Memory(Arc::new(buffer)),
@@ -2450,25 +2465,41 @@ mod tests {
             engine.process(&mut block, 2);
             left.extend(block.iter().step_by(2));
         }
-        let peak = left.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-        let mut clicks: Vec<usize> = Vec::new();
-        for (frame, sample) in left.iter().enumerate() {
-            if sample.abs() > peak * 0.5 && clicks.last().is_none_or(|last| frame - last > 100) {
-                clicks.push(frame);
-            }
+        left
+    }
+
+    #[test]
+    fn a_warped_slot_loop_keeps_its_pitch_before_the_render() {
+        let sine: Vec<f32> = (0..96_000)
+            .map(|n| (std::f32::consts::TAU * 440.0 * n as f32 / SAMPLE_RATE).sin() * 0.5)
+            .collect();
+        for tempo in [120.0, 140.0, 100.0] {
+            let left = play_warped_slot(sine.clone(), tempo);
+            let part = &left[48_000..];
+            let rising: Vec<usize> = (1..part.len())
+                .filter(|&i| part[i - 1] < 0.0 && part[i] >= 0.0)
+                .collect();
+            let hz = (rising.len() - 1) as f64 * f64::from(SAMPLE_RATE)
+                / (rising[rising.len() - 1] - rising[0]) as f64;
+            assert!((hz - 440.0).abs() < 4.4, "{tempo} BPM: {hz} Hz");
         }
-        clicks
     }
 
     #[test]
     fn a_scene_of_warped_slot_loops_plays_on_the_grid_at_each_tempo() {
-        // 120 BPM: a beat is 24000 frames. 140 BPM: 6/7 of it, before the new render.
-        for (tempo, beat) in [(120.0, 24_000.0), (140.0, 24_000.0 * 6.0 / 7.0)] {
-            let clicks = warped_scene_clicks(tempo);
-            assert!(clicks.len() >= 4, "{tempo} BPM: {clicks:?}");
-            for pair in clicks.windows(2) {
-                let distance = (pair[1] - pair[0]) as f64;
-                assert!((distance - beat).abs() <= 2.0, "{tempo} BPM: {clicks:?}");
+        // 120 BPM: a beat is 24000 frames. 140 BPM: 6/7 of it, before the new
+        // render. The real-time stretch moves a grain at most 571 frames from
+        // the grid at this tempo ratio, and the error does not add up.
+        for (tempo, beat, error) in [(120.0, 24_000.0, 2.0), (140.0, 24_000.0 * 6.0 / 7.0, 600.0)] {
+            // The launch starts inside the first pulse: count from the second pulse.
+            let pulses = &warped_scene_pulses(tempo)[1..];
+            assert!(pulses.len() >= 4, "{tempo} BPM: {pulses:?}");
+            for (n, pulse) in pulses.iter().enumerate() {
+                let grid = pulses[0] as f64 + n as f64 * beat;
+                assert!(
+                    (*pulse as f64 - grid).abs() <= error,
+                    "{tempo} BPM: {pulses:?}"
+                );
             }
         }
     }

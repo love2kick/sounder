@@ -307,9 +307,9 @@ only if `SOUNDER_WINDOWS` names it.
   next grid step after the new position.
 - The lane uses the read-ahead position of the latency compensation, so
   session clips stay in time with the arrangement clips.
-- A warped audio slot (phase 65) plays its render for one tempo and reads it
-  at the ratio of the render tempo and the transport tempo, like a warped
-  timeline clip. The controller renders the slot clips for the current tempo
+- A warped audio slot (phase 65) plays its render for one tempo and stretches
+  it in real time at the ratio of the render tempo and the transport tempo,
+  like a warped timeline clip (phase 67). The controller renders the slot clips for the current tempo
   (`WarpTarget::Slot` in `src/controller/warp_queue.rs`). The lane matches a
   slot by its original audio, so a playing slot continues at the same place
   when the new render comes (`ClipPlayer::take_launch_from`).
@@ -955,21 +955,49 @@ the test program `sounder-plugin-host`.
     locking. All channels use the phase advance of their sum.
 - A transpose renders longer by `2^(semitones / 12)` and reads the result
   faster (all modes except Re-Pitch).
-- The render runs in one worker thread (`src/warp_render.rs`, the queue in
+- The render runs in worker threads (`src/warp_render.rs`, the queue in
   `src/controller/warp_queue.rs` on the job queue of `src/job_queue.rs`), never
-  in the audio thread. The queue keeps the newest job of each clip, removes the
-  waiting jobs of clips that need no render now, and after a tempo change the
-  jobs wait 150 ms: a drag of the tempo renders one time. The status bar shows
+  in the audio thread: two threads on a machine with 4 or more cores, else
+  one. The queue keeps the newest job of each clip and removes the waiting
+  jobs of clips that need no render now. The clips that play render first:
+  the timeline clips at the play position and the playing slots, then the
+  other timeline clips, then the other slots. One tempo change starts the
+  renders at once. A second change within 150 ms is a drag: the jobs wait
+  150 ms after the last change, so a drag renders each clip after the drag.
+  Each edit that compiles the graph (a move, a paste, a duplicate) also starts
+  the renders that the clips need at their new place. The status bar shows
   "Render… N" while N renders wait or run. The result (`Stretched`) has the tempo
   and a key of the settings (`AudioTimelineClip::render_key`). The engine
   plays it as a normal clip: `AudioTimelineClip::playback` maps the frame
   values of the clip settings through the warp map.
 - A tempo change is not a jump for the engine: the transport keeps its
   generation and counts a tempo generation. The player of a warped clip knows
-  the tempo of its render (`AudioTimelineClip::playback_tempo`) and reads it
-  at `render samples per tick / transport samples per tick`. Thus a tempo
-  change and the tempo nudge are heard at once and stay on the grid, and the
-  new render replaces the audio later.
+  the tempo of its render (`AudioTimelineClip::playback_tempo`). Its grid
+  position moves at `render samples per tick / transport samples per tick`.
+  At a ratio other than 1 the player stretches the render in real time
+  (phase 67, D50) and keeps the pitch:
+  - Two grains of 2048 frames with Hann windows always overlap. Each grain
+    reads at speed 1, and a new grain starts each 1024 frames.
+  - The start of a new grain puts the middle of its window on the grid. A
+    search of ±400 frames (normalized cross-correlation of 256 frames, a
+    coarse pass at each fourth frame, then a fine pass) moves it to the place
+    that joins best to the older grain (WSOLA). A grain is at most
+    `1024 × |ratio − 1| + 400` frames from the grid, and the error does not add up.
+  - At ratio 1 (the nudge ends) the next grain starts on the grid, and one hop
+    later the player reads directly again.
+  - The Re-Pitch mode reads the render faster or slower instead: its pitch
+    follows the tempo.
+  - The state is fixed in the player (`Voice::stretch`, the search memory
+    `ClipPlayer::scratch`): no allocation in the audio thread.
+
+  Thus a tempo change, a drag of the BPM field and the tempo nudge are heard
+  at once, stay on the grid and keep the pitch. The new render replaces the
+  stretch later with a crossfade of 20 ms: the player of the new render keeps
+  the old source (`Handover`) and plays it out. The old source stays in the
+  player until the next graph swap frees it in the UI thread.
+- A warped clip that streams from disk gets no render (D51): it plays the
+  real-time stretch all the time. Its "W" is grey, the hover text says that
+  warp needs a clip in memory, and the project load gives one notice.
 - `sounder_dsp::onset` finds transients (spectral flux of the log magnitude,
   a moving median threshold, a search for the start of the rise), the tempo
   (autocorrelation of a pulse train at the transients, loop lengths of 1 to

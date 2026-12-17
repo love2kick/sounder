@@ -449,7 +449,8 @@ The left edge of the lane shows the top, middle and bottom values. In step 17 a 
 the pointer shows the time and the value ("5.3.400 · -9.0 dB"), also while the point moves.
 An empty clip envelope shows the track value as a dashed line, and the header shows the
 value. In step 18 the tempo changes smoothly: the loops follow the tempo at once, with no
-jump and no click, and the held chord does not restart. In step 19 each manual change turns
+jump and no click, no loop changes its pitch (also during the drag), and the held chord
+does not restart (D50). In step 19 each manual change turns
 off its lane (a notice names the lane), and "Re-enable automation" turns all of them on
 again. In step 20 the master lane and the crossfader lane get the written points. After you
 let go of the track fader, its last value stays for a short time and then the line goes to
@@ -766,19 +767,26 @@ Result: date ____ · pass / fail · note ____
 
 ### L-009 Warp and audio clips
 
-Source: phases 9, 29, 46, 62.
+Source: phases 9, 29, 46, 62, 67.
 
 Done by: a person. `warped_demo_loops_follow_the_tempo_in_an_offline_render` checks the
-timing of step 1 in an offline render.
+timing of step 1 in an offline render. `warped_clip_keeps_its_pitch_before_the_render`
+and `a_warped_slot_loop_keeps_its_pitch_before_the_render` check the pitch of a sine.
 
-1. Set the tempo to 90 BPM, then 140 BPM, while the demo loops play. Import a loop with a
-   tempo in its name (for example `drums_120.wav`) and a one-shot.
+1. Set the tempo to 90 BPM, then 140 BPM, while the demo loops play. Then drag the BPM
+   field slowly from 120 to 140 BPM. Import a loop with a tempo in its name (for example
+   `drums_120.wav`) and a one-shot.
 2. Play a loop in each warp mode: Beats, Tones, Texture, Re-Pitch, Complex.
 3. Move warp markers. Listen to the loop seam fade, the clip crossfades and a transpose.
 4. Play a warped loop over a tempo change and over a 3/4 bar.
+5. Start Sounder with `--stream-threshold 1`, so all clips stream from disk. Play the demo
+   and set 140 BPM.
 
-Expected: in step 1 the loops follow the tempo at once, with no jump and no click. The
-sound gets the quality of the warp mode a moment later. The imported loop gets warp with
+Expected: in step 1 the loops follow the tempo at once, with no jump and no click, and no
+loop changes its pitch, also during the drag (D50). For a moment the sound is a little
+grainy, then it gets the quality of the warp mode. In step 5 the "W" of the loops is grey,
+one notice says that warped clips stream from disk, and the loops keep their pitch and stay
+on the grid with the grainy sound (D51). The imported loop gets warp with
 its tempo ("Warp new loops" in Settings), the one-shot keeps its speed. The stretch quality
 is good for the material of each mode, the seam and the crossfades have no click, and the
 loop stays on the grid after the tempo change.
@@ -797,7 +805,7 @@ Done by: a person.
 
 Expected: the tempo follows the map in the playback and in the export, and the capture
 keeps the timing. While a nudge button is held, all tracks play about 3 % faster or slower
-and the warped clip stays on the grid with a pitch change of about 3 %. The press and the
+and the warped clip stays on the grid with the same pitch (D50). The press and the
 release give no jump (D20).
 
 Result: date ____ · pass / fail · note ____

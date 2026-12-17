@@ -2311,12 +2311,20 @@ fn clip_block(
             FontId::proportional(11.0),
             Color32::BLACK,
         );
-    // The "W" of a warped clip, where the name leaves room for it.
+    // The "W" of a warped clip, where the name leaves room for it. It is
+    // grey for a clip that streams from disk.
     let corner = Pos2::new(right.min(state.timeline.right()) - 3.0, rect.top() + 1.0);
+    let stream_warp =
+        matches!(&clip.content, TimelineContent::Audio(a) if super::session::streams_with_warp(a));
     if matches!(&clip.content, TimelineContent::Audio(a) if a.warp.is_some())
         && corner.x - name.right() > 12.0
     {
-        super::session::warp_mark(&painter.with_clip_rect(visible), corner, Color32::BLACK);
+        let ink = if stream_warp {
+            Color32::from_black_alpha(90)
+        } else {
+            Color32::BLACK
+        };
+        super::session::warp_mark(&painter.with_clip_rect(visible), corner, ink);
     }
 
     let response = ui
@@ -2326,11 +2334,16 @@ fn clip_block(
             Sense::click_and_drag(),
         )
         .hint(format!(
-            "{} {}: {} to {}",
+            "{} {}: {} to {}{}",
             clip.id,
             clip.name,
             MusicalPosition::from_ticks(clip.start(), signature),
-            MusicalPosition::from_ticks(clip.end(tempo), signature)
+            MusicalPosition::from_ticks(clip.end(tempo), signature),
+            if stream_warp {
+                format!(". {}", super::session::STREAM_WARP_HINT)
+            } else {
+                String::new()
+            }
         ));
     let edge_at = |p: Pos2| {
         if p.x - rect.left() < EDGE_WIDTH {

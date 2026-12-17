@@ -1158,3 +1158,50 @@ fn routing_needs_no_allocation() {
     }
     assert!(block.iter().all(|s| s.is_finite()));
 }
+
+/// A project with one looped warped clip with its render for `render_tempo` BPM.
+fn warped_project(render_tempo: f64) -> Project {
+    use sounder_model::{AudioTimelineClip, ClipTempo, Stretched};
+
+    let model = memory_clip();
+    let mut audio = AudioTimelineClip::new(model.clone());
+    audio.warp = Some(120.0);
+    let tempo = ClipTempo::constant(render_tempo);
+    // The render is new data: a copy of the audio in its own buffer.
+    let ClipSource::Memory(buffer) = &model.source else {
+        unreachable!("a clip in memory")
+    };
+    audio.stretched = Some(Stretched {
+        key: audio.render_key_for(&tempo),
+        tempo,
+        source: ClipSource::Memory(Arc::new((**buffer).clone())),
+    });
+    let mut project = Project::new();
+    let track = project.add_track("warped");
+    project.add_clip(track, "warped", None, TimelineContent::Audio(audio));
+    project
+}
+
+#[test]
+fn the_stretch_and_the_swap_to_a_new_render_need_no_allocation() {
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    engine.set_graph(compile(&warped_project(120.0), 48_000));
+    handle.send(Command::Play).unwrap();
+    let mut block = vec![0.0_f32; 512 * 2];
+    for i in 0..100 {
+        if i == 10 {
+            // The grains of the stretch play the render of 120 BPM at 140 BPM.
+            handle.send(Command::SetTempo(140.0)).unwrap();
+        }
+        if i == 50 {
+            // The render for 140 BPM comes: a crossfade from the old render.
+            handle
+                .send(Command::SwapGraph(compile(&warped_project(140.0), 48_000)))
+                .unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        while handle.pop_status().is_some() {}
+    }
+    assert_eq!(std::iter::from_fn(|| handle.pop_returned()).count(), 1);
+    assert!(block.iter().any(|s| *s != 0.0));
+}

@@ -835,15 +835,17 @@ fn slot_cell(
 
 /// Give the label of a slot button: the name with its launch mode mark, and
 /// a small "W" first for a warped audio clip (it follows the project tempo).
+/// The "W" is grey for a clip that streams from disk.
 fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let font = egui::TextStyle::Button.resolve(style);
-    if slot.clip.audio().is_some_and(|a| a.warp.is_some()) {
+    if let Some(audio) = slot.clip.audio().filter(|a| a.warp.is_some()) {
         let small = egui::FontId::proportional(font.size * 0.75);
+        let alpha = if streams_with_warp(audio) { 80 } else { 170 };
         job.append(
             "W ",
             0.0,
-            egui::TextFormat::simple(small, Color32::from_white_alpha(170)),
+            egui::TextFormat::simple(small, Color32::from_white_alpha(alpha)),
         );
     }
     job.append(
@@ -853,6 +855,15 @@ fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::tex
     );
     job
 }
+
+/// Tell if `audio` has warp and streams from disk: it gets no render and
+/// plays a real-time stretch of less quality.
+pub(super) fn streams_with_warp(audio: &sounder_model::AudioTimelineClip) -> bool {
+    audio.warp.is_some() && matches!(audio.clip.source, sounder_model::ClipSource::Stream(_))
+}
+
+/// The hover text of a warped clip that streams from disk.
+pub(super) const STREAM_WARP_HINT: &str = "Warp needs a clip in memory for the best sound: this clip streams from disk and plays a real-time stretch.";
 
 /// Draw the small "W" of a warped audio clip with its top right corner at
 /// `corner`: the clip follows the project tempo.
@@ -949,8 +960,15 @@ fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState) -> String {
     let warp = slot
         .clip
         .audio()
-        .and_then(|a| a.warp)
-        .map(|bpm| format!(" Warp: {bpm:.1} BPM (W)."))
+        .and_then(|a| {
+            let stream = if streams_with_warp(a) {
+                format!(" {STREAM_WARP_HINT}")
+            } else {
+                String::new()
+            };
+            a.warp
+                .map(|bpm| format!(" Warp: {bpm:.1} BPM (W).{stream}"))
+        })
         .unwrap_or_default();
     format!(
         "{}: {}. Mode: {}. {}{warp} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",

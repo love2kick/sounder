@@ -403,8 +403,10 @@ impl Project {
         self.revision
     }
 
-    /// Give the project a new revision before a change.
-    pub(crate) fn touch(&mut self) {
+    /// Give the project a new revision before a change. The methods that
+    /// change the project call this. The controller also calls it for each
+    /// undo step, so an edit through a method that forgets it still counts.
+    pub fn touch(&mut self) {
         self.revision = next_revision();
     }
 
@@ -995,6 +997,7 @@ impl Project {
         id: TrackId,
         change: impl FnOnce(&mut TrackModel),
     ) -> Result<(), String> {
+        self.touch();
         let index = self
             .track_index(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
@@ -1201,6 +1204,7 @@ impl Project {
         id: ClipId,
         change: impl FnOnce(&mut TimelineClip) -> R,
     ) -> Option<R> {
+        self.touch();
         let track = self
             .tracks
             .iter_mut()
@@ -1388,6 +1392,7 @@ impl Project {
     pub fn plugin_models_mut(
         &mut self,
     ) -> (Vec<&mut DeviceModel>, Vec<(TrackId, &mut InstrumentModel)>) {
+        self.touch();
         let mut devices = Vec::new();
         let mut instruments = Vec::new();
         for track in &mut self.tracks {
@@ -1670,6 +1675,7 @@ impl Project {
         kind: DeviceKind,
         params: Vec<f32>,
     ) -> Option<DeviceId> {
+        self.touch();
         let rack_id = DeviceId(self.next_device);
         let list = self
             .chains_mut()
@@ -2097,6 +2103,100 @@ mod tests {
             mode: crate::LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: crate::ClipLaunch::default(),
+        }
+    }
+
+    /// A MIDI clip without notes at `start` of `length` ticks.
+    fn midi_content(start: f64, length: f64) -> TimelineContent {
+        TimelineContent::Midi(crate::MidiArrangementClip {
+            clip: std::sync::Arc::new(crate::MidiClip::new(Vec::new(), length, false)),
+            start,
+            length,
+            offset: 0.0,
+        })
+    }
+
+    /// A project with an audio track with a clip and an EQ, a MIDI track, a
+    /// return and one scene.
+    fn edit_project() -> (Project, TrackId, TrackId, ClipId, DeviceId) {
+        let mut project = Project::new();
+        let audio = project.add_track("audio");
+        let midi = project.add_midi_track("keys", None);
+        project.add_return("A");
+        project.add_scene("one");
+        let clip = project
+            .add_clip(audio, "clip", None, midi_content(0.0, 3_840.0))
+            .unwrap();
+        let eq = project
+            .add_device(ChannelTarget::Track(audio), DeviceKind::Eq, vec![0.0])
+            .unwrap();
+        (project, audio, midi, clip, eq)
+    }
+
+    #[test]
+    fn each_change_gives_a_new_revision() {
+        type Change = fn(&mut Project, TrackId, TrackId, ClipId, DeviceId);
+        let changes: Vec<(&str, Change)> = vec![
+            ("set_slot", |p, a, _, _, _| {
+                p.set_slot(a, 0, Some(slot("s")));
+            }),
+            ("add_clip", |p, a, _, _, _| {
+                p.add_clip(a, "new", None, midi_content(0.0, 960.0));
+            }),
+            ("change_clip", |p, _, _, clip, _| {
+                p.change_clip(clip, |c| c.name = "renamed".into());
+            }),
+            ("set_audio_input", |p, a, m, _, _| {
+                let input = crate::routing::AudioInput {
+                    track: m,
+                    tap: crate::routing::Tap::PostFx,
+                };
+                p.set_audio_input(a, Some(input)).unwrap();
+            }),
+            ("set_output", |p, a, m, _, _| {
+                p.set_output(a, Some(m)).ok();
+            }),
+            ("set_sidechain", |p, _, m, _, eq| {
+                let source = crate::routing::Sidechain {
+                    track: m,
+                    tap: crate::routing::Tap::PostFx,
+                };
+                p.set_sidechain(eq, Some(source)).ok();
+            }),
+            ("set_instrument", |p, _, m, _, _| {
+                p.set_instrument(m, None);
+            }),
+            ("add_device", |p, a, _, _, _| {
+                p.add_device(ChannelTarget::Track(a), DeviceKind::Utility, vec![0.0]);
+            }),
+            ("insert_device", |p, a, _, _, _| {
+                let target = ChannelTarget::Track(a);
+                p.insert_device(target, Some(0), DeviceKind::Utility, vec![0.0], None);
+            }),
+            ("insert_device_model", |p, a, _, _, eq| {
+                let mut model = p.device(eq).unwrap().clone();
+                model.id = DeviceId(0);
+                p.insert_device_model(ChainRef::Channel(ChannelTarget::Track(a)), None, model);
+            }),
+            ("group_device", |p, _, _, _, eq| {
+                p.group_device(eq, DeviceKind::AudioRack, Vec::new());
+            }),
+            ("plugin_models_mut", |p, _, _, _, _| {
+                let _ = p.plugin_models_mut();
+            }),
+            ("set_send", |p, a, _, _, _| {
+                let ret = p.returns()[0].id;
+                p.set_send(a, ret, 0.5, false);
+            }),
+            ("add_group", |p, a, _, _, _| {
+                p.add_group("group", 0, &[a]);
+            }),
+        ];
+        for (name, change) in changes {
+            let (mut project, audio, midi, clip, eq) = edit_project();
+            let before = project.revision();
+            change(&mut project, audio, midi, clip, eq);
+            assert_ne!(project.revision(), before, "{name} keeps the revision");
         }
     }
 

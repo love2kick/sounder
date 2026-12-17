@@ -1,11 +1,12 @@
-//! The queue of the warp renders: one worker thread (see [`JobQueue`])
-//! renders the clips one after the other.
+//! The queue of the warp renders: worker threads (see [`JobQueue`]) render
+//! the clips, the clips that play first.
 //!
 //! A drag of the tempo field asks for a render for each frame of the drag. The
-//! queue keeps only the newest job of each clip, and after a tempo change the
-//! jobs wait [`TEMPO_WAIT`]. Thus a drag renders each clip one time, after the
-//! drag. Until the render is ready, the engine reads the old render faster or
-//! slower, so the clip stays on the grid.
+//! queue keeps only the newest job of each clip, and a tempo change within
+//! [`TEMPO_WAIT`] of the change before it (a drag) holds the jobs for
+//! [`TEMPO_WAIT`]. Thus one typed value renders at once, and a drag renders
+//! each clip after the drag. Until the render is ready, the engine stretches
+//! the old render in real time: the clip stays on the grid and keeps its pitch.
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -16,8 +17,17 @@ use sounder_model::{AudioTimelineClip, ClipId, ClipTempo, Stretched, TrackId};
 
 use crate::job_queue::JobQueue;
 
-/// The wait after the last tempo change before a render starts.
+/// The wait after the last tempo change of a drag before a render starts.
 pub(super) const TEMPO_WAIT: Duration = Duration::from_millis(150);
+
+/// The priority of the render of a clip that plays now (see [`JobQueue::push_with`]).
+pub(super) const PLAYING: u8 = 0;
+
+/// The priority of the render of a timeline clip that does not play now.
+pub(super) const TIMELINE: u8 = 1;
+
+/// The priority of the render of a session slot that does not play now.
+pub(super) const SLOT: u8 = 2;
 
 /// The clip of a render: a timeline clip, or the clip of a session slot
 /// (track and scene).
@@ -49,12 +59,17 @@ pub(super) struct WarpJob {
 /// The queue of the warp renders with its worker thread.
 pub(super) struct WarpQueue {
     queue: JobQueue<WarpJob>,
+    /// The time of the last tempo change.
+    last_tempo: Option<Instant>,
 }
 
 impl WarpQueue {
-    /// Make a queue that sends each finished render to `done`.
+    /// Make a queue that sends each finished render to `done`. A machine
+    /// with 4 or more cores renders two clips at the same time.
     pub(super) fn new(done: Sender<WarpDone>) -> Self {
-        let queue = JobQueue::new("sounder-warp", move |job: WarpJob| {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let workers = if cores >= 4 { 2 } else { 1 };
+        let queue = JobQueue::with_workers("sounder-warp", workers, move |job: WarpJob| {
             let stretched = crate::warp_render::render(&job.audio, &job.original, &job.tempo);
             // The receiver is gone only when Sounder stops.
             let _ = done.send(WarpDone {
@@ -63,20 +78,38 @@ impl WarpQueue {
                 stretched,
             });
         });
-        Self { queue }
+        Self {
+            queue,
+            last_tempo: None,
+        }
     }
 
-    /// Let no job start for [`TEMPO_WAIT`] from now. A tempo change calls this.
-    pub(super) fn wait_for_tempo(&self) {
-        self.queue.wait_until(Instant::now() + TEMPO_WAIT);
+    /// Tell the queue about a tempo change. A change within [`TEMPO_WAIT`] of
+    /// the change before it is a drag: no job starts for [`TEMPO_WAIT`] from now.
+    pub(super) fn tempo_changed(&mut self) {
+        let now = Instant::now();
+        if self
+            .last_tempo
+            .is_some_and(|last| now.duration_since(last) < TEMPO_WAIT)
+        {
+            self.queue.wait_until(now + TEMPO_WAIT);
+        }
+        self.last_tempo = Some(now);
     }
 
-    /// Add a job. A job of the same clip that did not start is replaced: give
+    /// Tell if the queue holds the jobs after a drag of the tempo.
+    #[cfg(test)]
+    pub(super) fn is_holding(&self) -> bool {
+        self.queue.is_holding()
+    }
+
+    /// Add a job with the priority `priority` ([`PLAYING`], [`TIMELINE`] or
+    /// [`SLOT`]). A job of the same clip that did not start is replaced: give
     /// its key, so the caller can forget it.
-    pub(super) fn push(&mut self, job: WarpJob) -> Option<RenderKey> {
+    pub(super) fn push(&mut self, priority: u8, job: WarpJob) -> Option<RenderKey> {
         let target = job.key.0;
         self.queue
-            .push(job, |waiting| waiting.key.0 == target)
+            .push_with(priority, job, |waiting| waiting.key.0 == target)
             .map(|old| old.key)
     }
 

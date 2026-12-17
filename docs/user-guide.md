@@ -191,7 +191,7 @@ Transport bar, from left to right:
 | Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
-| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with a small pitch change while you hold), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
+| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with the same pitch), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
@@ -780,10 +780,15 @@ Clip loop and warp:
   or from the beat of the audio, else the project tempo. Correct it in BPM if
   necessary. A worker thread stretches the audio for the current tempo (the
   pitch does not change). The spinner shows a stretch in progress: until it is
-  ready, the clip plays the last stretch faster or slower, so it stays on the
-  grid (with a small pitch change). After a tempo change the stretch starts
-  0.15 s after the last change, so a drag of the BPM field stretches one time.
-  Warp needs a clip in memory, not a clip that streams from disk.
+  ready, Sounder stretches the last render while it plays, so the clip stays
+  on the grid and keeps its pitch. This live stretch can sound a little grainy
+  for a moment. One typed tempo starts the stretch at once. During a drag of
+  the BPM field the stretch starts 0.15 s after the last change, so a drag
+  stretches one time. The clips that play stretch first.
+- Warp gives the best sound for a clip in memory. A clip that streams from
+  disk has a grey "W": it uses the live stretch all the time. To load it into
+  memory, set a higher "Stream from disk above" length in Settings and open
+  the project again.
 - A new loop gets warp: an imported file of at most 60 s with a tempo in its
   name, or with a clear beat and a whole number of bars. The warp mode is
   Beats for drums (a name with "drum", "beat", "perc", "hat" and similar) and
@@ -795,8 +800,8 @@ Clip loop and warp:
   its name (Session view).
 - After a tempo change or a change of the warp settings, Sounder renders the
   warped clips again. While it renders, the status bar shows "Render… N" (N is
-  the number of clips that wait). Until a render is ready, the clip plays its
-  old render faster or slower, so it stays on the grid.
+  the number of clips that wait). Until a render is ready, the clip stretches
+  its old render while it plays: it stays on the grid and keeps its pitch.
 - Session clips: the clip header of an audio slot has the same "Warp"
   checkbox, the original tempo and the warp mode. A loop that you drop into a
   slot gets warp like a new loop on the timeline. A warped slot clip renders

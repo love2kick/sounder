@@ -582,7 +582,7 @@ impl Controller {
         self.settings.tempo = bpm;
         self.send(Command::SetTempo(bpm));
         // A drag sends many changes: the renders wait for the last one.
-        self.timeline.warp_queue.wait_for_tempo();
+        self.timeline.warp_queue.tempo_changed();
         self.refresh_warp();
         // The changes of the tempo map carry the start tempo.
         if self.project.song().has_tempo_changes() {
@@ -1213,6 +1213,9 @@ impl Controller {
 
     /// Compile the project and send the new render graph to the engine. The
     /// MIDI clips of the slots in `edited` changed: they continue to play.
+    ///
+    /// An edit that changes the graph can put a warped clip at another tempo
+    /// (a move, a paste, a duplicate): the renders that it needs start here.
     fn rebuild_graph_with_edits(&mut self, edited: &[(TrackId, usize)]) {
         if let Some(rate) = self.sample_rate() {
             let mut graph = self.compile_graph(rate);
@@ -1221,6 +1224,7 @@ impl Controller {
             }
             self.send(Command::SwapGraph(graph));
         }
+        self.refresh_warp();
     }
 
     fn read_engine_status(&mut self) {

@@ -1458,8 +1458,9 @@ impl SounderApp {
             ui.separator();
             ui.spinner();
             ui.label(format!("Render… {renders}")).hint(
-                "Sounder renders warped clips for the new tempo or settings. \
-                 Until a render is ready, the clip plays its old render faster or slower.",
+                "Sounder renders warped clips for the new tempo or settings, the clips \
+                 that play first. Until a render is ready, the clip stretches its old \
+                 render: it stays on the grid and keeps its pitch.",
             );
         }
         if let Some(progress) = controller.export_progress() {

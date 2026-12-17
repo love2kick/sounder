@@ -330,7 +330,10 @@ impl SessionLane {
                         let clip = audio.playback();
                         (clip.sample_rate == sample_rate).then(|| {
                             let mut player = ClipPlayer::new(clip.source, clip.params, rate);
-                            player.set_render_tempo(audio.playback_tempo());
+                            player.set_render_tempo(
+                                audio.playback_tempo(),
+                                audio.warp_mode == sounder_core::warp::WarpMode::RePitch,
+                            );
                             SlotPlayer::Audio {
                                 player,
                                 base: clip.params,
@@ -1286,9 +1289,10 @@ mod tests {
         lane.press(0, true);
         let out = run(&mut lane, &mut t, 24_000, None);
         let start = first_sound(&out).unwrap_or(0).saturating_sub(1);
-        // At 140 BPM the render of 120 BPM plays 7/6 as fast: on the grid.
+        // At 140 BPM the render of 120 BPM stretches to 6/7 of its length: the
+        // grains read near the grid (7/6 frames for each sample) and keep the pitch.
         let read = f64::from(out[start + 12_000]) * BAR as f64;
-        assert!((read - 14_000.0).abs() < 50.0, "read frame {read}");
+        assert!((read - 14_000.0).abs() < 600.0, "read frame {read}");
         // The length for the follow actions is one bar in ticks at any tempo.
         let length = lane.slot_length(0, t.samples_per_tick()).unwrap();
         assert!((length - BAR_TICKS).abs() < 0.5, "{length}");

@@ -75,6 +75,9 @@ pub(super) struct ProjectState {
     next_autosave: Instant,
     /// The audio files that a load did not find.
     missing: Vec<PathBuf>,
+    /// Tells if the user got the notice about warped clips that stream from
+    /// disk after the last load.
+    stream_warp_told: bool,
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
     export: Option<ExportJob>,
@@ -95,6 +98,7 @@ impl Default for ProjectState {
             autosave_text: String::new(),
             next_autosave: Instant::now() + AUTOSAVE_INTERVAL,
             missing: Vec::new(),
+            stream_warp_told: false,
             recovery: None,
             export: None,
             waiting: Vec::new(),
@@ -528,6 +532,7 @@ impl Controller {
         self.set_key_map(&key_map);
         self.automation.touches.clear();
         self.file.missing.clear();
+        self.file.stream_warp_told = false;
         self.file.waiting.clear();
         self.apply_transport(&transport);
         self.rebuild_graph();
@@ -590,6 +595,7 @@ impl Controller {
     /// The frame values change by the rate ratio. Gives `true` if a clip changed.
     pub(super) fn fill_opened_audio(&mut self, path: &Path, clip: &ClipModel, frames: u64) -> bool {
         let mut changed = false;
+        let mut warped = false;
         let rescaled = |old: &ClipModel| {
             let ratio = f64::from(clip.sample_rate) / f64::from(old.sample_rate);
             ClipModel {
@@ -605,6 +611,7 @@ impl Controller {
                 if let TimelineContent::Audio(audio) = &mut timeline_clip.content {
                     audio.clip = rescaled(&audio.clip);
                     audio.stretched = None;
+                    warped |= audio.warp.is_some();
                     changed = true;
                 }
             }
@@ -619,11 +626,25 @@ impl Controller {
                     {
                         old.clip = rescaled(&old.clip);
                         old.stretched = None;
+                        warped |= old.warp.is_some();
                         changed = true;
                     }
                 }
             }
         });
+        if warped
+            && matches!(clip.source, sounder_model::ClipSource::Stream(_))
+            && !self.file.stream_warp_told
+        {
+            self.file.stream_warp_told = true;
+            self.notice(
+                NoticeKind::Info,
+                "A warped clip streams from disk: it follows the tempo with a real-time \
+                 stretch of less quality. For the best sound, set a higher \
+                 \"Stream from disk above\" length in Settings and open the project again."
+                    .into(),
+            );
+        }
         changed
     }
 
@@ -783,9 +804,9 @@ mod tests {
     use sounder_io::export::{FileType, WavFormat};
 
     use super::*;
-    use sounder_model::ProjectFileError;
+    use sounder_model::{ChannelTarget, ClipId, DeviceId, ProjectFileError, TrackId};
 
-    use crate::controller::{NewTrack, offline_controller};
+    use crate::controller::{ClipRef, NewTrack, offline_controller};
     use crate::project_io::{ExportContent, ExportRange};
 
     #[test]
@@ -800,6 +821,75 @@ mod tests {
         assert!(!controller.is_dirty());
         controller.set_tempo(140.0);
         assert!(controller.is_dirty());
+    }
+
+    /// Make a controller with a MIDI track, a timeline MIDI clip, an audio
+    /// track with an EQ and a second audio track, saved state. Give the clip,
+    /// the EQ and the two audio tracks.
+    fn saved_edit_project() -> (Controller, ClipId, DeviceId, TrackId, TrackId) {
+        let mut c = offline_controller();
+        c.new_project();
+        let midi = c.add_track(NewTrack::Midi(None), None).unwrap();
+        let clip = c.insert_timeline_midi_clip(midi, 0.0, 3_840.0).unwrap();
+        let audio = c.add_track(NewTrack::Audio, None).unwrap();
+        let other = c.add_track(NewTrack::Audio, None).unwrap();
+        let eq = c
+            .insert_device(
+                ChannelTarget::Track(audio),
+                None,
+                &crate::controller::DeviceChoice::Builtin(sounder_model::DeviceKind::Eq),
+            )
+            .unwrap();
+        c.set_project_file(None);
+        assert!(!c.is_dirty());
+        (c, clip, eq, audio, other)
+    }
+
+    #[test]
+    fn each_edit_of_a_clip_a_route_or_a_rack_is_unsaved() {
+        use sounder_model::routing::{AudioInput, Tap};
+        use sounder_model::{FULL_CHANCE, Note};
+
+        type Edit = fn(&mut Controller, ClipId, DeviceId, TrackId, TrackId);
+        let edits: [(&str, Edit); 6] = [
+            ("rename", |c, clip, _, _, _| {
+                c.rename_clip(ClipRef::Timeline(clip), "New name").unwrap();
+            }),
+            ("trim", |c, clip, _, _, _| {
+                c.trim_clip_end(clip, 1_920.0).unwrap();
+            }),
+            ("loop", |c, clip, _, _, _| {
+                c.set_clip_loop(clip, Some(7_680.0)).unwrap();
+            }),
+            ("notes", |c, clip, _, _, _| {
+                let note = Note {
+                    start: 0.0,
+                    length: 480.0,
+                    pitch: 60,
+                    velocity: 100,
+                    chance: FULL_CHANCE,
+                    ..Default::default()
+                };
+                c.set_notes(ClipRef::Timeline(clip), vec![note], "Add note")
+                    .unwrap();
+            }),
+            ("audio input", |c, _, _, audio, other| {
+                let input = AudioInput {
+                    track: other,
+                    tap: Tap::PostFx,
+                };
+                c.set_audio_input(audio, Some(input)).unwrap();
+            }),
+            ("group into rack", |c, _, eq, _, _| {
+                c.group_into_rack(eq).unwrap();
+            }),
+        ];
+        for (name, edit) in edits {
+            let (mut c, clip, eq, audio, other) = saved_edit_project();
+            edit(&mut c, clip, eq, audio, other);
+            assert_ne!(c.document_text().unwrap(), c.file.saved_text, "{name}");
+            assert!(c.is_dirty(), "{name} is not shown as unsaved");
+        }
     }
 
     #[test]
