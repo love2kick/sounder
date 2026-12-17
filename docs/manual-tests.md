@@ -101,6 +101,13 @@ Source: phases 26, 40, 54, 55, 56.
     the browser. Type a name.
 12. After a drop, click "Undo" in the message.
 13. Drag a device from the chain onto a clip slot of another track in the Session view.
+14. Type `zzzz` in the search. Then type `kick`.
+15. Hold the pointer on the `kick` sample for 1 s, then on a synth preset.
+16. Keyboard only: press Ctrl+F, type `supernova`, press Enter, press Enter again. Then press
+    Ctrl+F, type `kick`, press Enter, press Down to the `kick` sample, press Space, press
+    Enter. Press Esc, then Space.
+17. Collapse and open some folders, search for `bass`, clear the search.
+18. Click "Window" at the top of the browser. Double-click an item there. Click "Dock".
 
 Expected: each drop puts the item at the drop place. During a drag, all places that take
 the item have a thin frame, the place under the pointer has a strong frame, and the label
@@ -112,7 +119,13 @@ preset with the typed name. An effect on the instrument or on a
 knob goes into the chain at the drop line. A device or an effect on a pad goes into the pad
 chain. A drop on the browser does nothing. A drop on the transport bar shows the message
 "Nothing takes the drop here". The hot-swap keeps the track, and the preview plays the file
-and the preset (a chord for pad presets).
+and the preset (a chord for pad presets). `zzzz` shows "No item for 'zzzz'. Try a tag: …",
+`kick` shows "2 results". The card of the sample shows its length, rate, tempo guess and a
+waveform. The card of the preset shows the device and the tags. With the keyboard only,
+Supernova goes to the selected track (or a new track), the `kick` sample plays on Space and
+goes to the track on Enter, and the line at the bottom of the browser says what Enter does.
+After Esc, Space plays the transport. The folders stay as you left them after the search. The
+browser window shows the same list, and "Dock" puts it back.
 
 Result: date ____ · pass / fail · note ____
 

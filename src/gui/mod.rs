@@ -618,6 +618,38 @@ impl SounderApp {
         self.devices.show_channel(ChannelTarget::Track(track));
     }
 
+    /// Show the browser in its own window. Closing the window puts the
+    /// browser back at the left of the main window.
+    fn browser_window(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+    ) {
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Sounder browser")
+            .with_inner_size([340.0, 720.0]);
+        let settings = self.settings.saved();
+        let (track, channel) = (self.selected_track, self.devices.channel());
+        let browser = &mut self.browser;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("sounder browser window"),
+            builder,
+            |ui, _| {
+                // The window has its own keys: the list always has them there.
+                browser.set_keys(true);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    browser::show(
+                        ui, controller, browser, settings, track, channel, true, actions,
+                    );
+                });
+                if ui.input(|i| i.viewport().close_requested()) {
+                    actions.push(Action::BrowserWindow(false));
+                }
+            },
+        );
+    }
+
     /// Keep a message in the log and show it as a toast.
     fn add_notice(&mut self, notice: Notice) {
         self.toast = Some(Toast {
@@ -1419,8 +1451,10 @@ impl SounderApp {
         {
             self.keyboard.enabled = !self.keyboard.enabled;
         }
+        let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
         let owner = key_owner(
             ctx_wants_text(ui),
+            browser_keys,
             self.editor.takes_keys(),
             self.devices.has_selection(),
             self.view,
@@ -1765,9 +1799,12 @@ impl eframe::App for SounderApp {
             for key in mapped_keys(&ctx, &controller) {
                 actions.push(Action::PressKey(key));
             }
-            // The clip editor with the keys takes Tab and Shift+Tab before the views.
+            // The clip editor with the keys takes Tab and Shift+Tab before the
+            // views, and the browser list takes Space for its preview.
             let own: &[_] = if self.editor.takes_keys() {
                 &clip_editor::OWN_KEYS
+            } else if self.browser.takes_keys() && !self.settings.saved().browser_window {
+                &browser::OWN_KEYS
             } else {
                 &[]
             };
@@ -1847,6 +1884,7 @@ impl eframe::App for SounderApp {
         if let Some(startup) = self.startup.take() {
             if let Some(text) = &startup.browse {
                 self.browser.set_search(text);
+                self.browser.select_first();
             }
             let clip = startup.find_clip(&controller);
             if let Some(clip) = clip {
@@ -1876,6 +1914,15 @@ impl eframe::App for SounderApp {
         if let Some(position) = press {
             self.editor
                 .set_focus(editor_rect.is_some_and(|rect| rect.contains(position)));
+            // The browser list keeps the keys only while the clicks are in it.
+            // In its own window the browser has its own keys.
+            let in_browser = self
+                .browser
+                .rect()
+                .is_some_and(|rect| rect.contains(position));
+            if !in_browser && !self.settings.saved().browser_window {
+                self.browser.set_keys(false);
+            }
         }
         let mut panel = egui::Panel::bottom("devices")
             .resizable(true)
@@ -1933,7 +1980,10 @@ impl eframe::App for SounderApp {
         }
         self.agents.panel(ui, &controller, &mut actions);
         let mut browser_rect = None;
-        if self.settings.saved().show_browser {
+        let saved = self.settings.saved();
+        if saved.show_browser && saved.browser_window {
+            self.browser_window(&ctx, &controller, &mut actions);
+        } else if saved.show_browser {
             let browser = egui::Panel::left("browser")
                 .resizable(true)
                 .default_size(BROWSER_WIDTH)
@@ -1946,6 +1996,7 @@ impl eframe::App for SounderApp {
                         self.settings.saved(),
                         self.selected_track,
                         self.devices.channel(),
+                        false,
                         &mut actions,
                     );
                 });
@@ -2337,6 +2388,13 @@ impl eframe::App for SounderApp {
                     self.update_settings(move |s| s.show_browser = show);
                     continue;
                 }
+                Action::BrowserWindow(window) => {
+                    self.update_settings(move |s| {
+                        s.browser_window = window;
+                        s.show_browser = true;
+                    });
+                    continue;
+                }
                 Action::HotSwap(place, name) => {
                     self.update_settings(|s| s.show_browser = true);
                     self.browser.set_hot_swap(place, name);
@@ -2513,10 +2571,13 @@ fn ctx_wants_text(ui: &Ui) -> bool {
 }
 
 /// The name of the place that gets the edit keys (Delete, Ctrl+C, Ctrl+V):
-/// a text field, the clip editor, the device panel, or the view.
-fn key_owner(text: bool, editor: bool, device: bool, view: View) -> &'static str {
+/// a text field, the browser list (Up, Down, Enter, Space), the clip editor,
+/// the device panel, or the view.
+fn key_owner(text: bool, browser: bool, editor: bool, device: bool, view: View) -> &'static str {
     if text {
         "text field"
+    } else if browser {
+        "browser"
     } else if editor {
         "clip editor"
     } else if device {
@@ -2814,11 +2875,21 @@ mod tests {
 
     #[test]
     fn edit_keys_go_to_the_place_of_the_last_click() {
-        assert_eq!(key_owner(true, true, true, View::Session), "text field");
-        assert_eq!(key_owner(false, true, true, View::Session), "clip editor");
-        assert_eq!(key_owner(false, false, true, View::Session), "device");
         assert_eq!(
-            key_owner(false, false, false, View::Arrangement),
+            key_owner(true, true, true, true, View::Session),
+            "text field"
+        );
+        assert_eq!(key_owner(false, true, true, true, View::Session), "browser");
+        assert_eq!(
+            key_owner(false, false, true, true, View::Session),
+            "clip editor"
+        );
+        assert_eq!(
+            key_owner(false, false, false, true, View::Session),
+            "device"
+        );
+        assert_eq!(
+            key_owner(false, false, false, false, View::Arrangement),
             "Arrangement"
         );
     }

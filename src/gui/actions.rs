@@ -463,6 +463,8 @@ pub enum Action {
     StopPreview,
     /// Show (`true`) or hide the browser.
     ShowBrowser(bool),
+    /// Show the browser in its own window (`true`) or as a side panel.
+    BrowserWindow(bool),
     /// Select a device for a hot-swap from the browser (place, name for people).
     HotSwap(Place, String),
     /// Add a browser item to the favorites, or remove it (item key).
@@ -543,6 +545,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::SelectTrack(_)
         | Action::SelectDevice(..)
         | Action::ShowBrowser(_)
+        | Action::BrowserWindow(_)
         | Action::HotSwap(..)
         | Action::FavoriteItem(_) => {}
         Action::UseItem(item, place) => controller.use_item(&item, place)?,

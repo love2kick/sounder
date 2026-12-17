@@ -457,6 +457,43 @@ Use an item:
   sample, for example `bass sketch` or `drums kick`.
 - "⟳" reads the folders and the presets again. Sounder also does this after
   a preset save and when the folders or the plugins change.
+- During a search, a line under the search field shows the number of
+  results. With no result, it names the most used tags, for example "No
+  item for 'zz'. Try a tag: bass, lead, pad".
+- Each row starts with a colored badge of its kind: INST (instrument), MIDI
+  (MIDI effect), FX (audio effect), PRE (preset), KIT (drum kit), WAV (audio
+  file), MID (MIDI file).
+- Hold the pointer on an audio file for 0.5 s: a card shows its length, its
+  sample rate, mono or stereo, a tempo guess and a waveform. Sounder reads
+  the file in the background (files up to 64 MB). On a preset, the card
+  shows the device, the tags and who made it (Sounder or you).
+- The line at the bottom of the browser tells what a double-click (or Enter)
+  does with the selected item, for example "Make a new MIDI track with
+  Supernova". For a selected audio file it also shows the waveform.
+- The search and the folder tree keep their own open sections and scroll
+  position, so a search does not open all your folders.
+
+Keys of the browser:
+
+| Key                         | Result                                                 |
+|-----------------------------|--------------------------------------------------------|
+| Ctrl+F                      | Go to the search field.                                |
+| Enter or Down in the search | Select the first result and give the keys to the list. |
+| Up, Down                    | Select the row before or after.                        |
+| Enter                       | Add the selected item (the same as a double-click).    |
+| Space                       | Play a sample or a kit, or load a preset and play a note. |
+| Esc                         | Give the keys back to the views (Space plays again).   |
+
+A click in the list also gives the keys to it. A click in another part of
+the window gives them back. The status bar shows "Edit keys: browser" while
+the list has the keys. For example, to add Supernova: Ctrl+F, type
+`supernova`, Enter, Enter.
+
+Own window: "Window" at the top of the browser shows it in its own window,
+for example on a second screen. "Dock", or a close of that window, puts it
+back at the left. In its own window the list always has the keys. A drag
+from that window into the main window does not work: use a double-click or
+Enter there.
 
 Preview:
 

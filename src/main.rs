@@ -19,6 +19,7 @@ mod midi_file;
 mod midi_io;
 mod presets;
 mod project_io;
+mod sample_info;
 mod settings;
 mod views;
 mod warp_render;

@@ -11,23 +11,42 @@
 //! - Drag an item to a track header, a place in the device chain, a clip slot,
 //!   a drum pad or the empty area of a view (a new track).
 //! - A right-click opens a menu: add, preview, favorite.
+//! - Keys after a click in the list, or Enter or Down in the search field: Up
+//!   and Down move the selection, Enter adds the item, Space plays a preview,
+//!   Esc gives the keys back to the views.
+//! - The pointer on a sample or a preset for 0.5 s shows a card: the length,
+//!   the rate, a tempo guess and a waveform, or the device and the tags.
+//! - The line at the bottom says what a double-click does with the selected item.
+//! - The browser can show in its own window ("Window", and "Dock" puts it back).
 //!
 //! The catalog comes from [`crate::browser::scan`] in a worker thread. A new
 //! scan starts when the folders or the plugins change, and after "Rescan".
 
-use std::path::PathBuf;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{
-    self, Button, CollapsingHeader, Frame, Id, Response, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    self, Button, CollapsingHeader, Color32, Frame, Id, Key, Modifiers, Rect, Response, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use sounder_engine::{ChannelTarget, TrackId};
 
 use super::actions::Action;
-use crate::browser::{self, BrowserItem, Catalog, Category, Entry, ScanInput};
+use crate::browser::{self, BrowserItem, Catalog, Category, Entry, Kind, ScanInput};
 use crate::controller::{Controller, Place};
 use crate::gui::info::Hint;
+use crate::sample_info::{self, SampleInfo};
 use crate::settings::Settings;
+
+/// The keys that the browser list takes before the global shortcuts while it has the keys.
+pub const OWN_KEYS: [(Modifiers, Key); 1] = [(Modifiers::NONE, Key::Space)];
+
+/// The most audio files with facts in the cache.
+const SAMPLE_CACHE: usize = 200;
+
+/// The height of the line at the bottom of the browser in points.
+const FOOTER_HEIGHT: f32 = 64.0;
 
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +71,70 @@ pub struct BrowserUi {
     preview: bool,
     /// The notes of a preset preview that end at a time (track, pitches, `egui` time in seconds).
     preview_notes: Option<(TrackId, Vec<u8>, f64)>,
+    /// Tells if the list has Up, Down, Enter, Space and Esc.
+    keys: bool,
+    /// The keys of the rows of the last frame, in order, for Up and Down.
+    visible: Vec<String>,
+    /// The keys of the rows of this frame.
+    next_visible: Vec<String>,
+    /// Tells if the list scrolls to the selected row in this frame.
+    scroll_to_selected: bool,
+    /// The place of the browser in the window in the last frame.
+    rect: Option<Rect>,
+    /// Facts about the audio files under the pointer or selected.
+    samples: SampleCache,
+    /// Tells if the first row gets the selection when the list has rows.
+    select_first: bool,
+}
+
+/// Facts about audio files, read in a worker thread one file at a time.
+#[derive(Default)]
+struct SampleCache {
+    infos: HashMap<PathBuf, Result<SampleInfo, String>>,
+    /// The files in the cache, the oldest first.
+    order: VecDeque<PathBuf>,
+    /// The file that the worker reads now.
+    pending: Option<(PathBuf, Receiver<Result<SampleInfo, String>>)>,
+}
+
+impl SampleCache {
+    /// Give the facts of an audio file, or `None` while the worker reads it.
+    fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<&Result<SampleInfo, String>> {
+        self.take_result();
+        if !self.infos.contains_key(path) && self.pending.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            let file = path.to_owned();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                // The receiver is gone if the window closed: nothing to do then.
+                let _ = sender.send(sample_info::read(&file));
+                ctx.request_repaint();
+            });
+            self.pending = Some((path.to_owned(), receiver));
+        }
+        self.infos.get(path)
+    }
+
+    /// Put a finished read into the cache.
+    fn take_result(&mut self) {
+        let Some((path, receiver)) = &self.pending else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The read stopped.".to_owned()),
+        };
+        let path = path.clone();
+        self.pending = None;
+        if self.order.len() >= SAMPLE_CACHE
+            && let Some(old) = self.order.pop_front()
+        {
+            self.infos.remove(&old);
+        }
+        self.order.push_back(path.clone());
+        self.infos.insert(path, result);
+    }
 }
 
 impl BrowserUi {
@@ -73,6 +156,27 @@ impl BrowserUi {
     /// Choose the device that the next double-click replaces.
     pub fn set_hot_swap(&mut self, place: Place, name: String) {
         self.hot_swap = Some((place, name));
+    }
+
+    /// Select the first result of the list when the list has rows, and give the keys to it.
+    pub fn select_first(&mut self) {
+        self.select_first = true;
+        self.keys = true;
+    }
+
+    /// Tell if the list has the keys: then the shortcuts leave [`OWN_KEYS`] to it.
+    pub fn takes_keys(&self) -> bool {
+        self.keys
+    }
+
+    /// Give the keys to the list (`true`) or back to the views.
+    pub fn set_keys(&mut self, keys: bool) {
+        self.keys = keys;
+    }
+
+    /// The place of the browser in the window in the last frame, or `None`.
+    pub fn rect(&self) -> Option<Rect> {
+        self.rect
     }
 
     /// Start a new scan if the folders or the plugins changed, and take a finished scan.
@@ -113,7 +217,12 @@ impl BrowserUi {
 /// Show the browser. Add the actions of the user to `actions`.
 ///
 /// `track` is the selected track and `channel` the channel of the device
-/// panel: a double-click adds the item there.
+/// panel: a double-click adds the item there. `window` tells if the browser
+/// shows in its own window.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the browser needs the selection and the mode"
+)]
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
@@ -121,8 +230,10 @@ pub fn show(
     settings: &Settings,
     track: Option<TrackId>,
     channel: Option<ChannelTarget>,
+    window: bool,
     actions: &mut Vec<Action>,
 ) {
+    state.rect = Some(ui.max_rect());
     state.update_catalog(ui, controller, settings);
     end_preview_notes(ui, state, actions);
     let preset_target = track.and_then(|track| {
@@ -139,6 +250,20 @@ pub fn show(
         if state.scan.is_some() {
             ui.spinner();
         }
+        let (text, hint) = if window {
+            (
+                "Dock",
+                "Put the browser back at the left of the main window",
+            )
+        } else {
+            (
+                "Window",
+                "Show the browser in its own window, for example on a second screen",
+            )
+        };
+        if ui.small_button(text).hint(hint).clicked() {
+            actions.push(Action::BrowserWindow(!window));
+        }
     });
     if controller.plugin_scan_running() {
         scan_line(ui, controller.plugin_scan_progress());
@@ -152,6 +277,13 @@ pub fn show(
         );
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
+        }
+        // Down or Enter in the search field gives the keys to the result list.
+        let down = search.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown));
+        let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if down || enter {
+            search.surrender_focus();
+            state.select_first();
         }
         if ui.small_button("✕").hint("Clear the search").clicked() {
             state.search.clear();
@@ -192,13 +324,39 @@ pub fn show(
             state.hot_swap = None;
         }
     }
-    ui.separator();
     let place = |item: &BrowserItem, hot_swap: &Option<(Place, String)>| {
         default_place(item, hot_swap.as_ref().map(|(p, _)| *p), track, channel)
     };
     let query = state.search.trim().to_owned();
     let searching = !query.is_empty();
+    if searching {
+        let count = state.catalog.count_matching(&query);
+        if count == 0 {
+            ui.label(
+                RichText::new(browser::no_result_text(
+                    &query,
+                    &state.catalog.frequent_tags(5),
+                ))
+                .weak(),
+            );
+        } else {
+            let noun = if count == 1 { "result" } else { "results" };
+            ui.weak(format!("{count} {noun} · Enter or Down: go to the list"));
+        }
+    }
+    ui.separator();
+    if state.keys && !ui.ctx().egui_wants_keyboard_input() {
+        list_keys(ui, state, &place, preset_target.as_ref(), actions);
+    }
+    egui::Panel::bottom("browser where")
+        .exact_size(FOOTER_HEIGHT)
+        .show(ui, |ui| where_line(ui, controller, state, &place));
     ScrollArea::vertical()
+        .id_salt(if searching {
+            "browser results"
+        } else {
+            "browser tree"
+        })
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let mut rows = Rows {
@@ -252,6 +410,146 @@ pub fn show(
                 ui.weak("Add your sample folders in Settings (Ctrl+,).");
             }
         });
+    state.visible = std::mem::take(&mut state.next_visible);
+    state.scroll_to_selected = false;
+    if state.select_first && !state.visible.is_empty() {
+        state.select_first = false;
+        state.selected = state.visible.first().cloned();
+        state.scroll_to_selected = true;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Use the keys of the list: Up and Down move the selection, Enter adds the
+/// item, Space plays a preview, Esc gives the keys back to the views.
+fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
+    ui: &Ui,
+    state: &mut BrowserUi,
+    place: &F,
+    preset_target: Option<&PresetTarget>,
+    actions: &mut Vec<Action>,
+) {
+    let [down, up, enter, space, escape] = ui.input_mut(|i| {
+        [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::Enter,
+            Key::Space,
+            Key::Escape,
+        ]
+        .map(|key| i.consume_key(Modifiers::NONE, key))
+    });
+    if escape {
+        state.keys = false;
+        return;
+    }
+    if down || up {
+        state.selected = step_selection(&state.visible, state.selected.as_deref(), down);
+        state.scroll_to_selected = true;
+    }
+    let Some(entry) = state
+        .selected
+        .as_deref()
+        .and_then(|key| state.catalog.find(key))
+        .cloned()
+    else {
+        return;
+    };
+    if enter {
+        actions.push(Action::UseItem(
+            entry.item.clone(),
+            place(&entry.item, &state.hot_swap),
+        ));
+        state.hot_swap = None;
+    }
+    if space {
+        if entry.item.can_preview() {
+            actions.push(Action::PreviewItem(entry.item.clone()));
+        }
+        preview_preset(ui, state, preset_target, &entry, actions);
+    }
+}
+
+/// Give the row after (`down`) or before the selected row, or the first row
+/// if no row is selected. The selection stays at the first and the last row.
+fn step_selection(visible: &[String], selected: Option<&str>, down: bool) -> Option<String> {
+    let index = selected.and_then(|key| visible.iter().position(|k| k == key));
+    let next = match (index, down) {
+        (None, _) => 0,
+        (Some(i), true) => (i + 1).min(visible.len().saturating_sub(1)),
+        (Some(i), false) => i.saturating_sub(1),
+    };
+    visible.get(next).cloned()
+}
+
+/// Show what a double-click or Enter does with the selected item, and the
+/// facts of a selected audio file.
+fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut BrowserUi,
+    place: &F,
+) {
+    let Some(entry) = state
+        .selected
+        .as_deref()
+        .and_then(|key| state.catalog.find(key))
+        .cloned()
+    else {
+        ui.weak(
+            "Select an item to see where it goes. Drag it to a track, a chain, a slot or a pad.",
+        );
+        return;
+    };
+    let text = match controller.plan_item_drop(&entry.item, place(&entry.item, &state.hot_swap)) {
+        Ok(plan) => format!(
+            "Double-click or Enter: {}. Drag: any track, chain or slot.",
+            plan.doing
+        ),
+        Err(reason) => format!("Double-click: {reason} Drag it to a place that takes it."),
+    };
+    ui.add(egui::Label::new(RichText::new(text).small()).wrap());
+    if let (Kind::Sample, BrowserItem::Sample(path)) = (entry.kind(), &entry.item) {
+        sample_facts(ui, &mut state.samples, path, ui.available_width());
+    }
+}
+
+/// Show the facts and the waveform of an audio file, or "Reading…".
+fn sample_facts(ui: &mut Ui, samples: &mut SampleCache, path: &Path, width: f32) {
+    match samples.get(ui.ctx(), path) {
+        None => {
+            ui.weak("Reading the file…");
+        }
+        Some(Err(error)) => {
+            ui.weak(error.as_str());
+        }
+        Some(Ok(info)) => {
+            ui.horizontal(|ui| {
+                draw_peaks(ui, &info.peaks, vec2((width * 0.45).min(120.0), 18.0));
+                ui.label(RichText::new(info.summary()).small());
+            });
+        }
+    }
+}
+
+/// Draw a waveform from peak levels, one bar for each value.
+fn draw_peaks(ui: &mut Ui, peaks: &[f32], size: egui::Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+    let color = ui.visuals().widgets.active.bg_fill;
+    let step = rect.width() / peaks.len().max(1) as f32;
+    for (index, peak) in peaks.iter().enumerate() {
+        let x = rect.left() + (index as f32 + 0.5) * step;
+        let half = peak.max(0.02) * rect.height() * 0.5;
+        painter.line_segment(
+            [
+                egui::pos2(x, rect.center().y - half),
+                egui::pos2(x, rect.center().y + half),
+            ],
+            Stroke::new(step.max(1.0), color),
+        );
+    }
 }
 
 /// Show a drop place for a dragged device while a device drag runs: a drop
@@ -324,7 +622,9 @@ struct Rows<'a, F> {
 impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
     /// Show one section with its entries, in subgroups if the entries have groups.
     ///
-    /// An empty section is not shown. During a search all sections are open.
+    /// An empty section is not shown. During a search all sections start
+    /// open. The search has its own open state, so the folders of the tree
+    /// stay as the user left them.
     fn section(
         &mut self,
         ui: &mut Ui,
@@ -338,9 +638,8 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             return;
         }
         CollapsingHeader::new(RichText::new(format!("{title} ({})", entries.len())).strong())
-            .id_salt(("browser section", salt))
-            .default_open(default_open)
-            .open(searching.then_some(true))
+            .id_salt(("browser section", salt, searching))
+            .default_open(default_open || searching)
             .show(ui, |ui| {
                 let mut start = 0;
                 while start < entries.len() {
@@ -355,8 +654,8 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                         }
                     } else {
                         CollapsingHeader::new(format!("{group} ({})", end - start))
-                            .id_salt(("browser group", salt, group))
-                            .open(searching.then_some(true))
+                            .id_salt(("browser group", salt, group, searching))
+                            .default_open(searching)
                             .show(ui, |ui| {
                                 for entry in &entries[start..end] {
                                     self.row(ui, entry, salt);
@@ -381,21 +680,39 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         if !entry.badge.is_empty() {
             text = format!("{text}  [{}]", entry.badge);
         }
+        let kind = entry.kind();
         let response = ui
             .dnd_drag_source(
                 Id::unique(("browser item", salt, &key)),
                 BrowserDrag(entry.item.clone()),
-                |ui| ui.selectable_label(selected, text),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(kind.label())
+                                .small()
+                                .monospace()
+                                .color(Color32::WHITE)
+                                .background_color(kind_color(kind)),
+                        );
+                        ui.selectable_label(selected, text)
+                    })
+                    .inner
+                },
             )
             .inner;
-        let response = response.hint(hover_text(entry));
+        self.state.next_visible.push(key.clone());
+        if selected && self.state.scroll_to_selected {
+            response.scroll_to_me(None);
+        }
+        let response = self.hover(entry, response);
         if response.clicked() {
             self.state.selected = Some(key.clone());
+            self.state.keys = true;
             if self.state.preview && entry.item.can_preview() {
                 self.actions.push(Action::PreviewItem(entry.item.clone()));
             }
             if self.state.preview {
-                self.preview_preset(ui, entry);
+                preview_preset(ui, self.state, self.preset_target, entry, self.actions);
             }
         }
         if response.double_clicked() {
@@ -435,39 +752,99 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
 }
 
 impl<F> Rows<'_, F> {
-    /// Load a preset of the instrument of the selected track and play a
-    /// short phrase: C4 for one beat, or a chord for two beats for a pad.
-    fn preview_preset(&mut self, ui: &Ui, entry: &Entry) {
-        let (BrowserItem::Preset { device, path }, Some(target)) =
-            (&entry.item, self.preset_target)
-        else {
-            return;
-        };
-        if *device != target.device {
-            return;
-        }
-        let track = target.track;
-        if let Some((old, pitches, _)) = self.state.preview_notes.take() {
-            for pitch in pitches {
-                self.actions.push(Action::PreviewNote(old, pitch, 0));
+    /// Show the hover card of a row: the facts and the waveform of an audio
+    /// file, the device and the tags of a preset, or the hover text.
+    fn hover(&mut self, entry: &Entry, response: Response) -> Response {
+        let text = hover_text(entry);
+        match &entry.item {
+            BrowserItem::Sample(path) if entry.kind() == Kind::Sample => {
+                if response.hovered() {
+                    super::info::set(&response.ctx, &text);
+                }
+                let samples = &mut self.state.samples;
+                response.on_hover_ui(|ui| {
+                    ui.label(RichText::new(&entry.name).strong());
+                    sample_facts(ui, samples, path, 220.0);
+                    ui.weak("Double-click: add. Drag: a track, a slot or a pad.");
+                })
             }
+            BrowserItem::Preset { .. } => {
+                if response.hovered() {
+                    super::info::set(&response.ctx, &text);
+                }
+                response.on_hover_ui(|ui| preset_card(ui, entry))
+            }
+            _ => response.hint(text),
         }
-        let pad = entry.tags.iter().any(|tag| tag == "pad");
-        let (pitches, beats) = if pad {
-            (vec![60, 64, 67], 2.0)
-        } else {
-            (vec![60], 1.0)
-        };
-        self.actions.push(Action::LoadPreset(
-            sounder_plugin::Owner::Instrument(track),
-            path.clone(),
-        ));
-        for pitch in &pitches {
-            self.actions.push(Action::PreviewNote(track, *pitch, 100));
-        }
-        let end = ui.input(|i| i.time) + target.beat * beats;
-        self.state.preview_notes = Some((track, pitches, end));
     }
+}
+
+/// Show the card of a preset: the device, the tags and who made it.
+fn preset_card(ui: &mut Ui, entry: &Entry) {
+    ui.label(RichText::new(&entry.name).strong());
+    let device = entry.group.split(" · ").next().unwrap_or_default();
+    ui.label(format!("Device: {device}"));
+    if !entry.tags.is_empty() {
+        ui.label(format!("Tags: {}", entry.tags.join(", ")));
+    }
+    let author = if entry.detail == "factory" {
+        "Sounder (factory preset)"
+    } else {
+        "You (user preset)"
+    };
+    ui.label(format!("By: {author}"));
+    ui.weak("Double-click: load it on the selected track. Space: load and play a note.");
+}
+
+/// The color of the badge of a kind.
+fn kind_color(kind: Kind) -> Color32 {
+    match kind {
+        Kind::Instrument => Color32::from_rgb(52, 101, 164),
+        Kind::MidiEffect => Color32::from_rgb(117, 80, 123),
+        Kind::AudioEffect => Color32::from_rgb(78, 154, 6),
+        Kind::Preset => Color32::from_rgb(206, 92, 0),
+        Kind::Kit => Color32::from_rgb(164, 0, 0),
+        Kind::Sample => Color32::from_rgb(6, 152, 154),
+        Kind::MidiFile => Color32::from_rgb(136, 138, 133),
+    }
+}
+
+/// Load a preset of the instrument of the selected track and play a short
+/// phrase: C4 for one beat, or a chord for two beats for a pad.
+fn preview_preset(
+    ui: &Ui,
+    state: &mut BrowserUi,
+    target: Option<&PresetTarget>,
+    entry: &Entry,
+    actions: &mut Vec<Action>,
+) {
+    let (BrowserItem::Preset { device, path }, Some(target)) = (&entry.item, target) else {
+        return;
+    };
+    if *device != target.device {
+        return;
+    }
+    let track = target.track;
+    if let Some((old, pitches, _)) = state.preview_notes.take() {
+        for pitch in pitches {
+            actions.push(Action::PreviewNote(old, pitch, 0));
+        }
+    }
+    let pad = entry.tags.iter().any(|tag| tag == "pad");
+    let (pitches, beats) = if pad {
+        (vec![60, 64, 67], 2.0)
+    } else {
+        (vec![60], 1.0)
+    };
+    actions.push(Action::LoadPreset(
+        sounder_plugin::Owner::Instrument(track),
+        path.clone(),
+    ));
+    for pitch in &pitches {
+        actions.push(Action::PreviewNote(track, *pitch, 100));
+    }
+    let end = ui.input(|i| i.time) + target.beat * beats;
+    state.preview_notes = Some((track, pitches, end));
 }
 
 /// Give the place of a double-click: the hot-swap target, else the channel of
@@ -506,14 +883,7 @@ fn add_text(place: Place) -> String {
 
 /// The hover text of an entry: the kind, the detail and how to use it.
 fn hover_text(entry: &Entry) -> String {
-    let kind = match &entry.item {
-        BrowserItem::Instrument(_) => "Instrument",
-        BrowserItem::Effect(_) => "Effect",
-        BrowserItem::Preset { .. } => "Preset",
-        BrowserItem::Kit(_) => "Drum kit",
-        BrowserItem::Sample(_) => "Sample",
-    };
-    let mut text = format!("{kind}: {}", entry.name);
+    let mut text = format!("{}: {}", entry.kind().name(), entry.name);
     if !entry.detail.is_empty() {
         text.push('\n');
         text.push_str(&entry.detail);
@@ -595,6 +965,27 @@ mod tests {
 
     use super::*;
     use crate::controller::DeviceChoice;
+
+    #[test]
+    fn up_and_down_step_through_the_rows_and_stop_at_the_ends() {
+        let rows: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(step_selection(&rows, None, true).as_deref(), Some("a"));
+        assert_eq!(step_selection(&rows, Some("a"), true).as_deref(), Some("b"));
+        assert_eq!(step_selection(&rows, Some("c"), true).as_deref(), Some("c"));
+        assert_eq!(
+            step_selection(&rows, Some("b"), false).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            step_selection(&rows, Some("a"), false).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            step_selection(&rows, Some("gone"), true).as_deref(),
+            Some("a")
+        );
+        assert_eq!(step_selection(&[], None, true), None);
+    }
 
     #[test]
     fn double_click_goes_to_hot_swap_then_channel_then_track() {

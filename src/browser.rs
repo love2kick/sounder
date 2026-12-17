@@ -184,6 +184,107 @@ impl Catalog {
     pub fn find(&self, key: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.item.key() == key)
     }
+
+    /// Give the number of items that match `query`. An item in two
+    /// categories (for example a kit in a user folder) counts once.
+    pub fn count_matching(&self, query: &str) -> usize {
+        let mut keys: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.matches(query))
+            .map(|e| e.item.key())
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys.len()
+    }
+
+    /// Give the `count` most frequent preset tags, the most frequent first.
+    pub fn frequent_tags(&self, count: usize) -> Vec<String> {
+        let mut tags: Vec<(usize, &str)> = Vec::new();
+        for tag in self.entries.iter().flat_map(|e| &e.tags) {
+            match tags.iter_mut().find(|(_, t)| t.eq_ignore_ascii_case(tag)) {
+                Some((n, _)) => *n += 1,
+                None => tags.push((1, tag)),
+            }
+        }
+        tags.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        tags.into_iter()
+            .take(count)
+            .map(|(_, t)| t.to_lowercase())
+            .collect()
+    }
+}
+
+/// The kind of a browser item, for the colored badge of its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// An instrument or an instrument plugin.
+    Instrument,
+    /// A MIDI effect.
+    MidiEffect,
+    /// An audio effect or an effect plugin.
+    AudioEffect,
+    /// A preset file.
+    Preset,
+    /// A drum kit file.
+    Kit,
+    /// An audio file.
+    Sample,
+    /// A MIDI file.
+    MidiFile,
+}
+
+impl Kind {
+    /// The short text of the badge.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Instrument => "INST",
+            Self::MidiEffect => "MIDI",
+            Self::AudioEffect => "FX",
+            Self::Preset => "PRE",
+            Self::Kit => "KIT",
+            Self::Sample => "WAV",
+            Self::MidiFile => "MID",
+        }
+    }
+
+    /// The name of the kind for people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Instrument => "Instrument",
+            Self::MidiEffect => "MIDI effect",
+            Self::AudioEffect => "Audio effect",
+            Self::Preset => "Preset",
+            Self::Kit => "Drum kit",
+            Self::Sample => "Sample",
+            Self::MidiFile => "MIDI file",
+        }
+    }
+}
+
+impl Entry {
+    /// Give the kind of the entry.
+    pub fn kind(&self) -> Kind {
+        match &self.item {
+            BrowserItem::Instrument(_) => Kind::Instrument,
+            BrowserItem::Effect(_) if self.category == Category::MidiEffects => Kind::MidiEffect,
+            BrowserItem::Effect(_) => Kind::AudioEffect,
+            BrowserItem::Preset { .. } => Kind::Preset,
+            BrowserItem::Kit(_) => Kind::Kit,
+            BrowserItem::Sample(path) if has_extension(path, MIDI_EXTENSIONS) => Kind::MidiFile,
+            BrowserItem::Sample(_) => Kind::Sample,
+        }
+    }
+}
+
+/// Give the line for a search with no result, with the most frequent tags as a hint.
+pub fn no_result_text(query: &str, tags: &[String]) -> String {
+    if tags.is_empty() {
+        format!("No item for '{query}'. Try fewer or shorter words.")
+    } else {
+        format!("No item for '{query}'. Try a tag: {}", tags.join(", "))
+    }
 }
 
 /// The start of the plugin IDs of the Sounder synths.
@@ -729,6 +830,79 @@ mod tests {
         assert!(entry.matches(""));
         assert!(entry.matches("dark bass"));
         assert!(!entry.matches("bass pad"));
+    }
+
+    #[test]
+    fn kinds_counts_tags_and_no_result_text() {
+        let entry = |name: &str, category, item, tags: &[&str]| Entry {
+            name: name.into(),
+            detail: String::new(),
+            group: String::new(),
+            category,
+            item,
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            badge: "",
+        };
+        let preset = |name: &str, tags: &[&str]| {
+            entry(
+                name,
+                Category::Presets,
+                BrowserItem::Preset {
+                    device: "builtin.synth".into(),
+                    path: PathBuf::from(format!("/{name}")),
+                },
+                tags,
+            )
+        };
+        let kit = BrowserItem::Kit(PathBuf::from("/k.sounderkit"));
+        let catalog = Catalog {
+            entries: vec![
+                entry(
+                    "Arp",
+                    Category::MidiEffects,
+                    BrowserItem::Effect(DeviceChoice::Builtin(DeviceKind::Arpeggiator)),
+                    &[],
+                ),
+                entry(
+                    "EQ",
+                    Category::AudioEffects,
+                    BrowserItem::Effect(DeviceChoice::Builtin(DeviceKind::Eq)),
+                    &[],
+                ),
+                entry("Kit", Category::Kits, kit.clone(), &[]),
+                entry("Kit", Category::Folder(0), kit, &[]),
+                entry(
+                    "beat.mid",
+                    Category::Folder(0),
+                    BrowserItem::Sample(PathBuf::from("/beat.mid")),
+                    &[],
+                ),
+                preset("Deep", &["bass", "dark"]),
+                preset("Wide", &["pad", "Dark"]),
+            ],
+            folders: vec![],
+        };
+        let kinds: Vec<Kind> = catalog.entries.iter().map(Entry::kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::MidiEffect,
+                Kind::AudioEffect,
+                Kind::Kit,
+                Kind::Kit,
+                Kind::MidiFile,
+                Kind::Preset,
+                Kind::Preset
+            ]
+        );
+        assert_eq!(catalog.count_matching("kit"), 1, "one kit in two places");
+        assert_eq!(catalog.count_matching(""), 6);
+        assert_eq!(catalog.frequent_tags(2), ["dark", "bass"]);
+        assert_eq!(
+            no_result_text("zz", &catalog.frequent_tags(3)),
+            "No item for 'zz'. Try a tag: dark, bass, pad"
+        );
+        assert!(no_result_text("zz", &[]).contains("fewer"));
     }
 
     #[test]

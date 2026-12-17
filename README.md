@@ -181,6 +181,8 @@ opens these windows at the start. The window names are `mappings`, `history`,
 `SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
 frame rate, mean, 95th percentile and maximum of the Sounder code time and of
 the full frame CPU time).
+`SOUNDER_BROWSE` is the text in the browser search at the start. The first
+result is selected, as Enter in the search does.
 `SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.

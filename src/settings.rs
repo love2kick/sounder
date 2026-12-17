@@ -110,6 +110,8 @@ pub struct Settings {
     pub lane_height: f32,
     /// Tells if the browser is open.
     pub show_browser: bool,
+    /// Tells if the browser shows in its own window, for example on a second screen.
+    pub browser_window: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
     /// The user folders with samples, kits and presets that the browser shows.
@@ -187,6 +189,7 @@ impl Default for Settings {
             play_steps: true,
             lane_height: DEFAULT_LANE_HEIGHT,
             show_browser: true,
+            browser_window: false,
             show_info: true,
             user_folders: Vec::new(),
             favorites: Vec::new(),
@@ -349,6 +352,7 @@ mod tests {
             stream_threshold: 30.0,
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
+            browser_window: true,
             show_info: false,
             detail_tab: DetailTab::Clip,
             side_by_side: true,

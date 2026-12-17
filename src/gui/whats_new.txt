@@ -26,3 +26,6 @@ Drag on an empty part of a track to select a time range. Delete, Ctrl+C, Ctrl+X 
 The window draws 30 frames per second while the transport plays (Settings → "Play frame rate"): half of the CPU.
 The detail area has one title row with the channel or the clip, the height buttons "S", "M", "L" and the tabs.
 Collapsed device boxes show a row of their main knobs. A strip of small boxes under the title row maps the chain: click to scroll, drag to move.
+The browser counts the results, says which tags to try, and shows a colored badge for each kind of item.
+Hold the pointer on a sample: a card shows its length, rate, tempo and waveform. The bottom line tells what Enter does.
+Browser keys: Enter or Down in the search, then Up, Down, Enter and Space. Esc gives the keys back. "Window" shows the browser in its own window.

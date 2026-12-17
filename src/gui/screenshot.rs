@@ -18,7 +18,8 @@
 //! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
 //!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) of the synth of the
 //!   track of the `SOUNDER_CLIP` slot clip.
-//! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser.
+//! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
+//!   and selects the first result, as Enter in the search field does.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
