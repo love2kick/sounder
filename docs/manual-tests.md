@@ -16,7 +16,8 @@ The line "Done by" under each test tells who does it:
 - "a person": only a person can do the test.
 - "automatic in part": the window tests do the named steps in `cargo test`. The test names
   are in `src/gui/window_tests.rs`. A person does the other steps. A test that is "off until
-  phase 61" shows a known defect: it runs with `cargo test window_tests -- --ignored`.
+  phase N" shows a known defect: it runs with `cargo test window_tests -- --ignored`.
+  (2026-12-17: phase 61 fixed all known defects, no window test is off.)
 
 The window tests start the real Sounder window without a display and without an audio
 device, then click, drag and press keys like a person. Run only them with
@@ -98,13 +99,13 @@ Result: date ____ · pass / fail · note ____
 
 ### W-003 Browser
 
-Source: phases 26, 40, 54, 55, 56.
+Source: phases 26, 40, 54, 55, 56, 61.
 
 Done by: automatic in part. `browser_drag_of_an_effect_to_a_track_header_adds_it` (step 3,
-the track header), `browser_search_shows_the_result_count_or_tags` (step 14). Off until
-phase 61: `browser_click_selects_a_row` (D17),
+the track header), `browser_search_shows_the_result_count_or_tags` (step 14),
+`browser_click_selects_a_row` (step 8, D17),
 `browser_sample_folders_have_one_header_each_and_open` (step 17, D13),
-`browser_samples_show_no_text_over_text` (D12). A person does the other steps.
+`browser_samples_show_no_text_over_text` (step 19, D12). A person does the other steps.
 
 1. Show the browser (Ctrl+Alt+B). Press Ctrl+F and type `reverb`.
 2. Double-click an effect: it goes to the selected track.
@@ -129,6 +130,8 @@ phase 61: `browser_click_selects_a_row` (D17),
     Enter. Press Esc, then Space.
 17. Collapse and open some folders, search for `bass`, clear the search.
 18. Click "Window" at the top of the browser. Double-click an item there. Click "Dock".
+19. Open "Samples" and each of its folders (the demo has `audio` and `audio/drums`). Click a
+    sample. Use a release build (`cargo run --release`) and a debug build (`cargo run`).
 
 Expected: each drop puts the item at the drop place. During a drag, all places that take
 the item have a thin frame, the place under the pointer has a strong frame, and the label
@@ -146,7 +149,10 @@ waveform. The card of the preset shows the device and the tags. With the keyboar
 Supernova goes to the selected track (or a new track), the `kick` sample plays on Space and
 goes to the track on Enter, and the line at the bottom of the browser says what Enter does.
 After Esc, Space plays the transport. The folders stay as you left them after the search. The
-browser window shows the same list, and "Dock" puts it back.
+browser window shows the same list, and "Dock" puts it back. In step 19 each folder shows one
+time ("audio (9)", "audio/drums (8)"), a click opens only that folder, and no text is on top
+of another text (no red "widget ID" warnings in the debug build). A click on a sample selects
+it, and the line at the bottom shows its length, rate and waveform.
 
 Result: date ____ · pass / fail · note ____
 
@@ -375,12 +381,13 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48, 54, 56.
+Source: phases 30, 48, 54, 56, 61.
 
 Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both` (step
-4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6).
-Off until phase 61: `duplicate_button_duplicates_all_selected_clips` (D16). A person does
-the other steps.
+4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6),
+`duplicate_button_duplicates_all_selected_clips` (step 15, D16),
+`automation_lanes_show_the_target_and_the_values` (steps 16 and 17, D14 and D15). A person
+does the other steps.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
@@ -399,6 +406,11 @@ the other steps.
 13. Copy a text in another program first, then copy a clip in Sounder and press Ctrl+V.
     Start Sounder with an empty system clipboard and do the same.
 14. Click "?" next to the view buttons.
+15. Ctrl+click two clips. Click "Duplicate" in the toolbar, then "Delete".
+16. Set the fader of a track to -9 dB in the mixer. Click "A" on the track header and select
+    "Volume". Do the same for a parameter of a device.
+17. Hold the pointer on the line of a lane, then on a point. Drag the point. Open a session
+    clip and select a clip envelope.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
@@ -410,7 +422,13 @@ Ctrl+D puts a copy after it, Delete clears it (the clips over its edges are cut)
 "Clipboard: …" in the status bar names the copied clips. Step 11 shows "A MIDI clip needs a
 MIDI track. Select a MIDI track and paste again." Step 12 moves the later clips one bar
 and puts a new MIDI clip. Ctrl+C and Ctrl+V work in both cases of step 13. Step 14 opens
-the Help window at the keys of the view.
+the Help window at the keys of the view. In step 15 the toolbar shows "… + 1 more", and both
+buttons act on the two clips. In step 16 the new lane is a flat line at -9 dB (or at the knob
+value), and its header shows the name of the target and the value at the play position.
+The left edge of the lane shows the top, middle and bottom values. In step 17 a label next to
+the pointer shows the time and the value ("5.3.400 · -9.0 dB"), also while the point moves.
+An empty clip envelope shows the track value as a dashed line, and the header shows the
+value.
 
 Result: date ____ · pass / fail · note ____
 
@@ -527,17 +545,18 @@ Result: date ____ · pass / fail · note ____
 
 ### K-002 Global shortcuts
 
-Source: phases 13, 41.
+Source: phases 13, 41, 61.
 
 Done by: automatic in part. `window_opens_with_the_demo_and_tab_changes_the_view`,
-`f1_opens_the_help_and_ctrl_shift_p_the_palette`. Off until phase 61:
-`tab_goes_through_all_views` (D18). A person does the other keys.
+`f1_opens_the_help_and_ctrl_shift_p_the_palette`, `tab_goes_through_all_views` (D18). A
+person does the other keys.
 
 1. Press F1 and open the "Global" tab.
 2. Use each key of the table once: Space, Tab, Ctrl+Z, Ctrl+S, Ctrl+K, Ctrl+Shift+C,
    Ctrl+Alt+B, Ctrl+Shift+M, Ctrl+H, Ctrl+Shift+G and the others.
 
-Expected: each key does the action of the table.
+Expected: each key does the action of the table. Tab goes through all three views again and
+again, and no button gets a focus frame.
 
 Result: date ____ · pass / fail · note ____
 

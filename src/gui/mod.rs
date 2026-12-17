@@ -1823,12 +1823,51 @@ impl SounderApp {
     }
 }
 
+/// Tell if a text field has the keyboard focus.
+fn text_field_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.focused())
+        .is_some_and(|id| egui::text_edit::TextEditState::load(ctx, id).is_some())
+}
+
+fn tab_keys_id() -> egui::Id {
+    egui::Id::unique("sounder held tab keys")
+}
+
+/// Hold the Tab keys of the next frame back from egui when no text field has
+/// the focus, and remove the focus of another widget.
+///
+/// egui moves the keyboard focus with Tab, and then the next Tab does not
+/// reach the views (D18 in the plan). The frame gives the keys back to the
+/// input after egui moved the focus. The input hook of the app and the window
+/// tools of agents call this function.
+pub(super) fn hold_tab_keys(ctx: &egui::Context, events: &mut Vec<egui::Event>) {
+    if text_field_focused(ctx)
+        || !events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Key { key: Key::Tab, .. }))
+    {
+        return;
+    }
+    let (tab, other): (Vec<_>, Vec<_>) = std::mem::take(events)
+        .into_iter()
+        .partition(|event| matches!(event, egui::Event::Key { key: Key::Tab, .. }));
+    *events = other;
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Vec<egui::Event>>(tab_keys_id())
+            .extend(tab);
+    });
+    if let Some(id) = ctx.memory(|memory| memory.focused()) {
+        ctx.memory_mut(|memory| memory.surrender_focus(id));
+    }
+}
+
 impl eframe::App for SounderApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if !ctx.egui_wants_keyboard_input() {
             clipboard_events_to_keys(&mut raw_input.events);
         }
         raw_input.events.append(&mut self.menu_keys);
+        hold_tab_keys(ctx, &mut raw_input.events);
         self.copy_key |= raw_input.events.iter().any(|event| {
             matches!(event, egui::Event::Key { key: Key::C | Key::X, pressed: true, modifiers, .. }
                 if modifiers.command)
@@ -1837,6 +1876,12 @@ impl eframe::App for SounderApp {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // The Tab keys come back after egui moved the focus (see `hold_tab_keys`).
+        if let Some(mut keys) =
+            ctx.data_mut(|data| data.remove_temp::<Vec<egui::Event>>(tab_keys_id()))
+        {
+            ctx.input_mut(|input| input.events.append(&mut keys));
+        }
         let Some(mut controller) = self.controller.take() else {
             return;
         };

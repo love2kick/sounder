@@ -648,7 +648,8 @@ fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
     })
 }
 
-/// List the files of a folder and its subfolders, sorted. Hidden files and
+/// List the files of a folder and its subfolders, sorted by the folder, then
+/// by the name, so the files of one folder are together. Hidden files and
 /// folders are skipped. At most [`MAX_FILES`] files and [`MAX_DEPTH`] levels.
 pub fn files(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -673,7 +674,10 @@ pub fn files(root: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    found.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    found.sort_by_cached_key(|p| {
+        let lower = |p: Option<&std::ffi::OsStr>| p.map(|p| p.to_string_lossy().to_lowercase());
+        (lower(p.parent().map(Path::as_os_str)), lower(p.file_name()))
+    });
     found
 }
 
@@ -806,11 +810,44 @@ mod tests {
             .category(Category::Folder(0))
             .map(|e| (e.name.as_str(), e.group.as_str()))
             .collect();
-        assert_eq!(names, [("Lead", ""), ("Beat", "loops/drums"), ("Mine", "")]);
+        // The files of one folder are together: the root first, then the subfolders.
+        assert_eq!(names, [("Lead", ""), ("Mine", ""), ("Beat", "loops/drums")]);
         let lead = catalog.category(Category::Folder(0)).next().unwrap();
         assert!(!lead.item.can_preview());
         // The kit also shows in the kit category.
         assert!(catalog.category(Category::Kits).any(|e| e.name == "Mine"));
+    }
+
+    #[test]
+    fn files_keep_the_files_of_one_folder_together() {
+        // D13: `/` sorts before `_`, so a sort of the full paths put
+        // `audio/drums/clap.wav` between two files of `audio`.
+        let root = temp("together");
+        fs::create_dir_all(root.join("audio/drums")).unwrap();
+        for file in [
+            "audio/beat.wav",
+            "audio/drums/clap.wav",
+            "audio/drums_main.wav",
+        ] {
+            fs::write(root.join(file), b"").unwrap();
+        }
+        let names: Vec<_> = files(&root)
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "audio/beat.wav",
+                "audio/drums_main.wav",
+                "audio/drums/clap.wav"
+            ]
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{
-    self, Button, CollapsingHeader, Color32, Frame, Id, Key, Modifiers, Rect, Response, RichText,
+    self, Button, CollapsingHeader, Color32, Frame, Key, Modifiers, Rect, Response, RichText,
     ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use sounder_engine::{ChannelTarget, TrackId};
@@ -641,34 +641,27 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             .id_salt(("browser section", salt, searching))
             .default_open(default_open || searching)
             .show(ui, |ui| {
-                let mut start = 0;
-                while start < entries.len() {
-                    let group = &entries[start].group;
-                    let end = entries[start..]
-                        .iter()
-                        .position(|e| e.group != *group)
-                        .map_or(entries.len(), |count| start + count);
+                for (group, rows) in groups(entries) {
                     if group.is_empty() {
-                        for entry in &entries[start..end] {
-                            self.row(ui, entry, salt);
+                        for entry in rows {
+                            self.row(ui, entry);
                         }
                     } else {
-                        CollapsingHeader::new(format!("{group} ({})", end - start))
+                        CollapsingHeader::new(format!("{group} ({})", rows.len()))
                             .id_salt(("browser group", salt, group, searching))
                             .default_open(searching)
                             .show(ui, |ui| {
-                                for entry in &entries[start..end] {
-                                    self.row(ui, entry, salt);
+                                for entry in rows {
+                                    self.row(ui, entry);
                                 }
                             });
                     }
-                    start = end;
                 }
             });
     }
 
     /// Show one item: click, double-click, drag and its menu.
-    fn row(&mut self, ui: &mut Ui, entry: &Entry, salt: &str) {
+    fn row(&mut self, ui: &mut Ui, entry: &Entry) {
         let key = entry.item.key();
         let selected = self.state.selected.as_deref() == Some(key.as_str());
         let favorite = self.settings.favorites.contains(&key);
@@ -681,25 +674,21 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             text = format!("{text}  [{}]", entry.badge);
         }
         let kind = entry.kind();
+        // One widget that takes clicks and drags: in egui 0.38 a widget inside
+        // `dnd_drag_source` gets no click (D17 in the plan).
         let response = ui
-            .dnd_drag_source(
-                Id::unique(("browser item", salt, &key)),
-                BrowserDrag(entry.item.clone()),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(kind.label())
-                                .small()
-                                .monospace()
-                                .color(Color32::WHITE)
-                                .background_color(kind_color(kind)),
-                        );
-                        ui.selectable_label(selected, text)
-                    })
-                    .inner
-                },
-            )
+            .horizontal(|ui| {
+                ui.label(
+                    RichText::new(kind.label())
+                        .small()
+                        .monospace()
+                        .color(Color32::WHITE)
+                        .background_color(kind_color(kind)),
+                );
+                ui.add(Button::selectable(selected, text).sense(Sense::click_and_drag()))
+            })
             .inner;
+        response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
         self.state.next_visible.push(key.clone());
         if selected && self.state.scroll_to_selected {
             response.scroll_to_me(None);
@@ -777,6 +766,21 @@ impl<F> Rows<'_, F> {
             _ => response.hint(text),
         }
     }
+}
+
+/// Collect the entries by their group, in the order of the first entry of each group.
+///
+/// Each group gets one header, also when its entries are not next to each
+/// other (two headers with one ID share one open state, see D13 in the plan).
+fn groups(entries: &[Entry]) -> Vec<(&str, Vec<&Entry>)> {
+    let mut groups: Vec<(&str, Vec<&Entry>)> = Vec::new();
+    for entry in entries {
+        match groups.iter_mut().find(|(group, _)| *group == entry.group) {
+            Some((_, rows)) => rows.push(entry),
+            None => groups.push((&entry.group, vec![entry])),
+        }
+    }
+    groups
 }
 
 /// Show the card of a preset: the device, the tags and who made it.

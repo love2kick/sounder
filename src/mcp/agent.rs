@@ -1382,7 +1382,17 @@ fn automation_read(c: &Controller, args: &AutomationArgs) -> Result<Value, Strin
                 .collect()
         })
         .unwrap_or_default();
-    Ok(json!({ "points": points }))
+    // D14: the name of the target and its value without automation (the fader or the knob).
+    let info = c
+        .target_info(owner.channel(), target)
+        .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))?;
+    let value = c.target_value(owner.channel(), target);
+    Ok(json!({
+        "target": info.name,
+        "value": value,
+        "value_text": value.map(|v| info.scale.format(v)),
+        "points": points,
+    }))
 }
 
 fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, String> {
@@ -1513,6 +1523,27 @@ mod tests {
             call(&mut agent, &mut c, "project_info", json!({})),
             Answer::Json(_)
         ));
+    }
+
+    #[test]
+    fn automation_read_names_the_target_and_gives_its_value() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
+        let track = c.project().tracks()[0].id;
+        c.set_channel(
+            sounder_engine::ChannelTarget::Track(track),
+            sounder_engine::ChannelParam::Volume(0.5),
+        )
+        .unwrap();
+        let args = json!({ "owner": track.0.to_string(), "target": "volume" });
+        let Answer::Json(read) = call(&mut agent, &mut c, "automation_read", args) else {
+            panic!("automation_read gives JSON");
+        };
+        assert_eq!(read["target"], "Volume");
+        assert_eq!(read["value"], 0.5);
+        assert_eq!(read["value_text"], "-6.0 dB");
+        assert_eq!(read["points"], json!([]));
     }
 
     #[test]

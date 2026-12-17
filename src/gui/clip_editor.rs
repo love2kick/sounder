@@ -3273,6 +3273,22 @@ fn clip_envelopes(
             {
                 actions.push(Action::ClearAutomation(owner, Some(state.envelope_target)));
             }
+            // D14: the value now, at the play position or without automation.
+            if let Some(info) = targets.iter().find(|t| t.target == state.envelope_target) {
+                let envelope = lane(lanes, info.target).map(|l| &l.envelope);
+                let played = state
+                    .play
+                    .and_then(|tick| envelope?.value_at(tick, info.scale.holds()));
+                let (value, hint) = match played {
+                    Some(value) => (value, "The value of the envelope at the play position"),
+                    None => (
+                        controller.target_value(track, info.target).unwrap_or_default(),
+                        "The value of the track without this envelope",
+                    ),
+                };
+                ui.label(RichText::new(info.scale.format(value)).strong())
+                    .hint(hint);
+            }
         });
     });
 
@@ -3289,6 +3305,7 @@ fn clip_envelopes(
         points_per_tick: f64::from(state.zoom) / f64::from(TICKS_PER_QUARTER),
     };
     let points = lane(lanes, info.target).map_or(&[][..], |l| l.envelope.points());
+    let signature = controller.settings().time_signature;
     let edit = LaneEdit {
         owner,
         target: info.target,
@@ -3296,8 +3313,9 @@ fn clip_envelopes(
         scale: info.scale,
         overridden: false,
         color: Color32::from_rgb(255, 170, 60),
+        base: controller.target_value(track, info.target),
+        signature,
     };
-    let signature = controller.settings().time_signature;
     let step = state.snap_step(signature);
     let snap = move |tick: f64| {
         match step {

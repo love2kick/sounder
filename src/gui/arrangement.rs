@@ -446,6 +446,30 @@ impl ArrangementUi {
         Some(rect.intersect(self.timeline))
     }
 
+    /// The rectangle of automation lane `lane` of a track, for the window tests.
+    #[cfg(test)]
+    pub(super) fn lane_rect(&self, track: TrackId, lane: usize) -> Option<Rect> {
+        let (_, row) = self.rows.iter().find(|(id, _)| *id == track)?;
+        let (left, right) = (self.timeline.left(), self.timeline.right());
+        Some(lane_rect_at(row.top() + ROW_HEIGHT, lane, left, right))
+    }
+
+    /// The screen place of a point of an automation lane, for the window tests.
+    #[cfg(test)]
+    pub(super) fn lane_point(
+        &self,
+        track: TrackId,
+        lane: usize,
+        point: (f64, f32),
+        scale: crate::controller::ValueScale,
+    ) -> Option<Pos2> {
+        let rect = self.lane_rect(track, lane)?;
+        Some(Pos2::new(
+            self.x_of(point.0),
+            envelope::y_of(rect, scale, point.1),
+        ))
+    }
+
     /// The selected clips, for the window tests.
     #[cfg(test)]
     pub(super) fn selected_clips(&self) -> Vec<ClipId> {
@@ -891,7 +915,15 @@ fn selected_clip_controls(
     let signature = settings.time_signature;
     let tempo = settings.tempo;
     let start = MusicalPosition::from_ticks(clip.start(), signature);
-    ui.label(RichText::new(format!("{} {}", clip.id, clip.name)).strong())
+    // Duplicate and Delete act on all selected clips, as their keys do (D16 in the plan).
+    let selection = state.selection();
+    let more = selection.len() - 1;
+    let title = if more == 0 {
+        format!("{} {}", clip.id, clip.name)
+    } else {
+        format!("{} {} + {more} more", clip.id, clip.name)
+    };
+    ui.label(RichText::new(title).strong())
         .hint(format!("Start {start}"));
     if ui
         .button("Split")
@@ -900,11 +932,27 @@ fn selected_clip_controls(
     {
         actions.push(Action::SplitClip(clip.id, settings.position));
     }
-    if ui.button("Duplicate").hint("Ctrl+D").clicked() {
-        actions.push(Action::DuplicateClip(clip.id));
+    if ui
+        .button("Duplicate")
+        .hint("Duplicate the selected clips (Ctrl+D)")
+        .clicked()
+    {
+        actions.push(if more == 0 {
+            Action::DuplicateClip(clip.id)
+        } else {
+            Action::DuplicateClips(selection.clone())
+        });
     }
-    if ui.button("Delete").hint("Delete key").clicked() {
-        actions.push(Action::DeleteClip(clip.id));
+    if ui
+        .button("Delete")
+        .hint("Delete the selected clips (Delete key)")
+        .clicked()
+    {
+        actions.push(if more == 0 {
+            Action::DeleteClip(clip.id)
+        } else {
+            Action::DeleteClips(selection)
+        });
     }
     let ticks_per_bar = f64::from(signature.ticks_per_bar());
     let mut looped = clip.is_looped();
@@ -1379,6 +1427,8 @@ fn automation_lanes(
             scale: info.scale,
             overridden: lane.overridden,
             color: color.gamma_multiply(1.4),
+            base: controller.target_value(owner.channel(), lane.target),
+            signature,
         };
         envelope::show_lane(
             ui,
@@ -2150,22 +2200,48 @@ fn lane_headers(
         }
         ui.painter()
             .rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-        let name = controller
-            .target_info(owner.channel(), lane.target)
-            .map_or_else(|| lane.target.to_string(), |info| info.name);
-        let short: String = name.chars().take(20).collect();
+        let info = controller.target_info(owner.channel(), lane.target);
+        let name = info
+            .as_ref()
+            .map_or_else(|| lane.target.to_string(), |info| info.name.clone());
         let color = if lane.overridden {
             Color32::GRAY
         } else {
             ui.visuals().text_color()
         };
-        ui.painter().text(
-            rect.left_top() + Vec2::new(10.0, 4.0),
-            Align2::LEFT_TOP,
-            short,
+        // D14: the name of the target on one line, and the value at the play position.
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            name.clone(),
             FontId::proportional(11.0),
             color,
         );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 14.0);
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        ui.painter()
+            .galley(rect.left_top() + Vec2::new(10.0, 4.0), galley, color);
+        if let Some(info) = &info {
+            let position = controller.settings().position;
+            let automated = (!lane.overridden)
+                .then(|| lane.envelope.value_at(position, info.scale.holds()))
+                .flatten();
+            let value = automated.or_else(|| controller.target_value(owner.channel(), lane.target));
+            let text = match (value, lane.overridden) {
+                (Some(value), false) => info.scale.format(value),
+                (Some(value), true) => format!("off · {}", info.scale.format(value)),
+                (None, _) => String::new(),
+            };
+            ui.painter().text(
+                Pos2::new(rect.left() + 10.0, rect.top() + 24.0),
+                Align2::LEFT_TOP,
+                text,
+                FontId::proportional(10.0),
+                if lane.overridden {
+                    Color32::GRAY
+                } else {
+                    ui.visuals().strong_text_color()
+                },
+            );
+        }
         let remove = Rect::from_min_size(
             Pos2::new(rect.right() - 26.0, rect.top() + 20.0),
             Vec2::new(22.0, 20.0),
@@ -2176,15 +2252,6 @@ fn lane_headers(
             .clicked()
         {
             actions.push(Action::RemoveAutomationLane(owner, lane.target));
-        }
-        if lane.overridden {
-            ui.painter().text(
-                Pos2::new(rect.left() + 10.0, rect.top() + 24.0),
-                Align2::LEFT_TOP,
-                "off",
-                FontId::proportional(10.0),
-                Color32::GRAY,
-            );
         }
     }
 }

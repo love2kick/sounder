@@ -97,8 +97,10 @@ impl egui::Plugin for UiDriver {
         "Sounder UI driver"
     }
 
-    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut RawInput) {
-        if let Some(events) = self.jobs.front_mut().and_then(|job| job.frames.pop_front()) {
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut RawInput) {
+        if let Some(mut events) = self.jobs.front_mut().and_then(|job| job.frames.pop_front()) {
+            // The Tab of an agent changes the view as the Tab of a person does.
+            super::hold_tab_keys(ctx, &mut events);
             input.events.extend(events);
         }
     }

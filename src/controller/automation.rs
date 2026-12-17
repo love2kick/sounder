@@ -399,7 +399,58 @@ impl Controller {
             .collect()
     }
 
-    /// Add an empty lane for a target. A lane that exists stays.
+    /// Give the value of a target without automation: the fader, the knob or
+    /// the switch in the mixer and the device panel. `None` if the channel
+    /// does not have the target.
+    pub fn target_value(
+        &self,
+        channel: impl Into<ChannelTarget>,
+        target: AutomationTarget,
+    ) -> Option<f32> {
+        let channel = channel.into();
+        let mixer = match channel {
+            ChannelTarget::Track(id) => self.project.track(id).map(|t| t.channel),
+            ChannelTarget::Return(id) => self.project.return_track(id).map(|r| r.channel),
+            ChannelTarget::Master => Some(*self.project.master()),
+        }?;
+        let track = match channel {
+            ChannelTarget::Track(id) => self.project.track(id),
+            _ => None,
+        };
+        let info = self.target_info(channel, target)?;
+        let value = match target {
+            AutomationTarget::Volume => Some(mixer.volume),
+            AutomationTarget::Pan => Some(mixer.pan),
+            AutomationTarget::Mute => Some(f32::from(u8::from(mixer.mute))),
+            AutomationTarget::Crossfader => Some(self.project.crossfader()),
+            AutomationTarget::Send(id) => Some(
+                track?
+                    .sends
+                    .iter()
+                    .find(|send| send.target == id)
+                    .map_or(0.0, |send| send.level),
+            ),
+            AutomationTarget::Device(id, index) => self
+                .project
+                .devices(channel)?
+                .iter()
+                .find(|d| d.id == id)
+                .and_then(|d| d.params.get(index).copied()),
+            AutomationTarget::Instrument(index) => {
+                track?.instrument.as_ref()?.params.get(index).copied()
+            }
+        };
+        let value = match (value, info.scale) {
+            (Some(value), _) => value,
+            (None, ValueScale::Param(param)) => param.default,
+            (None, _) => return None,
+        };
+        Some(info.scale.clamp(value))
+    }
+
+    /// Add a lane for a target with one point at the start: a flat line at
+    /// the value of the target (for the volume, the fader). A lane that
+    /// exists stays as it is.
     ///
     /// # Errors
     ///
@@ -417,9 +468,14 @@ impl Controller {
         {
             return Ok(());
         }
+        let value = self.target_value(owner.channel(), target);
         self.checkpoint("Add automation lane", None);
         let lanes = self.lanes_mut(owner)?;
-        lane_or_insert(lanes, target);
+        let envelope = &mut lane_or_insert(lanes, target).envelope;
+        if let Some(value) = value {
+            envelope.insert(AutomationPoint::new(0.0, value));
+            self.rebuild_graph();
+        }
         Ok(())
     }
 
@@ -808,6 +864,66 @@ mod tests {
         assert_eq!(ValueScale::Toggle.value_at(0.7), 1.0);
         assert_eq!(ValueScale::Toggle.clamp(0.2), 0.0);
         assert_eq!(ValueScale::Toggle.format(1.0), "on");
+    }
+
+    #[test]
+    fn new_lane_starts_at_the_value_of_the_target() {
+        use sounder_engine::ChannelParam;
+
+        use crate::controller::{DeviceChoice, NewTrack, offline_controller};
+
+        // D15: a new lane is a flat line at the fader, the knob or the send.
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        let channel = ChannelTarget::Track(track);
+        controller
+            .set_channel(channel, ChannelParam::Volume(0.5))
+            .unwrap();
+        controller
+            .set_channel(channel, ChannelParam::Pan(-0.25))
+            .unwrap();
+        let ret = controller.add_return("Verb");
+        controller.set_send(track, ret, 0.3, false).unwrap();
+        let eq = controller
+            .insert_device(
+                channel,
+                None,
+                &DeviceChoice::Builtin(sounder_engine::DeviceKind::Eq),
+            )
+            .unwrap();
+        let knob = controller.set_device_param(eq, 0, 440.0).unwrap();
+        let owner = AutomationOwner::Track(track);
+        let first_point = |c: &Controller, target| {
+            let lanes = c.project().lanes(owner).unwrap();
+            let points = lane(lanes, target).unwrap().envelope.points().to_vec();
+            assert_eq!(points.len(), 1, "{target}");
+            (points[0].tick, points[0].value)
+        };
+        for (target, value) in [
+            (AutomationTarget::Volume, 0.5),
+            (AutomationTarget::Pan, -0.25),
+            (AutomationTarget::Send(ret), 0.3),
+            (AutomationTarget::Device(eq, 0), knob),
+            (AutomationTarget::Mute, 0.0),
+        ] {
+            controller.add_automation_lane(owner, target).unwrap();
+            assert_eq!(first_point(&controller, target), (0.0, value), "{target}");
+        }
+        // A lane that exists keeps its points.
+        controller
+            .add_automation_point(owner, AutomationTarget::Volume, 960.0, 1.0)
+            .unwrap();
+        controller
+            .add_automation_lane(owner, AutomationTarget::Volume)
+            .unwrap();
+        let lanes = controller.project().lanes(owner).unwrap();
+        let volume = lane(lanes, AutomationTarget::Volume).unwrap();
+        assert_eq!(volume.envelope.points().len(), 2);
+        // One undo removes the new lane.
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        let lanes = controller.project().lanes(owner).unwrap();
+        assert!(lane(lanes, AutomationTarget::Mute).is_none());
     }
 
     #[test]

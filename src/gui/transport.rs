@@ -337,7 +337,7 @@ fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<A
         .hint("Beats in one bar")
         .changed();
     ui.label("/");
-    ComboBox::from_id_salt("denominator")
+    let response = ComboBox::from_id_salt("denominator")
         .width(40.0)
         .selected_text(denominator.to_string())
         .show_ui(ui, |ui| {
@@ -346,7 +346,13 @@ fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<A
                     .selectable_value(&mut denominator, value, value.to_string())
                     .changed();
             }
-        });
+        })
+        .response
+        .hint("The note value of one beat");
+    // The combo box has no label of its own: give screen readers a name.
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label("Beat note value");
+    });
     if changed && let Some(signature) = TimeSignature::new(numerator, denominator) {
         actions.push(Action::Signature(signature));
     }

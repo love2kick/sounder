@@ -41,8 +41,6 @@ fn window() -> Harness<'static, SounderApp> {
         .with_size(SIZE)
         .with_max_steps(WAIT_FRAMES as u64)
         .allow_missing_glyphs()
-        // Two combo boxes have no label yet (see the notes of phase 60 in the plan).
-        .with_accessibility_check(false)
         .build_eframe(move |cc| {
             settings::apply_theme(&cc.egui_ctx, saved.theme);
             let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
@@ -241,7 +239,6 @@ fn window_opens_with_the_demo_and_tab_changes_the_view() {
 
 /// K-002: Tab goes through the three views.
 #[test]
-#[ignore = "D18, phase 61: the first Tab also gives the keyboard focus to a widget"]
 fn tab_goes_through_all_views() {
     let mut harness = window();
     for view in [View::Arrangement, View::Mixer, View::Session] {
@@ -281,7 +278,6 @@ fn ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both() {
 
 /// D16: the "Duplicate" button of the Arrangement view copies all selected clips.
 #[test]
-#[ignore = "D16, phase 61: the button sends `DuplicateClip` for the main clip only"]
 fn duplicate_button_duplicates_all_selected_clips() {
     let mut harness = window();
     harness.state_mut().view = View::Arrangement;
@@ -293,9 +289,18 @@ fn duplicate_button_duplicates_all_selected_clips() {
     let before = timeline_clip_count(&harness);
     click_at(&mut harness, rect_a.center(), Modifiers::NONE);
     click_at(&mut harness, rect_b.center(), Modifiers::COMMAND);
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert!(
+        texts_in(&harness, all)
+            .iter()
+            .any(|(text, _)| text.ends_with("+ 1 more"))
+    );
     let button = rects_of(&harness, "Duplicate")[0];
     click_at(&mut harness, button.center(), Modifiers::NONE);
     assert_eq!(timeline_clip_count(&harness), before + 2);
+    let button = rects_of(&harness, "Delete")[0];
+    click_at(&mut harness, button.center(), Modifiers::NONE);
+    assert_eq!(timeline_clip_count(&harness), before);
 }
 
 /// W-016 step 6 and D2: Ctrl+C and Ctrl+V put a copy after the clicked clip and select it.
@@ -372,7 +377,6 @@ fn browser_search_shows_the_result_count_or_tags() {
 
 /// D17: a click on a browser row selects it, and the line at the bottom says what Enter does.
 #[test]
-#[ignore = "D17, phase 61: a widget inside `dnd_drag_source` gets no clicks in egui 0.38"]
 fn browser_click_selects_a_row() {
     let mut harness = window();
     click_label(&mut harness, "Sampler");
@@ -381,7 +385,6 @@ fn browser_click_selects_a_row() {
 
 /// D13: each folder of "Samples" has one header, and a click on it opens it.
 #[test]
-#[ignore = "D13, phase 61: the group `audio` comes before and after `audio/drums`, and its two headers have the same ID"]
 fn browser_sample_folders_have_one_header_each_and_open() {
     let mut harness = window();
     harness.ctx.options_mut(|o| o.warn_on_id_clash = false);
@@ -396,14 +399,121 @@ fn browser_sample_folders_have_one_header_each_and_open() {
     click_at(&mut harness, headers[0].1.center(), Modifiers::NONE);
     assert!(shows_text(&harness, "bass_sounder_120"));
 }
+
 /// D12: no text of the browser is on top of another text.
 #[test]
-#[ignore = "D12, phase 61: egui paints the ID clash warnings of D13 over the folder names"]
 fn browser_samples_show_no_text_over_text() {
     let mut harness = window();
     open_samples(&mut harness);
     let area = harness.state().browser.rect().expect("the browser shows");
     assert_eq!(overlaps(&texts_in(&harness, area)), []);
+    // The folders open: the rows and their kind badges stay apart.
+    for prefix in ["audio (", "audio/drums ("] {
+        click_label(&mut harness, prefix);
+        assert_eq!(overlaps(&texts_in(&harness, area)), [], "{prefix}");
+    }
+    assert!(shows_text(&harness, "bass_sounder_120"));
+    // A selected sample shows its facts at the bottom, apart from the other texts.
+    click_label(&mut harness, "bass_sounder_120");
+    wait_for(&mut harness, "the facts of the sample", |h| {
+        shows_text(h, "Double-click or Enter") && !shows_text(h, "Reading the file")
+    });
+    frames(&mut harness, 2);
+    assert_eq!(overlaps(&texts_in(&harness, area)), []);
+}
+
+/// D14 and D15: an automation lane shows its target, its value, its scale and
+/// the value of the point under the pointer. A new volume lane starts at the fader.
+#[test]
+fn automation_lanes_show_the_target_and_the_values() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    let (track, target, info, point) = {
+        let controller = controller(&harness);
+        let track = controller
+            .project()
+            .tracks()
+            .iter()
+            .find(|t| !t.automation.is_empty())
+            .expect("the demo has a lane");
+        let lane = &track.automation[0];
+        let info = controller
+            .target_info(track.id, lane.target)
+            .expect("the target exists");
+        let point = lane.envelope.points()[0];
+        (track.id, lane.target, info, point)
+    };
+    frames(&mut harness, 3);
+    let short: String = info.name.chars().take(8).collect();
+    assert!(
+        shows_text(&harness, &short),
+        "the header names {}",
+        info.name
+    );
+    let start_value = controller(&harness)
+        .project()
+        .track(track)
+        .and_then(|t| sounder_model::automation::lane(&t.automation, target))
+        .and_then(|l| l.envelope.value_at(0.0, info.scale.holds()))
+        .expect("the lane has a value");
+    assert!(shows_text(&harness, &info.scale.format(start_value)));
+    let [top, _, bottom] = envelope::scale_texts(info.scale);
+    assert!(shows_text(&harness, &top) && shows_text(&harness, &bottom));
+
+    // The pointer on a point shows its time and value.
+    let at = harness
+        .state()
+        .arrangement
+        .lane_point(track, 0, (point.tick, point.value), info.scale)
+        .expect("the lane shows");
+    play(
+        &mut harness,
+        VecDeque::from([vec![Event::PointerMoved(at)]]),
+    );
+    let time = sounder_core::time::MusicalPosition::from_ticks(
+        point.tick,
+        controller(&harness).settings().time_signature,
+    );
+    assert!(
+        shows_text(
+            &harness,
+            &format!("{time} · {}", info.scale.format(point.value))
+        ),
+        "the label of the point"
+    );
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert_eq!(overlaps(&texts_in(&harness, all)), []);
+
+    // A new volume lane is a flat line at the fader value.
+    let (track, fader) = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .find(|t| t.automation.is_empty())
+        .map(|t| (t.id, t.channel.volume))
+        .expect("the demo has a track without lanes");
+    harness
+        .state_mut()
+        .controller
+        .as_mut()
+        .expect("the window runs")
+        .add_automation_lane(
+            sounder_model::AutomationOwner::Track(track),
+            sounder_model::AutomationTarget::Volume,
+        )
+        .expect("the track has a volume");
+    frames(&mut harness, 2);
+    let volume = controller(&harness)
+        .project()
+        .track(track)
+        .and_then(|t| {
+            sounder_model::automation::lane(&t.automation, sounder_model::AutomationTarget::Volume)
+        })
+        .map(|l| l.envelope.points().to_vec())
+        .expect("the lane exists");
+    assert_eq!(volume.len(), 1);
+    assert_eq!((volume[0].tick, volume[0].value), (0.0, fader));
+    assert!(shows_text(&harness, "Volume"));
 }
 
 /// W-021: no text is on top of another text in the three views at 1400 × 860 points.
@@ -444,6 +554,16 @@ fn agent_call(
         }
     }
     panic!("no answer for {tool}");
+}
+
+/// D18: the Tab key of an agent goes through the views as the Tab of a person does.
+#[test]
+fn agent_tab_goes_through_all_views() {
+    let mut harness = window();
+    for view in [View::Arrangement, View::Mixer, View::Session] {
+        agent_call(&mut harness, "ui_key", serde_json::json!({ "key": "Tab" }));
+        assert_eq!(harness.state().view, view);
+    }
 }
 
 /// The MCP window tools: find a widget, click it, press keys and drag.

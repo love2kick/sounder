@@ -262,7 +262,7 @@ fn grid(
 
 fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.label("Launch grid");
+        let label = ui.label("Launch grid");
         let mut quantization = controller.settings().launch_quantization;
         ComboBox::from_id_salt("launch_quantization")
             .width(70.0)
@@ -276,7 +276,9 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
                         actions.push(Action::Quantization(quantization));
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(label.id);
         if ui
             .button("■ Stop all clips")
             .hint("Stop the session clips of all tracks at the next grid step")

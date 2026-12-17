@@ -2268,7 +2268,13 @@ lookahead of the compressor) has no automation.
 Arrangement lanes (Arrangement view):
 
 - Click "A" in a track header and select a parameter. The lane shows under
-  the clips of the track. "✕" in the lane header removes the lane.
+  the clips of the track. A new lane starts as a flat line at the value that
+  the parameter has now (for the volume, the fader value). "✕" in the lane
+  header removes the lane.
+- The lane header shows the name of the parameter and its value at the play
+  position. The left edge of the lane shows the top, middle and bottom values.
+  Hold the pointer on the line or on a point: a label shows the time and the
+  value. The label also shows while a point moves.
 - Double-click a lane to add a point. Drag a point to move it. Double-click a
   point (or right-click it, "Delete point") to remove it. The positions snap
   to the grid of the view.
@@ -2291,7 +2297,9 @@ Arrangement lanes (Arrangement view):
 Clip envelopes (clip editor of a slot):
 
 - Select the parameter in the "Clip envelope" menu. A "●" marks the
-  parameters with points. Edit the points as on an arrangement lane.
+  parameters with points. Edit the points as on an arrangement lane. The value
+  next to the menu is the envelope value at the play position, or the value
+  of the track. An empty envelope shows the value of the track as a dashed line.
 - The positions are from the clip start. The envelope repeats with each pass
   of a looped clip.
 - While the clip plays, its envelopes replace the arrangement lanes of the track.

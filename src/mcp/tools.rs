@@ -782,7 +782,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<AutomationArgs>(
             "automation_read",
-            "Give the points of an automation lane in beats.",
+            "Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats.",
         ),
         tool::<AutomationArgs>(
             "automation_write",

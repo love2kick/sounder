@@ -9,10 +9,16 @@
 //!   point has the curve of the segment after it.
 //! - In draw mode, a drag on the lane draws points on the grid.
 //! - Positions snap to the grid of the view.
+//! - The left edge shows the value scale. The time and the value show next
+//!   to a point or the line under the pointer, and next to a moved point.
+//! - An empty lane shows the value without automation as a dashed line.
 
-use eframe::egui::{self, Color32, CursorIcon, Id, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, FontId, Id, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+};
+use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_model::automation::shape;
-use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, MAX_CURVE};
+use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE};
 
 use super::actions::Action;
 use crate::controller::ValueScale;
@@ -29,6 +35,12 @@ const CURVE_PARTS: usize = 16;
 
 /// The curve change for one point of vertical drag.
 const CURVE_PER_POINT: f32 = 0.02;
+
+/// The distance in points from the line that shows the value under the pointer.
+const LINE_HIT: f32 = 6.0;
+
+/// The size of the texts of the value scale and the value labels.
+const LABEL_SIZE: f32 = 9.5;
 
 /// The conversion between ticks and x positions of a view.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +128,24 @@ pub struct LaneEdit<'a> {
     pub overridden: bool,
     /// The color of the curve.
     pub color: Color32,
+    /// The value of the target without automation (the fader or the knob),
+    /// shown as a dashed line on an empty lane. `None` shows no line.
+    pub base: Option<f32>,
+    /// The time signature for the time labels.
+    pub signature: TimeSignature,
+}
+
+impl LaneEdit<'_> {
+    /// Give the time and the value as one text, for example "3.2.000 · -6.0 dB".
+    fn label(&self, tick: f64, value: f32) -> String {
+        let time = MusicalPosition::from_ticks(tick.max(0.0), self.signature);
+        format!("{time} · {}", self.scale.format(value))
+    }
+}
+
+/// Give the value texts of the scale: top, middle and bottom.
+pub fn scale_texts(scale: ValueScale) -> [String; 3] {
+    [1.0, 0.5, 0.0].map(|position| scale.format(scale.value_at(position)))
 }
 
 /// Give the y position of a value in `rect`.
@@ -219,6 +249,51 @@ pub fn show_lane(
         line.push(Pos2::new(area.right(), to_screen(last.0, last.1).y));
         painter.add(egui::Shape::line(line, Stroke::new(1.5, color)));
     }
+    if points.is_empty()
+        && let Some(base) = lane.base
+    {
+        let y = y_of(rect, scale, base);
+        painter.add(egui::Shape::dashed_line(
+            &[Pos2::new(area.left(), y), Pos2::new(area.right(), y)],
+            Stroke::new(1.0, Color32::GRAY),
+            6.0,
+            4.0,
+        ));
+    }
+    // The value labels show while the pointer is on the lane: the scale then goes away.
+    let pointer = ui.ctx().pointer_hover_pos().filter(|p| area.contains(*p));
+    if pointer.is_none() && drag.is_none() {
+        draw_scale(&painter, area, rect, scale, ui.visuals().weak_text_color());
+    }
+    if drag.is_none()
+        && let Some(pointer) = pointer
+    {
+        let tick = axis.tick_of(pointer.x);
+        let near_point = points
+            .iter()
+            .any(|p| to_screen(p.0, p.1).distance(pointer) <= POINT_RADIUS * 2.0);
+        let on_line = shown_value(&points, tick, scale.holds())
+            .map(|value| (value, y_of(rect, scale, value)))
+            .filter(|(_, y)| (y - pointer.y).abs() <= LINE_HIT);
+        if !near_point && let Some((value, y)) = on_line {
+            value_label(
+                &painter,
+                area,
+                Pos2::new(pointer.x, y),
+                &lane.label(tick, value),
+            );
+        }
+    }
+    if let Some(LaneDrag::Draw { points: drawn }) = &drag
+        && let Some(&(tick, value)) = drawn.last()
+    {
+        value_label(
+            &painter,
+            area,
+            to_screen(tick, value),
+            &lane.label(tick, value),
+        );
+    }
     if let Some(LaneDrag::Band { from, to }) = &drag {
         let band = Rect::from_x_y_ranges(
             axis.x_of(from.min(*to))..=axis.x_of(from.max(*to)),
@@ -246,6 +321,70 @@ pub fn show_lane(
             color,
         );
     }
+}
+
+/// Give the value of shown points at `tick`, or `None` without points.
+fn shown_value(points: &[(f64, f32, f32)], tick: f64, hold: bool) -> Option<f32> {
+    let envelope = Envelope::new(
+        points
+            .iter()
+            .map(|&(tick, value, curve)| AutomationPoint { tick, value, curve })
+            .collect(),
+    );
+    envelope.value_at(tick, hold)
+}
+
+/// Draw the values of the top, the middle and the bottom of the lane at its left edge.
+fn draw_scale(painter: &egui::Painter, area: Rect, rect: Rect, scale: ValueScale, color: Color32) {
+    if rect.height() < 3.0 * (LABEL_SIZE + 2.0) {
+        return;
+    }
+    let font = FontId::proportional(LABEL_SIZE);
+    let [top, middle, bottom] = scale_texts(scale);
+    let x = area.left() + 3.0;
+    painter.text(
+        Pos2::new(x, rect.top() + 1.0),
+        Align2::LEFT_TOP,
+        top,
+        font.clone(),
+        color,
+    );
+    painter.text(
+        Pos2::new(x, rect.center().y),
+        Align2::LEFT_CENTER,
+        middle,
+        font.clone(),
+        color,
+    );
+    painter.text(
+        Pos2::new(x, rect.bottom() - 1.0),
+        Align2::LEFT_BOTTOM,
+        bottom,
+        font,
+        color,
+    );
+}
+
+/// Draw a value label with a background next to `at`, inside `area`.
+fn value_label(painter: &egui::Painter, area: Rect, at: Pos2, text: &str) {
+    let font = FontId::proportional(LABEL_SIZE + 1.0);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    let size = galley.size() + Vec2::new(8.0, 4.0);
+    // Right of the place and above it. Near the right or the top edge, on the other side.
+    let mut min = at + Vec2::new(8.0, -size.y - 4.0);
+    if min.x + size.x > area.right() {
+        min.x = at.x - 8.0 - size.x;
+    }
+    if min.y < area.top() {
+        min.y = at.y + 4.0;
+    }
+    let mut frame = Rect::from_min_size(min, size);
+    frame = frame.translate(Vec2::new(
+        (area.left() - frame.left()).max(0.0),
+        (area.bottom() - frame.bottom()).min(0.0),
+    ));
+    painter.rect_filled(frame, 3.0, Color32::from_black_alpha(200));
+    painter.galley(frame.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
 }
 
 /// Handle the input on the lane background: add, band select, bend and draw.
@@ -431,6 +570,9 @@ fn lane_point(
         .hint(scale.format(shown.1));
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    if response.hovered() || response.dragged() {
+        value_label(painter, area, center, &lane.label(shown.0, shown.1));
     }
     let modifiers: Modifiers = ui.input(|i| i.modifiers);
     if response.clicked() && modifiers.ctrl {
