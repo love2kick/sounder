@@ -602,10 +602,19 @@ impl Controller {
     ///
     /// Gives a message if the range is not valid.
     pub fn set_loop_bars(&mut self, start_bar: u64, bars: u64) -> Result<(), String> {
+        let end_bar = start_bar
+            .checked_add(bars)
+            .filter(|end| *end <= sounder_model::MAX_BARS + 1)
+            .ok_or_else(|| {
+                format!(
+                    "The loop must end before bar {}. Give a smaller start or length.",
+                    sounder_model::MAX_BARS + 1
+                )
+            })?;
         // The bars follow the time signature changes of the tempo map.
         let map = self.tempo_timeline(48_000.0);
         let start = map.bar_tick(start_bar);
-        let end = map.bar_tick(start_bar + bars);
+        let end = map.bar_tick(end_bar);
         let range = LoopRange::new(start, end).ok_or("Incorrect loop range.")?;
         self.settings.loop_range = range;
         self.settings.loop_enabled = true;

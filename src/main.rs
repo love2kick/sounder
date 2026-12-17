@@ -145,7 +145,12 @@ fn main() -> anyhow::Result<()> {
 
     if cli.mcp {
         let mut allowed = settings.agent_paths.clone();
-        allowed.extend(cli.allow_path.iter().cloned());
+        allowed.extend(
+            cli.allow_path
+                .iter()
+                .filter(|path| !path.as_os_str().is_empty())
+                .filter_map(|path| std::path::absolute(path).ok()),
+        );
         mcp::stdio::run(controller, mcp::paths::Roots { allowed })
     } else if cli.console {
         console_app::run(controller);

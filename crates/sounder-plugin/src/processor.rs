@@ -24,6 +24,11 @@ pub const BLOCK_FRAMES: usize = 64;
 /// The number of input events that one block can hold. More events in one block are lost.
 pub(crate) const EVENT_CAPACITY: usize = 512;
 
+/// The number of start values that one block sends to the plugin. It stays
+/// well below [`EVENT_CAPACITY`] and the event limit of a plugin process, so
+/// the events of the block also fit.
+const START_VALUES_PER_BLOCK: usize = 128;
+
 /// The number of MIDI keys.
 const KEYS: usize = 128;
 
@@ -34,6 +39,64 @@ pub struct ParamChange {
     pub index: usize,
     /// The new value.
     pub value: f32,
+}
+
+/// Parameter values that go to a plugin over several blocks.
+///
+/// A plugin with many parameters gets more values than the event list of one
+/// block holds. Each block sends [`START_VALUES_PER_BLOCK`] values.
+#[derive(Debug, Default)]
+pub(crate) struct PendingValues {
+    values: Vec<f32>,
+    /// The index of the next value to send. All are sent at `values.len()`.
+    next: usize,
+}
+
+impl PendingValues {
+    /// Hold all `params` to send. Call this in the UI thread: it allocates.
+    pub(crate) fn new(params: &[f32]) -> Self {
+        Self {
+            values: params.to_vec(),
+            next: 0,
+        }
+    }
+
+    /// Hold room for `count` values with nothing to send. Call this in the UI
+    /// thread: it allocates.
+    pub(crate) fn idle(count: usize) -> Self {
+        Self {
+            values: vec![0.0; count],
+            next: count,
+        }
+    }
+
+    /// Send all `params` again. Does not allocate. Give `false` if the count
+    /// is not the count of this list: then nothing changes.
+    pub(crate) fn refill(&mut self, params: &[f32]) -> bool {
+        if params.len() != self.values.len() {
+            return false;
+        }
+        self.values.copy_from_slice(params);
+        self.next = 0;
+        true
+    }
+
+    /// Keep a newer value of a parameter that is not sent yet.
+    pub(crate) fn update(&mut self, index: usize, value: f32) {
+        if index >= self.next
+            && let Some(pending) = self.values.get_mut(index)
+        {
+            *pending = value;
+        }
+    }
+
+    /// Give the next part of the values to send, with their indexes.
+    pub(crate) fn next_part(&mut self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let start = self.next;
+        let end = (start + START_VALUES_PER_BLOCK).min(self.values.len());
+        self.next = end;
+        (start..end).map(move |index| (index, self.values[index]))
+    }
 }
 
 /// The use of a plugin in the engine.
@@ -103,6 +166,12 @@ pub struct PluginProcessor {
     transport: Option<(TransportInfo, u32)>,
     /// Set to `false` when the processor is dropped. The host then frees the instance.
     alive: Option<Arc<AtomicBool>>,
+    /// Tells if the processor takes the audio input of the track. A stand-in
+    /// keeps the value of the running processor, so the graph routes the same.
+    takes_input: bool,
+    /// The parameter values that the next blocks send to the plugin: the
+    /// start values, or all values after a graph swap.
+    pending: PendingValues,
 }
 
 impl PluginProcessor {
@@ -124,6 +193,7 @@ impl PluginProcessor {
             transport: None,
             failed: false,
         };
+        let takes_input = active.runner.channels().0 > 0;
         Self {
             key,
             role,
@@ -132,11 +202,36 @@ impl PluginProcessor {
             active: Some(Box::new(active)),
             transport: None,
             alive: Some(alive),
+            takes_input,
+            pending: PendingValues::default(),
+        }
+    }
+
+    /// Give the plugin the parameter values `params` for the start. Call this
+    /// in the UI thread: it allocates.
+    ///
+    /// The next blocks send the values in parts of [`START_VALUES_PER_BLOCK`].
+    /// A plugin with many parameters thus gets all of them.
+    pub(crate) fn set_start_params(&mut self, params: &[f32]) {
+        self.pending = PendingValues::new(params);
+    }
+
+    /// Send the next part of the pending values at the first frame of a
+    /// block. The plugin process calls it before the events of each block.
+    pub(crate) fn send_start_values(&mut self) {
+        let Some(active) = &mut self.active else {
+            return;
+        };
+        for (index, value) in self.pending.next_part() {
+            active.runner.param(0, index, value);
         }
     }
 
     /// Make a stand-in. A graph swap gives it the real processor with the same `key`.
-    pub fn stand_in(key: u64, role: Role, latency: u32) -> Self {
+    ///
+    /// `takes_input` is the value of the running processor (see
+    /// [`AudioProcessor::takes_audio_input`]).
+    pub fn stand_in(key: u64, role: Role, latency: u32, takes_input: bool) -> Self {
         Self {
             key,
             role,
@@ -145,6 +240,8 @@ impl PluginProcessor {
             active: None,
             transport: None,
             alive: None,
+            takes_input,
+            pending: PendingValues::default(),
         }
     }
 
@@ -187,6 +284,9 @@ impl PluginProcessor {
 
     /// Process one frame: give the output of the frame one block ago.
     fn step(&mut self, left: f32, right: f32) -> (f32, f32) {
+        if self.position == 0 {
+            self.send_start_values();
+        }
         let Some(active) = &mut self.active else {
             return match self.role {
                 Role::Effect => (left, right),
@@ -249,8 +349,18 @@ impl Active {
 
 impl Device for PluginProcessor {
     fn set_param(&mut self, index: usize, value: f32) {
+        // A pending value that is not sent yet must not undo this change.
+        self.pending.update(index, value);
         if let Some((runner, frame)) = self.runner() {
             runner.param(frame, index, value);
+        }
+    }
+
+    fn set_params(&mut self, params: &[f32]) {
+        if !self.pending.refill(params) {
+            for (index, value) in params.iter().enumerate() {
+                self.set_param(index, *value);
+            }
         }
     }
 
@@ -280,6 +390,10 @@ impl Device for PluginProcessor {
 
     fn instance_key(&self) -> u64 {
         self.key
+    }
+
+    fn is_stand_in(&self) -> bool {
+        self.active.is_none()
     }
 
     fn set_sidechain(&mut self, left: f32, right: f32) {
@@ -335,9 +449,7 @@ impl Instrument for PluginProcessor {
     }
 
     fn takes_audio_input(&self) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|a| a.runner.channels().0 > 0)
+        self.takes_input
     }
 
     fn next_frame_input(&mut self, input: (f32, f32)) -> (f32, f32) {
@@ -358,5 +470,73 @@ impl Drop for PluginProcessor {
         if let Some(alive) = &self.alive {
             alive.store(false, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// A runner that keeps the last value of each parameter and drops the
+    /// events after [`EVENT_CAPACITY`] in one block, as the real runners do.
+    struct Values {
+        values: Arc<Mutex<Vec<f32>>>,
+        events: usize,
+    }
+
+    impl Runner for Values {
+        fn param(&mut self, _frame: u32, index: usize, value: f32) {
+            if self.events < EVENT_CAPACITY {
+                self.events += 1;
+                self.values.lock().unwrap()[index] = value;
+            }
+        }
+        fn note_on(&mut self, _frame: u32, _pitch: u8, _velocity: u8) {}
+        fn note_off(&mut self, _frame: u32, _pitch: u8) {}
+        fn control(&mut self, _frame: u32, _kind: ControlKind, _value: u16) {}
+        fn run(
+            &mut self,
+            _input: &mut [Vec<f32>; 2],
+            _output: &mut [Vec<f32>; 2],
+            _transport: Option<&TransportInfo>,
+        ) -> bool {
+            self.events = 0;
+            true
+        }
+        fn reset(&mut self) {}
+        fn channels(&self) -> (usize, usize) {
+            (2, 2)
+        }
+    }
+
+    #[test]
+    fn all_start_values_of_600_parameters_reach_the_plugin() {
+        let values = Arc::new(Mutex::new(vec![0.0; 600]));
+        let runner = Values {
+            values: Arc::clone(&values),
+            events: 0,
+        };
+        let alive = Arc::new(AtomicBool::new(true));
+        let mut processor = PluginProcessor::new(1, Role::Effect, Box::new(runner), 0, alive);
+        let params: Vec<f32> = (0..600).map(|i| i as f32 / 600.0 + 0.001).collect();
+        processor.set_start_params(&params);
+        // A change before its start value is sent wins over the start value.
+        processor.set_param(599, 0.25);
+        for _ in 0..BLOCK_FRAMES * 6 {
+            processor.process(0.0, 0.0);
+        }
+        assert_eq!(values.lock().unwrap()[550], params[550]);
+        assert_eq!(values.lock().unwrap()[599], 0.25);
+
+        // A graph swap sets all values again: also these come over several blocks.
+        let mut swapped = params.clone();
+        swapped[550] = 0.75;
+        processor.set_params(&swapped);
+        for _ in 0..BLOCK_FRAMES * 6 {
+            processor.process(0.0, 0.0);
+        }
+        assert_eq!(values.lock().unwrap()[550], 0.75);
     }
 }

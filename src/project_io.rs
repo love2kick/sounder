@@ -25,8 +25,8 @@ use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, 
 use sounder_io::export::{AudioExport, FileType, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
 use sounder_model::{
-    AudioTimelineClip, ClipModel, MidiArrangementClip, PROJECT_EXTENSION, Project, SlotClip,
-    TimelineContent,
+    AudioTimelineClip, ClipId, ClipModel, MidiArrangementClip, PROJECT_EXTENSION, Project,
+    SlotClip, TimelineClip, TimelineContent,
 };
 use sounder_plugin::{Catalog, PluginHost};
 
@@ -436,7 +436,8 @@ impl ExportRange {
             _ => {
                 let (first, last) = text.split_once('-')?;
                 let (first, last) = (first.trim().parse().ok()?, last.trim().parse().ok()?);
-                (first >= 1 && last >= first).then_some(Self::Bars(first, last))
+                (first >= 1 && last >= first && last <= sounder_model::MAX_BARS)
+                    .then_some(Self::Bars(first, last))
             }
         }
     }
@@ -685,6 +686,44 @@ fn export_jobs(
 
 /// Give one export job for each clip of the Session view: the stem project of
 /// its track, with only that clip on the timeline from tick 0, for one pass.
+/// Give the timeline content for the export of a slot clip: one pass from tick 0.
+fn slot_content(clip: &SlotClip) -> TimelineContent {
+    match clip {
+        SlotClip::Audio(clip) => {
+            let mut clip = clip.clone();
+            clip.params.start = 0.0;
+            clip.params.looped = false;
+            TimelineContent::Audio(AudioTimelineClip::new(clip))
+        }
+        SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
+            clip: Arc::clone(clip),
+            start: 0.0,
+            length: clip.length(),
+            offset: 0.0,
+        }),
+    }
+}
+
+/// Give the sum of the lengths of all session clips in ticks at `tempo`, as
+/// an export of the session clips renders them.
+pub fn session_clips_ticks(project: &Project, tempo: f64) -> f64 {
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.slots.iter().flatten())
+        .map(|slot| {
+            let clip = TimelineClip {
+                id: ClipId(0),
+                name: String::new(),
+                file: None,
+                content: slot_content(&slot.clip),
+                color: None,
+            };
+            clip.length(tempo).max(0.0)
+        })
+        .sum()
+}
+
 fn session_jobs(project: &Project, tempo: f64, mix: &Path) -> Vec<ExportJob> {
     let mut jobs = Vec::new();
     for track in project.tracks() {
@@ -697,20 +736,7 @@ fn session_jobs(project: &Project, tempo: f64, mix: &Path) -> Vec<ExportJob> {
                 model.clips.clear();
                 model.automation.clear();
             }
-            let content = match &slot.clip {
-                SlotClip::Audio(clip) => {
-                    let mut clip = clip.clone();
-                    clip.params.start = 0.0;
-                    clip.params.looped = false;
-                    TimelineContent::Audio(AudioTimelineClip::new(clip))
-                }
-                SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
-                    clip: Arc::clone(clip),
-                    start: 0.0,
-                    length: clip.length(),
-                    offset: 0.0,
-                }),
-            };
+            let content = slot_content(&slot.clip);
             let Some(id) = job.add_clip(track.id, slot.name.clone(), slot.file.clone(), content)
             else {
                 continue;
@@ -873,6 +899,7 @@ mod tests {
         assert_eq!(ExportRange::parse("5-8"), Some(ExportRange::Bars(5, 8)));
         assert_eq!(ExportRange::parse("8-5"), None);
         assert_eq!(ExportRange::parse("0-2"), None);
+        assert_eq!(ExportRange::parse("1-18446744073709551615"), None);
         let project = Project::new();
         let settings = EngineSettings::default();
         let bar = f64::from(settings.time_signature.ticks_per_bar());

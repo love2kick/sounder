@@ -222,6 +222,18 @@ struct DeviceNode {
     side: Option<SideInput>,
 }
 
+impl DeviceNode {
+    /// Take the processor and its state from `previous`, and give it the
+    /// parameter values of this node. `previous` gets the processor of this node.
+    fn continue_from(&mut self, previous: &mut DeviceNode) {
+        std::mem::swap(&mut self.device, &mut previous.device);
+        self.device.device_mut().set_params(&self.params);
+        self.dry.copy_state_from(&previous.dry);
+        self.active = crate::mixer::continued(previous.active, self.active.target());
+        self.meter = previous.meter;
+    }
+}
+
 /// The device chain of one channel.
 #[derive(Default)]
 pub(crate) struct DeviceChain {
@@ -531,13 +543,48 @@ impl DeviceChain {
             {
                 continue;
             }
-            std::mem::swap(&mut node.device, &mut previous.device);
-            for (index, value) in node.params.iter().enumerate() {
-                node.device.device_mut().set_param(index, *value);
+            node.continue_from(previous);
+        }
+    }
+
+    /// Move running plugins from `old` into the stand-ins of this chain.
+    ///
+    /// A plugin can move to another place in the graph and keep its device
+    /// ID, for example into a new rack. [`Self::take_state_from`] matches
+    /// only the places, so the stand-in stays. This pass matches the plugin
+    /// instance over all devices of both chains and their racks. Does not
+    /// allocate.
+    pub(crate) fn take_plugins_from(&mut self, old: &mut DeviceChain) {
+        self.for_each_node(&mut |node| {
+            let device = node.device.device();
+            if !device.is_stand_in() {
+                return;
             }
-            node.dry.copy_state_from(&previous.dry);
-            node.active = crate::mixer::continued(previous.active, node.active.target());
-            node.meter = previous.meter;
+            let (key, latency) = (device.instance_key(), device.latency());
+            old.for_each_node(&mut |previous| {
+                let running = previous.device.device();
+                if node.device.device().is_stand_in()
+                    && !running.is_stand_in()
+                    && running.instance_key() == key
+                    && running.latency() == latency
+                {
+                    node.continue_from(previous);
+                }
+            });
+        });
+    }
+
+    /// Call `f` for each device that is not a rack, also in the chains of the racks.
+    fn for_each_node(&mut self, f: &mut dyn FnMut(&mut DeviceNode)) {
+        for node in &mut self.nodes {
+            match &mut node.device {
+                Processor::Rack(rack) => {
+                    for chain in rack.device_chains_mut() {
+                        chain.for_each_node(f);
+                    }
+                }
+                Processor::Device(_) => f(node),
+            }
         }
     }
 

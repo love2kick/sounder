@@ -3104,8 +3104,13 @@ check", "explain the project").
   allowed folders: type a path and click "Allow", or click "Allow the browser
   folders". Click ✕ to remove a folder.
 - Renders go to `Renders` in the project folder, or to `agent/Renders` in the
-  data folder for a project without a file.
-- A render is at most 10 minutes long. A call writes at most 1000 notes.
+  data folder for a project without a file. Before a new render, Sounder
+  removes the oldest render files (`render-….wav`) of agents, so at most 20
+  stay. Other files in the folder do not change.
+- A render is at most 10 minutes long, also the sum of all session clips. A
+  call writes at most 1000 notes. Bar numbers and lengths are at most 10000
+  bars. The analysis reads files of at most 256 MB.
+- A relative path in a `console` command is in the project folder.
 - An agent cannot start a plugin scan, cannot stop Sounder and has no network
   access through Sounder.
 - With the window, an agent changes the project that you see. Each change is

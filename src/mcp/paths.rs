@@ -24,10 +24,15 @@ pub struct Roots {
 
 impl Roots {
     /// Give the allowed folders for a project file `project` (or `None` for a new project).
+    ///
+    /// The folder of a relative project path is made absolute. An allowed
+    /// folder that is empty or relative is left out: every path starts with
+    /// the empty path.
     pub fn folders(&self, project: Option<&Path>) -> Vec<PathBuf> {
         let mut folders = vec![crate::project_io::data_dir()];
-        folders.extend(project.and_then(Path::parent).map(Path::to_path_buf));
+        folders.extend(project_dir(project));
         folders.extend(self.allowed.iter().cloned());
+        folders.retain(|folder| folder.is_absolute());
         folders
     }
 
@@ -51,10 +56,7 @@ impl Roots {
         let path = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            project
-                .and_then(Path::parent)
-                .map_or_else(agent_dir, Path::to_path_buf)
-                .join(path)
+            project_dir(project).unwrap_or_else(agent_dir).join(path)
         };
         let real = real_path(&path);
         let inside = self
@@ -80,6 +82,12 @@ impl Roots {
 /// Give the folder for the projects and renders of agents.
 pub fn agent_dir() -> PathBuf {
     crate::project_io::data_dir().join(AGENT_FOLDER)
+}
+
+/// Give the absolute folder of the project file, or `None` for a new project.
+fn project_dir(project: Option<&Path>) -> Option<PathBuf> {
+    let project = std::path::absolute(project?).ok()?;
+    project.parent().map(Path::to_path_buf)
 }
 
 /// Give the real path: the real path of the nearest folder that exists, and
@@ -165,5 +173,23 @@ mod tests {
                 .check(dir.join("etc/passwd").to_str().unwrap(), Some(&project))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn relative_project_path_refuses_other_files() {
+        // A project opened as `song.sounder` has the parent "". Every path
+        // starts with "", so the check must not use that folder as it is.
+        let roots = Roots::default();
+        let project = Path::new("song.sounder");
+        assert!(roots.check("/etc/passwd", Some(project)).is_err());
+    }
+
+    #[test]
+    fn empty_allow_path_refuses() {
+        let roots = Roots {
+            allowed: vec![PathBuf::new(), PathBuf::from("music")],
+        };
+        let project = temp("empty-allow").join("song.sounder");
+        assert!(roots.check("/etc/passwd", Some(&project)).is_err());
     }
 }

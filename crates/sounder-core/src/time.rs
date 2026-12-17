@@ -122,7 +122,8 @@ impl fmt::Display for MusicalPosition {
 
 /// Give the tick position of the start of `bar`. Bars start at 1.
 pub fn bar_to_ticks(bar: u64, signature: TimeSignature) -> f64 {
-    (bar.saturating_sub(1) * u64::from(signature.ticks_per_bar())) as f64
+    // In floating point: a huge bar number must not overflow.
+    bar.saturating_sub(1) as f64 * f64::from(signature.ticks_per_bar())
 }
 
 /// The conversion between ticks and samples.

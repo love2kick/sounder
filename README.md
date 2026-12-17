@@ -722,11 +722,23 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    answer of `console`. Thus `println!` and the log cannot break the protocol.
 5. Safety: `mcp::paths::Roots` checks each path (no `..`, the real path must
    be in the project folder, the data folder or an allowed folder). The
-   console tool checks the paths of the command (`ConsoleCommand::paths`) and
-   refuses `rescan` and `quit`. HTTP listens on `127.0.0.1` only, needs the
-   bearer token (constant-time compare), and refuses requests with an
-   `Origin` header (no calls from web pages). The `rmcp` config accepts only
-   loopback host names (DNS rebinding).
+   project path is always absolute (`std::path::absolute` in
+   `set_project_file`), and an allowed folder that is empty or relative does
+   not count: every path starts with the empty path. The console tool checks
+   the paths of the command and runs it with the checked absolute paths
+   (`ConsoleCommand::paths_mut`), and refuses `rescan` and `quit`. Numbers
+   of bars are at most `sounder_model::MAX_BARS` (10000) in `transport`,
+   `render` (`ExportRange::parse`), `clip_create` and `set_loop_bars`. A
+   render of the session clips counts the sum of the clip lengths
+   (`project_io::session_clips_ticks`) against the 600 s limit. Before a
+   render, Sounder removes the oldest `render-*.wav` files, so at most 20
+   stay in the render folder. The analysis refuses files larger than
+   256 MB (`analysis::MAX_FILE_BYTES`) before the load. HTTP listens on
+   `127.0.0.1` only, needs the bearer token (constant-time compare), and
+   refuses requests with an `Origin` header (no calls from web pages). The
+   `rmcp` config accepts only loopback host names (DNS rebinding) and bodies
+   of at most 4 MB. The test `web_pages_other_hosts_and_big_bodies_are_refused`
+   keeps these defaults.
 6. The tool schemas come from the input types (`schemars`). The test
    `tool_schemas_match_snapshot` compares them with `src/mcp/tools.snapshot.json`:
    a change of the agent interface must be on purpose.
@@ -752,6 +764,17 @@ and starts a scan of one failed file (`Rescan::File`). `PluginHost::sync_param`
 gives a VST3 controller each value that Sounder sets (`setParamNormalized`),
 and `Controller::sync_automated_plugins` gives it the arrangement automation.
 `PluginHost::crash_count` counts the crashes of each plugin process.
+A graph swap moves a running plugin to the new graph by its instance key
+(`Device::instance_key`). First the devices match by their place
+(`DeviceChain::take_state_from`), then `DeviceChain::take_plugins_from` finds
+each stand-in that is left (`Device::is_stand_in`) in all chains and racks
+of the old graph, so a plugin that moves into a rack keeps its instance. The
+stand-in tells the same audio input flag as the running plugin (the host
+keeps it in its record). The parameter values go to a plugin over several
+blocks, 128 in each block (`PendingValues`): at the start
+(`PluginProcessor::set_start_params`) and after a swap (`Device::set_params`).
+Thus a plugin with more parameters than the event list of one block (512,
+or 256 for a plugin process) loses no value.
 A plugin process tells Sounder about a restart request (`Reply::Restart`),
 new parameter descriptions and an audio input port of an instrument
 (`StartedPlugin`). The second audio input bus of a VST3 effect is its
@@ -834,8 +857,12 @@ process (`sounder_plugin::isolation`):
 3. A slot that is not done in time is a dropout: an effect plays its dry
    input, an instrument plays silence. The device box shows the dropouts.
 4. The control channel is the standard input and output of the child: one
-   RON line for each request (start, state, preset load, window) and each
-   reply. Parameter changes that the plugin makes itself come as lines too.
+   RON line `(id, request)` for each request (start, state, preset load,
+   window) and `(id, reply)` for its answer with the same ID. Sounder skips
+   an answer with an old ID: a late answer never goes to the next request.
+   Parameter changes that the plugin makes itself and restart requests come
+   as lines with the ID 0. The child is always the same program file as
+   Sounder, so both sides use the same form.
 5. The UI thread checks each child: a child that stops, or that does not
    finish a block for 2 s, is a crash. Sounder stops a hung child, keeps the
    last state of the plugin (a copy every 5 s) and shows "crashed" with a

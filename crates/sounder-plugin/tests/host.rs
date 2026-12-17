@@ -329,3 +329,49 @@ fn instrument_with_an_input_port_takes_the_audio_input() {
         out[BLOCK_FRAMES * 3]
     );
 }
+
+#[test]
+fn stand_in_of_an_instrument_with_an_input_takes_the_audio_input() {
+    // A graph swap compiles a stand-in first. The graph reads the input flag
+    // from it, so the stand-in must tell the same as the running plugin.
+    let mut host = host();
+    let model = instrument(&mut host, GAIN_ID);
+    let running = host.instrument(TrackId(2), &model, RATE);
+    let stand_in = host.instrument(TrackId(2), &model, RATE);
+    assert_eq!(running.instance_key(), stand_in.instance_key());
+    assert!(stand_in.takes_audio_input());
+}
+
+#[test]
+fn grouping_a_plugin_into_a_rack_keeps_the_running_instance() {
+    use sounder_engine::{Command, Engine, EngineSettings, compile_with, device_params};
+    use sounder_model::{ChainRef, ChannelTarget};
+
+    let mut host = host();
+    let mut project = sounder_model::Project::new();
+    let track = project.add_midi_track("Sine", Some(instrument(&mut host, SINE_ID)));
+    let model = device(&mut host, 0, GAIN_ID);
+    let chain = ChainRef::Channel(ChannelTarget::Track(track));
+    let gain = project.insert_device_model(chain, None, model).unwrap();
+    let (mut engine, mut handle) = Engine::new(RATE as f32, &EngineSettings::default());
+    engine.set_graph(compile_with(&project, RATE, &mut host));
+    let gain_model = project.device(gain).unwrap().clone();
+    // A stand-in of a running instance has the key of that instance.
+    let key = host.effect(&gain_model, RATE).instance_key();
+
+    let params = sounder_dsp::param::defaults(device_params(DeviceKind::AudioRack));
+    project
+        .group_device(gain, DeviceKind::AudioRack, params)
+        .unwrap();
+    handle
+        .send(Command::SwapGraph(compile_with(&project, RATE, &mut host)))
+        .unwrap();
+    let mut block = vec![0.0_f32; 512 * 2];
+    for _ in 0..4 {
+        engine.process(&mut block, 2);
+    }
+    // The UI thread frees the old graph. A real processor in it ends its instance.
+    while handle.pop_returned().is_some() {}
+    let gain_model = project.device(gain).unwrap().clone();
+    assert_eq!(host.effect(&gain_model, RATE).instance_key(), key);
+}

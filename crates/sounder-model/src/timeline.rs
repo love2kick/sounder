@@ -23,6 +23,10 @@ use crate::midi::MidiArrangementClip;
 /// The shortest clip on the timeline in ticks (a 1/64 note).
 pub const MIN_CLIP_TICKS: f64 = 60.0;
 
+/// The highest bar number and the longest range in bars that a command can
+/// give (loops, exports, clips). 10000 bars of 4/4 at 120 BPM are 5.5 hours.
+pub const MAX_BARS: u64 = 10_000;
+
 /// The ID of a timeline clip. Clip IDs start at 1 and are not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

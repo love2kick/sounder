@@ -428,6 +428,9 @@ impl Controller {
 
     /// Set the project file and take the current project as the saved state.
     fn set_project_file(&mut self, path: Option<PathBuf>) {
+        // An absolute path keeps the folder of the project when the working folder changes.
+        // The agent path check also needs it (see `mcp::paths`).
+        let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.file.name = path
             .as_deref()
             .map_or_else(|| UNTITLED.to_owned(), project_name_of);

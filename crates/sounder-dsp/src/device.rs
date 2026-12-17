@@ -60,6 +60,24 @@ pub trait Device: Send {
         0
     }
 
+    /// Set all parameters, for example after a graph swap. Does not allocate.
+    ///
+    /// The default calls [`Self::set_param`] for each value. A plugin sends
+    /// the values over the next blocks instead, so a full event list of one
+    /// block loses no value.
+    fn set_params(&mut self, params: &[f32]) {
+        for (index, value) in params.iter().enumerate() {
+            self.set_param(index, *value);
+        }
+    }
+
+    /// Tell if the device is a stand-in for a running plugin instance. A
+    /// graph swap gives it the running instance with the same
+    /// [`Self::instance_key`].
+    fn is_stand_in(&self) -> bool {
+        false
+    }
+
     /// Give the side-chain input frame for the next [`Self::process`] call.
     ///
     /// The engine calls it before each frame only for a device with a

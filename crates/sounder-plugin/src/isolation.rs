@@ -42,7 +42,7 @@ use sounder_model::{DeviceId, PluginParam, PluginRef, TrackId};
 use crate::PluginError;
 use crate::catalog::{Catalog, PluginInfo};
 use crate::host::{Owner, PluginHost};
-use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};
+use crate::processor::{BLOCK_FRAMES, ParamChange, PendingValues, PluginProcessor, Role};
 
 /// The command line flag of the plugin process: `sounder --plugin-host <FILE>`.
 pub const PLUGIN_HOST_FLAG: &str = "--plugin-host";
@@ -199,6 +199,12 @@ impl Drop for SharedBlock {
 }
 
 /// A request from Sounder to the plugin process.
+///
+/// Each line on the pipe is `(id, request)`. The plugin process answers with
+/// `(id, reply)` with the same ID. A message that is not an answer
+/// ([`Reply::Change`], [`Reply::Restart`]) has the ID 0. Sounder starts the
+/// plugin process from its own program file, so both sides always use the
+/// same form of the lines.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Request {
     /// Load and start the plugin.
@@ -282,7 +288,10 @@ impl HostProgram {
 pub(crate) struct Remote {
     child: Child,
     stdin: ChildStdin,
-    replies: mpsc::Receiver<Reply>,
+    /// The answers with the ID of their request.
+    replies: mpsc::Receiver<(u64, Reply)>,
+    /// The ID of the last request. The first request has the ID 1.
+    last_id: u64,
     changes: mpsc::Receiver<ParamChange>,
     shared: Arc<SharedBlock>,
     /// The number of done blocks at the last progress, and its time.
@@ -354,15 +363,15 @@ impl Remote {
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                let sent = match ron::from_str::<Reply>(&line) {
-                    Ok(Reply::Change { index, value }) => {
+                let sent = match ron::from_str::<(u64, Reply)>(&line) {
+                    Ok((_, Reply::Change { index, value })) => {
                         change_tx.send(ParamChange { index, value }).is_ok()
                     }
-                    Ok(Reply::Restart) => {
+                    Ok((_, Reply::Restart)) => {
                         restart_flag.store(true, Ordering::Release);
                         true
                     }
-                    Ok(reply) => reply_tx.send(reply).is_ok(),
+                    Ok(answer) => reply_tx.send(answer).is_ok(),
                     Err(_) => true,
                 };
                 if !sent {
@@ -374,6 +383,7 @@ impl Remote {
             child,
             stdin,
             replies,
+            last_id: 0,
             changes,
             shared: Arc::clone(&shared),
             progress: (0, Instant::now()),
@@ -382,6 +392,7 @@ impl Remote {
             last_state_time: Instant::now(),
             restart,
         };
+        let param_count = start.params.len();
         let request = Request::Start(Box::new(start));
         let started = match remote.request(&request, START_TIMEOUT)? {
             Reply::Started(started) => *started,
@@ -398,6 +409,7 @@ impl Remote {
             shared,
             latency,
             u64::from(lag),
+            param_count,
         ));
         processor.takes_input = started.input && role == Role::Instrument;
         Ok(RemoteStart {
@@ -417,13 +429,13 @@ impl Remote {
         if let Some(reason) = &self.crashed {
             return Err(PluginError::Load(reason.clone()));
         }
-        let line = ron::to_string(request).map_err(|e| PluginError::Load(e.to_string()))?;
+        self.last_id += 1;
+        let id = self.last_id;
+        let line = ron::to_string(&(id, request)).map_err(|e| PluginError::Load(e.to_string()))?;
         writeln!(self.stdin, "{line}")
             .and_then(|()| self.stdin.flush())
             .map_err(|e| PluginError::Load(format!("plugin process: {e}")))?;
-        self.replies
-            .recv_timeout(timeout)
-            .map_err(|_| PluginError::Load("the plugin process does not answer".into()))
+        wait_reply(&self.replies, id, timeout)
     }
 
     /// Give the reason of the crash, or `None` while the plugin runs.
@@ -514,7 +526,8 @@ impl Drop for Remote {
             return;
         }
         self.shared.get().quit.store(1, Ordering::Release);
-        let line = ron::to_string(&Request::Quit).unwrap_or_default();
+        // No answer comes for `Quit`: the ID 0 is enough.
+        let line = ron::to_string(&(0_u64, Request::Quit)).unwrap_or_default();
         // A broken pipe means that the child is gone already.
         let _ = writeln!(self.stdin, "{line}").and_then(|()| self.stdin.flush());
         let start = Instant::now();
@@ -560,10 +573,20 @@ pub struct RemoteProcessor {
     /// The transport at the first frame of the block.
     block_transport: Option<TransportInfo>,
     alive: Option<Arc<AtomicBool>>,
+    /// The parameter values that the next blocks send after a graph swap.
+    pending: PendingValues,
 }
 
 impl RemoteProcessor {
-    fn new(key: u64, role: Role, shared: Arc<SharedBlock>, latency: u32, lag: u64) -> Self {
+    /// Make the processor. `params` is the number of plugin parameters.
+    fn new(
+        key: u64,
+        role: Role,
+        shared: Arc<SharedBlock>,
+        latency: u32,
+        lag: u64,
+        params: usize,
+    ) -> Self {
         Self {
             key,
             role,
@@ -579,6 +602,7 @@ impl RemoteProcessor {
             transport: None,
             block_transport: None,
             alive: None,
+            pending: PendingValues::idle(params),
         }
     }
 
@@ -601,6 +625,17 @@ impl RemoteProcessor {
     fn step(&mut self, left: f32, right: f32) -> (f32, f32) {
         let position = self.position;
         if position == 0 {
+            // The pending values first: the events of the block are newer.
+            for (index, value) in self.pending.next_part() {
+                if self.events.len() < MAX_EVENTS {
+                    self.events.push(PendingEvent {
+                        kind: EVENT_PARAM,
+                        frame: 0,
+                        a: index as u32,
+                        b: value.to_bits(),
+                    });
+                }
+            }
             self.block_transport = self
                 .transport
                 .as_ref()
@@ -712,7 +747,16 @@ fn control_kind(code: u32) -> ControlKind {
 
 impl Device for RemoteProcessor {
     fn set_param(&mut self, index: usize, value: f32) {
+        self.pending.update(index, value);
         self.push(EVENT_PARAM, index as u32, value.to_bits());
+    }
+
+    fn set_params(&mut self, params: &[f32]) {
+        if !self.pending.refill(params) {
+            for (index, value) in params.iter().enumerate() {
+                self.set_param(index, *value);
+            }
+        }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
@@ -786,12 +830,36 @@ impl Drop for RemoteProcessor {
     }
 }
 
+/// Wait at most `timeout` for the answer to request `id`.
+///
+/// An answer to an older request came after the timeout of that request:
+/// it is skipped, so each request gets its own answer.
+fn wait_reply(
+    replies: &mpsc::Receiver<(u64, Reply)>,
+    id: u64,
+    timeout: Duration,
+) -> Result<Reply, PluginError> {
+    let end = Instant::now() + timeout;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match replies.recv_timeout(left) {
+            Ok((answer, reply)) if answer == id => return Ok(reply),
+            Ok(_) => {}
+            Err(_) => {
+                return Err(PluginError::Load(
+                    "the plugin process does not answer".into(),
+                ));
+            }
+        }
+    }
+}
+
 // --- The plugin process ---
 
 /// Run the plugin process: `sounder --plugin-host <FILE>`.
 ///
 /// The process reads [`Request`]s from its standard input and writes
-/// [`Reply`]s to its standard output. It stops at [`Request::Quit`] or at the
+/// [`Reply`]s to its standard output, each with the ID of the request. It stops at [`Request::Quit`] or at the
 /// end of the input.
 ///
 /// # Errors
@@ -803,7 +871,7 @@ pub fn run_child(path: &Path) -> Result<(), String> {
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            if let Ok(request) = ron::from_str::<Request>(&line)
+            if let Ok(request) = ron::from_str::<(u64, Request)>(&line)
                 && tx.send(request).is_err()
             {
                 break;
@@ -818,24 +886,27 @@ pub fn run_child(path: &Path) -> Result<(), String> {
     };
     loop {
         match requests.recv_timeout(Duration::from_millis(10)) {
-            Ok(Request::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(request) => {
+            Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok((id, request)) => {
                 let reply = child.handle(request);
-                send(&reply);
+                send(id, &reply);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if let Some(host) = &mut child.host {
             let (changes, restarts) = host.poll();
             for change in changes {
-                send(&Reply::Change {
-                    index: change.change.index,
-                    value: change.change.value,
-                });
+                send(
+                    0,
+                    &Reply::Change {
+                        index: change.change.index,
+                        value: change.change.value,
+                    },
+                );
             }
             // Sounder stops this process and starts a new one with the state.
             if !restarts.is_empty() {
-                send(&Reply::Restart);
+                send(0, &Reply::Restart);
             }
         }
     }
@@ -843,9 +914,10 @@ pub fn run_child(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Write one reply line to the standard output.
-fn send(reply: &Reply) {
-    let Ok(line) = ron::to_string(reply) else {
+/// Write one reply line to the standard output: the answer to request `id`,
+/// or a message with the ID 0.
+fn send(id: u64, reply: &Reply) {
+    let Ok(line) = ron::to_string(&(id, reply)) else {
         return;
     };
     let mut out = std::io::stdout().lock();
@@ -958,6 +1030,8 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
                 *sample = f32::from_bits(shared.load(Ordering::Relaxed));
             }
         }
+        // The start values first: the events of the block are newer.
+        processor.send_start_values();
         let count = (slot.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
         for event in &slot.events[..count] {
             let frame = event.frame.load(Ordering::Relaxed) as usize;
@@ -1053,12 +1127,24 @@ mod tests {
     }
 
     #[test]
+    fn a_late_reply_is_skipped() {
+        // The answer to request 1 comes after its timeout. Request 2 must get
+        // its own answer, not the late one.
+        let (tx, rx) = mpsc::channel();
+        tx.send((1, Reply::State(Some(vec![1])))).unwrap();
+        tx.send((2, Reply::Done)).unwrap();
+        let reply = wait_reply(&rx, 2, Duration::from_millis(100)).unwrap();
+        assert!(matches!(reply, Reply::Done), "{reply:?}");
+        assert!(wait_reply(&rx, 3, Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
     fn requests_are_one_line_of_text() {
-        let line = ron::to_string(&Request::LoadState(vec![1, 2, 3])).unwrap();
+        let line = ron::to_string(&(7_u64, Request::LoadState(vec![1, 2, 3]))).unwrap();
         assert!(!line.contains('\n'));
         assert!(matches!(
-            ron::from_str::<Request>(&line).unwrap(),
-            Request::LoadState(bytes) if bytes == [1, 2, 3]
+            ron::from_str::<(u64, Request)>(&line).unwrap(),
+            (7, Request::LoadState(bytes)) if bytes == [1, 2, 3]
         ));
     }
 

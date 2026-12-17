@@ -21,7 +21,8 @@ use sounder_io::export::{FileType, WavFormat};
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{
-    AutomationTarget, ClipId, GrooveAmounts, HistoryMark, Monitor, Note, SlotClip, TimelineContent,
+    AutomationTarget, ClipId, GrooveAmounts, HistoryMark, MAX_BARS, Monitor, Note, SlotClip,
+    TimelineContent,
 };
 use sounder_plugin::Owner;
 
@@ -44,6 +45,10 @@ const MAX_TAIL_SECONDS: f64 = 10.0;
 
 /// The folder for renders in the project folder.
 const RENDER_FOLDER: &str = "Renders";
+
+/// The most render files that stay in a render folder. Before a render,
+/// Sounder removes the oldest files of earlier renders.
+const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that only the window can answer.
 pub const WINDOW_TOOLS: [&str; 5] = ["screenshot", "ui_find", "ui_click", "ui_drag", "ui_key"];
@@ -419,6 +424,7 @@ impl Agent {
             None => agent_dir().join(RENDER_FOLDER),
         };
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
+        remove_old_renders(&dir, MAX_RENDER_FILES - 1);
         self.renders += 1;
         let request = ExportRequest {
             path: dir.join(format!("render-{}-{}.wav", unix_seconds(), self.renders)),
@@ -450,8 +456,27 @@ impl Agent {
 
     /// Run a console line. Paths must be in the allowed folders. No plugin scan.
     fn console(&mut self, c: &mut Controller, line: &str) -> Result<Value, String> {
-        let Some(command) = console::parse(line)? else {
+        let Some(command) = self.console_command(c, line)? else {
             return Ok(json!(""));
+        };
+        let (result, printed) =
+            crate::console_out::capture(|| crate::console_app::execute(c, command));
+        result.map(|()| json!(printed.trim_end()))
+    }
+
+    /// Read a console line for an agent. Give `None` for an empty line.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for a command that agents cannot use, or a path outside
+    /// the allowed folders.
+    fn console_command(
+        &self,
+        c: &Controller,
+        line: &str,
+    ) -> Result<Option<ConsoleCommand>, String> {
+        let Some(mut command) = console::parse(line)? else {
+            return Ok(None);
         };
         match &command {
             ConsoleCommand::Quit => return Err("Agents cannot stop Sounder.".into()),
@@ -460,12 +485,12 @@ impl Agent {
             }
             _ => {}
         }
-        for path in command.paths() {
-            self.path(c, &path.to_string_lossy())?;
+        // The command runs with the checked paths: a relative path must not
+        // resolve against the working folder of the process.
+        for path in command.paths_mut() {
+            *path = self.path(c, &path.to_string_lossy())?;
         }
-        let (result, printed) =
-            crate::console_out::capture(|| crate::console_app::execute(c, command));
-        result.map(|()| json!(printed.trim_end()))
+        Ok(Some(command))
     }
 }
 
@@ -618,6 +643,11 @@ fn project_info(c: &Controller) -> Value {
 }
 
 fn transport(c: &mut Controller, args: TransportArgs) -> Result<Value, String> {
+    // Check the bars before any change: a refused call changes nothing.
+    let bars = [args.bar, args.loop_start_bar, args.loop_bars];
+    if bars.into_iter().flatten().any(|bar| bar > MAX_BARS) {
+        return Err(format!("Bars must be {MAX_BARS} or less."));
+    }
     if let Some(tempo) = args.tempo {
         if !(sounder_core::time::MIN_TEMPO..=sounder_core::time::MAX_TEMPO).contains(&tempo) {
             return Err(format!(
@@ -739,8 +769,17 @@ fn clip_json(clip: ClipRef) -> Value {
 
 fn clip_create(c: &mut Controller, args: ClipCreateArgs) -> Result<Value, String> {
     let track = TrackId(args.track);
+    let bars = args.bars.unwrap_or(1.0);
+    if !(bars > 0.0 && bars <= MAX_BARS as f64) {
+        return Err(format!(
+            "`bars` must be more than 0 and {MAX_BARS} or less."
+        ));
+    }
+    if args.bar.is_some_and(|bar| bar > MAX_BARS) {
+        return Err(format!("`bar` must be {MAX_BARS} or less."));
+    }
     let bar_ticks = f64::from(c.settings().time_signature.ticks_per_bar());
-    let length = args.bars.unwrap_or(1.0) * bar_ticks;
+    let length = bars * bar_ticks;
     let clip = match (args.scene, args.bar) {
         (Some(scene), None) if scene >= 1 => {
             let scene = scene - 1;
@@ -1432,6 +1471,39 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
     automation_read(c, &args)
 }
 
+/// Remove the oldest render files in `dir` so that at most `keep` stay.
+///
+/// Only files that the render tool makes (`render-*.wav`) count. Other files
+/// in the folder do not change.
+fn remove_old_renders(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut renders: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("render-") && name.ends_with(".wav")
+        })
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            meta.is_file()
+                .then(|| (meta.modified().unwrap_or(UNIX_EPOCH), entry.path()))
+        })
+        .collect();
+    if renders.len() <= keep {
+        return;
+    }
+    // The newest first, by time and then by name for files of the same second.
+    renders.sort_by(|a, b| b.cmp(a));
+    for (_, path) in renders.drain(keep..) {
+        if let Err(e) = std::fs::remove_file(&path) {
+            tracing::warn!("Cannot remove the old render {}: {e}", path.display());
+        }
+    }
+}
+
 /// Check that a render is at most [`tools::MAX_RENDER_SECONDS`] long.
 fn check_render_length(
     c: &Controller,
@@ -1454,7 +1526,9 @@ fn check_render_length(
                     tools::MAX_RENDER_CLIPS
                 ));
             }
-            0.0
+            // Each slot clip renders one time: the files together hold all lengths.
+            crate::project_io::session_clips_ticks(c.project(), c.settings().tempo)
+                * seconds_per_tick
         }
         _ => {
             let (start, end) = range_ticks(c.project(), c.settings(), range);
@@ -1544,6 +1618,97 @@ mod tests {
         assert_eq!(read["value"], 0.5);
         assert_eq!(read["value_text"], "-6.0 dB");
         assert_eq!(read["points"], json!([]));
+    }
+
+    #[test]
+    fn console_paths_are_the_checked_paths() {
+        // A relative path resolves against the project folder (here the
+        // agent folder), not the working folder of the process.
+        let c = crate::controller::offline_controller();
+        let agent = Agent::new(Roots::default());
+        let command = agent.console_command(&c, "exportmidi 1 notes").unwrap();
+        let Some(ConsoleCommand::ExportMidi(_, path)) = command else {
+            panic!("exportmidi gives ExportMidi: {command:?}");
+        };
+        assert_eq!(path, agent_dir().join("notes"));
+    }
+
+    #[test]
+    fn huge_and_negative_numbers_are_refused() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let track = c.project().tracks()[0].id.0;
+        let max = u64::MAX;
+        for (tool, args) in [
+            (
+                "transport",
+                json!({ "loop_start_bar": max, "loop_bars": 1 }),
+            ),
+            (
+                "transport",
+                json!({ "loop_start_bar": 1, "loop_bars": max }),
+            ),
+            ("transport", json!({ "bar": max })),
+            ("render", json!({ "range": format!("1-{max}") })),
+            (
+                "clip_create",
+                json!({ "track": track, "bar": 1, "bars": 1e300 }),
+            ),
+            (
+                "clip_create",
+                json!({ "track": track, "bar": 1, "bars": -5.0 }),
+            ),
+            ("clip_create", json!({ "track": track, "bar": max })),
+        ] {
+            let answer = call(&mut agent, &mut c, tool, args.clone());
+            assert!(
+                matches!(answer, Answer::Error(_)),
+                "{tool} {args}: {answer:?}"
+            );
+        }
+        assert!(c.project().tracks()[0].clips.is_empty());
+    }
+
+    #[test]
+    fn long_session_clips_are_refused_before_the_render() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        c.add_scene("A");
+        let track = c.project().tracks()[0].id.0;
+        let args = json!({ "track": track, "scene": 1, "bars": 1024.0 });
+        let answer = call(&mut agent, &mut c, "clip_create", args);
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        let result = check_render_length(
+            &c,
+            ExportRange::Arrangement,
+            ExportContent::SessionClips,
+            0.0,
+        );
+        assert!(result.is_err(), "1024 bars at 120 BPM are 2048 s");
+    }
+
+    #[test]
+    fn old_renders_are_removed_and_other_files_stay() {
+        let dir = std::env::temp_dir().join("sounder-agent-renders");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 0..25 {
+            std::fs::write(dir.join(format!("render-100-{n:02}.wav")), b"").unwrap();
+        }
+        std::fs::write(dir.join("my mix.wav"), b"").unwrap();
+        remove_old_renders(&dir, 19);
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 20);
+        assert!(names.contains(&"my mix.wav".to_owned()));
+        assert!(names.contains(&"render-100-24.wav".to_owned()));
+        assert!(!names.contains(&"render-100-05.wav".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

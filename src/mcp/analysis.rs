@@ -84,12 +84,28 @@ pub struct Analysis {
     pub sound_end_seconds: Option<f64>,
 }
 
+/// The largest file that the analysis reads. A render of 600 s with a tail
+/// (Float32, two channels, 48 kHz) is about 240 MB.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Read an audio file and analyze it.
 ///
 /// # Errors
 ///
 /// Gives a message if the file cannot be read.
 pub fn analyze_file(path: &Path, options: &ImportOptions) -> Result<Analysis, String> {
+    // The analysis holds all samples in memory: check the size before the load.
+    let bytes = std::fs::metadata(path)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?
+        .len();
+    if bytes > MAX_FILE_BYTES {
+        return Err(format!(
+            "{} is too large to analyze ({} MB). At most {} MB.",
+            path.display(),
+            bytes / (1024 * 1024),
+            MAX_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     let options = ImportOptions {
         stream_threshold: u64::MAX,
         ..options.clone()
@@ -313,5 +329,25 @@ mod tests {
         assert_eq!(silent.peak_dbfs, SILENCE_DB);
         assert_eq!(silent.sound_start_seconds, None);
         assert_eq!(silent.pitch_hz, None);
+    }
+
+    #[test]
+    fn a_big_file_is_refused_before_the_load() {
+        let dir = std::env::temp_dir().join("sounder-analysis-big");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.wav");
+        // A sparse file: the size is large, the disk holds almost nothing.
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
+        let options = ImportOptions {
+            sample_rate: RATE,
+            cache_dir: dir.clone(),
+            stream_threshold: u64::MAX,
+        };
+        let error = analyze_file(&file, &options).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -607,6 +607,53 @@ mod tests {
         assert!(test_connection(port, &token).is_err());
     }
 
+    /// Send an MCP `initialize` request with the token, the `Host` value
+    /// `host`, the extra header lines `extra` and `padding` spaces in the
+    /// body. Give the HTTP status code.
+    fn status(port: u16, token: &str, host: &str, extra: &str, padding: usize) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"test","version":"1"}}}}}}{}"#,
+            " ".repeat(padding)
+        );
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n{extra}\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        // The server can answer before it reads the whole body.
+        let _ = stream.write_all(body.as_bytes());
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn web_pages_other_hosts_and_big_bodies_are_refused() {
+        // A regression test for the defaults of `rmcp` that the server uses.
+        let (calls, _calls) = std::sync::mpsc::channel();
+        let server = SounderServer::new(calls, Arc::new(|| {}));
+        let token = new_token().unwrap();
+        let http = HttpServer::start(0, &token, server).unwrap();
+        let port = http.port();
+        let local = format!("127.0.0.1:{port}");
+        assert_eq!(status(port, &token, &local, "", 0), "200");
+        let origin = "Origin: https://example.com\r\n";
+        assert_ne!(status(port, &token, &local, origin, 0), "200");
+        let other = format!("example.com:{port}");
+        assert_ne!(status(port, &token, &other, "", 0), "200");
+        assert_ne!(status(port, &token, &local, "", 5 * 1024 * 1024), "200");
+    }
+
     #[test]
     fn short_token_is_refused() {
         let (calls, _) = std::sync::mpsc::channel();

@@ -1253,15 +1253,25 @@ Result: date ____ · pass / fail · note ____
 
 ### G-005 Agent file limits
 
-Source: phase 42.
+Source: phases 42 and 63.
 
-Done by: a person.
+Done by: a person. The path checks, the number limits and the render file limit
+are also automatic (`relative_project_path_refuses_other_files`,
+`console_paths_are_the_checked_paths`, `huge_and_negative_numbers_are_refused`,
+`old_renders_are_removed_and_other_files_stay`).
 
 1. Ask the agent to open or write a file outside the project folder and the allowed
    folders.
 2. Add the folder in Settings → Agents → "Allow". Ask again.
+3. In a terminal, go to the project folder and start `sounder --mcp song.sounder` (a
+   relative path). Ask the agent to analyze `/etc/hostname`.
+4. Ask the agent to export the MIDI of a clip to `notes` with the `console` tool.
+5. Ask the agent for 21 short renders.
 
-Expected: the first request fails with a message, the second works.
+Expected: the first request fails with a message, the second works. Step 3 fails
+with "does not let agents use". In step 4, `notes.mid` is in the project folder,
+not in the folder of the terminal. After step 5, the `Renders` folder has 20 render
+files.
 
 Result: date ____ · pass / fail · note ____
 

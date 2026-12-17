@@ -451,6 +451,11 @@ impl Rack {
         }
     }
 
+    /// Give the device chains of the rack chains.
+    pub(crate) fn device_chains_mut(&mut self) -> impl Iterator<Item = &mut DeviceChain> {
+        self.chains.iter_mut().map(|chain| &mut chain.devices)
+    }
+
     /// Continue the state of `old`: the voices, the chain devices and the delays.
     ///
     /// Chains match by their index. A chain instrument of the same kind moves
@@ -497,9 +502,7 @@ impl Rack {
             };
             if let Some(instrument) = &mut previous.instrument {
                 std::mem::swap(new, instrument);
-                for (param, value) in chain.instrument_params.iter().enumerate() {
-                    new.set_param(param, *value);
-                }
+                new.set_params(&chain.instrument_params);
                 chain.held = previous.held;
             }
         }

@@ -283,6 +283,9 @@ struct Record {
     gui_open: bool,
     /// Tells if the plugin has a side-chain input.
     sidechain: bool,
+    /// Tells if the processor takes the audio input of the track (an
+    /// instrument with an input port). The stand-in of a swap tells the same.
+    takes_input: bool,
 }
 
 /// The plugin host. It lives on the UI thread.
@@ -921,6 +924,7 @@ impl PluginHost {
                 window: start.window,
                 gui_open: false,
                 sidechain: false,
+                takes_input: start.processor.takes_audio_input(),
             },
         );
         self.missing.remove(&owner);
@@ -988,9 +992,7 @@ impl PluginHost {
             plugin_latency,
             Arc::clone(&alive),
         );
-        for (index, value) in params.iter().enumerate() {
-            processor.set_param(index, *value);
-        }
+        processor.set_start_params(params);
         self.records.insert(
             owner,
             Record {
@@ -1006,6 +1008,7 @@ impl PluginHost {
                 window,
                 gui_open: false,
                 sidechain: false,
+                takes_input: processor.takes_audio_input(),
             },
         );
         self.missing.remove(&owner);
@@ -1047,9 +1050,7 @@ impl PluginHost {
             Arc::clone(&alive),
         );
         // The values of the project win over the state: automation and MIDI learn change them.
-        for (index, value) in params.iter().enumerate() {
-            processor.set_param(index, *value);
-        }
+        processor.set_start_params(params);
         self.records.insert(
             owner,
             Record {
@@ -1066,6 +1067,7 @@ impl PluginHost {
                 window: false,
                 gui_open: false,
                 sidechain,
+                takes_input: processor.takes_audio_input(),
             },
         );
         self.missing.remove(&owner);
@@ -1168,6 +1170,7 @@ impl PluginHost {
                     record.key,
                     role,
                     record.latency,
+                    record.takes_input,
                 )));
             }
             self.retire(owner);

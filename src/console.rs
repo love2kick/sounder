@@ -804,8 +804,9 @@ pub enum ConsoleCommand {
 }
 
 impl ConsoleCommand {
-    /// Give the files and folders that the command reads or writes.
-    pub fn paths(&self) -> Vec<&std::path::Path> {
+    /// Give the files and folders that the command reads or writes, to check
+    /// or to change them.
+    pub fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         match self {
             Self::Load(path)
             | Self::ImportSysex(_, path)
@@ -821,8 +822,8 @@ impl ConsoleCommand {
             | Self::Open(path)
             | Self::Collect(path)
             | Self::Relink(_, path)
-            | Self::Save(Some(path)) => vec![path.as_path()],
-            Self::Export(request) => vec![request.path.as_path()],
+            | Self::Save(Some(path)) => vec![path],
+            Self::Export(request) => vec![&mut request.path],
             _ => Vec::new(),
         }
     }

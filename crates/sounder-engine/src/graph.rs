@@ -960,9 +960,7 @@ impl RenderGraph {
                 && node.instrument.latency() == old_node.instrument.latency()
             {
                 std::mem::swap(&mut node.instrument, &mut old_node.instrument);
-                for (index, value) in node.params.iter().enumerate() {
-                    node.instrument.set_param(index, *value);
-                }
+                node.instrument.set_params(&node.params);
                 moved = true;
             }
             let mut kept_notes = true;
@@ -1025,6 +1023,13 @@ impl RenderGraph {
         }
         self.master_devices.take_state_from(&mut old.master_devices);
         self.master.take_state_from(&old.master);
+        // A plugin that moved to another place (into a rack, out of a rack,
+        // to another chain) keeps its running instance.
+        for chain in self.device_chains_mut() {
+            for old_chain in old.device_chains_mut() {
+                chain.take_plugins_from(old_chain);
+            }
+        }
         self.record_midi = old.record_midi;
         self.overdub = old.overdub;
         // Tell the devices the tempo at the next frame.
@@ -1032,6 +1037,15 @@ impl RenderGraph {
         // Read the automation at the next frame.
         self.automation_countdown = 0;
         self.update_solo();
+    }
+
+    /// Give the device chains of the tracks, the returns and the master.
+    fn device_chains_mut(&mut self) -> impl Iterator<Item = &mut DeviceChain> {
+        self.tracks
+            .iter_mut()
+            .map(|track| &mut track.devices)
+            .chain(self.returns.iter_mut().map(|ret| &mut ret.devices))
+            .chain(std::iter::once(&mut self.master_devices))
     }
 
     /// Start or end a drum pad note of the window on a track (velocity 0 ends
