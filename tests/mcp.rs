@@ -222,6 +222,12 @@ async fn agent_makes_renders_and_hears_a_song() {
     let analysis = &render["files"][0]["analysis"];
     assert!(analysis["peak_dbfs"].as_f64().unwrap() > -40.0, "{render}");
     assert!(analysis["peak_dbfs"].as_f64().unwrap() <= 0.0, "{render}");
+    // The true peak is at or above the sample peak.
+    assert!(
+        analysis["true_peak_dbtp"].as_f64().unwrap()
+            >= analysis["peak_dbfs"].as_f64().unwrap() - 0.1,
+        "{render}"
+    );
     assert!(analysis["onset_count"].as_u64().unwrap() >= 3, "{render}");
     assert!(
         (analysis["seconds"].as_f64().unwrap() - 3.0).abs() < 0.1,

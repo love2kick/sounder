@@ -76,6 +76,8 @@ pub enum DeviceKind {
     Spectrum,
     /// Shows the pitch of the signal.
     Tuner,
+    /// Shows the loudness (LUFS), the loudness range and the true peak of the signal.
+    Loudness,
     /// An external plugin. [`DeviceModel::plugin`] names it.
     Plugin,
     /// A MIDI effect: plays the held notes one after the other.
@@ -106,7 +108,7 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     /// All built-in audio effects and the modulators, in the order of the menu.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -130,6 +132,7 @@ impl DeviceKind {
         Self::Utility,
         Self::Spectrum,
         Self::Tuner,
+        Self::Loudness,
         Self::Lfo,
         Self::EnvelopeFollower,
         Self::StepModulator,
@@ -209,6 +212,7 @@ impl DeviceKind {
             Self::Vocoder => "vocoder",
             Self::Spectrum => "spectrum",
             Self::Tuner => "tuner",
+            Self::Loudness => "loudness",
             Self::Plugin => "plugin",
             Self::Arpeggiator => "arp",
             Self::Chord => "chord",
@@ -251,6 +255,7 @@ impl DeviceKind {
             Self::Vocoder => "Vocoder",
             Self::Spectrum => "Spectrum",
             Self::Tuner => "Tuner",
+            Self::Loudness => "Loudness meter",
             Self::Plugin => "Plugin",
             Self::Arpeggiator => "Arpeggiator",
             Self::Chord => "Chord",

@@ -12,6 +12,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::gain_to_db;
 use sounder_dsp::analysis::{detect_pitch, integrated_loudness, peak, rms};
 use sounder_dsp::fft::{Fft, hann};
+use sounder_dsp::loudness::LoudnessMeter;
 use sounder_dsp::onset;
 use sounder_dsp::param::note_name;
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
@@ -60,6 +61,11 @@ pub struct Analysis {
     pub rms_dbfs: f64,
     /// The integrated loudness in LUFS (EBU R 128).
     pub loudness_lufs: f64,
+    /// The true peak in dBTP: the peak of the 4 times oversampled signal
+    /// (ITU-R BS.1770). Streaming services want it under -1 dBTP.
+    pub true_peak_dbtp: f64,
+    /// The loudness range in LU (EBU Tech 3342): the spread of the short-term loudness.
+    pub loudness_range_lu: f64,
     /// The number of samples at or above full scale.
     pub clipped_samples: usize,
     /// The mean value of all samples (DC offset).
@@ -132,6 +138,14 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
         .map(|hz| round(f64::from(hz), 1));
     let (sound_start, sound_end) = sound_range(&mono);
     let seconds = |frame: usize| frame as f64 / f64::from(rate);
+    // One channel goes to both sides of the meter: the true peak and the range
+    // do not change with the level of the sum.
+    let (left, right) = match channels.as_slice() {
+        [left, right, ..] => (*left, *right),
+        [one] => (*one, *one),
+        [] => (&[][..], &[][..]),
+    };
+    let meter = LoudnessMeter::measure(left, right, rate as f32);
     Analysis {
         seconds: seconds(buffer.frames()),
         sample_rate: rate,
@@ -139,6 +153,12 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
         peak_dbfs: db(peak(&all)),
         rms_dbfs: db(rms(&all)),
         loudness_lufs: round(integrated_loudness(&channels, rate as f32), 1),
+        true_peak_dbtp: if meter.true_peak.is_finite() {
+            round(f64::from(meter.true_peak), 1)
+        } else {
+            SILENCE_DB
+        },
+        loudness_range_lu: round(f64::from(meter.range), 1),
         clipped_samples: all.iter().filter(|x| x.abs() >= 1.0).count(),
         dc_offset: round(
             f64::from(all.iter().sum::<f32>()) / all.len().max(1) as f64,
@@ -312,6 +332,13 @@ mod tests {
         assert!(bass.percent > 95.0, "{bass:?}");
         assert!((analysis.seconds - 2.0).abs() < 1e-9);
         assert_eq!(analysis.sound_start_seconds, Some(0.0));
+        // A low sine: the true peak is the sample peak.
+        assert!(
+            (analysis.true_peak_dbtp + 6.0).abs() < 0.2,
+            "{}",
+            analysis.true_peak_dbtp
+        );
+        assert!(analysis.loudness_range_lu < 0.5);
     }
 
     #[test]
@@ -327,6 +354,7 @@ mod tests {
         assert_eq!(analysis.stereo_correlation, None);
         let silent = analyze(&AudioBuffer::new(RATE, vec![vec![0.0; 4_800]]));
         assert_eq!(silent.peak_dbfs, SILENCE_DB);
+        assert_eq!(silent.true_peak_dbtp, SILENCE_DB);
         assert_eq!(silent.sound_start_seconds, None);
         assert_eq!(silent.pitch_hz, None);
     }

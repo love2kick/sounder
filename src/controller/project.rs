@@ -81,6 +81,8 @@ pub(super) struct ProjectState {
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
     export: Option<ExportJob>,
+    /// The loudness of the last finished mix export, or `None`.
+    last_export: Option<sounder_engine::Loudness>,
     /// The audio files of an opened project that wait for a running output.
     waiting: Vec<(PathBuf, ImportKind)>,
 }
@@ -101,6 +103,7 @@ impl Default for ProjectState {
             stream_warp_told: false,
             recovery: None,
             export: None,
+            last_export: None,
             waiting: Vec::new(),
         }
     }
@@ -219,12 +222,68 @@ impl Controller {
         for warning in warnings {
             self.notice(NoticeKind::Error, warning);
         }
+        self.write_version(&path);
         // The old autosave belongs to the state before this save.
         self.remove_autosave();
         self.set_project_file(Some(path.clone()));
         add_recent_project(&path);
         self.notice(NoticeKind::Info, format!("Saved {}.", path.display()));
         Ok(path)
+    }
+
+    /// Write a version of the saved project into its backups folder. The
+    /// version has absolute paths, so it opens from the backups folder. A
+    /// failed write gives a notice: the save itself is done.
+    fn write_version(&mut self, path: &Path) {
+        let result = self
+            .document(None)
+            .0
+            .to_text()
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                project_io::write_backup(path, &text, std::time::SystemTime::now())
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(error) = result {
+            self.notice(
+                NoticeKind::Error,
+                format!(
+                    "The project is saved, but its version copy is not: {error}. \
+                     Check the folder {}.",
+                    project_io::backups_dir(path).display()
+                ),
+            );
+        }
+    }
+
+    /// The versions of the project file, the newest first. A project without a file has none.
+    pub fn versions(&self) -> Vec<PathBuf> {
+        self.file
+            .path
+            .as_deref()
+            .map(project_io::backups)
+            .unwrap_or_default()
+    }
+
+    /// Open a version of the project as a copy: the project has no file
+    /// after the load, so a save asks for a path and the project file and
+    /// its versions do not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the version cannot be read.
+    pub fn open_version(&mut self, version: &Path) -> Result<(), String> {
+        let name = format!(
+            "{} ({})",
+            self.project_name(),
+            project_io::backup_label(version)
+        );
+        self.open_template(version, &name)?;
+        self.notice(
+            NoticeKind::Info,
+            format!("Opened the version {} as a copy.", version.display()),
+        );
+        Ok(())
     }
 
     /// Open a project file.
@@ -703,6 +762,11 @@ impl Controller {
         let _ = fs::remove_file(autosave_path(self.file.path.as_deref()));
     }
 
+    /// The integrated loudness and the true peak of the last finished mix export, or `None`.
+    pub fn last_export_loudness(&self) -> Option<sounder_engine::Loudness> {
+        self.file.last_export
+    }
+
     /// Give the result of a finished export as a notice. `tick` calls this.
     pub(super) fn poll_export(&mut self) {
         let Some(job) = &self.file.export else {
@@ -723,10 +787,18 @@ impl Controller {
                     .iter()
                     .map(|f| f.display().to_string())
                     .collect();
+                let loudness = summary.loudness.map_or_else(String::new, |l| {
+                    format!(
+                        " Loudness {} LUFS, true peak {} dBTP.",
+                        loudness_text(l.integrated),
+                        loudness_text(l.true_peak)
+                    )
+                });
+                self.file.last_export = summary.loudness;
                 self.notice(
                     NoticeKind::Info,
                     format!(
-                        "Exported {} ({:.1} s of audio, {:.0}x real time).",
+                        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}",
                         files.join(", "),
                         summary.seconds,
                         summary.speed()
@@ -738,6 +810,15 @@ impl Controller {
             }
             Err(message) => self.notice(NoticeKind::Error, message),
         }
+    }
+}
+
+/// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.
+fn loudness_text(value: f32) -> String {
+    if value.is_finite() {
+        format!("{value:.1}")
+    } else {
+        "none".to_owned()
     }
 }
 
@@ -843,6 +924,58 @@ mod tests {
         c.set_project_file(None);
         assert!(!c.is_dirty());
         (c, clip, eq, audio, other)
+    }
+
+    #[test]
+    fn each_save_makes_a_version_that_opens_as_a_copy() {
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-versions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut c, ..) = saved_edit_project();
+        assert!(c.versions().is_empty());
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        let tracks = c.project().tracks().len();
+        c.add_track(NewTrack::Audio, None).unwrap();
+        c.save_project(None).unwrap();
+        let versions = c.versions();
+        assert_eq!(versions.len(), 2);
+        assert!(
+            versions
+                .iter()
+                .all(|v| v.starts_with(project_io::backups_dir(&path)))
+        );
+        // The older version has one track less. It opens without a file.
+        c.open_version(&versions[1]).unwrap();
+        assert_eq!(c.project().tracks().len(), tracks);
+        assert_eq!(c.project_path(), None);
+        assert!(
+            c.project_name().starts_with("song ("),
+            "{}",
+            c.project_name()
+        );
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_written_does_not_stop_the_save() {
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-noversion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file with the name of the backups folder: the folder cannot exist.
+        std::fs::write(dir.join("song.sounder.backups"), "mine").unwrap();
+        let (mut c, ..) = saved_edit_project();
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        assert!(path.exists());
+        assert_eq!(c.project_path(), Some(path.as_path()));
+        assert!(c.versions().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("song.sounder.backups")).unwrap(),
+            "mine"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -953,6 +1086,48 @@ mod tests {
             "{notices:?}"
         );
         assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_mix_export_gives_its_loudness_and_true_peak() {
+        let mut controller = offline_controller();
+        let demo = crate::demo::find_dir()
+            .unwrap()
+            .join(crate::demo::PROJECT_FILE);
+        controller.open_template(&demo, "Demo").unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-loudness-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mix.wav");
+        controller
+            .start_export(ExportRequest {
+                path: path.clone(),
+                file_type: FileType::Wav,
+                format: WavFormat::Int24,
+                dither: false,
+                range: ExportRange::Bars(3, 4),
+                tail_seconds: 0.0,
+                content: ExportContent::Mix,
+            })
+            .unwrap();
+        let start = Instant::now();
+        while controller.export_progress().is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the export did not end"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            controller.tick();
+        }
+        let loudness = controller.last_export_loudness().unwrap();
+        assert!((-40.0..0.0).contains(&loudness.integrated), "{loudness:?}");
+        assert!((-30.0..=1.0).contains(&loudness.true_peak), "{loudness:?}");
+        let notices = controller.take_notices();
+        assert!(
+            notices.iter().any(|n| n.text.contains("LUFS")),
+            "{notices:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

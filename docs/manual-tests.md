@@ -431,6 +431,9 @@ person does the other steps.
     insert marker at bar 2.
 22. Put a compressor on track B with the side-chain from track A. Freeze track A. Save,
     close and open the project. Unfreeze track A.
+23. Turn on the automation recording. Click "Touch": it changes to "Latch". Play over a
+    pan lane with points later in the song. Move the pan knob of the track for one second
+    and let go. Stop after two more bars.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
@@ -456,7 +459,9 @@ again. In step 20 the master lane and the crossfader lane get the written points
 let go of the track fader, its last value stays for a short time and then the line goes to
 the old point. In step 21 the volume point and the take clips move one bar later. In step 22
 the compressor of track B keeps the side-chain from track A after the freeze, the save, the
-open and the unfreeze.
+open and the unfreeze. In step 23 the pan stays at its last value after you let go, until
+the stop: the lane has a flat line from the release to the stop position, and the old
+points after the stop stay.
 
 Result: date ____ · pass / fail · note ____
 
@@ -500,9 +505,13 @@ Done by: a person.
 1. Open File → Export. Set a bar range, FLAC, 16 bit with dither.
 2. Export. Then export the session clips.
 3. Start a long export and click "Cancel".
+4. Export the mix of the demo. Then click "MIDI file…" and save `song.mid`.
 
 Expected: the files have the set range and format, and a cancelled export leaves no file
-and shows a message, not an error.
+and shows a message, not an error. After step 4 the notice and the export window give the
+integrated loudness in LUFS and the true peak in dBTP of the mix (in orange above -1
+dBTP). `song.mid` opens in another program with one track for each MIDI track and the
+tempo of the project.
 
 Result: date ____ · pass / fail · note ____
 
@@ -556,6 +565,28 @@ the editors and the windows.
 
 Expected: no text is cut in a way that hides its meaning, no element covers another, and
 all buttons of the status bar are visible.
+
+Result: date ____ · pass / fail · note ____
+
+### W-022 Versions of a project
+
+Source: phase 70.
+
+Done by: automatic in part. `each_save_makes_a_version_that_opens_as_a_copy` and
+`twenty_five_saves_keep_twenty_versions_and_other_files` do the saves and the open in
+`cargo test`. A person does the steps with the menu.
+
+1. Save a project as `song.sounder`. Add a track and press Ctrl+S. Add one more track and
+   press Ctrl+S.
+2. Open File → "Versions…".
+3. Click "Open as copy" on the second line.
+4. Look at the folder `song.sounder.backups` next to the project file.
+
+Expected: the window lists three versions with their UTC times, the newest first. Step 3
+asks about unsaved changes if there are changes, then opens the project with one track
+less. The title has the name "song (date UTC)" and no file: Ctrl+S asks for a new path.
+The file `song.sounder` does not change. The folder has the three versions, at most 20 after
+many saves.
 
 Result: date ____ · pass / fail · note ____
 
@@ -894,6 +925,31 @@ Expected:
 - Step 6: the bass plays at its fader level. With the drum track gone, the follower follows
   the bass itself.
 - The project does not get the unsaved mark while the transport plays and nothing changes.
+
+Result: date ____ · pass / fail · note ____
+
+### L-016 Loudness meter and mastering chain
+
+Source: phase 70.
+
+Done by: automatic in part. The meter tests in `crates/sounder-dsp/src/loudness.rs` use
+the EBU test signals. A person compares with another meter and listens.
+
+1. Play the demo in the Arrangement view from the start. Look at the master strip in the
+   Mixer view: "… LUFS … dBTP".
+2. Add a loudness meter (Audio effects → Loudness meter) to the master. Play to the end.
+3. Click the master loudness text and the "Reset" button of the meter while it plays.
+4. Load the rack preset "Mastering chain" (Audio effect rack) on the master. Turn the
+   macro "Loudness" until the integrated value is near -14 LUFS. Export the mix.
+5. Measure the exported file with another loudness meter (for example `ffmpeg -i mix.wav
+   -af ebur128=peak=true -f null -`).
+
+Expected: the master strip and the meter show the same integrated value and true peak
+within 0.2. The bar moves with the music, the line marks the momentary value and the
+mark the target. A reset starts the integrated value, the range and the true peak again,
+and a new play start clears the master values. The mastering chain makes the song louder
+without a clear distortion, and the true peak stays near -1 dBTP. The values of the
+export and of the other meter are within 0.3 LU and 0.3 dB.
 
 Result: date ____ · pass / fail · note ____
 

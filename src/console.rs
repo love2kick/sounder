@@ -146,6 +146,8 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   duploop <CLIP>      Copy the loop of a MIDI clip after its end: the loop gets twice as long.
   inserttime <CLIP> <POS> <TICKS>  Insert silence in a MIDI clip. `deletetime` removes time.
   exportmidi <CLIP> <PATH>  Write the clip as a standard MIDI file (.mid).
+  exportsong <PATH>   Write the MIDI clips of the arrangement as one MIDI file (.mid):
+                      one track for each MIDI track, with the tempo map.
   newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
   captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that the armed
                       track played while the transport ran.
@@ -705,6 +707,8 @@ pub enum ConsoleCommand {
     ShiftTime(ClipRef, BarPosition, f64),
     /// Write a MIDI clip as a MIDI file.
     ExportMidi(ClipRef, PathBuf),
+    /// Write the MIDI clips of the arrangement as one MIDI file.
+    ExportSong(PathBuf),
     /// Load a drum kit file into the drum machine of a track.
     LoadKit(TrackId, PathBuf),
     /// Save the drum machine of a track as a kit file.
@@ -815,6 +819,7 @@ impl ConsoleCommand {
             | Self::AddClip(_, _, path)
             | Self::LoadSlot(_, _, path)
             | Self::ExportMidi(_, path)
+            | Self::ExportSong(path)
             | Self::LoadKit(_, path)
             | Self::SaveKit(_, path)
             | Self::Sample(_, _, path)
@@ -1444,6 +1449,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("exportmidi", [clip, path @ ..]) if !path.is_empty() => {
             ConsoleCommand::ExportMidi(parse_clip_ref(clip)?, PathBuf::from(path.join(" ")))
         }
+        ("exportsong", path) if !path.is_empty() => {
+            ConsoleCommand::ExportSong(PathBuf::from(path.join(" ")))
+        }
         ("kit", [track, path @ ..]) if !path.is_empty() => {
             ConsoleCommand::LoadKit(parse_track(track)?, PathBuf::from(path.join(" ")))
         }
@@ -1743,7 +1751,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
-            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
+            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "exportsong" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
             | "savetemplate" | "template"

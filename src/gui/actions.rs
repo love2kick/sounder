@@ -473,6 +473,10 @@ pub enum Action {
     MoveClips(Vec<ClipId>, f64, isize),
     /// Turn the automation recording on or off.
     AutomationWrite(bool),
+    /// Use the latch mode (`true`) or the touch mode for the automation recording.
+    AutomationLatch(bool),
+    /// Clear a loudness meter device, or the master loudness (`None`).
+    ResetLoudness(Option<DeviceId>),
     /// Turn on again the lanes that a manual change turned off.
     ReenableAutomation,
     /// Put a browser item at a place: add, replace or load it.
@@ -988,6 +992,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::MoveClips(clips, ticks, rows) => controller.move_clips(&clips, ticks, rows)?,
         Action::AutomationWrite(on) => controller.set_automation_write(on),
+        Action::AutomationLatch(on) => controller.set_automation_latch(on),
+        Action::ResetLoudness(device) => controller.reset_loudness(device),
         Action::ReenableAutomation => controller.reenable_automation(),
     }
     Ok(())

@@ -5,6 +5,8 @@
 //! the end of the last event, rounded up to a whole bar of 4/4. The write
 //! makes a file of type 0 with 960 ticks for each quarter note (the tick of
 //! Sounder), the tempo, the time signature, the notes and the controller values.
+//! The song write ([`write_song`]) makes a file of type 1: one track with the
+//! tempo map and the time signatures, then one track for each MIDI track.
 //!
 //! MPE: a clip with note bends or note slides goes out as an MPE file (lower
 //! zone, a channel from 2 to 16 for each note, see [`MpeOutput`]). A file with
@@ -243,10 +245,124 @@ fn control_message(point: &ControlPoint) -> MidiMessage {
 ///
 /// `tempo` is in BPM. The file has the track name `name`.
 pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) -> Vec<u8> {
-    // Each event: tick, order at the same tick, kind. Controller values come
-    // first, then note ends, then note starts: a note end and a new start of
-    // the same key at the same tick stay in the right order.
-    let tick = |ticks: f64| ticks.max(0.0).round() as u64;
+    let mut track = vec![
+        meta(MetaMessage::TrackName(name.as_bytes())),
+        meta(MetaMessage::Tempo(tempo_value(tempo))),
+        meta(signature_message(signature)),
+    ];
+    let end = push_events(&mut track, clip_events(clip), 0);
+    let end = tick(clip.length()).max(end);
+    end_track(&mut track, end);
+    to_bytes(Format::SingleTrack, vec![track])
+}
+
+/// One track of a song file: the name and the notes and controller values.
+pub struct SongTrack<'a> {
+    /// The track name.
+    pub name: &'a str,
+    /// The notes and controller values, with ticks from the song start.
+    pub clip: &'a MidiClip,
+}
+
+/// Write a song as a MIDI file of type 1.
+///
+/// The first track has the tempo map (`tempos`: tick and BPM) and the time
+/// signature changes (`signatures`: tick and signature). Each [`SongTrack`]
+/// becomes one more track on channel 1 (an MPE clip uses its channels).
+pub fn write_song(
+    tempos: &[(f64, f64)],
+    signatures: &[(f64, TimeSignature)],
+    tracks: &[SongTrack<'_>],
+    name: &str,
+) -> Vec<u8> {
+    let mut conductor = vec![meta(MetaMessage::TrackName(name.as_bytes()))];
+    let mut timed: Vec<(u64, u8, TrackEventKind<'static>)> = Vec::new();
+    for (at, signature) in signatures {
+        timed.push((
+            tick(*at),
+            0,
+            TrackEventKind::Meta(signature_message(*signature)),
+        ));
+    }
+    for (at, bpm) in tempos {
+        timed.push((
+            tick(*at),
+            1,
+            TrackEventKind::Meta(MetaMessage::Tempo(tempo_value(*bpm))),
+        ));
+    }
+    timed.sort_by_key(|(at, order, _)| (*at, *order));
+    let end = push_events(&mut conductor, timed, 0);
+    end_track(&mut conductor, end);
+    let mut file = vec![conductor];
+    for track in tracks {
+        let mut events = vec![meta(MetaMessage::TrackName(track.name.as_bytes()))];
+        let end = push_events(&mut events, clip_events(track.clip), 0);
+        end_track(&mut events, tick(track.clip.length()).max(end));
+        file.push(events);
+    }
+    to_bytes(Format::Parallel, file)
+}
+
+/// Give a position in ticks as a whole file tick.
+fn tick(ticks: f64) -> u64 {
+    ticks.max(0.0).round() as u64
+}
+
+/// Give the tempo meta value of a tempo in BPM: microseconds for each quarter note.
+fn tempo_value(tempo: f64) -> u24 {
+    let micros = (60.0e6 / tempo.max(1.0)).round() as u32;
+    u24::new(micros.min(0xff_ffff))
+}
+
+/// Give the time signature meta message of a signature.
+fn signature_message(signature: TimeSignature) -> MetaMessage<'static> {
+    let denominator = u8::try_from(signature.denominator().max(1).trailing_zeros()).unwrap_or(2);
+    MetaMessage::TimeSignature(signature.numerator(), denominator, 24, 8)
+}
+
+/// Add timed events to a track as delta times after `last`. Give the tick of the last event.
+fn push_events<'a>(
+    track: &mut Vec<TrackEvent<'a>>,
+    events: Vec<(u64, u8, TrackEventKind<'a>)>,
+    mut last: u64,
+) -> u64 {
+    for (at, _, kind) in events {
+        track.push(TrackEvent {
+            delta: u28::new(delta(at, last)),
+            kind,
+        });
+        last = at;
+    }
+    last
+}
+
+/// End a track at the tick `end`. `end` must not be before the last event.
+fn end_track(track: &mut Vec<TrackEvent<'_>>, end: u64) {
+    let last: u64 = track.iter().map(|e| u64::from(u32::from(e.delta))).sum();
+    track.push(TrackEvent {
+        delta: u28::new(delta(end.max(last), last)),
+        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+    });
+}
+
+/// Give the bytes of a file with 960 ticks for each quarter note.
+fn to_bytes(format: Format, tracks: Vec<Vec<TrackEvent<'_>>>) -> Vec<u8> {
+    let ppq = u15::new(TICKS_PER_QUARTER as u16);
+    let smf = Smf {
+        header: Header::new(format, Timing::Metrical(ppq)),
+        tracks,
+    };
+    let mut bytes = Vec::new();
+    // A write into memory does not fail.
+    let _ = smf.write_std(&mut bytes);
+    bytes
+}
+
+/// Give the events of a clip, sorted: tick, order at the same tick and kind.
+fn clip_events(clip: &MidiClip) -> Vec<(u64, u8, TrackEventKind<'static>)> {
+    // Controller values come first, then note ends, then note starts: a note
+    // end and a new start of the same key at the same tick stay in the right order.
     let mpe = clip
         .controls()
         .iter()
@@ -282,41 +398,7 @@ pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) 
         events.push((tick(note.start + note.length), 1, end));
     }
     events.sort_by_key(|(at, order, _)| (*at, *order));
-
-    let micros = (60.0e6 / tempo.max(1.0)).round() as u32;
-    let denominator = u8::try_from(signature.denominator().max(1).trailing_zeros()).unwrap_or(2);
-    let mut track = vec![
-        meta(MetaMessage::TrackName(name.as_bytes())),
-        meta(MetaMessage::Tempo(u24::new(micros.min(0xff_ffff)))),
-        meta(MetaMessage::TimeSignature(
-            signature.numerator(),
-            denominator,
-            24,
-            8,
-        )),
-    ];
-    let mut last = 0;
-    for (at, _, kind) in events {
-        track.push(TrackEvent {
-            delta: u28::new(delta(at, last)),
-            kind,
-        });
-        last = at;
-    }
-    let end = tick(clip.length()).max(last);
-    track.push(TrackEvent {
-        delta: u28::new(delta(end, last)),
-        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
-    });
-    let ppq = u15::new(TICKS_PER_QUARTER as u16);
-    let smf = Smf {
-        header: Header::new(Format::SingleTrack, Timing::Metrical(ppq)),
-        tracks: vec![track],
-    };
-    let mut bytes = Vec::new();
-    // A write into memory does not fail.
-    let _ = smf.write_std(&mut bytes);
-    bytes
+    events
 }
 
 /// Give the events of an MPE file of a clip: tick, order at the same tick and kind.
@@ -324,7 +406,6 @@ pub fn write(clip: &MidiClip, tempo: f64, signature: TimeSignature, name: &str) 
 /// At the same tick, note ends come first, then note starts, then the
 /// controller values, so a bend at a note start goes to the channel of that note.
 fn mpe_events(clip: &MidiClip) -> Vec<(u64, u8, TrackEventKind<'static>)> {
-    let tick = |ticks: f64| ticks.max(0.0).round() as u64;
     let mut timed: Vec<(u64, u8, MidiEvent)> = Vec::new();
     for note in clip.notes() {
         let start = MidiEvent::NoteOn {

@@ -26,6 +26,8 @@ pub struct RecordButtons {
     pub arrangement: bool,
     /// Tells if manual changes write automation while the transport plays.
     pub write: bool,
+    /// Tells if a touch of the automation recording keeps its value until the stop.
+    pub latch: bool,
     /// Tells if a manual change turned off a lane.
     pub overrides: bool,
     /// Tells if the overdub into the session clips is on.
@@ -149,6 +151,20 @@ pub fn show(
             .changed()
         {
             actions.push(Action::AutomationWrite(write));
+        }
+        // The mode shows while the recording is on: the bar stays short.
+        let mut latch = automation.latch;
+        let mode = if latch { "Latch" } else { "Touch" };
+        if write
+            && ui
+                .toggle_value(&mut latch, mode)
+                .hint(
+                    "Touch: a value stays only while you move the control. \
+                     Latch: the last value stays until the transport stops. Click to change.",
+                )
+                .changed()
+        {
+            actions.push(Action::AutomationLatch(latch));
         }
         // The button shows only when a manual change turned off a lane.
         if automation.overrides

@@ -216,7 +216,9 @@ pub fn show(
         .filter(|selected| is_in_channel(project, target, devices, *selected));
     selection_keys(ui, controller, panel, target, devices, actions);
     // A tuner or a spectrum analyzer comes first: else the first EQ or filter.
-    let open = |d: &&sounder_model::DeviceModel| curves::has_curve(d.kind) && !d.bypass;
+    let open = |d: &&sounder_model::DeviceModel| {
+        curves::has_curve(d.kind) && !curves::is_loudness(d.kind) && !d.bypass
+    };
     let scope = devices
         .iter()
         .filter(open)

@@ -436,6 +436,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::ExportMidi(clip, path) => controller
             .export_midi_clip(clip, &path)
             .map(|path| say!("Saved {}.", path.display())),
+        ConsoleCommand::ExportSong(path) => controller
+            .export_arrangement_midi(&path)
+            .map(|path| say!("Saved {}.", path.display())),
         ConsoleCommand::LoadKit(track, path) => controller.load_kit(track, &path),
         ConsoleCommand::SaveKit(track, path) => controller.save_kit(track, &path),
         ConsoleCommand::NewClip(track, scene) => controller.insert_midi_clip(track, scene),

@@ -29,6 +29,13 @@ const WAIT_FRAMES: usize = 400;
 
 /// Make the Sounder window for a test with the demo project, in the Session view.
 fn window() -> Harness<'static, SounderApp> {
+    window_with(|_| {})
+}
+
+/// Make the Sounder window like [`window`], with changed settings.
+fn window_with(
+    change: impl FnOnce(&mut crate::settings::Settings),
+) -> Harness<'static, SounderApp> {
     let mut controller = offline_controller();
     let dir = crate::demo::find_dir().expect("the source tree has the demo");
     controller
@@ -37,6 +44,7 @@ fn window() -> Harness<'static, SounderApp> {
     controller.stop_autosave();
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
+    change(&mut saved);
     let mut harness = Harness::builder()
         .with_size(SIZE)
         .with_max_steps(WAIT_FRAMES as u64)
@@ -439,6 +447,42 @@ fn browser_samples_show_no_text_over_text() {
     });
     frames(&mut harness, 2);
     assert_eq!(overlaps(&texts_in(&harness, area)), []);
+}
+
+/// A long file name in the "Recent" list does not make the browser wider.
+#[test]
+fn a_long_recent_name_does_not_widen_the_browser() {
+    let dir = std::env::temp_dir().join(format!("sounder-test-long-name-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}.wav", "a very long sample name ".repeat(8)));
+    std::fs::write(&file, b"").unwrap();
+    let key = format!("sample:{}", file.display());
+    let folder = dir.clone();
+    let mut harness = window_with(move |saved| {
+        saved.user_folders = vec![folder];
+        saved.recent = vec![key];
+    });
+    let narrow = harness
+        .state()
+        .browser
+        .rect()
+        .expect("the browser shows")
+        .width();
+    wait_for(&mut harness, "the recent list", |h| {
+        !labels_with(h, "Recent (").is_empty()
+    });
+    click_label(&mut harness, "Recent (");
+    frames(&mut harness, 3);
+    assert!(shows_text(&harness, "a very long sample name"));
+    let width = harness
+        .state()
+        .browser
+        .rect()
+        .expect("the browser shows")
+        .width();
+    assert!(width <= narrow + 1.0, "{narrow} -> {width}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// D14 and D15: an automation lane shows its target, its value, its scale and

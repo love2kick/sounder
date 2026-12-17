@@ -95,6 +95,13 @@ impl Feedback {
         self.devices.insert(id, status);
     }
 
+    /// Show the values of a loudness meter as cleared until its next report.
+    pub(crate) fn clear_loudness(&mut self, id: DeviceId) {
+        if let Some(status) = self.devices.get_mut(&id) {
+            status.loudness = status.loudness.map(|_| sounder_engine::Loudness::default());
+        }
+    }
+
     /// Keep the meter values of an instrument.
     pub(crate) fn instrument(&mut self, track: TrackId, status: InstrumentStatus) {
         if status.notes {

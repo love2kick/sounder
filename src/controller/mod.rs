@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, Engine, EngineHandle,
-    EngineSettings, FULL_VELOCITY, LaneStatus, LaunchMode, LoopRange, MeterLevels, Quantization,
-    Queued, ReturnId, Status, TrackId, WorkerPool,
+    EngineSettings, FULL_VELOCITY, LaneStatus, LaunchMode, LoopRange, Loudness, MeterLevels,
+    Quantization, Queued, ReturnId, Status, TrackId, WorkerPool,
 };
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
@@ -137,6 +137,9 @@ pub struct Meters {
     pub levels: HashMap<ChannelTarget, MeterLevels>,
     /// The highest peak of each channel since the last clear.
     pub hold: HashMap<ChannelTarget, [f32; 2]>,
+    /// The loudness of the master output since the last play start, or
+    /// `None` before the first report.
+    pub master_loudness: Option<Loudness>,
 }
 
 /// The audio output and the engine handle that belongs to it.
@@ -434,6 +437,17 @@ impl Controller {
     /// Clear the peak hold of all meters.
     pub fn clear_meter_hold(&mut self) {
         self.meters.hold.clear();
+    }
+
+    /// Clear the measures of a loudness meter device, or of the master loudness (`None`).
+    pub fn reset_loudness(&mut self, device: Option<sounder_engine::DeviceId>) {
+        match device {
+            Some(id) => {
+                self.feedback.clear_loudness(id);
+            }
+            None => self.meters.master_loudness = None,
+        }
+        self.send(Command::ResetLoudness(device));
     }
 
     /// The CPU load of the engine and of each track.
@@ -1245,6 +1259,7 @@ impl Controller {
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
+                Status::MasterLoudness(loudness) => self.meters.master_loudness = Some(loudness),
                 Status::Block(block) => {
                     self.load.add_block(block.load, Instant::now());
                     self.peak = self.peak.max(block.peak);

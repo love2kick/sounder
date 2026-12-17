@@ -11,10 +11,11 @@
 //! changes the Q of the band.
 //! The auto filter shows the curve at the cutoff that the LFO and the
 //! envelope move (while the device plays), else at its base cutoff. The tuner shows the note name and a cents bar.
+//! The loudness meter shows its values, a bar with the target and a reset button.
 
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
 use sounder_dsp::effects::{auto_filter, eq, filter, tools};
-use sounder_engine::{DeviceId, DeviceKind};
+use sounder_engine::{DeviceId, DeviceKind, Loudness};
 use sounder_model::DeviceModel;
 use sounder_ui::graphs::{self, FrequencyAxes};
 
@@ -54,7 +55,13 @@ pub fn has_curve(kind: DeviceKind) -> bool {
             | DeviceKind::AutoFilter
             | DeviceKind::Spectrum
             | DeviceKind::Tuner
+            | DeviceKind::Loudness
     )
+}
+
+/// Tell if a device kind is the loudness meter: its display needs no spectrum queue.
+pub fn is_loudness(kind: DeviceKind) -> bool {
+    kind == DeviceKind::Loudness
 }
 
 /// Tell if a device kind is a tool whose display needs the spectrum queue first.
@@ -121,6 +128,16 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             let reference = value(&tools::TUNER_PARAMS, params, tools::REFERENCE);
             tuner(ui, controller.tuner_pitch(device.id), reference);
         }
+        DeviceKind::Loudness => {
+            let target = value(&tools::LOUDNESS_PARAMS, params, tools::TARGET);
+            let values = controller
+                .device_status(device.id)
+                .and_then(|s| s.loudness)
+                .unwrap_or_default();
+            if loudness(ui, &values, target) {
+                actions.push(Action::ResetLoudness(Some(device.id)));
+            }
+        }
         _ => {}
     }
 }
@@ -169,6 +186,90 @@ fn tuner(ui: &mut Ui, pitch: Option<f32>, reference: f32) {
         1.0,
         color,
     );
+}
+
+/// The lowest loudness of the loudness bar in LUFS.
+const LOUDNESS_BOTTOM: f32 = -40.0;
+
+/// The highest loudness of the loudness bar in LUFS.
+const LOUDNESS_TOP: f32 = 0.0;
+
+/// Give a loudness value as text: one decimal, or a dash without a value.
+pub fn lufs_text(value: f32) -> String {
+    if value.is_finite() {
+        format!("{value:.1}")
+    } else {
+        "—".to_owned()
+    }
+}
+
+/// Show the values of a loudness meter: the short-term loudness as a bar
+/// with a mark at `target`, the numbers and a reset button. Tell if the user
+/// clicked the reset button.
+fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
+    let visuals = ui.visuals().clone();
+    let (rect, response) = ui.allocate_exact_size(vec2(PLOT_SIZE[0], 14.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, visuals.extreme_bg_color);
+    let x = |lufs: f32| {
+        let part = (lufs - LOUDNESS_BOTTOM) / (LOUDNESS_TOP - LOUDNESS_BOTTOM);
+        rect.left() + rect.width() * part.clamp(0.0, 1.0)
+    };
+    if values.short_term.is_finite() {
+        let over = values.short_term > target + 1.0;
+        let color = if over {
+            visuals.warn_fg_color
+        } else {
+            visuals.selection.bg_fill
+        };
+        let bar = Rect::from_min_max(
+            rect.min,
+            eframe::egui::pos2(x(values.short_term), rect.max.y),
+        );
+        painter.rect_filled(bar, 2.0, color);
+    }
+    if values.momentary.is_finite() {
+        let mark = x(values.momentary);
+        painter.vline(mark, rect.y_range(), (1.0, visuals.text_color()));
+    }
+    let target_x = x(target);
+    painter.vline(
+        target_x,
+        rect.y_range(),
+        (2.0, visuals.selection.stroke.color),
+    );
+    response.hint(format!(
+        "Bar: the short-term loudness (3 s). Line: the momentary loudness (400 ms). \
+         Mark: the target {target:.0} LUFS. Streaming services play at about -14 LUFS \
+         with the true peak under -1 dBTP."
+    ));
+    let mut reset = false;
+    eframe::egui::Grid::new(ui.scope_id().with("loudness values"))
+        .num_columns(4)
+        .spacing([12.0, 2.0])
+        .show(ui, |ui| {
+            ui.small("Integrated");
+            ui.strong(format!("{} LUFS", lufs_text(values.integrated)));
+            ui.small("Short-term");
+            ui.label(format!("{} LUFS", lufs_text(values.short_term)));
+            ui.end_row();
+            ui.small("True peak");
+            let peak = ui.label(format!("{} dBTP", lufs_text(values.true_peak)));
+            if values.true_peak > -1.0 {
+                peak.hint("The true peak is above -1 dBTP: lossy encoders can clip");
+            }
+            ui.small("Range");
+            ui.label(format!("{:.1} LU", values.range));
+            ui.end_row();
+        });
+    if ui
+        .small_button("Reset")
+        .hint("Start the integrated loudness, the range and the true peak again")
+        .clicked()
+    {
+        reset = true;
+    }
+    reset
 }
 
 /// Give the value of parameter `index` of `params`, or the default of `infos`.

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use sounder_dsp::effects::{eq, glue, limiter};
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{device_params, instrument_params};
 use sounder_model::{
@@ -585,6 +586,14 @@ const SPECTRUM: &[Preset] = &[("Init", &[])];
 /// The presets of the tuner.
 const TUNER: &[Preset] = &[("Init", &[]), ("Baroque 415", &[("Reference", 415.0)])];
 
+/// The presets of the loudness meter: the target of the display.
+const LOUDNESS: &[Preset] = &[
+    ("Init", &[]),
+    ("Streaming -14", &[("Target", -14.0)]),
+    ("Broadcast -23", &[("Target", -23.0)]),
+    ("Loud master -9", &[("Target", -9.0)]),
+];
+
 /// The presets of the LFO modulator.
 const LFO_MODULATOR: &[Preset] = &[
     ("Init", &[]),
@@ -667,6 +676,7 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         device(DeviceKind::NoteLength, LENGTH),
         device(DeviceKind::Velocity, VELOCITY),
         device(DeviceKind::Random, RANDOM),
+        device(DeviceKind::Loudness, LOUDNESS),
         device(DeviceKind::Lfo, LFO_MODULATOR),
         device(DeviceKind::EnvelopeFollower, FOLLOWER),
         device(DeviceKind::StepModulator, STEP_MODULATOR),
@@ -796,7 +806,11 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
 fn rack_presets() -> Vec<PluginPreset> {
     let low = Zone { low: 0, high: 59 };
     let high = Zone { low: 60, high: 127 };
-    let rack = |kind: &str, name: &str, chains: Vec<RackChain>, maps: Vec<MacroMap>| {
+    let named_rack = |kind: &str,
+                      name: &str,
+                      chains: Vec<RackChain>,
+                      maps: Vec<MacroMap>,
+                      macro_names: &[&str]| {
         let rack_params = sounder_engine::device_params(DeviceKind::AudioRack);
         PluginPreset {
             plugin_id: presets::builtin_id(kind),
@@ -805,10 +819,13 @@ fn rack_presets() -> Vec<PluginPreset> {
             rack: Some(RackModel {
                 chains,
                 maps,
-                macro_names: Vec::new(),
+                macro_names: macro_names.iter().map(|n| (*n).to_owned()).collect(),
             }),
             tags: Vec::new(),
         }
+    };
+    let rack = |kind: &str, name: &str, chains: Vec<RackChain>, maps: Vec<MacroMap>| {
+        named_rack(kind, name, chains, maps, &[])
     };
     let map = |index, target, min, max| MacroMap {
         index,
@@ -869,6 +886,57 @@ fn rack_presets() -> Vec<PluginPreset> {
                 map(0, MacroTarget::Device(DeviceId(1), 2), 0.0, 0.8),
                 map(0, MacroTarget::Device(DeviceId(3), 2), 0.0, 0.8),
             ],
+        ),
+        named_rack(
+            audio,
+            "Mastering chain",
+            vec![chain(
+                "Master",
+                vec![
+                    device(1, DeviceKind::Eq, &[]),
+                    device(
+                        2,
+                        DeviceKind::Glue,
+                        &[("Threshold", -14.0), ("Makeup", 2.0)],
+                    ),
+                    device(
+                        3,
+                        DeviceKind::Multiband,
+                        &[
+                            ("Low threshold", -18.0),
+                            ("Low ratio", 1.5),
+                            ("Mid threshold", -18.0),
+                            ("Mid ratio", 1.5),
+                            ("High threshold", -18.0),
+                            ("High ratio", 1.5),
+                        ],
+                    ),
+                    device(4, DeviceKind::Limiter, &[("Ceiling", -1.0)]),
+                    device(5, DeviceKind::Loudness, &[("Target", -14.0)]),
+                ],
+                Zone::FULL,
+            )],
+            vec![
+                map(
+                    0,
+                    MacroTarget::Device(DeviceId(4), limiter::GAIN),
+                    0.0,
+                    12.0,
+                ),
+                map(
+                    1,
+                    MacroTarget::Device(DeviceId(2), glue::THRESHOLD),
+                    -10.0,
+                    -30.0,
+                ),
+                map(
+                    2,
+                    MacroTarget::Device(DeviceId(1), eq::HIGH_GAIN),
+                    -4.0,
+                    4.0,
+                ),
+            ],
+            &["Loudness", "Glue", "Air"],
         ),
         rack(midi, "Init", Vec::new(), Vec::new()),
         rack(

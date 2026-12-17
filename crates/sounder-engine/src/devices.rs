@@ -17,12 +17,14 @@ use sounder_dsp::effects::{
     glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, tools,
     utility, vocoder,
 };
+use sounder_dsp::loudness::Loudness;
 use sounder_dsp::modulator;
 use sounder_dsp::{
     AutoFilter, AutoPan, BeatRepeat, Compressor, DelayLine, Device, Echo, Ensemble,
     EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LfoModulator,
-    LimiterEffect, Multiband, Overdrive, ParamInfo, PassThrough, Phaser, RandomModulator, Redux,
-    Reverb, Saturator, SmoothedValue, StepModulator, TransportInfo, Utility, Vocoder,
+    LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo, PassThrough, Phaser,
+    RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator, TransportInfo,
+    Utility, Vocoder,
 };
 use std::time::Instant;
 
@@ -64,6 +66,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Vocoder => &vocoder::PARAMS,
         DeviceKind::Spectrum => &tools::SPECTRUM_PARAMS,
         DeviceKind::Tuner => &tools::TUNER_PARAMS,
+        DeviceKind::Loudness => &tools::LOUDNESS_PARAMS,
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
         DeviceKind::AudioRack | DeviceKind::MidiRack => crate::rack::rack_params(),
@@ -178,6 +181,7 @@ fn create_device(
         DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
         DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
+        DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate)),
         DeviceKind::Lfo => Box::new(LfoModulator::new(rate, params)),
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
         DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
@@ -198,6 +202,8 @@ pub(crate) struct DeviceMeter {
     pub nanos: u64,
     /// The last display value of the device (see `Device::display_value`).
     pub display: f32,
+    /// The values of a loudness meter, or `None` for other devices.
+    pub loudness: Option<Loudness>,
 }
 
 /// The side-chain input of a device: a copy of the signal of a source track for each block.
@@ -467,6 +473,7 @@ impl DeviceChain {
                 .reduction
                 .min(node.device.device().gain_reduction());
             node.meter.display = node.device.device().display_value();
+            node.meter.loudness = node.device.device().loudness();
             if let Some(scope) = &mut node.scope {
                 for frame in frames.iter() {
                     // A full queue drops the samples: the display is slow.
@@ -709,6 +716,21 @@ impl DeviceChain {
                 Processor::Device(_) => None,
             }),
         }
+    }
+
+    /// Clear the measures of the loudness meter `id` at the top level of the
+    /// chain. Give `false` if the chain does not have the device.
+    pub(crate) fn reset_device(&mut self, id: DeviceId) -> bool {
+        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
+            return false;
+        };
+        // Only a meter: the reset of other devices can allocate memory.
+        if let Processor::Device(device) = &mut node.device
+            && device.loudness().is_some()
+        {
+            device.reset();
+        }
+        true
     }
 
     /// Tell if the chain has the device, also in a rack.

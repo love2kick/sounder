@@ -199,7 +199,7 @@ Transport bar, from left to right:
 | ● Overdub        | MIDI overdub into the session clips that play.                  |
 | Record ⏷         | The options of a recording: count-in, record quantization, overdub, loop passes, punch in and out, open the clip after a slot recording. See [Recording takes](#recording-takes). |
 | Capture MIDI     | Make clips of the notes that the armed tracks played with no recording. See [Capture MIDI](#capture-midi). |
-| ● Automation     | Automation recording. "Re-enable automation" shows when a manual change turned off a lane. |
+| ● Automation     | Automation recording. While it is on, "Touch" or "Latch" next to it selects the mode. "Re-enable automation" shows when a manual change turned off a lane. |
 
 The File menu also has "Load files…" (Ctrl+I: each file goes into a new
 track) and "MIDI…" (the MIDI window). "+ Track" in the Session view adds a
@@ -1892,6 +1892,37 @@ inside a rack chain does not run: put it in the chain of the track. The mute
 and the crossfader cannot be modulated. A target of a removed device shows
 "(gone)" and has no effect.
 
+### Loudness meter
+
+The loudness meter (Audio effects → Loudness meter) measures the signal at its
+place in the chain. The audio goes through it with no change. The box shows:
+
+| Value       | Meaning |
+|-------------|---------|
+| Bar         | The short-term loudness: the last 3 s, in LUFS. Orange more than 1 LU above the target. |
+| Line        | The momentary loudness: the last 400 ms. |
+| Mark        | The target (parameter "Target", -14 LUFS by default). |
+| Integrated  | The loudness since the reset, with the gates of EBU R 128. |
+| True peak   | The highest peak since the reset, from a 4 times oversampled signal (dBTP). |
+| Range       | The loudness range (LRA) since the reset, in LU. |
+
+"Reset" starts the integrated value, the range and the true peak again. The
+presets set the target: "Streaming -14", "Broadcast -23", "Loud master -9".
+
+The master strip of the Mixer view shows the integrated loudness and the true
+peak of the master output (for example "-14.2 LUFS -1.3 dBTP") while the
+transport plays. Each play start begins a new measure, and a click on the text
+starts it again. The text is orange when the true peak is above -1 dBTP. The
+master measure does not hear the metronome and the preview.
+
+The rack preset "Mastering chain" (Audio effect rack) has an EQ, a glue
+compressor, a gentle multiband compressor, a limiter with the ceiling -1 dB
+and a loudness meter with the target -14 LUFS. Its macros: "Loudness" (the
+gain into the limiter), "Glue" (the glue threshold) and "Air" (the high
+shelf). Put it on the master, play the loudest part and turn "Loudness" until
+the integrated value is near the target. The limiter ceiling is a sample
+peak: the true peak can be some tenths of a dB higher.
+
 ### Play an instrument
 
 The instrument box of a MIDI track has two rows under its title:
@@ -2400,6 +2431,15 @@ Automation recording ("● Automation" in the transport bar):
 4. While you change a parameter, your value plays. 0.4 s after the last
    change, or when the transport stops, the lane plays again.
 
+Touch and latch: while the recording is on, a button next to "● Automation"
+shows the mode. Click it to change the mode.
+
+- Touch (the default): the recording ends 0.4 s after your last change.
+- Latch: your last value stays after you let go. It writes over the old
+  points until the transport stops (or until you turn the recording off).
+  The points after the stop position stay. The clip envelopes of session
+  slots always use the touch mode.
+
 - The new points replace the old points between two changes. The curve
   before your first change stays.
 - When the touch ends, a point keeps your last value up to the end of the
@@ -2441,6 +2481,7 @@ The File menu (in the window) and the shortcuts:
 | Save as…            | Ctrl+Shift+S | Save the project to a new file. |
 | Collect and save…   |              | Copy all audio files (also of the take lanes and the samples) into the `audio` folder next to the new project file, then save. The source files do not change. |
 | Save as template…   |              | Save the project as a template. See "Templates" below. |
+| Versions…           |              | List the saved versions of the project and open one as a copy. See "Versions" below. |
 | Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV or FLAC. |
 
 - The window title shows the project name. `*` shows unsaved changes.
@@ -2465,6 +2506,21 @@ Autosave and recovery:
   finds it and asks: "Recover" or "Delete the autosave". In the console, type
   `recover` or `discard`.
 - A recovered project has unsaved changes until you save it.
+
+Versions:
+
+- Each save also writes a copy of the project into the folder
+  `<project>.sounder.backups` next to the project file. The name of a copy
+  is the UTC time of the save, for example `2026-12-17_18-30-05.sounder`.
+- The folder keeps the 20 newest copies. Sounder removes only its own
+  copies (files with this name form). Your other files in the folder stay.
+- File → "Versions…" lists the copies, the newest first. "Open as copy"
+  opens one: the project has no file after the load, so a save asks for a
+  path. The project file and the copies do not change.
+- The copies have absolute paths to the audio files: move the audio files
+  and a copy cannot find them (use "Relink…").
+- If Sounder cannot write a copy, a message tells it. The save of the
+  project itself is done.
 
 Templates:
 
@@ -2514,6 +2570,14 @@ Export:
   each sample (2 MB for one minute of stereo at 48 kHz).
 - MP3 is not available. The section "Offline render and export" of the
   README gives the reason.
+- Loudness: at the end of a mix export, the message and the export window give
+  the integrated loudness (LUFS) and the true peak (dBTP) of the file.
+  Streaming services play at about -14 LUFS. Keep the true peak under -1
+  dBTP: lossy encoders can clip above it. The value is orange above -1 dBTP.
+- MIDI: "MIDI file…" in the export window writes the MIDI clips of the
+  arrangement as one standard MIDI file (type 1): one track with the tempo map
+  and the time signatures, then one track for each MIDI track. Loops repeat as
+  they play. Audio tracks and session clips are not in the file.
 
 ## 12. Settings
 
@@ -2941,6 +3005,7 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `legato <CLIP>`                  | Make each note end at the start of the next note.         |
 | `humanize <CLIP> <TICKS> <VEL>`  | Move the notes and change the velocities by chance.       |
 | `exportmidi <CLIP> <PATH>`       | Write the clip as a standard MIDI file.                   |
+| `exportsong <PATH>`              | Write the MIDI clips of the arrangement as one MIDI file. |
 | `transform <CLIP> <TOOL> [ARGS] [notes=N,N]` | Change all notes, or the notes with these numbers of `notes`. Tools: `scale <STEPS>`, `invert`, `reverse`, `stretch <FACTOR>`, `humanize <TICKS> <VEL> [LEN%]`, `strum <TICKS>`, `arp <TICKS> up\|down\|updown\|random`, `chop <PARTS>`, `join`, `ramp <FROM> <TO>`, `spread <FACTOR>`, `length <TICKS>`, `mute on\|off`, `chance <PERCENT>`, `velrange <N>`. |
 | `generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]` | Fill the clip (or the range) with new notes. `euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP>`, `chords <DEG,DEG> triad\|seventh [inv=N] [oct=N] [len=TICKS]`, `melody <STEP> <LOW> <HIGH> [rests=%] [seed=N]`, `bass <CHORD_CLIP> <STEP> [oct=N]`. `add` keeps the old notes. |
 | `scale [<ROOT> <SCALE>\|off]`   | Show or set the project scale, for example `scale a minor`. |
@@ -3167,6 +3232,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `console` | Run any other console command (see [Console commands](#console-commands)), for example `addscene` or `follow`. |
 
 The analysis of a render has the peak and RMS level, the loudness in LUFS,
+the true peak in dBTP, the loudness range in LU,
 the clipped samples, the DC offset, the stereo correlation, the share of the
 energy in 7 frequency bands, the transients, the tempo, the main pitch, and
 the start and end of the sound.

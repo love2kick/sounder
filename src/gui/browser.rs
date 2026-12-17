@@ -772,7 +772,12 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     .color(Color32::WHITE)
                     .background_color(kind_color(kind)),
             );
-            ui.add(Button::selectable(selected, text).sense(Sense::click_and_drag()))
+            // A long name ends with "…": the panel keeps its width. The hover shows the name.
+            ui.add(
+                Button::selectable(selected, text)
+                    .truncate()
+                    .sense(Sense::click_and_drag()),
+            )
         });
         self.state.row_size = Some(row.response.rect.size());
         let response = row.inner;

@@ -1,5 +1,6 @@
-//! The File menu and the project windows: the export settings, the question
-//! about unsaved changes, the recovery after a crash and the missing files.
+//! The File menu and the project windows: the export settings, the versions
+//! of the project, the question about unsaved changes, the recovery after a
+//! crash and the missing files.
 //!
 //! These views give requests. The window does the requests: it opens the file
 //! dialogs and calls the controller.
@@ -40,6 +41,8 @@ pub enum FileRequest {
     LoadFiles,
     /// Open or close the MIDI window.
     MidiWindow,
+    /// Show the versions of the project file.
+    Versions,
 }
 
 /// An action that waits for the answer about unsaved changes.
@@ -53,6 +56,8 @@ pub enum Pending {
     Open(Option<PathBuf>),
     /// Start a new project from a template file.
     Template(PathBuf),
+    /// Open a version of the project as a copy.
+    Version(PathBuf),
 }
 
 /// The answer about unsaved changes.
@@ -151,6 +156,8 @@ pub struct FileUi {
     pub templates: Vec<PathBuf>,
     /// The name in the "Save as template" window while it is open.
     pub template_name: Option<String>,
+    /// The versions in the "Versions" window while it is open, the newest first.
+    pub versions: Option<Vec<PathBuf>>,
 }
 
 /// Give the window title: the project name, with `*` for unsaved changes.
@@ -212,6 +219,7 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Optio
             item(ui, "Save as…", "Ctrl+Shift+S", FileRequest::SaveAs);
             item(ui, "Collect and save…", "", FileRequest::Collect);
             item(ui, "Save as template…", "", FileRequest::SaveTemplate);
+            item(ui, "Versions…", "", FileRequest::Versions);
             ui.separator();
             item(ui, "Load files…", "Ctrl+I", FileRequest::LoadFiles);
             item(ui, "Export…", "Ctrl+Shift+R", FileRequest::ExportWindow);
@@ -241,6 +249,50 @@ fn template_label(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// Show the "Versions" window: the saved copies of the project file, the
+/// newest first. Gives the version that the user opens as a copy.
+pub fn versions_window(
+    ctx: &egui::Context,
+    versions: &mut Option<Vec<PathBuf>>,
+) -> Option<PathBuf> {
+    let mut result = None;
+    let mut open = versions.is_some();
+    if let Some(list) = versions.as_ref() {
+        egui::Window::new("Versions")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if list.is_empty() {
+                    ui.label("No versions yet. Each save of the project keeps a version.");
+                    return;
+                }
+                ui.label(format!(
+                    "Each save keeps a version, at most {}. A version opens as a copy: \
+                     the project file does not change.",
+                    crate::project_io::MAX_BACKUPS
+                ));
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for path in list {
+                            ui.horizontal(|ui| {
+                                ui.label(crate::project_io::backup_label(path))
+                                    .hint(path.display().to_string());
+                                if ui.button("Open as copy").clicked() {
+                                    result = Some(path.clone());
+                                }
+                            });
+                        }
+                    });
+            });
+    }
+    if !open || result.is_some() {
+        *versions = None;
+    }
+    result
 }
 
 /// Show the "Save as template" window. Gives the name when the user pushes "Save".
@@ -294,15 +346,19 @@ pub enum ExportClick {
     Start,
     /// "Cancel": stop the running export.
     Cancel,
+    /// "MIDI file…": choose the file of the arrangement MIDI export.
+    Midi,
 }
 
 /// Show the export window. Gives the button that the user pushed, or `None`.
 ///
 /// `running` is the progress of a running export (0 to 1), or `None`.
+/// `last` is the loudness of the last mix export, or `None`.
 pub fn export_window(
     ctx: &egui::Context,
     form: &mut ExportForm,
     running: Option<f32>,
+    last: Option<sounder_engine::Loudness>,
 ) -> Option<ExportClick> {
     let mut click = None;
     let mut open = form.open;
@@ -414,10 +470,38 @@ pub fn export_window(
                     });
                 }
                 None => {
-                    if ui.button("Export…").clicked() {
-                        click = Some(ExportClick::Start);
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Export…").clicked() {
+                            click = Some(ExportClick::Start);
+                        }
+                        if ui
+                            .button("MIDI file…")
+                            .hint(
+                                "Export the MIDI clips of the arrangement as one MIDI file: \
+                                 one track for each MIDI track, with the tempo map",
+                            )
+                            .clicked()
+                        {
+                            click = Some(ExportClick::Midi);
+                        }
+                    });
                 }
+            }
+            if let Some(loudness) = last {
+                let text = format!(
+                    "Last mix: {} LUFS integrated, true peak {} dBTP",
+                    crate::gui::curves::lufs_text(loudness.integrated),
+                    crate::gui::curves::lufs_text(loudness.true_peak)
+                );
+                let label = if loudness.true_peak > -1.0 {
+                    egui::RichText::new(text).color(ui.visuals().warn_fg_color)
+                } else {
+                    egui::RichText::new(text)
+                };
+                ui.label(label).hint(
+                    "Streaming services play at about -14 LUFS. Keep the true peak under \
+                     -1 dBTP: lossy encoders can clip above it.",
+                );
             }
         });
     form.open = open;

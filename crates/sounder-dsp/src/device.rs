@@ -104,6 +104,11 @@ pub trait Device: Send {
     fn modulation(&self) -> Option<f32> {
         None
     }
+
+    /// Give the values of a loudness meter, or `None` for a device that is not one.
+    fn loudness(&self) -> Option<crate::loudness::Loudness> {
+        None
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

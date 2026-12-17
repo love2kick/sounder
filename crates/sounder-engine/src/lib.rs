@@ -61,6 +61,7 @@ pub use plugins::{
 pub use resample::{MAX_RESAMPLE, ResampleSet, ResampleSource};
 pub use scenes::SceneStatus;
 pub use session::{FULL_VELOCITY, FinishedRecording, LaneStatus, Queued};
+pub use sounder_dsp::loudness::Loudness;
 pub use sounder_model::{
     ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,
     InstrumentKind, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,

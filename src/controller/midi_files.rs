@@ -1,4 +1,5 @@
-//! Standard MIDI files: import into slots, onto the timeline and into new tracks, and export of clips.
+//! Standard MIDI files: import into slots, onto the timeline and into new
+//! tracks, and export of clips and of the arrangement.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,6 +136,62 @@ impl Controller {
         Ok(path)
     }
 
+    /// Write the arrangement as a standard MIDI file of type 1: the tempo map
+    /// and the time signatures, then one track for each MIDI track with its
+    /// timeline clips (loops repeat as they play). Give the path: a path
+    /// without the `.mid` extension gets it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the arrangement has no MIDI clips or the file cannot be written.
+    pub fn export_arrangement_midi(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let tempo = self.settings.tempo;
+        let end = self.project.arrangement_end(tempo);
+        let merged: Vec<(String, sounder_model::MidiClip)> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.is_midi())
+            .filter(|t| {
+                t.clips
+                    .iter()
+                    .any(|c| matches!(c.content, TimelineContent::Midi(_)))
+            })
+            .map(|t| {
+                let clip = crate::audio_edit::merge_midi(&t.clips, 0.0, end, tempo);
+                (t.name.clone(), clip)
+            })
+            .collect();
+        if merged.is_empty() {
+            return Err(
+                "The arrangement has no MIDI clips. Put MIDI clips on the timeline first.".into(),
+            );
+        }
+        let song = self.project.song();
+        let mut tempos = song.tempo_steps();
+        if tempos.first().is_none_or(|(tick, _)| *tick > 0.0) {
+            tempos.insert(0, (0.0, tempo));
+        }
+        let mut signatures = song.signature_steps();
+        if signatures.first().is_none_or(|(tick, _)| *tick > 0.0) {
+            signatures.insert(0, (0.0, self.settings.time_signature));
+        }
+        let tracks: Vec<midi_file::SongTrack<'_>> = merged
+            .iter()
+            .map(|(name, clip)| midi_file::SongTrack { name, clip })
+            .collect();
+        let bytes = midi_file::write_song(&tempos, &signatures, &tracks, self.project_name());
+        let path = if midi_file::is_midi_file(path) {
+            path.to_owned()
+        } else {
+            path.with_extension("mid")
+        };
+        std::fs::write(&path, bytes)
+            .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        self.notice(NoticeKind::Info, format!("Saved {}.", path.display()));
+        Ok(path)
+    }
+
     pub(super) fn require_midi_track(&self, track: TrackId) -> Result<(), String> {
         if self.project.track(track).is_some_and(|t| t.is_midi()) {
             Ok(())
@@ -202,5 +259,76 @@ mod tests {
             .unwrap();
         assert_eq!(out.extension().unwrap(), "mid");
         assert_eq!(midi_file::load(&out).unwrap().clip.notes(), [note]);
+    }
+
+    #[test]
+    fn the_arrangement_goes_out_as_one_track_for_each_midi_track_with_the_tempo_map() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-song-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut controller = offline_controller();
+        assert!(
+            controller
+                .export_arrangement_midi(&dir.join("empty"))
+                .is_err()
+        );
+        let note = |start: f64, pitch: u8| Note {
+            start,
+            length: 240.0,
+            pitch,
+            velocity: 90,
+            chance: sounder_model::FULL_CHANCE,
+            ..Default::default()
+        };
+        // A looped one-bar clip over two bars, and a clip on a second track.
+        for (name, pitch, length) in [("Bass", 36, 7_680.0), ("Lead", 72, 3_840.0)] {
+            let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+            controller.rename_track(track, name).unwrap();
+            let clip = Arc::new(MidiClip::new(vec![note(0.0, pitch)], 3_840.0, true));
+            controller.project.add_clip(
+                track,
+                name.to_owned(),
+                None,
+                TimelineContent::Midi(MidiArrangementClip {
+                    clip,
+                    start: 3_840.0,
+                    length,
+                    offset: 0.0,
+                }),
+            );
+        }
+        controller
+            .project
+            .song_mut()
+            .tempo
+            .push(sounder_model::TempoPoint {
+                tick: 7_680.0,
+                tempo: 90.0,
+                ramp: false,
+            });
+        let out = controller
+            .export_arrangement_midi(&dir.join("song"))
+            .unwrap();
+        let bytes = std::fs::read(&out).unwrap();
+        let smf = midly::Smf::parse(&bytes).unwrap();
+        assert_eq!(smf.header.format, midly::Format::Parallel);
+        assert_eq!(smf.tracks.len(), 3);
+        let tempos: Vec<u32> = smf.tracks[0]
+            .iter()
+            .filter_map(|e| match e.kind {
+                midly::TrackEventKind::Meta(midly::MetaMessage::Tempo(t)) => Some(t.as_int()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tempos, [500_000, 666_667]);
+        // The file reads back as one clip with all notes at their song ticks.
+        let starts: Vec<(f64, u8)> = midi_file::load(&out)
+            .unwrap()
+            .clip
+            .notes()
+            .iter()
+            .map(|n| (n.start, n.pitch))
+            .collect();
+        assert_eq!(starts, [(3_840.0, 36), (3_840.0, 72), (7_680.0, 36)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

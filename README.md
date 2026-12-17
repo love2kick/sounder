@@ -571,6 +571,18 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `sounder_dsp::effects::filter::response_db` (the analog prototype of the
   state variable filter, exact after the bilinear transform). Tests compare
   them with the measured gain of a sine.
+- Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
+  EBU Tech 3341 and 3342): the K-weighting, steps of 100 ms for the momentary
+  (400 ms) and the short-term (3 s) windows, histograms of 0.1 LU bins with
+  the power sums for the gates of the integrated loudness and of the loudness
+  range, and the true peak from a 4 times polyphase interpolation (48 taps).
+  The memory is fixed, so the meter runs in the audio thread. The loudness
+  meter device reports its values through `Device::loudness` and
+  `DeviceStatus::loudness`. The engine measures the master output (before the
+  metronome, the preview and the output limiter) while the transport plays,
+  sends `Status::MasterLoudness` with the meter values, and starts again at
+  each play start. `Command::ResetLoudness` clears a meter device or the
+  master. The mix export measures the written samples (`ExportSummary::loudness`).
 
 ### Settings
 
@@ -1074,6 +1086,11 @@ the test program `sounder-plugin-host`.
 
 ### Project files
 
+- Versions: each save writes a copy with absolute paths into
+  `<project>.sounder.backups/<UTC time>.sounder` (`project_io::write_backup`).
+  The folder keeps 20 copies. The cleanup removes only files with the name
+  form of a copy. A failed copy gives a notice and does not stop the save.
+
 - `sounder-model/src/project_file.rs` has the file data: `ProjectFile`. The
   plain model types (channels, devices, automation, notes, clip settings) use
   `serde` directly. Tracks, clips, slots and instruments have file types,
@@ -1153,6 +1170,15 @@ the test program `sounder-plugin-host`.
 6. In the window and the console, the export runs in a worker thread. The
    status bar shows the progress. The headless export (`--export`) runs in
    the main thread without an audio device.
+7. The mix export measures the integrated loudness, the loudness range and the
+   true peak of the written samples. The notice, the export window and the
+   output of `--export` give them.
+
+The MIDI export of the arrangement (`Controller::export_arrangement_midi`,
+`midi_file::write_song`) writes a standard MIDI file of type 1: a track with
+the tempo steps of the tempo map and the time signatures, then one track for
+each MIDI track with its timeline clips as they play
+(`audio_edit::merge_midi`).
 
 MP3: Sounder has no MP3 export. The MP3 encoders for Rust are under the
 LGPL or the GPL (`shine-rs`, `sori-mp3-enc`), need the LAME library on the

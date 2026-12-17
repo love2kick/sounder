@@ -417,7 +417,34 @@ fn master_strip(
             reduction_meter(ui, limiter_gain, 40.0);
             ui.label(format!("Limiter {}", reduction_text(limiter_gain)));
         });
+        master_loudness(ui, controller, actions);
     });
+}
+
+/// Show the integrated loudness and the true peak of the master output since
+/// the last play start. A click starts the measure again.
+fn master_loudness(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    let values = controller.meters().master_loudness.unwrap_or_default();
+    let text = format!(
+        "{} LUFS  {} dBTP",
+        super::curves::lufs_text(values.integrated),
+        super::curves::lufs_text(values.true_peak)
+    );
+    let mut text = RichText::new(text).small();
+    if values.true_peak > -1.0 {
+        text = text.color(ui.visuals().warn_fg_color);
+    }
+    if ui
+        .add(eframe::egui::Button::new(text).frame(false))
+        .hint(
+            "The integrated loudness and the true peak of the master since the play \
+             start. Streaming services play at about -14 LUFS with the true peak under \
+             -1 dBTP. Click to start the measure again.",
+        )
+        .clicked()
+    {
+        actions.push(Action::ResetLoudness(None));
+    }
 }
 
 /// Show pan, mute, solo, the volume fader and the meter of a channel.

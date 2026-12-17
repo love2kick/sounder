@@ -1,5 +1,11 @@
-//! Project files on disk: the data folder, autosave files, recent projects,
-//! templates, and the export of the mix, the stems and the session clips.
+//! Project files on disk: the data folder, autosave files, versions (backup
+//! copies of each save), recent projects, templates, and the export of the
+//! mix, the stems and the session clips.
+//!
+//! Versions: each save also writes a copy to `<project file>.backups/` with
+//! the UTC time of the save as its name (`2026-12-17_18-30-05.sounder`). The
+//! folder keeps the newest [`MAX_BACKUPS`] copies. The cleanup removes only
+//! files with this name form: other files in the folder stay.
 //!
 //! The export renders a copy of the project with all audio in memory (see
 //! [`memory_project`]) through its own engine ([`sounder_engine::render_with`]),
@@ -21,6 +27,7 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::loudness::LoudnessMeter;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
 use sounder_io::export::{AudioExport, FileType, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
@@ -32,6 +39,12 @@ use sounder_plugin::{Catalog, PluginHost};
 
 /// The file name extension of an autosave file, after the project extension.
 const AUTOSAVE_SUFFIX: &str = ".autosave";
+
+/// The name ending of the folder of the versions, after the project file name.
+const BACKUPS_SUFFIX: &str = ".backups";
+
+/// The largest number of versions that the backups folder keeps.
+pub const MAX_BACKUPS: usize = 20;
 
 /// The name of the autosave file of a project without a file.
 const UNTITLED_AUTOSAVE: &str = "untitled.sounder";
@@ -65,6 +78,140 @@ pub fn autosave_path(project: Option<&Path>) -> PathBuf {
             PathBuf::from(name)
         }
         None => data_dir().join("autosave").join(UNTITLED_AUTOSAVE),
+    }
+}
+
+/// Give the folder of the versions of a project file: `<project file>.backups`.
+pub fn backups_dir(project: &Path) -> PathBuf {
+    let mut name = project.file_name().unwrap_or_default().to_os_string();
+    name.push(BACKUPS_SUFFIX);
+    project.with_file_name(name)
+}
+
+/// Give the name of a version file for a time: the UTC date and time,
+/// `YYYY-MM-DD_HH-MM-SS`, and `-N` for the second and later version of the
+/// same second (`n` from 1), then the project extension.
+fn backup_name(time: SystemTime, n: u32) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    let (year, month, day) = civil_date(days);
+    let stamp = format!(
+        "{year:04}-{month:02}-{day:02}_{:02}-{:02}-{:02}",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    );
+    if n > 1 {
+        format!("{stamp}-{n}.{PROJECT_EXTENSION}")
+    } else {
+        format!("{stamp}.{PROJECT_EXTENSION}")
+    }
+}
+
+/// Give the year, month and day of a count of days since 1970-01-01 (the
+/// civil calendar algorithm of Howard Hinnant).
+fn civil_date(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Tell if a file name has the form of a version file of Sounder.
+fn is_backup_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(&format!(".{PROJECT_EXTENSION}")) else {
+        return false;
+    };
+    let (stamp, count) = match stem.get(19..) {
+        Some("") => (stem, None),
+        Some(rest) => (&stem[..19], rest.strip_prefix('-')),
+        None => return false,
+    };
+    let digits_at = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+    let bytes = stamp.as_bytes();
+    bytes.len() == 19
+        && digits_at.iter().all(|i| bytes[*i].is_ascii_digit())
+        && [(4, b'-'), (7, b'-'), (10, b'_'), (13, b'-'), (16, b'-')]
+            .iter()
+            .all(|(i, c)| bytes[*i] == *c)
+        && count.is_none_or(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Give the versions of a project file, the newest first.
+pub fn backups(project: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(backups_dir(project)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_backup_name)
+        })
+        .collect();
+    // The names sort by time. The count after the second sorts as a number.
+    files.sort_by_key(|p| {
+        let name = p.file_stem().map(|n| n.to_string_lossy().into_owned());
+        let name = name.unwrap_or_default();
+        let count = name
+            .get(20..)
+            .and_then(|c| c.parse::<u32>().ok())
+            .unwrap_or(1);
+        (name.get(..19).unwrap_or_default().to_owned(), count)
+    });
+    files.reverse();
+    files
+}
+
+/// Write a version of a project file with the text `text` and the time
+/// `time`, then remove the oldest versions over [`MAX_BACKUPS`]. Give the
+/// path of the new version.
+///
+/// # Errors
+///
+/// Gives an error if the folder or the file cannot be written.
+pub fn write_backup(project: &Path, text: &str, time: SystemTime) -> std::io::Result<PathBuf> {
+    let dir = backups_dir(project);
+    fs::create_dir_all(&dir)?;
+    let path = (1..)
+        .map(|n| dir.join(backup_name(time, n)))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(backup_name(time, 1)));
+    sounder_model::project_file::write_atomic(&path, text)?;
+    for old in backups(project).into_iter().skip(MAX_BACKUPS) {
+        // A failed removal keeps one more version: no harm.
+        let _ = fs::remove_file(old);
+    }
+    Ok(path)
+}
+
+/// Give the time of a version file from its name for people, for example
+/// `2026-12-17 18:30:05 UTC`, or the file name.
+pub fn backup_label(path: &Path) -> String {
+    let name = path
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match (name.get(..10), name.get(11..19)) {
+        (Some(date), Some(time)) if name.len() >= 19 => {
+            let time = time.replace('-', ":");
+            match name.get(20..).filter(|n| !n.is_empty()) {
+                Some(count) => format!("{date} {time} UTC ({count})"),
+                None => format!("{date} {time} UTC"),
+            }
+        }
+        _ => name,
     }
 }
 
@@ -495,6 +642,9 @@ pub struct ExportSummary {
     pub seconds: f64,
     /// The time that the export took, in seconds.
     pub elapsed: f64,
+    /// The loudness of the mix file (integrated loudness and true peak), or
+    /// `None` for stems and session clips.
+    pub loudness: Option<sounder_engine::Loudness>,
 }
 
 impl ExportSummary {
@@ -571,6 +721,9 @@ pub fn export(
     let count = jobs.len() as f32;
     let mut files = Vec::new();
     let mut seconds = 0.0;
+    // Only the mix gets a loudness: a stem alone does not tell the loudness of the song.
+    let mut meter =
+        (request.content == ExportContent::Mix).then(|| LoudnessMeter::new(sample_rate as f32));
     for (index, job) in jobs.into_iter().enumerate() {
         let (memory, warnings) = memory_project(&job.project, settings.tempo, sample_rate, options);
         for warning in &warnings {
@@ -613,6 +766,11 @@ pub fn export(
                 if progress.cancelled() {
                     return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
                 }
+                if let Some(meter) = &mut meter {
+                    for [left, right] in block.as_chunks::<{ EXPORT_CHANNELS as usize }>().0 {
+                        meter.process(*left, *right);
+                    }
+                }
                 file.write(block)
             },
             |done| progress.set((index as f32 + done) / count),
@@ -632,6 +790,7 @@ pub fn export(
         files,
         seconds,
         elapsed: started.elapsed().as_secs_f64(),
+        loudness: meter.map(|m| m.loudness()),
     })
 }
 
@@ -829,6 +988,66 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn version_names_have_the_utc_time() {
+        let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_532_205);
+        assert_eq!(backup_name(time, 1), "2026-12-17_18-30-05.sounder");
+        assert_eq!(backup_name(time, 3), "2026-12-17_18-30-05-3.sounder");
+        assert_eq!(
+            backup_name(SystemTime::UNIX_EPOCH, 1),
+            "1970-01-01_00-00-00.sounder"
+        );
+        // A leap day.
+        let leap = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(951_782_400);
+        assert_eq!(backup_name(leap, 1), "2000-02-29_00-00-00.sounder");
+        assert!(is_backup_name("2026-12-17_18-30-05.sounder"));
+        assert!(is_backup_name("2026-12-17_18-30-05-12.sounder"));
+        for other in [
+            "song.sounder",
+            "2026-12-17_18-30-05.wav",
+            "2026-12-17 18-30-05.sounder",
+            "2026-12-17_18-30-05-.sounder",
+            "2026-12-17_18-30-05-x.sounder",
+            "notes.txt",
+        ] {
+            assert!(!is_backup_name(other), "{other}");
+        }
+        assert_eq!(
+            backup_label(Path::new("/a/2026-12-17_18-30-05-2.sounder")),
+            "2026-12-17 18:30:05 UTC (2)"
+        );
+        assert_eq!(
+            backups_dir(Path::new("/music/song.sounder")),
+            PathBuf::from("/music/song.sounder.backups")
+        );
+    }
+
+    #[test]
+    fn twenty_five_saves_keep_twenty_versions_and_other_files() {
+        let dir = dir("versions");
+        let project = dir.join("song.sounder");
+        let folder = backups_dir(&project);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("notes.txt"), "mine").unwrap();
+        fs::write(folder.join("old take.sounder"), "mine").unwrap();
+        let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_532_205);
+        let mut written = Vec::new();
+        for i in 0..25_u64 {
+            // Two saves in the same second get two files.
+            let time = start + std::time::Duration::from_secs(i / 2);
+            written.push(write_backup(&project, &format!("{i}"), time).unwrap());
+        }
+        let list = backups(&project);
+        assert_eq!(list.len(), MAX_BACKUPS);
+        // The newest first: the last write is the first item.
+        assert_eq!(list[0], written[24]);
+        assert_eq!(fs::read_to_string(&list[0]).unwrap(), "24");
+        assert_eq!(list[MAX_BACKUPS - 1], written[5]);
+        assert!(!written[4].exists());
+        assert!(folder.join("notes.txt").exists());
+        assert!(folder.join("old take.sounder").exists());
     }
 
     #[test]

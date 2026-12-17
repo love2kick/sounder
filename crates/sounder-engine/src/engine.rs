@@ -7,6 +7,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::input::InputLink;
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
+use sounder_dsp::loudness::{Loudness, LoudnessMeter};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
     ChannelTarget, DeviceId, LaunchMode, Monitor, Quantization, RecordedEvent, ReturnId, TrackId,
@@ -164,6 +165,9 @@ pub enum Command {
     SetDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
+    /// Clear the measures of a loudness meter device, or of the master
+    /// loudness meter (`None`).
+    ResetLoudness(Option<DeviceId>),
     /// Send the output of an effect device to the spectrum queue
     /// ([`EngineHandle::read_scope`]), or stop it (`None`). The engine keeps
     /// the device after each graph swap.
@@ -219,6 +223,9 @@ pub enum Status {
     /// A resample recording wrote its first frame: the play position of
     /// that frame in ticks.
     ResampleStarted(f64),
+    /// The loudness of the master output over the last meter interval. The
+    /// meter runs while the transport plays and starts again at each play start.
+    MasterLoudness(Loudness),
 }
 
 /// The meter values of an effect device for the UI thread.
@@ -232,6 +239,8 @@ pub struct DeviceStatus {
     pub load: f32,
     /// The display value of the device at the end of the interval, `NaN` for none.
     pub display: f32,
+    /// The values of a loudness meter at the end of the interval, `None` for other devices.
+    pub loudness: Option<Loudness>,
 }
 
 /// The meter values of an instrument for the UI thread.
@@ -451,6 +460,11 @@ pub struct Engine {
     graph: Box<RenderGraph>,
     limiter: Limiter,
     limiter_enabled: bool,
+    /// The loudness meter of the master output (before the metronome, the
+    /// preview and the output limiter).
+    master_loudness: Box<LoudnessMeter>,
+    /// Tells if the transport played in the last block: a play start clears the master loudness.
+    was_playing: bool,
     launch_quantization: Quantization,
     meter_interval: usize,
     frames_since_meters: usize,
@@ -532,6 +546,8 @@ impl Engine {
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
             limiter_enabled: true,
+            master_loudness: Box::new(LoudnessMeter::new(sample_rate)),
+            was_playing: false,
             launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
             frames_since_meters: 0,
@@ -727,6 +743,15 @@ impl Engine {
                 self.pool.as_deref(),
             );
             let playing = self.block_transports[0].playing;
+            if playing {
+                if !self.was_playing {
+                    self.master_loudness.reset();
+                }
+                for &(left, right) in &self.block_mix[..count] {
+                    self.master_loudness.process(left, right);
+                }
+            }
+            self.was_playing = playing;
             if self
                 .resampler
                 .write(&self.graph, &self.block_mix[..count], playing)
@@ -801,6 +826,9 @@ impl Engine {
             self.graph.take_meters(|target, levels| {
                 let _ = status.push(Status::Meter(target, levels));
             });
+            if self.was_playing {
+                let _ = status.push(Status::MasterLoudness(self.master_loudness.loudness()));
+            }
             let load = |nanos: u64| (nanos as f64 / interval_nanos) as f32;
             self.graph.take_loads(|track, nanos| {
                 let _ = status.push(Status::TrackLoad(track, load(nanos)));
@@ -813,6 +841,7 @@ impl Engine {
                         reduction: meter.reduction,
                         load: load(meter.nanos),
                         display: meter.display,
+                        loudness: meter.loudness,
                     },
                 ));
             });
@@ -972,6 +1001,10 @@ impl Engine {
                 Command::PlaySlotFrom(track, slot, tick) => {
                     self.graph.play_slot_from(track, slot, tick);
                 }
+                Command::ResetLoudness(Some(device)) => {
+                    self.graph.reset_device(device);
+                }
+                Command::ResetLoudness(None) => self.master_loudness.reset(),
                 Command::SetDeviceParam(device, index, value) => {
                     self.graph.set_device_param(device, index, value);
                 }
@@ -1612,6 +1645,64 @@ mod tests {
                 .any(|(t, l)| *t == ChannelTarget::Track(TrackId(1)) && l.peak[0] > 0.49)
         );
         assert!(meters.iter().any(|(t, _)| *t == ChannelTarget::Master));
+    }
+
+    /// Give the last master loudness and the last loudness of a device in the status queue.
+    fn loudness_reports(
+        handle: &mut EngineHandle,
+        device: DeviceId,
+    ) -> (Option<Loudness>, Option<Loudness>) {
+        let mut master = None;
+        let mut meter = None;
+        while let Some(status) = handle.pop_status() {
+            match status {
+                Status::MasterLoudness(values) => master = Some(values),
+                Status::Device(id, status) if id == device => meter = status.loudness,
+                _ => {}
+            }
+        }
+        (master, meter)
+    }
+
+    #[test]
+    fn master_and_device_loudness_arrive_and_start_again_at_play() {
+        use sounder_model::DeviceKind;
+
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        let mut project = constant_project(&[0.5]);
+        let params = sounder_dsp::param::defaults(&sounder_dsp::effects::tools::LOUDNESS_PARAMS);
+        let meter = project
+            .add_device(
+                ChannelTarget::Track(TrackId(1)),
+                DeviceKind::Loudness,
+                params,
+            )
+            .unwrap();
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        // No master loudness while the transport stops.
+        last_stereo_frame(&mut engine, 20);
+        assert_eq!(loudness_reports(&mut handle, meter).0, None);
+        handle.send(Command::Play).unwrap();
+        last_stereo_frame(&mut engine, 20);
+        let (master, device) = loudness_reports(&mut handle, meter);
+        // 0.5 is -6 dB: the true peak of a constant level is the level.
+        let master = master.unwrap();
+        assert!((master.true_peak + 6.02).abs() < 0.1, "{master:?}");
+        assert!((device.unwrap().true_peak + 6.02).abs() < 0.1, "{device:?}");
+        // A reset in the silence after the stop clears the device.
+        handle.send(Command::Stop).unwrap();
+        last_stereo_frame(&mut engine, 20);
+        handle.send(Command::ResetLoudness(Some(meter))).unwrap();
+        last_stereo_frame(&mut engine, 20);
+        let (master, device) = loudness_reports(&mut handle, meter);
+        assert_eq!(master, None);
+        assert_eq!(device, Some(Loudness::default()));
+        // A new play start clears the master.
+        engine.set_graph(crate::graph::compile(&constant_project(&[0.1]), 48_000));
+        handle.send(Command::Play).unwrap();
+        last_stereo_frame(&mut engine, 20);
+        let master = loudness_reports(&mut handle, meter).0.unwrap();
+        assert!((master.true_peak + 20.0).abs() < 0.1, "{master:?}");
     }
 
     #[test]

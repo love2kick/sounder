@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.loudness",
+    name: "Broadcast -23",
+    state: Some("VGFyZ2V0ID0gLTIzCg=="),
+)

@@ -270,6 +270,12 @@ fn export_headless(
         summary.elapsed,
         summary.speed()
     );
+    if let Some(loudness) = summary.loudness {
+        println!(
+            "Loudness: {:.1} LUFS integrated, {:.1} LU range, true peak {:.1} dBTP.",
+            loudness.integrated, loudness.range, loudness.true_peak
+        );
+    }
     Ok(())
 }
 

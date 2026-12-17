@@ -875,7 +875,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RenderArgs>(
             "render",
-            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
         ),
         tool::<PathArgs>("analyze_file", "Analyze an audio file like `render` does."),
         tool::<ScreenshotArgs>(

@@ -233,6 +233,8 @@ enum DialogTarget {
     Relink(PathBuf),
     /// A MIDI file for the export of a MIDI clip.
     MidiExport(ClipRef),
+    /// A MIDI file for the export of the arrangement.
+    ArrangementMidi,
     /// A SysEx file to import into (`false`) or to export from (`true`) an FM6 plugin.
     Sysex(sounder_plugin::Owner, bool),
     /// A `.vstpreset` file to load into (`false`) or to save from (`true`) a VST3 plugin.
@@ -768,6 +770,12 @@ impl SounderApp {
                     .map(|file| vec![file])
                 }
                 DialogTarget::Tracks => dialog.set_title("Load audio and MIDI files").pick_files(),
+                DialogTarget::ArrangementMidi => rfd::FileDialog::new()
+                    .add_filter("MIDI file", &crate::midi_file::EXTENSIONS)
+                    .set_title("Export the arrangement as a MIDI file")
+                    .set_file_name("song.mid")
+                    .save_file()
+                    .map(|file| vec![file]),
                 DialogTarget::MidiExport(_) => rfd::FileDialog::new()
                     .add_filter("MIDI file", &crate::midi_file::EXTENSIONS)
                     .set_title("Export the clip as a MIDI file")
@@ -881,6 +889,7 @@ impl SounderApp {
             }
             DialogTarget::Relink(old) => controller.relink(&old, first),
             DialogTarget::MidiExport(clip) => controller.export_midi_clip(clip, &first).map(|_| ()),
+            DialogTarget::ArrangementMidi => controller.export_arrangement_midi(&first).map(|_| ()),
             DialogTarget::Sysex(owner, true) => controller.export_sysex(owner, &first),
             DialogTarget::Sysex(owner, false) => {
                 // The new user presets show in the browser.
@@ -942,6 +951,7 @@ impl SounderApp {
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
             FileRequest::LoadFiles => self.open_file_dialog(ctx, DialogTarget::Tracks),
             FileRequest::MidiWindow => self.toggle_midi_window(),
+            FileRequest::Versions => self.file.versions = Some(controller.versions()),
         }
     }
 
@@ -996,6 +1006,14 @@ impl SounderApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Pending::New => controller.new_default_project(),
+            Pending::Version(path) => {
+                if let Err(text) = controller.open_version(&path) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    });
+                }
+            }
             Pending::Template(path) => {
                 if let Err(text) = controller.new_from_template(&path) {
                     self.add_notice(Notice {
@@ -1018,7 +1036,15 @@ impl SounderApp {
 
     /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
     fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
-        let click = file::export_window(ctx, &mut self.file.export, controller.export_progress());
+        let click = file::export_window(
+            ctx,
+            &mut self.file.export,
+            controller.export_progress(),
+            controller.last_export_loudness(),
+        );
+        if click == Some(file::ExportClick::Midi) {
+            self.open_file_dialog(ctx, DialogTarget::ArrangementMidi);
+        }
         if click == Some(file::ExportClick::Cancel) {
             controller.cancel_export();
         }
@@ -1034,6 +1060,9 @@ impl SounderApp {
                 content: form.content,
             };
             self.open_file_dialog(ctx, DialogTarget::Export(request));
+        }
+        if let Some(version) = file::versions_window(ctx, &mut self.file.versions) {
+            self.ask_unsaved(ctx, controller, Pending::Version(version));
         }
         if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
             && let Err(text) = controller.save_template(&name)
@@ -2021,6 +2050,7 @@ impl eframe::App for SounderApp {
                 let automation = transport::RecordButtons {
                     arrangement: controller.is_arrangement_recording(),
                     write: controller.automation_write(),
+                    latch: controller.automation_latch(),
                     overrides: controller.has_automation_overrides(),
                     overdub: controller.overdub(),
                     count_in: controller.count_in(),

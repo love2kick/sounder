@@ -160,10 +160,18 @@ pub fn integrated_loudness(channels: &[&[f32]], sample_rate: f32) -> f64 {
 }
 
 /// Filter a signal with the K-weighting of BS.1770 at any sample rate.
+fn k_weighting(signal: &[f32], rate: f64) -> Vec<f64> {
+    let [shelf, high_pass] = k_weighting_coefficients(rate);
+    let first: Vec<f64> = biquad(signal.iter().map(|x| f64::from(*x)), shelf);
+    biquad(first.into_iter(), high_pass)
+}
+
+/// Give the two biquads of the K-weighting of BS.1770 at a sample rate, each
+/// as `[b0, b1, b2, a1, a2]`: a high shelf, then a high-pass.
 ///
 /// The coefficients come from the analog prototypes (the method of
 /// `libebur128`), so they match the table of the standard at 48 kHz.
-fn k_weighting(signal: &[f32], rate: f64) -> Vec<f64> {
+pub fn k_weighting_coefficients(rate: f64) -> [[f64; 5]; 2] {
     use std::f64::consts::PI;
     // Stage 1: a high shelf of about +4 dB above 1.5 kHz.
     let k = (PI * 1_681.974_450_955_533 / rate).tan();
@@ -191,8 +199,7 @@ fn k_weighting(signal: &[f32], rate: f64) -> Vec<f64> {
         2.0 * (k * k - 1.0) / a0,
         (1.0 - k / q + k * k) / a0,
     ];
-    let first: Vec<f64> = biquad(signal.iter().map(|x| f64::from(*x)), shelf);
-    biquad(first.into_iter(), high_pass)
+    [shelf, high_pass]
 }
 
 /// Run a direct form I biquad with the coefficients `[b0, b1, b2, a1, a2]`.

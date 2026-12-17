@@ -2044,7 +2044,7 @@
   },
   {
     "name": "render",
-    "description": "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+    "description": "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
     "inputSchema": {
       "$defs": {
         "RenderContent": {

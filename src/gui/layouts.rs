@@ -159,6 +159,8 @@ const SPECTRUM: Layout = &[];
 
 const TUNER: Layout = &[("", &["Reference"])];
 
+const LOUDNESS: Layout = &[("", &["Target"])];
+
 const ARPEGGIATOR: Layout = &[(
     "",
     &["Style", "Rate", "Octaves", "Gate", "Swing", "Retrigger"],
@@ -264,6 +266,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Vocoder => VOCODER,
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
+        DeviceKind::Loudness => LOUDNESS,
         DeviceKind::Arpeggiator => ARPEGGIATOR,
         DeviceKind::Chord => CHORD,
         DeviceKind::Scale => SCALE,
@@ -305,6 +308,7 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::FilterDelay => &["Line 1 time", "Line 2 time", "Line 3 time"],
         DeviceKind::Vocoder => &["Carrier", "Bands", "Mix"],
         DeviceKind::Tuner => &["Reference"],
+        DeviceKind::Loudness => &["Target"],
         DeviceKind::Arpeggiator => &["Style", "Rate", "Octaves"],
         DeviceKind::Chord => &["Shift 1", "Shift 2", "Shift 3"],
         DeviceKind::Scale => &["Root", "Scale"],

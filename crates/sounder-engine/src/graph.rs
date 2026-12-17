@@ -1195,6 +1195,12 @@ impl RenderGraph {
             .filter_map(|t| t.instrument.as_mut().and_then(rack_of))
     }
 
+    /// Clear the measures of a device (a loudness meter starts again). Give
+    /// `false` if the device is not at the top level of a chain.
+    pub(crate) fn reset_device(&mut self, device: DeviceId) -> bool {
+        self.chains_mut().any(|chain| chain.reset_device(device))
+    }
+
     /// Turn the bypass of a device on or off. Give `false` if the device is not in the graph.
     pub(crate) fn set_device_bypass(&mut self, device: DeviceId, bypass: bool) -> bool {
         self.tracks

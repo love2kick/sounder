@@ -11,6 +11,10 @@
 //! session clip that plays on the track. A change "touches" the lane: until
 //! [`TOUCH_TIMEOUT`] after the last change, the user value plays and the new
 //! points replace the old points between two changes.
+//!
+//! Latch mode: a touch does not end after [`TOUCH_TIMEOUT`]. The last value
+//! stays and writes over the old points until the transport stops or the
+//! automation write turns off.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,6 +36,9 @@ use super::{Controller, NoticeKind};
 
 /// The time after the last change of a parameter that ends an automation touch.
 pub const TOUCH_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// The time between two points that a latched touch writes to keep its value.
+const LATCH_STEP: Duration = Duration::from_millis(100);
 
 /// The distance in ticks of the point that keeps the old curve before a touch.
 const ANCHOR_TICKS: f64 = 1.0;
@@ -182,6 +189,8 @@ pub(super) struct Touch {
 pub(super) struct AutomationState {
     /// Tells if manual changes write automation while the transport plays.
     pub write: bool,
+    /// Tells if a touch keeps its last value until the stop (latch mode).
+    pub latch: bool,
     pub touches: Vec<((AutomationOwner, AutomationTarget), Touch)>,
 }
 
@@ -665,6 +674,20 @@ impl Controller {
         self.automation.write
     }
 
+    /// Tell if the automation recording uses the latch mode.
+    pub fn automation_latch(&self) -> bool {
+        self.automation.latch
+    }
+
+    /// Use the latch mode (`true`) or the touch mode for the automation recording.
+    ///
+    /// In the latch mode a touch keeps its last value until the transport
+    /// stops. A change to the touch mode ends the touches that had no change
+    /// for [`TOUCH_TIMEOUT`].
+    pub fn set_automation_latch(&mut self, on: bool) {
+        self.automation.latch = on;
+    }
+
     /// Turn the automation recording on or off.
     pub fn set_automation_write(&mut self, on: bool) {
         self.automation.write = on;
@@ -716,8 +739,16 @@ impl Controller {
     }
 
     /// End the touches that had no change for [`TOUCH_TIMEOUT`], or all touches.
-    /// Their lanes play again.
+    /// Their lanes play again. In the latch mode only `all` ends a touch: the
+    /// other touches write their last value at the play position.
     pub(super) fn end_touches(&mut self, all: bool) {
+        if self.automation.latch {
+            // The end of a latched touch keeps its value up to the stop.
+            self.extend_latched_touches(all);
+            if !all {
+                return;
+            }
+        }
         let now = Instant::now();
         let mut ended = Vec::new();
         self.automation.touches.retain(|(key, touch)| {
@@ -765,6 +796,45 @@ impl Controller {
         }
         lane.envelope.clear_range(touch.tick, end);
         lane.envelope.insert(AutomationPoint::new(end, touch.value));
+    }
+
+    /// Write the last value of each latched touch at the play position, at
+    /// most each [`LATCH_STEP`] (or at once with `now_all`). The old points under it go.
+    fn extend_latched_touches(&mut self, now_all: bool) {
+        let now = Instant::now();
+        let position = self.settings.position;
+        let due: Vec<_> = self
+            .automation
+            .touches
+            .iter()
+            .filter(|(_, touch)| now_all || now.duration_since(touch.time) >= LATCH_STEP)
+            .map(|(key, touch)| (*key, *touch))
+            .collect();
+        for ((owner, target), touch) in due {
+            // The arrangement lanes use the play position. A clip envelope (or a
+            // loop back to the start) has no later position: the touch waits.
+            if position <= touch.tick || matches!(owner, AutomationOwner::Slot(..)) {
+                continue;
+            }
+            let Some(lanes) = self.project.lanes_mut(owner) else {
+                continue;
+            };
+            let Some(lane) = lanes.iter_mut().find(|lane| lane.target == target) else {
+                continue;
+            };
+            lane.envelope.clear_range(touch.tick, position);
+            lane.envelope
+                .insert(AutomationPoint::new(position, touch.value));
+            if let Some((_, stored)) = self
+                .automation
+                .touches
+                .iter_mut()
+                .find(|(key, _)| *key == (owner, target))
+            {
+                stored.tick = position;
+                stored.time = now;
+            }
+        }
     }
 
     /// Write one point of a touch at the current position.
@@ -1281,6 +1351,45 @@ mod tests {
             assert!(hold.tick > 1920.0 && hold.tick < 7680.0, "{points:?}");
             assert_eq!(hold.value, 0.5);
             assert_eq!(points.last().unwrap().tick, 7680.0);
+        }
+
+        #[test]
+        fn a_latched_touch_keeps_its_value_until_the_stop() {
+            let mut c = offline_controller();
+            let track = c.add_track(NewTrack::Audio, None).unwrap();
+            let owner = AutomationOwner::Track(track);
+            let target = AutomationTarget::Pan;
+            c.add_automation_point(owner, target, 0.0, -1.0).unwrap();
+            c.add_automation_point(owner, target, 3840.0, -0.5).unwrap();
+            c.add_automation_point(owner, target, 15360.0, 1.0).unwrap();
+            c.set_automation_write(true);
+            c.set_automation_latch(true);
+            assert!(c.automation_latch());
+            c.settings.playing = true;
+            c.settings.position = 960.0;
+            c.set_channel(ChannelTarget::Track(track), ChannelParam::Pan(0.5))
+                .unwrap();
+            // Long after the touch timeout, the touch stays and writes at the play position.
+            for (key, touch) in &mut c.automation.touches {
+                assert_eq!(key.1, target);
+                touch.time -= TOUCH_TIMEOUT * 4;
+            }
+            c.settings.position = 7680.0;
+            c.end_touches(false);
+            assert_eq!(c.automation.touches.len(), 1);
+            // The stop ends the touch at the stop position.
+            c.settings.position = 9600.0;
+            c.end_touches(true);
+            assert!(c.automation.touches.is_empty());
+            let lanes = c.project().lanes(owner).unwrap();
+            let envelope = &lane(lanes, target).unwrap().envelope;
+            let ticks: Vec<f64> = envelope.points().iter().map(|p| p.tick).collect();
+            // The old point at 3840 is gone, the value holds to 9600, the point at 15360 stays.
+            assert!(!ticks.contains(&3840.0), "{ticks:?}");
+            assert_eq!(envelope.value_at(5000.0, false), Some(0.5));
+            assert_eq!(envelope.value_at(9600.0, false), Some(0.5));
+            assert_eq!(ticks.last(), Some(&15360.0));
+            assert!(!overridden(&c, owner, target));
         }
     }
 
