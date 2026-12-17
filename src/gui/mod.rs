@@ -62,11 +62,12 @@ use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{
-    ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, percent,
+    ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, bars_text, clips_word,
+    percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::settings::{DetailTab, SIDE_BY_SIDE_WIDTH};
-use actions::{AUDIO_EXTENSIONS, Action, EditAction};
+use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
 use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
@@ -270,6 +271,9 @@ struct SounderApp {
     /// The key presses of an Edit menu item for the next frame: the place
     /// that has the edit keys handles them as if the user pressed them.
     menu_keys: Vec<egui::Event>,
+    /// Tells if Ctrl+C or Ctrl+X came in this frame: the frame then puts a
+    /// text on the system clipboard, so the next Ctrl+V comes as a key.
+    copy_key: bool,
     meters: MeterDisplay,
     /// The limiter gain that the display shows.
     limiter_gain: f32,
@@ -360,6 +364,7 @@ impl SounderApp {
             devices: devices::DevicePanelUi::default(),
             editor_rect: None,
             menu_keys: Vec::new(),
+            copy_key: false,
             startup: screenshot::Startup::from_env(),
             selected_track: None,
             panel_resized: false,
@@ -1326,6 +1331,14 @@ impl SounderApp {
             "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
              the clip editor or the device panel gives the keys to it. Esc leaves a text field.",
         );
+        if let Some(clipboard) = controller.clipboard_text() {
+            ui.separator();
+            ui.label(format!("Clipboard: {clipboard}")).hint(
+                "The copied clips and the copied device. Ctrl+V pastes the clips at the \
+                 insert marker of the Arrangement view, or the device into the selected \
+                 device chain.",
+            );
+        }
         let tool = if controller.learn_waiting().is_some() {
             Some("MIDI learn: move a controller")
         } else if controller.key_learn_waiting().is_some() {
@@ -1425,6 +1438,61 @@ impl SounderApp {
             undo: true,
             until: None,
         });
+    }
+
+    /// Run a copy, a cut or a time range edit and show its result.
+    fn run_clipboard(&mut self, controller: &mut Controller, action: Action) {
+        let signature = controller.settings().time_signature;
+        let result = match action {
+            Action::CopyClips(ids) => controller.copy_clips(&ids).map(|n| {
+                format!(
+                    "Copied {}. Ctrl+V pastes at the insert marker.",
+                    clips_word(n)
+                )
+            }),
+            Action::CutClips(ids) => controller.cut_clips(&ids).map(|n| {
+                self.arrangement.clear_selection();
+                format!("Cut {}. Ctrl+V pastes at the insert marker.", clips_word(n))
+            }),
+            Action::Range(edit, tracks, start, end) => {
+                let bars = format!("({})", bars_text(end - start, signature));
+                match edit {
+                    RangeEdit::Copy => controller
+                        .copy_range(&tracks, start, end)
+                        .map(|n| format!("Copied {} {bars}. Ctrl+V pastes them.", clips_word(n))),
+                    RangeEdit::Cut => controller.cut_range(&tracks, start, end).map(|n| {
+                        self.arrangement.clear_selection();
+                        format!("Cut {} {bars}. Ctrl+V pastes them.", clips_word(n))
+                    }),
+                    RangeEdit::Delete => {
+                        controller.delete_range(&tracks, start, end);
+                        self.arrangement.clear_selection();
+                        Ok(format!("Deleted the time selection {bars}."))
+                    }
+                    RangeEdit::InsertTime => {
+                        controller.insert_time(&tracks, start, end - start);
+                        Ok(format!("Inserted silence {bars}."))
+                    }
+                    RangeEdit::Duplicate => {
+                        controller.duplicate_range(&tracks, start, end).map(|ids| {
+                            self.arrangement.move_range(end - start);
+                            format!("Duplicated {} {bars}.", clips_word(ids.len()))
+                        })
+                    }
+                }
+            }
+            Action::CutDevice(id) => controller
+                .cut_device(id)
+                .map(|name| format!("Cut {name}. Ctrl+V pastes it into a device chain.")),
+            _ => return,
+        };
+        match result {
+            Ok(text) => self.show_done(text),
+            Err(text) => self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            }),
+        }
     }
 
     /// Show the toast at the bottom right. The "Open" link opens its clip. A
@@ -1532,8 +1600,15 @@ impl SounderApp {
 }
 
 impl eframe::App for SounderApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if !ctx.egui_wants_keyboard_input() {
+            clipboard_events_to_keys(&mut raw_input.events);
+        }
         raw_input.events.append(&mut self.menu_keys);
+        self.copy_key |= raw_input.events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: Key::C | Key::X, pressed: true, modifiers, .. }
+                if modifiers.command)
+        });
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -1779,6 +1854,14 @@ impl eframe::App for SounderApp {
                     .hint("The timeline with the clips of each track (Tab)");
                 ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
                     .hint("The channel strips (Tab)");
+                let place = view_name(self.view);
+                if ui
+                    .small_button("?")
+                    .hint(format!("The keys of the {place} view (Help window)"))
+                    .clicked()
+                {
+                    self.help.open_at(place);
+                }
             });
             ui.separator();
             match self.view {
@@ -1944,6 +2027,11 @@ impl eframe::App for SounderApp {
             self.file.allow_close = true;
         }
 
+        if std::mem::take(&mut self.copy_key) {
+            // The window gets Ctrl+V only while the system clipboard has a text.
+            let text = controller.clipboard_text().unwrap_or_else(|| "copy".into());
+            ctx.copy_text(format!("Sounder: {text}"));
+        }
         for action in actions {
             match action {
                 Action::OpenFileDialog => {
@@ -1983,41 +2071,42 @@ impl eframe::App for SounderApp {
                     self.editor.open(clip);
                     continue;
                 }
-                Action::CopyClip(id) => {
-                    let name = controller
-                        .project()
-                        .clip(id)
-                        .map(|(_, clip)| clip.name.clone())
-                        .unwrap_or_default();
-                    match controller.copy_clip(id) {
-                        Ok(()) => self.add_notice(Notice {
-                            kind: NoticeKind::Info,
-                            text: format!(
-                                "Copied clip {name}. Ctrl+V pastes it after the selection."
-                            ),
-                        }),
-                        Err(text) => self.add_notice(Notice {
-                            kind: NoticeKind::Error,
-                            text,
-                        }),
-                    }
+                action @ (Action::CopyClips(_)
+                | Action::CutClips(_)
+                | Action::Range(..)
+                | Action::CutDevice(_)) => {
+                    self.run_clipboard(&mut controller, action);
                     continue;
                 }
                 Action::PasteClip(track, at) => {
                     match controller.paste_clip(track, at) {
-                        Ok(id) => {
+                        Ok(ids) => {
                             let tempo = controller.settings().tempo;
-                            if let Some((_, clip)) = controller.project().clip(id) {
-                                let (start, end) = (clip.start(), clip.end(tempo));
-                                self.arrangement.select_pasted(track, id, start, end);
+                            let places: Vec<(TrackId, sounder_model::ClipId, f64, f64)> = ids
+                                .iter()
+                                .filter_map(|id| controller.project().clip(*id))
+                                .map(|(track, clip)| {
+                                    (track, clip.id, clip.start(), clip.end(tempo))
+                                })
+                                .collect();
+                            self.arrangement.select_pasted(&places);
+                            if let Some(&first) = ids.first() {
+                                self.editor.open(ClipRef::Timeline(first));
+                                let bar = sounder_core::time::MusicalPosition::from_ticks(
+                                    at,
+                                    controller.settings().time_signature,
+                                )
+                                .bar;
+                                let what = if ids.len() == 1 {
+                                    String::from("Pasted")
+                                } else {
+                                    format!("Pasted {} clips", ids.len())
+                                };
+                                self.show_toast(
+                                    format!("{what} at bar {bar}"),
+                                    ClipRef::Timeline(first),
+                                );
                             }
-                            self.editor.open(ClipRef::Timeline(id));
-                            let bar = sounder_core::time::MusicalPosition::from_ticks(
-                                at,
-                                controller.settings().time_signature,
-                            )
-                            .bar;
-                            self.show_toast(format!("Pasted at bar {bar}"), ClipRef::Timeline(id));
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
@@ -2192,13 +2281,16 @@ impl eframe::App for SounderApp {
             }
         }
 
-        let busy = controller.settings().playing
-            || controller.has_queued_actions()
+        let busy = controller.has_queued_actions()
             || controller.pending_imports() > 0
             || controller.export_progress().is_some()
             || self.dialog.is_some()
             || self.meters_move();
-        ctx.request_repaint_after(if busy { ACTIVE_FRAME } else { IDLE_FRAME });
+        ctx.request_repaint_after(frame_time(
+            controller.settings().playing,
+            busy,
+            self.settings.saved().play_frame_rate,
+        ));
         self.controller = Some(controller);
         self.frame_meter.record(now, now.elapsed());
         if let Some(stats) = &mut self.frame_stats {
@@ -2243,6 +2335,27 @@ fn edit_menu(ui: &mut Ui) -> Vec<egui::Event> {
     events
 }
 
+/// Change the clipboard events of the window system into the keys Ctrl+C,
+/// Ctrl+X and Ctrl+V, for the views and the device panel.
+///
+/// The window system gives Ctrl+C, Ctrl+X and Ctrl+V as clipboard events, not
+/// as keys, and Ctrl+V only while the system clipboard has content. Text
+/// fields need the clipboard events: call this only when no text field has
+/// the keys.
+fn clipboard_events_to_keys(events: &mut Vec<egui::Event>) {
+    let old = std::mem::take(events);
+    for event in old {
+        match event {
+            egui::Event::Copy => events.extend(key_events(Key::C, true, false)),
+            egui::Event::Cut => events.extend(key_events(Key::X, true, false)),
+            egui::Event::Paste(_) | egui::Event::PasteImage(_) => {
+                events.extend(key_events(Key::V, true, false));
+            }
+            other => events.push(other),
+        }
+    }
+}
+
 /// The press and the release of `key` with Ctrl (`command`) and Shift.
 fn key_events(key: Key, command: bool, shift: bool) -> Vec<egui::Event> {
     let modifiers = egui::Modifiers {
@@ -2263,6 +2376,19 @@ fn key_events(key: Key, command: bool, shift: bool) -> Vec<egui::Event> {
         .collect()
 }
 
+/// The time to the next frame: the play frame rate (`rate` frames per
+/// second) while the transport plays, [`ACTIVE_FRAME`] while something else
+/// moves (`busy`), else [`IDLE_FRAME`].
+fn frame_time(playing: bool, busy: bool, rate: u32) -> Duration {
+    if playing {
+        Duration::from_secs_f64(1.0 / f64::from(rate.clamp(10, 60))).max(ACTIVE_FRAME)
+    } else if busy {
+        ACTIVE_FRAME
+    } else {
+        IDLE_FRAME
+    }
+}
+
 /// Tell if a text field has the keys.
 fn ctx_wants_text(ui: &Ui) -> bool {
     ui.ctx().egui_wants_keyboard_input()
@@ -2278,11 +2404,16 @@ fn key_owner(text: bool, editor: bool, device: bool, view: View) -> &'static str
     } else if device {
         "device"
     } else {
-        match view {
-            View::Session => "Session",
-            View::Arrangement => "Arrangement",
-            View::Mixer => "Mixer",
-        }
+        view_name(view)
+    }
+}
+
+/// The name of a view, the same as its Help tab.
+fn view_name(view: View) -> &'static str {
+    match view {
+        View::Session => "Session",
+        View::Arrangement => "Arrangement",
+        View::Mixer => "Mixer",
     }
 }
 
@@ -2446,6 +2577,58 @@ fn mapped_keys(ctx: &egui::Context, controller: &Controller) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_events_become_keys() {
+        let mut events = vec![
+            egui::Event::Copy,
+            egui::Event::Text("a".into()),
+            egui::Event::Paste("x".into()),
+            egui::Event::Cut,
+        ];
+        clipboard_events_to_keys(&mut events);
+        let keys: Vec<(Key, bool, bool)> = events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } => Some((*key, *pressed, modifiers.command)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (Key::C, true, true),
+                (Key::C, false, true),
+                (Key::V, true, true),
+                (Key::V, false, true),
+                (Key::X, true, true),
+                (Key::X, false, true),
+            ]
+        );
+        assert!(
+            events.contains(&egui::Event::Text("a".into())),
+            "other events stay"
+        );
+    }
+
+    #[test]
+    fn frames_follow_the_play_frame_rate() {
+        assert_eq!(
+            frame_time(true, true, 30),
+            Duration::from_secs_f64(1.0 / 30.0)
+        );
+        assert_eq!(
+            frame_time(true, false, 60),
+            Duration::from_secs_f64(1.0 / 60.0)
+        );
+        assert_eq!(frame_time(false, true, 20), ACTIVE_FRAME);
+        assert_eq!(frame_time(false, false, 30), IDLE_FRAME);
+    }
 
     #[test]
     fn short_text_cuts_long_names() {

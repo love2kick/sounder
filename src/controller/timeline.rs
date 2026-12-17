@@ -33,7 +33,8 @@ const WARP_TEMPO_RANGE: std::ops::RangeInclusive<f64> = 20.0..=999.0;
 
 /// The timeline state of the controller.
 pub(super) struct TimelineState {
-    pub(super) clipboard: Option<TimelineClip>,
+    /// The clips that the Arrangement view copied.
+    pub(super) clipboard: Option<super::clipboard::ClipCopy>,
     /// Tells if the arrangement recording runs.
     pub(super) recording: bool,
     pub(super) recorder: Option<AudioRecorder>,
@@ -356,41 +357,6 @@ impl Controller {
             .ok_or_else(|| format!("No clip {id}."))?;
         let end = clip.end(self.settings.tempo);
         self.paste(track, end, clip, "Duplicate clip")
-    }
-
-    /// Copy a clip to the clipboard.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the clip does not exist.
-    pub fn copy_clip(&mut self, id: ClipId) -> Result<(), String> {
-        let clip = self
-            .project
-            .clip(id)
-            .map(|(_, c)| c.clone())
-            .ok_or_else(|| format!("No clip {id}."))?;
-        self.timeline.clipboard = Some(clip);
-        Ok(())
-    }
-
-    /// Tell if the clipboard has a clip.
-    pub fn has_clipboard(&self) -> bool {
-        self.timeline.clipboard.is_some()
-    }
-
-    /// Put the clip of the clipboard on a track at `at` ticks. Give the ID of the new clip.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the clipboard is empty, the track does not exist,
-    /// or the clip kind does not fit the track.
-    pub fn paste_clip(&mut self, track: TrackId, at: f64) -> Result<ClipId, String> {
-        let clip = self
-            .timeline
-            .clipboard
-            .clone()
-            .ok_or("The clipboard is empty. Copy a clip first.")?;
-        self.paste(track, at, clip, "Paste clip")
     }
 
     fn paste(

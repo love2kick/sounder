@@ -493,8 +493,8 @@ where
                         .map(|n| s2::lfo_value(self.values, lfo, n as f32 / PICTURE_POINTS as f32))
                         .collect();
                     // The dot runs at the rate of the LFO while the transport plays.
+                    // The window draws frames at the play frame rate then.
                     let marker = settings.playing.then(|| {
-                        ui.ctx().request_repaint();
                         let hz = s2::lfo_cycle_hz(self.values, lfo, settings.tempo);
                         (ui.input(|i| i.time) * f64::from(hz)).fract() as f32
                     });
@@ -652,8 +652,9 @@ pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
     };
     graphs::cycle(ui, vec2(SCOPE_SIZE[0], SCOPE_SIZE[1]), &points, None).hint(hint);
     // Draw again only while the synth sounds: zeros from a silent synth do
-    // not change the picture.
-    if controller.instrument_wave_live(track) {
+    // not change the picture. While the transport plays, the window draws
+    // frames at the play frame rate.
+    if !controller.settings().playing && controller.instrument_wave_live(track) {
         ui.ctx().request_repaint();
     }
 }

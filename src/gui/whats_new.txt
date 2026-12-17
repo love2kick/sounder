@@ -20,3 +20,7 @@ Ctrl+V in the Arrangement view pastes after the selected clip and selects the co
 Sounder uses much less CPU while nothing changes.
 During a drag, frames show the places that take the item, and a label tells what the drop does or why it cannot. Each drop gives a message with "Undo".
 Drag a device to the top of the browser to save it as a user preset. The info view shows the frame rate of the window.
+Ctrl+C, Ctrl+X and Ctrl+V now work in the views and the device panel. Copies keep their tracks: two clips paste on two tracks.
+Drag on an empty part of a track to select a time range. Delete, Ctrl+C, Ctrl+X and Ctrl+D act on it. Ctrl+drag selects clips in a box.
+"Clipboard: …" in the status bar shows the copy. Insert and Shift+Insert put a MIDI clip or silence at the insert marker.
+The window draws 30 frames per second while the transport plays (Settings → "Play frame rate"): half of the CPU.

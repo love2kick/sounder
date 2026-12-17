@@ -67,6 +67,14 @@ impl HelpUi {
         }
     }
 
+    /// Open the window at the tab of a place, for example "Arrangement". An
+    /// unknown place opens the tab with all keys.
+    pub fn open_at(&mut self, place: &str) {
+        self.open = true;
+        self.search.clear();
+        self.tab = tabs().into_iter().find(|tab| *tab == place).unwrap_or(ALL);
+    }
+
     /// Show the window. Give the shortcut of a key button that the user clicked.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Shortcut> {
         let mut open = self.open;
@@ -173,6 +181,16 @@ impl HelpUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_at_picks_the_tab_of_the_view() {
+        let mut help = HelpUi::default();
+        help.open_at("Arrangement");
+        assert!(help.open);
+        assert_eq!(help.tab, "Arrangement");
+        help.open_at("Nowhere");
+        assert_eq!(help.tab, ALL);
+    }
 
     #[test]
     fn tabs_have_each_place_once() {

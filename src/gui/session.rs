@@ -32,7 +32,9 @@ use eframe::egui::{
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelTarget, LaunchMode, Quantization, TrackId};
-use sounder_model::{FollowAction, FollowKind, Project, SceneModel, SlotState, TrackModel};
+use sounder_model::{
+    ChainRef, FollowAction, FollowKind, Project, SceneModel, SlotState, TrackModel,
+};
 
 use super::actions::Action;
 use super::menus;
@@ -815,6 +817,15 @@ fn slot_cell(
         );
     }
     super::browser::accept_drop(ui, &whole, controller, Place::Slot(track, scene), actions);
+    // A device dropped on a slot goes to the end of the device chain of its track.
+    super::dnd::device_target(
+        ui,
+        &whole,
+        controller,
+        ChainRef::Channel(ChannelTarget::Track(track)),
+        None,
+        actions,
+    );
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, whole.rect)
 }

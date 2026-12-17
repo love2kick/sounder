@@ -40,7 +40,7 @@ use sounder_model::{
     TimelineClip, TimelineContent, TrackModel, WarpMode,
 };
 
-use super::actions::{Action, EditAction};
+use super::actions::{Action, EditAction, RangeEdit};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
 use crate::audio_edit::SliceMode;
@@ -186,6 +186,34 @@ pub struct ArrangementUi {
     menu_at: f64,
     /// The new MIDI clip that a drag in Draw mode draws: the track and the snapped start tick.
     clip_draw: Option<(TrackId, f64)>,
+    /// The time selection: a drag on an empty place of a row.
+    range: Option<TimeRange>,
+    /// A drag on an empty place of a row that selects a time range or clips.
+    row_drag: Option<RowDrag>,
+}
+
+/// A time selection on one or more tracks.
+#[derive(Debug, Clone, PartialEq)]
+struct TimeRange {
+    /// The tracks of the selection, in the track order.
+    tracks: Vec<TrackId>,
+    /// The start in ticks.
+    start: f64,
+    /// The end in ticks, after the start.
+    end: f64,
+}
+
+/// A drag on an empty place of a row.
+#[derive(Debug, Clone, Copy)]
+struct RowDrag {
+    /// The row of the press in the track order.
+    row: usize,
+    /// The snapped tick of the press.
+    tick: f64,
+    /// The press position.
+    origin: Pos2,
+    /// Tells if the drag selects the clips in a box (Ctrl) instead of a time range.
+    band: bool,
 }
 
 /// Give `tick` on the grid `snap` (the nearest step), or `tick` without
@@ -231,6 +259,8 @@ impl Default for ArrangementUi {
             locator_name: String::new(),
             menu_at: 0.0,
             clip_draw: None,
+            range: None,
+            row_drag: None,
             groove: GrooveAmounts::default(),
             channel_rows: Vec::new(),
         }
@@ -286,18 +316,39 @@ impl ArrangementUi {
         (start, (end - start).max(step))
     }
 
-    /// Give the track and the snapped position for a file drop at `position`, or `None`.
-    /// Select a pasted clip from `start` to `end` on `track`, put the insert
-    /// position at its end (the next paste goes after it), and scroll to it if
-    /// it is out of view.
-    pub fn select_pasted(&mut self, track: TrackId, clip: ClipId, start: f64, end: f64) {
-        self.selected = Some(clip);
-        self.extra.clear();
+    /// Select pasted clips (track, clip, start and end), put the insert
+    /// position at their end (the next paste goes after them), and scroll to
+    /// them if they are out of view.
+    pub fn select_pasted(&mut self, clips: &[(TrackId, ClipId, f64, f64)]) {
+        let Some(&(track, first, _, _)) = clips.first() else {
+            return;
+        };
+        let start = clips.iter().map(|c| c.2).fold(f64::INFINITY, f64::min);
+        let end = clips.iter().map(|c| c.3).fold(0.0, f64::max);
+        self.selected = Some(first);
+        self.extra = clips.iter().skip(1).map(|c| c.1).collect();
+        self.range = None;
         self.selected_track = Some(track);
         self.insert = Some(end);
         let visible = f64::from(self.timeline.width()) / self.points_per_tick();
         if visible > 0.0 && (start < self.scroll || end > self.scroll + visible) {
             self.scroll = (start - visible / 8.0).max(0.0);
+        }
+    }
+
+    /// Clear the clip selection and the time selection.
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.extra.clear();
+        self.range = None;
+    }
+
+    /// Move the time selection by `ticks`, after a duplicate of it.
+    pub fn move_range(&mut self, ticks: f64) {
+        if let Some(range) = &mut self.range {
+            range.start += ticks;
+            range.end += ticks;
+            self.insert = Some(range.end);
         }
     }
 
@@ -382,6 +433,7 @@ impl ArrangementUi {
         self.selected == Some(id) || self.extra.contains(&id)
     }
 
+    /// Give the track and the snapped position for a file drop at `position`, or `None`.
     pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
         if !self.timeline.contains(position) {
             return None;
@@ -524,15 +576,10 @@ pub fn show(
         }
         // In Draw mode a drag on the row of a MIDI track draws a new clip.
         let draws = state.lanes.draw && track.is_midi();
-        let sense = if draws {
-            Sense::click_and_drag()
-        } else {
-            Sense::click()
-        };
         let row = ui.interact(
             rect.intersect(state.timeline),
             Id::unique(("arrangement row", track.id)),
-            sense,
+            Sense::click_and_drag(),
         );
         let signature = settings.time_signature;
         let pointer_tick = row
@@ -540,8 +587,7 @@ pub fn show(
             .map(|position| state.snapped(state.tick_of(position.x), signature));
         if row.clicked() {
             state.selected_track = Some(track.id);
-            state.selected = None;
-            state.extra.clear();
+            state.clear_selection();
             state.insert = pointer_tick;
             actions.push(Action::SelectTrack(track.id));
         }
@@ -558,6 +604,8 @@ pub fn show(
         }
         if draws {
             draw_new_clip(ui, state, &row, track.id, pointer_tick, signature, actions);
+        } else {
+            row_select_drag(ui, controller, state, &row, index);
         }
         super::browser::accept_drop(ui, &row, controller, Place::Track(track.id), actions);
         // The insert position of a paste: a thin line in the selected row.
@@ -588,10 +636,29 @@ pub fn show(
             )
             .bar;
             if ui
-                .add_enabled(can_paste, Button::new(format!("Paste here (bar {bar})")))
+                .add_enabled(
+                    can_paste,
+                    Button::new(format!("Paste here (bar {bar})")).shortcut_text("Ctrl+V"),
+                )
                 .clicked()
             {
                 actions.push(Action::PasteClip(track.id, menu_at));
+                ui.close();
+            }
+            if ui
+                .add(Button::new("Insert silence here (1 bar)").shortcut_text("Shift+Insert"))
+                .hint(
+                    "Move the clips after this place one bar later. A clip over the place is cut.",
+                )
+                .clicked()
+            {
+                let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
+                actions.push(Action::Range(
+                    RangeEdit::InsertTime,
+                    vec![track.id],
+                    menu_at,
+                    menu_at + bar,
+                ));
                 ui.close();
             }
             if track.is_midi()
@@ -634,6 +701,7 @@ pub fn show(
         take_lanes(ui, controller, state, track, index, color, actions);
     }
     channel_lanes(ui, controller, state, actions);
+    draw_range(ui, controller, state);
     draw_drag_preview(ui, state, controller);
 
     ruler(ui, controller, state, actions);
@@ -1400,6 +1468,23 @@ fn ruler(
             );
         }
     }
+    // The insert marker: a small triangle at the bottom of the ruler.
+    if let Some(insert) = state.insert {
+        let x = state.x_of(insert);
+        if (rect.left()..=rect.right()).contains(&x) {
+            let color = ui.visuals().selection.stroke.color;
+            let bottom = rect.bottom();
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(x - 5.0, bottom - 7.0),
+                    Pos2::new(x + 5.0, bottom - 7.0),
+                    Pos2::new(x, bottom),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+    }
     for change in &controller.project().song().signatures {
         let x = state.x_of(change.tick);
         if (rect.left()..=rect.right()).contains(&x) {
@@ -2164,7 +2249,18 @@ fn clip_block(
         };
         ui.ctx().set_cursor_icon(icon);
     }
-    if response.clicked() {
+    let shift_click = response.clicked() && ui.input(|i| i.modifiers.shift);
+    if shift_click
+        && let Some(anchor) = state.selected
+        && let Some(ids) = clips_between(track, anchor, clip.id)
+    {
+        // Shift+click selects the clips from the selected clip to this clip on one track.
+        state.range = None;
+        state.selected = Some(anchor);
+        state.extra = ids.into_iter().filter(|id| *id != anchor).collect();
+        state.insert = Some(clip.end(settings.tempo));
+    } else if response.clicked() {
+        state.range = None;
         if ui.input(|i| i.modifiers.command) && state.selected.is_some() {
             // Ctrl+click adds the clip to the selection, or removes it.
             if state.selected == Some(clip.id) {
@@ -2295,16 +2391,29 @@ fn clip_block(
             ));
             ui.close();
         }
-        if ui.button("Duplicate").clicked() {
-            actions.push(Action::DuplicateClip(clip.id));
+        // The menu acts on all selected clips when this clip is one of them.
+        let ids = if state.is_selected(clip.id) {
+            state.selection()
+        } else {
+            vec![clip.id]
+        };
+        let item = |ui: &mut Ui, text: &str, key: &str| {
+            ui.add(Button::new(text).shortcut_text(key)).clicked()
+        };
+        if item(ui, "Duplicate", "Ctrl+D") {
+            actions.push(Action::DuplicateClips(ids.clone()));
             ui.close();
         }
-        if ui.button("Copy").clicked() {
-            actions.push(Action::CopyClip(clip.id));
+        if item(ui, "Copy", "Ctrl+C") {
+            actions.push(Action::CopyClips(ids.clone()));
             ui.close();
         }
-        if ui.button("Delete").clicked() {
-            actions.push(Action::DeleteClip(clip.id));
+        if item(ui, "Cut", "Ctrl+X") {
+            actions.push(Action::CutClips(ids.clone()));
+            ui.close();
+        }
+        if item(ui, "Delete", "Delete") {
+            actions.push(Action::DeleteClips(ids));
             ui.close();
         }
         ui.separator();
@@ -2362,6 +2471,21 @@ fn clip_block(
             }
         }
     });
+}
+
+/// Give the clips of `track` from the clip `from` to the clip `to` (both
+/// included) in time order, or `None` if one of them is not on the track.
+fn clips_between(track: &TrackModel, from: ClipId, to: ClipId) -> Option<Vec<ClipId>> {
+    let start_of = |id: ClipId| track.clips.iter().find(|c| c.id == id).map(|c| c.start());
+    let (a, b) = (start_of(from)?, start_of(to)?);
+    let (low, high) = (a.min(b), a.max(b));
+    let mut clips: Vec<&TimelineClip> = track
+        .clips
+        .iter()
+        .filter(|c| (low..=high).contains(&c.start()))
+        .collect();
+    clips.sort_by(|x, y| x.start().total_cmp(&y.start()));
+    Some(clips.into_iter().map(|c| c.id).collect())
 }
 
 /// Draw the content of a clip: the waveform overview of audio in memory, or the MIDI notes.
@@ -2487,6 +2611,136 @@ fn draw_content(
     }
 }
 
+/// A drag on an empty place of a row: it selects a time range (Shift: over
+/// more tracks), or with Ctrl the clips in a box.
+fn row_select_drag(
+    ui: &Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    row: &egui::Response,
+    index: usize,
+) {
+    let signature = controller.settings().time_signature;
+    let press = ui.input(|input| input.pointer.press_origin());
+    if row.drag_started()
+        && let Some(origin) = press.or_else(|| row.interact_pointer_pos())
+    {
+        state.row_drag = Some(RowDrag {
+            row: index,
+            tick: state.snapped(state.tick_of(origin.x), signature),
+            origin,
+            band: ui.input(|input| input.modifiers.command),
+        });
+    }
+    let Some(drag) = state.row_drag.filter(|drag| drag.row == index) else {
+        return;
+    };
+    if row.dragged()
+        && let Some(pointer) = row.interact_pointer_pos()
+    {
+        if drag.band {
+            let band = Rect::from_two_pos(drag.origin, pointer);
+            let ids = clips_in_box(controller, state, band);
+            state.range = None;
+            state.selected = ids.first().copied();
+            state.extra = ids.iter().skip(1).copied().collect();
+            let stroke = ui.visuals().selection.stroke;
+            ui.painter().with_clip_rect(state.timeline).rect_stroke(
+                band,
+                0.0,
+                stroke,
+                StrokeKind::Inside,
+            );
+        } else {
+            let shift = ui.input(|input| input.modifiers.shift);
+            let tick = state.snapped(state.tick_of(pointer.x), signature);
+            state.range = drag_range(controller, state, drag, pointer.y, tick, shift);
+            state.selected = None;
+            state.extra.clear();
+        }
+    }
+    if row.drag_stopped() {
+        state.row_drag = None;
+        if let Some(range) = &state.range {
+            state.insert = Some(range.start);
+            state.selected_track = range.tracks.first().copied();
+        }
+    }
+}
+
+/// Give the time range of a row drag from its press to `tick` at the height
+/// `y`. Without `shift` the range has only the track of the press. Gives
+/// `None` for an empty range.
+fn drag_range(
+    controller: &Controller,
+    state: &ArrangementUi,
+    drag: RowDrag,
+    y: f32,
+    tick: f64,
+    shift: bool,
+) -> Option<TimeRange> {
+    let project = controller.project();
+    let last = state.rows.len().checked_sub(1)?;
+    let pointer_row = state
+        .rows
+        .iter()
+        .position(|(_, rect)| rect.height() > 0.0 && rect.y_range().contains(y))
+        .unwrap_or(if y < state.timeline.top() { 0 } else { last });
+    let (first, last) = if shift {
+        (drag.row.min(pointer_row), drag.row.max(pointer_row))
+    } else {
+        (drag.row, drag.row)
+    };
+    let tracks: Vec<TrackId> = state.rows[first..=last.min(state.rows.len() - 1)]
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !project.is_hidden(*id))
+        .collect();
+    let (start, end) = (drag.tick.min(tick), drag.tick.max(tick));
+    (end > start && !tracks.is_empty()).then_some(TimeRange { tracks, start, end })
+}
+
+/// Give the clips that a box on the timeline touches, in the track order.
+fn clips_in_box(controller: &Controller, state: &ArrangementUi, band: Rect) -> Vec<ClipId> {
+    let project = controller.project();
+    let tempo = controller.settings().tempo;
+    let mut ids = Vec::new();
+    for (index, track) in project.tracks().iter().enumerate() {
+        let row = row_timeline_rect(state, index);
+        if project.is_hidden(track.id) || !row.y_range().intersects(band.y_range()) {
+            continue;
+        }
+        for clip in &track.clips {
+            let (left, right) = (state.x_of(clip.start()), state.x_of(clip.end(tempo)));
+            if left <= band.right() && right >= band.left() {
+                ids.push(clip.id);
+            }
+        }
+    }
+    ids
+}
+
+/// Draw the time selection: a light box on each of its tracks.
+fn draw_range(ui: &Ui, controller: &Controller, state: &ArrangementUi) {
+    let Some(range) = &state.range else {
+        return;
+    };
+    let painter = ui.painter().with_clip_rect(state.timeline);
+    let selection = ui.visuals().selection;
+    for (index, track) in controller.project().tracks().iter().enumerate() {
+        if !range.tracks.contains(&track.id) {
+            continue;
+        }
+        let row = row_timeline_rect(state, index);
+        let rect = Rect::from_x_y_ranges(
+            state.x_of(range.start)..=state.x_of(range.end),
+            row.y_range(),
+        );
+        painter.rect_filled(rect, 0.0, selection.bg_fill.gamma_multiply(0.3));
+        painter.rect_stroke(rect, 0.0, selection.stroke, StrokeKind::Inside);
+    }
+}
+
 /// Draw the clip at its new place while a drag is in progress.
 /// Draw a new MIDI clip with a drag on an empty row in Draw mode: show the
 /// clip while the drag runs and make it at the release.
@@ -2604,13 +2858,14 @@ fn keyboard(
         return;
     }
     let settings = controller.settings();
-    let (delete, duplicate, copy, paste, split, consolidate) = ui.input(|input| {
+    let (delete, duplicate, copy, cut, paste, split, consolidate) = ui.input(|input| {
         let command = input.modifiers.command;
         let plain = !input.modifiers.any();
         (
             input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
             command && input.key_pressed(Key::D),
             command && input.key_pressed(Key::C),
+            command && input.key_pressed(Key::X),
             command && input.key_pressed(Key::V),
             (command && input.key_pressed(Key::E))
                 || (plain && !keyboard_piano && input.key_pressed(Key::S)),
@@ -2621,7 +2876,63 @@ fn keyboard(
         actions.extend(state.lanes.take_delete());
         return;
     }
-    if !state.extra.is_empty() {
+    if ui.input(|input| input.key_pressed(Key::Escape)) {
+        state.clear_selection();
+    }
+    let (insert_clip, insert_time) = ui.input(|input| {
+        let insert = input.key_pressed(Key::Insert);
+        (
+            insert && !input.modifiers.any(),
+            insert && input.modifiers.matches_exact(egui::Modifiers::SHIFT),
+        )
+    });
+    let at = state.paste_position(settings.position);
+    let signature = settings.time_signature;
+    if insert_time {
+        // Silence of the time selection, else one bar at the insert marker.
+        let (tracks, start, end) = match &state.range {
+            Some(range) => (range.tracks.clone(), range.start, range.end),
+            None => {
+                let bar = f64::from(signature.ticks_per_bar());
+                (state.selected_track.into_iter().collect(), at, at + bar)
+            }
+        };
+        actions.push(Action::Range(RangeEdit::InsertTime, tracks, start, end));
+    }
+    if insert_clip
+        && let Some(track) = state.selected_track
+        && controller
+            .project()
+            .track(track)
+            .is_some_and(|t| t.is_midi())
+    {
+        actions.push(Action::InsertTimelineMidiClip(
+            track,
+            at,
+            state.new_clip_length(signature),
+        ));
+    }
+    if let Some(range) = &state.range {
+        let edit = if delete {
+            Some(RangeEdit::Delete)
+        } else if duplicate {
+            Some(RangeEdit::Duplicate)
+        } else if copy {
+            Some(RangeEdit::Copy)
+        } else if cut {
+            Some(RangeEdit::Cut)
+        } else {
+            None
+        };
+        if let Some(edit) = edit {
+            actions.push(Action::Range(
+                edit,
+                range.tracks.clone(),
+                range.start,
+                range.end,
+            ));
+        }
+    } else if !state.extra.is_empty() {
         if delete {
             actions.push(Action::DeleteClips(state.selection()));
         }
@@ -2636,10 +2947,15 @@ fn keyboard(
             actions.push(Action::DuplicateClip(clip));
         }
     }
-    if let Some(clip) = state.selected {
+    if state.range.is_none() && state.selected.is_some() {
         if copy {
-            actions.push(Action::CopyClip(clip));
+            actions.push(Action::CopyClips(state.selection()));
         }
+        if cut {
+            actions.push(Action::CutClips(state.selection()));
+        }
+    }
+    if let Some(clip) = state.selected {
         if split {
             actions.push(Action::SplitClip(clip, settings.position));
         }
@@ -2670,10 +2986,81 @@ mod tests {
         // A click on a clip from 0 to 1920 puts the insert position at its end.
         state.insert = Some(1920.0);
         assert_eq!(state.paste_position(0.0), 1920.0);
-        // The pasted clip is selected, and the next paste goes after it.
-        state.select_pasted(TrackId(1), ClipId(7), 1920.0, 3840.0);
+        // The pasted clips are selected, and the next paste goes after them.
+        state.select_pasted(&[
+            (TrackId(1), ClipId(7), 1920.0, 3840.0),
+            (TrackId(2), ClipId(8), 1920.0, 5760.0),
+        ]);
         assert_eq!(state.selected, Some(ClipId(7)));
-        assert_eq!(state.paste_position(0.0), 3840.0);
+        assert_eq!(state.extra, [ClipId(8)]);
+        assert_eq!(state.paste_position(0.0), 5760.0);
+    }
+
+    /// Give a controller with three MIDI tracks and an arrangement state
+    /// with rows of 50 points from the top 100, and one clip per bar on
+    /// the first track.
+    fn three_rows() -> (Controller, ArrangementUi, Vec<TrackId>, Vec<ClipId>) {
+        use crate::controller::{NewTrack, offline_controller};
+        let mut controller = offline_controller();
+        let tracks: Vec<TrackId> = (0..3)
+            .map(|_| controller.add_track(NewTrack::Midi(None), None).unwrap())
+            .collect();
+        let clips: Vec<ClipId> = (0..3)
+            .map(|bar| {
+                controller
+                    .insert_timeline_midi_clip(tracks[0], f64::from(bar) * 1_920.0, 960.0)
+                    .unwrap()
+            })
+            .collect();
+        let rows = tracks
+            .iter()
+            .enumerate()
+            .map(|(row, id)| {
+                let top = 100.0 + 50.0 * row as f32;
+                (*id, Rect::from_x_y_ranges(0.0..=1_000.0, top..=top + 50.0))
+            })
+            .collect();
+        let state = ArrangementUi {
+            timeline: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1_000.0, 250.0)),
+            rows,
+            ..ArrangementUi::default()
+        };
+        (controller, state, tracks, clips)
+    }
+
+    #[test]
+    fn row_drag_selects_one_track_or_more_with_shift() {
+        let (controller, state, tracks, _) = three_rows();
+        let drag = RowDrag {
+            row: 0,
+            tick: 1_920.0,
+            origin: Pos2::new(10.0, 120.0),
+            band: false,
+        };
+        // A drag to the third row without Shift keeps the first track.
+        let range = drag_range(&controller, &state, drag, 220.0, 960.0, false).unwrap();
+        assert_eq!(range.tracks, [tracks[0]]);
+        assert_eq!(
+            (range.start, range.end),
+            (960.0, 1_920.0),
+            "the ends are sorted"
+        );
+        let range = drag_range(&controller, &state, drag, 220.0, 3_840.0, true).unwrap();
+        assert_eq!(range.tracks, tracks);
+        assert!(drag_range(&controller, &state, drag, 120.0, 1_920.0, false).is_none());
+    }
+
+    #[test]
+    fn shift_click_selects_the_clips_between_on_one_track() {
+        let (controller, _, tracks, clips) = three_rows();
+        let track = controller.project().track(tracks[0]).unwrap();
+        assert_eq!(clips_between(track, clips[2], clips[0]).unwrap(), clips);
+        assert_eq!(
+            clips_between(track, clips[1], clips[2]).unwrap(),
+            [clips[1], clips[2]]
+        );
+        let other = controller.project().track(tracks[1]).unwrap();
+        assert!(clips_between(other, clips[0], clips[1]).is_none());
     }
 
     #[test]

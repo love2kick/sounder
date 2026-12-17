@@ -337,9 +337,11 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Copy(id) => controller.copy_clip(id),
         ConsoleCommand::Paste(track, position) => {
             let at = position.ticks(controller.settings().time_signature);
-            controller
-                .paste_clip(track, at)
-                .map(|copy| say!("New clip {copy}."))
+            controller.paste_clip(track, at).map(|copies| {
+                for copy in copies {
+                    say!("New clip {copy}.");
+                }
+            })
         }
         ConsoleCommand::Delete(id) => controller.delete_clip(id),
         ConsoleCommand::ClipLoop(id, bars) => {

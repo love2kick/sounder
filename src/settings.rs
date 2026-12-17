@@ -45,6 +45,13 @@ pub enum DetailTab {
     Clip,
 }
 
+/// The frame rates of the window while the transport plays, in frames per second.
+pub const PLAY_FRAME_RATES: [u32; 3] = [60, 30, 20];
+
+/// The default frame rate of the window while the transport plays: half of
+/// the screen rate, with half of the drawing work.
+pub const DEFAULT_PLAY_FRAME_RATE: u32 = 30;
+
 /// The user settings. Each value has a default, so an old file with fewer
 /// values still loads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +98,9 @@ pub struct Settings {
     pub side_by_side: bool,
     /// Tells if the clip editor opens the clip of a slot recording when the recording ends.
     pub open_recorded_clip: bool,
+    /// The frames per second of the window while the transport plays (see
+    /// [`PLAY_FRAME_RATES`]). A lower rate uses less CPU.
+    pub play_frame_rate: u32,
     /// Tells if a click on a step of the step view plays the pad.
     pub play_steps: bool,
     /// The height of the lane under the notes of the clip editor in points.
@@ -155,6 +165,7 @@ impl Default for Settings {
             detail_tab: DetailTab::Devices,
             side_by_side: false,
             open_recorded_clip: true,
+            play_frame_rate: DEFAULT_PLAY_FRAME_RATE,
             play_steps: true,
             lane_height: DEFAULT_LANE_HEIGHT,
             show_browser: true,
@@ -324,6 +335,7 @@ mod tests {
             detail_tab: DetailTab::Clip,
             side_by_side: true,
             open_recorded_clip: false,
+            play_frame_rate: 60,
             play_steps: false,
             user_folders: vec!["/music/samples".into()],
             favorites: vec!["effect:eq".into()],

@@ -71,9 +71,13 @@ Quick start:
 - Use racks for parallel chains with macros: "Audio effect rack", "MIDI
   effect rack" and "Instrument rack" in the browser, or Ctrl+G on a selected
   device. A drum pad can have its own effect chain.
-- Click a device box to select it: Delete, Ctrl+D, Ctrl+C and Ctrl+V remove,
-  duplicate, copy and paste it. Drag the name of a device to move it (Ctrl:
-  copy), also to a track header.
+- Click a device box to select it: Delete, Ctrl+D, Ctrl+C, Ctrl+X and Ctrl+V
+  remove, duplicate, copy, cut and paste it. Drag the name of a device to move
+  it (Ctrl: copy), also to a track header or a clip slot.
+- In the Arrangement view, drag on an empty part of a track to select a time
+  range (Shift: more tracks). Ctrl+C, Ctrl+X, Ctrl+D and Delete act on the
+  range or on the selected clips. Ctrl+V pastes at the insert marker, and
+  "Clipboard: …" in the status bar shows the copy.
 - The browser at the left (Ctrl+Alt+B, search with Ctrl+F) has all
   instruments, effects, plugins, presets, drum kits and samples. Double-click
   an item or drag it to a track, a chain, a slot or a pad. Add your sample
@@ -1067,6 +1071,7 @@ for the engine without an audio device.
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `src/controller/load.rs` | CPU load of the engine and of each track    |
+| `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |

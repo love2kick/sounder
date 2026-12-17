@@ -92,10 +92,14 @@ pub enum Action {
     SplitClip(ClipId, f64),
     /// Put a copy of a timeline clip directly after it.
     DuplicateClip(ClipId),
-    /// Copy a timeline clip.
-    CopyClip(ClipId),
-    /// Put the copied clip on a track at a position in ticks.
+    /// Copy timeline clips with their tracks and distances.
+    CopyClips(Vec<ClipId>),
+    /// Copy timeline clips and remove them.
+    CutClips(Vec<ClipId>),
+    /// Put the copied clips on a track (and the tracks below it) at a position in ticks.
     PasteClip(TrackId, f64),
+    /// An edit of a time range on tracks, from a start to an end in ticks.
+    Range(RangeEdit, Vec<TrackId>, f64, f64),
     /// Remove a timeline clip.
     DeleteClip(ClipId),
     /// Repeat the content of a timeline clip for a length in ticks, or play it one time (`None`).
@@ -330,6 +334,8 @@ pub enum Action {
     DuplicateDevice(DeviceId),
     /// Copy a device for a paste.
     CopyDevice(DeviceId),
+    /// Copy a device for a paste and remove it.
+    CutDevice(DeviceId),
     /// Insert the copied device into the chain of a channel at a position (`None`: the end).
     PasteDevice(ChannelTarget, Option<usize>),
     /// Select a device in the device panel and show its channel.
@@ -566,10 +572,28 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DuplicateClip(id) => {
             controller.duplicate_clip(id)?;
         }
-        Action::CopyClip(id) => controller.copy_clip(id)?,
+        Action::CopyClips(ids) => {
+            controller.copy_clips(&ids)?;
+        }
+        Action::CutClips(ids) => {
+            controller.cut_clips(&ids)?;
+        }
         Action::PasteClip(track, at) => {
             controller.paste_clip(track, at)?;
         }
+        Action::Range(edit, tracks, start, end) => match edit {
+            RangeEdit::Copy => {
+                controller.copy_range(&tracks, start, end)?;
+            }
+            RangeEdit::Cut => {
+                controller.cut_range(&tracks, start, end)?;
+            }
+            RangeEdit::Delete => controller.delete_range(&tracks, start, end),
+            RangeEdit::Duplicate => {
+                controller.duplicate_range(&tracks, start, end)?;
+            }
+            RangeEdit::InsertTime => controller.insert_time(&tracks, start, end - start),
+        },
         Action::DeleteClip(id) => controller.delete_clip(id)?,
         Action::ClipLoop(id, length) => controller.set_clip_loop(id, length)?,
         Action::Warp(id, bpm) => controller.set_warp(id, bpm)?,
@@ -730,6 +754,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.duplicate_device(id)?;
         }
         Action::CopyDevice(id) => controller.copy_device(id)?,
+        Action::CutDevice(id) => {
+            controller.cut_device(id)?;
+        }
         Action::PasteDevice(target, position) => {
             controller.paste_device(target, position)?;
         }
@@ -976,6 +1003,21 @@ impl RoutingAction {
             Self::Unfreeze(track) => controller.unfreeze(track),
         }
     }
+}
+
+/// An edit of a time range in the Arrangement view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeEdit {
+    /// Copy the clips in the range.
+    Copy,
+    /// Copy the clips in the range and clear the range.
+    Cut,
+    /// Clear the range.
+    Delete,
+    /// Put a copy of the range directly after it.
+    Duplicate,
+    /// Insert silence of the range length at the range start.
+    InsertTime,
 }
 
 /// An audio clip edit, a take edit or a recording setting. See the

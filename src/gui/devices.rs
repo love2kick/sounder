@@ -269,12 +269,13 @@ fn selection_keys(
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
-    let (delete, duplicate, copy, paste, group) = ui.input_mut(|input| {
+    let (delete, duplicate, copy, cut, paste, group) = ui.input_mut(|input| {
         (
             input.consume_key(Modifiers::NONE, Key::Delete)
                 || input.consume_key(Modifiers::NONE, Key::Backspace),
             input.consume_key(Modifiers::COMMAND, Key::D),
             input.consume_key(Modifiers::COMMAND, Key::C),
+            input.consume_key(Modifiers::COMMAND, Key::X),
             input.consume_key(Modifiers::COMMAND, Key::V),
             input.consume_key(Modifiers::COMMAND, Key::G),
         )
@@ -292,6 +293,9 @@ fn selection_keys(
             }
             if copy {
                 actions.push(Action::CopyDevice(id));
+            }
+            if cut {
+                actions.push(Action::CutDevice(id));
             }
             if paste && controller.has_copied_device() {
                 let after = devices.iter().position(|d| d.id == id).map(|p| p + 1);

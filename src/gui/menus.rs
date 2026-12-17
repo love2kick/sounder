@@ -502,6 +502,10 @@ pub fn device_menu(
         actions.push(Action::CopyDevice(id));
         ui.close();
     }
+    if ui.button("Cut (Ctrl+X)").clicked() {
+        actions.push(Action::CutDevice(id));
+        ui.close();
+    }
     if ui
         .add_enabled(
             controller.has_copied_device(),

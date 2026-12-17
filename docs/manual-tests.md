@@ -77,7 +77,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-003 Browser
 
-Source: phases 26, 40, 54, 55.
+Source: phases 26, 40, 54, 55, 56.
 
 1. Show the browser (Ctrl+Alt+B). Press Ctrl+F and type `reverb`.
 2. Double-click an effect: it goes to the selected track.
@@ -94,6 +94,7 @@ Source: phases 26, 40, 54, 55.
 11. Drag a device from the chain to the line "User presets: drop a device here" at the top of
     the browser. Type a name.
 12. After a drop, click "Undo" in the message.
+13. Drag a device from the chain onto a clip slot of another track in the Session view.
 
 Expected: each drop puts the item at the drop place. During a drag, all places that take
 the item have a thin frame, the place under the pointer has a strong frame, and the label
@@ -302,7 +303,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48, 54.
+Source: phases 30, 48, 54, 56.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
@@ -311,11 +312,28 @@ Source: phases 30, 48, 54.
 5. Open the groove menu of a MIDI clip and select a groove of the pool.
 6. Put the transport at bar 1. Click a clip at bar 1. Press Ctrl+C, then Ctrl+V twice.
 7. Click an empty place of a row at bar 9. Press Ctrl+V. Use Edit → Paste in the menu bar.
+8. Without the user guide: copy two clips of two tracks (Ctrl+click, Ctrl+C). Click an empty
+   place of another track at bar 9 and press Ctrl+V. Press Ctrl+Z.
+9. Drag on an empty place of a track from bar 2 to bar 4, with Shift over two tracks.
+   Press Ctrl+D, then Delete, then Ctrl+Z. Press Ctrl+X and paste the range at bar 12.
+10. Ctrl+drag a box over three clips. Shift+click the first and the last clip of a track.
+11. Copy a MIDI clip and press Ctrl+V with an audio track selected.
+12. Press Shift+Insert with the insert marker at bar 5. Press Insert on a MIDI track.
+13. Copy a text in another program first, then copy a clip in Sounder and press Ctrl+V.
+    Start Sounder with an empty system clipboard and do the same.
+14. Click "?" next to the view buttons.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
 copy after the selected clip or at the clicked place, selects it, and shows "Pasted at bar
-N". A thin line in the row shows the place of the next paste.
+N". A thin line in the row and a triangle in the ruler show the place of the next paste.
+In step 8 the two clips land on the clicked track and the track below it with the same
+distance, and one Ctrl+Z removes both. In step 9 the range is a light box on two tracks,
+Ctrl+D puts a copy after it, Delete clears it (the clips over its edges are cut).
+"Clipboard: …" in the status bar names the copied clips. Step 11 shows "A MIDI clip needs a
+MIDI track. Select a MIDI track and paste again." Step 12 moves the later clips one bar
+and puts a new MIDI clip. Ctrl+C and Ctrl+V work in both cases of step 13. Step 14 opens
+the Help window at the keys of the view.
 
 Result: date ____ · pass / fail · note ____
 
@@ -642,7 +660,7 @@ Result: date ____ · pass / fail · note ____
 
 ### A-001 Real-time priority and worker threads
 
-Source: phases 13, 52, 54.
+Source: phases 13, 52, 54, 56.
 
 1. Start Sounder on a real audio device. Type `info` in the console (`--console`) or in the
    palette (`> info`).
@@ -651,11 +669,14 @@ Source: phases 13, 52, 54.
 4. Start with `SOUNDER_FRAME_STATS=5` and look at the frame times in the log.
 5. Stop the transport. Select a MIDI track with the synth, so its panel shows. Do nothing
    for 10 s and look at Sounder in `top`.
+6. Play the demo in the Arrangement view for 10 s and look at Sounder in `top -H`. Set
+   Settings → Play frame rate to 60 fps and do it again.
 
 Expected: `info` shows "Real-time: on". No dropout in steps 2 and 3. Write which worker
 setting gives fewer dropouts. The frame time stays under 16 ms. In step 5 the log shows
 about 4 frames per second, and Sounder uses less than 3 % of a core plus the audio thread
-(the "CPU" figure of the status bar).
+(the "CPU" figure of the status bar). In step 6 the window thread uses about half of the
+CPU at 30 fps than at 60 fps, and the play head moves without jumps.
 
 Result: date ____ · pass / fail · note ____
 

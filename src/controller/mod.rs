@@ -33,6 +33,7 @@ use crate::midi_io::MidiIo;
 
 mod automation;
 mod browser;
+mod clipboard;
 mod clips;
 mod control;
 mod devices;
@@ -58,6 +59,7 @@ mod tracks;
 
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;
+pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;
 pub use devices::DeviceChoice;
 pub use drop_plan::DropPlan;

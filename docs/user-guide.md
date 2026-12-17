@@ -151,6 +151,16 @@ The Edit menu next to the File menu has Undo, Redo, Copy, Paste, Duplicate,
 Select all and Delete. Each item does the same as its key, for the place in
 "Edit keys".
 
+"Clipboard: …" in the status bar shows the copied clips and the copied
+device, for example "Clipboard: 2 clips (4 bars) · EQ". Ctrl+V pastes the
+clips in the Arrangement view and the device in a device chain. A copy or a
+cut in Sounder also puts a short text ("Sounder: …") on the clipboard of the
+system: the window system sends Ctrl+V to a program only while that
+clipboard has content.
+
+The "?" button next to the view buttons (Session, Arrangement, Mixer) opens
+the Help window at the keys of the view.
+
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
 and the armed track that the keys play. Click it, or press Ctrl+Shift+K, to
@@ -654,11 +664,23 @@ Mouse:
 - Click the ruler to go to a position. Drag on the ruler to set the loop range
   in full bars (this turns the loop on).
 - Ctrl+click a clip to add it to the selection. A drag, Delete and Ctrl+D act
-  on all selected clips.
+  on all selected clips. Shift+click a clip to select all clips from the
+  selected clip to this clip on the same track.
+- Drag on an empty part of a track to select a time range. The range shows
+  as a light box. Hold Shift during the drag to select the range on more
+  tracks. Delete clears the range, Ctrl+C copies the clips in it, Ctrl+X cuts
+  them, Ctrl+D puts a copy of the range directly after it. Esc clears the
+  selection.
+- Ctrl+drag on an empty part of the tracks to select the clips in a box.
+- Click an empty part of a track to set the insert marker: a thin line in the
+  track and a small triangle in the ruler. Paste and Insert use it.
 - Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
   track: the tracks of a folded group do not show.
-- Right-click a clip: "Split here", "Duplicate", "Copy", "Delete".
-  Right-click an empty part of a track: "Paste here (bar N)".
+- Right-click a clip: "Split here", "Duplicate", "Copy", "Cut", "Delete".
+  The menu shows the key of each item. With more selected clips, the items
+  act on all of them.
+  Right-click an empty part of a track: "Paste here (bar N)", "Insert silence
+  here (1 bar)" and, on a MIDI track, "Insert MIDI clip here".
 - Double-click an empty part of a track to go to that position.
 - Drop audio files on an audio track to put them there as new clips.
 - Mouse wheel: scroll the tracks. Shift and the wheel: scroll the time.
@@ -668,9 +690,13 @@ Keys (when no text field has the focus):
 
 | Key             | Function                                                       |
 |-----------------|----------------------------------------------------------------|
-| Delete, Backspace | Remove the selected clip.                                    |
-| Ctrl+D          | Put a copy of the selected clip directly after it.             |
-| Ctrl+C, Ctrl+V  | Copy the selected clip. Paste it at the insert position: after the last clicked clip, or at the last click on an empty part of a track (a thin line shows it). Without a click, at the play position. The copy is selected, and the next paste goes after it. |
+| Delete, Backspace | Remove the selected clips, or clear the time selection.      |
+| Ctrl+D          | Put a copy of the selected clips (or of the time selection) directly after them. |
+| Ctrl+C, Ctrl+X  | Copy or cut the selected clips, or the clips in the time selection. The copy keeps the tracks and the distances of the clips. |
+| Ctrl+V          | Paste at the insert marker: after the last clicked clip, or at the last click on an empty part of a track. Without a click, at the play position. The clips of the first copied track go to the selected track, the other clips to the tracks below it. The copy is selected, and the next paste goes after it. A MIDI clip needs a MIDI track, an audio clip an audio track: else a message tells what to select. |
+| Insert          | Put a new MIDI clip at the insert marker of the selected MIDI track. |
+| Shift+Insert    | Insert silence: the length of the time selection at its start, or one bar at the insert marker of the selected track. The later clips move, a clip over the place is cut. |
+| Esc             | Clear the clip selection and the time selection.               |
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
 
@@ -1619,6 +1645,7 @@ selection, then the keys go to the views again):
 | Delete   | Remove the device. For a selected instrument: remove the instrument. |
 | Ctrl+D   | Put a copy of the device directly after it.                       |
 | Ctrl+C   | Copy the device with its values (and the plugin state).           |
+| Ctrl+X   | Cut the device: copy it and remove it.                            |
 | Ctrl+V   | Paste the copied device after the selected device. Also in another chain or on another track. |
 
 Move and copy devices with the mouse:
@@ -1628,9 +1655,9 @@ Move and copy devices with the mouse:
 - Drop it on the "+" at the end of the chain to move it to the end.
 - Drop it on the instrument box to move it to the chain at the drop line, or
   on a drum pad to move it into the chain of the pad.
-- Drop it on a track header in the Session view or the Arrangement view, or
-  on a mixer strip (also of a return track or the master), to move it to the
-  end of the chain of that channel.
+- Drop it on a track header in the Session view or the Arrangement view, on
+  a clip slot of a track, or on a mixer strip (also of a return track or the
+  master), to move it to the end of the chain of that channel.
 - Hold Ctrl at the drop to make a copy. The device then stays in its place.
 - A device that moves to another channel is a new device with the same values
   and plugin state. Its automation lanes and MIDI learn connections are
@@ -2342,6 +2369,7 @@ window. "Apply" changes the running program and writes the settings file.
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
+| Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. The change applies at once, without "Apply". |
 | Agents                   | "Allow MCP connections" starts the server for AI agents, with the port and the token. "Allow the browser folders" lets agents use the browser folders too. The change applies at once (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). |

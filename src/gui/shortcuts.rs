@@ -438,7 +438,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Delete",
         "Delete the selected clip, or the selected track if no clip is selected",
     ),
-    ("Arrangement", "Ctrl+D", "Duplicate the selected clip"),
+    (
+        "Arrangement",
+        "Ctrl+D",
+        "Duplicate the selected clips or the time selection",
+    ),
     (
         "Arrangement",
         "Ctrl+click",
@@ -456,9 +460,30 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Arrangement",
-        "Ctrl+C, Ctrl+V",
-        "Copy the clip, paste it at the play head",
+        "Ctrl+C, Ctrl+X, Ctrl+V",
+        "Copy or cut the selected clips or the time selection, paste at the insert marker",
     ),
+    (
+        "Arrangement",
+        "Drag on an empty place",
+        "Select a time range (Shift: over more tracks). Delete, Ctrl+C, Ctrl+X and Ctrl+D act on it",
+    ),
+    (
+        "Arrangement",
+        "Ctrl+drag on an empty place",
+        "Select the clips in a box",
+    ),
+    (
+        "Arrangement",
+        "Shift+click",
+        "Select the clips from the selected clip to this clip on one track",
+    ),
+    (
+        "Arrangement",
+        "Insert, Shift+Insert",
+        "Insert a MIDI clip at the insert marker, insert silence (the time selection or one bar)",
+    ),
+    ("Arrangement", "Esc", "Clear the selection"),
     (
         "Arrangement",
         "Ctrl+E or S",

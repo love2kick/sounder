@@ -340,6 +340,19 @@ impl SettingsUi {
             ));
             ui.end_row();
 
+            ui.label("Play frame rate");
+            ui.horizontal(|ui| {
+                for rate in crate::settings::PLAY_FRAME_RATES {
+                    ui.radio_value(&mut self.draft.play_frame_rate, rate, format!("{rate} fps"));
+                }
+            })
+            .response
+            .hint(
+                "The frames per second of the window while the transport plays. A lower rate \
+                 uses less CPU, the play head and the meters move less smoothly.",
+            );
+            ui.end_row();
+
             ui.label("Clip editor");
             ui.vertical(|ui| {
                 ui.checkbox(
