@@ -13,7 +13,8 @@
 //! - `SOUNDER_CLIP` opens a clip in the clip editor: `midi` (the first MIDI
 //!   slot clip on a track without a drum machine), `drums` (the first MIDI
 //!   slot clip on a drum track), `timeline` (the first MIDI clip on the
-//!   timeline) or `<track>:<scene>` (for example `3:1`).
+//!   timeline), `audio` (the first audio clip on the timeline, also selected
+//!   in the Arrangement view) or `<track>:<scene>` (for example `3:1`).
 //! - `SOUNDER_PLAY=1` starts to play: the scene of the slot clip, else the arrangement.
 //! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
 //!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) of the synth of the
@@ -169,11 +170,14 @@ impl Startup {
         match choice {
             "midi" => first_slot(false),
             "drums" => first_slot(true),
-            "timeline" => project.tracks().iter().find_map(|track| {
+            "timeline" | "audio" => project.tracks().iter().find_map(|track| {
                 track
                     .clips
                     .iter()
-                    .find(|c| matches!(c.content, sounder_model::TimelineContent::Midi(_)))
+                    .find(|c| {
+                        matches!(c.content, sounder_model::TimelineContent::Midi(_))
+                            == (choice == "timeline")
+                    })
                     .map(|c| ClipRef::Timeline(c.id))
             }),
             other => {

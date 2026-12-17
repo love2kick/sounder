@@ -21,8 +21,8 @@ use sounder_io::export::{FileType, WavFormat};
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{
-    AutomationTarget, ClipId, GrooveAmounts, HistoryMark, MAX_BARS, Monitor, Note, SlotClip,
-    TimelineContent,
+    AudioTimelineClip, AutomationTarget, ClipId, GrooveAmounts, HistoryMark, MAX_BARS, Monitor,
+    Note, SlotClip, TimelineContent,
 };
 use sounder_plugin::Owner;
 
@@ -596,8 +596,9 @@ fn project_info(c: &Controller) -> Value {
                         "kind": kind,
                         "length_beats": length,
                         "notes": notes,
-                        "warp_bpm": audio.and_then(|a| a.warp),
+                    "warp_bpm": audio.and_then(|a| a.warp),
                         "warp_mode": audio.filter(|a| a.warp.is_some()).map(|a| a.warp_mode.name()),
+                        "warp": audio.map(AudioTimelineClip::warp_text),
                         "state": format!("{:?}", c.slot_state(t.id, scene)).to_lowercase(),
                     }))
                 })
@@ -621,6 +622,7 @@ fn project_info(c: &Controller) -> Value {
                         "notes": notes,
                         "warp_bpm": audio.and_then(|a| a.warp),
                         "warp_mode": audio.filter(|a| a.warp.is_some()).map(|a| a.warp_mode.name()),
+                        "warp": audio.map(AudioTimelineClip::warp_text),
                     })
                 })
                 .collect();
@@ -1155,11 +1157,22 @@ fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String
 
 fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
     let clip = clip_ref(args.clip, args.track, args.scene)?;
-    if args.warp.is_none() && args.bpm.is_none() && args.mode.is_none() {
-        return Err("Give `warp`, `bpm` or `mode`.".into());
+    if args.warp.is_none()
+        && args.bpm.is_none()
+        && args.mode.is_none()
+        && args.bars.is_none()
+        && args.quantize.is_none()
+    {
+        return Err("Give `warp`, `bpm`, `bars`, `mode` or `quantize`.".into());
     }
-    if args.warp == Some(false) && args.bpm.is_some() {
-        return Err("Give `bpm` only with warp on.".into());
+    if args.warp == Some(false) && (args.bpm.is_some() || args.bars.is_some()) {
+        return Err("Give `bpm` or `bars` only with warp on.".into());
+    }
+    if args.bpm.is_some() && args.bars.is_some() {
+        return Err("Give `bpm` or `bars`, not both.".into());
+    }
+    if args.strength.is_some() && args.quantize.is_none() {
+        return Err("Give `strength` only with `quantize`.".into());
     }
     if let Some(mode) = args.mode {
         let mode = match mode {
@@ -1173,6 +1186,15 @@ fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
             ClipRef::Timeline(id) => c.set_warp_mode(id, mode)?,
             ClipRef::Slot(track, scene) => c.set_slot_warp_mode(track, scene, mode)?,
         }
+    }
+    if let Some(bars) = args.bars {
+        let bpm = c.set_warp_bars(clip, bars)?;
+        return quantize(c, clip, &args)
+            .map(|hits| json!({ "warp_bpm": bpm, "quantized_hits": hits }));
+    }
+    if args.quantize.is_some() && args.warp.is_none() && args.bpm.is_none() {
+        let hits = quantize(c, clip, &args)?;
+        return Ok(json!({ "quantized_hits": hits }));
     }
     let warp = match (args.warp, args.bpm) {
         (_, Some(bpm)) => Some(Some(bpm)),
@@ -1192,7 +1214,39 @@ fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
             ClipRef::Slot(track, scene) => c.set_slot_warp(track, scene, bpm)?,
         }
     }
+    if args.quantize.is_some() {
+        let hits = quantize(c, clip, &args)?;
+        return Ok(json!({ "quantized_hits": hits }));
+    }
     Ok(json!("Done."))
+}
+
+/// Run the `quantize` part of `clip_warp`: give the number of hits on the
+/// grid, or `None` without `quantize`.
+fn quantize(
+    c: &mut Controller,
+    clip: ClipRef,
+    args: &ClipWarpArgs,
+) -> Result<Option<usize>, String> {
+    let Some(grid) = args.quantize else {
+        return Ok(None);
+    };
+    let ClipRef::Timeline(id) = clip else {
+        return Err("`quantize` is for timeline clips. Slot clips have no warp markers.".into());
+    };
+    let strength = args.strength.unwrap_or(100.0);
+    if !(0.0..=100.0).contains(&strength) {
+        return Err("`strength` must be 0 to 100.".into());
+    }
+    let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+    let step = match grid {
+        AudioGridArg::Quarter => quarter,
+        AudioGridArg::Eighth => quarter / 2.0,
+        AudioGridArg::Sixteenth => quarter / 4.0,
+        AudioGridArg::ThirtySecond => quarter / 8.0,
+    };
+    c.quantize_audio(id, step, (strength / 100.0) as f32)
+        .map(Some)
 }
 
 fn plugin_restart(c: &mut Controller, args: PluginRestartArgs) -> Result<Value, String> {
@@ -1727,6 +1781,50 @@ mod tests {
         assert_eq!(agent.log().count(), LOG_LINES);
         // Before phase 73 the status bar showed the log length: 20.
         assert_eq!(agent.calls(), LOG_LINES + 5);
+    }
+
+    #[test]
+    fn clip_warp_sets_bars_and_quantizes_a_timeline_clip() {
+        use sounder_model::{ClipModel, ClipParams, ClipSource};
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        // Four seconds with a click a little after each beat of 120 BPM.
+        let mut samples = vec![0.0_f32; 192_000];
+        for beat in 0..8 {
+            let at = beat * 24_000 + if beat > 0 { 900 } else { 0 };
+            for (i, sample) in samples[at..at + 200].iter_mut().enumerate() {
+                *sample = 0.9 * (-(i as f32) / 40.0).exp();
+            }
+        }
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![samples]);
+        let id = c.add_audio_clip_for_test(ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: ClipParams::full(192_000, 0.0, 48_000.0),
+        });
+        let args = json!({ "clip": id.0, "bars": 2.0, "quantize": "1/4", "strength": 100.0 });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        let Answer::Json(answer) = answer else {
+            panic!("clip_warp gives JSON: {answer:?}");
+        };
+        assert_eq!(answer["result"]["warp_bpm"], 120.0, "{answer}");
+        assert_eq!(answer["result"]["quantized_hits"], 7);
+        let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
+            panic!("project_info gives JSON");
+        };
+        assert_eq!(
+            info["tracks"][0]["clips"][0]["warp"],
+            "Warp 120.0 BPM, Beats"
+        );
+        let args = json!({ "clip": id.0, "warp": false, "bars": 2.0 });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+        let args = json!({ "clip": id.0, "strength": 50.0 });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+        let args = json!({ "clip": id.0, "quantize": "1/16", "strength": 150.0 });
+        let answer = call(&mut agent, &mut c, "clip_warp", args);
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
     }
 
     #[test]

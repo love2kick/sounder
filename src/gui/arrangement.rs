@@ -44,8 +44,8 @@ use sounder_core::time::{
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AudioTimelineClip, AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts,
-    Quantization, TimelineClip, TimelineContent, TrackModel, WarpMode,
+    AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts, Quantization, TimelineClip,
+    TimelineContent, TrackModel,
 };
 
 use super::actions::{Action, EditAction, RangeEdit};
@@ -442,6 +442,13 @@ impl ArrangementUi {
     /// The selected clip on the timeline, or `None`.
     pub fn selected_clip(&self) -> Option<ClipId> {
         self.selected
+    }
+
+    /// Select the clip `id` alone, as a click on it does.
+    pub fn select_clip(&mut self, id: ClipId) {
+        self.selected = Some(id);
+        self.extra.clear();
+        self.range = None;
     }
 
     /// Tell if the views scroll with the play position ("Follow").
@@ -1094,47 +1101,41 @@ fn selected_clip_controls(
         actions.push(Action::ClipLoop(clip.id, looped.then_some(length)));
     }
     if let TimelineContent::Audio(audio) = &clip.content {
-        let mut warp = audio.warp.is_some();
-        let mut bpm = audio.warp.unwrap_or(tempo);
-        let changed = ui
-            .checkbox(&mut warp, "Warp")
-            .hint("Follow the project tempo. Set the original tempo of the file.")
-            .changed();
-        let bpm_changed = ui
-            .add_enabled(
-                warp,
-                DragValue::new(&mut bpm)
-                    .range(20.0..=999.0)
-                    .speed(0.1)
-                    .fixed_decimals(1)
-                    .suffix(" BPM"),
-            )
-            .hint("The original tempo of the file")
-            .changed();
-        let half = ui
-            .add_enabled(warp, egui::Button::new("÷2").small())
-            .hint("Half the original tempo: the clip plays two times as long")
-            .clicked();
-        let double = ui
-            .add_enabled(warp, egui::Button::new("×2").small())
-            .hint("Double the original tempo: the clip plays half as long")
-            .clicked();
-        if changed && warp {
-            actions.push(Action::WarpOn(clip.id));
-        } else if changed || (warp && bpm_changed) {
-            actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
-        } else if let Some(factor) = warp_factor(half, double) {
-            actions.push(Action::Warp(
-                clip.id,
-                Some((bpm * factor).clamp(20.0, 999.0)),
-            ));
+        // All settings of the audio clip are in the panel of the Clip tab.
+        let rendering =
+            super::audio_panel::rendering(controller, ClipRef::Timeline(clip.id), audio);
+        let line = super::audio_panel::warp_line(audio, rendering);
+        if ui
+            .link(line)
+            .hint("Open the clip settings in the Clip tab (Ctrl+Shift+W). W turns warp on or off.")
+            .clicked()
+        {
+            actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
         }
-        if audio.needs_render() && !audio.is_rendered(&controller.clip_tempo(audio, clip.start())) {
+        if rendering {
             ui.spinner()
                 .hint("The render for the tempo and the settings is in progress");
         }
-        audio_controls(ui, clip.id, audio, actions);
     }
+}
+
+/// Give the actions that turn warp of the audio clips in `ids` on or off:
+/// on if the first audio clip has no warp, else off.
+pub(super) fn warp_toggle(controller: &Controller, ids: &[ClipId]) -> Vec<Action> {
+    let audio: Vec<(ClipId, bool)> = ids
+        .iter()
+        .filter_map(|id| match &controller.project().clip(*id)?.1.content {
+            TimelineContent::Audio(audio) => Some((*id, audio.warp.is_some())),
+            TimelineContent::Midi(_) => None,
+        })
+        .collect();
+    let Some(&(_, warped)) = audio.first() else {
+        return Vec::new();
+    };
+    audio
+        .into_iter()
+        .map(|(id, _)| super::audio_panel::warp_action(ClipRef::Timeline(id), !warped))
+        .collect()
 }
 
 /// Give the factor of the ÷2 and ×2 buttons of the original tempo, or `None`.
@@ -1145,109 +1146,6 @@ pub(super) fn warp_factor(half: bool, double: bool) -> Option<f64> {
         Some(2.0)
     } else {
         None
-    }
-}
-
-/// The controls of an audio clip: warp mode, gain, transpose, reverse and fades.
-fn audio_controls(ui: &mut Ui, id: ClipId, audio: &AudioTimelineClip, actions: &mut Vec<Action>) {
-    let mut mode = audio.warp_mode;
-    egui::ComboBox::from_id_salt("warp mode")
-        .selected_text(mode.name())
-        .width(80.0)
-        .show_ui(ui, |ui| {
-            for choice in WarpMode::ALL {
-                ui.selectable_value(&mut mode, choice, choice.name());
-            }
-        })
-        .response
-        .hint("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
-    if mode != audio.warp_mode {
-        actions.push(Action::Edit(EditAction::WarpMode(id, mode)));
-    }
-    if ui
-        .button("Tempo?")
-        .hint("Find the tempo of the audio and turn warp on with it")
-        .clicked()
-    {
-        actions.push(Action::Edit(EditAction::DetectTempo(id)));
-    }
-    let params = audio.clip.params;
-    let rate = audio.clip.sample_rate as f32;
-    let mut db = sounder_core::level::gain_to_db(params.gain);
-    let gain = ui
-        .add(
-            DragValue::new(&mut db)
-                .range(-70.0..=24.0)
-                .speed(0.1)
-                .fixed_decimals(1)
-                .suffix(" dB"),
-        )
-        .hint("Clip gain");
-    if gain.drag_stopped() || gain.lost_focus() {
-        actions.push(Action::Edit(EditAction::Gain(id, db)));
-    }
-    let mut semitones = audio.transpose;
-    let transpose = ui
-        .add(
-            DragValue::new(&mut semitones)
-                .range(-48.0..=48.0)
-                .speed(0.1)
-                .fixed_decimals(0)
-                .suffix(" st"),
-        )
-        .hint("Transpose in semitones. The audio renders again in the background.");
-    if (transpose.drag_stopped() || transpose.lost_focus()) && semitones.round() != audio.transpose
-    {
-        actions.push(Action::Edit(EditAction::Transpose(id, semitones.round())));
-    }
-    let mut reverse = params.reverse;
-    if ui
-        .checkbox(&mut reverse, "Rev")
-        .hint("Play the clip backwards")
-        .changed()
-    {
-        actions.push(Action::Edit(EditAction::Reverse(id, reverse)));
-    }
-    let ms = |frames: u32| frames as f32 / rate * 1_000.0;
-    let (mut fade_in, mut fade_out) = (ms(params.fade_in), ms(params.fade_out));
-    let a = ui
-        .add(
-            DragValue::new(&mut fade_in)
-                .range(0.0..=10_000.0)
-                .speed(1.0)
-                .fixed_decimals(0)
-                .prefix("in ")
-                .suffix(" ms"),
-        )
-        .hint("Fade at the clip start");
-    let b = ui
-        .add(
-            DragValue::new(&mut fade_out)
-                .range(0.0..=10_000.0)
-                .speed(1.0)
-                .fixed_decimals(0)
-                .prefix("out ")
-                .suffix(" ms"),
-        )
-        .hint("Fade at the clip end");
-    if a.drag_stopped() || a.lost_focus() || b.drag_stopped() || b.lost_focus() {
-        actions.push(Action::Edit(EditAction::Fades(id, fade_in, fade_out)));
-    }
-    if params.looped {
-        let mut seam = ms(params.seam_fade);
-        let response = ui
-            .add(
-                DragValue::new(&mut seam)
-                    .range(0.0..=1_000.0)
-                    .speed(0.5)
-                    .fixed_decimals(0)
-                    .prefix("seam ")
-                    .suffix(" ms"),
-            )
-            .hint("Crossfade at the loop seam into the audio before the loop start");
-        if response.drag_stopped() || response.lost_focus() {
-            actions.push(Action::Edit(EditAction::SeamFade(id, seam)));
-        }
     }
 }
 
@@ -2698,24 +2596,33 @@ fn clip_block(
         super::session::warp_mark(&painter.with_clip_rect(visible), corner, ink);
     }
 
-    let response = ui
-        .interact(
-            visible,
-            Id::unique(("timeline clip", clip.id)),
-            Sense::click_and_drag(),
-        )
-        .hint(format!(
-            "{} {}: {} to {}{}",
-            clip.id,
-            clip.name,
-            MusicalPosition::from_ticks(clip.start(), signature),
-            MusicalPosition::from_ticks(clip.end(tempo), signature),
-            if stream_warp {
-                format!(". {}", super::session::STREAM_WARP_HINT)
-            } else {
-                String::new()
-            }
-        ));
+    let response = ui.interact(
+        visible,
+        Id::unique(("timeline clip", clip.id)),
+        Sense::click_and_drag(),
+    );
+    // The hover text with the warp of an audio clip. The render state needs
+    // the tempo map: only the clip under the pointer asks for it.
+    let warp = match &clip.content {
+        TimelineContent::Audio(audio) if response.hovered() => {
+            let rendering =
+                super::audio_panel::rendering(controller, ClipRef::Timeline(clip.id), audio);
+            format!(". {}", super::audio_panel::warp_line(audio, rendering))
+        }
+        _ => String::new(),
+    };
+    let response = response.hint(format!(
+        "{} {}: {} to {}{warp}{}",
+        clip.id,
+        clip.name,
+        MusicalPosition::from_ticks(clip.start(), signature),
+        MusicalPosition::from_ticks(clip.end(tempo), signature),
+        if stream_warp {
+            format!(". {}", super::session::STREAM_WARP_HINT)
+        } else {
+            String::new()
+        }
+    ));
     let edge_at = |p: Pos2| {
         if p.x - rect.left() < EDGE_WIDTH {
             DragKind::TrimStart
@@ -2908,9 +2815,9 @@ fn clip_block(
         }
         if item(ui, "Delete", "Delete") {
             actions.push(if state.ripple {
-                Action::RippleDeleteClips(ids)
+                Action::RippleDeleteClips(ids.clone())
             } else {
-                Action::DeleteClips(ids)
+                Action::DeleteClips(ids.clone())
             });
             ui.close();
         }
@@ -2928,11 +2835,52 @@ fn clip_block(
             let action = EditAction::Consolidate(track.id, clip.start(), clip.end(tempo));
             edit(actions, ui, action);
         }
-        if !is_midi {
-            if ui.button("Edit warp markers…").clicked() {
+        if let TimelineContent::Audio(audio) = &clip.content {
+            let on = audio.warp.is_none();
+            let text = if on { "Warp on" } else { "Warp off" };
+            if item(ui, text, "W") {
+                // The menu acts on the audio clips of the selection.
+                for id in &ids {
+                    if let Some((_, TimelineClip { content: TimelineContent::Audio(_), .. })) =
+                        controller.project().clip(*id)
+                    {
+                        actions.push(super::audio_panel::warp_action(ClipRef::Timeline(*id), on));
+                    }
+                }
+                ui.close();
+            }
+            if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
                 actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
                 ui.close();
             }
+            ui.menu_button("Quantize audio", |ui| {
+                let mut settings = super::audio_panel::quantize_settings(ui.ctx());
+                let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+                let mut percent = settings.strength * 100.0;
+                ui.add(
+                    egui::Slider::new(&mut percent, 0.0..=100.0)
+                        .suffix(" %")
+                        .text("Strength"),
+                );
+                settings.strength = percent / 100.0;
+                super::audio_panel::set_quantize_settings(ui.ctx(), settings);
+                for (name, quarters) in super::audio_panel::GRIDS {
+                    if ui
+                        .button(format!("To {name}"))
+                        .hint("Put the hits of the clip on the grid with warp markers. Turns warp on.")
+                        .clicked()
+                    {
+                        let grid = quarters * quarter;
+                        settings.grid = grid;
+                        super::audio_panel::set_quantize_settings(ui.ctx(), settings);
+                        edit(
+                            actions,
+                            ui,
+                            EditAction::QuantizeAudio(clip.id, grid, settings.strength),
+                        );
+                    }
+                }
+            });
             if ui
                 .button("Crossfade into next clip")
                 .hint("A crossfade of one beat into the next audio clip on this track")
@@ -3388,6 +3336,7 @@ fn empty_text(controller: &Controller) -> Option<&'static str> {
 /// Delete removes the selected clip. Ctrl+D duplicates it, Ctrl+C copies it,
 /// Ctrl+V pastes on the selected track at the play position. S (when the
 /// computer keyboard does not play notes) and Ctrl+E split at the play position.
+/// W (also without the piano) turns warp of the selected audio clips on or off.
 /// Ctrl+J consolidates the clips in the range of the selected clip.
 fn keyboard(
     ui: &Ui,
@@ -3417,6 +3366,12 @@ fn keyboard(
     if delete && state.lanes.has_selection() {
         actions.extend(state.lanes.take_delete());
         return;
+    }
+    // W turns warp of the selected audio clips on or off, as the main clip
+    // shows it. The computer keyboard piano plays W as a note.
+    let warp_key = !keyboard_piano && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::W));
+    if warp_key {
+        actions.extend(warp_toggle(controller, &state.selection()));
     }
     if ui.input(|input| input.key_pressed(Key::Escape)) {
         state.clear_selection();

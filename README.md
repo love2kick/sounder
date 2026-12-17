@@ -1033,6 +1033,10 @@ the test program `sounder-plugin-host`.
     locking. All channels use the phase advance of their sum.
 - A transpose renders longer by `2^(semitones / 12)` and reads the result
   faster (all modes except Re-Pitch).
+- Quantize audio (`audio_edit::quantize_markers`, phase 75) makes warp markers
+  from the transients: the nearest transient of each grid step moves by the
+  strength of its distance to the step. The grid starts at the content start.
+  The render then plays the hits on the grid.
 - The render runs in worker threads (`src/warp_render.rs`, the queue in
   `src/controller/warp_queue.rs` on the job queue of `src/job_queue.rs`), never
   in the audio thread: two threads on a machine with 4 or more cores, else

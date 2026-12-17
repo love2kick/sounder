@@ -699,6 +699,37 @@ original still moves.
 
 Result: date ____ · pass / fail · note ____
 
+### W-026 Audio clip panel and warp at a glance
+
+Source: phase 75.
+
+Done by: automatic in part. `ctrl_shift_w_shows_the_labelled_panel_of_an_audio_clip`,
+`w_turns_warp_of_the_selected_clip_off_and_on` and
+`the_menu_and_the_hover_of_an_audio_clip_tell_the_warp` check the window in `cargo test`.
+A person checks the mouse work and the look.
+
+1. Open the demo. In the Arrangement view, click the clip "drums_main_120.wav".
+2. Read the toolbar. Click the warp text ("Warp 120.0 BPM, Beats").
+3. In the Clip tab, read the panel at the left. Change "Original" with ÷2, then ×2. Change
+   "Gain" with a drag, then press Ctrl+Z one time.
+4. Drag a warp marker in the warp view with "Snap" on.
+5. Put the pointer on the clip in the Arrangement view, then on an audio slot in the
+   Session view.
+6. Right-click the clip. Select "Warp off", then right-click again and select "Warp on".
+7. Press Ctrl+Shift+K (piano off), then W two times. Press Ctrl+Shift+W.
+8. Click an audio slot in the Session view and look at the Clip tab.
+
+Expected: in step 2 the Clip tab opens with the panel of the clip. In step 3 the rows have
+labels (Warp, Original, Mode, Gain, Transpose, Reverse, Fade in, Fade out, Loop, Quantize),
+the clip becomes two times as long and back, and one Ctrl+Z takes back the full drag. In
+step 4 the marker lands on a 1/16 line of the bar ruler. In step 5 the hover text gives the
+warp ("Warp 120.0 BPM, Beats" or "No warp: plays at its own speed"). In step 6 the "W" of
+the clip goes and comes back. In step 7 the first W turns warp off, the second turns it on,
+and Ctrl+Shift+W shows the Clip tab. In step 8 the same panel shows the slot clip, without
+the Quantize row.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -1125,6 +1156,26 @@ listens.
 Expected: in step 2 the tail becomes long like a hall. In step 3 the reverb sounds after
 the open, with the tail of the impulse file. In step 4 each note plays its first sample,
 then its second sample.
+
+Result: date ____ · pass / fail · note ____
+
+### L-020 Quantize audio of a loose drum loop
+
+Source: phase 75.
+
+Done by: automatic in part. `quantize_audio_puts_loose_clicks_on_the_grid` and
+`quantize_audio_at_half_strength_moves_the_clicks_half_way` check a render in
+`cargo test`. A person listens.
+
+1. Record or import a drum loop that is not on the beat (a live take). Put it on the
+   timeline at a bar line. Turn the metronome on and play it.
+2. Right-click the clip, select "Quantize audio", keep "Strength" at 100 % and select
+   "To 1/16". Play the clip.
+3. Press Ctrl+Z. Set "Strength" to 50 % and quantize again. Play the clip.
+
+Expected: in step 2 the hits play on the clicks of the metronome, with no doubled or lost
+hits, and the sound of the drums does not change. A notice tells the number of hits. In
+step 3 the hits are half way between the take and the grid.
 
 Result: date ____ · pass / fail · note ____
 

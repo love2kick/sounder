@@ -195,6 +195,34 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
                 Run::Action(Action::DeleteClip(id)),
             ),
         ]);
+        if let sounder_model::TimelineContent::Audio(audio) = &model.content {
+            let on = audio.warp.is_none();
+            let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+            list.extend([
+                Command::new(
+                    "Clip",
+                    if on { "Warp on" } else { "Warp off" },
+                    "W",
+                    Run::Action(super::audio_panel::warp_action(ClipRef::Timeline(id), on)),
+                ),
+                Command::new(
+                    "Clip",
+                    "Open the clip settings in the Clip tab",
+                    "Ctrl+Shift+W",
+                    Run::Action(Action::OpenEditor(ClipRef::Timeline(id))),
+                ),
+                Command::new(
+                    "Clip",
+                    "Quantize audio to 1/16",
+                    "",
+                    Run::Action(Action::Edit(EditAction::QuantizeAudio(
+                        id,
+                        quarter / 4.0,
+                        1.0,
+                    ))),
+                ),
+            ]);
+        }
     }
 }
 

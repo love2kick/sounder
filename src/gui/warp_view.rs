@@ -6,6 +6,9 @@
 //! - A drag of a marker handle moves the marker to another beat: the audio
 //!   between the markers plays faster or slower.
 //! - A right-click on a marker handle removes it.
+//! - The ruler shows the bars from the content start at the warp tempo, and
+//!   the loop brace of a looped clip. With "Snap" on, a moved marker goes to
+//!   the nearest 1/16 step of the ruler.
 
 use std::sync::Arc;
 
@@ -17,20 +20,26 @@ use sounder_model::{AudioTimelineClip, ClipId, ClipParams, ClipSource, TimelineC
 use super::actions::{Action, EditAction};
 use super::envelope::TimeAxis;
 use crate::controller::{ClipRef, Controller};
+use crate::gui::info::Hint;
 
 /// The height of the marker handles.
 const HANDLE_HEIGHT: f32 = 14.0;
 
+/// The height of the bar ruler.
+const RULER_HEIGHT: f32 = 16.0;
+
 /// The distance in points in which a double-click snaps to a transient.
 const SNAP_POINTS: f32 = 8.0;
 
-/// The view state: the zoom and the scroll.
+/// The view state: the zoom, the scroll and the snap of the markers.
 #[derive(Debug, Clone, Copy)]
 pub struct WarpView {
     /// Points for each quarter note.
     pub zoom: f32,
     /// The tick at the left edge.
     pub scroll: f64,
+    /// Tells if a moved marker goes to the nearest 1/16 step of the ruler.
+    pub snap: bool,
 }
 
 impl Default for WarpView {
@@ -38,8 +47,14 @@ impl Default for WarpView {
         Self {
             zoom: 60.0,
             scroll: 0.0,
+            snap: true,
         }
     }
+}
+
+/// Give `tick` on the nearest step of `step` ticks from `origin`.
+pub fn snap_to(tick: f64, origin: f64, step: f64) -> f64 {
+    origin + ((tick - origin) / step).round() * step
 }
 
 /// The values that the waveform shape depends on.
@@ -113,17 +128,8 @@ pub fn show(
     };
     ui.horizontal(|ui| {
         ui.strong(&clip.name);
-        match audio.warp {
-            Some(bpm) => {
-                ui.label(format!("Warp {bpm:.2} BPM, {}", audio.warp_mode.name()));
-            }
-            None => {
-                ui.weak("Warp is off.");
-                if ui.button("Turn warp on").clicked() {
-                    actions.push(Action::WarpOn(id));
-                }
-            }
-        }
+        ui.toggle_value(&mut view.snap, "Snap")
+            .hint("A moved warp marker goes to the nearest 1/16 step of the ruler");
         ui.weak(
             "Double-click: add a marker. Drag a marker: move it. Right-click a marker: remove it.",
         );
@@ -146,17 +152,52 @@ pub fn show(
     };
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
-    let waveform = Rect::from_min_max(area.min + Vec2::new(0.0, HANDLE_HEIGHT), area.max);
-
-    // The beat grid.
+    let ruler = Rect::from_min_size(area.min, Vec2::new(area.width(), RULER_HEIGHT));
+    let handles = Rect::from_min_max(
+        Pos2::new(area.left(), ruler.bottom()),
+        Pos2::new(area.right(), ruler.bottom() + HANDLE_HEIGHT),
+    );
+    let waveform = Rect::from_min_max(Pos2::new(area.left(), handles.bottom()), area.max);
+    let params = audio.clip.params;
+    // The grid and the bars count from the first frame of the content.
+    let origin = audio.tick_of(params.source_start as f64, tempo);
+    let signature = controller.settings().time_signature;
+    let bar = f64::from(signature.ticks_per_bar());
     let quarter = f64::from(TICKS_PER_QUARTER);
-    let mut beat = (axis.tick_of(area.left()) / quarter).floor() * quarter;
+    painter.rect_filled(ruler, 0.0, ui.visuals().faint_bg_color);
+
+    // The loop brace of a looped clip: the content that repeats.
+    if params.looped {
+        let from = axis.x_of(origin);
+        let to = axis.x_of(audio.tick_of(params.source_end as f64, tempo));
+        let brace = Rect::from_x_y_ranges(from..=to, ruler.top() + 2.0..=ruler.top() + 6.0);
+        painter.rect_filled(brace, 1.0, Color32::from_rgb(90, 170, 255));
+    }
+
+    // The beat grid and the bar ruler.
+    let first = ((axis.tick_of(area.left()) - origin) / quarter).floor();
+    let mut beat = origin + first * quarter;
     while axis.x_of(beat) < area.right() {
-        painter.vline(
-            axis.x_of(beat),
-            waveform.y_range(),
-            Stroke::new(1.0, ui.visuals().faint_bg_color),
-        );
+        let x = axis.x_of(beat);
+        let quarters = ((beat - origin) / quarter).round();
+        let on_bar = ((quarters * quarter) / bar).fract().abs() < 1e-6;
+        let color = if on_bar {
+            ui.visuals().weak_text_color()
+        } else {
+            ui.visuals().faint_bg_color
+        };
+        painter.vline(x, waveform.y_range(), Stroke::new(1.0, color));
+        if on_bar {
+            let number = (quarters * quarter / bar).round() as i64 + 1;
+            painter.vline(x, ruler.y_range(), Stroke::new(1.0, color));
+            painter.text(
+                Pos2::new(x + 3.0, ruler.center().y + 1.0),
+                Align2::LEFT_CENTER,
+                number.to_string(),
+                FontId::proportional(10.0),
+                ui.visuals().text_color(),
+            );
+        }
         beat += quarter;
     }
 
@@ -193,7 +234,6 @@ pub fn show(
         );
     }
     // The content range of the clip.
-    let params = audio.clip.params;
     for frame in [params.source_start, params.source_end] {
         let x = axis.x_of(audio.tick_of(frame as f64, tempo));
         painter.vline(
@@ -218,7 +258,7 @@ pub fn show(
     for (index, marker) in audio.markers.iter().enumerate() {
         let x = axis.x_of(marker.tick);
         let handle = Rect::from_center_size(
-            Pos2::new(x, area.top() + HANDLE_HEIGHT / 2.0),
+            Pos2::new(x, handles.center().y),
             Vec2::new(12.0, HANDLE_HEIGHT),
         );
         let drag = ui.interact(
@@ -227,12 +267,19 @@ pub fn show(
             Sense::click_and_drag(),
         );
         let shown = match (drag.dragged(), ui.input(|i| i.pointer.hover_pos())) {
+            (true, Some(pointer)) if view.snap => {
+                axis.x_of(snap_to(axis.tick_of(pointer.x), origin, quarter / 4.0))
+            }
             (true, Some(pointer)) => pointer.x,
             _ => x,
         };
-        painter.vline(shown, area.y_range(), Stroke::new(1.5, marker_color));
+        painter.vline(
+            shown,
+            handles.top()..=area.bottom(),
+            Stroke::new(1.5, marker_color),
+        );
         painter.text(
-            Pos2::new(shown, area.top()),
+            Pos2::new(shown, handles.top()),
             Align2::CENTER_TOP,
             "▼",
             FontId::proportional(HANDLE_HEIGHT),

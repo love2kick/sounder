@@ -741,6 +741,30 @@ pub struct ClipWarpArgs {
     pub bpm: Option<f64>,
     /// The warp mode.
     pub mode: Option<WarpModeArg>,
+    /// Turn warp on so that the content of the clip is this many bars long
+    /// (the bar rule). Use it when the audio has no clear beat.
+    pub bars: Option<f64>,
+    /// Put the hits of a timeline clip on this grid with warp markers. Turns warp on.
+    pub quantize: Option<AudioGridArg>,
+    /// How far each hit moves to its grid step with `quantize`, from 0 to 100 %. The default is 100.
+    pub strength: Option<f64>,
+}
+
+/// The grid of `clip_warp.quantize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+pub enum AudioGridArg {
+    /// Quarter notes.
+    #[serde(rename = "1/4")]
+    Quarter,
+    /// Eighth notes.
+    #[serde(rename = "1/8")]
+    Eighth,
+    /// Sixteenth notes.
+    #[serde(rename = "1/16")]
+    Sixteenth,
+    /// Thirty-second notes.
+    #[serde(rename = "1/32")]
+    ThirtySecond,
 }
 
 /// The input of `plugin_restart`.
@@ -871,7 +895,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<ClipWarpArgs>(
             "clip_warp",
-            "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio and the warp mode. `project_info` gives the warp of each audio clip.",
+            "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip.",
         ),
         tool::<PluginRestartArgs>(
             "plugin_restart",

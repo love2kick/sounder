@@ -24,7 +24,7 @@ use super::scenes::{keys_scene_map, scene_keys};
 use super::warp_queue::{
     PLAYING, RenderKey, SLOT, TIMELINE, WarpDone, WarpJob, WarpQueue, WarpTarget,
 };
-use super::{Controller, NoticeKind};
+use super::{ClipRef, Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
 
 /// A render that a clip needs: the priority, the clip, its original audio,
@@ -607,6 +607,102 @@ impl Controller {
         self.edit_slot_audio(track, scene, "Warp mode", None, |audio| {
             audio.warp_mode = mode
         })
+    }
+
+    /// Set the transpose of the audio clip of a slot in semitones. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip.
+    pub fn set_slot_transpose(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        semitones: f32,
+    ) -> Result<(), String> {
+        let semitones = semitones
+            .round()
+            .clamp(-super::edits::MAX_TRANSPOSE, super::edits::MAX_TRANSPOSE);
+        self.edit_slot_audio(track, scene, "Clip transpose", None, |audio| {
+            audio.transpose = semitones
+        })
+    }
+
+    /// Play the audio clip of a slot backwards (`true`) or forwards. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip.
+    pub fn set_slot_reverse(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        on: bool,
+    ) -> Result<(), String> {
+        self.edit_slot_audio(track, scene, "Clip reverse", None, |audio| {
+            audio.clip.params.reverse = on
+        })
+    }
+
+    /// Set the fades of the audio clip of a slot in milliseconds. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot has no audio clip.
+    pub fn set_slot_fades(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        fade_in_ms: f32,
+        fade_out_ms: f32,
+    ) -> Result<(), String> {
+        let rate = self.slot_audio(track, scene)?.clip.sample_rate as f32;
+        let frames =
+            |ms: f32| (ms.clamp(0.0, super::edits::MAX_FADE_MS) / 1_000.0 * rate).round() as u32;
+        let (fade_in, fade_out) = (frames(fade_in_ms), frames(fade_out_ms));
+        self.edit_slot_audio(track, scene, "Clip fades", None, |audio| {
+            audio.clip.params.fade_in = fade_in;
+            audio.clip.params.fade_out = fade_out;
+        })
+    }
+
+    /// Turn warp on so that the content of an audio clip is `bars` bars long
+    /// at the time signature of the project. Give the original tempo.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not an audio clip, or the tempo for
+    /// `bars` is outside 20 to 999 BPM.
+    pub fn set_warp_bars(&mut self, clip: ClipRef, bars: f64) -> Result<f64, String> {
+        if !(bars.is_finite() && bars > 0.0) {
+            return Err("Give the length in bars as a number above 0.".into());
+        }
+        let audio = match clip {
+            ClipRef::Timeline(id) => match self.project.clip(id).map(|(_, c)| &c.content) {
+                Some(TimelineContent::Audio(audio)) => audio,
+                Some(_) => return Err("Warp is for audio clips only.".into()),
+                None => return Err(format!("Clip {id} is gone. Select another clip.")),
+            },
+            ClipRef::Slot(track, scene) => self.slot_audio(track, scene)?,
+        };
+        let p = &audio.clip.params;
+        let seconds = p.source_end.saturating_sub(p.source_start) as f64
+            / f64::from(audio.clip.sample_rate.max(1));
+        let signature = self.settings.time_signature;
+        let quarters = f64::from(signature.ticks_per_bar())
+            / f64::from(sounder_core::time::TICKS_PER_QUARTER)
+            * bars;
+        let bpm = ((quarters * 60.0 / seconds.max(1e-3)) * 100.0).round() / 100.0;
+        if !WARP_TEMPO_RANGE.contains(&bpm) {
+            return Err(format!(
+                "{bars} bars give {bpm:.1} BPM. The original tempo must be 20 to 999 BPM."
+            ));
+        }
+        match clip {
+            ClipRef::Timeline(id) => self.set_warp(id, Some(bpm))?,
+            ClipRef::Slot(track, scene) => self.set_slot_warp(track, scene, Some(bpm))?,
+        }
+        Ok(bpm)
     }
 
     /// Turn warp on or off for the loops of later imports. See
@@ -1445,7 +1541,7 @@ fn take_placements(
 /// Give the original tempo of an audio clip from the file `name` for
 /// "Warp" (see [`crate::sample_info::warp_tempo`]). The length rule uses the
 /// part of the audio that the clip plays.
-fn clip_warp_tempo(
+pub(super) fn clip_warp_tempo(
     name: &str,
     audio: &AudioTimelineClip,
     project_tempo: f64,
@@ -1915,6 +2011,33 @@ mod tests {
         controller.undo().unwrap();
         assert_eq!(slot_audio_of(&controller, track).warp, Some(120.0));
         assert!(controller.set_slot_warp(track, 0, Some(5.0)).is_err());
+    }
+
+    #[test]
+    fn the_sound_settings_of_a_slot_clip_change_in_one_undo_step_each() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        controller.set_slot_transpose(track, 0, 3.4).unwrap();
+        controller.set_slot_reverse(track, 0, true).unwrap();
+        controller.set_slot_fades(track, 0, 10.0, 20.0).unwrap();
+        let audio = slot_audio_of(&controller, track);
+        assert_eq!(audio.transpose, 3.0);
+        assert!(audio.clip.params.reverse);
+        assert_eq!(
+            (audio.clip.params.fade_in, audio.clip.params.fade_out),
+            (480, 960)
+        );
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        let audio = slot_audio_of(&controller, track);
+        assert_eq!(audio.transpose, 3.0);
+        assert!(!audio.clip.params.reverse);
+        // Two seconds of audio: one bar at 120 BPM, two bars at 240 BPM.
+        let bpm = controller
+            .set_warp_bars(ClipRef::Slot(track, 0), 2.0)
+            .unwrap();
+        assert_eq!(bpm, 240.0);
+        assert_eq!(slot_audio_of(&controller, track).warp, Some(240.0));
     }
 
     #[test]

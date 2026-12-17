@@ -1,5 +1,5 @@
-//! Offline audio edits of timeline clips: consolidate, slice and drum
-//! conversion.
+//! Offline audio edits of timeline clips: consolidate, slice, drum
+//! conversion and the quantize of audio.
 //!
 //! The functions work on a copy of the clips and give new audio. They
 //! allocate: the controller calls them in the UI thread for short clips, or
@@ -13,7 +13,8 @@ use sounder_dsp::onset;
 use sounder_engine::{ClipPlayer, TransportFrame};
 use sounder_io::export::{WavExport, WavFormat};
 use sounder_model::{
-    AudioTimelineClip, FULL_CHANCE, MidiClip, Note, TimelineClip, TimelineContent, frames_per_tick,
+    AudioTimelineClip, FULL_CHANCE, MidiClip, Note, TimelineClip, TimelineContent, WarpMarker,
+    frames_per_tick,
 };
 
 /// The time before the range that the players run first, so their declick
@@ -224,6 +225,60 @@ pub fn drum_clip(
     MidiClip::new(notes, length, false)
 }
 
+/// Give the warp markers that move the transients of `audio` toward the grid.
+///
+/// The grid starts at the first frame of the content (`source_start`), so a
+/// clip that starts on a grid line puts its hits on the grid of the project.
+/// Each transient moves by `strength` (0 to 1) of its distance to the nearest
+/// grid step. Of the transients near one grid step only the nearest one gets
+/// a marker. The markers replace the old markers.
+///
+/// Args:
+///     audio: The clip with warp on. Its warp map gives the tick of each transient.
+///     transients: The transients in source frames, sorted.
+///     grid: The grid step in ticks.
+///     strength: How far each transient moves, from 0 to 1.
+pub fn quantize_markers(
+    audio: &AudioTimelineClip,
+    transients: &[u64],
+    grid: f64,
+    strength: f64,
+) -> Vec<WarpMarker> {
+    let Some(bpm) = audio.warp else {
+        return Vec::new();
+    };
+    let p = &audio.clip.params;
+    let origin = audio.tick_of(p.source_start as f64, bpm);
+    // The nearest transient of each grid step: (step, distance, frame, new tick).
+    let mut chosen: Vec<(i64, f64, u64, f64)> = Vec::new();
+    for &frame in transients {
+        if frame == 0 || frame <= p.source_start || frame >= p.source_end {
+            continue;
+        }
+        let tick = audio.tick_of(frame as f64, bpm);
+        let step = ((tick - origin) / grid).round();
+        let target = origin + step * grid;
+        let distance = (target - tick).abs();
+        let new = tick + (target - tick) * strength.clamp(0.0, 1.0);
+        match chosen.iter_mut().find(|c| c.0 == step as i64) {
+            Some(old) if distance < old.1 => *old = (step as i64, distance, frame, new),
+            Some(_) => {}
+            None => chosen.push((step as i64, distance, frame, new)),
+        }
+    }
+    chosen.sort_by_key(|c| c.2);
+    // The ticks must increase from marker to marker, at least one tick apart.
+    let mut markers: Vec<WarpMarker> = Vec::new();
+    let mut last = origin.min(0.0);
+    for (_, _, frame, tick) in chosen {
+        if tick > last + 1.0 {
+            markers.push(WarpMarker { frame, tick });
+            last = tick;
+        }
+    }
+    markers
+}
+
 /// Write `buffer` to a 24-bit WAV file at `path`.
 ///
 /// # Errors
@@ -365,5 +420,30 @@ mod tests {
         let read = sounder_io::import::import_audio_file(&path, &options).unwrap();
         assert_eq!(read.frames, 100);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quantize_markers_take_the_nearest_hit_of_each_step() {
+        let frames = 96_000_u64;
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(AudioBuffer::new(RATE, vec![vec![0.0; 96_000]]))),
+            sample_rate: RATE,
+            params: ClipParams::full(frames, 0.0, RATE as f32),
+        };
+        let mut audio = AudioTimelineClip::new(clip);
+        audio.warp = Some(120.0);
+        // 25 frames a tick: a quarter (960 ticks) is 24 000 frames. Two hits
+        // near beat 2: the nearer one wins. A hit at frame 0 gets no marker.
+        let transients = [0, 23_000, 24_500, 47_000, 72_100];
+        let markers = quantize_markers(&audio, &transients, 960.0, 1.0);
+        let ticks: Vec<(u64, f64)> = markers.iter().map(|m| (m.frame, m.tick)).collect();
+        assert_eq!(
+            ticks,
+            vec![(24_500, 960.0), (47_000, 1_920.0), (72_100, 2_880.0)]
+        );
+        let half = quantize_markers(&audio, &transients, 960.0, 0.5);
+        assert_eq!(half[0].tick, (980.0 + 960.0) / 2.0);
+        audio.warp = None;
+        assert!(quantize_markers(&audio, &transients, 960.0, 1.0).is_empty());
     }
 }

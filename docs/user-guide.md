@@ -915,27 +915,54 @@ and select "Capture MIDI here". The slot gets a looped clip of whole bars.
 ### Audio clip edits
 
 Select an audio clip in the Arrangement view. The bar above the timeline shows
-its controls:
+Split, Duplicate, Delete, Loop and the warp of the clip: "Warp 120.0 BPM,
+Beats" or "No warp: plays at its own speed". Click the warp text, or press
+Ctrl+Shift+W, to open the clip panel in the Clip tab. The hover text of a clip
+(in the Arrangement view and of a slot in the Session view) also gives the
+warp, and "render in progress" while the render for the tempo runs.
 
-- **Warp** and the original tempo. "Warp" on finds the tempo of the audio:
-  the tempo in the file name, a clear beat (60 to 180 BPM, near 120 BPM), else
-  the length of the clip in bars at the tempo nearest to the project tempo.
-  "÷2" and "×2" halve or double the original tempo when the result is half or
-  double the real tempo.
-- **Warp mode**: Beats (drums), Tones (a melody or a voice), Texture (pads,
-  noise), Re-Pitch (like a tape: the pitch changes with the tempo), Complex
-  (full mixes).
-- **dB**: the clip gain. **st**: the transpose in semitones.
-- **Rev**: play the clip backwards. This needs a clip in memory.
-- **in** and **out**: the fades at the clip start and end in milliseconds.
-- **seam** (looped clips): the crossfade at the loop seam into the audio
-  before the loop start.
+The clip panel at the left of the Clip tab has all settings of the clip with
+labels. The audio clip of a slot has the same panel, without the Quantize row:
+
+- **Warp** ("Follow the tempo") and **Original** (the original tempo). Warp on
+  finds the tempo of the audio: the tempo in the file name, a clear beat (60
+  to 180 BPM, near 120 BPM), else the length of the clip in bars at the tempo
+  nearest to the project tempo. "÷2" and "×2" halve or double the original
+  tempo when the result is half or double the real tempo.
+- **Mode**: Beats (drums), Tones (a melody or a voice), Texture (pads, noise),
+  Re-Pitch (like a tape: the pitch changes with the tempo), Complex (full
+  mixes). "Tempo?" finds the tempo of the audio again.
+- **Gain** in dB, **Transpose** in semitones, **Reverse** (play the clip
+  backwards, needs a clip in memory), **Fade in** and **Fade out** in
+  milliseconds.
+- **Loop**: repeat the clip, the length in bars, and the **Loop seam** (the
+  crossfade at the loop seam into the audio before the loop start).
+- **Quantize**: the grid, the strength and "Apply" (see below).
+
+A drag or a typed value of a field is one undo step.
+
+**W** turns warp on or off: in the Arrangement view for the selected audio
+clips, in the Session view for the audio clip of the selected slot. W works
+only with the computer keyboard piano off (Ctrl+Shift+K): the piano plays W as
+a note.
+
+**Quantize audio** puts the hits of a loose recording on the grid. Right-click
+the clip → "Quantize audio", set the strength, and select the grid (1/4 to
+1/32). Or use the Quantize row of the clip panel. Sounder puts a warp marker on
+the hit nearest to each grid step and moves it by the strength of its distance
+to the step: 100 % puts it on the step, 50 % half way. The grid starts at the
+start of the clip content, so put the clip on a bar line first. A clip without
+warp gets warp first. One Ctrl+Z takes the full quantize back. The markers
+replace the old warp markers.
 
 The right-click menu of a clip has more edits:
 
+- **Warp on** or **Warp off** (W) for the audio clips of the selection.
+- **Open in the Clip tab** (Ctrl+Shift+W): the clip panel and the warp markers
+  (also with a double-click).
+- **Quantize audio**: see above.
 - **Consolidate** (Ctrl+J): join the clips in the range of the clip into one
   clip. Audio becomes a new file in the `Renders` folder.
-- **Edit warp markers…**: open the clip editor (also with a double-click).
 - **Crossfade into next clip**: a crossfade of one beat into the next audio clip.
 - **Slice to drum track**: cut the clip at its transients or at a grid. Each
   slice goes to one pad of a new drum machine track, and a MIDI clip plays the
@@ -943,10 +970,17 @@ The right-click menu of a clip has more edits:
 - **Drums to MIDI**: put the kick, snare and hi-hat hits of the clip as notes
   on a new drum machine track.
 
+The menu of an audio slot in the Session view has "Warp on" or "Warp off" and
+"Open in the Clip tab".
+
 ### Warp markers
 
-The clip editor of an audio clip shows the waveform on a beat grid, the
-transients (thin lines) and the warp markers (yellow).
+The warp view of an audio clip (at the right of the clip panel) shows the
+waveform on a beat grid, the transients (thin lines) and the warp markers
+(yellow). The ruler above shows the bars from the start of the clip content at
+the warp tempo. A looped clip shows the loop content as a blue brace in the
+ruler. With "Snap" on (the default), a moved marker goes to the nearest 1/16
+step of the ruler.
 
 1. Double-click near a transient to add a warp marker there.
 2. Drag the handle of a marker to another beat. The audio between the markers
@@ -3305,7 +3339,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
-| `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo and the warp mode. `project_info` gives `warp_bpm` and `warp_mode` of each audio clip. |
+| `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo (`bpm`) or the length in bars (`bars`) and the warp mode. `quantize` ("1/4" to "1/32") with `strength` (0 to 100 %) puts the hits of a timeline clip on the grid. `project_info` gives `warp_bpm`, `warp_mode` and `warp` (one line for people) of each audio clip. |
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |

@@ -92,6 +92,8 @@ pub struct SessionUi {
     /// stop of the track waits for the double-click time: a double-click
     /// makes a clip and does not stop the track.
     pending_stop: Option<(Cell, f64)>,
+    /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
+    pub keyboard_piano: bool,
 }
 
 impl SessionUi {
@@ -199,7 +201,7 @@ pub fn show(
     }
     state.held = down_now;
 
-    keys(ui, state, actions);
+    keys(ui, controller, state, actions);
     scene_window(ui.ctx(), controller, state, actions);
     launch_window(ui.ctx(), controller, state, actions);
 }
@@ -387,10 +389,23 @@ pub(super) fn learn_items(
 }
 
 /// The keys of the Session view: scene selection, scene launch and the
-/// selected slot (copy, paste, duplicate, clear).
-fn keys(ui: &Ui, state: &SessionUi, actions: &mut Vec<Action>) {
+/// selected slot (copy, paste, duplicate, clear, W for warp).
+fn keys(ui: &Ui, controller: &Controller, state: &SessionUi, actions: &mut Vec<Action>) {
     if ui.ctx().egui_wants_keyboard_input() {
         return;
+    }
+    // W turns warp of the audio clip of the selected slot on or off. The
+    // computer keyboard piano plays W as a note.
+    if !state.keyboard_piano
+        && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::W))
+        && let Some((track, scene)) = state.selected_slot
+        && let Some(audio) = controller
+            .project()
+            .slot(track, scene)
+            .and_then(|s| s.clip.audio())
+    {
+        let clip = ClipRef::Slot(track, scene);
+        actions.push(super::audio_panel::warp_action(clip, audio.warp.is_none()));
     }
     let (up, down, enter, copy, paste, duplicate, delete) = ui.input(|input| {
         let command = input.modifiers.command;
@@ -772,9 +787,13 @@ fn slot_cell(
                     let press = ui
                         .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
                         .hint(launch_hover(slot_state));
-                    let name = ui
-                        .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name)
-                        .hint(slot_hover(slot, slot_state));
+                    let name = ui.add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name);
+                    // The render state only for the slot under the pointer.
+                    let rendering = name.hovered()
+                        && slot.clip.audio().is_some_and(|audio| {
+                            super::audio_panel::rendering(controller, ClipRef::Slot(track, scene), audio)
+                        });
+                    let name = name.hint(slot_hover(slot, slot_state, rendering));
                     if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
                         let pads = controller.pad_notes(track);
                         let picture = Rect::from_min_max(
@@ -979,18 +998,17 @@ fn launch_hover(state: SlotState) -> String {
 }
 
 /// Give the hover text of the clip name of a full slot.
-fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState) -> String {
+fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState, rendering: bool) -> String {
     let warp = slot
         .clip
         .audio()
-        .and_then(|a| {
+        .map(|a| {
             let stream = if streams_with_warp(a) {
                 format!(" {STREAM_WARP_HINT}")
             } else {
                 String::new()
             };
-            a.warp
-                .map(|bpm| format!(" Warp: {bpm:.1} BPM (W).{stream}"))
+            format!(" {}.{stream}", super::audio_panel::warp_line(a, rendering))
         })
         .unwrap_or_default();
     format!(
@@ -1044,6 +1062,24 @@ fn slot_menu(
             "MIDI learn: launch this slot",
             actions,
         );
+        if let Some(audio) = slot.clip.audio() {
+            let on = audio.warp.is_none();
+            let text = if on { "Warp on" } else { "Warp off" };
+            if ui.add(Button::new(text).shortcut_text("W")).clicked() {
+                actions.push(super::audio_panel::warp_action(
+                    ClipRef::Slot(track, scene),
+                    on,
+                ));
+                ui.close();
+            }
+            if ui
+                .add(Button::new("Open in the Clip tab").shortcut_text("Ctrl+Shift+W"))
+                .clicked()
+            {
+                actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+                ui.close();
+            }
+        }
         if slot.clip.midi().is_some()
             && ui
                 .button("Put on timeline (bar 1, 4 times)")

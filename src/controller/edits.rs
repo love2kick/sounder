@@ -290,6 +290,71 @@ impl Controller {
         Ok(bpm)
     }
 
+    /// Put the transients of an audio clip on the grid with warp markers.
+    ///
+    /// Each transient moves by `strength` (0 to 1) of its distance to the
+    /// nearest step of `grid` ticks. The grid starts at the content start. A
+    /// clip without warp gets warp with the tempo of the audio first (see
+    /// [`Controller::turn_warp_on`]). One undo step. Give the number of
+    /// markers.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not an audio clip in memory, the grid
+    /// is not valid, or the clip has no transients.
+    pub fn quantize_audio(
+        &mut self,
+        id: ClipId,
+        grid: f64,
+        strength: f32,
+    ) -> Result<usize, String> {
+        if !(grid.is_finite() && grid >= 1.0) || !strength.is_finite() {
+            return Err(
+                "Quantize audio needs a grid of at least 1 tick and a strength of 0 to 100 %."
+                    .into(),
+            );
+        }
+        let name = self
+            .project
+            .clip(id)
+            .map(|(_, clip)| {
+                clip.file
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&clip.name)
+                    .to_owned()
+            })
+            .unwrap_or_default();
+        let (_, audio, _) = self.memory_audio(id)?;
+        let mut warped = audio.clone();
+        if warped.warp.is_none() {
+            let found = super::timeline::clip_warp_tempo(&name, &warped, self.settings.tempo);
+            warped.warp = Some(found.bpm());
+        }
+        let transients = self.clip_transients(id);
+        let markers = audio_edit::quantize_markers(
+            &warped,
+            &transients,
+            grid,
+            f64::from(strength.clamp(0.0, 1.0)),
+        );
+        if markers.is_empty() {
+            return Err("The clip has no hits to quantize. Try a clip with clear hits.".into());
+        }
+        let count = markers.len();
+        let bpm = warped.warp;
+        self.edit_audio(id, "Quantize audio", |audio, _| {
+            audio.warp = bpm;
+            audio.markers = markers;
+        })?;
+        self.notice(
+            NoticeKind::Info,
+            format!("Quantize audio: {count} hits on the grid. Ctrl+Z takes it back."),
+        );
+        Ok(count)
+    }
+
     /// Give the transients of an audio clip in source frames, for the display.
     ///
     /// The result stays in a cache for each source buffer. Gives an empty list
@@ -566,4 +631,161 @@ const TRANSIENT_CACHE: usize = 16;
 pub(super) struct EditState {
     /// The transients of recent source buffers, by buffer address.
     transients: std::cell::RefCell<Vec<(usize, Arc<Vec<u64>>)>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_core::time::TICKS_PER_QUARTER;
+    use sounder_io::import::ImportOptions;
+    use sounder_model::{ClipModel, ClipParams, WarpMode};
+
+    use super::*;
+    use crate::controller::{ClipRef, offline_controller};
+
+    /// One quarter note at 120 BPM and 48 kHz in frames.
+    const QUARTER: i64 = 24_000;
+
+    /// The offsets of the clicks from their beats in frames: a loose drummer.
+    const LOOSE: [i64; 8] = [0, 1_500, -1_200, 900, -700, 1_300, -1_000, 600];
+
+    /// Add a track with two bars of clicks, each one a little off its beat,
+    /// with warp at 120 BPM in the Beats mode. Give the clip.
+    fn loose_clicks(controller: &mut Controller) -> ClipId {
+        let frames = 8 * QUARTER as usize;
+        let mut samples = vec![0.0_f32; frames];
+        for (beat, offset) in LOOSE.iter().enumerate() {
+            let at = (beat as i64 * QUARTER + offset) as usize;
+            for (i, sample) in samples[at..at + 200].iter_mut().enumerate() {
+                *sample = 0.9 * (-(i as f32) / 40.0).exp();
+            }
+        }
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(AudioBuffer::new(48_000, vec![samples]))),
+            sample_rate: 48_000,
+            params: ClipParams::full(frames as u64, 0.0, 48_000.0),
+        };
+        let track = controller.project.add_audio_track("clicks", None, clip);
+        let id = controller.project.track(track).unwrap().clips[0].id;
+        controller.set_warp(id, Some(120.0)).unwrap();
+        controller.set_warp_mode(id, WarpMode::Beats).unwrap();
+        id
+    }
+
+    /// Render the project offline at 120 BPM and give the click positions in frames.
+    fn rendered_clicks(controller: &Controller) -> Vec<i64> {
+        let options = ImportOptions {
+            sample_rate: 48_000,
+            cache_dir: std::env::temp_dir().join("sounder-test-quantize-audio"),
+            stream_threshold: u64::MAX,
+        };
+        let (memory, warnings) =
+            crate::project_io::memory_project(controller.project(), 120.0, 48_000, &options);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let settings = sounder_engine::EngineSettings {
+            tempo: 120.0,
+            ..sounder_engine::EngineSettings::default()
+        };
+        let render = sounder_engine::RenderSettings {
+            sample_rate: 48_000,
+            start: 0.0,
+            end: f64::from(8 * TICKS_PER_QUARTER),
+            tail_seconds: 0.0,
+            limiter: false,
+        };
+        let mut left = Vec::new();
+        sounder_engine::render(
+            &memory,
+            &settings,
+            &render,
+            |block| {
+                left.extend(block.iter().step_by(2));
+                Ok::<_, ()>(())
+            },
+            |_| {},
+        )
+        .unwrap();
+        let buffer = AudioBuffer::new(48_000, vec![left]);
+        sounder_dsp::onset::transients(&buffer, 0.5)
+            .into_iter()
+            .map(|frame| frame as i64)
+            .collect()
+    }
+
+    /// Give the click nearest to `expected`, in frames from it.
+    fn error_near(clicks: &[i64], expected: i64) -> i64 {
+        clicks
+            .iter()
+            .map(|c| c - expected)
+            .min_by_key(|d| d.abs())
+            .unwrap()
+    }
+
+    #[test]
+    fn quantize_audio_puts_loose_clicks_on_the_grid() {
+        let mut c = offline_controller();
+        let id = loose_clicks(&mut c);
+        let before = rendered_clicks(&c);
+        assert!(error_near(&before, QUARTER).abs() > 1_000, "{before:?}");
+        let quarter = f64::from(TICKS_PER_QUARTER);
+        let steps = c.history.len();
+        assert_eq!(c.quantize_audio(id, quarter, 1.0), Ok(7));
+        assert_eq!(c.history.len(), steps + 1, "one undo step");
+        let after = rendered_clicks(&c);
+        for beat in 1..8 {
+            let error = error_near(&after, beat * QUARTER);
+            // 5 ms: the transient finder and the slices of the Beats mode.
+            assert!(
+                error.abs() < 240,
+                "beat {beat}: {error} frames off, {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quantize_audio_at_half_strength_moves_the_clicks_half_way() {
+        let mut c = offline_controller();
+        let id = loose_clicks(&mut c);
+        let quarter = f64::from(TICKS_PER_QUARTER);
+        c.quantize_audio(id, quarter, 0.5).unwrap();
+        let after = rendered_clicks(&c);
+        for (beat, offset) in LOOSE.iter().enumerate().skip(1) {
+            let expected = beat as i64 * QUARTER + offset / 2;
+            let error = error_near(&after, expected);
+            assert!(
+                error.abs() < 240,
+                "beat {beat}: {error} frames off, {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quantize_audio_turns_warp_on_and_undo_takes_it_back() {
+        let mut c = offline_controller();
+        let id = loose_clicks(&mut c);
+        c.set_warp(id, None).unwrap();
+        let quarter = f64::from(TICKS_PER_QUARTER);
+        c.quantize_audio(id, quarter / 4.0, 1.0).unwrap();
+        let audio = |c: &Controller| match &c.project().clip(id).unwrap().1.content {
+            TimelineContent::Audio(audio) => audio.clone(),
+            TimelineContent::Midi(_) => unreachable!(),
+        };
+        assert!(audio(&c).warp.is_some());
+        assert!(!audio(&c).markers.is_empty());
+        c.undo().unwrap();
+        assert_eq!(audio(&c).warp, None);
+        assert!(audio(&c).markers.is_empty());
+        assert!(c.quantize_audio(id, 0.0, 1.0).is_err());
+        assert!(c.quantize_audio(id, quarter, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn bars_set_the_tempo_of_the_clip_length() {
+        let mut c = offline_controller();
+        let id = loose_clicks(&mut c);
+        // Four seconds are two bars at 120 BPM, or one bar at 60 BPM.
+        assert_eq!(c.set_warp_bars(ClipRef::Timeline(id), 2.0), Ok(120.0));
+        assert_eq!(c.set_warp_bars(ClipRef::Timeline(id), 1.0), Ok(60.0));
+        assert!(c.set_warp_bars(ClipRef::Timeline(id), 1_000.0).is_err());
+        assert!(c.set_warp_bars(ClipRef::Timeline(id), -1.0).is_err());
+    }
 }

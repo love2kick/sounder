@@ -17,6 +17,7 @@
 mod actions;
 mod agents;
 mod arrangement;
+mod audio_panel;
 mod browser;
 mod clip_editor;
 mod commands;
@@ -1391,6 +1392,15 @@ impl SounderApp {
                 self.editor.set_focus(true);
             }
             Shortcut::DevicesTab => self.show_detail(DetailTab::Devices),
+            Shortcut::ClipSettings => {
+                // The clip editor shows the selected clip: a click selects it.
+                if let Some(id) = self.arrangement.selected_clip()
+                    && self.view == View::Arrangement
+                {
+                    self.editor.open(ClipRef::Timeline(id));
+                }
+                self.show_detail(DetailTab::Clip);
+            }
             Shortcut::NextDetailTab => {
                 let next = match self.settings.saved().detail_tab {
                     DetailTab::Devices => DetailTab::Clip,
@@ -2122,6 +2132,9 @@ impl eframe::App for SounderApp {
             if let Some(clip) = clip {
                 self.editor.open(clip);
                 self.show_detail(DetailTab::Clip);
+                if let ClipRef::Timeline(id) = clip {
+                    self.arrangement.select_clip(id);
+                }
                 if let (Some(page), ClipRef::Slot(track, _)) = (startup.synth_page, clip) {
                     synth_panel::set_page(&ctx, track, page);
                     self.show_detail(DetailTab::Devices);
@@ -2262,13 +2275,16 @@ impl eframe::App for SounderApp {
             });
             ui.separator();
             match self.view {
-                View::Session => session::show(
-                    ui,
-                    &controller,
-                    &mut self.session,
-                    self.selected_track,
-                    &mut actions,
-                ),
+                View::Session => {
+                    self.session.keyboard_piano = self.keyboard.enabled;
+                    session::show(
+                        ui,
+                        &controller,
+                        &mut self.session,
+                        self.selected_track,
+                        &mut actions,
+                    )
+                }
                 View::Arrangement => arrangement::show(
                     ui,
                     &controller,

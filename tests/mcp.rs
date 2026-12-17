@@ -305,6 +305,21 @@ async fn safety_limits_hold() {
     assert!(long.contains("At most 600"), "{long}");
     let unknown = fails(&client, "transport", json!({ "speed": 2 })).await;
     assert!(unknown.contains("Incorrect input"), "{unknown}");
+    // Quantize audio needs an audio clip and a strength of 0 to 100 %.
+    let midi = fails(
+        &client,
+        "clip_warp",
+        json!({ "clip": clip["clip"], "quantize": "1/16" }),
+    )
+    .await;
+    assert!(midi.contains("audio clips only"), "{midi}");
+    let strength = fails(
+        &client,
+        "clip_warp",
+        json!({ "clip": clip["clip"], "quantize": "1/16", "strength": 150 }),
+    )
+    .await;
+    assert!(strength.contains("0 to 100"), "{strength}");
 
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);

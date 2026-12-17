@@ -397,6 +397,12 @@ pub enum Action {
     SlotWarpOn(TrackId, usize),
     /// Set the warp mode of the audio clip of a slot.
     SlotWarpMode(TrackId, usize, WarpMode),
+    /// Set the transpose of the audio clip of a slot in semitones.
+    SlotTranspose(TrackId, usize, f32),
+    /// Play the audio clip of a slot backwards (`true`) or forwards.
+    SlotReverse(TrackId, usize, bool),
+    /// Set the fade in and the fade out of the audio clip of a slot in milliseconds.
+    SlotFades(TrackId, usize, f32, f32),
     /// Set the length of a MIDI clip in ticks.
     ClipLength(ClipRef, f64),
     /// Make an empty MIDI clip on the timeline of a track (track, start tick,
@@ -921,6 +927,13 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SlotWarpMode(track, scene, mode) => {
             controller.set_slot_warp_mode(track, scene, mode)?;
         }
+        Action::SlotTranspose(track, scene, semitones) => {
+            controller.set_slot_transpose(track, scene, semitones)?;
+        }
+        Action::SlotReverse(track, scene, on) => controller.set_slot_reverse(track, scene, on)?,
+        Action::SlotFades(track, scene, fade_in, fade_out) => {
+            controller.set_slot_fades(track, scene, fade_in, fade_out)?;
+        }
         Action::ClipLength(clip, length) => controller.set_midi_clip_length(clip, length)?,
         Action::InsertTimelineMidiClip(track, at, length) => {
             controller.insert_timeline_midi_clip(track, at, length)?;
@@ -1236,6 +1249,8 @@ pub enum EditAction {
     WarpMode(ClipId, WarpMode),
     /// Find the tempo and turn warp on.
     DetectTempo(ClipId),
+    /// Put the transients on the grid with warp markers: grid step in ticks, strength 0 to 1.
+    QuantizeAudio(ClipId, f64, f32),
     /// Add a warp marker at a source frame.
     AddMarker(ClipId, u64),
     /// Move a warp marker to a tick from the first source frame.
@@ -1272,6 +1287,9 @@ fn apply_edit(controller: &mut Controller, edit: EditAction) -> Result<(), Strin
         EditAction::CrossfadeNext(id, ticks) => controller.crossfade_next(id, ticks),
         EditAction::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
         EditAction::DetectTempo(id) => controller.detect_tempo(id).map(|_| ()),
+        EditAction::QuantizeAudio(id, grid, strength) => {
+            controller.quantize_audio(id, grid, strength).map(|_| ())
+        }
         EditAction::AddMarker(id, frame) => controller.add_warp_marker(id, frame).map(|_| ()),
         EditAction::MoveMarker(id, index, tick) => controller.move_warp_marker(id, index, tick),
         EditAction::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),

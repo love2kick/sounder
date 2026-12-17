@@ -33,6 +33,8 @@ pub enum Shortcut {
     ClipEditor,
     /// Show the "Devices" tab of the detail area.
     DevicesTab,
+    /// Show the settings of the selected clip in the "Clip" tab.
+    ClipSettings,
     /// Switch the tab of the detail area.
     NextDetailTab,
     /// Turn the computer keyboard piano on or off.
@@ -181,6 +183,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::Palette,
         "Ctrl+Shift+P",
         "Find and run a command (command palette)",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::W,
+        Shortcut::ClipSettings,
+        "Ctrl+Shift+W",
+        "Open the selected clip in the Clip tab (the audio clip panel)",
     ),
     bind(
         CMD_SHIFT,
@@ -493,6 +502,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Arrangement",
         "Ctrl+J",
         "Consolidate the clips in the range of the selected clip",
+    ),
+    (
+        "Arrangement",
+        "W (piano off)",
+        "Warp on or off for the selected audio clips",
+    ),
+    (
+        "Session",
+        "W (piano off)",
+        "Warp on or off for the audio clip of the selected slot",
     ),
     ("Arrangement", "Ctrl+wheel", "Zoom"),
     (

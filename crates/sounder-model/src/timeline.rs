@@ -240,6 +240,15 @@ impl AudioTimelineClip {
         }
     }
 
+    /// Give one line for people about the warp of the clip: "Warp 120.0 BPM,
+    /// Beats" or "No warp: plays at its own speed".
+    pub fn warp_text(&self) -> String {
+        match self.warp {
+            Some(bpm) => format!("Warp {bpm:.1} BPM, {}", self.warp_mode.name()),
+            None => "No warp: plays at its own speed".to_owned(),
+        }
+    }
+
     /// Tell if the clip plays rendered audio: with warp or with a transpose.
     pub fn needs_render(&self) -> bool {
         self.warp.is_some() || self.transpose != 0.0

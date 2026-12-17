@@ -1114,3 +1114,109 @@ fn agent_drag_of_the_last_visible_browser_row_starts() {
         controller(h).project().tracks().len() == before + 1
     });
 }
+
+/// Give the audio clip `id` of the window project.
+fn audio_clip(
+    harness: &Harness<'static, SounderApp>,
+    id: ClipId,
+) -> sounder_model::AudioTimelineClip {
+    match &controller(harness)
+        .project()
+        .clip(id)
+        .expect("the clip exists")
+        .1
+        .content
+    {
+        sounder_model::TimelineContent::Audio(audio) => audio.clone(),
+        sounder_model::TimelineContent::Midi(_) => panic!("clip {id} is not an audio clip"),
+    }
+}
+
+/// W-026: Ctrl+Shift+W shows the labelled panel of the selected audio clip
+/// in the Clip tab, with no text over text.
+#[test]
+fn ctrl_shift_w_shows_the_labelled_panel_of_an_audio_clip() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let id = ClipId(11);
+    assert!(
+        audio_clip(&harness, id).warp.is_some(),
+        "the demo loop has warp"
+    );
+    let rect = timeline_clip(&harness, id);
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    // The toolbar tells the warp of the clip without a hover.
+    assert!(
+        shows_text(&harness, "Warp 120.0 BPM, "),
+        "the toolbar shows the warp"
+    );
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::W, Modifiers::COMMAND | Modifiers::SHIFT);
+    frames(&mut harness, 2);
+    for label in ["Warp", "Original", "Mode", "Gain", "Transpose"] {
+        assert!(shows_text(&harness, label), "the panel shows {label}");
+    }
+    assert!(!rects_of(&harness, "Follow the tempo").is_empty());
+    assert!(
+        !rects_of(&harness, "Snap").is_empty(),
+        "the warp view has Snap"
+    );
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert_eq!(overlaps(&texts_in(&harness, all)), []);
+    // The checkbox of the panel turns warp off.
+    click_label(&mut harness, "Follow the tempo");
+    assert_eq!(audio_clip(&harness, id).warp, None);
+}
+
+/// W-026: W turns warp of the selected audio clip off and on when the
+/// computer keyboard piano is off. With the piano on, W is a note.
+#[test]
+fn w_turns_warp_of_the_selected_clip_off_and_on() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let id = ClipId(11);
+    let rect = timeline_clip(&harness, id);
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    press_key(&mut harness, Key::W, Modifiers::NONE);
+    assert!(audio_clip(&harness, id).warp.is_some(), "the piano plays W");
+    press_key(&mut harness, Key::K, Modifiers::COMMAND | Modifiers::SHIFT);
+    press_key(&mut harness, Key::W, Modifiers::NONE);
+    assert_eq!(audio_clip(&harness, id).warp, None);
+    press_key(&mut harness, Key::W, Modifiers::NONE);
+    assert!(audio_clip(&harness, id).warp.is_some());
+}
+
+/// W-026: the menu of an audio clip has the warp items and Quantize audio,
+/// and the hover text tells the warp.
+#[test]
+fn the_menu_and_the_hover_of_an_audio_clip_tell_the_warp() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let id = ClipId(11);
+    let center = timeline_clip(&harness, id).center();
+    harness.input_mut().events.push(Event::PointerMoved(center));
+    frames(&mut harness, 3);
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert!(
+        texts_in(&harness, all)
+            .iter()
+            .any(|(text, _)| text.contains("Warp 120.0 BPM, ")),
+        "the hover text tells the warp"
+    );
+    play(
+        &mut harness,
+        ui_driver::click_events(center, PointerButton::Secondary, Modifiers::NONE, 1),
+    );
+    for label in ["Warp off", "Open in the Clip tab", "Quantize audio"] {
+        assert!(
+            !labels_with(&harness, label).is_empty(),
+            "the menu has {label}"
+        );
+    }
+    click_label(&mut harness, "Warp off");
+    assert_eq!(audio_clip(&harness, id).warp, None);
+}

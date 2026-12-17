@@ -56,19 +56,18 @@ use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CursorIcon, DragValue, FontId, Id, Key, Modifiers,
     Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
-use sounder_core::level::gain_to_db;
 use sounder_core::midi::{ControlKind, Scale};
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 use sounder_dsp::param::note_name;
 use sounder_engine::{LaunchMode, TrackId};
 use sounder_model::automation::lane;
 use sounder_model::{
-    AudioTimelineClip, AutomationOwner, AutomationTarget, ClipLaunch, ClipTempo, FULL_CHANCE,
-    MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip,
-    TimelineContent, WarpMode, quantize_notes,
+    AutomationOwner, AutomationTarget, ClipLaunch, FULL_CHANCE, MIN_CLIP_TICKS,
+    MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip, TimelineContent,
+    quantize_notes,
 };
 
-use super::actions::{Action, EditAction};
+use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use crate::controller::{ClipRef, Controller};
@@ -863,7 +862,15 @@ pub fn show(
     };
     if midi.is_none() && slot.is_none() {
         if let ClipRef::Timeline(id) = clip {
-            super::warp_view::show(ui, controller, &mut state.warp, id, actions);
+            // The labelled panel of the clip at the left, the warp view at the right.
+            let area = ui.available_rect_before_wrap();
+            let (panel, view) = split_panel(area);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+                super::audio_panel::show(ui, controller, clip, actions);
+            });
+            ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
+                super::warp_view::show(ui, controller, &mut state.warp, id, actions);
+            });
         }
         return;
     }
@@ -906,7 +913,16 @@ pub fn show(
         }
     }
 
-    let area = ui.available_rect_before_wrap();
+    let mut area = ui.available_rect_before_wrap();
+    if midi.is_none() {
+        // The audio clip of a slot: the labelled panel at the left, the clip
+        // envelopes at the right.
+        let (panel, rest) = split_panel(area);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+            super::audio_panel::show(ui, controller, clip, actions);
+        });
+        area = rest;
+    }
     let envelope_height = if slot.is_some() && (midi.is_none() || state.show_envelope) {
         ENVELOPE_HEIGHT
     } else {
@@ -1042,7 +1058,7 @@ pub fn show(
             ui.painter().text(
                 area.left_top() + Vec2::new(8.0, 8.0),
                 Align2::LEFT_TOP,
-                "An audio clip has no notes. Edit its clip envelopes below.",
+                "The clip envelopes of the slot are below.",
                 FontId::proportional(13.0),
                 ui.visuals().weak_text_color(),
             );
@@ -1161,9 +1177,17 @@ fn select_pitch(state: &mut ClipEditorUi, midi: &MidiClip, pitch: u8, add: bool)
     }
 }
 
+/// Split `area` into the audio clip panel at the left and the rest.
+fn split_panel(area: Rect) -> (Rect, Rect) {
+    let width = super::audio_panel::WIDTH.min(area.width() / 2.0);
+    let panel = Rect::from_min_size(area.min, Vec2::new(width, area.height()));
+    let rest = Rect::from_min_max(Pos2::new(panel.right() + 8.0, area.top()), area.max);
+    (panel, rest)
+}
+
 /// Show a drag value that gives its new value only at the end of the drag or
 /// of the typing, so that one change is one undo step.
-fn drag_field(
+pub(super) fn drag_field(
     ui: &mut Ui,
     id: Id,
     value: f64,
@@ -1239,14 +1263,6 @@ fn header(
                 loop_start_field(ui, state, clip, &midi, signature, actions);
             }
             groove_menu(ui, controller, clip, &midi, actions);
-        } else if let ClipRef::Slot(track, scene) = clip
-            && let Some(slot) = controller.project().slot(track, scene)
-        {
-            ui.separator();
-            let mut looped = slot.clip.looped();
-            if ui.toggle_value(&mut looped, "Loop").changed() {
-                actions.push(Action::SlotLoop(track, scene, looped));
-            }
         }
         match clip {
             ClipRef::Slot(track, scene) => {
@@ -1258,13 +1274,9 @@ fn header(
                         ui.toggle_value(&mut state.show_envelope, text)
                             .hint("Show the clip envelopes of the slot under the notes");
                     }
-                    if let SlotClip::Audio(audio) = &slot.clip {
-                        slot_gain_field(ui, track, scene, audio.clip.params.gain, actions);
-                        slot_warp_fields(ui, controller, (track, scene), audio, actions);
-                    }
                 }
             }
-            ClipRef::Timeline(id) => audio_fields(ui, controller, id, actions),
+            ClipRef::Timeline(_) => {}
         }
         ui.separator();
         ui.toggle_value(follow, "Follow")
@@ -1458,143 +1470,6 @@ fn launch_fields(
         })
         .response
         .hint("The launch grid of this clip. \"Global\" uses the launch grid of the Session view.");
-}
-
-/// "Gain" of the audio clip of a slot. A slot clip has no transpose: only a
-/// timeline clip has a render for the pitch.
-fn slot_gain_field(
-    ui: &mut Ui,
-    track: TrackId,
-    scene: usize,
-    gain: f32,
-    actions: &mut Vec<Action>,
-) {
-    ui.separator();
-    let db = f64::from(gain_to_db(gain).max(-70.0));
-    let (_, db) = drag_field(ui, Id::unique(("slot gain", track, scene)), db, |v| {
-        DragValue::new(v)
-            .range(-70.0..=24.0)
-            .speed(0.1)
-            .fixed_decimals(1)
-            .prefix("Gain ")
-            .suffix(" dB")
-    });
-    if let Some(db) = db {
-        actions.push(Action::SlotGain(track, scene, db as f32));
-    }
-}
-
-/// "Warp", the original tempo and the warp mode of the audio clip of a slot.
-fn slot_warp_fields(
-    ui: &mut Ui,
-    controller: &Controller,
-    (track, scene): (TrackId, usize),
-    audio: &AudioTimelineClip,
-    actions: &mut Vec<Action>,
-) {
-    ui.separator();
-    let tempo = controller.settings().tempo;
-    let mut warp = audio.warp.is_some();
-    let mut bpm = audio.warp.unwrap_or(tempo);
-    let changed = ui
-        .checkbox(&mut warp, "Warp")
-        .hint("Follow the project tempo. Set the original tempo of the file.")
-        .changed();
-    let bpm_changed = ui
-        .add_enabled(
-            warp,
-            DragValue::new(&mut bpm)
-                .range(20.0..=999.0)
-                .speed(0.1)
-                .fixed_decimals(1)
-                .suffix(" BPM"),
-        )
-        .hint("The original tempo of the file")
-        .changed();
-    let half = ui
-        .add_enabled(warp, egui::Button::new("÷2").small())
-        .hint("Half the original tempo: the clip plays two times as long")
-        .clicked();
-    let double = ui
-        .add_enabled(warp, egui::Button::new("×2").small())
-        .hint("Double the original tempo: the clip plays half as long")
-        .clicked();
-    if changed && warp {
-        actions.push(Action::SlotWarpOn(track, scene));
-    } else if changed || (warp && bpm_changed) {
-        actions.push(Action::SlotWarp(track, scene, warp.then_some(bpm)));
-    } else if let Some(factor) = super::arrangement::warp_factor(half, double) {
-        actions.push(Action::SlotWarp(
-            track,
-            scene,
-            Some((bpm * factor).clamp(20.0, 999.0)),
-        ));
-    }
-    let mut mode = audio.warp_mode;
-    egui::ComboBox::from_id_salt(("slot warp mode", track, scene))
-        .selected_text(mode.name())
-        .width(80.0)
-        .show_ui(ui, |ui| {
-            for choice in WarpMode::ALL {
-                ui.selectable_value(&mut mode, choice, choice.name());
-            }
-        })
-        .response
-        .hint("Warp mode: Beats for drums, Tones for a melody, Texture for pads, Re-Pitch like a tape, Complex for full mixes");
-    if mode != audio.warp_mode {
-        actions.push(Action::SlotWarpMode(track, scene, mode));
-    }
-    if audio.needs_render() && !audio.is_rendered(&ClipTempo::constant(tempo)) {
-        ui.spinner()
-            .hint("The render for the tempo and the settings is in progress");
-    }
-}
-
-/// "Transpose" and "Gain" of an audio clip on the timeline.
-fn audio_fields(
-    ui: &mut Ui,
-    controller: &Controller,
-    id: sounder_model::ClipId,
-    actions: &mut Vec<Action>,
-) {
-    let Some((_, timeline)) = controller.project().clip(id) else {
-        return;
-    };
-    let TimelineContent::Audio(audio) = &timeline.content else {
-        return;
-    };
-    ui.separator();
-    let (_, transpose) = drag_field(
-        ui,
-        Id::unique(("clip transpose", id)),
-        f64::from(audio.transpose),
-        |v| {
-            DragValue::new(v)
-                .range(-48.0..=48.0)
-                .speed(0.1)
-                .fixed_decimals(0)
-                .prefix("Transpose ")
-                .suffix(" st")
-        },
-    );
-    if let Some(semitones) = transpose {
-        actions.push(Action::Edit(EditAction::Transpose(
-            id,
-            semitones.round() as f32,
-        )));
-    }
-    let gain = f64::from(gain_to_db(audio.clip.params.gain).max(-70.0));
-    let (_, gain) = drag_field(ui, Id::unique(("clip gain", id)), gain, |v| {
-        DragValue::new(v)
-            .range(-70.0..=24.0)
-            .speed(0.1)
-            .fixed_decimals(1)
-            .prefix("Gain ")
-            .suffix(" dB")
-    });
-    if let Some(db) = gain {
-        actions.push(Action::Edit(EditAction::Gain(id, db as f32)));
-    }
 }
 
 /// Quantize the selected notes, or all notes without a selection, with the

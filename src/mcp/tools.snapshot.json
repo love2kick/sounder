@@ -1919,9 +1919,34 @@
   },
   {
     "name": "clip_warp",
-    "description": "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio and the warp mode. `project_info` gives the warp of each audio clip.",
+    "description": "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip.",
     "inputSchema": {
       "$defs": {
+        "AudioGridArg": {
+          "description": "The grid of `clip_warp.quantize`.",
+          "oneOf": [
+            {
+              "const": "1/4",
+              "description": "Quarter notes.",
+              "type": "string"
+            },
+            {
+              "const": "1/8",
+              "description": "Eighth notes.",
+              "type": "string"
+            },
+            {
+              "const": "1/16",
+              "description": "Sixteenth notes.",
+              "type": "string"
+            },
+            {
+              "const": "1/32",
+              "description": "Thirty-second notes.",
+              "type": "string"
+            }
+          ]
+        },
         "WarpModeArg": {
           "description": "The warp mode of an audio clip.",
           "oneOf": [
@@ -1957,6 +1982,14 @@
       "additionalProperties": false,
       "description": "The input of `clip_warp`.",
       "properties": {
+        "bars": {
+          "description": "Turn warp on so that the content of the clip is this many bars long\n(the bar rule). Use it when the audio has no clear beat.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "bpm": {
           "description": "The original tempo of the audio in BPM (20 to 999). Turns warp on.",
           "format": "double",
@@ -1985,12 +2018,31 @@
           ],
           "description": "The warp mode."
         },
+        "quantize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioGridArg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Put the hits of a timeline clip on this grid with warp markers. Turns warp on."
+        },
         "scene": {
           "description": "The scene of a session slot (1 is the first scene).",
           "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "strength": {
+          "description": "How far each hit moves to its grid step with `quantize`, from 0 to 100 %. The default is 100.",
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         },

@@ -97,6 +97,18 @@ impl Controller {
         self.rebuild_graph();
     }
 
+    /// Add an audio track with `clip` on its timeline without an undo step,
+    /// for the tests of other modules. Give the clip ID.
+    #[cfg(test)]
+    pub(crate) fn add_audio_clip_for_test(
+        &mut self,
+        clip: sounder_model::ClipModel,
+    ) -> sounder_model::ClipId {
+        let track = self.project.add_audio_track("audio", None, clip);
+        self.rebuild_graph();
+        self.project.track(track).expect("the new track").clips[0].id
+    }
+
     /// Set the length of a MIDI clip in ticks. One undo step.
     ///
     /// The notes after the new end stay hidden in the clip. A longer length
