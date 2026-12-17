@@ -47,7 +47,7 @@ pub const OWN_KEYS: [(Modifiers, Key); 1] = [(Modifiers::NONE, Key::Space)];
 const SAMPLE_CACHE: usize = 200;
 
 /// The height of the line at the bottom of the browser in points.
-const FOOTER_HEIGHT: f32 = 64.0;
+pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,6 +448,7 @@ pub fn show(
         list_keys(ui, state, &place, preset_target.as_ref(), actions);
     }
     egui::Panel::bottom("browser where")
+        .resizable(false)
         .exact_size(FOOTER_HEIGHT)
         .show(ui, |ui| where_line(ui, controller, state, &place));
     let key = ListsKey {
@@ -765,29 +766,57 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         let kind = entry.kind();
         // One widget that takes clicks and drags: in egui 0.38 a widget inside
         // `dnd_drag_source` gets no click (D17 in the plan).
-        let row = ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(kind.label())
-                    .small()
-                    .monospace()
-                    .color(Color32::WHITE)
-                    .background_color(kind_color(kind)),
-            );
-            // A long name ends with "…": the panel keeps its width. The hover shows the name.
-            ui.add(
-                Button::selectable(selected, text)
-                    .truncate()
-                    .sense(Sense::click_and_drag()),
-            )
+        // A stable ID for each row: the rows outside the view take no IDs,
+        // and a drag that scrolls the list must keep the ID of its row (D55).
+        let row = ui.push_id(("browser row", &key), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(kind.label())
+                        .small()
+                        .monospace()
+                        .color(Color32::WHITE)
+                        .background_color(kind_color(kind)),
+                );
+                // A long name ends with "…": the panel keeps its width. The hover shows the name.
+                ui.add(
+                    Button::selectable(selected, text)
+                        .truncate()
+                        .sense(Sense::click_and_drag()),
+                )
+            })
         });
         self.state.row_size = Some(row.response.rect.size());
-        let response = row.inner;
+        let response = row.inner.inner;
         response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
+        // egui sets the payload only in the frame where the drag starts: a
+        // row that was not drawn in that frame (a second pass of the frame)
+        // gets it in the next frame (D55).
+        if response.dragged() && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
+            egui::DragAndDrop::set_payload(ui.ctx(), BrowserDrag(entry.item.clone()));
+        }
         self.state.next_visible.push(key.clone());
         if selected && self.state.scroll_to_selected {
             response.scroll_to_me(None);
         }
         let response = self.hover(entry, response);
+        // The window tools of agents press the center of the bounds: give
+        // the part of a row at the list edge that takes the press, and hide
+        // a row under the edge (D55).
+        let visible = response.rect.intersect(ui.clip_rect());
+        if visible != response.rect {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                if visible.is_positive() {
+                    node.set_bounds(egui::accesskit::Rect {
+                        x0: visible.min.x.into(),
+                        y0: visible.min.y.into(),
+                        x1: visible.max.x.into(),
+                        y1: visible.max.y.into(),
+                    });
+                } else {
+                    node.set_hidden();
+                }
+            });
+        }
         if response.clicked() {
             self.state.selected = Some(key.clone());
             self.state.keys = true;
@@ -969,7 +998,7 @@ fn default_place(
 fn add_text(place: Place) -> String {
     match place {
         Place::Replace(_) | Place::Pad(..) => "Replace (hot-swap)".to_owned(),
-        Place::Track(track) => format!("Add to track {track}"),
+        Place::Track(track) | Place::Timeline(track, _) => format!("Add to track {track}"),
         Place::Chain(ChannelTarget::Track(track), _) => format!("Add to track {track}"),
         Place::Chain(ChannelTarget::Return(id), _) => format!("Add to return {id}"),
         Place::Chain(ChannelTarget::Master, _) => "Add to the master".to_owned(),

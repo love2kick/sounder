@@ -15,7 +15,7 @@ use sounder_engine::{BlockStatus, LaneStatus, MAX_RESAMPLE, ResampleSet, Resampl
 use sounder_io::record::{AudioRecorder, QueueRecorder, RecordOutput, RecordingResult};
 use sounder_model::automation::lane_or_insert;
 use sounder_model::{
-    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipModel, ClipSource, ClipTempo,
+    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipSource, ClipTempo,
     MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, TimelineClip,
     TimelineContent,
 };
@@ -429,9 +429,7 @@ impl Controller {
         if crate::midi_file::is_midi_file(&path) {
             return self.add_midi_clip_from_file(track, &path, start);
         }
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
+        let rate = self.import_rate();
         if !self.project.track(track).is_some_and(|t| !t.is_midi()) {
             return Err(format!("Track {track} is not an audio track."));
         }
@@ -454,44 +452,47 @@ impl Controller {
     /// Turn warp on with the original tempo `bpm` of the audio, or off (`None`).
     ///
     /// With warp, the clip follows the project tempo. A stretch in a worker
-    /// thread makes the audio for the tempo: until it is ready, the clip plays
-    /// at its original speed.
+    /// thread makes the audio for the tempo: until it is ready, the engine
+    /// stretches the audio in real time. A clip that streams from disk always
+    /// plays the real-time stretch. The changes of one clip within a short
+    /// time (a drag of the BPM field) make one undo step.
     ///
     /// # Errors
     ///
-    /// Gives a message if the clip is not an audio clip in memory, or the tempo is not valid.
+    /// Gives a message if the clip is not an audio clip, or the tempo is not valid.
     pub fn set_warp(&mut self, id: ClipId, bpm: Option<f64>) -> Result<(), String> {
         let (_, clip) = self
             .project
             .clip(id)
             .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
-        let TimelineContent::Audio(audio) = &clip.content else {
+        let TimelineContent::Audio(_) = &clip.content else {
             return Err("Warp is for audio clips only.".into());
         };
-        if bpm.is_some() && !matches!(audio.clip.source, ClipSource::Memory(_)) {
-            return Err("Warp needs a clip in memory. This clip streams from disk.".into());
-        }
         if let Some(bpm) = bpm
             && !WARP_TEMPO_RANGE.contains(&bpm)
         {
             return Err("The original tempo must be 20 to 999 BPM.".into());
         }
-        self.edit_clip(id, "Warp", |clip, _| {
+        self.clip_track(id)?;
+        self.checkpoint("Warp", Some(&format!("warp clip {id}")));
+        self.project.change_clip(id, |clip| {
             if let TimelineContent::Audio(audio) = &mut clip.content {
                 audio.warp = bpm;
-                audio.stretched = None;
             }
-        })?;
+        });
         self.refresh_warp();
+        self.rebuild_graph();
         Ok(())
     }
 
-    /// Turn warp on with the original tempo of the audio: the tempo in the
-    /// file name, a guess of the audio, or else the project tempo. Give the tempo.
+    /// Turn warp on with the original tempo of the audio (see
+    /// [`crate::sample_info::warp_tempo`]): the tempo in the file name, a
+    /// clear beat, else the length rule. A notice tells the tempo and how
+    /// Sounder found it. Give the tempo.
     ///
     /// # Errors
     ///
-    /// Gives a message if the clip is not an audio clip in memory.
+    /// Gives a message if the clip is not an audio clip.
     pub fn turn_warp_on(&mut self, id: ClipId) -> Result<f64, String> {
         let (_, clip) = self
             .project
@@ -506,14 +507,10 @@ impl Controller {
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
             .unwrap_or(&clip.name);
-        let tempo = match &audio.clip.source {
-            ClipSource::Memory(buffer) => crate::sample_info::audio_tempo(name, buffer),
-            ClipSource::Stream(_) => None,
-        }
-        .filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))
-        .unwrap_or(self.settings.tempo);
-        self.set_warp(id, Some(tempo))?;
-        Ok(tempo)
+        let found = clip_warp_tempo(name, audio, self.settings.tempo);
+        self.set_warp(id, Some(found.bpm()))?;
+        self.notice(NoticeKind::Info, found.message());
+        Ok(found.bpm())
     }
 
     /// Give the audio clip of a slot.
@@ -534,10 +531,11 @@ impl Controller {
         track: TrackId,
         scene: usize,
         label: &str,
+        merge: Option<&str>,
         change: impl FnOnce(&mut AudioTimelineClip),
     ) -> Result<(), String> {
         self.slot_audio(track, scene)?;
-        self.checkpoint(label, None);
+        self.checkpoint(label, merge);
         if let Some(slot) = self.project.slot_mut(track, scene)
             && let SlotClip::Audio(audio) = &mut slot.clip
         {
@@ -561,25 +559,22 @@ impl Controller {
         scene: usize,
         bpm: Option<f64>,
     ) -> Result<(), String> {
-        let audio = self.slot_audio(track, scene)?;
-        if bpm.is_some() && !matches!(audio.clip.source, ClipSource::Memory(_)) {
-            return Err("Warp needs a clip in memory. This clip streams from disk.".into());
-        }
+        self.slot_audio(track, scene)?;
         if let Some(bpm) = bpm
             && !WARP_TEMPO_RANGE.contains(&bpm)
         {
             return Err("The original tempo must be 20 to 999 BPM.".into());
         }
-        self.edit_slot_audio(track, scene, "Warp", |audio| audio.warp = bpm)
+        let merge = format!("warp slot {track} {scene}");
+        self.edit_slot_audio(track, scene, "Warp", Some(&merge), |audio| audio.warp = bpm)
     }
 
     /// Turn warp on for the audio clip of a slot with the original tempo of
-    /// the audio: the tempo in the file name, a guess of the audio, or else
-    /// the project tempo. Give the tempo.
+    /// the audio (see [`Controller::turn_warp_on`]). Give the tempo.
     ///
     /// # Errors
     ///
-    /// Gives a message if the slot has no audio clip in memory.
+    /// Gives a message if the slot has no audio clip.
     pub fn turn_slot_warp_on(&mut self, track: TrackId, scene: usize) -> Result<f64, String> {
         let audio = self.slot_audio(track, scene)?;
         let slot = self.project.slot(track, scene);
@@ -589,14 +584,10 @@ impl Controller {
             .and_then(|name| name.to_str())
             .or(slot.map(|s| s.name.as_str()))
             .unwrap_or_default();
-        let tempo = match &audio.clip.source {
-            ClipSource::Memory(buffer) => crate::sample_info::audio_tempo(name, buffer),
-            ClipSource::Stream(_) => None,
-        }
-        .filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))
-        .unwrap_or(self.settings.tempo);
-        self.set_slot_warp(track, scene, Some(tempo))?;
-        Ok(tempo)
+        let found = clip_warp_tempo(name, audio, self.settings.tempo);
+        self.set_slot_warp(track, scene, Some(found.bpm()))?;
+        self.notice(NoticeKind::Info, found.message());
+        Ok(found.bpm())
     }
 
     /// Set the warp mode of the audio clip of a slot. One undo step.
@@ -610,7 +601,9 @@ impl Controller {
         scene: usize,
         mode: sounder_core::warp::WarpMode,
     ) -> Result<(), String> {
-        self.edit_slot_audio(track, scene, "Warp mode", |audio| audio.warp_mode = mode)
+        self.edit_slot_audio(track, scene, "Warp mode", None, |audio| {
+            audio.warp_mode = mode
+        })
     }
 
     /// Turn warp on or off for the loops of later imports. See
@@ -619,17 +612,18 @@ impl Controller {
         self.timeline.warp_new_loops = on;
     }
 
-    /// Give the warp of a new clip of `clip` from the file `name`: the loop
-    /// tempo and the warp mode, or `None` for a one-shot, a clip that streams
-    /// from disk, or with the setting "Warp new loops" off.
+    /// Give the warp of a new clip from the file `name`: the loop
+    /// tempo and the warp mode, or `None` for a one-shot or with the setting
+    /// "Warp new loops" off. A clip that streams from disk gets the real-time
+    /// stretch of the engine.
     pub(super) fn new_loop_warp(
         &self,
         name: &str,
         loop_tempo: Option<f64>,
-        clip: &ClipModel,
     ) -> Option<(f64, sounder_core::warp::WarpMode)> {
         let tempo = loop_tempo.filter(|bpm| WARP_TEMPO_RANGE.contains(bpm))?;
-        (self.timeline.warp_new_loops && matches!(clip.source, ClipSource::Memory(_)))
+        self.timeline
+            .warp_new_loops
             .then(|| (tempo, crate::sample_info::loop_warp_mode(name)))
     }
 
@@ -1430,9 +1424,28 @@ fn take_placements(
     parts
 }
 
+/// Give the original tempo of an audio clip from the file `name` for
+/// "Warp" (see [`crate::sample_info::warp_tempo`]). The length rule uses the
+/// part of the audio that the clip plays.
+fn clip_warp_tempo(
+    name: &str,
+    audio: &AudioTimelineClip,
+    project_tempo: f64,
+) -> crate::sample_info::WarpTempo {
+    let params = &audio.clip.params;
+    let frames = params.source_end.saturating_sub(params.source_start);
+    let seconds = frames as f64 / f64::from(audio.clip.sample_rate.max(1));
+    let buffer = match &audio.clip.source {
+        ClipSource::Memory(buffer) => Some(buffer.as_ref()),
+        ClipSource::Stream(_) => None,
+    };
+    crate::sample_info::warp_tempo(name, seconds, buffer, project_tempo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sounder_model::ClipModel;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -1513,6 +1526,13 @@ mod tests {
         // A one-shot keeps its own speed.
         let shot = import_demo(&mut controller, "vocal_check_this_out.wav");
         assert_eq!(shot.warp, None);
+        // A count-in and an FX sound also keep it. Before phase 73 they got
+        // 163.33 and 114.29 BPM and played slow.
+        assert_eq!(
+            import_demo(&mut controller, "vocal_count_in.wav").warp,
+            None
+        );
+        assert_eq!(import_demo(&mut controller, "fx_alien_shot.wav").warp, None);
         // The setting "Warp new loops" is off.
         controller.set_warp_new_loops(false);
         assert_eq!(
@@ -1532,8 +1552,90 @@ mod tests {
         assert_eq!(controller.turn_warp_on(clip), Ok(120.0));
         let warped = warped_loop(&mut controller);
         controller.set_warp(warped, None).unwrap();
-        // A file with no tempo in its name and no clear beat gets the project tempo.
-        assert_eq!(controller.turn_warp_on(warped), Ok(140.0));
+        // A clip with no tempo in its name and no clear beat gets the length
+        // rule: 2 s is 4 beats at 120 BPM, nearer to 140 BPM than 8 beats at 240.
+        // Before phase 73 it got the project tempo and played as before.
+        assert_eq!(controller.turn_warp_on(warped), Ok(120.0));
+        assert!(
+            controller
+                .notices
+                .last()
+                .unwrap()
+                .text
+                .contains("1 bar at 120.0 BPM")
+        );
+    }
+
+    #[test]
+    fn warp_on_a_pad_with_no_beat_gives_two_bars_at_the_project_tempo() {
+        let mut controller = offline_controller();
+        controller.set_tempo(128.0);
+        // A pad of 3.75 s: 2 bars at 128 BPM.
+        let frames = 180_000;
+        let buffer = AudioBuffer::new(48_000, vec![vec![0.1; frames as usize]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: sounder_model::ClipParams::full(frames, 0.0, 48_000.0),
+        };
+        let track = controller.project.add_audio_track("pad", None, clip);
+        let id = controller.project.track(track).unwrap().clips[0].id;
+        assert_eq!(controller.turn_warp_on(id), Ok(128.0));
+        assert!(
+            controller
+                .notices
+                .last()
+                .unwrap()
+                .text
+                .contains("2 bars at 128.0 BPM")
+        );
+        let scene = controller.project.add_scene("A");
+        let pad = AudioBuffer::new(48_000, vec![vec![0.1; frames as usize]]);
+        let clip = ClipModel {
+            source: ClipSource::Memory(Arc::new(pad)),
+            sample_rate: 48_000,
+            params: sounder_model::ClipParams::full(frames, 0.0, 48_000.0),
+        };
+        let slot = sounder_model::SlotModel::new("pad", None, SlotClip::Audio(clip.into()));
+        controller
+            .project
+            .set_slot(track, scene, Some(slot))
+            .unwrap();
+        assert_eq!(controller.turn_slot_warp_on(track, scene), Ok(128.0));
+    }
+
+    #[test]
+    fn a_clip_that_streams_from_disk_gets_warp() {
+        let mut controller = offline_controller();
+        // Each file streams: the demo loop is 8 s long.
+        controller.importer.set_stream_threshold(1.0);
+        let drums = import_demo(&mut controller, "drums_main_120.wav");
+        assert!(matches!(drums.clip.source, ClipSource::Stream(_)));
+        // The tempo of the name. Before phase 73 a streamed clip got no warp.
+        assert_eq!(drums.warp, Some(120.0));
+        let clip = controller.project.tracks().last().unwrap().clips[0].id;
+        // Before phase 73: "Warp needs a clip in memory."
+        assert_eq!(controller.set_warp(clip, Some(96.0)), Ok(()));
+        assert_eq!(controller.set_warp(clip, None), Ok(()));
+        assert_eq!(controller.turn_warp_on(clip), Ok(120.0));
+        // The engine stretches it in real time: no render waits.
+        assert_eq!(controller.warp_renders_pending(), 0);
+    }
+
+    #[test]
+    fn warp_of_a_bpm_drag_is_one_undo_step() {
+        let mut controller = offline_controller();
+        let steps = controller.history.len();
+        // The first warp change is the undo step, the drag merges into it.
+        let clip = warped_loop(&mut controller);
+        for step in 1..=20 {
+            controller
+                .set_warp(clip, Some(120.0 + f64::from(step) * 0.1))
+                .unwrap();
+        }
+        // Before phase 73 each change was one step: 20 steps.
+        assert_eq!(controller.history.len(), steps + 1);
+        assert_eq!(audio_of(&controller, clip).warp, Some(122.0));
     }
 
     #[test]

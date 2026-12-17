@@ -19,10 +19,14 @@ use crate::importer::ImportKind;
 use crate::presets;
 
 /// Where the user puts a browser item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Place {
     /// A track: its header, or the selected track for a double-click.
     Track(TrackId),
+    /// A position on the timeline of a track in ticks: a lane of the
+    /// Arrangement view. A sample or a MIDI file lands there as a clip, other
+    /// items go to the track as for [`Place::Track`].
+    Timeline(TrackId, f64),
     /// A position in the device chain of a channel, or its end (`None`).
     Chain(ChannelTarget, Option<usize>),
     /// A position in a rack chain or a pad chain, or its end (`None`).
@@ -90,6 +94,7 @@ impl Controller {
                 return Err("Drop an instrument on an instrument or a track.".into());
             }
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _) => Some(track),
@@ -144,7 +149,9 @@ impl Controller {
                     .insert_chain_device(ChainRef::Pad(track, pad), None, choice)
                     .map(Owner::Device);
             }
-            Place::Track(track) | Place::Slot(track, _) => (ChannelTarget::Track(track), None),
+            Place::Track(track) | Place::Timeline(track, _) | Place::Slot(track, _) => {
+                (ChannelTarget::Track(track), None)
+            }
             Place::NewTrack => {
                 let midi_effect = matches!(choice, DeviceChoice::Builtin(kind) if kind.is_midi());
                 let new = if midi_effect {
@@ -199,6 +206,7 @@ impl Controller {
     fn use_kit(&mut self, path: &Path, place: Place) -> Result<(), String> {
         let track = match place {
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _)
@@ -217,14 +225,21 @@ impl Controller {
     }
 
     /// Load a sample: into a slot, a pad, a sampler, the first free pad of a
-    /// drum machine, the first free slot of an audio track, or a new track.
+    /// drum machine, onto the timeline of an audio track, into the first free
+    /// slot of an audio track (a new scene if no slot is free), or a new track.
     fn use_sample(&mut self, path: &Path, place: Place) -> Result<(), String> {
         let path = path.to_owned();
+        if let Place::Timeline(track, tick) = place
+            && self.lands_on_timeline(track, &path)
+        {
+            return self.add_clip_from_file(track, path, tick);
+        }
         let track = match place {
             Place::Slot(track, scene) => return self.load_into_slot(path, track, scene, true),
             Place::Pad(track, pad) => return self.load_sample(track, pad, path),
             Place::NewTrack => return self.load(path),
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Replace(Owner::Instrument(track)) => track,
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
@@ -264,14 +279,24 @@ impl Controller {
                 Err("Drop the sample on a sampler, a drum machine or an audio track.".into())
             }
             _ => {
-                let scene = model
-                    .slots
-                    .iter()
-                    .position(Option::is_none)
-                    .ok_or("The track has no empty slot. Add a scene or drop on a slot.")?;
+                let scene = match model.slots.iter().position(Option::is_none) {
+                    Some(scene) => scene,
+                    None => {
+                        let count = self.project.scenes().len();
+                        self.add_scene(&(count + 1).to_string())
+                    }
+                };
                 self.load_into_slot(path, track, scene, true)
             }
         }
+    }
+
+    /// Tell if a sample or a MIDI file at `path` lands as a clip on the
+    /// timeline of `track`: audio on an audio track, a MIDI file on a MIDI track.
+    pub(super) fn lands_on_timeline(&self, track: TrackId, path: &Path) -> bool {
+        self.project
+            .track(track)
+            .is_some_and(|model| model.is_midi() == crate::midi_file::is_midi_file(path))
     }
 
     /// Play a file once through the master output, or the first sample of a

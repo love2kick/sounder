@@ -116,6 +116,7 @@ impl Controller {
                 return Err("Drop an instrument on an instrument or a track.".into());
             }
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _) => Some(track),
@@ -183,7 +184,7 @@ impl Controller {
             Place::Chain(target, position) => (ChainRef::Channel(target), position),
             Place::RackChain(chain, position) => (chain, position),
             Place::Pad(track, pad) => (ChainRef::Pad(track, pad), None),
-            Place::Track(track) | Place::Slot(track, _) => {
+            Place::Track(track) | Place::Timeline(track, _) | Place::Slot(track, _) => {
                 (ChainRef::Channel(ChannelTarget::Track(track)), None)
             }
             Place::NewTrack => {
@@ -249,6 +250,7 @@ impl Controller {
     fn plan_kit(&self, kit: &str, place: Place) -> DropPlan {
         let track = match place {
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Slot(track, _)
             | Place::Pad(track, _)
@@ -280,6 +282,18 @@ impl Controller {
                 format!("{file} loaded into {into}"),
             )
         };
+        if let Place::Timeline(track, tick) = place
+            && self.lands_on_timeline(track, path)
+        {
+            let bar =
+                sounder_core::time::MusicalPosition::from_ticks(tick, self.settings.time_signature)
+                    .bar;
+            let track = self.track_name(track);
+            return Ok(DropPlan::new(
+                format!("Put {file} on {track} at bar {bar}"),
+                format!("{file} put on {track} at bar {bar}"),
+            ));
+        }
         let track = match place {
             Place::Slot(track, scene) => return Ok(load(self.slot_name(track, scene))),
             Place::Pad(track, pad) => return Ok(load(self.chain_name(ChainRef::Pad(track, pad)))),
@@ -290,6 +304,7 @@ impl Controller {
                 ));
             }
             Place::Track(track)
+            | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Replace(Owner::Instrument(track)) => track,
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
@@ -332,14 +347,10 @@ impl Controller {
             _ if model.is_midi() && !crate::midi_file::is_midi_file(path) => {
                 Err("Drop the sample on a sampler, a drum machine or an audio track.".into())
             }
-            _ => {
-                let scene = model
-                    .slots
-                    .iter()
-                    .position(Option::is_none)
-                    .ok_or("The track has no empty slot. Add a scene or drop on a slot.")?;
-                Ok(load(self.slot_name(track, scene)))
-            }
+            _ => Ok(match model.slots.iter().position(Option::is_none) {
+                Some(scene) => load(self.slot_name(track, scene)),
+                None => load(format!("a new scene on {name}")),
+            }),
         }
     }
 
@@ -400,18 +411,18 @@ impl Controller {
         }
     }
 
-    /// The name of a track for people: its number and its name, for example "3 Bass".
+    /// The name of a track for people: its ID and its name, for example
+    /// "3 Bass", as in the track headers and the mixer.
     fn track_name(&self, track: TrackId) -> String {
-        match (self.project.track_index(track), self.project.track(track)) {
-            (Some(index), Some(model)) => format!("{} {}", index + 1, model.name),
-            _ => format!("track {track}"),
+        match self.project.track(track) {
+            Some(model) => format!("{track} {}", model.name),
+            None => format!("track {track}"),
         }
     }
 
-    /// The name of a slot for people: "slot 3:2" (track number, scene number).
+    /// The name of a slot for people: "slot 3:2" (track ID, scene number).
     fn slot_name(&self, track: TrackId, scene: usize) -> String {
-        let index = self.project.track_index(track).map_or(0, |i| i + 1);
-        format!("slot {index}:{}", scene + 1)
+        format!("slot {track}:{}", scene + 1)
     }
 
     /// The name of an instrument choice for people.
@@ -559,5 +570,52 @@ mod tests {
         assert!(reason.contains("sampler"), "{reason}");
         let plan = c.plan_item_drop(&sample, Place::Slot(midi, 1)).unwrap();
         assert_eq!(plan.doing, "Load loop into slot 1:2");
+    }
+
+    /// D68: after a track delete the plans name a track by its ID, as the headers do.
+    #[test]
+    fn plans_name_tracks_by_their_id_after_a_delete() {
+        let mut c = controller();
+        let first = c.add_track(NewTrack::Audio, None).unwrap();
+        let second = c.add_track(NewTrack::Audio, None).unwrap();
+        c.remove_track(first).unwrap();
+        let name = c.project.track(second).unwrap().name.clone();
+        let sample = BrowserItem::Sample("loop.wav".into());
+        let plan = c.plan_item_drop(&sample, Place::Slot(second, 0)).unwrap();
+        // Before phase 73: "slot 1:1", the position of the track.
+        assert_eq!(plan.doing, format!("Load loop into slot {second}:1"));
+        let plan = c.plan_item_drop(&eq(), Place::Track(second)).unwrap();
+        assert!(
+            plan.doing.contains(&format!("{second} {name}")),
+            "{}",
+            plan.doing
+        );
+    }
+
+    /// D56 and D57: a sample over a lane goes on the timeline, and a track
+    /// with no free slot gets a new scene.
+    #[test]
+    fn a_sample_plan_names_the_timeline_bar_or_a_new_scene() {
+        let mut c = controller();
+        let audio = c.add_track(NewTrack::Audio, None).unwrap();
+        let sample = BrowserItem::Sample("loop.wav".into());
+        let plan = c
+            .plan_item_drop(&sample, Place::Timeline(audio, 4.0 * 3_840.0))
+            .unwrap();
+        assert!(plan.doing.ends_with("at bar 5"), "{}", plan.doing);
+        for scene in 0..c.project.scenes().len() {
+            let slot =
+                sounder_model::SlotModel::new(
+                    "x",
+                    None,
+                    sounder_model::SlotClip::Midi(std::sync::Arc::new(
+                        sounder_model::MidiClip::new(Vec::new(), 3_840.0, true),
+                    )),
+                );
+            c.project.set_slot(audio, scene, Some(slot)).unwrap();
+        }
+        // Before phase 73: "The track has no empty slot."
+        let plan = c.plan_item_drop(&sample, Place::Track(audio)).unwrap();
+        assert!(plan.doing.contains("a new scene"), "{}", plan.doing);
     }
 }

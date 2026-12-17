@@ -77,6 +77,11 @@ impl HelpUi {
 
     /// Show the window. Give the shortcut of a key button that the user clicked.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Shortcut> {
+        // Escape closes the window, as it closes the other floating windows (D70).
+        if self.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.open = false;
+            return None;
+        }
         let mut open = self.open;
         let mut run = None;
         egui::Window::new("Help")

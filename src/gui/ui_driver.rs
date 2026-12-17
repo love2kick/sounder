@@ -148,6 +148,7 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
     let mut widgets: Vec<Widget> = update
         .nodes
         .iter()
+        .filter(|(_, node)| !node.is_hidden())
         .filter_map(|(_, node)| {
             // A plain egui label keeps its text in the value, not in the label.
             let named = node.label().filter(|l| !l.trim().is_empty());

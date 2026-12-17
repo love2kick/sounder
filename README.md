@@ -1075,7 +1075,15 @@ the test program `sounder-plugin-host`.
   player until the next graph swap frees it in the UI thread.
 - A warped clip that streams from disk gets no render (D51): it plays the
   real-time stretch all the time. Its "W" is grey, the hover text says that
-  warp needs a clip in memory, and the project load gives one notice.
+  warp needs a clip in memory, and the project load gives one notice. Since
+  phase 73 (D58) the controller accepts warp for such a clip, and the import
+  reads the tempo in the name for a file of any length.
+- The tempo guess of a new loop (`sample_info::loop_tempo`, phase 73) needs a
+  clear beat (`sample_info::clear_beat`): a clarity of at least 0.2 and a
+  transient within 20 ms of at least 3 beats and 40 % of the beats. "Warp" on
+  a clip with no tempo in its name and no clear beat uses the length rule
+  (`sample_info::length_tempo`): a power of two of beats, the tempo nearest
+  to the project tempo.
 - `sounder_dsp::onset` finds transients (spectral flux of the log magnitude,
   a moving median threshold, a search for the start of the rise), the tempo
   (autocorrelation of a pulse train at the transients, loop lengths of 1 to

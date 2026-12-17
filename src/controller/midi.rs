@@ -220,9 +220,7 @@ impl Controller {
         path: PathBuf,
     ) -> Result<(), String> {
         self.check_sample_index(track, index)?;
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
+        let rate = self.import_rate();
         self.importer
             .start(path, ImportKind::Sample(track, index), rate);
         Ok(())

@@ -209,6 +209,12 @@ fn rise_start(signal: &[f32], end: usize, hop: usize, rate: u32) -> u64 {
 /// hits count more). If both find a beat and they differ, the estimate with
 /// the clearer beat (its correlation for the energy) wins.
 pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
+    tempo_estimate(buffer).map(|estimate| estimate.bpm)
+}
+
+/// Give the tempo estimate of `buffer` with its clarity, or `None` if it has
+/// no beat at all. See [`tempo`].
+pub fn tempo_estimate(buffer: &AudioBuffer) -> Option<Estimate> {
     let hop = hop(buffer.sample_rate());
     let signal = mono(buffer);
     let pulses = pulse_train(buffer, hop);
@@ -219,7 +225,7 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
     let b = estimate(&envelope, hops_per_second, seconds);
     match (a, b) {
         (Some(a), Some(b)) => Some(choose(a, b)),
-        (a, b) => a.or(b).map(|e| e.bpm),
+        (a, b) => a.or(b),
     }
 }
 
@@ -231,32 +237,32 @@ pub fn tempo(buffer: &AudioBuffer) -> Option<f64> {
 ///   120 BPM wins: both methods see the same beat, and half or double tempo
 ///   is the usual error.
 /// - Else the clearer beat wins.
-fn choose(a: Estimate, b: Estimate) -> f64 {
+fn choose(a: Estimate, b: Estimate) -> Estimate {
     if a.whole_bars != b.whole_bars {
-        return if a.whole_bars { a.bpm } else { b.bpm };
+        return if a.whole_bars { a } else { b };
     }
     let ratio = a.bpm.max(b.bpm) / a.bpm.min(b.bpm);
     if (ratio - 2.0).abs() < 0.08 {
         let distance = |bpm: f64| (bpm / 120.0).log2().abs();
         return if distance(b.bpm) < distance(a.bpm) {
-            b.bpm
+            b
         } else {
-            a.bpm
+            a
         };
     }
-    if b.clarity > a.clarity { b.bpm } else { a.bpm }
+    if b.clarity > a.clarity { b } else { a }
 }
 
 /// A tempo estimate.
-#[derive(Debug, Clone, Copy)]
-struct Estimate {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Estimate {
     /// The tempo in BPM.
-    bpm: f64,
+    pub bpm: f64,
     /// The weighted correlation of the beat period for the energy of the
     /// signal: higher is a clearer beat.
-    clarity: f64,
+    pub clarity: f64,
     /// Tells if the sample is a whole number of 4/4 bars at `bpm`.
-    whole_bars: bool,
+    pub whole_bars: bool,
 }
 
 /// Give a train of equal pulses at the transients of `buffer` (and at its

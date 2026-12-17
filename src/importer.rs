@@ -148,20 +148,25 @@ impl Importer {
         self.pending += 1;
         thread::spawn(move || {
             let result = import_audio_file(&path, &options);
-            let loop_tempo = match (&kind, &result) {
-                (
-                    ImportKind::NewTrack
+            let new_clip = matches!(
+                kind,
+                ImportKind::NewTrack
                     | ImportKind::Slot { .. }
                     | ImportKind::Place {
                         replace: false,
                         takes: false,
                         ..
-                    },
-                    Ok(ImportedAudio {
-                        source: ImportedSource::Memory(buffer),
-                        ..
-                    }),
-                ) => crate::sample_info::loop_tempo(&path, buffer),
+                    }
+            );
+            let loop_tempo = match &result {
+                Ok(audio) if new_clip => {
+                    let seconds = audio.frames as f64 / f64::from(audio.sample_rate.max(1));
+                    let buffer = match &audio.source {
+                        ImportedSource::Memory(buffer) => Some(buffer.as_ref()),
+                        ImportedSource::Stream(_) => None,
+                    };
+                    crate::sample_info::loop_tempo(&path, seconds, buffer)
+                }
                 _ => None,
             };
             // The receiver is gone only when Sounder stops.

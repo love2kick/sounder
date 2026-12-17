@@ -27,8 +27,8 @@
 //! track menu. A right-click on the empty area adds a track.
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, DragValue, Key, Label, Rect, Response, RichText, ScrollArea,
-    Sense, Slider, Stroke, Ui, vec2,
+    self, Button, Color32, ComboBox, DragValue, Key, Label, Pos2, Rect, Response, RichText,
+    ScrollArea, Sense, Slider, Stroke, Ui, vec2,
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelTarget, LaunchMode, Quantization, TrackId};
@@ -143,12 +143,35 @@ pub fn show(
         .show(ui, |ui| {
             // The background takes the right-clicks on the empty area. The
             // grid cells are on top of it.
+            let view = ui.clip_rect();
             let background = menus::clickable(ui, "session background", |ui| {
                 ui.set_min_size(ui.available_size());
                 grid(ui, controller, state, selected, &mut down_now, actions);
             });
             super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
+            // The free area under the grid and right of it: the scope above
+            // covers the grid only (D57).
+            let grid_rect = background.rect;
+            let free = [
+                Rect::from_min_max(Pos2::new(view.left(), grid_rect.bottom()), view.max),
+                Rect::from_min_max(
+                    Pos2::new(grid_rect.right(), view.top()),
+                    Pos2::new(view.right(), grid_rect.bottom()),
+                ),
+            ];
+            for (index, rect) in free.into_iter().enumerate() {
+                if rect.width() < 1.0 || rect.height() < 1.0 {
+                    continue;
+                }
+                let area = ui.interact(
+                    rect,
+                    egui::Id::unique(("session free area", index)),
+                    Sense::click(),
+                );
+                super::browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
+                area.context_menu(|ui| menus::add_menu(ui, controller, actions));
+            }
         });
 
     // A single press of an empty slot of an unarmed MIDI track stops the

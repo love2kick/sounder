@@ -783,14 +783,12 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// Gives a message if the audio output does not run or a MIDI file cannot be read.
+    /// Gives a message if a MIDI file cannot be read.
     pub fn load(&mut self, path: PathBuf) -> Result<(), String> {
         if crate::midi_file::is_midi_file(&path) {
             return self.load_midi_track(&path).map(|_| ());
         }
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
+        let rate = self.import_rate();
         self.importer.start(path, ImportKind::NewTrack, rate);
         Ok(())
     }
@@ -1107,9 +1105,7 @@ impl Controller {
             return self.load_midi_into_slot(&path, track, scene);
         }
         self.check_slot(track, scene)?;
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
+        let rate = self.import_rate();
         let kind = ImportKind::Slot {
             track,
             scene,
@@ -1440,6 +1436,13 @@ impl Controller {
             .map(|audio| audio.output.device().sample_rate())
     }
 
+    /// The sample rate for a new import: the rate of the audio output, or
+    /// 48 kHz while no output runs. The start of the output loads each file
+    /// again that has another rate.
+    pub(super) fn import_rate(&self) -> u32 {
+        self.sample_rate().unwrap_or(48_000)
+    }
+
     /// Make the clip model for imported audio, or give a notice and `None`.
     fn import_clip(&mut self, audio: &ImportedAudio, path: &std::path::Path) -> Option<ClipModel> {
         match self.importer.clip(audio, None) {
@@ -1523,7 +1526,7 @@ impl Controller {
                 };
                 let seconds = audio.frames as f64 / f64::from(audio.sample_rate);
                 self.checkpoint(&format!("Load {name}"), None);
-                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
+                let warp = self.new_loop_warp(&name, loop_tempo);
                 let id = self
                     .project
                     .add_audio_track(name.clone(), Some(path.clone()), clip);
@@ -1557,7 +1560,7 @@ impl Controller {
                 self.checkpoint(&format!("Add {name}"), None);
                 let tempo = self.settings.tempo;
                 let count = placements.len();
-                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
+                let warp = self.new_loop_warp(&name, loop_tempo);
                 for (index, placement) in placements.iter().enumerate() {
                     let mut audio_clip = AudioTimelineClip::new(ClipModel {
                         params: placement.params(audio.frames, audio.sample_rate),
@@ -1624,7 +1627,7 @@ impl Controller {
                 if self.check_slot(track, scene).is_err() {
                     return;
                 }
-                let warp = self.new_loop_warp(&name, loop_tempo, &clip);
+                let warp = self.new_loop_warp(&name, loop_tempo);
                 // A slot is narrow: its name has no file extension.
                 let slot_name = path
                     .file_stem()

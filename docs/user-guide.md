@@ -808,11 +808,18 @@ Clip loop and warp:
   disk has a grey "W": it uses the live stretch all the time. To load it into
   memory, set a higher "Stream from disk above" length in Settings and open
   the project again.
-- A new loop gets warp: an imported file of at most 60 s with a tempo in its
-  name, or with a clear beat and a whole number of bars. The warp mode is
-  Beats for drums (a name with "drum", "beat", "perc", "hat" and similar) and
-  Complex for the rest. One-shots and long files keep their speed. Turn this
-  off in Settings → "Warp new loops".
+- A new loop gets warp: a file with a tempo in its name (any length), or a
+  file of at most 60 s with a clear beat and a whole number of bars. A clear
+  beat has hits on most beats. A vocal, an FX sound or a one-shot has no clear
+  beat and keeps its speed. A name with "vocal", "vox", "fx", "hit", "shot"
+  or "oneshot" gets no guess. The warp mode is Beats for drums (a name with
+  "drum", "beat", "perc", "hat" and similar) and Complex for the rest. Turn
+  this off in Settings → "Warp new loops".
+- "Warp" on a clip with no tempo in its name and no clear beat uses the
+  length of the clip: 1, 2, 4, 8 … bars, the tempo nearest to the project
+  tempo. A notice tells the result, for example "Warp on: 2 bars at 128.0
+  BPM". If the clip has another length, click "÷2" (the clip plays two times
+  as long) or "×2" (half as long) next to the BPM field, or type the tempo.
 - A clip without warp plays at the original speed of the file. If the tempo
   changes, its length in bars changes.
 - A warped clip shows a small "W" in its title (Arrangement view) and before
@@ -906,10 +913,11 @@ and select "Capture MIDI here". The slot gets a looped clip of whole bars.
 Select an audio clip in the Arrangement view. The bar above the timeline shows
 its controls:
 
-- **Warp** and the original tempo. **Tempo?** finds the tempo of the audio and
-  turns warp on. It finds 60 to 200 BPM and prefers tempos near 120 BPM. A
-  loop that is a whole number of 4/4 bars gets the exact tempo of its length.
-  If the result is half or double the real tempo, type the tempo.
+- **Warp** and the original tempo. "Warp" on finds the tempo of the audio:
+  the tempo in the file name, a clear beat (60 to 180 BPM, near 120 BPM), else
+  the length of the clip in bars at the tempo nearest to the project tempo.
+  "÷2" and "×2" halve or double the original tempo when the result is half or
+  double the real tempo.
 - **Warp mode**: Beats (drums), Tones (a melody or a voice), Texture (pads,
   noise), Re-Pitch (like a tape: the pitch changes with the tempo), Complex
   (full mixes).

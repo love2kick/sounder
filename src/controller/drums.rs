@@ -78,9 +78,7 @@ impl Controller {
     pub fn load_kit(&mut self, track: TrackId, path: &Path) -> Result<(), String> {
         self.pad_notes(track)
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
-        let rate = self
-            .sample_rate()
-            .ok_or("The audio output does not run. Try again later.")?;
+        let rate = self.import_rate();
         let kit = kit::read_kit(path)?;
         self.checkpoint("Load kit", None);
         let infos = drums::params();

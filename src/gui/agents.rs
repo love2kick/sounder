@@ -148,7 +148,7 @@ impl AgentsUi {
             return;
         }
         ui.separator();
-        let calls = self.agent.log().count();
+        let calls = self.agent.calls();
         let since = self.agent.last_call().map(|at| at.elapsed());
         let text = if self.agent.paused() {
             "Agent: paused".to_owned()

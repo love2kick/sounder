@@ -1511,10 +1511,24 @@ fn slot_warp_fields(
         )
         .hint("The original tempo of the file")
         .changed();
+    let half = ui
+        .add_enabled(warp, egui::Button::new("÷2").small())
+        .hint("Half the original tempo: the clip plays two times as long")
+        .clicked();
+    let double = ui
+        .add_enabled(warp, egui::Button::new("×2").small())
+        .hint("Double the original tempo: the clip plays half as long")
+        .clicked();
     if changed && warp {
         actions.push(Action::SlotWarpOn(track, scene));
     } else if changed || (warp && bpm_changed) {
         actions.push(Action::SlotWarp(track, scene, warp.then_some(bpm)));
+    } else if let Some(factor) = super::arrangement::warp_factor(half, double) {
+        actions.push(Action::SlotWarp(
+            track,
+            scene,
+            Some((bpm * factor).clamp(20.0, 999.0)),
+        ));
     }
     let mut mode = audio.warp_mode;
     egui::ComboBox::from_id_salt(("slot warp mode", track, scene))

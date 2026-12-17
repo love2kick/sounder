@@ -759,7 +759,18 @@ pub fn show(
         } else {
             row_select_drag(ui, controller, state, &row, index);
         }
-        super::browser::accept_drop(ui, &row, controller, Place::Track(track.id), actions);
+        // A sample or a MIDI file lands on the timeline at the pointer.
+        let place = row
+            .contains_pointer()
+            .then(|| ui.ctx().pointer_latest_pos())
+            .flatten()
+            .map_or(Place::Track(track.id), |position| {
+                Place::Timeline(
+                    track.id,
+                    state.snapped(state.tick_of(position.x), signature).max(0.0),
+                )
+            });
+        super::browser::accept_drop(ui, &row, controller, place, actions);
         // The insert position of a paste: a thin line in the selected row.
         if state.selected_track == Some(track.id)
             && let Some(insert) = state.insert
@@ -1100,16 +1111,40 @@ fn selected_clip_controls(
             )
             .hint("The original tempo of the file")
             .changed();
+        let half = ui
+            .add_enabled(warp, egui::Button::new("÷2").small())
+            .hint("Half the original tempo: the clip plays two times as long")
+            .clicked();
+        let double = ui
+            .add_enabled(warp, egui::Button::new("×2").small())
+            .hint("Double the original tempo: the clip plays half as long")
+            .clicked();
         if changed && warp {
             actions.push(Action::WarpOn(clip.id));
         } else if changed || (warp && bpm_changed) {
             actions.push(Action::Warp(clip.id, warp.then_some(bpm)));
+        } else if let Some(factor) = warp_factor(half, double) {
+            actions.push(Action::Warp(
+                clip.id,
+                Some((bpm * factor).clamp(20.0, 999.0)),
+            ));
         }
         if audio.needs_render() && !audio.is_rendered(&controller.clip_tempo(audio, clip.start())) {
             ui.spinner()
                 .hint("The render for the tempo and the settings is in progress");
         }
         audio_controls(ui, clip.id, audio, actions);
+    }
+}
+
+/// Give the factor of the ÷2 and ×2 buttons of the original tempo, or `None`.
+pub(super) fn warp_factor(half: bool, double: bool) -> Option<f64> {
+    if half {
+        Some(0.5)
+    } else if double {
+        Some(2.0)
+    } else {
+        None
     }
 }
 

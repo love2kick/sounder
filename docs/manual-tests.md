@@ -648,6 +648,33 @@ changes nothing. In step 6 the row shows "Impulse: Room.wav", then "Factory spac
 
 Result: date ____ · pass / fail · note ____
 
+### W-024 Drops of samples and their warp
+
+Source: phase 73 (D54, D55, D56, D57).
+
+Done by: automatic in part. `a_sample_dropped_on_a_lane_lands_on_the_timeline_at_the_pointer`,
+`a_sample_dropped_on_the_free_session_area_makes_a_track`,
+`agent_drag_of_the_last_visible_browser_row_starts`,
+`vocals_and_fx_sounds_get_no_loop_tempo` and `imported_loop_gets_warp` do the drops and
+the tempo guesses in `cargo test`. A person listens and checks the pointer.
+
+1. Set the project tempo to 100 BPM. Open "Samples → audio" in the browser.
+2. Drag `vocal_count_in`, `fx_alien_shot` and a loop with no tempo in its name (copy
+   `drums_main_120.wav` to `drums.wav` in one of your sample folders) on a track lane of
+   the Arrangement view at bar 5, on an empty slot, and on the free area of the Session
+   view under the clips.
+3. Look at the label next to the pointer before each drop.
+4. Play each new clip.
+5. Scroll the browser list so that the last row is only half visible. Drag it by its
+   visible part.
+
+Expected: on a lane the label says "Put … on <track> at bar 5", and the clip starts at bar
+5 on that track. On the free Session area each drop makes a new track. The loop plays at
+100 BPM in time with the metronome and has a "W". The vocal and the FX sound play at their
+own speed and have no "W". In step 5 the drag starts and the drop works.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -1030,6 +1057,27 @@ pre-delay moves the start of the tail, the wet knob has no zipper noise. The dry
 stays in time with the other tracks (the latency of 512 frames is compensated). The
 sampler changes the sample with the velocity, the round-robin files alternate, and the
 pitch follows the root of each zone.
+
+Result: date ____ · pass / fail · note ____
+
+### L-018 Warp on a sample with no beat
+
+Source: phase 73 (D54, D58).
+
+Done by: automatic in part. `warp_on_a_pad_with_no_beat_gives_two_bars_at_the_project_tempo`,
+`the_length_rule_gives_the_tempo_nearest_to_the_project` and
+`a_clip_that_streams_from_disk_gets_warp` check the tempo. A person listens.
+
+1. Set the project tempo to 128 BPM. Put a pad sound of 3.75 s with no beat and no tempo
+   in its name on a track.
+2. Select the clip and turn "Warp" on.
+3. Click "÷2", then "×2".
+4. Put a file longer than one minute with a tempo in its name (`song_96.wav`) on a track.
+   Change the project tempo.
+
+Expected: step 2 shows the notice "Warp on: 2 bars at 128.0 BPM …" and the clip is 2
+bars long. "÷2" makes the clip 4 bars long and "×2" makes it 2 bars again, with the same
+pitch. In step 4 the long file has a grey "W" and follows the tempo with the same pitch.
 
 Result: date ____ · pass / fail · note ____
 

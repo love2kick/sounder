@@ -89,6 +89,8 @@ pub struct Handled {
 pub struct Agent {
     roots: Roots,
     log: VecDeque<LogLine>,
+    /// The number of tool calls since the start. The log keeps only the last ones.
+    calls: usize,
     last_call: Option<Instant>,
     catalog: Option<Catalog>,
     renders: usize,
@@ -104,6 +106,7 @@ impl Agent {
         Self {
             roots,
             log: VecDeque::new(),
+            calls: 0,
             last_call: None,
             catalog: None,
             renders: 0,
@@ -121,6 +124,11 @@ impl Agent {
     /// The last tool calls, the oldest first.
     pub fn log(&self) -> impl Iterator<Item = &LogLine> {
         self.log.iter()
+    }
+
+    /// The number of tool calls since the start.
+    pub fn calls(&self) -> usize {
+        self.calls
     }
 
     /// The name of the agent program from the MCP handshake, or `None`.
@@ -222,6 +230,7 @@ impl Agent {
     }
 
     fn add_log(&mut self, tool: &str, result: Result<(), String>, undo_mark: Option<HistoryMark>) {
+        self.calls += 1;
         if self.log.len() == LOG_LINES {
             self.log.pop_front();
         }
@@ -1705,6 +1714,19 @@ mod tests {
             call(&mut agent, &mut c, "project_info", json!({})),
             Answer::Json(_)
         ));
+    }
+
+    /// D69: the call count goes on after the log is full.
+    #[test]
+    fn the_call_count_goes_past_the_log_length() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        for _ in 0..LOG_LINES + 5 {
+            call(&mut agent, &mut c, "project_info", json!({}));
+        }
+        assert_eq!(agent.log().count(), LOG_LINES);
+        // Before phase 73 the status bar showed the log length: 20.
+        assert_eq!(agent.calls(), LOG_LINES + 5);
     }
 
     #[test]
