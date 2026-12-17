@@ -139,7 +139,7 @@ impl Controller {
     ) -> Result<Vec<ClipId>, String> {
         let top = self
             .track_row(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         let order: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
         let rows = copy.clips.iter().map(|(row, _)| row + 1).max().unwrap_or(1);
         let mut places = Vec::new();

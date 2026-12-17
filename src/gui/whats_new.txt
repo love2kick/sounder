@@ -29,3 +29,4 @@ Collapsed device boxes show a row of their main knobs. A strip of small boxes un
 The browser counts the results, says which tags to try, and shows a colored badge for each kind of item.
 Hold the pointer on a sample: a card shows its length, rate, tempo and waveform. The bottom line tells what Enter does.
 Browser keys: Enter or Down in the search, then Up, Down, Enter and Space. Esc gives the keys back. "Window" shows the browser in its own window.
+Errors show next to the button that gave them, with a red frame. Disabled buttons tell why. The Messages window groups repeated messages and filters errors.

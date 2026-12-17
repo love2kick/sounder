@@ -288,6 +288,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         let back = Button::new("Back to arrangement").selected(off);
         if ui
             .add_enabled(off, back)
+            .why("Back to arrangement: the arrangement plays already")
             .hint("Stop all session clips and play the arrangement clips again")
             .clicked()
         {
@@ -1009,6 +1010,7 @@ fn slot_menu(
             controller.has_slot_clipboard(),
             Button::new("Paste").shortcut_text("Ctrl+V"),
         )
+        .why("Paste: no clip is copied. Copy a clip first (Ctrl+C)")
         .clicked()
     {
         actions.push(Action::PasteSlot(track, scene));

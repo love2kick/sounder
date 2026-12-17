@@ -3267,6 +3267,7 @@ fn clip_envelopes(
             let has_points = lane(lanes, state.envelope_target).is_some_and(|l| !l.envelope.is_empty());
             if ui
                 .add_enabled(has_points, Button::new("Clear"))
+                .why("Clear: the envelope has no points")
                 .hint("Remove the points of this envelope")
                 .clicked()
             {

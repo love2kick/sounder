@@ -363,7 +363,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
     let lanes = controller
         .project()
         .lanes(owner)
-        .ok_or_else(|| format!("No {owner}."))?;
+        .ok_or_else(|| format!("The {owner} is gone. Select another one."))?;
     let signature = controller.settings().time_signature;
     if lanes.is_empty() {
         say!("The {owner} has no automation lanes.");
@@ -515,7 +515,7 @@ fn device_names(devices: &[sounder_model::DeviceModel]) -> String {
 pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> {
     let devices = project
         .devices(target)
-        .ok_or_else(|| format!("No channel {target}."))?;
+        .ok_or_else(|| format!("Channel {target} is gone. Select another track."))?;
     if devices.is_empty() {
         say!("No devices on {target}. Type `addfx {target} <KIND>` to add one.");
     }

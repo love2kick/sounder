@@ -76,7 +76,10 @@ impl Controller {
     /// Gives a message if the index is too large.
     pub fn insert_scene(&mut self, index: usize) -> Result<usize, String> {
         if index > self.project.scenes().len() {
-            return Err(format!("No scene position {}.", index + 1));
+            return Err(format!(
+                "Scene position {} is not in the song. Select another scene.",
+                index + 1
+            ));
         }
         let name = format!("Scene {}", self.project.scenes().len() + 1);
         let map = scene_map(self.project.scenes().len(), |order| {
@@ -103,7 +106,7 @@ impl Controller {
         let copy = self
             .project
             .duplicate_scene(scene)
-            .ok_or_else(|| format!("No scene {}.", scene + 1))?;
+            .ok_or_else(|| format!("Scene {} is gone. Select another scene.", scene + 1))?;
         self.scenes.selected = copy;
         self.rebuild_after_scene_change(map);
         Ok(copy)
@@ -360,7 +363,10 @@ impl Controller {
         if scene < self.project.scenes().len() {
             Ok(())
         } else {
-            Err(format!("No scene {}.", scene + 1))
+            Err(format!(
+                "Scene {} is gone. Select another scene.",
+                scene + 1
+            ))
         }
     }
 
@@ -388,7 +394,7 @@ impl Controller {
         let model = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         if slot.clip.midi().is_some() != model.is_midi() {
             return Err(if model.is_midi() {
                 format!("Track {track} is a MIDI track. Put audio clips on audio tracks.")

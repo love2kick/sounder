@@ -127,7 +127,7 @@ impl Controller {
             .song()
             .locators
             .get(index)
-            .ok_or_else(|| format!("No locator {}.", index + 1))
+            .ok_or_else(|| format!("Locator {} is gone. Select another locator.", index + 1))
     }
 
     // --- Tempo map ---
@@ -251,7 +251,10 @@ impl Controller {
     /// Gives a message if the change does not exist.
     pub fn remove_signature_change(&mut self, index: usize) -> Result<(), String> {
         if index >= self.project.song().signatures.len() {
-            return Err(format!("No time signature change {}.", index + 1));
+            return Err(format!(
+                "Time signature change {} is gone. Select another change.",
+                index + 1
+            ));
         }
         self.checkpoint("Remove time signature change", None);
         self.project.song_mut().signatures.remove(index);
@@ -271,7 +274,7 @@ impl Controller {
             .tempo
             .get(index)
             .copied()
-            .ok_or_else(|| format!("No tempo point {}.", index + 1))
+            .ok_or_else(|| format!("Tempo point {} is gone. Select another point.", index + 1))
     }
 
     /// Send the new tempo map to the engine and render the warped clips again.
@@ -404,7 +407,7 @@ impl Controller {
             .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))?;
         self.project
             .lanes(owner)
-            .ok_or_else(|| format!("No {owner}."))?;
+            .ok_or_else(|| format!("The {owner} is gone. Select another one."))?;
         let (Some(first), Some(last)) = (
             points.iter().map(|p| p.0).reduce(f64::min),
             points.iter().map(|p| p.0).reduce(f64::max),
@@ -472,7 +475,7 @@ impl Controller {
             let (track, clip) = self
                 .project
                 .clip(id)
-                .ok_or_else(|| format!("No clip {id}."))?;
+                .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
             let start = clip.start() + ticks;
             if start < 0.0 {
                 return Err("The clips cannot go before the timeline start.".into());
@@ -543,10 +546,12 @@ impl Controller {
     ///
     /// Gives a message if the factory groove does not exist.
     pub fn add_factory_groove(&mut self, index: usize) -> Result<usize, String> {
-        let groove = Groove::factory()
-            .into_iter()
-            .nth(index)
-            .ok_or_else(|| format!("No factory groove {}.", index + 1))?;
+        let groove = Groove::factory().into_iter().nth(index).ok_or_else(|| {
+            format!(
+                "Factory groove {} is not known. Select another groove.",
+                index + 1
+            )
+        })?;
         self.checkpoint("Add groove", None);
         let grooves = &mut self.project.song_mut().grooves;
         grooves.push(groove);
@@ -588,7 +593,10 @@ impl Controller {
     /// Gives a message if the groove does not exist.
     pub fn remove_groove(&mut self, index: usize) -> Result<(), String> {
         if index >= self.project.song().grooves.len() {
-            return Err(format!("No groove {}.", index + 1));
+            return Err(format!(
+                "Groove {} is not in the pool. Add a groove first.",
+                index + 1
+            ));
         }
         self.checkpoint("Remove groove", None);
         self.project.song_mut().grooves.remove(index);
@@ -615,7 +623,12 @@ impl Controller {
                     .grooves
                     .get(index)
                     .cloned()
-                    .ok_or_else(|| format!("No groove {}.", index + 1))
+                    .ok_or_else(|| {
+                        format!(
+                            "Groove {} is not in the pool. Add a groove first.",
+                            index + 1
+                        )
+                    })
             })
             .transpose()?;
         let (_, midi) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
@@ -642,7 +655,12 @@ impl Controller {
             .grooves
             .get(index)
             .cloned()
-            .ok_or_else(|| format!("No groove {}.", index + 1))?;
+            .ok_or_else(|| {
+                format!(
+                    "Groove {} is not in the pool. Add a groove first.",
+                    index + 1
+                )
+            })?;
         let (_, midi) = self.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
         let mut notes = midi.notes().to_vec();
         groove.apply(&mut notes, amounts);

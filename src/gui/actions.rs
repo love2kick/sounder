@@ -504,6 +504,48 @@ pub enum Action {
 /// The number of times that "put on timeline" repeats a clip.
 const TIMELINE_REPEATS: u32 = 4;
 
+/// Give the toast text with an "Undo" link for an action that removes or
+/// replaces something, or `None` for other actions. Call it before
+/// [`apply`]: the text names the things that the action removes.
+pub fn undo_text(project: &sounder_model::Project, action: &Action) -> Option<String> {
+    let text = match action {
+        Action::RemoveTrack(id) => format!("Track \"{}\" deleted.", project.track(*id)?.name),
+        Action::RemoveReturn(id) => {
+            format!(
+                "Return track \"{}\" deleted.",
+                project.return_track(*id)?.name
+            )
+        }
+        Action::RemoveScene(scene) => {
+            format!(
+                "Scene {} deleted.",
+                project.scenes().get(*scene).map(|_| scene + 1)?
+            )
+        }
+        Action::ClearSlot(track, scene) => format!("Slot {track}:{} cleared.", scene + 1),
+        Action::RemoveDevice(id) => format!("{} deleted.", project.device(*id)?.name()),
+        Action::DeleteClip(_) => "Clip deleted.".to_owned(),
+        Action::DeleteClips(clips) if clips.len() == 1 => "Clip deleted.".to_owned(),
+        Action::DeleteClips(clips) if !clips.is_empty() => {
+            format!("{} clips deleted.", clips.len())
+        }
+        Action::SetInstrument(track, choice) => {
+            let old = project
+                .track(*track)?
+                .instrument
+                .as_ref()?
+                .name()
+                .to_owned();
+            match choice {
+                Some(_) => format!("{old} replaced."),
+                None => format!("{old} removed."),
+            }
+        }
+        _ => return None,
+    };
+    Some(text)
+}
+
 /// Apply an action. The file dialog actions are not applied here: the window opens the dialog.
 ///
 /// # Errors
@@ -930,6 +972,50 @@ mod tests {
 
     fn four_four() -> TimeSignature {
         TimeSignature::default()
+    }
+
+    #[test]
+    fn removing_actions_get_an_undo_text() {
+        let mut controller = crate::controller::offline_controller();
+        let synth = Some(InstrumentChoice::Builtin(InstrumentKind::Synth2));
+        let track = controller
+            .add_track(NewTrack::Midi(synth.clone()), None)
+            .unwrap();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        let project = controller.project();
+        let name = project.track(track).unwrap().name.clone();
+        let instrument = project
+            .track(track)
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap()
+            .name()
+            .to_owned();
+        assert_eq!(
+            undo_text(project, &Action::RemoveTrack(track)),
+            Some(format!("Track \"{name}\" deleted."))
+        );
+        assert_eq!(
+            undo_text(project, &Action::SetInstrument(track, synth)),
+            Some(format!("{instrument} replaced."))
+        );
+        assert_eq!(
+            undo_text(project, &Action::SetInstrument(track, None)),
+            Some(format!("{instrument} removed."))
+        );
+        // An audio track has no instrument to replace.
+        assert_eq!(
+            undo_text(project, &Action::SetInstrument(audio, None)),
+            None
+        );
+        assert_eq!(undo_text(project, &Action::DeleteClips(Vec::new())), None);
+        assert_eq!(
+            undo_text(project, &Action::DeleteClips(vec![ClipId(1), ClipId(2)])),
+            Some("2 clips deleted.".into())
+        );
+        assert_eq!(undo_text(project, &Action::RemoveTrack(TrackId(999))), None);
+        assert_eq!(undo_text(project, &Action::Play), None);
     }
 
     #[test]

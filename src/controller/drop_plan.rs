@@ -65,7 +65,7 @@ impl Controller {
         let device = self
             .project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let name = device.name().to_owned();
         if matches!(chain, ChainRef::Rack(rack, _) if rack == id) {
             return Err(format!("{name} cannot go into its own chain."));
@@ -304,12 +304,15 @@ impl Controller {
         let model = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         let name = self.track_name(track);
         match model.instrument.as_ref().map(|i| i.kind) {
             Some(InstrumentKind::Sampler) => Ok(load(format!("the sampler of {name}"))),
             Some(InstrumentKind::Drums) => {
-                let instrument = model.instrument.as_ref().ok_or("No drum machine.")?;
+                let instrument = model
+                    .instrument
+                    .as_ref()
+                    .ok_or("The track has no drum machine. Add one first.")?;
                 let pad = (0..sounder_dsp::drums::PADS)
                     .find(|&pad| instrument.sample(pad).is_none())
                     .ok_or("All pads have a sample. Drop the sample on a pad.")?;

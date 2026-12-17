@@ -53,7 +53,7 @@ impl Controller {
                 self.project
                     .track_index(after)
                     .map(|index| index + 1)
-                    .ok_or_else(|| format!("No track {after}."))
+                    .ok_or_else(|| format!("Track {after} is gone. Select another track."))
             })
             .transpose()?;
         let (midi, instrument) = match &new {
@@ -99,14 +99,14 @@ impl Controller {
     pub fn duplicate_track(&mut self, id: TrackId) -> Result<TrackId, String> {
         self.project
             .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         // The copy gets the current plugin states, not the states of the last save.
         self.store_plugin_states();
         self.checkpoint("Duplicate track", None);
         let copy = self
             .project
             .duplicate_track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         self.rebuild_graph();
         Ok(copy)
     }
@@ -123,7 +123,7 @@ impl Controller {
         }
         self.project
             .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         self.checkpoint("Rename track", None);
         if let Some(track) = self.project.track_mut(id) {
             track.name = name.to_owned();
@@ -140,7 +140,7 @@ impl Controller {
     pub fn set_track_color(&mut self, id: TrackId, color: Option<u8>) -> Result<(), String> {
         self.project
             .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         self.checkpoint("Track color", None);
         if let Some(track) = self.project.track_mut(id) {
             track.color = color;

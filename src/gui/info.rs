@@ -10,6 +10,10 @@ use eframe::egui::{self, Context, Id, Response, RichText, Ui, WidgetText};
 pub trait Hint {
     /// Show `text` as the tooltip, and in the info view while the pointer is on the control.
     fn hint(self, text: impl Into<WidgetText>) -> Self;
+
+    /// Show `text` as the tooltip of a disabled control, and in the info view:
+    /// the reason why the control does nothing now and what to do first.
+    fn why(self, text: impl Into<WidgetText>) -> Self;
 }
 
 impl Hint for Response {
@@ -19,6 +23,14 @@ impl Hint for Response {
             set(&self.ctx, text.text());
         }
         self.on_hover_text(text)
+    }
+
+    fn why(self, text: impl Into<WidgetText>) -> Self {
+        let text = text.into();
+        if !self.enabled() && self.contains_pointer() {
+            set(&self.ctx, text.text());
+        }
+        self.on_disabled_hover_text(text)
     }
 }
 

@@ -537,6 +537,7 @@ where
         let free = s2::free_slot(self.values);
         if ui
             .add_enabled(free.is_some(), Button::new("+ Slot"))
+            .why("+ Slot: all 16 slots are in use. Remove a slot first")
             .hint("Add a slot: LFO 1 on the cutoff of filter 1. Change the source and the target in the table.")
             .clicked()
             && let Some(slot) = free

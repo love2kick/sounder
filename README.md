@@ -177,7 +177,8 @@ window asks for a save first. `SOUNDER_SCREENSHOT_EXIT=discard` closes without
 the question and loses the changes. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
-`help`, `whats_new`, `palette`, `settings` and `agent` (the agent panel).
+`help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
+`messages`.
 `SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
 frame rate, mean, 95th percentile and maximum of the Sounder code time and of
 the full frame CPU time).

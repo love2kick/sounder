@@ -34,6 +34,7 @@ mod instrument;
 mod keyboard;
 mod layouts;
 mod menus;
+mod messages;
 mod midi;
 mod mixer;
 mod palette;
@@ -50,13 +51,13 @@ mod tools;
 mod transport;
 mod warp_view;
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Key, Label, LayerId, Layout, Order, RichText, Ui};
+use messages::notice_text;
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::PROJECT_EXTENSION;
@@ -88,11 +89,17 @@ const ACTIVE_FRAME: Duration = Duration::from_millis(16);
 /// The frame time when nothing moves. The controller still checks the device and the imports.
 const IDLE_FRAME: Duration = Duration::from_millis(250);
 
-/// The largest number of messages in the message window.
-const MAX_LOG: usize = 200;
-
 /// The seconds that a toast with a link to a clip or an error stays.
 const TOAST_SECONDS: f64 = 8.0;
+
+/// The seconds after a click in which a message belongs to the clicked widget.
+const ACTION_SECONDS: f64 = 0.5;
+
+/// The seconds of the status bar text for an edit key that did nothing.
+const KEY_NOTE_SECONDS: f64 = 2.0;
+
+/// The seconds of the red frame around the widget of an error.
+const FLASH_SECONDS: f64 = 0.5;
 
 /// The seconds that a toast with information stays.
 const INFO_TOAST_SECONDS: f64 = 4.0;
@@ -251,6 +258,9 @@ struct Toast {
     undo: bool,
     /// The time when the toast goes away, set in its first frame.
     until: Option<f64>,
+    /// The widget that the action came from, set in the first frame: the toast
+    /// shows next to it. `None`: the toast shows at the bottom right.
+    near: Option<egui::Rect>,
 }
 
 impl Toast {
@@ -278,8 +288,8 @@ struct SounderApp {
     /// The limiter gain that the display shows.
     limiter_gain: f32,
     last_frame: Instant,
-    /// All messages for the user, the newest last.
-    log: VecDeque<Notice>,
+    /// All messages for the user, grouped, the newest last.
+    log: messages::Log,
     show_log: bool,
     /// The last console line of the palette with a printed answer, and the answer.
     console_answer: Option<(String, String)>,
@@ -322,8 +332,14 @@ struct SounderApp {
     show_mappings: bool,
     /// Tells if the undo history window is open.
     show_history: bool,
-    /// The short message at the bottom right.
+    /// The short message at the bottom right or next to the widget of the action.
     toast: Option<Toast>,
+    /// The widget that got the last click and the time of the click.
+    last_click: Option<(egui::Rect, f64)>,
+    /// The red frame around the widget of an error and the time when it goes.
+    flash: Option<(egui::Rect, f64)>,
+    /// The status bar text for an edit key that did nothing, and the time when it goes.
+    key_note: Option<(&'static str, f64)>,
     /// The text of the info view: from a control in the last frame, or `None`.
     info_text: Option<String>,
     /// The part of the window under the pointer in the last frame.
@@ -355,8 +371,8 @@ impl SounderApp {
             meters: MeterDisplay::new(),
             limiter_gain: 1.0,
             last_frame: Instant::now(),
-            log: VecDeque::new(),
-            show_log: false,
+            log: messages::Log::default(),
+            show_log: window_from_env("messages"),
             console_answer: None,
             dialog: None,
             view: View::from_env(),
@@ -385,6 +401,9 @@ impl SounderApp {
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
             toast: None,
+            last_click: None,
+            flash: None,
+            key_note: None,
             info_text: None,
             info_area: None,
             browser: browser::BrowserUi::default(),
@@ -658,11 +677,9 @@ impl SounderApp {
             clip: None,
             undo: false,
             until: None,
+            near: None,
         });
-        if self.log.len() >= MAX_LOG {
-            self.log.pop_front();
-        }
-        self.log.push_back(notice);
+        self.log.push(notice);
     }
 
     /// Change the saved settings (browser state) and show an error if the file cannot be written.
@@ -1490,9 +1507,20 @@ impl SounderApp {
             ui.separator();
             ui.add(Label::new(text).truncate());
         }
-        if let Some(last) = self.log.back() {
+        let now = ui.input(|input| input.time);
+        if let Some((text, until)) = self.key_note {
+            if until > now {
+                ui.separator();
+                ui.label(RichText::new(text).color(Color32::YELLOW));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+                return;
+            }
+            self.key_note = None;
+        }
+        if let Some(last) = self.log.last() {
             ui.separator();
-            ui.add(Label::new(notice_text(last)).truncate());
+            ui.add(Label::new(notice_text(&last.notice)).truncate());
         }
     }
 
@@ -1550,6 +1578,7 @@ impl SounderApp {
             clip: Some(clip),
             undo: false,
             until: None,
+            near: None,
         });
     }
 
@@ -1570,6 +1599,7 @@ impl SounderApp {
             clip: None,
             undo: true,
             until: None,
+            near: None,
         });
     }
 
@@ -1628,13 +1658,57 @@ impl SounderApp {
         }
     }
 
-    /// Show the toast at the bottom right. The "Open" link opens its clip. A
-    /// click on a toast without a clip opens the messages.
+    /// Show a status bar text for an edit key that did nothing in this frame:
+    /// the frame made no action and a view or the device panel has the keys.
+    fn note_idle_keys(&mut self, ctx: &egui::Context, controller: &Controller) {
+        let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
+        if ctx.egui_wants_keyboard_input() || browser_keys || self.editor.takes_keys() {
+            return;
+        }
+        let pressed = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } => edit_key(*key, modifiers.command),
+                _ => None,
+            })
+        });
+        let full = controller.clipboard_text().is_some() || controller.has_slot_clipboard();
+        if let Some(text) = pressed.and_then(|key| idle_key_text(key, full)) {
+            self.key_note = Some((text, ctx.input(|input| input.time) + KEY_NOTE_SECONDS));
+        }
+    }
+
+    /// Keep the widget that got a click in this frame, for the place of a toast.
+    fn note_click(&mut self, ctx: &egui::Context) {
+        let clicked = ctx.interaction_snapshot(|snapshot| snapshot.clicked);
+        if let Some(response) = clicked.and_then(|id| ctx.read_response(id)) {
+            self.last_click = Some((response.rect, ctx.input(|input| input.time)));
+        }
+    }
+
+    /// Show the toast next to the widget of its action, or at the bottom right.
+    /// The "Open" link opens its clip. A click on a toast without a clip opens
+    /// the messages. An error gets a red frame around its widget for a short time.
     fn toast_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let now = ctx.input(|input| input.time);
+        self.flash_frame(ctx, now);
         let Some(toast) = &mut self.toast else {
             return;
         };
+        if toast.until.is_none() {
+            toast.near = self
+                .last_click
+                .filter(|(_, time)| now - time <= ACTION_SECONDS)
+                .map(|(rect, _)| rect);
+            if let (Some(rect), NoticeKind::Error) = (toast.near, toast.kind) {
+                self.flash = Some((rect, now + FLASH_SECONDS));
+            }
+        }
         let until = *toast.until.get_or_insert(now + toast.seconds());
         if until <= now {
             self.toast = None;
@@ -1643,52 +1717,79 @@ impl SounderApp {
         let toast = toast.clone();
         let mut close = false;
         let mut open_log = false;
-        egui::Area::new(egui::Id::unique("toast"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0))
-            .order(Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(420.0);
-                    ui.horizontal(|ui| {
-                        let notice = Notice {
-                            kind: toast.kind,
-                            text: toast.text.clone(),
-                        };
-                        let label = ui.add(
-                            egui::Label::new(notice_text(&notice))
-                                .wrap()
-                                .sense(egui::Sense::click()),
-                        );
-                        match toast.clip {
-                            Some(clip) => {
-                                if ui.link("Open").clicked() {
-                                    actions.push(Action::OpenEditor(clip));
-                                    close = true;
-                                }
-                            }
-                            None if toast.undo => {
-                                if ui.link("Undo").clicked() {
-                                    actions.push(Action::Undo);
-                                    close = true;
-                                }
-                            }
-                            None => {
-                                if label.on_hover_text("Click to see all messages").clicked() {
-                                    open_log = true;
-                                    close = true;
-                                }
+        let area = egui::Area::new(egui::Id::unique("toast")).order(Order::Foreground);
+        let area = match toast.near {
+            Some(rect) => {
+                let (pivot, position) = toast_place(rect, ctx.content_rect());
+                area.pivot(pivot).fixed_pos(position).constrain(true)
+            }
+            None => area.anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0)),
+        };
+        area.show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(420.0);
+                ui.horizontal(|ui| {
+                    let notice = Notice {
+                        kind: toast.kind,
+                        text: toast.text.clone(),
+                    };
+                    let label = ui.add(
+                        egui::Label::new(notice_text(&notice))
+                            .wrap()
+                            .sense(egui::Sense::click()),
+                    );
+                    match toast.clip {
+                        Some(clip) => {
+                            if ui.link("Open").clicked() {
+                                actions.push(Action::OpenEditor(clip));
+                                close = true;
                             }
                         }
-                        close |= ui.small_button("×").clicked();
-                    });
+                        None if toast.undo => {
+                            if ui.link("Undo").clicked() {
+                                actions.push(Action::Undo);
+                                close = true;
+                            }
+                        }
+                        None => {
+                            if label.on_hover_text("Click to see all messages").clicked() {
+                                open_log = true;
+                                close = true;
+                            }
+                        }
+                    }
+                    close |= ui.small_button("×").clicked();
                 });
             });
+        });
         self.show_log |= open_log;
         if close {
             self.toast = None;
         } else {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
         }
+    }
+
+    /// Paint the red frame around the widget of the last error while it lasts.
+    fn flash_frame(&mut self, ctx: &egui::Context, now: f64) {
+        let Some((rect, until)) = self.flash else {
+            return;
+        };
+        if until <= now {
+            self.flash = None;
+            return;
+        }
+        let painter = ctx.layer_painter(LayerId::new(
+            Order::Foreground,
+            egui::Id::unique("error frame"),
+        ));
+        painter.rect_stroke(
+            rect.expand(2.0),
+            3.0,
+            egui::Stroke::new(2.0, Color32::LIGHT_RED),
+            egui::StrokeKind::Outside,
+        );
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
     }
 
     /// Show the printed answer of the last console line of the palette.
@@ -1711,23 +1812,10 @@ impl SounderApp {
         }
     }
 
+    /// Show the "Messages" window while it is open.
     fn log_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_log;
-        egui::Window::new("Messages")
-            .open(&mut open)
-            .default_size([500.0, 300.0])
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for notice in &self.log {
-                            ui.label(notice_text(notice));
-                        }
-                        if self.log.is_empty() {
-                            ui.weak("No messages.");
-                        }
-                    });
-            });
+        self.log.window(ctx, &mut open);
         self.show_log = open;
     }
 }
@@ -2129,6 +2217,10 @@ impl eframe::App for SounderApp {
             actions.push(Action::RemoveTrack(track));
         }
         self.rename_window(&ctx, &mut actions);
+        if actions.is_empty() {
+            self.note_idle_keys(&ctx, &controller);
+        }
+        self.note_click(&ctx);
         self.toast_area(&ctx, &mut actions);
         self.log_window(&ctx);
         self.console_window(&ctx);
@@ -2449,11 +2541,17 @@ impl eframe::App for SounderApp {
                 Action::SavePreset(..) => self.browser.rescan(),
                 _ => {}
             }
-            if let Err(text) = actions::apply(&mut controller, action) {
-                self.add_notice(Notice {
+            let done = actions::undo_text(controller.project(), &action);
+            match actions::apply(&mut controller, action) {
+                Ok(()) => {
+                    if let Some(text) = done {
+                        self.show_done(text);
+                    }
+                }
+                Err(text) => self.add_notice(Notice {
                     kind: NoticeKind::Error,
                     text,
-                });
+                }),
             }
         }
 
@@ -2587,6 +2685,44 @@ fn key_owner(text: bool, browser: bool, editor: bool, device: bool, view: View) 
     }
 }
 
+/// An edit key that acts on the selection or the clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditKey {
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Delete,
+}
+
+/// Give the edit key of a key press, or `None`. `command` tells if Ctrl (Cmd) is held.
+fn edit_key(key: Key, command: bool) -> Option<EditKey> {
+    match (key, command) {
+        (Key::C, true) => Some(EditKey::Copy),
+        (Key::X, true) => Some(EditKey::Cut),
+        (Key::V, true) => Some(EditKey::Paste),
+        (Key::D, true) => Some(EditKey::Duplicate),
+        (Key::Delete | Key::Backspace, false) => Some(EditKey::Delete),
+        _ => None,
+    }
+}
+
+/// Give the status bar text for an edit key that did nothing. `clipboard`
+/// tells if something is copied. `None`: no text (a paste with a full
+/// clipboard that did nothing has no known reason).
+fn idle_key_text(key: EditKey, clipboard: bool) -> Option<&'static str> {
+    match key {
+        EditKey::Paste if clipboard => None,
+        EditKey::Paste => Some("Ctrl+V: nothing to paste. Copy a clip, a slot or a device first."),
+        EditKey::Copy => {
+            Some("Ctrl+C: nothing is selected. Select a clip, a slot or a device first.")
+        }
+        EditKey::Cut => Some("Ctrl+X: nothing is selected. Select a clip or a device first."),
+        EditKey::Duplicate => Some("Ctrl+D: select a clip, a slot or a device first."),
+        EditKey::Delete => Some("Delete: select a clip, a slot or a device first."),
+    }
+}
+
 /// The name of a view, the same as its Help tab.
 fn view_name(view: View) -> &'static str {
     match view {
@@ -2693,11 +2829,21 @@ fn trim_number(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// Give a message as colored text: errors are red.
-fn notice_text(notice: &Notice) -> RichText {
-    match notice.kind {
-        NoticeKind::Info => RichText::new(&notice.text),
-        NoticeKind::Error => RichText::new(&notice.text).color(Color32::LIGHT_RED),
+/// Give the pivot and the position of a toast next to the widget `rect`: under
+/// it, or over it when the widget is near the bottom of the `screen`.
+fn toast_place(rect: egui::Rect, screen: egui::Rect) -> (egui::Align2, egui::Pos2) {
+    // The room that a toast of two lines needs under the widget.
+    const ROOM: f32 = 80.0;
+    if rect.bottom() + ROOM > screen.bottom() {
+        (
+            egui::Align2::LEFT_BOTTOM,
+            rect.left_top() - egui::vec2(0.0, 4.0),
+        )
+    } else {
+        (
+            egui::Align2::LEFT_TOP,
+            rect.left_bottom() + egui::vec2(0.0, 4.0),
+        )
     }
 }
 
@@ -2854,6 +3000,43 @@ mod tests {
     }
 
     #[test]
+    fn edit_keys_that_do_nothing_get_a_text() {
+        assert_eq!(edit_key(Key::V, true), Some(EditKey::Paste));
+        assert_eq!(edit_key(Key::V, false), None);
+        assert_eq!(edit_key(Key::Delete, false), Some(EditKey::Delete));
+        assert_eq!(edit_key(Key::Delete, true), None);
+        assert_eq!(
+            idle_key_text(EditKey::Paste, false),
+            Some("Ctrl+V: nothing to paste. Copy a clip, a slot or a device first.")
+        );
+        assert_eq!(idle_key_text(EditKey::Paste, true), None);
+        for key in [
+            EditKey::Copy,
+            EditKey::Cut,
+            EditKey::Duplicate,
+            EditKey::Delete,
+        ] {
+            let text = idle_key_text(key, true).unwrap();
+            assert!(text.len() <= 80 && text.ends_with('.'), "{text}");
+        }
+    }
+
+    #[test]
+    fn toasts_show_under_or_over_the_widget() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 860.0));
+        let button = egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(60.0, 20.0));
+        assert_eq!(
+            toast_place(button, screen),
+            (egui::Align2::LEFT_TOP, egui::pos2(100.0, 64.0))
+        );
+        let low = button.translate(egui::vec2(0.0, 800.0));
+        assert_eq!(
+            toast_place(low, screen),
+            (egui::Align2::LEFT_BOTTOM, egui::pos2(100.0, 836.0))
+        );
+    }
+
+    #[test]
     fn errors_and_clip_toasts_stay_longer() {
         let toast = |kind, clip| Toast {
             text: String::new(),
@@ -2861,6 +3044,7 @@ mod tests {
             clip,
             undo: false,
             until: None,
+            near: None,
         };
         assert_eq!(toast(NoticeKind::Info, None).seconds(), INFO_TOAST_SECONDS);
         assert_eq!(toast(NoticeKind::Error, None).seconds(), TOAST_SECONDS);

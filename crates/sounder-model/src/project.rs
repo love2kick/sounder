@@ -765,7 +765,7 @@ impl Project {
                 return Err("A track cannot send its output to itself.".to_owned());
             }
             if self.track(target).is_none() {
-                return Err(format!("No track {target}."));
+                return Err(format!("Track {target} is gone. Select another track."));
             }
         }
         self.change_routing(id, |track| track.routing.output = output)
@@ -781,7 +781,9 @@ impl Project {
         id: TrackId,
         input: Option<crate::routing::AudioInput>,
     ) -> Result<(), String> {
-        let track = self.track(id).ok_or_else(|| format!("No track {id}."))?;
+        let track = self
+            .track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         // A MIDI track takes an audio input for its instrument (a plugin with an input port).
         if input.is_some() && track.routing.group {
             return Err("A group track cannot take an audio input.".to_owned());
@@ -791,7 +793,10 @@ impl Project {
                 return Err("A track cannot take its own signal.".to_owned());
             }
             if self.track(input.track).is_none() {
-                return Err(format!("No track {}.", input.track));
+                return Err(format!(
+                    "Track {} is gone. Select another track.",
+                    input.track
+                ));
             }
         }
         self.change_routing(id, |track| {
@@ -809,7 +814,9 @@ impl Project {
     ///
     /// Gives a message if the track does not exist or is not an audio track.
     pub fn set_resample(&mut self, id: TrackId, on: bool) -> Result<(), String> {
-        let track = self.track(id).ok_or_else(|| format!("No track {id}."))?;
+        let track = self
+            .track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         if on && (track.is_midi() || track.routing.group) {
             return Err("Only an audio track can resample the master.".to_owned());
         }
@@ -834,10 +841,13 @@ impl Project {
     ) -> Result<(), String> {
         let channel = self
             .device_channel(device)
-            .ok_or_else(|| format!("No device {device}."))?;
+            .ok_or_else(|| format!("Device {device} is gone. Select another device."))?;
         if let Some(source) = sidechain {
             if self.track(source.track).is_none() {
-                return Err(format!("No track {}.", source.track));
+                return Err(format!(
+                    "Track {} is gone. Select another track.",
+                    source.track
+                ));
             }
             if channel == ChannelTarget::Track(source.track) {
                 return Err("A device cannot take the signal of its own track.".to_owned());
@@ -846,7 +856,7 @@ impl Project {
         let before = self.clone();
         let model = self
             .device_mut(device)
-            .ok_or_else(|| format!("No device {device}."))?;
+            .ok_or_else(|| format!("Device {device} is gone. Select another device."))?;
         model.sidechain = sidechain;
         if let Err(name) = self.routing_levels() {
             *self = before;
@@ -865,7 +875,7 @@ impl Project {
     ) -> Result<(), String> {
         let index = self
             .track_index(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         let before = self.tracks[index].routing.clone();
         change(&mut self.tracks[index]);
         if let Err(name) = self.routing_levels() {

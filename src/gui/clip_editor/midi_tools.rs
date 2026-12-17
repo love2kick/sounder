@@ -350,6 +350,7 @@ pub(super) fn clip_items(
             !state.selection.is_empty(),
             egui::Button::new("Loop to selection (Ctrl+L)"),
         )
+        .why("Loop to selection: select notes first")
         .clicked()
     {
         loop_to_selection(state, clip, signature, actions);
@@ -379,6 +380,7 @@ pub(super) fn clip_items(
             can_delete,
             egui::Button::new("Delete one bar at the marker"),
         )
+        .why("Delete one bar: the marker is in the last bar of the clip")
         .hint("Remove the notes of one bar from the insert marker and move the later notes earlier")
         .clicked()
     {
@@ -586,6 +588,7 @@ pub(super) fn generate_window(
             ));
             if ui
                 .add_enabled(generator.is_some(), egui::Button::new("Generate"))
+                .why("Generate: choose a clip with chords first")
                 .clicked()
                 && let Some(generator) = generator
             {

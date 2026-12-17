@@ -946,6 +946,7 @@ pub fn plugin_menu(
             !controller.plugin_scan_running(),
             eframe::egui::Button::new(text),
         )
+        .why("A plugin scan runs. Wait for it to end")
         .hint("Search the CLAP and VST3 folders again. Settings → Plugins lists the files that failed.")
         .clicked()
     {

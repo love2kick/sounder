@@ -127,6 +127,7 @@ pub fn show(
         record_buttons(ui, automation, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
+            .why("Capture MIDI: arm a MIDI track and play notes while the transport runs")
             .hint(
                 "Capture MIDI: make clips of the notes that the armed MIDI tracks played \
                  while the transport ran, with no recording (Ctrl+Shift+C)",

@@ -420,6 +420,7 @@ impl SettingsUi {
             }
             if ui
                 .add_enabled(self.folder_dialog.is_none(), egui::Button::new("Choose…"))
+                .why("A folder dialog is open. Close it first")
                 .clicked()
             {
                 let (sender, receiver) = mpsc::channel();
@@ -760,6 +761,7 @@ fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
         ));
         if ui
             .add_enabled(!running, egui::Button::new("Scan all again"))
+            .why("A plugin scan runs. Wait for it to end")
             .on_hover_text("Read all plugin files again, also the files that did not change")
             .clicked()
         {
@@ -788,6 +790,7 @@ fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(!running, egui::Button::new("Scan again").small())
+                        .why("A plugin scan runs. Wait for it to end")
                         .on_hover_text("Read this file again, for example after an update")
                         .clicked()
                     {

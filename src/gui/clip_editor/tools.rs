@@ -46,6 +46,7 @@ pub(super) fn toolbar(
         let can_quantize = state.step(signature).is_some() && !midi.notes().is_empty();
         if ui
             .add_enabled(can_quantize, Button::new("Quantize"))
+            .why("Quantize: set a grid and add notes first")
             .hint("Move the selected notes (or all notes) toward the grid (Ctrl+U)")
             .clicked()
         {
@@ -379,6 +380,7 @@ pub(super) fn quantize_window(
                     state.step(signature).is_some() && !midi.notes().is_empty(),
                     Button::new("Quantize now"),
                 )
+                .why("Quantize now: set a grid and add notes first")
                 .clicked()
             {
                 quantize_selection(state, clip, midi, signature, actions);
@@ -614,6 +616,7 @@ pub(super) fn empty_menu(
             !state.clipboard.is_empty(),
             Button::new("Paste here (Ctrl+V)"),
         )
+        .why("Paste: no notes are copied. Copy notes first (Ctrl+C)")
         .clicked()
     {
         super::paste(state, clip, midi, actions);

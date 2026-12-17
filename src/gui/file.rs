@@ -340,6 +340,7 @@ pub fn export_window(
                     form.format != WavFormat::Float32,
                     egui::Checkbox::new(&mut form.dither, "TPDF dither"),
                 )
+                .why("Dither: 32-bit float files need no dither")
                 .hint(
                     "Add low noise before the rounding to 16 or 24 bits. \
                      Use it for the last export of a mix to 16 bits.",

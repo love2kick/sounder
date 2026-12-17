@@ -640,6 +640,7 @@ pub fn show(
                     can_paste,
                     Button::new(format!("Paste here (bar {bar})")).shortcut_text("Ctrl+V"),
                 )
+                .why("Paste: nothing is copied. Copy a clip first (Ctrl+C)")
                 .clicked()
             {
                 actions.push(Action::PasteClip(track.id, menu_at));
@@ -832,6 +833,7 @@ fn toolbar(
         let undo = controller.undo_label();
         if ui
             .add_enabled(undo.is_some(), Button::new("↶ Undo"))
+            .why("Undo: nothing to undo")
             .hint(undo.map_or("Nothing to undo".to_owned(), |l| {
                 format!("Undo: {l} (Ctrl+Z)")
             }))
@@ -842,6 +844,7 @@ fn toolbar(
         let redo = controller.redo_label();
         if ui
             .add_enabled(redo.is_some(), Button::new("↷ Redo"))
+            .why("Redo: nothing to redo")
             .hint(redo.map_or("Nothing to redo".to_owned(), |l| {
                 format!("Redo: {l} (Ctrl+Shift+Z)")
             }))
@@ -1845,6 +1848,7 @@ fn groove_menu(
                 ui.label(&groove.name);
                 if ui
                     .add_enabled(clip.is_some(), Button::new("Commit"))
+                    .why("Commit: select a MIDI clip first")
                     .hint("Write the groove into the notes of the selected MIDI clip")
                     .clicked()
                     && let Some(clip) = clip
@@ -1866,6 +1870,7 @@ fn groove_menu(
                 clip.is_some(),
                 Button::new("Extract from the selected clip"),
             )
+            .why("Extract: select a clip first")
             .hint("Make a groove of 16 sixteenth notes from the notes of the clip")
             .clicked()
             && let Some(clip) = clip

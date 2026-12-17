@@ -34,7 +34,7 @@ impl Controller {
         let (track, clip) = self
             .project
             .clip(id)
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         let TimelineContent::Audio(audio) = &clip.content else {
             return Err("This edit is for audio clips only.".into());
         };
@@ -54,7 +54,7 @@ impl Controller {
         let (_, clip) = self
             .project
             .clip(id)
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         if !matches!(clip.content, TimelineContent::Audio(_)) {
             return Err("This edit is for audio clips only.".into());
         }
@@ -151,7 +151,7 @@ impl Controller {
         let (track, clip) = self
             .project
             .clip(id)
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         if !matches!(clip.content, TimelineContent::Audio(_)) {
             return Err("A crossfade is for audio clips only.".into());
         }
@@ -334,7 +334,7 @@ impl Controller {
         let model = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         let clips: Vec<TimelineClip> = model
             .clips
             .iter()
@@ -401,7 +401,7 @@ impl Controller {
             .project
             .clip(id)
             .map(|(_, c)| (c.name.clone(), c.start(), c.length(tempo)))
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         let points = audio_edit::slice_points(&audio, &buffer, mode, tempo);
         let parts = audio_edit::slices(&buffer, &points, audio.clip.params.source_end);
         let mut files: Vec<PathBuf> = Vec::new();
@@ -438,7 +438,7 @@ impl Controller {
             .project
             .clip(id)
             .map(|(_, c)| (c.name.clone(), c.start(), c.length(tempo)))
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         let midi = audio_edit::drum_clip(&audio, &buffer, length, tempo);
         if midi.notes().is_empty() {
             return Err("The clip has no drum hits.".into());

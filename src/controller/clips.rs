@@ -170,7 +170,7 @@ impl Controller {
         let id = self
             .project
             .add_clip(track, "MIDI clip", None, content)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         self.rebuild_graph();
         Ok(id)
     }

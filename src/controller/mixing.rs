@@ -65,9 +65,9 @@ impl Controller {
         let index = self
             .project
             .track_index(*first)
-            .ok_or_else(|| format!("No track {first}."))?;
+            .ok_or_else(|| format!("Track {first} is gone. Select another track."))?;
         if let Some(missing) = members.iter().find(|m| self.project.track(**m).is_none()) {
-            return Err(format!("No track {missing}."));
+            return Err(format!("Track {missing} is gone. Select another track."));
         }
         self.checkpoint("Group tracks", None);
         let name = format!(
@@ -194,7 +194,7 @@ impl Controller {
             .project
             .device(device)
             .map(|d| d.kind)
-            .ok_or_else(|| format!("No device {device}."))?;
+            .ok_or_else(|| format!("Device {device} is gone. Select another device."))?;
         if sidechain.is_some() && !kind.takes_sidechain() {
             return Err(format!("A {} takes no side-chain.", kind.name()));
         }
@@ -219,7 +219,7 @@ impl Controller {
         self.routing_edit("Track delay", |project| {
             let track = project
                 .track_mut(id)
-                .ok_or_else(|| format!("No track {id}."))?;
+                .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
             track.routing.delay_ms = ms;
             Ok(())
         })
@@ -234,7 +234,7 @@ impl Controller {
         self.routing_edit("Crossfade", |project| {
             let track = project
                 .track_mut(id)
-                .ok_or_else(|| format!("No track {id}."))?;
+                .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
             track.routing.crossfade = crossfade;
             Ok(())
         })
@@ -261,7 +261,7 @@ impl Controller {
         let from = self
             .project
             .track_index(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         if from == index || from + 1 == index {
             return Ok(());
         }
@@ -318,7 +318,7 @@ impl Controller {
         let track = self
             .project
             .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         if track.routing.group && mode != RenderMode::Bounce {
             // The members would play into the new track and double the sound.
             return Err("A group track cannot be frozen or flattened. Bounce it instead.".into());
@@ -380,7 +380,7 @@ impl Controller {
         let index = self
             .project
             .track_index(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         self.checkpoint("Unfreeze track", None);
         let (_, mut original) = self.mix.frozen.remove(position);
         if let Some(frozen) = self.project.track(id) {

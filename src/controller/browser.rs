@@ -239,11 +239,14 @@ impl Controller {
         let model = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         match model.instrument.as_ref().map(|i| i.kind) {
             Some(InstrumentKind::Sampler) => self.load_sample(track, 0, path),
             Some(InstrumentKind::Drums) => {
-                let instrument = model.instrument.as_ref().ok_or("No drum machine.")?;
+                let instrument = model
+                    .instrument
+                    .as_ref()
+                    .ok_or("The track has no drum machine. Add one first.")?;
                 let pad = (0..sounder_dsp::drums::PADS)
                     .find(|&pad| instrument.sample(pad).is_none())
                     .ok_or("All pads have a sample. Drop the sample on a pad.")?;

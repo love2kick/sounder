@@ -329,6 +329,7 @@ pub fn color_items(
     });
     if ui
         .add_enabled(current.is_some(), Button::new(none_label))
+        .why("Nothing to remove: no color is set")
         .clicked()
     {
         actions.push(make(None));
@@ -449,6 +450,7 @@ pub fn device_menu(
     }
     if ui
         .add_enabled(position > 0, Button::new("Move left"))
+        .why("Move left: the device is the first in the chain")
         .clicked()
     {
         actions.push(Action::MoveDevice(id, position - 1));
@@ -456,6 +458,7 @@ pub fn device_menu(
     }
     if ui
         .add_enabled(position + 1 < count, Button::new("Move right"))
+        .why("Move right: the device is the last in the chain")
         .clicked()
     {
         actions.push(Action::MoveDevice(id, position + 1));
@@ -511,6 +514,7 @@ pub fn device_menu(
             controller.has_copied_device(),
             Button::new("Paste after (Ctrl+V)"),
         )
+        .why("Paste: no device is copied. Copy a device first (Ctrl+C)")
         .clicked()
     {
         actions.push(Action::PasteDevice(target, Some(position + 1)));
@@ -706,6 +710,7 @@ fn routing_items(
         for (mode, label, hint) in items {
             if ui
                 .add_enabled(!busy, Button::new(label))
+                .why("A render runs. Wait for it to end")
                 .hint(hint)
                 .clicked()
             {

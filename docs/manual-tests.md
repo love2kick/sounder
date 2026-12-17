@@ -406,16 +406,28 @@ Result: date ____ · pass / fail · note ____
 
 ### W-020 Help, palette, info view and history
 
-Source: phases 32, 41.
+Source: phases 32, 41, 59.
 
 1. Press Ctrl+Shift+P. Type `export midi` and run it. Type `> tracks` and run it.
 2. Press F1. Open each tab. Search a key. Click a key in the table.
 3. Press F2 and move the mouse over controls.
 4. Press Ctrl+H. Click an old step.
 5. Do an action that gives a message. Click the toast.
+6. With an empty clipboard, right-click an empty place of an arrangement row. Hold the
+   pointer on the grey "Paste here" item.
+7. Click the Session view, select nothing, and press Ctrl+V, Ctrl+C and Delete.
+8. Click a button that gives an error, for example "Halve" on a pattern of one step if
+   it is not grey, or a console command with a wrong track number in the palette.
+9. Delete a track with its menu. Click "Undo" in the toast.
+10. Open "Messages". Do the same failing action two times. Select "Errors only".
 
 Expected: the palette runs the command and shows the answer, the help key runs its action,
-the info view describes each control, and the history goes back to the clicked step.
+the info view describes each control, and the history goes back to the clicked step. A
+grey item tells why it does nothing. Each key of step 7 shows a yellow status bar text for
+2 seconds. An error from a button shows next to the button with a red frame. The delete
+toast names the track, and "Undo" gives it back. The Messages window shows the repeated
+error once with "(×2)", and the filter hides the other messages. No action fails without
+a text.
 
 Result: date ____ · pass / fail · note ____
 

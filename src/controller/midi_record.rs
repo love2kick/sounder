@@ -741,7 +741,7 @@ impl Controller {
             .map(|e| e.tick);
         let (Some(first), Some(last)) = (first, events.last()) else {
             return Err(format!(
-                "Track {track} has no notes to capture: arm it and play while the transport runs."
+                "Track {track} has no notes to capture. Arm it and play first."
             ));
         };
         let start = (first / bar).floor() * bar;

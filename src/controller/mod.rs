@@ -42,6 +42,8 @@ mod drums;
 mod edits;
 mod feedback;
 mod load;
+#[cfg(test)]
+mod message_style;
 mod midi;
 mod midi_files;
 mod midi_record;
@@ -466,7 +468,7 @@ impl Controller {
                 }
                 Err(error) => {
                     self.pool = None;
-                    Err(format!("Cannot start the worker threads: {error}"))
+                    Err(format!("Cannot start the worker threads: {error}."))
                 }
             }
         };
@@ -662,14 +664,14 @@ impl Controller {
     pub fn remove_track(&mut self, id: TrackId) -> Result<(), String> {
         self.project
             .track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         // Undo gives back the plugins of the track with their current state.
         self.store_plugin_states();
         self.checkpoint("Remove track", None);
         let removed = self
             .project
             .remove_track(id)
-            .ok_or_else(|| format!("No track {id}."))?;
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         self.learn
             .map
             .retain(|(_, target)| !target.belongs_to(&removed));
@@ -696,7 +698,7 @@ impl Controller {
             return Err("The master track has no solo.".into());
         }
         if !self.project.has_channel(target) {
-            return Err(format!("No channel {target}."));
+            return Err(format!("Channel {target} is gone. Select another track."));
         }
         let (label, kind) = match param {
             ChannelParam::Volume(_) => ("Volume", "volume"),
@@ -708,7 +710,7 @@ impl Controller {
         let channel = self
             .project
             .channel_mut(target)
-            .ok_or_else(|| format!("No channel {target}."))?;
+            .ok_or_else(|| format!("Channel {target} is gone. Select another track."))?;
         match param {
             ChannelParam::Volume(volume) => channel.volume = volume,
             ChannelParam::Pan(pan) => channel.pan = pan,
@@ -753,11 +755,11 @@ impl Controller {
     pub fn remove_return(&mut self, id: ReturnId) -> Result<(), String> {
         self.project
             .return_track(id)
-            .ok_or_else(|| format!("No return track {id}."))?;
+            .ok_or_else(|| format!("Return track {id} is gone. Select another return track."))?;
         self.checkpoint("Remove return track", None);
         self.project
             .remove_return(id)
-            .ok_or_else(|| format!("No return track {id}."))?;
+            .ok_or_else(|| format!("Return track {id} is gone. Select another return track."))?;
         self.rebuild_graph();
         Ok(())
     }
@@ -775,12 +777,16 @@ impl Controller {
         pre_fader: bool,
     ) -> Result<(), String> {
         if self.project.track(track).is_none() || self.project.return_track(target).is_none() {
-            return Err(format!("No track {track} or no return track {target}."));
+            return Err(format!(
+                "Track {track} or return track {target} is gone. Select others."
+            ));
         }
         self.checkpoint("Send", Some(&format!("send {track} {target}")));
         self.project
             .set_send(track, target, level, pre_fader)
-            .ok_or_else(|| format!("No track {track} or no return track {target}."))?;
+            .ok_or_else(|| {
+                format!("Track {track} or return track {target} is gone. Select others.")
+            })?;
         self.send(Command::SetSend {
             track,
             target,
@@ -854,7 +860,10 @@ impl Controller {
     /// Gives a message if the scene does not exist.
     pub fn remove_scene(&mut self, scene: usize) -> Result<(), String> {
         if scene >= self.project.scenes().len() {
-            return Err(format!("No scene {}.", scene + 1));
+            return Err(format!(
+                "Scene {} is gone. Select another scene.",
+                scene + 1
+            ));
         }
         let map = scenes::scene_map(self.project.scenes().len(), |order| {
             order.remove(scene);
@@ -862,7 +871,7 @@ impl Controller {
         self.checkpoint("Remove scene", None);
         self.project
             .remove_scene(scene)
-            .ok_or_else(|| format!("No scene {}.", scene + 1))?;
+            .ok_or_else(|| format!("Scene {} is gone. Select another scene.", scene + 1))?;
         self.limit_scene_selection();
         self.rebuild_after_scene_change(map);
         Ok(())
@@ -1006,9 +1015,12 @@ impl Controller {
         let track_model = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         if scene >= track_model.slots.len() {
-            return Err(format!("No scene {}.", scene + 1));
+            return Err(format!(
+                "Scene {} is gone. Select another scene.",
+                scene + 1
+            ));
         }
         Ok(())
     }

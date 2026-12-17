@@ -707,7 +707,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 Ok(())
             }
             Some(_) => Err(format!("Device {id} has no parameter {}.", index + 1)),
-            None => Err(format!("No device {id}.")),
+            None => Err(format!("Device {id} is gone. Select another device.")),
         },
         ConsoleCommand::Mixer => {
             views::print_mixer(controller.project());
@@ -1544,7 +1544,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
             let (_, clip) = controller
                 .project()
                 .clip(id)
-                .ok_or_else(|| format!("No clip {id}."))?;
+                .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
             let sounder_model::TimelineContent::Audio(audio) = &clip.content else {
                 return Err("Warp markers are for audio clips only.".into());
             };
@@ -1630,7 +1630,7 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
             let model = controller
                 .project()
                 .track(track)
-                .ok_or_else(|| format!("No track {track}."))?;
+                .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
             if model.takes.is_empty() {
                 say!("Track {track} has no takes.");
             }

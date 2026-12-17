@@ -104,7 +104,7 @@ impl Controller {
         let device = self
             .project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let kind = if device.kind.is_midi() {
             DeviceKind::MidiRack
         } else {
@@ -115,7 +115,7 @@ impl Controller {
         let rack = self
             .project
             .group_device(id, kind, params)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.rebuild_graph();
         Ok(rack)
     }
@@ -126,7 +126,12 @@ impl Controller {
     ///
     /// Gives a message if the rack does not exist or has the most chains.
     pub fn add_rack_chain(&mut self, owner: RackOwner) -> Result<usize, String> {
-        let count = self.project.rack(owner).ok_or("No rack.")?.chains.len();
+        let count = self
+            .project
+            .rack(owner)
+            .ok_or("This device is not a rack. Select a rack first.")?
+            .chains
+            .len();
         if count >= sounder_model::rack::MAX_CHAINS {
             return Err(format!(
                 "A rack has at most {} chains.",
@@ -138,7 +143,10 @@ impl Controller {
         if matches!(owner, RackOwner::Instrument(_)) {
             chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth2));
         }
-        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        let rack = self
+            .project
+            .rack_mut(owner)
+            .ok_or("This device is not a rack. Select a rack first.")?;
         rack.chains.push(chain);
         self.rebuild_graph();
         Ok(count)
@@ -154,7 +162,7 @@ impl Controller {
             .project
             .rack(owner)
             .and_then(|r| r.chains.get(index))
-            .ok_or("No such chain.")?;
+            .ok_or("The rack chain is gone. Select another chain.")?;
         let ids: Vec<DeviceId> = chain.devices.iter().map(|d| d.id).collect();
         self.store_plugin_states();
         self.checkpoint("Remove chain", None);
@@ -183,14 +191,14 @@ impl Controller {
         self.project
             .rack(owner)
             .and_then(|r| r.chains.get(index))
-            .ok_or("No such chain.")?;
+            .ok_or("The rack chain is gone. Select another chain.")?;
         let key = format!("chain {owner:?} {index} {}", change_key(&change));
         self.checkpoint("Chain setting", Some(&key));
         let chain = self
             .project
             .rack_mut(owner)
             .and_then(|r| r.chains.get_mut(index))
-            .ok_or("No such chain.")?;
+            .ok_or("The rack chain is gone. Select another chain.")?;
         let order = |zone: Zone| Zone {
             low: zone.low.min(zone.high).min(127),
             high: zone.low.max(zone.high).min(127),
@@ -262,11 +270,14 @@ impl Controller {
         self.project
             .rack(owner)
             .and_then(|r| r.chains.get(index))
-            .ok_or("No such chain.")?;
+            .ok_or("The rack chain is gone. Select another chain.")?;
         // Undo gives back an old plugin with its current state.
         self.store_plugin_states();
         self.checkpoint("Chain instrument", None);
-        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        let rack = self
+            .project
+            .rack_mut(owner)
+            .ok_or("This device is not a rack. Select a rack first.")?;
         rack.chains[index].instrument = instrument;
         rack.maps
             .retain(|map| !matches!(map.target, MacroTarget::ChainInstrument(c, _) if c == index));
@@ -291,8 +302,11 @@ impl Controller {
             .project
             .track(track)
             .and_then(|t| t.instrument.as_ref())
-            .ok_or("No instrument.")?;
-        let rack = instrument.rack.as_deref().ok_or("No rack.")?;
+            .ok_or("The track has no instrument. Add an instrument first.")?;
+        let rack = instrument
+            .rack
+            .as_deref()
+            .ok_or("This device is not a rack. Select a rack first.")?;
         let chain = rack
             .chains
             .get(index)
@@ -312,7 +326,7 @@ impl Controller {
                 let rack = self
                     .project
                     .rack_mut(RackOwner::Instrument(track))
-                    .ok_or("No rack.")?;
+                    .ok_or("This device is not a rack. Select a rack first.")?;
                 if let Some(chain) = rack.chains[index].instrument.as_mut() {
                     chain.sample = Some(free);
                 }
@@ -362,7 +376,7 @@ impl Controller {
         let plugin = instrument.id.filter(|_| instrument.plugin.is_some());
         let info = instrument_model_params(&instrument.model())
             .get(index)
-            .ok_or_else(|| format!("No parameter {}.", index + 1))?;
+            .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
         let value = info.clamp(value);
         if let Some(id) = plugin {
             self.plugins
@@ -394,7 +408,10 @@ impl Controller {
         }
         let (min, max) = self.target_range(owner, target)?;
         self.checkpoint("Map macro", None);
-        let rack = self.project.rack_mut(owner).ok_or("No rack.")?;
+        let rack = self
+            .project
+            .rack_mut(owner)
+            .ok_or("This device is not a rack. Select a rack first.")?;
         rack.maps.retain(|map| map.target != target);
         rack.maps.push(MacroMap {
             index,
@@ -412,7 +429,7 @@ impl Controller {
                 let device = self
                     .project
                     .device(id)
-                    .ok_or_else(|| format!("No device {id}."))?;
+                    .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
                 model_params(device).get(param).copied()
             }
             MacroTarget::ChainInstrument(chain, param) => self
@@ -422,7 +439,7 @@ impl Controller {
                 .and_then(|c| c.instrument.as_ref())
                 .and_then(|i| instrument_params(i.kind).get(param).copied()),
         }
-        .ok_or("No such parameter.")?;
+        .ok_or("The parameter is gone. Select another parameter.")?;
         Ok((info.min, info.max))
     }
 
@@ -435,7 +452,7 @@ impl Controller {
         self.project
             .rack(owner)
             .filter(|r| map < r.maps.len())
-            .ok_or("No such mapping.")?;
+            .ok_or("The macro mapping is gone. Map the parameter again.")?;
         self.checkpoint("Remove macro mapping", None);
         if let Some(rack) = self.project.rack_mut(owner) {
             rack.maps.remove(map);
@@ -457,12 +474,12 @@ impl Controller {
         name: &str,
     ) -> Result<(), String> {
         if index >= sounder_model::rack::MACROS {
-            return Err("No such macro.".into());
+            return Err("The macro is gone. Select a macro from 1 to 8.".into());
         }
         let current = self
             .project
             .rack(owner)
-            .ok_or("No such rack.")?
+            .ok_or("The rack is gone. Select another rack.")?
             .macro_name(index);
         let name = name.trim();
         if name == current || (name.is_empty() && current == format!("Macro {}", index + 1)) {
@@ -498,7 +515,7 @@ impl Controller {
             .rack(owner)
             .and_then(|r| r.maps.get(map))
             .map(|m| m.target)
-            .ok_or("No such mapping.")?;
+            .ok_or("The macro mapping is gone. Map the parameter again.")?;
         let (low, high) = self.target_range(owner, target)?;
         self.checkpoint("Macro range", Some(&format!("macro range {owner:?} {map}")));
         if let Some(entry) = self

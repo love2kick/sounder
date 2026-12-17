@@ -188,7 +188,7 @@ impl Controller {
         let model = self
             .project
             .track_mut(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         model.armed = armed;
         self.send(Command::SetArmed(track, armed));
         Ok(())

@@ -225,7 +225,7 @@ impl Controller {
         self.project
             .clip(id)
             .map(|(track, _)| track)
-            .ok_or_else(|| format!("No clip {id}."))
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))
     }
 
     /// Change a clip with an undo step and send the new render graph.
@@ -261,7 +261,7 @@ impl Controller {
             let target = self
                 .project
                 .track(to)
-                .ok_or_else(|| format!("No track {to}."))?;
+                .ok_or_else(|| format!("Track {to} is gone. Select another track."))?;
             let is_midi_clip = self
                 .project
                 .clip(id)
@@ -354,7 +354,7 @@ impl Controller {
             .project
             .clip(id)
             .map(|(t, c)| (t, c.clone()))
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         let end = clip.end(self.settings.tempo);
         self.paste(track, end, clip, "Duplicate clip")
     }
@@ -369,7 +369,7 @@ impl Controller {
         let target = self
             .project
             .track(track)
-            .ok_or_else(|| format!("No track {track}."))?;
+            .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         if target.is_midi() != matches!(clip.content, TimelineContent::Midi(_)) {
             return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
         }
@@ -444,7 +444,7 @@ impl Controller {
         let (_, clip) = self
             .project
             .clip(id)
-            .ok_or_else(|| format!("No clip {id}."))?;
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
         let TimelineContent::Audio(audio) = &clip.content else {
             return Err("Warp is for audio clips only.".into());
         };

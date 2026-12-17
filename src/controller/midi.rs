@@ -173,7 +173,7 @@ impl Controller {
             .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
         let info = instrument_model_params(instrument)
             .get(index)
-            .ok_or_else(|| format!("No parameter {}.", index + 1))?;
+            .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
         let value = info.clamp(value);
         if let Some(stored) = instrument.params.get_mut(index) {
             *stored = value;

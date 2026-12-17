@@ -497,7 +497,7 @@ impl Controller {
         let new_index = lanes[lane_index]
             .envelope
             .move_point(index, point)
-            .ok_or_else(|| format!("No point {}.", index + 1))?;
+            .ok_or_else(|| format!("Point {} is gone. Select another point.", index + 1))?;
         self.rebuild_graph();
         Ok(new_index)
     }
@@ -519,7 +519,10 @@ impl Controller {
             .lanes(owner)
             .is_some_and(|lanes| lanes[lane_index].envelope.points().len() <= index)
         {
-            return Err(format!("No point {}.", index + 1));
+            return Err(format!(
+                "Point {} is gone. Select another point.",
+                index + 1
+            ));
         }
         self.checkpoint("Remove automation point", None);
         let lanes = self.lanes_mut(owner)?;
@@ -543,7 +546,7 @@ impl Controller {
         } else {
             self.project
                 .lanes(owner)
-                .ok_or_else(|| format!("No {owner}."))?;
+                .ok_or_else(|| format!("The {owner} is gone. Select another one."))?;
         }
         self.checkpoint("Clear automation", None);
         let lanes = self.lanes_mut(owner)?;
@@ -751,7 +754,7 @@ impl Controller {
     ) -> Result<&mut Vec<sounder_model::AutomationLane>, String> {
         self.project
             .lanes_mut(owner)
-            .ok_or_else(|| format!("No {owner}."))
+            .ok_or_else(|| format!("The {owner} is gone. Select another one."))
     }
 
     pub(super) fn lane_index(
@@ -762,7 +765,7 @@ impl Controller {
         let lanes = self
             .project
             .lanes(owner)
-            .ok_or_else(|| format!("No {owner}."))?;
+            .ok_or_else(|| format!("The {owner} is gone. Select another one."))?;
         lanes
             .iter()
             .position(|lane| lane.target == target)
@@ -776,7 +779,7 @@ impl Controller {
     ) -> Result<TargetInfo, String> {
         self.project
             .lanes(owner)
-            .ok_or_else(|| format!("No {owner}."))?;
+            .ok_or_else(|| format!("The {owner} is gone. Select another one."))?;
         self.target_info(owner.channel(), target)
             .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))
     }

@@ -716,6 +716,7 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
     let double = pattern.count * 2;
     if ui
         .add_enabled(double <= MAX_STEPS, Button::new("Double"))
+        .why("Double: a pattern has at most 64 steps")
         .hint("Two times the steps: the new steps are a copy of the pattern")
         .clicked()
     {
@@ -724,6 +725,7 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
     }
     if ui
         .add_enabled(pattern.count >= 2, Button::new("Halve"))
+        .why("Halve: the pattern has only one step")
         .hint("Keep the first half of the steps")
         .clicked()
     {

@@ -231,6 +231,8 @@ Other actions:
   the tracks, the scenes and the clip slots. Undo does not change the
   transport (tempo, loop) and the arm state.
 - Click "Messages" in the status bar to see all messages. Errors are red.
+  The same message shows once, with the count, for example "(×3)". Select
+  "Errors only" to see only the errors.
 - Click "History" in the status bar (or press Ctrl+H) to see the undo
   history. See [Undo history](#undo-history) below.
 
@@ -269,6 +271,26 @@ or an error. Errors are red and stay longer.
 - Click "Open" in a toast to open its clip in the clip editor.
 - Click a toast without "Open" to see all messages.
 - Click "×" to close the toast.
+
+Where the toast shows:
+
+- If you clicked a button or a menu item, the toast shows next to it. An error
+  also puts a red frame around the button for half a second.
+- If the action came from a key or a drop, the toast shows at the bottom right.
+
+Help for actions that do nothing:
+
+- A button that is grey does nothing now. Hold the pointer on it: the tooltip
+  and the info view tell why, for example "Paste: no clip is copied. Copy a clip
+  first (Ctrl+C)".
+- An edit key that does nothing shows a yellow text in the status bar for
+  2 seconds, for example "Ctrl+V: nothing to paste. Copy a clip, a slot or a
+  device first."
+- After an action that removes or replaces something (a track, clips, a slot, a
+  scene, a device, an instrument), the toast names it and has an "Undo" link,
+  for example "Track "Bass" deleted. · Undo".
+- Each error says what to do, for example "Track 3 is gone. Select another
+  track."
 
 ### Status bar
 

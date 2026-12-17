@@ -42,7 +42,7 @@ impl Controller {
         choice: &DeviceChoice,
     ) -> Result<DeviceId, String> {
         if !self.project.has_channel(target) {
-            return Err(format!("No channel {target}."));
+            return Err(format!("Channel {target} is gone. Select another track."));
         }
         let (kind, params, plugin) = self.device_model(choice)?;
         self.check_midi_effect(target, kind)?;
@@ -50,7 +50,7 @@ impl Controller {
         let id = self
             .project
             .insert_device(target, position, kind, params, plugin)
-            .ok_or_else(|| format!("No channel {target}."))?;
+            .ok_or_else(|| format!("Channel {target} is gone. Select another track."))?;
         self.rebuild_graph();
         Ok(id)
     }
@@ -71,7 +71,7 @@ impl Controller {
         let (target, position) = self
             .project
             .device_location(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let (kind, mut params, mut plugin) = self.device_model(choice)?;
         self.check_midi_effect(target, kind)?;
         // Undo gives back the old plugin with its current state.
@@ -89,7 +89,7 @@ impl Controller {
         let new = self
             .project
             .insert_device(target, Some(position), kind, params, plugin)
-            .ok_or_else(|| format!("No channel {target}."))?;
+            .ok_or_else(|| format!("Channel {target} is gone. Select another track."))?;
         self.rebuild_graph();
         Ok(new)
     }
@@ -102,12 +102,12 @@ impl Controller {
     pub fn remove_device(&mut self, id: DeviceId) -> Result<(), String> {
         self.project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.store_plugin_states();
         self.checkpoint("Remove device", None);
         self.project
             .remove_device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.forget_device_learn(id);
         self.rebuild_graph();
         Ok(())
@@ -158,7 +158,7 @@ impl Controller {
             self.checkpoint("Move device", None);
         }
         if !self.project.move_device(id, position) {
-            return Err(format!("No device {id}."));
+            return Err(format!("Device {id} is gone. Select another device."));
         }
         self.rebuild_graph();
         Ok(())
@@ -173,13 +173,13 @@ impl Controller {
         let (chain, position) = self
             .project
             .device_place(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let copy = self.device_copy(id)?;
         self.checkpoint("Duplicate device", None);
         let new = self
             .project
             .insert_device_model(chain, Some(position + 1), copy)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.rebuild_graph();
         Ok(new)
     }
@@ -214,9 +214,9 @@ impl Controller {
         let copy = self
             .device_clipboard
             .clone()
-            .ok_or("No device is copied.")?;
+            .ok_or("No device is copied. Copy a device first.")?;
         if !self.project.has_channel(target) {
-            return Err(format!("No channel {target}."));
+            return Err(format!("Channel {target} is gone. Select another track."));
         }
         self.check_midi_effect(target, copy.kind)?;
         self.checkpoint("Paste device", None);
@@ -250,9 +250,9 @@ impl Controller {
         let (source, index) = self
             .project
             .device_location(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         if !self.project.has_channel(target) {
-            return Err(format!("No channel {target}."));
+            return Err(format!("Channel {target} is gone. Select another track."));
         }
         if source == target && !copy {
             let len = self.project.devices(target).map_or(0, <[_]>::len);
@@ -299,7 +299,7 @@ impl Controller {
         let (source, index) = self
             .project
             .device_place(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         if let (ChainRef::Channel(_), ChainRef::Channel(to)) = (source, chain) {
             return self.move_device_to(id, to, position, copy);
         }
@@ -307,7 +307,7 @@ impl Controller {
             .project
             .device(id)
             .cloned()
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         if let ChainRef::Rack(rack, _) = chain {
             let mut inside = Vec::new();
             sounder_model::rack::all_device_ids(std::slice::from_ref(&model), &mut inside);
@@ -348,7 +348,7 @@ impl Controller {
         self.project
             .device(id)
             .cloned()
-            .ok_or_else(|| format!("No device {id}."))
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))
     }
 
     /// Insert a copy of a device model with a new ID (also new IDs for the
@@ -361,7 +361,7 @@ impl Controller {
     ) -> Result<DeviceId, String> {
         self.project
             .insert_device_model(ChainRef::Channel(target), position, model)
-            .ok_or_else(|| format!("No channel {target}."))
+            .ok_or_else(|| format!("Channel {target} is gone. Select another track."))
     }
 
     /// Add parameter `index` of a plugin to its favorites, or remove it.
@@ -446,12 +446,12 @@ impl Controller {
     pub fn set_device_bypass(&mut self, id: DeviceId, bypass: bool) -> Result<(), String> {
         self.project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.checkpoint("Bypass", None);
         let device = self
             .project
             .device_mut(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         device.bypass = bypass;
         self.send(Command::SetDeviceBypass(id, bypass));
         Ok(())
@@ -471,7 +471,7 @@ impl Controller {
     ) -> Result<f32, String> {
         self.project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         self.checkpoint("Device parameter", Some(&format!("device {id} {index}")));
         self.apply_device_param(id, index, value)
     }
@@ -489,7 +489,7 @@ impl Controller {
     ) -> Result<(), String> {
         self.project
             .device(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
         let key = format!("device {id} {}", indices.join(" "));
         self.checkpoint("Device parameters", Some(&key));
@@ -509,7 +509,7 @@ impl Controller {
         let device = self
             .project
             .device_mut(id)
-            .ok_or_else(|| format!("No device {id}."))?;
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
         let kind = device.kind;
         let info = model_params(device)
             .get(index)

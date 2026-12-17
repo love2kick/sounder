@@ -680,7 +680,7 @@ fn track_set(c: &mut Controller, args: TrackSetArgs) -> Result<Value, String> {
     let track = TrackId(args.track);
     c.project()
         .track(track)
-        .ok_or_else(|| format!("No track {track}."))?;
+        .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
     let target = ChannelTarget::Track(track);
     if let Some(name) = &args.name {
         c.rename_track(track, name)?;
@@ -1135,7 +1135,7 @@ fn launch(c: &mut Controller, args: LaunchArgs) -> Result<Value, String> {
         Some(track) => {
             c.project()
                 .track(TrackId(track))
-                .ok_or_else(|| format!("No track {track}."))?;
+                .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
             c.press_slot(TrackId(track), args.scene - 1);
             c.release_slot(TrackId(track), args.scene - 1);
         }
@@ -1245,7 +1245,7 @@ fn params_of(
             let device = c
                 .project()
                 .device(id)
-                .ok_or_else(|| format!("No device {id}."))?;
+                .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
             Ok((sounder_engine::model_params(device), device.params.clone()))
         }
         ParamOwner::Instrument(track) => {
