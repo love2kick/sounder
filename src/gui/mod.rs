@@ -1220,22 +1220,30 @@ impl SounderApp {
             return;
         }
         let mut open = true;
-        let mut ok = false;
+        let mut ok = ctx.input(|i| i.key_pressed(Key::Escape));
+        // The window fits in the main window: the list scrolls, the OK button stays.
+        let height = (ctx.content_rect().height() - 80.0).max(160.0);
         egui::Window::new("What's new")
             .open(&mut open)
             .collapsible(false)
             .default_width(520.0)
+            .max_height(height)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.heading(whats_new_title());
-                for line in WHATS_NEW.lines().skip(1).filter(|l| !l.trim().is_empty()) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("•");
-                        ui.label(line);
+                egui::ScrollArea::vertical()
+                    .max_height(height - 90.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for line in WHATS_NEW.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("•");
+                                ui.label(line);
+                            });
+                        }
                     });
-                }
                 ui.separator();
-                ok = ui.button("OK").clicked();
+                ok |= ui.button("OK").clicked();
             });
         if !open || ok {
             self.show_whats_new = false;
@@ -1444,6 +1452,15 @@ impl SounderApp {
             ui.separator();
             ui.spinner();
             ui.label(format!("Loading {pending} file(s)…"));
+        }
+        let renders = controller.warp_renders_pending();
+        if renders > 0 {
+            ui.separator();
+            ui.spinner();
+            ui.label(format!("Render… {renders}")).hint(
+                "Sounder renders warped clips for the new tempo or settings. \
+                 Until a render is ready, the clip plays its old render faster or slower.",
+            );
         }
         if let Some(progress) = controller.export_progress() {
             ui.separator();

@@ -118,6 +118,13 @@ pub enum ProjectFileError {
         /// The newest version that this build reads.
         supported: u32,
     },
+    /// A number is `NaN` or infinite. Sounder does not write such numbers, so
+    /// the file is damaged or was changed by hand.
+    #[error(
+        "line {0} has a number that is not finite (NaN or inf). \
+         Change it to a number and open the file again"
+    )]
+    NotFinite(usize),
 }
 
 /// The transport settings in a project file.
@@ -592,6 +599,10 @@ impl ProjectFile {
     /// Gives an error if the text is not a Sounder project, or if a newer
     /// version of Sounder wrote it.
     pub fn from_text(text: &str) -> Result<Self, ProjectFileError> {
+        // A value that is not finite can stop the audio engine or the window.
+        if let Some(line) = non_finite_line(text) {
+            return Err(ProjectFileError::NotFinite(line));
+        }
         let header: Header =
             ron::from_str(text).map_err(|e| ProjectFileError::Parse(e.to_string()))?;
         if header.format != FORMAT_NAME {
@@ -818,6 +829,35 @@ fn clip_file(
         color: clip.color,
         content,
     })
+}
+
+/// Give the line (from 1) of the first `NaN` or `inf` outside the strings of
+/// a RON text, or `None`.
+fn non_finite_line(text: &str) -> Option<usize> {
+    let mut line = 1;
+    let mut in_string = false;
+    let mut escape = false;
+    let mut word = String::new();
+    for c in text.chars().chain(std::iter::once('\n')) {
+        if c == '\n' {
+            line += 1;
+        }
+        if in_string {
+            in_string = escape || c != '"';
+            escape = !escape && c == '\\';
+            continue;
+        }
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        if word == "NaN" || word == "inf" {
+            return Some(line - usize::from(c == '\n'));
+        }
+        word.clear();
+        in_string = c == '"';
+    }
+    None
 }
 
 /// Change a file of an older format version to the current version.

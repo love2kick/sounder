@@ -31,3 +31,20 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+  # The audio engine with optimizations: a test with timing or a fast path can
+  # behave in a different way than in the debug build.
+  engine-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Engine tests (release)
+        run: cargo test --release -p sounder-engine

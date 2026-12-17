@@ -510,7 +510,8 @@ Result: date ____ · pass / fail · note ____
 Source: phases 32, 41, 59.
 
 Done by: automatic in part. `f1_opens_the_help_and_ctrl_shift_p_the_palette` (the help and
-the palette open). A person does the other steps.
+the palette open), `whats_new_fits_in_the_window_and_escape_closes_it` (step 11). A person
+does the other steps.
 
 1. Press Ctrl+Shift+P. Type `export midi` and run it. Type `> tracks` and run it.
 2. Press F1. Open each tab. Search a key. Click a key in the table.
@@ -524,14 +525,18 @@ the palette open). A person does the other steps.
    it is not grey, or a console command with a wrong track number in the palette.
 9. Delete a track with its menu. Click "Undo" in the toast.
 10. Open "Messages". Do the same failing action two times. Select "Errors only".
+11. Press F1 and click "What's new". Scroll the list. Press Escape.
+12. Open the demo and change the tempo to 140 BPM. Look at the status bar.
 
 Expected: the palette runs the command and shows the answer, the help key runs its action,
 the info view describes each control, and the history goes back to the clicked step. A
 grey item tells why it does nothing. Each key of step 7 shows a yellow status bar text for
 2 seconds. An error from a button shows next to the button with a red frame. The delete
 toast names the track, and "Undo" gives it back. The Messages window shows the repeated
-error once with "(×2)", and the filter hides the other messages. No action fails without
-a text.
+error once with "(×2)", and the filter hides the other messages. The "What's new" window
+fits in the window, its list scrolls, and Escape closes it. After the tempo change, the
+status bar shows "Render… N" with a spinner for a short time, then the text goes away. No
+action fails without a text.
 
 Result: date ____ · pass / fail · note ____
 

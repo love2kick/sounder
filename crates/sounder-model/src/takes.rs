@@ -22,6 +22,7 @@ impl Project {
     ///
     /// The copies get new clip IDs. Gives `None` if the track does not exist.
     pub fn add_take(&mut self, track: TrackId, clips: &[TimelineClip]) -> Option<usize> {
+        self.touch();
         self.track(track)?;
         let copies: Vec<TimelineClip> = clips
             .iter()
@@ -41,6 +42,7 @@ impl Project {
 
     /// Remove a take lane of a track. Gives `false` if it does not exist.
     pub fn remove_take(&mut self, track: TrackId, lane: usize) -> bool {
+        self.touch();
         match self.track_mut(track) {
             Some(model) if lane < model.takes.len() => {
                 model.takes.remove(lane);

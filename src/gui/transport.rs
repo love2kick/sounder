@@ -97,7 +97,10 @@ pub fn show(
                     .fixed_decimals(1)
                     .suffix(" BPM"),
             )
-            .hint("Tempo. Drag or double-click to type.")
+            .hint(
+                "Tempo. Drag or double-click to type. Clips with warp follow the tempo. \
+                 Clips without warp keep their speed.",
+            )
             .changed()
         {
             actions.push(Action::Tempo(tempo));

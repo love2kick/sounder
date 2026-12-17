@@ -549,4 +549,41 @@ mod tests {
         assert!(is_midi_file(Path::new("a/song.MID")));
         assert!(!is_midi_file(Path::new("song.wav")));
     }
+
+    #[test]
+    fn cut_and_damaged_files_give_an_error_or_a_clip_and_no_panic() {
+        let clip = MidiClip::new(
+            vec![note(0.0, 480.0, 60, 100), note(960.0, 240.0, 64, 1)],
+            3_840.0,
+            true,
+        );
+        let bytes = write(&clip, 120.0, TimeSignature::default(), "Test");
+        for end in 0..bytes.len() {
+            if let Ok(file) = read(&bytes[..end]) {
+                check_clip(&file.clip);
+            }
+        }
+        // A time base of 0 ticks for each quarter note.
+        let mut zero = bytes.clone();
+        zero[12] = 0;
+        zero[13] = 0;
+        check_clip(&read(&zero).unwrap().clip);
+        // Large delta times: the largest variable length value.
+        for (index, byte) in bytes.iter().enumerate().skip(22) {
+            let mut damaged = bytes.clone();
+            damaged[index] = byte ^ 0xff;
+            if let Ok(file) = read(&damaged) {
+                check_clip(&file.clip);
+            }
+        }
+    }
+
+    /// Check that all note times and lengths are finite and not negative.
+    fn check_clip(clip: &MidiClip) {
+        assert!(clip.length().is_finite() && clip.length() >= 0.0);
+        for note in clip.notes() {
+            assert!(note.start.is_finite() && note.start >= 0.0, "{note:?}");
+            assert!(note.length.is_finite() && note.length > 0.0, "{note:?}");
+        }
+    }
 }

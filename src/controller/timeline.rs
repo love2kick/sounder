@@ -208,6 +208,8 @@ impl Controller {
             self.rebuild_after_scene_change(map);
         }
         self.refresh_warp();
+        // An undo can go back to the saved state: compare the text at once.
+        self.forget_dirty_check();
     }
 
     /// Apply a change to the project and to all states of the undo history.
@@ -647,6 +649,16 @@ impl Controller {
                 }
             }
         }
+        // A waiting job of a clip that needs no render now is stale: the clip
+        // is gone, has no warp, or has its render.
+        let needed: Vec<WarpTarget> = jobs.iter().map(|job| job.0).collect();
+        let stale = self
+            .timeline
+            .warp_queue
+            .cancel(|target| needed.contains(&target));
+        self.timeline
+            .warp_pending
+            .retain(|key| !stale.contains(key));
         for (target, original, audio, tempo) in jobs {
             let key = (target, tempo.key(), audio.render_key_for(&tempo));
             if self.timeline.warp_pending.contains(&key) {
@@ -664,6 +676,11 @@ impl Controller {
                 self.timeline.warp_pending.retain(|k| *k != old);
             }
         }
+    }
+
+    /// The number of the warp renders that wait or run.
+    pub fn warp_renders_pending(&self) -> usize {
+        self.timeline.warp_pending.len()
     }
 
     /// Use the finished warp renders.

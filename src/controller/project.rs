@@ -17,8 +17,8 @@ use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, LoopRange};
 use sounder_io::import::ImportOptions;
 use sounder_model::{
-    ClipModel, LoadedProject, Project, ProjectFile, SlotClip, TimelineContent, TransportFile,
-    project_file::write_atomic,
+    ClipModel, KeyMapping, LoadedProject, MidiMapping, Project, ProjectFile, SlotClip,
+    TimelineContent, TransportFile, project_file::write_atomic,
 };
 
 use super::{Controller, ImportKind, NoticeKind};
@@ -30,8 +30,20 @@ use crate::project_io::{
 /// The time between two checks for an autosave.
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
 
-/// The shortest time between two checks for unsaved changes.
+/// The shortest time between two text compares while the project has changes.
 const DIRTY_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
+/// What the project file text depends on. The check for unsaved changes
+/// compares this key and makes the text only when the key changed.
+#[derive(Debug, Clone, PartialEq)]
+struct DocumentKey {
+    /// The revision of the project (see [`Project::revision`]).
+    revision: u64,
+    transport: TransportFile,
+    midi_map: Vec<MidiMapping>,
+    key_map: Vec<KeyMapping>,
+    path: Option<PathBuf>,
+}
 
 /// The name of a project without a file.
 const UNTITLED: &str = "Untitled";
@@ -50,8 +62,14 @@ pub(super) struct ProjectState {
     name: String,
     /// The project file text at the last save or open.
     saved_text: String,
-    /// The last result of the check for unsaved changes, and its time.
-    dirty: (bool, Instant),
+    /// The key of the saved text, or `None` when no save gave the saved text.
+    saved_key: Option<DocumentKey>,
+    /// The key, the result and the time of the last text compare for unsaved
+    /// changes, or `None` when the next check must compare the text.
+    dirty: Option<(DocumentKey, bool, Instant)>,
+    /// The number of text compares of the check for unsaved changes.
+    #[cfg(test)]
+    text_checks: usize,
     /// The text of the last autosave.
     autosave_text: String,
     next_autosave: Instant,
@@ -70,7 +88,10 @@ impl Default for ProjectState {
             path: None,
             name: UNTITLED.to_owned(),
             saved_text: String::new(),
-            dirty: (false, Instant::now()),
+            saved_key: None,
+            dirty: None,
+            #[cfg(test)]
+            text_checks: 0,
             autosave_text: String::new(),
             next_autosave: Instant::now() + AUTOSAVE_INTERVAL,
             missing: Vec::new(),
@@ -94,17 +115,56 @@ impl Controller {
         &self.file.name
     }
 
-    /// Tell if the project has changes after the last save. The check runs at most every 500 ms.
+    /// Tell if the project has changes after the last save.
+    ///
+    /// The window asks each frame, so the check is fast:
+    /// - The key of the saved text gives "no changes" (also after an undo
+    ///   back to the saved state).
+    /// - The key of the last text compare gives its result.
+    /// - A project with changes stays "changed" for 500 ms without a compare,
+    ///   so a fader drag does not make the text each frame.
+    /// - Else the check compares the project file text with the saved text.
     pub fn is_dirty(&mut self) -> bool {
-        let (dirty, checked) = self.file.dirty;
-        if checked.elapsed() < DIRTY_CHECK_INTERVAL {
-            return dirty;
+        let key = self.document_key();
+        if self.file.saved_key.as_ref() == Some(&key) {
+            return false;
+        }
+        if let Some((last, dirty, time)) = &self.file.dirty
+            && (*last == key || (*dirty && time.elapsed() < DIRTY_CHECK_INTERVAL))
+        {
+            return *dirty;
+        }
+        #[cfg(test)]
+        {
+            self.file.text_checks += 1;
         }
         let dirty = self
             .document_text()
             .is_ok_and(|text| text != self.file.saved_text);
-        self.file.dirty = (dirty, Instant::now());
+        self.file.dirty = Some((key, dirty, Instant::now()));
         dirty
+    }
+
+    /// Give the project file text, for tests that check the saved values.
+    #[cfg(test)]
+    pub(crate) fn project_file_text(&self) -> String {
+        self.document_text().unwrap()
+    }
+
+    /// Make the next check for unsaved changes compare the text.
+    pub(super) fn forget_dirty_check(&mut self) {
+        self.file.dirty = None;
+    }
+
+    /// Give the key of the current project file text.
+    fn document_key(&self) -> DocumentKey {
+        DocumentKey {
+            revision: self.project.revision(),
+            transport: transport_file(&self.settings),
+            midi_map: self.midi_map(),
+            key_map: self.key_map(),
+            path: self.file.path.clone(),
+        }
     }
 
     /// The audio files that the last load did not find.
@@ -284,7 +344,8 @@ impl Controller {
         self.file.name = name;
         // A text that no save gives: the project shows unsaved changes.
         self.file.saved_text = String::new();
-        self.file.dirty = (true, Instant::now());
+        self.file.saved_key = None;
+        self.file.dirty = None;
         self.notice(
             NoticeKind::Info,
             format!("Recovered {}.", autosave.display()),
@@ -439,7 +500,8 @@ impl Controller {
         let text = self.document_text().unwrap_or_default();
         self.file.autosave_text = text.clone();
         self.file.saved_text = text;
-        self.file.dirty = (false, Instant::now());
+        self.file.saved_key = Some(self.document_key());
+        self.file.dirty = None;
     }
 
     /// Put a loaded project in place of the current project and start the imports of its audio.
@@ -721,8 +783,50 @@ mod tests {
     use sounder_io::export::{FileType, WavFormat};
 
     use super::*;
-    use crate::controller::offline_controller;
+    use sounder_model::ProjectFileError;
+
+    use crate::controller::{NewTrack, offline_controller};
     use crate::project_io::{ExportContent, ExportRange};
+
+    #[test]
+    fn an_edit_is_unsaved_at_once_and_its_undo_is_not() {
+        let mut controller = offline_controller();
+        controller.new_project();
+        assert!(!controller.is_dirty());
+        controller.add_track(NewTrack::Audio, None).unwrap();
+        // No wait: the old check gave the old result for 500 ms.
+        assert!(controller.is_dirty());
+        controller.undo().unwrap();
+        assert!(!controller.is_dirty());
+        controller.set_tempo(140.0);
+        assert!(controller.is_dirty());
+    }
+
+    #[test]
+    fn the_check_for_changes_makes_the_text_only_after_a_change() {
+        let mut controller = offline_controller();
+        controller.new_project();
+        for _ in 0..100 {
+            assert!(!controller.is_dirty());
+        }
+        assert_eq!(controller.file.text_checks, 0);
+        controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.is_dirty());
+        assert!(controller.is_dirty());
+        assert_eq!(controller.file.text_checks, 1);
+        // A drag of a value changes the project each frame: one compare in 500 ms.
+        for _ in 0..50 {
+            controller.set_crossfader(0.5);
+            assert!(controller.is_dirty());
+        }
+        assert_eq!(controller.file.text_checks, 1);
+        // An undo compares one time, then the result stays.
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        assert!(!controller.is_dirty());
+        assert!(!controller.is_dirty());
+        assert_eq!(controller.file.text_checks, 2);
+    }
 
     #[test]
     fn cancel_stops_a_long_export_without_a_file() {
@@ -760,5 +864,80 @@ mod tests {
         );
         assert!(!path.exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Give the byte ranges of the numbers with a decimal point outside the
+    /// strings of a RON text.
+    fn float_spans(text: &str) -> Vec<(usize, usize)> {
+        let bytes = text.as_bytes();
+        let mut spans = Vec::new();
+        let mut in_string = false;
+        let mut index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if in_string {
+                match byte {
+                    b'\\' => index += 1,
+                    b'"' => in_string = false,
+                    _ => {}
+                }
+                index += 1;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = true;
+                index += 1;
+                continue;
+            }
+            let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'.';
+            let starts =
+                (byte.is_ascii_digit() || byte == b'-') && (index == 0 || !word(bytes[index - 1]));
+            if !starts {
+                index += 1;
+                continue;
+            }
+            let mut end = index + usize::from(byte == b'-');
+            let digits = |from: usize| (from..bytes.len()).find(|&i| !bytes[i].is_ascii_digit());
+            let Some(point) = digits(end) else { break };
+            end = point;
+            if bytes[end] == b'.' && digits(end + 1).is_some_and(|after| after > end + 1) {
+                end = digits(end + 1).unwrap_or(bytes.len());
+                if end == bytes.len() || !word(bytes[end]) {
+                    spans.push((index, end));
+                }
+            }
+            index = end.max(index + 1);
+        }
+        spans
+    }
+
+    #[test]
+    fn a_number_that_is_not_finite_refuses_the_file_with_its_line() {
+        let text =
+            std::fs::read_to_string(crate::demo::find_dir().unwrap().join("demo.sounder")).unwrap();
+        let spans = float_spans(&text);
+        assert!(spans.len() > 500, "{}", spans.len());
+        for &(start, end) in &spans {
+            let line =
+                text[..start].lines().count().max(1) + usize::from(text[..start].ends_with('\n'));
+            for value in ["NaN", "inf", "-inf"] {
+                let damaged = format!("{}{value}{}", &text[..start], &text[end..]);
+                match ProjectFile::from_text(&damaged) {
+                    Err(ProjectFileError::NotFinite(at)) => assert_eq!(at, line, "{value}"),
+                    other => panic!("{value} at line {line}: {:?}", other.err()),
+                }
+            }
+        }
+        // The demo itself has only finite numbers.
+        ProjectFile::from_text(&text).unwrap();
+    }
+
+    #[test]
+    fn a_tempo_that_is_not_finite_does_not_reach_the_engine() {
+        let mut controller = offline_controller();
+        controller.apply_tempo(f64::NAN);
+        assert!(controller.settings().tempo.is_finite());
+        controller.apply_tempo(f64::INFINITY);
+        assert!(controller.settings().tempo.is_finite());
     }
 }

@@ -1,0 +1,219 @@
+//! A queue of slow jobs with one worker thread.
+//!
+//! The warp renders and the facts of the audio files in the browser use a
+//! queue each. A queue keeps the jobs that did not start:
+//! - A new job replaces a waiting job of the same thing (the same clip or the
+//!   same list), so a fast series of requests runs one time.
+//! - [`JobQueue::wait_until`] holds the next job, for example during a drag of
+//!   the tempo.
+//! - The worker thread starts with the first job and stops when the queue is
+//!   dropped.
+
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Instant;
+
+/// The jobs and the wait time. The worker and the owner share it.
+struct State<J> {
+    jobs: Vec<J>,
+    /// No job starts before this time.
+    not_before: Instant,
+    /// Tells if the worker runs a job now.
+    running: bool,
+    stop: bool,
+}
+
+struct Shared<J> {
+    state: Mutex<State<J>>,
+    wake: Condvar,
+}
+
+impl<J> Shared<J> {
+    fn lock(&self) -> MutexGuard<'_, State<J>> {
+        // A panic in a job does not hold the lock: the state stays valid.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The function that the worker runs for each job.
+type Run<J> = Box<dyn FnMut(J) + Send>;
+
+/// A queue of jobs of type `J` with one worker thread.
+pub struct JobQueue<J> {
+    shared: Arc<Shared<J>>,
+    /// The thread name and the job function until the thread starts.
+    worker: Option<(String, Run<J>)>,
+}
+
+impl<J: Send + 'static> JobQueue<J> {
+    /// Make a queue. The worker thread `name` runs `run` for each job.
+    pub fn new(name: &str, run: impl FnMut(J) + Send + 'static) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State {
+                    jobs: Vec::new(),
+                    not_before: Instant::now(),
+                    running: false,
+                    stop: false,
+                }),
+                wake: Condvar::new(),
+            }),
+            worker: Some((name.to_owned(), Box::new(run))),
+        }
+    }
+
+    /// Let no job start before `time`.
+    pub fn wait_until(&self, time: Instant) {
+        self.shared.lock().not_before = time;
+    }
+
+    /// Add a job at the end. A waiting job for which `same` is true is
+    /// replaced in its place: give it back, so the caller can forget it.
+    pub fn push(&mut self, job: J, same: impl Fn(&J) -> bool) -> Option<J> {
+        self.start();
+        let mut state = self.shared.lock();
+        let old = match state.jobs.iter_mut().find(|waiting| same(waiting)) {
+            Some(waiting) => Some(std::mem::replace(waiting, job)),
+            None => {
+                state.jobs.push(job);
+                None
+            }
+        };
+        drop(state);
+        self.shared.wake.notify_one();
+        old
+    }
+
+    /// Remove the waiting jobs for which `keep` is false. The running job
+    /// continues.
+    pub fn retain(&self, keep: impl FnMut(&J) -> bool) {
+        self.shared.lock().jobs.retain(keep);
+    }
+
+    /// The number of the waiting jobs and the running job.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        let state = self.shared.lock();
+        state.jobs.len() + usize::from(state.running)
+    }
+
+    /// Tell if no job waits or runs.
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Start the worker thread if it does not run.
+    fn start(&mut self) {
+        let Some((name, mut run)) = self.worker.take() else {
+            return;
+        };
+        let shared = Arc::clone(&self.shared);
+        let thread_name = name.clone();
+        let spawned = thread::Builder::new().name(name.clone()).spawn(move || {
+            while let Some(job) = next_job(&shared) {
+                // A panic ends this job only: the next jobs still run.
+                let result = panic::catch_unwind(AssertUnwindSafe(|| run(job)));
+                if result.is_err() {
+                    tracing::error!(name = thread_name, "A job of the worker thread panicked");
+                }
+                shared.lock().running = false;
+            }
+        });
+        if let Err(error) = spawned {
+            // Without the thread the jobs wait: the clips play the old render.
+            tracing::warn!(%error, name, "Cannot start a worker thread");
+        }
+    }
+}
+
+impl<J> Drop for JobQueue<J> {
+    fn drop(&mut self) {
+        self.shared.lock().stop = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+/// Wait for the next job that can start and mark it as running. Give `None`
+/// when the queue stops.
+fn next_job<J>(shared: &Shared<J>) -> Option<J> {
+    let mut state = shared.lock();
+    loop {
+        if state.stop {
+            return None;
+        }
+        let now = Instant::now();
+        if state.jobs.is_empty() {
+            state = shared
+                .wake
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        } else if now < state.not_before {
+            let wait = state.not_before - now;
+            state = shared
+                .wake
+                .wait_timeout(state, wait)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        } else {
+            state.running = true;
+            return Some(state.jobs.remove(0));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_new_job_replaces_the_waiting_job_of_the_same_thing() {
+        let (tx, rx) = mpsc::channel();
+        let mut queue = JobQueue::new("test-queue", move |job: (u32, u32)| {
+            tx.send(job).unwrap();
+        });
+        queue.wait_until(Instant::now() + Duration::from_millis(200));
+        assert!(queue.push((1, 10), |j| j.0 == 1).is_none());
+        assert!(queue.push((2, 20), |j| j.0 == 2).is_none());
+        assert_eq!(queue.push((1, 11), |j| j.0 == 1), Some((1, 10)));
+        assert_eq!(queue.len(), 2);
+        let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The newer job of clip 1 keeps the place of the old job.
+        assert_eq!((first, second), ((1, 11), (2, 20)));
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn retain_cancels_waiting_jobs() {
+        let (tx, rx) = mpsc::channel();
+        let mut queue = JobQueue::new("test-queue", move |job: u32| {
+            tx.send(job).unwrap();
+        });
+        queue.wait_until(Instant::now() + Duration::from_millis(200));
+        for job in 0..5 {
+            queue.push(job, |_| false);
+        }
+        queue.retain(|job| *job == 3);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 3);
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn a_panic_in_a_job_does_not_stop_the_next_jobs() {
+        let (tx, rx) = mpsc::channel();
+        let mut queue = JobQueue::new("test-queue", move |job: u32| {
+            assert_ne!(job, 1, "a test panic");
+            tx.send(job).unwrap();
+        });
+        queue.push(1, |_| false);
+        queue.push(2, |_| false);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 2);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(queue.is_empty());
+    }
+}

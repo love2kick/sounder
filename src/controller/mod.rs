@@ -575,8 +575,11 @@ impl Controller {
     /// Set the tempo in BPM without an undo step: a project load or the
     /// external clock. The engine clamps the value.
     pub(super) fn apply_tempo(&mut self, bpm: f64) {
-        self.settings.tempo =
-            bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
+        if bpm.is_nan() {
+            return;
+        }
+        let bpm = bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
+        self.settings.tempo = bpm;
         self.send(Command::SetTempo(bpm));
         // A drag sends many changes: the renders wait for the last one.
         self.timeline.warp_queue.wait_for_tempo();

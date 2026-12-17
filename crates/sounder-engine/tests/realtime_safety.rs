@@ -2,6 +2,10 @@
 //!
 //! The global allocator of this test binary stops the process if code inside
 //! `assert_no_alloc` allocates.
+//!
+//! The check runs only in debug builds: the feature `disable_release` of
+//! `assert_no_alloc` removes it from release builds.
+#![cfg(debug_assertions)]
 
 use std::sync::Arc;
 

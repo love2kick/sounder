@@ -144,7 +144,8 @@ The window has six parts:
 5. The info view above the status bar: it tells what the control under the
    pointer does. See [Info view](#info-view) below.
 6. The status bar at the bottom: the audio device, the CPU load, the
-   underruns, the files in progress, the computer keyboard item, the current
+   underruns, the files in progress, the warp renders ("Render… N"), the
+   computer keyboard item, the current
    tool, the selection and the last message on the left. The buttons
    "Commands", "Mappings", "History", "Info", "Messages", "Settings" and
    "Help" are on the right. In a narrow window, the texts on the left are cut
@@ -314,7 +315,7 @@ clip, and a device chain without effects.
 ### What's new
 
 After an update, the "What's new" window shows a short list of the changes.
-Click "OK" to close it. It opens again only after the next update. To see it
+A long list scrolls. Click "OK" or press Escape to close it. It opens again only after the next update. To see it
 again, open the Help window (F1) and click "What's new".
 
 ### Info view
@@ -792,6 +793,10 @@ Clip loop and warp:
   changes, its length in bars changes.
 - A warped clip shows a small "W" in its title (Arrangement view) and before
   its name (Session view).
+- After a tempo change or a change of the warp settings, Sounder renders the
+  warped clips again. While it renders, the status bar shows "Render… N" (N is
+  the number of clips that wait). Until a render is ready, the clip plays its
+  old render faster or slower, so it stays on the grid.
 - Session clips: the clip header of an audio slot has the same "Warp"
   checkbox, the original tempo and the warp mode. A loop that you drop into a
   slot gets warp like a new loop on the timeline. A warped slot clip renders
@@ -2366,6 +2371,9 @@ it in a text editor.
   path.
 - The first fields are `format: "sounder-project"` and `version: 1`. A newer
   Sounder reads older versions. An older Sounder does not open a newer version.
+- A project file with a number that is not finite (`NaN`, `inf` or `-inf`)
+  does not open. Sounder never writes these values. The error names the line:
+  change the value to a number in a text editor and open the file again.
 - Sounder writes a project file into a temporary file first, then renames it.
   A crash during a save never damages the project file.
 

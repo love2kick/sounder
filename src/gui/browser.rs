@@ -36,6 +36,7 @@ use super::actions::Action;
 use crate::browser::{self, BrowserItem, Catalog, Category, Entry, Kind, ScanInput};
 use crate::controller::{Controller, Place};
 use crate::gui::info::Hint;
+use crate::job_queue::JobQueue;
 use crate::sample_info::{self, SampleInfo};
 use crate::settings::Settings;
 
@@ -93,47 +94,60 @@ struct SampleCache {
     infos: HashMap<PathBuf, Result<SampleInfo, String>>,
     /// The files in the cache, the oldest first.
     order: VecDeque<PathBuf>,
-    /// The file that the worker reads now.
-    pending: Option<(PathBuf, Receiver<Result<SampleInfo, String>>)>,
+    /// The worker queue and its results. The first request makes them.
+    reader: Option<(JobQueue<PathBuf>, Receiver<SampleRead>)>,
+    /// The file of the newest request.
+    requested: Option<PathBuf>,
 }
+
+/// A file and the result of its read.
+type SampleRead = (PathBuf, Result<SampleInfo, String>);
 
 impl SampleCache {
     /// Give the facts of an audio file, or `None` while the worker reads it.
+    ///
+    /// Only the newest request waits: a fast move through the list reads the
+    /// file of the last row, not each file on the way.
     fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<&Result<SampleInfo, String>> {
-        self.take_result();
-        if !self.infos.contains_key(path) && self.pending.is_none() {
-            let (sender, receiver) = mpsc::channel();
-            let file = path.to_owned();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                // The receiver is gone if the window closed: nothing to do then.
-                let _ = sender.send(sample_info::read(&file));
-                ctx.request_repaint();
+        self.take_results();
+        if !self.infos.contains_key(path) && self.requested.as_deref() != Some(path) {
+            let (queue, _) = self.reader.get_or_insert_with(|| {
+                let (sender, receiver) = mpsc::channel();
+                let ctx = ctx.clone();
+                let queue = JobQueue::new("sounder-sample-info", move |file: PathBuf| {
+                    let info = sample_info::read(&file);
+                    // The receiver is gone if the window closed: nothing to do then.
+                    let _ = sender.send((file, info));
+                    ctx.request_repaint();
+                });
+                (queue, receiver)
             });
-            self.pending = Some((path.to_owned(), receiver));
+            queue.push(path.to_owned(), |_| true);
+            self.requested = Some(path.to_owned());
         }
         self.infos.get(path)
     }
 
-    /// Put a finished read into the cache.
-    fn take_result(&mut self) {
-        let Some((path, receiver)) = &self.pending else {
+    /// Put the finished reads into the cache.
+    fn take_results(&mut self) {
+        let Some((_, receiver)) = &self.reader else {
             return;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("The read stopped.".to_owned()),
-        };
-        let path = path.clone();
-        self.pending = None;
-        if self.order.len() >= SAMPLE_CACHE
-            && let Some(old) = self.order.pop_front()
-        {
-            self.infos.remove(&old);
+        while let Ok((path, result)) = receiver.try_recv() {
+            if self.requested.as_ref() == Some(&path) {
+                self.requested = None;
+            }
+            if self.infos.contains_key(&path) {
+                continue;
+            }
+            if self.order.len() >= SAMPLE_CACHE
+                && let Some(old) = self.order.pop_front()
+            {
+                self.infos.remove(&old);
+            }
+            self.order.push_back(path.clone());
+            self.infos.insert(path, result);
         }
-        self.order.push_back(path.clone());
-        self.infos.insert(path, result);
     }
 }
 

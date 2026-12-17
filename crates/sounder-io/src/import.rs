@@ -384,8 +384,12 @@ fn open_cache_file(
     let Ok(metadata) = fs::metadata(path) else {
         return Ok(None);
     };
-    let frames = metadata.len() / (SAMPLE_BYTES * channels) as u64;
-    if frames == 0 {
+    let frame_bytes = (SAMPLE_BYTES * channels) as u64;
+    let frames = metadata.len() / frame_bytes;
+    // A part of a frame at the end tells that the write of the file stopped:
+    // remove it, the decode runs again.
+    if frames == 0 || metadata.len() % frame_bytes != 0 {
+        let _ = fs::remove_file(path);
         return Ok(None);
     }
     let source = if frames > options.stream_threshold {
@@ -414,8 +418,11 @@ fn open_cache_file(
 fn read_cache_file(path: &Path, channels: usize, sample_rate: u32) -> io::Result<AudioBuffer> {
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
-    let mut planar = vec![Vec::with_capacity(bytes.len() / SAMPLE_BYTES / channels); channels];
-    for (index, sample) in bytes.as_chunks::<SAMPLE_BYTES>().0.iter().enumerate() {
+    // Only whole frames: all channels get the same length.
+    let frames = bytes.len() / SAMPLE_BYTES / channels;
+    let mut planar = vec![Vec::with_capacity(frames); channels];
+    let samples = &bytes.as_chunks::<SAMPLE_BYTES>().0[..frames * channels];
+    for (index, sample) in samples.iter().enumerate() {
         planar[index % channels].push(f32::from_le_bytes(*sample));
     }
     Ok(AudioBuffer::new(sample_rate, planar))
@@ -543,5 +550,84 @@ pub(crate) mod tests {
         let path = dir.join("text.wav");
         fs::write(&path, "this is not audio").unwrap();
         assert!(import_audio_file(&path, &options(&dir, 48_000, 100)).is_err());
+    }
+
+    #[test]
+    fn a_cache_file_with_a_part_of_a_frame_is_made_again() {
+        let dir = test_dir("cache-part");
+        let wav = write_sine_wav(&dir, 44_100, 2, 44_100);
+        // A low limit writes the cache file.
+        let first = import_audio_file(&wav, &options(&dir, 48_000, 100)).unwrap();
+        assert_eq!(first.frames, 48_000);
+        // A stop during the cache write can leave a part of a frame.
+        let cache = cache_file_path(&wav, &options(&dir, 48_000, 1_000_000), 2).unwrap();
+        let mut file = fs::OpenOptions::new().append(true).open(&cache).unwrap();
+        std::io::Write::write_all(&mut file, &[1, 2, 3]).unwrap();
+        drop(file);
+
+        let second = import_audio_file(&wav, &options(&dir, 48_000, 1_000_000)).unwrap();
+        assert_eq!(
+            second.source_rate,
+            Some(44_100),
+            "the decode must run again"
+        );
+        let ImportedSource::Memory(buffer) = second.source else {
+            panic!("a short file must be in memory");
+        };
+        assert_eq!(buffer.frames(), 48_000);
+        assert!(!cache.exists(), "the damaged cache file must be gone");
+    }
+
+    #[test]
+    fn a_short_cache_file_reads_whole_frames() {
+        let dir = test_dir("cache-read");
+        let path = dir.join("part.f32");
+        fs::write(&path, [0_u8; 4 * 5 + 3]).unwrap();
+        let buffer = read_cache_file(&path, 2, 48_000).unwrap();
+        assert_eq!(buffer.channel(0).unwrap().len(), 2);
+        assert_eq!(buffer.channel(1).unwrap().len(), 2);
+    }
+
+    /// Give the bytes of a 16-bit PCM WAV file with the given header values.
+    fn wav_bytes(channels: u16, data_size: u32, data: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&44_100_u32.to_le_bytes());
+        let block = u32::from(channels) * 2;
+        bytes.extend_from_slice(&(44_100 * block).to_le_bytes());
+        bytes.extend_from_slice(&(block as u16).to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_size.to_le_bytes());
+        bytes.extend_from_slice(data);
+        bytes
+    }
+
+    #[test]
+    fn damaged_wav_files_give_an_error_or_audio_and_no_panic() {
+        let dir = test_dir("damaged");
+        let data = [0_u8; 400];
+        let full = wav_bytes(2, 400, &data);
+        let files: Vec<(&str, Vec<u8>)> = vec![
+            ("zero-channels", wav_bytes(0, 400, &data)),
+            ("oversize-data", wav_bytes(2, u32::MAX, &data)),
+            ("cut-header", full[..30].to_vec()),
+            ("cut-data", full[..full.len() - 101].to_vec()),
+            ("empty", Vec::new()),
+            ("text", b"RIFF this is not audio".to_vec()),
+        ];
+        for (name, bytes) in files {
+            let path = dir.join(format!("{name}.wav"));
+            fs::write(&path, bytes).unwrap();
+            if let Ok(audio) = import_audio_file(&path, &options(&dir, 44_100, 1_000_000)) {
+                assert!(audio.channels >= 1, "{name}");
+                assert!(audio.frames > 0, "{name}");
+            }
+        }
     }
 }

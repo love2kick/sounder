@@ -2005,4 +2005,174 @@ mod tests {
         assert!(device_place(&args(None, Some("x"), None, None)).is_err());
         assert!(device_place(&args(Some(1), Some("master"), None, None)).is_err());
     }
+
+    /// Give the input of a tool call: the required fields with values that
+    /// exist in the project of [`extreme_numbers_in_each_tool_argument_change_nothing_bad`],
+    /// and `field` with `value`.
+    fn extreme_args(tool: &rmcp::model::Tool, ids: &Value, field: &str, value: &Value) -> Value {
+        let mut args = Map::new();
+        let required = tool
+            .input_schema
+            .get("required")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for name in required.iter().filter_map(Value::as_str) {
+            let base = match name {
+                "track" | "device" | "chain" | "clip" => ids[name].clone(),
+                "scene" => json!(1),
+                "kind" => json!("midi"),
+                "key" => json!("effect:eq"),
+                "param" => json!("0"),
+                "value" => json!(0.5),
+                "owner" => json!("master"),
+                "target" => json!("volume"),
+                "instrument" => json!("instrument:synth"),
+                "transform" => json!({ "transpose": { "semitones": 1 } }),
+                "generate" => json!({ "euclid": { "steps": 16, "pulses": 5 } }),
+                _ => json!(""),
+            };
+            args.insert(name.to_owned(), base);
+        }
+        if args.get("track").is_none() && ["notes_read", "notes_write"].contains(&&*tool.name) {
+            args.insert("track".into(), ids["track"].clone());
+            args.insert("scene".into(), json!(1));
+        }
+        args.insert(field.to_owned(), value.clone());
+        Value::Object(args)
+    }
+
+    #[test]
+    fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
+        // The tools that use files, the window or the renders have their own tests.
+        const SKIP: [&str; 11] = [
+            "project_open",
+            "project_save",
+            "render",
+            "analyze_file",
+            "screenshot",
+            "ui_find",
+            "ui_click",
+            "ui_drag",
+            "ui_key",
+            "console",
+            "project_new",
+        ];
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let track = c.project().tracks()[0].id.0;
+        c.insert_scene(0).unwrap();
+        call(
+            &mut agent,
+            &mut c,
+            "clip_create",
+            json!({ "track": track, "scene": 1, "bars": 1 }),
+        );
+        call(
+            &mut agent,
+            &mut c,
+            "clip_create",
+            json!({ "track": track, "bar": 1, "bars": 1 }),
+        );
+        call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:eq", "track": track }),
+        );
+        let device = c.project().tracks()[0].devices.last().map_or(0, |d| d.id.0);
+        let clip = c.project().tracks()[0]
+            .clips
+            .first()
+            .map_or(0, |cl| cl.id.0);
+        assert!(device > 0 && clip > 0, "the setup made no device or clip");
+        assert!(c.project().tracks()[0].slots[0].is_some());
+        let ids = json!({ "track": track, "device": device, "clip": clip, "chain": 0 });
+        let extremes = [
+            json!(u64::MAX),
+            json!(i64::MIN),
+            json!(-1),
+            json!(0),
+            json!(1e300),
+            json!(-1e300),
+            json!(4.0e9),
+            json!("NaN"),
+            json!(""),
+        ];
+        let mut calls = 0;
+        for tool in tools::definitions() {
+            if SKIP.contains(&&*tool.name) {
+                continue;
+            }
+            let Some(properties) = tool
+                .input_schema
+                .get("properties")
+                .and_then(Value::as_object)
+            else {
+                continue;
+            };
+            for (field, schema) in properties {
+                let kind = schema
+                    .get("type")
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                if !kind.contains("integer") && !kind.contains("number") {
+                    continue;
+                }
+                for value in &extremes {
+                    let args = extreme_args(&tool, &ids, field, value);
+                    let answer = call(&mut agent, &mut c, &tool.name, args.clone());
+                    assert!(
+                        !matches!(answer, Answer::Error(ref e) if e.is_empty()),
+                        "{} {args}",
+                        tool.name
+                    );
+                    calls += 1;
+                    c.tick();
+                    let settings = c.settings();
+                    assert!(
+                        settings.tempo.is_finite()
+                            && settings.loop_range.start().is_finite()
+                            && settings.loop_range.end().is_finite(),
+                        "{} {args}",
+                        tool.name
+                    );
+                    let text = c.project_file_text();
+                    if let Err(error) = sounder_model::ProjectFile::from_text(&text) {
+                        panic!("{} {args}: {error}", tool.name);
+                    }
+                }
+            }
+        }
+        // The notes and the automation points carry numbers too.
+        for value in [json!(1e300), json!(-1e300), json!(u64::MAX), json!(-1)] {
+            for note in [
+                json!({ "start": value, "length": 1.0, "pitch": 60 }),
+                json!({ "start": 0.0, "length": value, "pitch": 60 }),
+                json!({ "start": 0.0, "length": 1.0, "pitch": value }),
+                json!({ "start": 0.0, "length": 1.0, "pitch": 60, "velocity": value }),
+            ] {
+                call(
+                    &mut agent,
+                    &mut c,
+                    "notes_write",
+                    json!({ "track": track, "scene": 1, "notes": [note] }),
+                );
+            }
+            call(
+                &mut agent,
+                &mut c,
+                "automation_write",
+                json!({ "owner": "master", "target": "volume",
+                        "points": [{ "beat": value, "value": 0.5 }, { "beat": 1.0, "value": value }] }),
+            );
+            c.tick();
+            let text = c.project_file_text();
+            if let Err(error) = sounder_model::ProjectFile::from_text(&text) {
+                panic!("notes or points with {value}: {error}");
+            }
+        }
+        assert!(calls > 200, "{calls}");
+    }
 }

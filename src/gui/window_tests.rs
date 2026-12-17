@@ -237,6 +237,25 @@ fn window_opens_with_the_demo_and_tab_changes_the_view() {
     assert_eq!(harness.state().view, View::Arrangement);
 }
 
+/// The "What's new" window fits in the window: its OK button is on the
+/// screen, and Escape closes it.
+#[test]
+fn whats_new_fits_in_the_window_and_escape_closes_it() {
+    let mut harness = window();
+    harness.state_mut().show_whats_new = true;
+    frames(&mut harness, 3);
+    let screen = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let ok = rects_of(&harness, "OK");
+    assert_eq!(ok.len(), 1, "{ok:?}");
+    assert!(
+        screen.contains_rect(ok[0]),
+        "the OK button is at {:?}",
+        ok[0]
+    );
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(!harness.state().show_whats_new);
+}
+
 /// K-002: Tab goes through the three views.
 #[test]
 fn tab_goes_through_all_views() {

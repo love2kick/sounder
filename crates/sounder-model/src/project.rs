@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sounder_core::time::TimeSignature;
@@ -290,6 +291,17 @@ pub struct Project {
     /// The transport values that the user set, for the undo history. The
     /// project file keeps the transport in its own part.
     pub transport: TransportValues,
+    /// The number of the last change (see [`Project::revision`]).
+    revision: u64,
+}
+
+/// The source of the project revisions. Each change takes a new number from
+/// it, so the numbers of all projects (also the undo copies) are different.
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// Give a revision number that no project has had.
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The transport values that the undo history keeps: the tempo, the time
@@ -382,6 +394,20 @@ impl Default for Project {
 }
 
 impl Project {
+    /// The number of the last change of the project. Each method that can
+    /// change the project gives it a new number, and a copy keeps the number.
+    /// So two projects with the same revision have the same content, and a
+    /// check for changes compares numbers instead of the full project. The
+    /// field `transport` is not part of the revision.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Give the project a new revision before a change.
+    pub(crate) fn touch(&mut self) {
+        self.revision = next_revision();
+    }
+
     /// Make an empty project.
     pub fn new() -> Self {
         Self {
@@ -398,6 +424,7 @@ impl Project {
             next_clip: 1,
             frozen: Vec::new(),
             transport: TransportValues::default(),
+            revision: next_revision(),
         }
     }
 
@@ -457,6 +484,7 @@ impl Project {
             master_devices,
             frozen: Vec::new(),
             transport: TransportValues::default(),
+            revision: next_revision(),
         }
     }
 
@@ -492,12 +520,14 @@ impl Project {
 
     /// The scene at `index`, for a change.
     pub fn scene_mut(&mut self, index: usize) -> Option<&mut SceneModel> {
+        self.touch();
         self.scenes.get_mut(index)
     }
 
     /// Insert a scene at `index` (at most the scene count). Each track gets an
     /// empty slot there. Gives `false` if the index is too large.
     pub fn insert_scene(&mut self, index: usize, scene: SceneModel) -> bool {
+        self.touch();
         if index > self.scenes.len() {
             return false;
         }
@@ -510,6 +540,7 @@ impl Project {
 
     /// Put a copy of a scene and its clips directly below it. Give the index of the copy.
     pub fn duplicate_scene(&mut self, index: usize) -> Option<usize> {
+        self.touch();
         let scene = self.scenes.get(index)?.clone();
         self.scenes.insert(index + 1, scene);
         for track in &mut self.tracks {
@@ -521,6 +552,7 @@ impl Project {
 
     /// Move a scene and its slots to the position `to`. Gives `false` if an index does not exist.
     pub fn move_scene(&mut self, from: usize, to: usize) -> bool {
+        self.touch();
         let count = self.scenes.len();
         if from >= count || to >= count {
             return false;
@@ -536,6 +568,7 @@ impl Project {
 
     /// Add a scene at the bottom. Each track gets an empty slot. Give the scene index.
     pub fn add_scene(&mut self, name: impl Into<String>) -> usize {
+        self.touch();
         self.scenes.push(SceneModel::new(name));
         for track in &mut self.tracks {
             track.slots.push(None);
@@ -545,6 +578,7 @@ impl Project {
 
     /// Remove a scene and its slots. Give the removed scene.
     pub fn remove_scene(&mut self, scene: usize) -> Option<SceneModel> {
+        self.touch();
         if scene >= self.scenes.len() {
             return None;
         }
@@ -561,6 +595,7 @@ impl Project {
 
     /// The clip slot of a track in a scene, for a change.
     pub fn slot_mut(&mut self, track: TrackId, scene: usize) -> Option<&mut SlotModel> {
+        self.touch();
         self.track_mut(track)?.slots.get_mut(scene)?.as_mut()
     }
 
@@ -579,6 +614,7 @@ impl Project {
 
     /// Add an audio track without clips. Give its ID.
     pub fn add_track(&mut self, name: impl Into<String>) -> TrackId {
+        self.touch();
         let id = TrackId(self.next_track);
         self.next_track += 1;
         self.tracks.push(TrackModel {
@@ -636,6 +672,7 @@ impl Project {
     /// The member tracks of the removed track send their output to the output
     /// of the removed track. Audio inputs and side-chains from it are removed.
     pub fn remove_track(&mut self, id: TrackId) -> Option<TrackModel> {
+        self.touch();
         let index = self.track_index(id)?;
         let removed = self.tracks.remove(index);
         for track in &mut self.tracks {
@@ -660,6 +697,7 @@ impl Project {
     ///
     /// The track keeps its ID: use it only for a track that came out of this project.
     pub fn insert_track(&mut self, index: usize, track: TrackModel) {
+        self.touch();
         let index = index.min(self.tracks.len());
         self.tracks.insert(index, track);
     }
@@ -670,6 +708,7 @@ impl Project {
     /// The routing, the side-chains and the audio inputs that point to the
     /// ID stay: a remove and an insert would clear them.
     pub fn replace_track(&mut self, track: TrackModel) -> Option<TrackModel> {
+        self.touch();
         let index = self.track_index(track.id)?;
         Some(std::mem::replace(&mut self.tracks[index], track))
     }
@@ -681,12 +720,14 @@ impl Project {
 
     /// Keep `original` as the original of the frozen track with its ID.
     pub fn set_frozen_original(&mut self, original: TrackModel) {
+        self.touch();
         self.frozen.retain(|t| t.id != original.id);
         self.frozen.push(original);
     }
 
     /// Remove and give the original of a frozen track.
     pub fn take_frozen_original(&mut self, id: TrackId) -> Option<TrackModel> {
+        self.touch();
         let index = self.frozen.iter().position(|t| t.id == id)?;
         Some(self.frozen.remove(index))
     }
@@ -708,6 +749,7 @@ impl Project {
 
     /// Set the crossfader position. The value is clamped to -1 to 1.
     pub fn set_crossfader(&mut self, position: f32) {
+        self.touch();
         self.crossfader = position.clamp(-1.0, 1.0);
     }
 
@@ -838,6 +880,7 @@ impl Project {
     /// The track or the target does not exist, the target is the track itself,
     /// or the change makes a cycle. Then nothing changes.
     pub fn set_output(&mut self, id: TrackId, output: Option<TrackId>) -> Result<(), String> {
+        self.touch();
         if let Some(target) = output {
             if target == id {
                 return Err("A track cannot send its output to itself.".to_owned());
@@ -892,6 +935,7 @@ impl Project {
     ///
     /// Gives a message if the track does not exist or is not an audio track.
     pub fn set_resample(&mut self, id: TrackId, on: bool) -> Result<(), String> {
+        self.touch();
         let track = self
             .track(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
@@ -998,6 +1042,7 @@ impl Project {
     ///
     /// Gives `false` if the track does not exist.
     pub fn move_track(&mut self, id: TrackId, index: usize) -> bool {
+        self.touch();
         let Some(from) = self.track_index(id) else {
             return false;
         };
@@ -1013,6 +1058,7 @@ impl Project {
     /// The automation lanes and clip envelopes of the devices follow the new
     /// device IDs. The copy is not armed. Gives `None` if the track does not exist.
     pub fn duplicate_track(&mut self, id: TrackId) -> Option<TrackId> {
+        self.touch();
         let index = self.track_index(id)?;
         let mut copy = self.tracks[index].clone();
         copy.id = TrackId(self.next_track);
@@ -1054,6 +1100,7 @@ impl Project {
     /// devices in its racks and pad chains. The macro mappings follow the new
     /// IDs. Gives `None` if the track has no instrument.
     pub fn instrument_copy(&mut self, from: TrackId) -> Option<InstrumentModel> {
+        self.touch();
         let mut copy = self.track(from)?.instrument.clone()?;
         let mut new_ids = Vec::new();
         for list in copy.device_lists_mut() {
@@ -1094,6 +1141,7 @@ impl Project {
 
     /// The track with the ID `id`, for a change.
     pub fn track_mut(&mut self, id: TrackId) -> Option<&mut TrackModel> {
+        self.touch();
         self.tracks.iter_mut().find(|t| t.id == id)
     }
 
@@ -1124,6 +1172,7 @@ impl Project {
     ///
     /// Later new clips get higher IDs than this clip.
     pub fn insert_clip(&mut self, track: TrackId, clip: TimelineClip) -> bool {
+        self.touch();
         if self.clip(clip.id).is_some() {
             return false;
         }
@@ -1164,6 +1213,7 @@ impl Project {
 
     /// Remove a timeline clip. Give its track and the clip.
     pub fn remove_clip(&mut self, id: ClipId) -> Option<(TrackId, TimelineClip)> {
+        self.touch();
         self.tracks.iter_mut().find_map(|track| {
             let index = track.clips.iter().position(|c| c.id == id)?;
             Some((track.id, track.clips.remove(index)))
@@ -1173,6 +1223,7 @@ impl Project {
     /// All timeline clips of all tracks, also of the take lanes, for a change
     /// that keeps their starts.
     pub fn clips_mut(&mut self) -> impl Iterator<Item = &mut TimelineClip> {
+        self.touch();
         self.tracks.iter_mut().flat_map(|t| {
             t.clips
                 .iter_mut()
@@ -1182,6 +1233,7 @@ impl Project {
 
     /// Give a new clip ID. The ID is not used again.
     pub fn new_clip_id(&mut self) -> ClipId {
+        self.touch();
         let id = ClipId(self.next_clip);
         self.next_clip += 1;
         id
@@ -1193,6 +1245,7 @@ impl Project {
     /// in the range: a clip over the full range becomes two clips. `tempo` is
     /// the project tempo in BPM.
     pub fn clear_range(&mut self, track: TrackId, start: f64, end: f64, tempo: f64) {
+        self.touch();
         let Some(model) = self.track(track) else {
             return;
         };
@@ -1220,6 +1273,7 @@ impl Project {
 
     /// Add a return track. Give its ID.
     pub fn add_return(&mut self, name: impl Into<String>) -> ReturnId {
+        self.touch();
         let id = ReturnId(self.next_return);
         self.next_return += 1;
         self.returns.push(ReturnModel {
@@ -1234,6 +1288,7 @@ impl Project {
 
     /// Remove a return track and all sends to it. Give the removed return track.
     pub fn remove_return(&mut self, id: ReturnId) -> Option<ReturnModel> {
+        self.touch();
         let index = self.returns.iter().position(|r| r.id == id)?;
         for track in &mut self.tracks {
             track.sends.retain(|send| send.target != id);
@@ -1258,6 +1313,7 @@ impl Project {
 
     /// The settings of a mixer channel, for a change. `None` if the channel does not exist.
     pub fn channel_mut(&mut self, target: ChannelTarget) -> Option<&mut ChannelModel> {
+        self.touch();
         match target {
             ChannelTarget::Track(id) => self.track_mut(id).map(|t| &mut t.channel),
             ChannelTarget::Return(id) => self
@@ -1456,6 +1512,7 @@ impl Project {
 
     /// The device with the ID `id`, for a change.
     pub fn device_mut(&mut self, id: DeviceId) -> Option<&mut DeviceModel> {
+        self.touch();
         self.chains_mut()
             .find_map(|(_, chain)| find_device_mut(chain, id))
     }
@@ -1546,6 +1603,7 @@ impl Project {
 
     /// The device list of a chain, for a change.
     pub fn chain_mut(&mut self, chain: ChainRef) -> Option<&mut Vec<DeviceModel>> {
+        self.touch();
         match chain {
             ChainRef::Channel(target) => self.devices_mut(target),
             ChainRef::Rack(rack, index) => self
@@ -1670,6 +1728,7 @@ impl Project {
 
     /// The rack of a rack device or of an instrument rack, for a change.
     pub fn rack_mut(&mut self, owner: RackOwner) -> Option<&mut RackModel> {
+        self.touch();
         match owner {
             RackOwner::Device(id) => self.device_mut(id)?.rack.as_deref_mut(),
             RackOwner::Instrument(track) => self
@@ -1693,6 +1752,7 @@ impl Project {
     /// preset. The devices of `rack` get new IDs. The automation lanes of the
     /// devices of the old rack are removed. Give `false` if the rack does not exist.
     pub fn replace_rack(&mut self, owner: RackOwner, mut rack: RackModel) -> bool {
+        self.touch();
         let Some(old) = self.rack(owner) else {
             return false;
         };
@@ -1717,6 +1777,7 @@ impl Project {
 
     /// Give a new ID for a device or a plugin chain instrument.
     pub fn new_device_id(&mut self) -> DeviceId {
+        self.touch();
         let id = DeviceId(self.next_device);
         self.next_device += 1;
         id
@@ -1768,6 +1829,7 @@ impl Project {
 
     /// The chain instrument with the plugin ID `id`, for a change.
     pub fn chain_instrument_mut(&mut self, id: DeviceId) -> Option<&mut ChainInstrument> {
+        self.touch();
         self.tracks
             .iter_mut()
             .filter_map(|t| t.instrument.as_mut()?.rack.as_deref_mut())
@@ -1798,6 +1860,7 @@ impl Project {
     ///
     /// The macro mappings to the device (and to the devices in its racks) are removed.
     pub fn remove_device(&mut self, id: DeviceId) -> Option<DeviceModel> {
+        self.touch();
         let removed = self.chains_mut().find_map(|(_, chain)| {
             let list = find_list_mut(chain, id)?;
             let index = list.iter().position(|d| d.id == id)?;
@@ -1841,6 +1904,7 @@ impl Project {
 
     /// The automation lanes of an owner, for a change.
     pub fn lanes_mut(&mut self, owner: AutomationOwner) -> Option<&mut Vec<AutomationLane>> {
+        self.touch();
         match owner {
             AutomationOwner::Track(track) => self.track_mut(track).map(|t| &mut t.automation),
             AutomationOwner::Slot(track, scene) => {
@@ -1862,6 +1926,7 @@ impl Project {
 
     /// The song data, for a change. The caller keeps the lists sorted (see [`SongModel::sort`]).
     pub fn song_mut(&mut self) -> &mut SongModel {
+        self.touch();
         &mut self.song
     }
 
@@ -1880,6 +1945,7 @@ impl Project {
 
     /// All automation lanes, for a change. See [`Self::all_lanes`].
     pub fn all_lanes_mut(&mut self) -> impl Iterator<Item = &mut AutomationLane> {
+        self.touch();
         self.tracks
             .iter_mut()
             .flat_map(|t| {
@@ -1909,6 +1975,7 @@ impl Project {
     ///
     /// Gives `false` if the device does not exist.
     pub fn move_device(&mut self, id: DeviceId, position: usize) -> bool {
+        self.touch();
         self.chains_mut().any(|(_, chain)| {
             let Some(chain) = find_list_mut(chain, id) else {
                 return false;

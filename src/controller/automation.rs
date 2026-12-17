@@ -67,6 +67,9 @@ pub enum ValueScale {
 impl ValueScale {
     /// Give the position from 0 (bottom) to 1 (top) of a value.
     pub fn position_of(self, value: f32) -> f32 {
+        if value.is_nan() {
+            return 0.0;
+        }
         match self {
             Self::Gain => {
                 if value <= 0.0 {
@@ -90,7 +93,12 @@ impl ValueScale {
 
     /// Give the value at a position from 0 (bottom) to 1 (top).
     pub fn value_at(self, position: f32) -> f32 {
-        let position = position.clamp(0.0, 1.0);
+        // NaN gives the bottom.
+        let position = if position.is_nan() {
+            0.0
+        } else {
+            position.clamp(0.0, 1.0)
+        };
         match self {
             Self::Gain => {
                 if position <= 0.0 {
@@ -903,6 +911,14 @@ mod tests {
         assert!((ValueScale::Gain.value_at(unity) - 1.0).abs() < 1e-4);
         assert_eq!(ValueScale::Gain.format(0.0), "-inf dB");
         assert_eq!(ValueScale::Gain.format(0.5), "-6.0 dB");
+    }
+
+    #[test]
+    fn scales_give_finite_numbers_for_nan() {
+        for scale in [ValueScale::Gain, ValueScale::Pan, ValueScale::Toggle] {
+            assert_eq!(scale.position_of(f32::NAN), 0.0, "{scale:?}");
+            assert!(scale.value_at(f32::NAN).is_finite(), "{scale:?}");
+        }
     }
 
     #[test]

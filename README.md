@@ -956,9 +956,11 @@ the test program `sounder-plugin-host`.
 - A transpose renders longer by `2^(semitones / 12)` and reads the result
   faster (all modes except Re-Pitch).
 - The render runs in one worker thread (`src/warp_render.rs`, the queue in
-  `src/controller/warp_queue.rs`), never in the audio thread. The queue keeps
-  the newest job of each clip, and after a tempo change the jobs wait 150 ms:
-  a drag of the tempo renders one time. The result (`Stretched`) has the tempo
+  `src/controller/warp_queue.rs` on the job queue of `src/job_queue.rs`), never
+  in the audio thread. The queue keeps the newest job of each clip, removes the
+  waiting jobs of clips that need no render now, and after a tempo change the
+  jobs wait 150 ms: a drag of the tempo renders one time. The status bar shows
+  "Render… N" while N renders wait or run. The result (`Stretched`) has the tempo
   and a key of the settings (`AudioTimelineClip::render_key`). The engine
   plays it as a normal clip: `AudioTimelineClip::playback` maps the frame
   values of the clip settings through the warp map.
@@ -1029,9 +1031,15 @@ the test program `sounder-plugin-host`.
   (`ImportKind::Open`) and puts the audio into all clips and slots of the
   file. The frame values change by the rate ratio if the device sample rate
   is not the rate in the file.
-- Unsaved changes: the controller compares the file text of the current
-  project with the text of the last save (at most every 500 ms). Thus each
-  change of the model counts, without change flags.
+- Unsaved changes: each `&mut` method of `Project` gives the project a new
+  revision number (`Project::revision`, from one global counter, so an undo
+  copy keeps its number). The check compares a key of the revision, the
+  transport, the mappings and the path. The key of the last save gives "no
+  changes" at once. A new key compares the file text with the text of the last
+  save, at most every 500 ms while the project has changes. Thus each change
+  of the model counts, and the window does not make the file text each frame.
+- A project file with `NaN` or `inf` outside the strings does not open
+  (`ProjectFileError::NotFinite` names the line).
 - `migrate` in `project_file.rs` changes a file of an older format version
   after the parse. Version 2 (phase 14) adds the `midi` flag of a track: a
   MIDI track can have no instrument. A version 1 file gets `midi` from its
@@ -1103,7 +1111,9 @@ real-time error shows during development. Release builds do not have this
 check.
 
 The test `crates/sounder-engine/tests/realtime_safety.rs` does the same check
-for the engine without an audio device.
+for the engine without an audio device. It runs only in debug builds. The CI
+job `engine-release` runs the other engine tests in a release build
+(`cargo test --release -p sounder-engine`).
 
 ## Project structure
 
