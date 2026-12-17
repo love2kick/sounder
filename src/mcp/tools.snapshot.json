@@ -844,6 +844,41 @@
     }
   },
   {
+    "name": "modulation_set",
+    "description": "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `modulation_set`.",
+      "properties": {
+        "amount": {
+          "description": "The amount from -1 to 1: the part of the knob range that the full output\nmoves. Leave it out to remove the target.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "The modulator: the number of a device of the kind LFO, envelope follower,\nstep modulator or random modulator.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "description": "The target on the channel of the modulator: `volume`, `pan`, `send:r1`,\n`d3:2` (device 3, parameter 2, also a rack macro) or `inst:4` (instrument parameter 4).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "target"
+      ],
+      "title": "ModulationArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "automation_read",
     "description": "Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats.",
     "inputSchema": {

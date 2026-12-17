@@ -37,6 +37,7 @@ mod menus;
 mod messages;
 mod midi;
 mod mixer;
+mod modulators;
 mod palette;
 mod params;
 mod plugin_params;

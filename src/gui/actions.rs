@@ -275,6 +275,16 @@ pub enum Action {
     SetMapMode(bool),
     /// Remove the MIDI controller connection of a target.
     ForgetLearn(LearnTarget),
+    /// Set the amount of a target of a modulator, add it, or remove it (`None`).
+    Modulation(
+        sounder_engine::DeviceId,
+        sounder_model::AutomationTarget,
+        Option<f32>,
+    ),
+    /// Start the map mode of a modulator: the next click on a knob makes a target. `None` ends it.
+    ModulationMap(Option<sounder_engine::DeviceId>),
+    /// Make the parameter of a clicked control a target of the modulator in the map mode.
+    MapModulation(LearnTarget),
     /// Wait for a computer key for a target.
     LearnKey(LearnTarget),
     /// Remove the key mapping of a target.
@@ -774,6 +784,13 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::CancelLearn => controller.cancel_learn(),
         Action::SetMapMode(on) => controller.set_map_mode(on),
         Action::ForgetLearn(target) => controller.forget_learn(target),
+        Action::Modulation(device, target, amount) => {
+            controller.set_modulation(device, target, amount)?;
+        }
+        Action::ModulationMap(device) => controller.set_modulation_mapping(device),
+        Action::MapModulation(control) => {
+            controller.map_modulation(control)?;
+        }
         Action::LearnKey(target) => controller.start_key_learn(target),
         Action::ForgetKey(target) => controller.forget_key(target),
         Action::PressKey(key) => {

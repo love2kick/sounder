@@ -10,11 +10,21 @@
 //! When a lane stops (a session clip takes the track, a clip with envelopes
 //! stops, the user overrides the lane), the parameter goes back to its value
 //! from the model in a short ramp.
+//!
+//! Modulation: the compiler makes a [`ModNode`] for each parameter that one
+//! or more modulators move. At each automation read, after the lanes, the
+//! graph adds the outputs of the modulators (times their amounts) to the
+//! value of the parameter: the lane value, or the value from the model. The
+//! sum is on the scale of the control (dB for a volume, the log scale for a
+//! frequency) and stays in the range of the parameter. Modulation does not
+//! change the model.
 
+use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_dsp::{ParamInfo, SmoothedValue};
 use sounder_model::automation::shape;
 use sounder_model::{
-    AutomationLane, AutomationTarget, DeviceId, InstrumentKind, ReturnModel, TrackModel,
+    AutomationLane, AutomationTarget, DeviceId, DeviceModel, InstrumentKind, ReturnModel,
+    TrackModel,
 };
 
 use crate::devices::param_changes_latency;
@@ -62,6 +72,8 @@ pub(crate) struct LaneNode {
     cursor: usize,
     /// Tells if the lane set its parameter at the last read.
     pub(crate) applied: bool,
+    /// The value of the last read.
+    pub(crate) last: f32,
 }
 
 impl LaneNode {
@@ -81,11 +93,14 @@ impl LaneNode {
         }
         self.cursor = cursor;
         let (start, value, curve) = points[cursor];
-        if tick <= start || cursor == last || self.hold {
-            return value;
-        }
-        let (end, next, _) = points[cursor + 1];
-        value + (next - value) * shape(((tick - start) / (end - start)) as f32, curve)
+        let value = if tick <= start || cursor == last || self.hold {
+            value
+        } else {
+            let (end, next, _) = points[cursor + 1];
+            value + (next - value) * shape(((tick - start) / (end - start)) as f32, curve)
+        };
+        self.last = value;
+        value
     }
 }
 
@@ -115,6 +130,7 @@ pub(crate) fn compile_lanes(
                 hold,
                 cursor: 0,
                 applied: false,
+                last: 0.0,
             })
         })
         .collect()
@@ -192,9 +208,151 @@ pub(crate) fn compile_channel_lanes(
                 hold,
                 cursor: 0,
                 applied: false,
+                last: 0.0,
             })
         })
         .collect()
+}
+
+/// The lowest volume of the modulation scale in dB. The bottom of the scale is silence.
+const MOD_MIN_DB: f32 = -60.0;
+
+/// The highest volume of the modulation scale in dB.
+const MOD_MAX_DB: f32 = 6.0;
+
+/// The control scale of a modulated parameter.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ModScale {
+    /// A linear gain on a dB scale from -60 dB to +6 dB.
+    Gain,
+    /// The pan from -1 to 1.
+    Pan,
+    /// A device or instrument parameter on the scale of its knob.
+    Param(ParamInfo),
+}
+
+impl ModScale {
+    /// Give the value of `base` moved by `offset` (a part of the scale), in the range.
+    pub(crate) fn offset(self, base: f32, offset: f32) -> f32 {
+        let base = if base.is_finite() { base } else { 0.0 };
+        match self {
+            Self::Gain => {
+                let position = if base <= 0.0 {
+                    0.0
+                } else {
+                    ((gain_to_db(base) - MOD_MIN_DB) / (MOD_MAX_DB - MOD_MIN_DB)).clamp(0.0, 1.0)
+                };
+                let position = (position + offset).clamp(0.0, 1.0);
+                if position <= 0.0 {
+                    0.0
+                } else {
+                    db_to_gain(MOD_MIN_DB + (MOD_MAX_DB - MOD_MIN_DB) * position)
+                }
+            }
+            Self::Pan => (base + 2.0 * offset).clamp(-1.0, 1.0),
+            Self::Param(info) => info.from_normalized(info.to_normalized(base) + offset),
+        }
+    }
+}
+
+/// A parameter that modulators move, in the render graph.
+#[derive(Debug, Clone)]
+pub(crate) struct ModNode {
+    pub(crate) target: LaneTarget,
+    pub(crate) scale: ModScale,
+    /// The modulators (device IDs in the same chain) and their amounts.
+    pub(crate) sources: Box<[(DeviceId, f32)]>,
+}
+
+impl ModNode {
+    /// Give the value of the parameter: `base` plus the sum of the outputs that
+    /// `output` gives for each source, times their amounts. A source without
+    /// an output adds nothing. Does not allocate.
+    pub(crate) fn value(&self, base: f32, output: impl Fn(DeviceId) -> Option<f32>) -> f32 {
+        let offset: f32 = self
+            .sources
+            .iter()
+            .filter_map(|(id, amount)| output(*id).map(|out| out * amount))
+            .sum();
+        self.scale.offset(base, offset)
+    }
+}
+
+/// Make the modulation nodes of a channel: one for each target of the
+/// modulators in `devices` (the top level of the chain).
+///
+/// `resolve` gives the graph target and the scale of a model target, or
+/// `None` if the channel does not have it. A target can have more than one
+/// modulator: their outputs add.
+pub(crate) fn compile_mods(
+    devices: &[DeviceModel],
+    resolve: impl Fn(AutomationTarget) -> Option<(LaneTarget, ModScale)>,
+) -> Vec<ModNode> {
+    let mut nodes: Vec<ModNode> = Vec::new();
+    for device in devices.iter().filter(|d| d.kind.is_modulator()) {
+        for route in &device.modulation {
+            if route.amount == 0.0 || !route.amount.is_finite() {
+                continue;
+            }
+            let Some((target, scale)) = resolve(route.target) else {
+                continue;
+            };
+            let source = (device.id, route.amount);
+            match nodes.iter_mut().find(|node| node.target == target) {
+                Some(node) => {
+                    node.sources = node.sources.iter().copied().chain([source]).collect();
+                }
+                None => nodes.push(ModNode {
+                    target,
+                    scale,
+                    sources: Box::new([source]),
+                }),
+            }
+        }
+    }
+    nodes
+}
+
+/// Give the graph target and the scale of a modulation target of a track.
+pub(crate) fn resolve_track_mod(
+    target: AutomationTarget,
+    track: &TrackModel,
+    returns: &[ReturnModel],
+) -> Option<(LaneTarget, ModScale)> {
+    let (lane, _) = resolve(target, track, returns)?;
+    let scale = match target {
+        AutomationTarget::Volume | AutomationTarget::Send(_) => ModScale::Gain,
+        AutomationTarget::Pan => ModScale::Pan,
+        AutomationTarget::Device(id, index) => {
+            ModScale::Param(*model_params(track.automation_device(id)?).get(index)?)
+        }
+        AutomationTarget::Instrument(index) => {
+            ModScale::Param(*instrument_model_params(track.instrument.as_ref()?).get(index)?)
+        }
+        AutomationTarget::Mute | AutomationTarget::Crossfader => return None,
+    };
+    Some((lane, scale))
+}
+
+/// Give the graph target and the scale of a modulation target of a return
+/// track or the master, with the devices `devices` of the channel.
+pub(crate) fn resolve_channel_mod(
+    target: AutomationTarget,
+    devices: &[DeviceModel],
+) -> Option<(LaneTarget, ModScale)> {
+    match target {
+        AutomationTarget::Volume => Some((LaneTarget::Volume, ModScale::Gain)),
+        AutomationTarget::Pan => Some((LaneTarget::Pan, ModScale::Pan)),
+        AutomationTarget::Device(id, index) => {
+            let device = sounder_model::rack::find_device(devices, id)?;
+            if param_changes_latency(device.kind, index) {
+                return None;
+            }
+            let info = model_params(device).get(index)?;
+            Some((LaneTarget::Device(id, index), ModScale::Param(*info)))
+        }
+        _ => None,
+    }
 }
 
 /// A mixer value that automation controls now.
@@ -263,6 +421,7 @@ mod tests {
             hold,
             cursor: 0,
             applied: false,
+            last: 0.0,
         }
     }
 

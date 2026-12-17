@@ -47,11 +47,15 @@ pub struct KnobText<'a> {
 /// (for example pan). A disabled `ui` paints the knob gray.
 pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(KNOB_CELL, Sense::click_and_drag());
+    let enabled = ui.is_enabled();
+    // The name for screen readers and for the window tools of agents.
+    response.widget_info(|| {
+        egui::WidgetInfo::slider(enabled, f64::from(position.clamp(0.0, 1.0)), text.name)
+    });
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let visuals = ui.visuals();
-    let enabled = ui.is_enabled();
     let text_color = if enabled {
         visuals.text_color()
     } else {
@@ -146,6 +150,16 @@ pub fn modulation_ring(
         angle(to),
         Stroke::new(2.0, color),
     ));
+}
+
+/// Paint the modulated value of a knob in `rect`: a dot on modulation ring
+/// `ring` (see [`modulation_ring`]) at `position` (0 to 1), in the color of
+/// the source.
+pub fn modulation_dot(ui: &Ui, rect: egui::Rect, position: f32, color: Color32, ring: usize) {
+    let center = Pos2::new(rect.center().x, rect.top() + 14.0 + RADIUS + 2.0);
+    let radius = RADIUS + 4.0 + 2.5 * ring as f32;
+    let point = center + Vec2::angled(angle(position)) * radius;
+    ui.painter_at(rect).circle_filled(point, 2.5, color);
 }
 
 /// Give the change of the position (0 to 1) from the drag of this frame.

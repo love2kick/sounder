@@ -34,7 +34,7 @@ use sounder_plugin::{Owner, PluginStatus};
 use super::actions::Action;
 use super::browser::{self, BrowserDrag};
 use super::params::{self, ParamTarget};
-use super::{curves, instrument, layouts, menus, racks};
+use super::{curves, instrument, layouts, menus, modulators, racks};
 use crate::browser::BrowserItem;
 use crate::controller::{Controller, LearnTarget, Place, percent};
 use crate::gui::info::Hint;
@@ -864,6 +864,15 @@ pub(crate) fn device_box(
             actions,
         );
     };
+    if device.kind.is_modulator() {
+        // The targets go to the right of the knobs: the box stays low.
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| knobs(ui, actions));
+            ui.separator();
+            modulators::show(ui, controller, device, actions);
+        });
+        return;
+    }
     match &device.rack {
         // The chains of a rack go to the right of its knobs: the box stays low.
         Some(rack) => {

@@ -60,8 +60,8 @@ use sounder_model::{
 };
 
 use crate::automation::{
-    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_channel_lanes,
-    compile_lanes,
+    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, ModNode, automate, compile_channel_lanes,
+    compile_lanes, compile_mods, resolve_channel_mod, resolve_track_mod,
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::{DeviceChain, DeviceMeter};
@@ -303,6 +303,8 @@ struct TrackNode {
     automation: Vec<LaneNode>,
     /// The clip envelopes of each slot (scene index), in the order of the session slots.
     slot_automation: Vec<Vec<LaneNode>>,
+    /// The parameters that the modulators of the chain move.
+    mods: Box<[ModNode]>,
     devices: DeviceChain,
     /// The delay that brings this track to the latency of the slowest track.
     compensation: DelayLine,
@@ -387,6 +389,8 @@ struct ReturnNode {
     block: Box<[(f32, f32)]>,
     /// The arrangement automation of the return track.
     automation: Vec<LaneNode>,
+    /// The parameters that the modulators of the chain move.
+    mods: Box<[ModNode]>,
 }
 
 /// The compiled mix. The engine processes it one frame at a time.
@@ -398,6 +402,8 @@ pub struct RenderGraph {
     master: ChannelStrip,
     /// The arrangement automation of the master.
     master_automation: Vec<LaneNode>,
+    /// The parameters that the modulators of the master chain move.
+    master_mods: Box<[ModNode]>,
     /// The changes of the tempo map. The transport takes them on a graph swap.
     tempo_changes: Box<[TempoChange]>,
     /// The sum into the master for each frame of the block, then the output of the master chain.
@@ -606,6 +612,10 @@ pub fn compile_with(
                         })
                     })
                     .collect(),
+                mods: compile_mods(&track.devices, |target| {
+                    resolve_track_mod(target, track, project.returns())
+                })
+                .into_boxed_slice(),
                 compensation: DelayLine::new(route.compensation as usize),
                 devices,
                 strip: ChannelStrip::new(&track.channel, rate),
@@ -681,10 +691,17 @@ pub fn compile_with(
             strip: ChannelStrip::new(&ret.channel, rate),
             block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
             automation: compile_channel_lanes(&ret.automation, &ret.devices, false),
+            mods: compile_mods(&ret.devices, |target| {
+                resolve_channel_mod(target, &ret.devices)
+            })
+            .into_boxed_slice(),
         })
         .collect();
 
     let latency = master_latency + return_latency + master_devices.latency();
+    let master_models = project
+        .devices(sounder_model::ChannelTarget::Master)
+        .unwrap_or_default();
     let mut graph = Box::new(RenderGraph {
         sample_rate,
         tracks,
@@ -693,11 +710,13 @@ pub fn compile_with(
         master: ChannelStrip::new(project.master(), rate),
         master_automation: compile_channel_lanes(
             &project.song().master_automation,
-            project
-                .devices(sounder_model::ChannelTarget::Master)
-                .unwrap_or_default(),
+            master_models,
             true,
         ),
+        master_mods: compile_mods(master_models, |target| {
+            resolve_channel_mod(target, master_models)
+        })
+        .into_boxed_slice(),
         master_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
         tempo_changes: Box::new([]),
         latency,
@@ -714,6 +733,26 @@ pub fn compile_with(
     graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
     graph.update_solo();
     graph
+}
+
+/// Give the value of a modulated parameter of a return track or the master:
+/// the lane value (or the model value) plus the modulation of the chain `devices`.
+fn channel_mod_value(
+    node: &ModNode,
+    lanes: &[LaneNode],
+    strip: &ChannelStrip,
+    devices: &DeviceChain,
+) -> f32 {
+    let base = match lanes.iter().find(|lane| lane.target == node.target) {
+        Some(lane) => lane.last,
+        None => match node.target {
+            LaneTarget::Volume => strip.model_volume(),
+            LaneTarget::Pan => strip.model_pan(),
+            LaneTarget::Device(id, index) => devices.param(id, index).unwrap_or(0.0),
+            _ => 0.0,
+        },
+    };
+    node.value(base, |id| devices.modulation(id))
 }
 
 /// The automation lanes that [`RenderGraph::read_channel_automation`] reads.
@@ -1657,6 +1696,16 @@ impl RenderGraph {
                         value,
                     );
                 }
+                for node in ret.mods.iter().filter(|m| all || strip_only(m.target)) {
+                    let value = channel_mod_value(node, &ret.automation, &ret.strip, &ret.devices);
+                    apply_channel_target(
+                        &mut ret.strip,
+                        &mut ret.devices,
+                        None,
+                        node.target,
+                        value,
+                    );
+                }
             }
             return;
         }
@@ -1674,6 +1723,25 @@ impl RenderGraph {
                 value,
             );
         }
+        for node in self
+            .master_mods
+            .iter()
+            .filter(|m| all || strip_only(m.target))
+        {
+            let value = channel_mod_value(
+                node,
+                &self.master_automation,
+                &self.master,
+                &self.master_devices,
+            );
+            apply_channel_target(
+                &mut self.master,
+                &mut self.master_devices,
+                Some(&mut self.crossfader),
+                node.target,
+                value,
+            );
+        }
     }
 
     /// Mix the track outputs of the block through the return tracks and the master into `mix`.
@@ -1683,8 +1751,12 @@ impl RenderGraph {
     /// master process the whole block at once. Their volume and pan
     /// automation is read every [`AUTOMATION_STEP`] frames.
     fn mix_block(&mut self, transports: &[TransportFrame], frames: usize, mix: &mut [(f32, f32)]) {
-        let automated = self.returns.iter().any(|r| !r.automation.is_empty())
-            || !self.master_automation.is_empty();
+        let automated = self
+            .returns
+            .iter()
+            .any(|r| !r.automation.is_empty() || !r.mods.is_empty())
+            || !self.master_automation.is_empty()
+            || !self.master_mods.is_empty();
         let returns = self.returns.len();
         for frame in 0..frames {
             for (index, ret) in self.returns.iter_mut().enumerate() {
@@ -1884,8 +1956,9 @@ impl TrackNode {
             .midi_in
             .partition_point(|m| m.frame < input.frame_offset);
         // Without lanes an automation read changes nothing: the parts can be longer.
-        let automated =
-            !self.automation.is_empty() || self.slot_automation.iter().any(|l| !l.is_empty());
+        let automated = !self.automation.is_empty()
+            || !self.mods.is_empty()
+            || self.slot_automation.iter().any(|l| !l.is_empty());
         let mut start = 0;
         while start < frames {
             let sources = Instant::now();
@@ -1958,11 +2031,13 @@ impl TrackNode {
                 node.instrument.set_transport(&info);
             }
         }
-        if context.reads_automation(frame)
-            && self.read_automation(ahead.position, ahead.samples_per_tick)
-        {
-            self.strip
-                .update_activity_kept(context.track_solo, self.solo_keep);
+        if context.reads_automation(frame) {
+            let mute_changed = self.read_automation(ahead.position, ahead.samples_per_tick);
+            self.modulate();
+            if mute_changed {
+                self.strip
+                    .update_activity_kept(context.track_solo, self.solo_keep);
+            }
         }
 
         let level = self.session.next_arrangement_level();
@@ -2282,12 +2357,59 @@ impl TrackNode {
         false
     }
 
-    /// Tell if a lane of the track (arrangement or clip envelope) has the target.
+    /// Tell if a lane of the track (arrangement or clip envelope) or a modulator has the target.
     fn has_lane(&self, target: LaneTarget) -> bool {
         self.automation
             .iter()
             .chain(self.slot_automation.iter().flatten())
             .any(|lane| lane.target == target)
+            || self.mods.iter().any(|node| node.target == target)
+    }
+
+    /// Set the parameters that the modulators move: the value of the
+    /// applied lane, or the model value, plus the modulation. Call it after
+    /// [`Self::read_automation`]. Does not allocate.
+    fn modulate(&mut self) {
+        for index in 0..self.mods.len() {
+            let target = self.mods[index].target;
+            let base = self.mod_base(target);
+            let devices = &self.devices;
+            let value = self.mods[index].value(base, |id| devices.modulation(id));
+            self.set_target(target, Some(value));
+        }
+    }
+
+    /// Give the value of a modulated parameter without the modulation: the
+    /// value of the lane that set it at the last read, or the model value.
+    fn mod_base(&mut self, target: LaneTarget) -> f32 {
+        let lane = self
+            .automation
+            .iter()
+            .chain(self.slot_automation.iter().flatten())
+            .find(|lane| lane.applied && lane.target == target);
+        if let Some(lane) = lane {
+            return lane.last;
+        }
+        match target {
+            LaneTarget::Volume => self.strip.model_volume(),
+            LaneTarget::Pan => self.strip.model_pan(),
+            LaneTarget::Send(index) => self.sends.get(index).map_or(0.0, |s| s.level.target()),
+            LaneTarget::Device(id, index) => match self.devices.param(id, index) {
+                Some(value) => value,
+                None => self
+                    .instrument
+                    .as_mut()
+                    .and_then(rack_of)
+                    .and_then(|rack| rack.chain_devices().find_map(|c| c.param(id, index)))
+                    .unwrap_or(0.0),
+            },
+            LaneTarget::Instrument(index) => self
+                .instrument
+                .as_ref()
+                .and_then(|node| node.params.get(index).copied())
+                .unwrap_or(0.0),
+            LaneTarget::Mute | LaneTarget::Crossfader => 0.0,
+        }
     }
 
     /// After a graph swap: mark the lanes of the mixer values that automation
@@ -2659,6 +2781,7 @@ mod tests {
                 sounder_model::ChainRef::InstrumentRack(keys, 0),
                 None,
                 DeviceModel {
+                    modulation: Vec::new(),
                     id: sounder_model::DeviceId(0),
                     kind: DeviceKind::Gate,
                     params: sounder_dsp::param::defaults(&sounder_dsp::effects::gate::PARAMS),
@@ -2984,6 +3107,7 @@ mod tests {
             plugin: None,
             rack: None,
             pad_chains: vec![vec![sounder_model::DeviceModel {
+                modulation: Vec::new(),
                 sidechain: None,
                 id: DeviceId(1),
                 kind: sounder_model::DeviceKind::Utility,

@@ -9,7 +9,7 @@ use sounder_core::time::TimeSignature;
 
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
-use crate::device::{DeviceId, DeviceKind, DeviceModel};
+use crate::device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget};
 use crate::midi::{DRUM_PADS as PADS, InstrumentKind, InstrumentModel};
 use crate::plugin::PluginRef;
 use crate::rack::{
@@ -952,6 +952,44 @@ impl Project {
         })
     }
 
+    /// Set the amount of a target of a modulator: add the target, change its
+    /// amount, or remove it (`None`). The amount is clamped to
+    /// [`ModulationTarget::RANGE`].
+    ///
+    /// The caller checks that the target is a parameter of the channel of
+    /// the modulator: the render graph leaves out other targets.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or is not a modulator.
+    pub fn set_modulation(
+        &mut self,
+        device: DeviceId,
+        target: AutomationTarget,
+        amount: Option<f32>,
+    ) -> Result<(), String> {
+        let model = self
+            .device_mut(device)
+            .ok_or_else(|| format!("Device {device} is gone. Select another device."))?;
+        if !model.kind.is_modulator() {
+            return Err(format!(
+                "{} is not a modulator. Select an LFO or another modulator.",
+                model.name()
+            ));
+        }
+        match amount {
+            Some(amount) => {
+                let route = ModulationTarget::new(target, amount);
+                match model.modulation.iter_mut().find(|m| m.target == target) {
+                    Some(old) => *old = route,
+                    None => model.modulation.push(route),
+                }
+            }
+            None => model.modulation.retain(|m| m.target != target),
+        }
+        Ok(())
+    }
+
     /// Set the side-chain input of a device, or remove it (`None`).
     ///
     /// # Errors
@@ -1443,6 +1481,7 @@ impl Project {
         }
         let chain = self.devices_mut(target)?;
         let device = DeviceModel {
+            modulation: Vec::new(),
             sidechain: None,
             id,
             kind,
@@ -1687,6 +1726,7 @@ impl Project {
         list.insert(
             index,
             DeviceModel {
+                modulation: Vec::new(),
                 sidechain: None,
                 id: rack_id,
                 kind,

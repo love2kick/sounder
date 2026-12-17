@@ -535,6 +535,76 @@ fn automation_lanes_show_the_target_and_the_values() {
     assert!(shows_text(&harness, "Volume"));
 }
 
+/// L-015: "Map" on an LFO, then a click on the Cutoff knob of a filter makes
+/// the knob a target. The knob keeps its value.
+#[test]
+fn map_mode_of_a_modulator_connects_the_clicked_knob() {
+    let mut harness = window();
+    let track = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .find(|t| !t.is_midi() && t.devices.is_empty())
+        .map(|t| t.id)
+        .expect("the demo has an audio track without devices");
+    let (filter, lfo) = {
+        let c = harness
+            .state_mut()
+            .controller
+            .as_mut()
+            .expect("the window runs");
+        let mut add = |kind| {
+            c.insert_device(
+                ChannelTarget::Track(track),
+                None,
+                &crate::controller::DeviceChoice::Builtin(kind),
+            )
+            .expect("the track takes the device")
+        };
+        (
+            add(sounder_model::DeviceKind::Filter),
+            add(sounder_model::DeviceKind::Lfo),
+        )
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(ChannelTarget::Track(track));
+    frames(&mut harness, 3);
+    let cutoff = controller(&harness)
+        .project()
+        .device(filter)
+        .map(|d| d.params[sounder_dsp::effects::filter::CUTOFF])
+        .expect("the filter exists");
+    let map = rects_of(&harness, "Map");
+    assert_eq!(map.len(), 1, "one modulator box");
+    click_at(&mut harness, map[0].center(), Modifiers::NONE);
+    assert_eq!(controller(&harness).modulation_mapping(), Some(lfo));
+    let knob = rects_of(&harness, "Cutoff")[0];
+    click_at(&mut harness, knob.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let c = controller(&harness);
+    assert_eq!(c.modulation_mapping(), None, "the map mode ends");
+    let model = c.project().device(lfo).expect("the LFO exists");
+    assert_eq!(model.modulation.len(), 1);
+    assert_eq!(
+        model.modulation[0].target,
+        sounder_model::AutomationTarget::Device(filter, sounder_dsp::effects::filter::CUTOFF)
+    );
+    assert_eq!(
+        c.project()
+            .device(filter)
+            .map(|d| d.params[sounder_dsp::effects::filter::CUTOFF]),
+        Some(cutoff),
+        "the knob keeps its value"
+    );
+    assert!(
+        shows_text(&harness, &format!("{filter} Filter")),
+        "the target row names the parameter"
+    );
+    assert!(!shows_text(&harness, "No targets"));
+}
+
 /// W-021: no text is on top of another text in the three views at 1400 × 860 points.
 #[test]
 fn views_show_no_text_over_text_at_1400_by_860() {

@@ -6,7 +6,9 @@
 //! unit. A stepped parameter is a menu. The right-click menu of each control
 //! has the value, reset, favorite and MIDI learn items. A parameter that has
 //! no effect now (for example the delay time while the delay follows the
-//! tempo) is gray.
+//! tempo) is gray. A knob that a modulator moves shows a ring in the color of
+//! the modulator, and in the map mode of a modulator a click on a control
+//! makes it a target (see [`super::modulators`]).
 //!
 //! The knobs of a device are in sections, side by side. A built-in device has
 //! a hand-made layout (see [`super::layouts`]). A plugin has the sections of
@@ -501,6 +503,32 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
+        if let Some(learn) = learn
+            && info.steps.is_empty()
+        {
+            super::modulators::rings(
+                ui,
+                self.controller,
+                learn,
+                response.rect,
+                info.to_normalized(value),
+            );
+        }
+        // The map mode of a modulator: a frame in its color, a click makes the target.
+        if let Some((learn, modulator)) = learn.zip(self.controller.modulation_mapping()) {
+            ui.painter().rect_stroke(
+                response.rect.expand(1.0),
+                3.0,
+                egui::Stroke::new(1.5, super::modulators::color(modulator)),
+                egui::StrokeKind::Outside,
+            );
+            if response.clicked() {
+                // The click maps: no text field after it.
+                ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
+                actions.push(Action::MapModulation(learn));
+            }
+            return Some(response);
+        }
         // Map mode: the controls with a MIDI target have a frame, a click starts their learn.
         if let Some(learn) = learn.filter(|_| self.controller.map_mode()) {
             let waiting = self.controller.learn_waiting() == Some(learn);

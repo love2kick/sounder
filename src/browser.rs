@@ -515,6 +515,12 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Random => "Changes the note pitches by chance",
         DeviceKind::AudioRack => "Parallel chains of effects, with a mix and macros",
         DeviceKind::MidiRack => "Parallel chains of MIDI effects, with key zones and macros",
+        DeviceKind::Lfo => "Moves parameters of the track with a wave",
+        DeviceKind::EnvelopeFollower => {
+            "Moves parameters with the level of the input or of a side-chain"
+        }
+        DeviceKind::StepModulator => "Moves parameters with a sequence of step values",
+        DeviceKind::RandomModulator => "Moves parameters with random values",
     }
 }
 

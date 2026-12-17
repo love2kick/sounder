@@ -152,6 +152,7 @@ fn rack_project(chains: usize) -> Project {
                 for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
                     id += 1;
                     chain.devices.push(sounder_model::DeviceModel {
+                        modulation: Vec::new(),
                         sidechain: None,
                         id: sounder_engine::DeviceId(id),
                         kind,

@@ -17,11 +17,12 @@ use sounder_dsp::effects::{
     glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, tools,
     utility, vocoder,
 };
+use sounder_dsp::modulator;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Compressor, DelayLine, Device, Echo, Ensemble, Eq,
-    FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LimiterEffect, Multiband, Overdrive,
-    ParamInfo, PassThrough, Phaser, Redux, Reverb, Saturator, SmoothedValue, TransportInfo,
-    Utility, Vocoder,
+    AutoFilter, AutoPan, BeatRepeat, Compressor, DelayLine, Device, Echo, Ensemble,
+    EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LfoModulator,
+    LimiterEffect, Multiband, Overdrive, ParamInfo, PassThrough, Phaser, RandomModulator, Redux,
+    Reverb, Saturator, SmoothedValue, StepModulator, TransportInfo, Utility, Vocoder,
 };
 use std::time::Instant;
 
@@ -66,6 +67,10 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         // The plugin has the list: see `crate::model_params`.
         DeviceKind::Plugin => &[],
         DeviceKind::AudioRack | DeviceKind::MidiRack => crate::rack::rack_params(),
+        DeviceKind::Lfo => &modulator::lfo::PARAMS,
+        DeviceKind::EnvelopeFollower => &modulator::follower::PARAMS,
+        DeviceKind::StepModulator => &modulator::steps::PARAMS,
+        DeviceKind::RandomModulator => &modulator::random::PARAMS,
         _ => crate::midi_fx::midi_effect_params(kind).unwrap_or_default(),
     }
 }
@@ -173,6 +178,10 @@ fn create_device(
         DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
         DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
+        DeviceKind::Lfo => Box::new(LfoModulator::new(rate, params)),
+        DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
+        DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
+        DeviceKind::RandomModulator => Box::new(RandomModulator::new(rate, params)),
         // `DeviceChain::new` leaves the MIDI effects out: `MidiChain` has them.
         kind => unreachable!("{kind:?} is a MIDI effect"),
     }
@@ -678,6 +687,30 @@ impl DeviceChain {
         }
     }
 
+    /// Give the output of the modulator `id` at the top level of the chain:
+    /// 0 while it is bypassed, `None` if the chain has no such modulator.
+    pub(crate) fn modulation(&self, id: DeviceId) -> Option<f32> {
+        let node = self.nodes.iter().find(|n| n.id == id)?;
+        let output = node.device.device().modulation()?;
+        Some(if node.active.target() > 0.0 {
+            output
+        } else {
+            0.0
+        })
+    }
+
+    /// Give the model value of parameter `index` of device `id`, also in a
+    /// rack, or `None` if the chain does not have it.
+    pub(crate) fn param(&self, id: DeviceId, index: usize) -> Option<f32> {
+        match self.nodes.iter().find(|n| n.id == id) {
+            Some(node) => node.params.get(index).copied(),
+            None => self.nodes.iter().find_map(|n| match &n.device {
+                Processor::Rack(rack) => rack.chain_devices().find_map(|c| c.param(id, index)),
+                Processor::Device(_) => None,
+            }),
+        }
+    }
+
     /// Tell if the chain has the device, also in a rack.
     pub(crate) fn has_device(&self, id: DeviceId) -> bool {
         self.nodes.iter().any(|n| {
@@ -708,6 +741,7 @@ mod tests {
             params[*index] = *value;
         }
         DeviceModel {
+            modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(id),
             kind,
@@ -723,6 +757,7 @@ mod tests {
         for kind in DeviceKind::ALL {
             let params = defaults(device_params(kind));
             let model = DeviceModel {
+                modulation: Vec::new(),
                 sidechain: None,
                 id: DeviceId(1),
                 kind,

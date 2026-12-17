@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.follower",
+    name: "Fast duck",
+    state: Some("QXR0YWNrID0gMC4wMDEKUmVsZWFzZSA9IDAuMDgKR2FpbiA9IDYK"),
+)

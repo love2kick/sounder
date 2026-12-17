@@ -20,7 +20,7 @@ use sounder_engine::{
     EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, WorkerPool, compile,
     device_params,
 };
-use sounder_model::{ClipModel, Project, SlotClip, SlotModel, TimelineContent};
+use sounder_model::{AutomationTarget, ClipModel, Project, SlotClip, SlotModel, TimelineContent};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -538,6 +538,32 @@ fn devices_do_not_allocate() {
         DeviceKind::Compressor,
         defaults(&compressor::PARAMS),
     );
+    // The modulators move the channel, a send, the EQ and each other.
+    for (device, kind) in devices.iter().zip(DeviceKind::ALL) {
+        if kind.is_modulator() {
+            for target in [
+                AutomationTarget::Volume,
+                AutomationTarget::Pan,
+                AutomationTarget::Send(ret),
+                AutomationTarget::Device(devices[0], 0),
+                AutomationTarget::Device(devices[DeviceKind::ALL.len() - 4], 1),
+            ] {
+                project.set_modulation(*device, target, Some(0.3)).unwrap();
+            }
+        }
+    }
+    for channel in [ChannelTarget::Return(ret), ChannelTarget::Master] {
+        let lfo = project
+            .add_device(
+                channel,
+                DeviceKind::Lfo,
+                defaults(device_params(DeviceKind::Lfo)),
+            )
+            .unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Volume, Some(-0.2))
+            .unwrap();
+    }
     engine.set_graph(compile(&project, 48_000));
     handle.send(Command::Play).unwrap();
     // The spectrum display follows the EQ through the graph swaps.
@@ -963,6 +989,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                 }
                 for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
                     chain.devices.push(sounder_model::DeviceModel {
+                        modulation: Vec::new(),
                         sidechain: None,
                         id: next(),
                         kind,

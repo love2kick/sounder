@@ -250,6 +250,7 @@ fn state_survives_a_new_instance() {
 fn missing_plugin_passes_signal_and_keeps_its_state() {
     let mut host = host();
     let model = DeviceModel {
+        modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(9),
         kind: DeviceKind::Plugin,

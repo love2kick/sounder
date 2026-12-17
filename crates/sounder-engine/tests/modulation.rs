@@ -1,0 +1,270 @@
+//! Modulators move parameters in an offline render.
+//!
+//! An LFO moves the filter cutoff of a synth: the sound gets brighter and
+//! darker in the rhythm of the LFO. An envelope follower with a side-chain
+//! from a drum track lowers the volume of a bass track on each hit.
+
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::modulator::{follower, lfo};
+use sounder_dsp::param::defaults;
+use sounder_engine::{ClipParams, ClipSource, EngineSettings, RenderSettings, device_params};
+use sounder_model::{
+    AudioTimelineClip, AutomationTarget, ChannelTarget, ClipModel, DeviceKind, InstrumentKind,
+    InstrumentModel, MidiArrangementClip, MidiClip, Note, Project, Sidechain, Tap, TimelineContent,
+    TrackId,
+};
+
+const RATE: u32 = 48_000;
+
+/// Two bars at 4/4 and 120 BPM: 4 seconds.
+const TWO_BARS: f64 = 960.0 * 8.0;
+
+/// Render the two bars of `project`. Give the left channel.
+fn render(project: &Project) -> Vec<f32> {
+    let range = RenderSettings {
+        sample_rate: RATE,
+        start: 0.0,
+        end: TWO_BARS,
+        tail_seconds: 0.0,
+        limiter: false,
+    };
+    let mut left = Vec::new();
+    let Ok(_) = sounder_engine::render(
+        project,
+        &EngineSettings::default(),
+        &range,
+        |block| {
+            left.extend(block.iter().step_by(2));
+            Ok::<(), Infallible>(())
+        },
+        |_| {},
+    );
+    left
+}
+
+fn rms(samples: &[f32]) -> f32 {
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+}
+
+/// Give the brightness of a part: the level of the first difference over the level.
+fn brightness(samples: &[f32]) -> f32 {
+    let diff: Vec<f32> = samples.windows(2).map(|w| w[1] - w[0]).collect();
+    rms(&diff) / rms(samples)
+}
+
+/// Give the samples of the window of 0.1 s around `seconds`.
+fn around(samples: &[f32], seconds: f32) -> &[f32] {
+    let center = (seconds * RATE as f32) as usize;
+    let half = RATE as usize / 20;
+    &samples[center - half..center + half]
+}
+
+/// A project with a classic synth that holds one saw note for two bars, and
+/// an LFO (a square at 1 Hz) on the cutoff with `amount`.
+fn synth_with_lfo(amount: f32) -> Project {
+    let mut params = defaults(&sounder_dsp::synth::PARAMS);
+    params[sounder_dsp::synth::WAVEFORM] = 1.0;
+    params[sounder_dsp::synth::CUTOFF] = 800.0;
+    let mut project = Project::new();
+    let track = project.add_midi_track(
+        "synth",
+        Some(InstrumentModel {
+            kind: InstrumentKind::Synth,
+            params,
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+        }),
+    );
+    let note = Note {
+        start: 0.0,
+        length: TWO_BARS,
+        pitch: 45,
+        velocity: 100,
+        ..Note::default()
+    };
+    let clip = MidiClip::new(vec![note], TWO_BARS, false);
+    project.add_clip(
+        track,
+        "note",
+        None,
+        TimelineContent::Midi(MidiArrangementClip {
+            clip: Arc::new(clip),
+            start: 0.0,
+            length: TWO_BARS,
+            offset: 0.0,
+        }),
+    );
+    let mut lfo_params = defaults(&lfo::PARAMS);
+    lfo_params[lfo::SHAPE] = 4.0; // square: +1 in the first half of each cycle
+    lfo_params[lfo::RATE] = 1.0;
+    let lfo = project
+        .add_device(ChannelTarget::Track(track), DeviceKind::Lfo, lfo_params)
+        .expect("the test project is valid");
+    project
+        .set_modulation(
+            lfo,
+            AutomationTarget::Instrument(sounder_dsp::synth::CUTOFF),
+            Some(amount),
+        )
+        .expect("the test project is valid");
+    project
+}
+
+#[test]
+fn an_lfo_moves_the_cutoff_of_a_synth() {
+    let still = render(&synth_with_lfo(0.0));
+    let moved = render(&synth_with_lfo(0.4));
+    for cycle in 1..3 {
+        let high = cycle as f32 + 0.25;
+        let low = cycle as f32 + 0.75;
+        let (a, b) = (
+            brightness(around(&still, high)),
+            brightness(around(&still, low)),
+        );
+        assert!((a / b - 1.0).abs() < 0.1, "no LFO: the same sound, {a} {b}");
+        let (a, b) = (
+            brightness(around(&moved, high)),
+            brightness(around(&moved, low)),
+        );
+        assert!(
+            a > 1.5 * b,
+            "the LFO opens the filter in the first half: {a} {b}"
+        );
+    }
+}
+
+/// A clip of one channel with the samples `samples`.
+fn audio_clip(project: &mut Project, track: TrackId, samples: Vec<f32>) {
+    let buffer = Arc::new(AudioBuffer::new(RATE, vec![samples]));
+    let frames = buffer.frames() as u64;
+    let clip = ClipModel {
+        source: ClipSource::Memory(buffer),
+        sample_rate: RATE,
+        params: ClipParams {
+            fade_in: 0,
+            fade_out: 0,
+            ..ClipParams::full(frames, 0.0, RATE as f32)
+        },
+    };
+    project.add_clip(
+        track,
+        "audio",
+        None,
+        TimelineContent::Audio(AudioTimelineClip::new(clip)),
+    );
+}
+
+/// A project with a drum track (a burst each half second, silent in the
+/// mix) and a bass track (a constant sine) with an envelope follower on the
+/// drums that lowers the bass volume by `amount`.
+fn ducking(amount: f32) -> Project {
+    let mut project = Project::new();
+    let drums = project.add_track("drums");
+    let hits = (0..RATE as usize * 4)
+        .map(|i| {
+            let n = i % (RATE as usize / 2);
+            if n < 2_400 {
+                0.8 * ((n as f32) * 0.37).sin()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    audio_clip(&mut project, drums, hits);
+    project
+        .track_mut(drums)
+        .expect("the test project is valid")
+        .channel
+        .volume = 0.0;
+    let bass = project.add_track("bass");
+    let sine = (0..RATE as usize * 4)
+        .map(|i| 0.5 * (std::f32::consts::TAU * 110.0 * i as f32 / RATE as f32).sin())
+        .collect();
+    audio_clip(&mut project, bass, sine);
+    let mut params = defaults(device_params(DeviceKind::EnvelopeFollower));
+    params[follower::ATTACK] = 0.001;
+    params[follower::RELEASE] = 0.05;
+    let follower = project
+        .add_device(
+            ChannelTarget::Track(bass),
+            DeviceKind::EnvelopeFollower,
+            params,
+        )
+        .expect("the test project is valid");
+    project
+        .set_sidechain(
+            follower,
+            Some(Sidechain {
+                track: drums,
+                tap: Tap::PreFx,
+            }),
+        )
+        .expect("the test project is valid");
+    project
+        .set_modulation(follower, AutomationTarget::Volume, Some(amount))
+        .expect("the test project is valid");
+    project
+}
+
+#[test]
+fn an_envelope_follower_on_the_drums_ducks_the_bass() {
+    let still = render(&ducking(0.0));
+    let ducked = render(&ducking(-0.6));
+    // A hit starts at each half second and lasts 50 ms.
+    let hit = |samples: &[f32], second: f32| {
+        let start = ((second + 0.01) * RATE as f32) as usize;
+        rms(&samples[start..start + 1_440])
+    };
+    let gap = |samples: &[f32], second: f32| {
+        let start = ((second + 0.35) * RATE as f32) as usize;
+        rms(&samples[start..start + 4_800])
+    };
+    for second in [1.0, 1.5, 2.0, 2.5] {
+        let (a, b) = (hit(&still, second), gap(&still, second));
+        assert!(
+            (a / b - 1.0).abs() < 0.05,
+            "no amount: the bass stays, {a} {b}"
+        );
+        let (a, b) = (hit(&ducked, second), gap(&ducked, second));
+        assert!(a < 0.3 * b, "the bass is lower on each hit: {a} {b}");
+        assert!(
+            (b / gap(&still, second) - 1.0).abs() < 0.05,
+            "the bass comes back"
+        );
+    }
+}
+
+#[test]
+fn an_lfo_on_the_master_moves_the_master_volume() {
+    let mut project = Project::new();
+    let track = project.add_track("sine");
+    let sine = (0..RATE as usize * 4)
+        .map(|i| 0.5 * (std::f32::consts::TAU * 220.0 * i as f32 / RATE as f32).sin())
+        .collect();
+    audio_clip(&mut project, track, sine);
+    let mut params = defaults(&lfo::PARAMS);
+    params[lfo::SHAPE] = 4.0;
+    let lfo = project
+        .add_device(ChannelTarget::Master, DeviceKind::Lfo, params)
+        .unwrap();
+    // The square is +1 in the first half of each second: the volume goes to the bottom.
+    project
+        .set_modulation(lfo, AutomationTarget::Volume, Some(-1.0))
+        .unwrap();
+    let out = render(&project);
+    for second in [1.0, 2.0] {
+        assert!(
+            rms(around(&out, second + 0.25)) < 1e-3,
+            "silent in the first half"
+        );
+        assert!(
+            rms(around(&out, second + 0.75)) > 0.3,
+            "loud in the second half"
+        );
+    }
+}

@@ -49,6 +49,7 @@ mod midi_files;
 mod midi_record;
 mod midi_tools;
 mod mixing;
+mod modulation;
 mod plugins;
 mod presets;
 mod project;
@@ -70,6 +71,7 @@ pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::RenderMode;
+pub use modulation::is_bipolar;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
 pub use racks::ChainChange;
@@ -200,6 +202,8 @@ pub struct Controller {
     /// The MIDI clock output and the clock follow.
     clock: routing::ClockState,
     learn: midi::Learn,
+    /// The modulator that waits in the map mode for a click on a knob.
+    modulation_map: Option<sounder_engine::DeviceId>,
     /// The tap tempo times and the tempo nudge.
     tempo_tools: control::TempoTools,
     /// The undo and redo history of the project.
@@ -257,6 +261,7 @@ impl Controller {
             record: midi_record::RecordState::default(),
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
+            modulation_map: None,
             tempo_tools: control::TempoTools::default(),
             history: History::new(),
             preset_names: HashMap::new(),

@@ -56,6 +56,10 @@
 //! 11. Session clips follow the tempo: audio slots have the warp settings of
 //!     timeline clips (`warp`, `warp_mode`, `markers`, `transpose`). A slot
 //!     of an older file has no warp. All new fields have defaults.
+//! 12. Modulators: devices of the kinds `Lfo`, `EnvelopeFollower`,
+//!     `StepModulator` and `RandomModulator`, with a list of targets
+//!     (`modulation`: a target and an amount). A device of an older file has
+//!     no targets. All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -90,7 +94,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1538,6 +1542,57 @@ mod tests {
     }
 
     #[test]
+    fn modulator_targets_round_trip_and_version_11_devices_have_none() {
+        let mut project = Project::new();
+        let track = project.add_track("t");
+        let eq = project
+            .add_device(ChannelTarget::Track(track), DeviceKind::Eq, vec![0.0; 4])
+            .unwrap();
+        let lfo = project
+            .add_device(ChannelTarget::Track(track), DeviceKind::Lfo, vec![0.0; 5])
+            .unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Device(eq, 1), Some(0.25))
+            .unwrap();
+        project
+            .set_modulation(lfo, AutomationTarget::Volume, Some(-3.0))
+            .unwrap();
+        assert!(
+            project
+                .set_modulation(eq, AutomationTarget::Volume, Some(0.5))
+                .is_err(),
+            "an EQ is not a modulator"
+        );
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let read = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let model = read.project.device(lfo).unwrap();
+        assert_eq!(
+            model.modulation,
+            vec![
+                crate::device::ModulationTarget::new(AutomationTarget::Device(eq, 1), 0.25),
+                crate::device::ModulationTarget::new(AutomationTarget::Volume, -1.0),
+            ]
+        );
+
+        // A version 11 file has no modulation fields: the devices get no targets.
+        let mut plain = Project::new();
+        let track = plain.add_track("t");
+        plain.add_device(ChannelTarget::Track(track), DeviceKind::Eq, vec![0.0; 4]);
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 11");
+        assert!(!text.contains("modulation"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        let devices = &loaded.project.tracks()[0].devices;
+        assert!(devices[0].modulation.is_empty());
+    }
+
+    #[test]
     fn version_7_audio_clips_get_seam_fade_and_tones() {
         let mut project = Project::new();
         let track = project.add_track("t");
@@ -1866,6 +1921,7 @@ mod tests {
                 crate::ChainRef::Channel(ChannelTarget::Track(track)),
                 None,
                 DeviceModel {
+                    modulation: Vec::new(),
                     sidechain: None,
                     id: DeviceId(0),
                     kind: DeviceKind::Eq,

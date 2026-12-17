@@ -296,6 +296,7 @@ impl Agent {
                 params_read(c, param_owner(device, track)?)
             }
             "param_set" => param_set(c, input(args)?),
+            "modulation_set" => modulation_set(c, input(args)?),
             "automation_read" => automation_read(c, &input(args)?),
             "automation_write" => automation_write(c, input(args)?),
             "analyze_file" => {
@@ -541,7 +542,24 @@ fn project_info(c: &Controller) -> Value {
     let tempo = settings.tempo;
     let devices = |list: &[sounder_model::DeviceModel]| -> Vec<Value> {
         list.iter()
-            .map(|d| json!({ "device": d.id.0, "name": d.name(), "bypass": d.bypass }))
+            .map(|d| {
+                let mut device = json!({ "device": d.id.0, "name": d.name(), "bypass": d.bypass });
+                if d.kind.is_modulator() {
+                    let targets: Vec<Value> = d
+                        .modulation
+                        .iter()
+                        .map(|m| {
+                            json!({
+                                "target": m.target.to_string(),
+                                "name": c.modulation_target_name(d.id, m.target),
+                                "amount": (f64::from(m.amount) * 1000.0).round() / 1000.0,
+                            })
+                        })
+                        .collect();
+                    device["modulation"] = json!(targets);
+                }
+                device
+            })
             .collect()
     };
     let tracks: Vec<Value> = project
@@ -1442,6 +1460,30 @@ fn param_index(infos: &[ParamInfo], param: &str) -> Result<usize, String> {
                 .join(", ")
         )),
     }
+}
+
+fn modulation_set(c: &mut Controller, args: ModulationArgs) -> Result<Value, String> {
+    let target = AutomationTarget::parse(&args.target).ok_or_else(|| {
+        format!(
+            "`{}` is not a modulation target. Use volume, pan, send:r1, d3:2 or inst:4.",
+            args.target
+        )
+    })?;
+    let amount = match args.amount {
+        Some(amount) if !amount.is_finite() || !(-1.0..=1.0).contains(&amount) => {
+            return Err("The amount must be from -1 to 1.".into());
+        }
+        amount => amount.map(|a| a as f32),
+    };
+    let device = DeviceId(args.device);
+    c.set_modulation(device, target, amount)?;
+    let name = c
+        .modulation_target_name(device, target)
+        .unwrap_or_else(|| target.to_string());
+    Ok(json!(match amount {
+        Some(amount) => format!("The modulator moves {name} by {:.0} %.", amount * 100.0),
+        None => format!("The modulator does not move {name} now."),
+    }))
 }
 
 /// Read the owner and the target of an automation tool.

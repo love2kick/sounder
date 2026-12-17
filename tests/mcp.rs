@@ -404,3 +404,84 @@ async fn typed_tools_and_long_render_with_progress_and_cancel() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn modulators_move_parameters_of_their_track() {
+    let home = home("modulation");
+    let client = start(&home).await;
+
+    let track = ok(&client, "track_add", json!({ "kind": "audio" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let add = |key: &'static str| {
+        let client = &client;
+        async move {
+            let added = ok(client, "device_add", json!({ "key": key, "track": track })).await;
+            added["new_devices"][0]["device"].as_u64().unwrap()
+        }
+    };
+    let filter = add("effect:filter").await;
+    let lfo = add("effect:lfo").await;
+    for key in ["effect:follower", "effect:steps", "effect:randommod"] {
+        add(key).await;
+    }
+
+    let set = ok(
+        &client,
+        "modulation_set",
+        json!({ "device": lfo, "target": format!("d{filter}:1"), "amount": 0.4 }),
+    )
+    .await;
+    assert!(set.as_str().unwrap().contains("40 %"), "{set}");
+    ok(
+        &client,
+        "modulation_set",
+        json!({ "device": lfo, "target": "volume", "amount": -0.25 }),
+    )
+    .await;
+    let info = ok(&client, "project_info", json!({})).await;
+    let devices = info["tracks"][0]["devices"].as_array().unwrap();
+    let targets = devices[1]["modulation"].as_array().unwrap();
+    assert_eq!(targets.len(), 2, "{info}");
+    assert_eq!(targets[0]["target"], json!(format!("d{filter}:1")));
+    assert_eq!(targets[1]["amount"], json!(-0.25));
+    assert!(
+        devices[0].get("modulation").is_none(),
+        "a filter has no targets"
+    );
+
+    let wrong = fails(
+        &client,
+        "modulation_set",
+        json!({ "device": filter, "target": "volume", "amount": 0.5 }),
+    )
+    .await;
+    assert!(wrong.contains("not a modulator"), "{wrong}");
+    let wrong = fails(
+        &client,
+        "modulation_set",
+        json!({ "device": lfo, "target": "volume", "amount": 3.0 }),
+    )
+    .await;
+    assert!(wrong.contains("-1 to 1"), "{wrong}");
+    fails(
+        &client,
+        "modulation_set",
+        json!({ "device": lfo, "target": "mute", "amount": 0.5 }),
+    )
+    .await;
+
+    ok(
+        &client,
+        "modulation_set",
+        json!({ "device": lfo, "target": "volume" }),
+    )
+    .await;
+    let info = ok(&client, "project_info", json!({})).await;
+    let targets = info["tracks"][0]["devices"][1]["modulation"]
+        .as_array()
+        .unwrap();
+    assert_eq!(targets.len(), 1);
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}

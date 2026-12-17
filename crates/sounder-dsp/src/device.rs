@@ -97,6 +97,13 @@ pub trait Device: Send {
     fn display_value(&self) -> f32 {
         f32::NAN
     }
+
+    /// Give the output of a modulator (see [`crate::modulator`]), or `None`
+    /// for a device that is not one. The render graph reads it at each
+    /// automation read and moves the targets of the modulator.
+    fn modulation(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

@@ -61,6 +61,7 @@ impl Controller {
         }
         self.checkpoint("Add device", None);
         let model = DeviceModel {
+            modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(0),
             kind,

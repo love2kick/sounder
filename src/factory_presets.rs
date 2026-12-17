@@ -585,6 +585,44 @@ const SPECTRUM: &[Preset] = &[("Init", &[])];
 /// The presets of the tuner.
 const TUNER: &[Preset] = &[("Init", &[]), ("Baroque 415", &[("Reference", 415.0)])];
 
+/// The presets of the LFO modulator.
+const LFO_MODULATOR: &[Preset] = &[
+    ("Init", &[]),
+    ("Slow sweep", &[("Rate", 0.1), ("Shape", 1.0)]),
+    ("Quarter pulse", &[("Sync", 5.0), ("Shape", 4.0)]),
+    (
+        "Bar ramp",
+        &[("Sync", 3.0), ("Shape", 2.0), ("Polarity", 1.0)],
+    ),
+];
+
+/// The presets of the envelope follower.
+const FOLLOWER: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Fast duck",
+        &[("Attack", 0.001), ("Release", 0.08), ("Gain", 6.0)],
+    ),
+    ("Slow swell", &[("Attack", 0.2), ("Release", 1.0)]),
+];
+
+/// The presets of the step modulator.
+const STEP_MODULATOR: &[Preset] = &[
+    ("Init", &[]),
+    (
+        "Eighth gate",
+        &[("Sync", 6.0), ("Length", 2.0), ("Step 2", -1.0)],
+    ),
+    ("Smooth steps", &[("Glide", 0.5)]),
+];
+
+/// The presets of the random modulator.
+const RANDOM_MODULATOR: &[Preset] = &[
+    ("Init", &[]),
+    ("Sixteenth hold", &[("Sync", 8.0)]),
+    ("Slow drift", &[("Rate", 0.3), ("Smooth", 1.0)]),
+];
+
 /// The preset ID, the parameter list and the presets of each built-in device
 /// (the drum machine is in [`drum_presets`]).
 fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
@@ -629,6 +667,10 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         device(DeviceKind::NoteLength, LENGTH),
         device(DeviceKind::Velocity, VELOCITY),
         device(DeviceKind::Random, RANDOM),
+        device(DeviceKind::Lfo, LFO_MODULATOR),
+        device(DeviceKind::EnvelopeFollower, FOLLOWER),
+        device(DeviceKind::StepModulator, STEP_MODULATOR),
+        device(DeviceKind::RandomModulator, RANDOM_MODULATOR),
     ]
 }
 
@@ -708,6 +750,7 @@ fn all() -> Vec<PluginPreset> {
 /// Give a device model with the default values and the changes (parameter name, value).
 fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
     DeviceModel {
+        modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(id),
         kind,

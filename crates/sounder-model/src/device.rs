@@ -12,6 +12,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::automation::AutomationTarget;
 use crate::plugin::PluginRef;
 use crate::rack::RackModel;
 
@@ -93,11 +94,19 @@ pub enum DeviceKind {
     AudioRack,
     /// A rack of parallel MIDI effect chains. [`DeviceModel::rack`] has the chains.
     MidiRack,
+    /// A modulator: an LFO moves its targets (see [`DeviceModel::modulation`]).
+    Lfo,
+    /// A modulator: the level of the input or of the side-chain moves its targets.
+    EnvelopeFollower,
+    /// A modulator: a sequence of step values moves its targets.
+    StepModulator,
+    /// A modulator: random values move its targets.
+    RandomModulator,
 }
 
 impl DeviceKind {
-    /// All built-in audio effects, in the order of the menu.
-    pub const ALL: [Self; 23] = [
+    /// All built-in audio effects and the modulators, in the order of the menu.
+    pub const ALL: [Self; 27] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -121,6 +130,18 @@ impl DeviceKind {
         Self::Utility,
         Self::Spectrum,
         Self::Tuner,
+        Self::Lfo,
+        Self::EnvelopeFollower,
+        Self::StepModulator,
+        Self::RandomModulator,
+    ];
+
+    /// The modulators, in the order of the menu.
+    pub const MODULATORS: [Self; 4] = [
+        Self::Lfo,
+        Self::EnvelopeFollower,
+        Self::StepModulator,
+        Self::RandomModulator,
     ];
 
     /// All built-in MIDI effects, in the order of the menu.
@@ -143,8 +164,18 @@ impl DeviceKind {
     pub fn takes_sidechain(self) -> bool {
         matches!(
             self,
-            Self::Compressor | Self::Gate | Self::Glue | Self::Vocoder | Self::Plugin
+            Self::Compressor
+                | Self::Gate
+                | Self::Glue
+                | Self::Vocoder
+                | Self::Plugin
+                | Self::EnvelopeFollower
         )
+    }
+
+    /// Tell if the kind is a modulator: it lets the audio pass and moves its targets.
+    pub fn is_modulator(self) -> bool {
+        Self::MODULATORS.contains(&self)
     }
 
     /// Tell if the kind is a rack.
@@ -187,6 +218,10 @@ impl DeviceKind {
             Self::Random => "random",
             Self::AudioRack => "audiorack",
             Self::MidiRack => "midirack",
+            Self::Lfo => "lfo",
+            Self::EnvelopeFollower => "follower",
+            Self::StepModulator => "steps",
+            Self::RandomModulator => "randommod",
         }
     }
 
@@ -225,6 +260,10 @@ impl DeviceKind {
             Self::Random => "Random",
             Self::AudioRack => "Audio effect rack",
             Self::MidiRack => "MIDI effect rack",
+            Self::Lfo => "LFO",
+            Self::EnvelopeFollower => "Envelope follower",
+            Self::StepModulator => "Step modulator",
+            Self::RandomModulator => "Random modulator",
         }
     }
 
@@ -258,6 +297,36 @@ pub struct DeviceModel {
     /// The side-chain input of a device that takes one (see [`DeviceKind::takes_sidechain`]), or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidechain: Option<crate::routing::Sidechain>,
+    /// The targets of a modulator (see [`DeviceKind::is_modulator`]). Empty for other kinds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modulation: Vec<ModulationTarget>,
+}
+
+/// One target of a modulator: a parameter of the same channel and an amount.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModulationTarget {
+    /// The parameter: the volume, the pan, a send, a device or instrument
+    /// parameter, or a rack macro (a parameter of the rack device).
+    pub target: AutomationTarget,
+    /// The amount from -1 to 1: the part of the control range that the
+    /// modulator output 1 adds to the value.
+    pub amount: f32,
+}
+
+impl ModulationTarget {
+    /// The lowest and the highest amount.
+    pub const RANGE: (f32, f32) = (-1.0, 1.0);
+
+    /// Make a target with the amount clamped to [`Self::RANGE`]. A value that
+    /// is not finite gives 0.
+    pub fn new(target: AutomationTarget, amount: f32) -> Self {
+        let amount = if amount.is_finite() {
+            amount.clamp(Self::RANGE.0, Self::RANGE.1)
+        } else {
+            0.0
+        };
+        Self { target, amount }
+    }
 }
 
 impl DeviceModel {

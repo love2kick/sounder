@@ -1845,6 +1845,53 @@ Limits: a chain of an instrument rack can have only the synth or the classic
 synth (no sampler, no drum machine and no plugin instrument). The meters of the
 devices in an instrument rack do not show in the console `cpu` list.
 
+### Modulators
+
+A modulator moves knobs without automation lanes. It sits in the device chain
+of a track, a return track or the master, and the audio goes through it with
+no change. Four kinds, in the browser under "Audio effects":
+
+| Modulator          | Output                                                        |
+|--------------------|---------------------------------------------------------------|
+| LFO                | A wave: Shape, Rate (Hz) or Sync (a note value), Phase. Polarity "Unipolar" gives 0 to 1 instead of -1 to 1. |
+| Envelope follower  | The level of its input, or of its side-chain source, from 0 to 1. Gain, Attack, Release. |
+| Step modulator     | Up to 16 step values from -1 to 1. Sync or Rate gives the step length, Length the number of steps, Glide the slide to the next step. |
+| Random modulator   | A new random value at each cycle of Rate or Sync. Smooth "Glide" slides between the values. |
+
+A rate with a note value follows the tempo. While the transport plays, the
+modulator follows the song position.
+
+Connect a modulator to a knob:
+
+- Click "Map" in the modulator box. The knobs of the channel get a frame in
+  the color of the modulator. Click a knob: it becomes a target with the
+  amount 50 %. Esc or a second click on "Map" stops the map mode.
+- Or click "+ Target" in the modulator box and select a parameter: the
+  volume, the pan, a send, a knob of a device or of the instrument, or a
+  rack macro.
+
+Each target has an amount slider from -100 % to 100 %: the part of the knob
+range that the full output moves. A negative amount moves the knob the other
+way. ✕ removes the target. A knob with a target shows a ring in the color of
+the modulator (the range) and a dot (the value now). The knob itself keeps
+its value: modulation does not change the project, and the unsaved mark does
+not come from it. More modulators on one knob add their movements.
+
+The modulation adds to the value of the knob, or to the value of its
+automation lane while the lane plays. The volume moves on its dB scale, a
+frequency on its log scale. The value stays in the range of the knob.
+
+A side-chain without a compressor: put an envelope follower on the bass
+track, set its side-chain (right-click the title → Side-chain) to the drum
+track, add the target Volume with a negative amount.
+
+A bypassed modulator gives 0: its targets go back to their values.
+
+Limits: a modulator moves only parameters of its own channel. A modulator
+inside a rack chain does not run: put it in the chain of the track. The mute
+and the crossfader cannot be modulated. A target of a removed device shows
+"(gone)" and has no effect.
+
 ### Play an instrument
 
 The instrument box of a MIDI track has two rows under its title:
@@ -3112,6 +3159,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
 | `automation_read`, `automation_write` | Read and write automation points. |
+| `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
 | `render` | Render the song, a bar range or the session clips, and analyze the result. Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file. |
 | `screenshot` | Give a picture of the window (only with the window). |
@@ -3168,7 +3216,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 39 tools.
+   `sounder` shows as connected with 40 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

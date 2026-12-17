@@ -69,6 +69,7 @@ fn device(host: &mut PluginHost, id: u32, plugin_id: &str, isolated: bool) -> De
         .expect("the plugin describes itself");
     plugin.isolated = isolated;
     DeviceModel {
+        modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(id),
         kind: DeviceKind::Plugin,

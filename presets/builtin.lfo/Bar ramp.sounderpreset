@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.lfo",
+    name: "Bar ramp",
+    state: Some("U3luYyA9IDMKU2hhcGUgPSAyClBvbGFyaXR5ID0gMQo="),
+)

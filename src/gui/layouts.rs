@@ -174,6 +174,23 @@ const VELOCITY: Layout = &[("", &["Out low", "Out high", "Random"])];
 
 const RANDOM: Layout = &[("", &["Chance", "Range", "Direction"])];
 
+const LFO: Layout = &[("", &["Shape", "Rate", "Sync", "Phase", "Polarity"])];
+
+const FOLLOWER: Layout = &[("", &["Gain", "Attack", "Release"])];
+
+const STEP_MODULATOR: Layout = &[
+    ("Rate", &["Sync", "Rate", "Length", "Glide"]),
+    (
+        "Steps",
+        &[
+            "Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8",
+            "Step 9", "Step 10", "Step 11", "Step 12", "Step 13", "Step 14", "Step 15", "Step 16",
+        ],
+    ),
+];
+
+const RANDOM_MODULATOR: Layout = &[("", &["Rate", "Sync", "Smooth"])];
+
 const SYNTH: Layout = &[
     ("Oscillator", &["Wave", "Detune", "Osc 2"]),
     (
@@ -254,6 +271,10 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Velocity => VELOCITY,
         DeviceKind::Random => RANDOM,
         DeviceKind::AudioRack | DeviceKind::MidiRack => RACK,
+        DeviceKind::Lfo => LFO,
+        DeviceKind::EnvelopeFollower => FOLLOWER,
+        DeviceKind::StepModulator => STEP_MODULATOR,
+        DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Plugin => return None,
     })
 }
@@ -291,6 +312,10 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::Velocity => &["Out low", "Out high", "Random"],
         DeviceKind::Random => &["Chance", "Range"],
         DeviceKind::AudioRack | DeviceKind::MidiRack => &["Macro 1", "Macro 2", "Macro 3"],
+        DeviceKind::Lfo => &["Shape", "Rate", "Sync"],
+        DeviceKind::EnvelopeFollower => &["Gain", "Attack", "Release"],
+        DeviceKind::StepModulator => &["Sync", "Length", "Glide"],
+        DeviceKind::RandomModulator => &["Rate", "Sync", "Smooth"],
         DeviceKind::Spectrum | DeviceKind::Plugin => &[],
     }
 }

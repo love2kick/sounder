@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.follower",
+    name: "Slow swell",
+    state: Some("QXR0YWNrID0gMC4yClJlbGVhc2UgPSAxCg=="),
+)

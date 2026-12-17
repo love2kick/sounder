@@ -322,6 +322,21 @@ pub struct AutomationArgs {
     pub replace: bool,
 }
 
+/// The input of `modulation_set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModulationArgs {
+    /// The modulator: the number of a device of the kind LFO, envelope follower,
+    /// step modulator or random modulator.
+    pub device: u32,
+    /// The target on the channel of the modulator: `volume`, `pan`, `send:r1`,
+    /// `d3:2` (device 3, parameter 2, also a rack macro) or `inst:4` (instrument parameter 4).
+    pub target: String,
+    /// The amount from -1 to 1: the part of the knob range that the full output
+    /// moves. Leave it out to remove the target.
+    pub amount: Option<f64>,
+}
+
 /// What a render plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -813,6 +828,10 @@ pub fn definitions() -> Vec<Tool> {
         tool::<ParamSetArgs>(
             "param_set",
             "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
+        ),
+        tool::<ModulationArgs>(
+            "modulation_set",
+            "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device.",
         ),
         tool::<AutomationArgs>(
             "automation_read",

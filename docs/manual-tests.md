@@ -863,6 +863,40 @@ Expected: no drift against the external metronome, and no click at the loop wrap
 
 Result: date ____ · pass / fail · note ____
 
+### L-015 Modulators
+
+Source: phase 69.
+
+Done by: automatic in part. `map_mode_of_a_modulator_connects_the_clicked_knob` (window test)
+does the map gesture of step 2 on a filter. `an_lfo_moves_the_cutoff_of_a_synth` and
+`an_envelope_follower_on_the_drums_ducks_the_bass` in
+`crates/sounder-engine/tests/modulation.rs` render the setups of steps 2 and 5 offline. A
+person does the other steps and listens.
+
+1. Make a MIDI track with "Synth (classic)" and a clip with long notes. Add an LFO from the
+   browser (Audio effects → LFO) to the track. Set Sync to 1/4.
+2. In the LFO box, click "Map", then click the Cutoff knob of the synth. Play the clip.
+3. Move the amount slider of the target from 50 % to -50 % and back. Press Ctrl+Z.
+4. Make an audio track with a bass loop and an audio track with a drum loop. Add an
+   envelope follower to the bass track. Right-click its title → Side-chain → the drum track.
+5. Click "+ Target" → Volume in the follower box. Set the amount to -60 %. Play both.
+6. Turn the follower off with its power button. Remove the drum track.
+
+Expected:
+
+- Step 2: the knobs of the track get a frame in the color of the LFO, and the Cutoff knob
+  gets a ring in the same color with a dot that moves with the LFO. The filter opens and
+  closes on each quarter note. The Cutoff value of the knob does not move.
+- Step 3: a negative amount moves the filter the other way. One Ctrl+Z takes back the
+  whole drag of the slider.
+- Step 5: the bass gets quieter on each drum hit and comes back after it (a side-chain
+  without a compressor). No click at the start or the end of a duck.
+- Step 6: the bass plays at its fader level. With the drum track gone, the follower follows
+  the bass itself.
+- The project does not get the unsaved mark while the transport plays and nothing changes.
+
+Result: date ____ · pass / fail · note ____
+
 ## A: Audio hardware
 
 ### A-001 Real-time priority and worker threads

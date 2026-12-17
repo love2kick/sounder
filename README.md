@@ -939,6 +939,30 @@ the test program `sounder-plugin-host`.
 - `Command::TrackNote` plays a note on the instrument of one track: the
   piano roll uses it to play the notes that the user clicks.
 
+### Modulators in the engine
+
+- A modulator (`DeviceKind::Lfo`, `EnvelopeFollower`, `StepModulator`,
+  `RandomModulator`, DSP in `sounder_dsp::modulator`) is a device of the chain
+  that lets the audio pass. Each frame it makes an output value, and
+  `Device::modulation` gives it (`None` for other devices). The envelope
+  follower takes the side-chain input when the device has one.
+- `DeviceModel::modulation` keeps the targets: an `AutomationTarget` of the
+  same channel and an amount from -1 to 1. Project format 12.
+- The compiler (`automation::compile_mods`) makes one `ModNode` for each
+  target of the modulators at the top level of a chain: the graph target, the
+  control scale (dB for the volume and the sends, -1 to 1 for the pan, the
+  `ParamInfo` scale for a knob) and the sources with their amounts.
+- At each automation read, after the lanes, `TrackNode::modulate` sets each
+  target to its base value plus the sum of output × amount on the control
+  scale, clamped to the range. The base value is the value of the lane that
+  plays, else the value of the model (`DeviceChain::param`, the strip and the
+  send targets): a knob change by the user moves the base at once. Return
+  tracks and the master do the same in `read_channel_automation`.
+- A bypassed modulator gives 0. The model never changes: no undo step and no
+  unsaved mark come from the modulation. The device meter of a modulator
+  carries its output to the window (`DeviceStatus::display`) for the rings
+  on the knobs.
+
 ### Warp
 
 - `sounder_dsp::warp::render` makes the audio of a clip for the project
@@ -1100,6 +1124,10 @@ the test program `sounder-plugin-host`.
   `warp_mode`, `markers`, `transpose` in the slot). A slot of an older file
   has no warp. The undo history keeps the transport values that the user set
   (`Project::transport`): the file keeps the transport in its own part.
+- Version 12 (phase 69) adds the modulator kinds (`Lfo`, `EnvelopeFollower`,
+  `StepModulator`, `RandomModulator`) and the targets of a modulator
+  (`modulation` of the device: a target and an amount). A device of an older
+  file has no targets. A version 11 build cannot open a version 12 file.
 
 ### Offline render and export
 

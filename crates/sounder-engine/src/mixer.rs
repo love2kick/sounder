@@ -101,6 +101,16 @@ impl ChannelStrip {
         }
     }
 
+    /// The volume of the model (linear gain), without automation.
+    pub(crate) fn model_volume(&self) -> f32 {
+        self.volume.target()
+    }
+
+    /// The pan of the model, without automation.
+    pub(crate) fn model_pan(&self) -> f32 {
+        self.pan.target()
+    }
+
     /// Set the automated volume (linear gain), or end the volume automation (`None`).
     pub(crate) fn automate_volume(&mut self, value: Option<f32>) {
         match value {

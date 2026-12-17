@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.randommod",
+    name: "Slow drift",
+    state: Some("UmF0ZSA9IDAuMwpTbW9vdGggPSAxCg=="),
+)
