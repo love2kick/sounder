@@ -754,4 +754,62 @@ mod tests {
         assert_eq!(sanitize("Lead 1/2"), "Lead_1_2");
         assert_eq!(sanitize(""), "track");
     }
+
+    #[test]
+    fn ctrl_click_solo_keeps_one_track_and_a_second_click_ends_it() {
+        use sounder_engine::ChannelParam;
+
+        use crate::controller::{NewTrack, offline_controller};
+
+        let mut controller = offline_controller();
+        let tracks: Vec<TrackId> = (0..3)
+            .map(|_| controller.add_track(NewTrack::Midi(None), None).unwrap())
+            .collect();
+        let ret = controller.add_return("");
+        let solo = |c: &Controller, t: TrackId| c.project().track(t).unwrap().channel.solo;
+        for track in &tracks[..2] {
+            controller
+                .set_channel(ChannelTarget::Track(*track), ChannelParam::Solo(true))
+                .unwrap();
+        }
+        controller
+            .set_channel(ChannelTarget::Return(ret), ChannelParam::Solo(true))
+            .unwrap();
+        let steps = controller.history_depth();
+        controller
+            .solo_exclusive(ChannelTarget::Track(tracks[2]))
+            .unwrap();
+        assert_eq!(controller.history_depth(), steps + 1);
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| solo(&controller, *t))
+                .collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        assert!(
+            controller.project().returns()[0].channel.solo,
+            "the return tracks are a separate group"
+        );
+        controller
+            .solo_exclusive(ChannelTarget::Track(tracks[2]))
+            .unwrap();
+        assert!(!solo(&controller, tracks[2]), "the only solo goes off");
+        assert!(controller.solo_exclusive(ChannelTarget::Master).is_err());
+    }
+
+    #[test]
+    fn solo_safe_of_a_return_track_is_an_undo_step() {
+        use sounder_engine::ReturnId;
+
+        use crate::controller::offline_controller;
+
+        let mut controller = offline_controller();
+        let ret = controller.add_return("");
+        controller.set_solo_safe(ret, true).unwrap();
+        assert!(controller.project().returns()[0].channel.solo_safe);
+        assert_eq!(controller.undo().unwrap(), "Solo safe");
+        assert!(!controller.project().returns()[0].channel.solo_safe);
+        assert!(controller.set_solo_safe(ReturnId(99), true).is_err());
+    }
 }

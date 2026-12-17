@@ -2641,6 +2641,37 @@ mod tests {
         assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.125).abs() < 1e-6);
     }
 
+    #[test]
+    fn a_solo_safe_return_plays_while_another_return_is_soloed() {
+        let mut project = Project::new();
+        let a = add_constant_track(&mut project, 0.25, 0.0);
+        let b = add_constant_track(&mut project, 0.125, 0.0);
+        for track in [a, b] {
+            project
+                .channel_mut(ChannelTarget::Track(track))
+                .unwrap()
+                .volume = 0.0;
+        }
+        let first = project.add_return("A");
+        let second = project.add_return("B");
+        project.set_send(a, first, 1.0, true);
+        project.set_send(b, second, 1.0, true);
+        let mut graph = compile(&project, RATE);
+        graph.set_channel(ChannelTarget::Return(first), ChannelParam::Solo(true));
+        // Return B is silent: return A has the solo.
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.25).abs() < 1e-6);
+        project
+            .channel_mut(ChannelTarget::Return(second))
+            .unwrap()
+            .solo_safe = true;
+        project
+            .channel_mut(ChannelTarget::Return(first))
+            .unwrap()
+            .solo = true;
+        let mut graph = compile(&project, RATE);
+        assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.375).abs() < 1e-6);
+    }
+
     /// Add a compressor with a lookahead of `frames` frames that does not compress.
     fn add_lookahead(project: &mut Project, target: ChannelTarget, frames: u32) -> DeviceId {
         use sounder_dsp::effects::compressor;

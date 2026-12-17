@@ -471,6 +471,22 @@ pub enum Action {
     DuplicateClips(Vec<ClipId>),
     /// Move timeline clips by ticks and track rows.
     MoveClips(Vec<ClipId>, f64, isize),
+    /// Move timeline clips on their tracks by ticks (the nudge keys). With
+    /// `true` ("Ripple"), the later clips of their tracks move with them.
+    NudgeClips(Vec<ClipId>, f64, bool),
+    /// Remove timeline clips and close their gaps on their tracks ("Ripple").
+    RippleDeleteClips(Vec<ClipId>),
+    /// Move timeline clips by ticks on their tracks, with the later clips of
+    /// their tracks ("Ripple").
+    RippleMoveClips(Vec<ClipId>, f64),
+    /// Play the audio under the pointer of a scrub of the ruler (ticks).
+    Scrub(f64),
+    /// End a scrub of the ruler.
+    ScrubEnd,
+    /// Solo one channel only: the other channels of its group lose the solo.
+    SoloExclusive(ChannelTarget),
+    /// Turn "solo safe" of a return track on or off.
+    SoloSafe(ReturnId, bool),
     /// Turn the automation recording on or off.
     AutomationWrite(bool),
     /// Use the latch mode (`true`) or the touch mode for the automation recording.
@@ -552,6 +568,12 @@ pub fn undo_text(project: &sounder_model::Project, action: &Action) -> Option<St
         Action::DeleteClips(clips) if clips.len() == 1 => "Clip deleted.".to_owned(),
         Action::DeleteClips(clips) if !clips.is_empty() => {
             format!("{} clips deleted.", clips.len())
+        }
+        Action::RippleDeleteClips(clips) if clips.len() == 1 => {
+            "Clip deleted, the gap is closed.".to_owned()
+        }
+        Action::RippleDeleteClips(clips) if !clips.is_empty() => {
+            format!("{} clips deleted, the gaps are closed.", clips.len())
         }
         Action::SetInstrument(track, choice) => {
             let old = project
@@ -666,6 +688,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
                 controller.duplicate_range(&tracks, start, end)?;
             }
             RangeEdit::InsertTime => controller.insert_time(&tracks, start, end - start),
+            RangeEdit::DeleteTime => {
+                controller.delete_time(start, end);
+            }
         },
         Action::DeleteClip(id) => controller.delete_clip(id)?,
         Action::ClipLoop(id, length) => controller.set_clip_loop(id, length)?,
@@ -987,6 +1012,17 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.commit_groove(index, clip, amounts)?;
         }
         Action::DeleteClips(clips) => controller.delete_clips(&clips),
+        Action::NudgeClips(clips, ticks, ripple) => {
+            controller.nudge_clips(&clips, ticks, ripple);
+        }
+        Action::RippleDeleteClips(clips) => controller.ripple_delete_clips(&clips),
+        Action::RippleMoveClips(clips, ticks) => controller.ripple_move_clips(&clips, ticks)?,
+        Action::Scrub(ticks) => {
+            controller.scrub(ticks);
+        }
+        Action::ScrubEnd => controller.end_scrub(),
+        Action::SoloExclusive(target) => controller.solo_exclusive(target)?,
+        Action::SoloSafe(id, safe) => controller.set_solo_safe(id, safe)?,
         Action::DuplicateClips(clips) => {
             controller.duplicate_clips(&clips);
         }
@@ -1154,6 +1190,10 @@ pub enum RangeEdit {
     Duplicate,
     /// Insert silence of the range length at the range start.
     InsertTime,
+    /// Delete the time of the range on all tracks and close the gap: the
+    /// later clips, automation points, locators and tempo points move
+    /// earlier. The tracks of the range do not matter.
+    DeleteTime,
 }
 
 /// An audio clip edit, a take edit or a recording setting. See the

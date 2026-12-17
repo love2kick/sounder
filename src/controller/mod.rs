@@ -585,6 +585,22 @@ impl Controller {
         self.send(Command::Locate(ticks.max(0.0)));
     }
 
+    /// Play the audio at `ticks` for a short time: a scrub of the ruler.
+    /// While the transport plays, the play position jumps there. Give `false`
+    /// during an arrangement recording: a scrub must not record.
+    pub fn scrub(&mut self, ticks: f64) -> bool {
+        if self.is_arrangement_recording() || !ticks.is_finite() {
+            return false;
+        }
+        self.send(Command::Scrub(ticks.max(0.0)));
+        true
+    }
+
+    /// End a scrub: the sound of the scrub stops at once.
+    pub fn end_scrub(&mut self) {
+        self.send(Command::ScrubEnd);
+    }
+
     /// Set the tempo in BPM as an edit of the user: one undo step. The
     /// changes of a drag of the tempo field merge into one step.
     pub fn set_tempo(&mut self, bpm: f64) {
@@ -846,6 +862,78 @@ impl Controller {
         if let Some((automation, value)) = automation {
             self.touch_parameter(target, automation, value);
         }
+        Ok(())
+    }
+
+    /// Solo one channel only: the other tracks (for a track) or the other
+    /// return tracks (for a return track) lose their solo, in one undo step.
+    /// If the channel is the only soloed channel, its solo goes off.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the channel does not exist, or for the master track.
+    pub fn solo_exclusive(&mut self, target: ChannelTarget) -> Result<(), String> {
+        let group: Vec<ChannelTarget> = match target {
+            ChannelTarget::Track(_) => self
+                .project
+                .tracks()
+                .iter()
+                .map(|t| ChannelTarget::Track(t.id))
+                .collect(),
+            ChannelTarget::Return(_) => self
+                .project
+                .returns()
+                .iter()
+                .map(|r| ChannelTarget::Return(r.id))
+                .collect(),
+            ChannelTarget::Master => return Err("The master track has no solo.".into()),
+        };
+        if !group.contains(&target) {
+            return Err(format!("Channel {target} is gone. Select another track."));
+        }
+        let soloed = |c: &Self, t: ChannelTarget| c.project.channel(t).is_some_and(|m| m.solo);
+        let only = soloed(self, target)
+            && group
+                .iter()
+                .all(|other| *other == target || !soloed(self, *other));
+        let changes: Vec<(ChannelTarget, bool)> = group
+            .iter()
+            .map(|other| (*other, *other == target && !only))
+            .filter(|(other, solo)| soloed(self, *other) != *solo)
+            .collect();
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.checkpoint("Solo", None);
+        for (channel, solo) in changes {
+            if let Some(model) = self.project.channel_mut(channel) {
+                model.solo = solo;
+            }
+            self.send(Command::SetChannel(channel, ChannelParam::Solo(solo)));
+        }
+        Ok(())
+    }
+
+    /// Turn "solo safe" of a return track on or off: a solo safe return
+    /// track plays while other return tracks are soloed.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the return track does not exist.
+    pub fn set_solo_safe(&mut self, id: ReturnId, safe: bool) -> Result<(), String> {
+        let target = ChannelTarget::Return(id);
+        let channel = self
+            .project
+            .channel(target)
+            .ok_or_else(|| format!("Return track {id} is gone. Select another return track."))?;
+        if channel.solo_safe == safe {
+            return Ok(());
+        }
+        self.checkpoint("Solo safe", None);
+        if let Some(model) = self.project.channel_mut(target) {
+            model.solo_safe = safe;
+        }
+        self.rebuild_graph();
         Ok(())
     }
 

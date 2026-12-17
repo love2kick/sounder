@@ -723,6 +723,7 @@ Toolbar, from left to right:
 | Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
 | Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
 | ✏ Draw           | Draw mode: a drag on an automation lane draws points on the grid. |
+| Ripple           | A clip delete closes the gap on its track, and a clip move moves the later clips of its track. |
 | Groove           | The groove pool: add, extract and commit grooves (see below).  |
 | ↶ Undo, ↷ Redo   | Undo or redo an edit. Hold the pointer on the button to see the edit. |
 | Selected clip    | Split, Duplicate, Delete, Loop and Warp for the selected clip.  |
@@ -734,6 +735,16 @@ Mouse:
   to trim it. The positions snap to the grid.
 - Click the ruler to go to a position. Drag on the ruler to set the loop range
   in full bars (this turns the loop on).
+- Shift+drag on the ruler to scrub: the audio under the pointer plays for a
+  short time after each move. A slow drag plays on, a fast drag jumps. The
+  play position stays at the last place. While the transport plays, a scrub
+  moves the play position. A scrub does not work during an arrangement
+  recording.
+- The overview strip above the ruler shows the clips of all tracks of the
+  full song in small rows, the visible range as a frame and the play head.
+  Drag the frame to move the view. Drag the left or the right edge of the
+  frame to zoom. Click outside the frame to show that place. Right-click the
+  strip to hide it. The ruler menu ("Overview of the song") shows it again.
 - Ctrl+click a clip to add it to the selection. A drag, Delete and Ctrl+D act
   on all selected clips. Shift+click a clip to select all clips from the
   selected clip to this clip on the same track.
@@ -743,6 +754,12 @@ Mouse:
   them, Ctrl+D puts a copy of the range directly after it. Esc clears the
   selection.
 - Ctrl+drag on an empty part of the tracks to select the clips in a box.
+- "Ripple" in the toolbar: Delete (the key, the button or the clip menu)
+  removes the selected clips and moves the later clips of their tracks
+  earlier, so no gap stays. A drag of clips on their tracks moves the later
+  clips of the tracks by the same distance. Other tracks do not change.
+- Click "S" in a track header to solo the track. Ctrl+click "S" to solo this
+  track only: the other tracks lose their solo. Ctrl+click again to end it.
 - Click an empty part of a track to set the insert marker: a thin line in the
   track and a small triangle in the ruler. Paste and Insert use it.
 - Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
@@ -767,6 +784,8 @@ Keys (when no text field has the focus):
 | Ctrl+V          | Paste at the insert marker: after the last clicked clip, or at the last click on an empty part of a track. Without a click, at the play position. The clips of the first copied track go to the selected track, the other clips to the tracks below it. The copy is selected, and the next paste goes after it. A MIDI clip needs a MIDI track, an audio clip an audio track: else a message tells what to select. |
 | Insert          | Put a new MIDI clip at the insert marker of the selected MIDI track. |
 | Shift+Insert    | Insert silence: the length of the time selection at its start, or one bar at the insert marker of the selected track. The later clips, the clips of the take lanes and the automation points move, a clip over the place is cut. |
+| Ctrl+Delete     | Delete time: remove the time selection on all tracks and close the gap. The later clips, the take lanes, the automation of the tracks, the return tracks and the master, the locators, the tempo points and the time signature changes move earlier. Also in the ruler menu: "Delete time (close the gap)". |
+| Alt+Left, Alt+Right | Move the selected clips by one grid step (one 1/16 note with Snap off). With Shift: one bar. The first clip stops at the start. Fast nudges of one selection give one undo step. With "Ripple" on, the later clips of their tracks move too. |
 | Esc             | Clear the clip selection and the time selection.               |
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
@@ -968,6 +987,11 @@ controls of a strip.
 - A soloed track silences the tracks without solo. A soloed return track
   silences the return tracks without solo. A track solo does not silence the
   return tracks.
+- Ctrl+click "S" solos one channel only: the other tracks (or the other
+  return tracks) lose their solo, in one undo step.
+- Solo safe: right-click "S" of a return track (or its strip) and turn on
+  "Solo safe". The return track then plays while other return tracks are
+  soloed. Its button shows "S safe".
 - A post-fader send takes the signal after volume, pan, mute and solo. A
   pre-fader send takes the signal before them. Thus a muted track still feeds
   its pre-fader sends.

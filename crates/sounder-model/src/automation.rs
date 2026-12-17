@@ -305,6 +305,41 @@ impl Envelope {
         }
     }
 
+    /// Delete the time from `start` to `end` ticks: the points in the range
+    /// go, and the later points move `end - start` ticks earlier. Give `true`
+    /// if a point changed.
+    ///
+    /// The value at `start` stays for the curve before the cut, and the value
+    /// at `end` follows one tick later for the curve after the cut.
+    pub fn delete_time(&mut self, start: f64, end: f64) -> bool {
+        let length = end - start;
+        let first = self
+            .points
+            .partition_point(|p| p.tick < start - POINT_EPSILON);
+        if first == self.points.len() || length <= 0.0 {
+            return false;
+        }
+        let before = (first > 0).then(|| self.value_at(start, false)).flatten();
+        let after = self
+            .points
+            .last()
+            .filter(|p| p.tick > end + POINT_EPSILON)
+            .and_then(|_| self.value_at(end, false));
+        self.points
+            .retain(|p| p.tick < start - POINT_EPSILON || p.tick > end + POINT_EPSILON);
+        for point in &mut self.points[first..] {
+            point.tick -= length;
+        }
+        if let Some(value) = before {
+            self.insert(AutomationPoint::new(start, value));
+        }
+        if let Some(value) = after.filter(|v| Some(*v) != before) {
+            let tick = if before.is_some() { start + 1.0 } else { start };
+            self.insert(AutomationPoint::new(tick, value));
+        }
+        true
+    }
+
     /// Give the value at `tick`, or `None` for an empty envelope.
     ///
     /// Before the first point, the value is the first value. After the last
@@ -523,6 +558,29 @@ mod tests {
         // Nothing after the position: no change.
         envelope.insert_time(300.0, 50.0);
         assert_eq!(envelope.points().len(), 3);
+    }
+
+    #[test]
+    fn delete_time_removes_the_range_and_keeps_both_values_at_the_cut() {
+        let mut envelope = Envelope::new(vec![
+            point(0.0, 0.0),
+            point(100.0, 1.0),
+            point(200.0, 0.0),
+            point(400.0, 1.0),
+        ]);
+        assert!(envelope.delete_time(50.0, 250.0));
+        assert_eq!(
+            envelope.points(),
+            [
+                point(0.0, 0.0),
+                point(50.0, 0.5),
+                point(51.0, 0.25),
+                point(200.0, 1.0)
+            ]
+        );
+        // Nothing after the range start: no change.
+        assert!(!envelope.delete_time(500.0, 600.0));
+        assert_eq!(envelope.points().len(), 4);
     }
 
     #[test]

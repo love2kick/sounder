@@ -10,7 +10,7 @@ use eframe::egui::{
     Slider, Ui, Vec2, vec2,
 };
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, TrackId};
+use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, ReturnId, TrackId};
 use sounder_model::{
     AutomationOwner, AutomationTarget, ChannelModel, ReturnModel, TimelineContent, TrackModel,
 };
@@ -477,13 +477,35 @@ fn channel_controls(
         }
         learn_menu(&response, controller, LearnTarget::Mute(target), actions);
         if has_solo {
-            let response = ui
-                .add(Button::new("S").selected(channel.solo))
-                .hint("Solo. Right-click for MIDI learn.");
+            let text = if channel.solo_safe { "S safe" } else { "S" };
+            let response =
+                ui.add(Button::new(text).selected(channel.solo))
+                    .hint(if channel.solo_safe {
+                        "Solo. Solo safe: plays while other return tracks are soloed. \
+                     Ctrl+click: solo this channel only. Right-click: solo safe, MIDI learn."
+                    } else {
+                        "Solo. Ctrl+click: solo this channel only. Right-click for MIDI learn."
+                    });
             if response.clicked() {
-                actions.push(Action::Channel(target, ChannelParam::Solo(!channel.solo)));
+                actions.push(if ui.input(|i| i.modifiers.command) {
+                    Action::SoloExclusive(target)
+                } else {
+                    Action::Channel(target, ChannelParam::Solo(!channel.solo))
+                });
             }
-            learn_menu(&response, controller, LearnTarget::Solo(target), actions);
+            response.context_menu(|ui| {
+                if let ChannelTarget::Return(id) = target {
+                    solo_safe_item(ui, id, channel.solo_safe, actions);
+                    ui.separator();
+                }
+                super::session::learn_items(
+                    ui,
+                    controller,
+                    LearnTarget::Solo(target),
+                    "MIDI learn",
+                    actions,
+                );
+            });
         }
     });
     ui.horizontal(|ui| {
@@ -505,6 +527,19 @@ fn channel_controls(
         stereo_meter(ui, &sides, FADER_HEIGHT);
     });
     ui.label(db_text(auto_volume.unwrap_or(channel.volume)));
+}
+
+/// Show the item that turns "solo safe" of a return track on or off.
+pub fn solo_safe_item(ui: &mut Ui, id: ReturnId, safe: bool, actions: &mut Vec<Action>) {
+    let mut checked = safe;
+    if ui
+        .checkbox(&mut checked, "Solo safe")
+        .hint("The return track plays while other return tracks are soloed")
+        .clicked()
+    {
+        actions.push(Action::SoloSafe(id, checked));
+        ui.close();
+    }
 }
 
 /// Add a context menu with MIDI learn and key mapping to a control.

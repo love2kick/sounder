@@ -79,6 +79,12 @@ Quick start:
   range (Shift: more tracks). Ctrl+C, Ctrl+X, Ctrl+D and Delete act on the
   range or on the selected clips. Ctrl+V pastes at the insert marker, and
   "Clipboard: …" in the status bar shows the copy.
+- The overview strip above the ruler shows the full song: drag its frame to
+  move the view, drag a frame edge to zoom. Shift and a drag on the ruler
+  scrub (the audio under the pointer plays). Alt+Left and Alt+Right move the
+  selected clips by one grid step (Shift: one bar). Ctrl+Delete deletes the
+  time selection on all tracks and closes the gap. "Ripple" makes a clip
+  delete or move close the gap on its track. Ctrl+click on S solos one track.
 - The browser at the left (Ctrl+Alt+B, search with Ctrl+F) has all
   instruments, effects, plugins, presets, drum kits and samples. Double-click
   an item or drag it to a track, a chain, a slot or a pad. Add your sample
@@ -921,6 +927,16 @@ the test program `sounder-plugin-host`.
 - Changes that are not edits of the user (the audio of an import for a new
   sample rate, a warp render, the clips of the demo) go into the current
   project and into all states of the history.
+- "Delete time" (`Project::delete_time`) cuts a range out of the full song:
+  the clips and take lanes of all tracks, the automation of the tracks, the
+  return tracks and the master, the locators, the tempo points and the time
+  signature changes. The automation of session slots stays, because it is
+  relative to its clip. A ripple delete or move of clips changes only the
+  clips of their tracks.
+- A scrub (`Command::Scrub`) plays the transport for 0.12 s after each
+  pointer move. The block status does not count it as a play: no loudness,
+  no resample recording, no metronome and no MIDI clock start. The controller
+  refuses a scrub during an arrangement recording.
 
 ### Automation in the engine
 
@@ -1145,6 +1161,10 @@ the test program `sounder-plugin-host`.
   `StepModulator`, `RandomModulator`) and the targets of a modulator
   (`modulation` of the device: a target and an amount). A device of an older
   file has no targets. A version 11 build cannot open a version 12 file.
+- Version 13 (phase 71) adds `solo_safe` of a mixer channel: a solo safe
+  return track plays while other return tracks are soloed. A channel of an
+  older file is not solo safe. A version 12 build cannot open a version 13
+  file.
 
 ### Offline render and export
 

@@ -75,6 +75,8 @@ pub(crate) struct ChannelStrip {
     activity: SmoothedValue,
     mute: bool,
     solo: bool,
+    /// Tells if the channel plays while other channels of its group are soloed.
+    solo_safe: bool,
     /// The length of a value ramp in frames.
     ramp: u32,
     auto_volume: Option<Automated>,
@@ -93,6 +95,7 @@ impl ChannelStrip {
             activity: SmoothedValue::new(if model.mute { 0.0 } else { 1.0 }, mute_ramp),
             mute: model.mute,
             solo: model.solo,
+            solo_safe: model.solo_safe,
             ramp: value_ramp,
             auto_volume: None,
             auto_pan: None,
@@ -183,7 +186,7 @@ impl ChannelStrip {
     /// Start a fade if mute or solo changed. `solo_active` tells if any channel
     /// in the same group (tracks or returns) is soloed.
     pub(crate) fn update_activity(&mut self, solo_active: bool) {
-        self.update_activity_kept(solo_active, self.solo);
+        self.update_activity_kept(solo_active, self.solo || self.solo_safe);
     }
 
     /// Start a fade if mute or solo changed. `kept` tells if the channel

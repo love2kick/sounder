@@ -757,3 +757,95 @@ fn agent_window_tools_find_click_press_and_drag() {
     );
     assert!(matches!(missing, Answer::Error(text) if text.contains("ui_find")));
 }
+
+/// Phase 71: a drag in the frame of the overview strip moves the view.
+#[test]
+fn a_drag_on_the_overview_moves_the_arrangement_view() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let (strip, scroll) = harness.state().arrangement.overview_state();
+    assert!(strip.is_positive(), "the overview shows");
+    assert_eq!(scroll, 0.0);
+    // The frame of the view starts at the left end: press inside it.
+    let from = Pos2::new(strip.left() + 30.0, strip.center().y);
+    drag(&mut harness, from, from + egui::vec2(150.0, 0.0));
+    let (_, scroll) = harness.state().arrangement.overview_state();
+    assert!(scroll > 960.0, "the view moved to tick {scroll}");
+    assert!(!harness.state().arrangement.follow());
+}
+
+/// Phase 71: Alt+Right moves the selected clip by one grid step, Alt+Shift+Left
+/// by one bar, and Ctrl+Z takes both nudges back in one step.
+#[test]
+fn alt_arrow_keys_nudge_the_selected_clip() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let id = ClipId(11);
+    let start = |h: &Harness<'static, SounderApp>| {
+        controller(h)
+            .project()
+            .clip(id)
+            .expect("the clip exists")
+            .1
+            .start()
+    };
+    let before = start(&harness);
+    let rect = timeline_clip(&harness, id);
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::ALT);
+    assert_eq!(
+        start(&harness),
+        before + 960.0,
+        "one quarter note (the snap)"
+    );
+    press_key(
+        &mut harness,
+        Key::ArrowRight,
+        Modifiers::ALT | Modifiers::SHIFT,
+    );
+    assert_eq!(start(&harness), before + 960.0 + 3_840.0, "one bar");
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(start(&harness), before);
+}
+
+/// Phase 71: Ctrl+click on the S button of a track solos this track only.
+#[test]
+fn ctrl_click_on_solo_solos_one_track_only() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let tracks: Vec<TrackId> = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .take(3)
+        .map(|t| t.id)
+        .collect();
+    let solo_button = |h: &Harness<'static, SounderApp>, track: TrackId| {
+        let row = h
+            .state()
+            .arrangement
+            .timeline_rect(track, 0.0, 1.0)
+            .expect("the track shows");
+        rects_of(h, "S")
+            .into_iter()
+            .find(|r| row.y_range().contains(r.center().y) && r.right() <= row.left())
+            .expect("the track header has a solo button")
+    };
+    for track in &tracks[..2] {
+        let button = solo_button(&harness, *track);
+        click_at(&mut harness, button.center(), Modifiers::NONE);
+    }
+    let soloed = |h: &Harness<'static, SounderApp>| -> Vec<bool> {
+        tracks
+            .iter()
+            .map(|t| controller(h).project().track(*t).unwrap().channel.solo)
+            .collect()
+    };
+    assert_eq!(soloed(&harness), [true, true, false]);
+    let button = solo_button(&harness, tracks[2]);
+    click_at(&mut harness, button.center(), Modifiers::COMMAND);
+    assert_eq!(soloed(&harness), [false, false, true]);
+}

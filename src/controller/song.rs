@@ -539,6 +539,142 @@ impl Controller {
         Ok(())
     }
 
+    /// Move the clips `ids` by `ticks` on their tracks: the clip nudge keys.
+    /// The first clip stops at the timeline start. With `ripple`, the later
+    /// clips of each track move with them. The nudges of one selection that
+    /// come fast one after the other give one undo step. Give the distance of
+    /// the move in ticks: 0 if the clips do not move.
+    pub fn nudge_clips(&mut self, ids: &[ClipId], ticks: f64, ripple: bool) -> f64 {
+        let mut ids: Vec<ClipId> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.project.clip(*id).is_some())
+            .collect();
+        ids.sort_by_key(|id| id.0);
+        ids.dedup();
+        let moving = self.moving_clips(&ids, ripple);
+        let first = moving
+            .iter()
+            .filter_map(|id| self.project.clip(*id).map(|(_, c)| c.start()))
+            .fold(f64::INFINITY, f64::min);
+        let ticks = ticks.max(-first);
+        if ids.is_empty() || !ticks.is_finite() || ticks.abs() < 1e-9 {
+            return 0.0;
+        }
+        let key = format!("nudge {ids:?} {ripple}");
+        self.checkpoint("Nudge clips", Some(&key));
+        self.shift_clips(&moving, ticks);
+        ticks
+    }
+
+    /// Remove the clips `ids`, and close their gaps: the later clips of
+    /// their tracks move earlier by the length that went away.
+    pub fn ripple_delete_clips(&mut self, ids: &[ClipId]) {
+        let tempo = self.settings.tempo;
+        let mut gaps: Vec<(TrackId, f64, f64)> = ids
+            .iter()
+            .filter_map(|id| self.project.clip(*id))
+            .map(|(track, clip)| (track, clip.start(), clip.end(tempo)))
+            .collect();
+        if gaps.is_empty() {
+            return;
+        }
+        gaps.sort_by(|a, b| a.1.total_cmp(&b.1));
+        self.checkpoint("Delete clips (ripple)", None);
+        for id in ids {
+            self.project.remove_clip(*id);
+        }
+        let tracks: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
+        for track in tracks {
+            let gaps: Vec<(f64, f64)> = gaps
+                .iter()
+                .filter(|g| g.0 == track)
+                .map(|g| (g.1, g.2))
+                .collect();
+            if gaps.is_empty() {
+                continue;
+            }
+            let shifts: Vec<(ClipId, f64)> = self
+                .project
+                .track(track)
+                .map(|t| {
+                    t.clips
+                        .iter()
+                        .map(|c| (c.id, gap_before(&gaps, c.start())))
+                        .filter(|(_, shift)| *shift > 0.0)
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (id, shift) in shifts {
+                self.project
+                    .change_clip(id, |clip| clip.set_start((clip.start() - shift).max(0.0)));
+            }
+        }
+        self.rebuild_graph();
+    }
+
+    /// Move the clips `ids` by `ticks` on their tracks, and the later clips of
+    /// each track with them (a move with "Ripple" on).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a clip would go before the timeline start.
+    pub fn ripple_move_clips(&mut self, ids: &[ClipId], ticks: f64) -> Result<(), String> {
+        let moving = self.moving_clips(ids, true);
+        if moving
+            .iter()
+            .filter_map(|id| self.project.clip(*id))
+            .any(|(_, c)| c.start() + ticks < 0.0)
+        {
+            return Err("The clips cannot go before the timeline start.".into());
+        }
+        if moving.is_empty() || ticks == 0.0 {
+            return Ok(());
+        }
+        self.checkpoint("Move clips (ripple)", None);
+        self.shift_clips(&moving, ticks);
+        Ok(())
+    }
+
+    /// Give the clips `ids`, and with `ripple` also the clips of their tracks
+    /// that start after the first of them.
+    fn moving_clips(&self, ids: &[ClipId], ripple: bool) -> Vec<ClipId> {
+        let mut moving: Vec<ClipId> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.project.clip(*id).is_some())
+            .collect();
+        if ripple {
+            for track in self.project.tracks() {
+                let first = track
+                    .clips
+                    .iter()
+                    .filter(|c| ids.contains(&c.id))
+                    .map(|c| c.start())
+                    .reduce(f64::min);
+                if let Some(first) = first {
+                    moving.extend(
+                        track
+                            .clips
+                            .iter()
+                            .filter(|c| c.start() > first && !ids.contains(&c.id))
+                            .map(|c| c.id),
+                    );
+                }
+            }
+        }
+        moving
+    }
+
+    /// Move the clips `ids` by `ticks` on their tracks.
+    fn shift_clips(&mut self, ids: &[ClipId], ticks: f64) {
+        for id in ids {
+            self.project
+                .change_clip(*id, |clip| clip.set_start((clip.start() + ticks).max(0.0)));
+        }
+        self.rebuild_graph();
+    }
+
     /// Put copies of the clips `ids` directly after the end of the selection,
     /// on the same tracks. Give the IDs of the copies.
     pub fn duplicate_clips(&mut self, ids: &[ClipId]) -> Vec<ClipId> {
@@ -709,6 +845,22 @@ fn check_tempo(tempo: f64) -> Result<(), String> {
     } else {
         Err(format!("The tempo must be {MIN_TEMPO} to {MAX_TEMPO} BPM."))
     }
+}
+
+/// Give the length of the gaps `gaps` (start and end ticks) before `tick`:
+/// the distance that a clip at `tick` moves when the gaps close.
+fn gap_before(gaps: &[(f64, f64)], tick: f64) -> f64 {
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for &(start, end) in gaps {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+        .iter()
+        .map(|(start, end)| (end.min(tick) - start).max(0.0))
+        .sum()
 }
 
 #[cfg(test)]
@@ -952,5 +1104,84 @@ mod tests {
         );
         controller.undo().unwrap();
         assert!(controller.midi_clip(clip_ref).unwrap().1.groove().is_none());
+    }
+
+    /// Give a controller with one MIDI track and clips of one bar at bars
+    /// 1, 3 and 4, and a second MIDI track with a clip at bar 3.
+    fn ripple_setup() -> (Controller, [TrackId; 2], [ClipId; 4]) {
+        let mut controller = offline_controller();
+        let a = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let b = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let clips = [(a, 0.0), (a, 2.0), (a, 3.0), (b, 2.0)].map(|(track, bar)| {
+            controller
+                .insert_timeline_midi_clip(track, bar * BAR, BAR)
+                .unwrap()
+        });
+        (controller, [a, b], clips)
+    }
+
+    const BAR: f64 = 3_840.0;
+
+    fn starts(controller: &Controller, track: TrackId) -> Vec<f64> {
+        controller
+            .project()
+            .track(track)
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.start())
+            .collect()
+    }
+
+    #[test]
+    fn nudge_keys_move_the_clips_and_merge_into_one_undo_step() {
+        let (mut controller, [a, b], [first, second, _, other]) = ripple_setup();
+        let steps = controller.history_depth();
+        for _ in 0..3 {
+            controller.nudge_clips(&[second, other], 240.0, false);
+        }
+        assert_eq!(controller.history_depth(), steps + 1, "one undo step");
+        assert_eq!(starts(&controller, a), [0.0, 2.0 * BAR + 720.0, 3.0 * BAR]);
+        assert_eq!(starts(&controller, b), [2.0 * BAR + 720.0]);
+        // A nudge before the timeline start stops at tick 0.
+        assert_eq!(controller.nudge_clips(&[first], -480.0, false), 0.0);
+        assert_eq!(controller.undo().unwrap(), "Nudge clips");
+        assert_eq!(starts(&controller, a), [0.0, 2.0 * BAR, 3.0 * BAR]);
+    }
+
+    #[test]
+    fn nudge_with_ripple_moves_the_later_clips_of_the_track() {
+        let (mut controller, [a, b], [_, second, _, _]) = ripple_setup();
+        assert_eq!(controller.nudge_clips(&[second], -BAR, true), -BAR);
+        assert_eq!(starts(&controller, a), [0.0, BAR, 2.0 * BAR]);
+        assert_eq!(starts(&controller, b), [2.0 * BAR], "other tracks stay");
+    }
+
+    #[test]
+    fn ripple_delete_closes_the_gap_of_each_track() {
+        let (mut controller, [a, b], [first, _, _, other]) = ripple_setup();
+        controller.ripple_delete_clips(&[first, other]);
+        assert_eq!(starts(&controller, a), [BAR, 2.0 * BAR]);
+        assert!(starts(&controller, b).is_empty());
+        assert_eq!(controller.undo().unwrap(), "Delete clips (ripple)");
+        assert_eq!(starts(&controller, a), [0.0, 2.0 * BAR, 3.0 * BAR]);
+    }
+
+    #[test]
+    fn ripple_move_moves_the_later_clips_and_stops_at_the_start() {
+        let (mut controller, [a, b], [first, second, _, _]) = ripple_setup();
+        controller.ripple_move_clips(&[second], BAR).unwrap();
+        assert_eq!(starts(&controller, a), [0.0, 3.0 * BAR, 4.0 * BAR]);
+        assert_eq!(starts(&controller, b), [2.0 * BAR]);
+        assert!(controller.ripple_move_clips(&[first], -BAR).is_err());
+        assert_eq!(controller.undo().unwrap(), "Move clips (ripple)");
+    }
+
+    #[test]
+    fn gaps_before_a_tick_merge_when_they_overlap() {
+        let gaps = [(0.0, 100.0), (50.0, 200.0), (300.0, 400.0)];
+        assert_eq!(gap_before(&gaps, 250.0), 200.0);
+        assert_eq!(gap_before(&gaps, 350.0), 250.0);
+        assert_eq!(gap_before(&gaps, 1_000.0), 300.0);
     }
 }

@@ -69,6 +69,9 @@ const RAMP_SECONDS: f32 = 0.02;
 /// The highest frequency as a part of the sample rate. 0.5 is the Nyquist frequency.
 const MAX_FREQUENCY_RATIO: f32 = 0.45;
 
+/// The time that a scrub plays after each pointer move, in seconds.
+const SCRUB_SECONDS: f64 = 0.12;
+
 /// The default loop length in bars.
 const DEFAULT_LOOP_BARS: u32 = 4;
 
@@ -85,6 +88,14 @@ pub enum Command {
     Stop,
     /// Go to a position in ticks.
     Locate(f64),
+    /// Play the audio at a position in ticks for a short time (a scrub of
+    /// the ruler). A stopped transport plays at the position and stops again
+    /// after 0.12 s. A next scrub near the sound lets it play on,
+    /// a scrub further away jumps with the fade of a locate. While the
+    /// transport plays, a scrub is a locate.
+    Scrub(f64),
+    /// End a scrub: the transport stops at once if a scrub plays.
+    ScrubEnd,
     /// Change the tempo in quarter notes per minute. The engine clamps the value.
     SetTempo(f64),
     /// Change the time signature.
@@ -465,6 +476,9 @@ pub struct Engine {
     master_loudness: Box<LoudnessMeter>,
     /// Tells if the transport played in the last block: a play start clears the master loudness.
     was_playing: bool,
+    /// The frames that a scrub plays before the transport stops, or 0 when
+    /// no scrub plays.
+    scrub_frames: usize,
     launch_quantization: Quantization,
     meter_interval: usize,
     frames_since_meters: usize,
@@ -548,6 +562,7 @@ impl Engine {
             limiter_enabled: true,
             master_loudness: Box::new(LoudnessMeter::new(sample_rate)),
             was_playing: false,
+            scrub_frames: 0,
             launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
             frames_since_meters: 0,
@@ -679,12 +694,16 @@ impl Engine {
             let limit = (block_frames - done).min(MAX_BLOCK);
             let mut count = 0;
             let mut clock_count = 0;
+            // A scrub plays the tracks but it is not a play: no loudness, no
+            // resample recording and no MIDI clock start.
+            let scrubbing = self.scrub_frames > 0;
             while count < limit {
                 if count > 0 && self.scene_due() {
                     break;
                 }
                 let frame = count;
                 count += 1;
+                self.step_scrub();
                 self.block_transports[frame] = TransportFrame {
                     playing: self.transport.is_playing(),
                     position: self.transport.position(),
@@ -697,14 +716,15 @@ impl Engine {
                 self.block_times[frame] =
                     output_time(now, done + frame, block_frames, self.sample_rate);
                 let clock = &mut self.block_clock;
-                self.clock_out
-                    .frame(&self.block_transports[frame], |message| {
-                        // A full array drops the message: this needs a very short pulse.
-                        if clock_count < CLOCK_CAPACITY {
-                            clock[clock_count] = (frame, message);
-                            clock_count += 1;
-                        }
-                    });
+                let mut clock_frame = self.block_transports[frame];
+                clock_frame.playing &= self.scrub_frames == 0;
+                self.clock_out.frame(&clock_frame, |message| {
+                    // A full array drops the message: this needs a very short pulse.
+                    if clock_count < CLOCK_CAPACITY {
+                        clock[clock_count] = (frame, message);
+                        clock_count += 1;
+                    }
+                });
                 if let Some(count_in) = &mut self.count_in {
                     let (beat, done) = count_in.step();
                     if let Some(beat) = beat {
@@ -715,7 +735,9 @@ impl Engine {
                         self.transport.play();
                     }
                 }
-                if let Some(beat) = self.transport.step() {
+                if let Some(beat) = self.transport.step()
+                    && self.scrub_frames == 0
+                {
                     self.metronome.on_beat(beat);
                 }
                 let tone = self.oscillator.next_sample(self.frequency.next_value())
@@ -742,7 +764,7 @@ impl Engine {
                 &mut self.midi_output,
                 self.pool.as_deref(),
             );
-            let playing = self.block_transports[0].playing;
+            let playing = self.block_transports[0].playing && !scrubbing;
             if playing {
                 if !self.was_playing {
                     self.master_loudness.reset();
@@ -794,7 +816,7 @@ impl Engine {
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
         let _ = self.status.push(Status::Block(BlockStatus {
             peak,
-            playing: self.transport.is_playing(),
+            playing: self.transport.is_playing() && self.scrub_frames == 0,
             position: self.transport.position(),
             limiter_gain: self.limiter.gain(),
             start_position,
@@ -876,6 +898,45 @@ impl Engine {
         };
     }
 
+    /// Play the audio at `ticks` for a short time. See [`Command::Scrub`].
+    fn scrub(&mut self, ticks: f64) {
+        if self.count_in.is_some() {
+            return;
+        }
+        let ticks = ticks.max(0.0);
+        if self.transport.is_playing() && self.scrub_frames == 0 {
+            self.transport.locate(ticks);
+            return;
+        }
+        let window = (SCRUB_SECONDS * self.sample_rate) as usize;
+        // A pointer near the sound lets it play on without a jump: a jump
+        // only when the pointer is further away than one scrub window.
+        let near = window as f64 / self.transport.samples_per_tick();
+        if !self.transport.is_playing() || (ticks - self.transport.position()).abs() > near {
+            self.transport.locate(ticks);
+        }
+        self.scrub_frames = window.max(1);
+        self.transport.play();
+    }
+
+    /// Stop the transport if a scrub plays.
+    fn end_scrub(&mut self) {
+        if self.scrub_frames > 0 {
+            self.scrub_frames = 0;
+            self.transport.stop();
+        }
+    }
+
+    /// Count one frame of a scrub. The last frame stops the transport.
+    fn step_scrub(&mut self) {
+        if self.scrub_frames > 0 {
+            self.scrub_frames -= 1;
+            if self.scrub_frames == 0 {
+                self.transport.stop();
+            }
+        }
+    }
+
     /// Apply all commands that are in the queue now.
     fn apply_commands(&mut self) {
         while let Ok(command) = self.commands.pop() {
@@ -885,13 +946,21 @@ impl Engine {
                         .set_target(hz.clamp(MIN_FREQUENCY, self.max_frequency));
                 }
                 Command::SetVolume(gain) => self.volume.set_target(gain.clamp(0.0, 1.0)),
-                Command::Play => self.transport.play(),
+                Command::Play => {
+                    self.scrub_frames = 0;
+                    self.transport.play();
+                }
                 Command::Stop => {
                     self.count_in = None;
-                    self.transport.stop();
+                    if self.scrub_frames > 0 {
+                        self.end_scrub();
+                    } else {
+                        self.transport.stop();
+                    }
                     self.scenes.clear();
                 }
                 Command::CountIn(bars) => {
+                    self.end_scrub();
                     if bars == 0 {
                         self.transport.play();
                     } else if !self.transport.is_playing() {
@@ -903,6 +972,8 @@ impl Engine {
                     }
                 }
                 Command::Locate(ticks) => self.transport.locate(ticks),
+                Command::Scrub(ticks) => self.scrub(ticks),
+                Command::ScrubEnd => self.end_scrub(),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
                 Command::SetTimeSignature(signature) => self.transport.set_signature(signature),
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),

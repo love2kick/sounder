@@ -385,7 +385,7 @@ Result: date ____ · pass / fail · note ____
 
 ### W-016 Arrangement, tempo and automation
 
-Source: phases 30, 48, 54, 56, 61, 62, 64.
+Source: phases 30, 48, 54, 56, 61, 62, 64, 71.
 
 Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_both` (step
 4 with Ctrl+D and Ctrl+Z), `copy_and_paste_puts_the_copy_after_the_clicked_clip` (step 6),
@@ -394,8 +394,13 @@ Done by: automatic in part. `ctrl_click_selects_two_clips_and_ctrl_d_duplicates_
 controller tests of phase 64 check the result of steps 19 to 22
 (`manual_changes_override_return_master_and_crossfader_lanes`,
 `automation_record_writes_master_and_return_lanes`, `a_touch_end_holds_the_last_value`,
-`insert_time_moves_automation_and_takes`, `freeze_save_and_unfreeze_keep_the_sidechain`). A
-person does the other steps.
+`insert_time_moves_automation_and_takes`, `freeze_save_and_unfreeze_keep_the_sidechain`). The
+tests of phase 71 do steps 24 and 26 in the window
+(`a_drag_on_the_overview_moves_the_arrangement_view`,
+`alt_arrow_keys_nudge_the_selected_clip`), and the controller and engine tests check the
+result of steps 25, 27 and 28 (`a_scrub_plays_the_audio_at_the_pointer_and_stops_again`,
+`delete_time_closes_the_gap_on_all_tracks_in_one_step`,
+`ripple_delete_closes_the_gap_of_each_track`). A person does the other steps.
 
 1. Right-click the ruler: add a locator and a tempo point. Drag the locator.
 2. In the tempo lane, add a ramp and a time signature change.
@@ -434,6 +439,15 @@ person does the other steps.
 23. Turn on the automation recording. Click "Touch": it changes to "Latch". Play over a
     pan lane with points later in the song. Move the pan knob of the track for one second
     and let go. Stop after two more bars.
+24. Look at the overview strip above the ruler. Drag its frame to the right, then drag the
+    right edge of the frame to the left. Click outside the frame. Right-click the strip and
+    hide it, then show it again from the ruler menu.
+25. Stop the transport. Hold Shift and drag slowly on the ruler over a drum loop, then
+    fast. Let go. Play, and Shift+drag on the ruler again.
+26. Select a clip. Press Alt+Right three times, then Alt+Shift+Left. Press Ctrl+Z.
+27. Select a time range from bar 3 to bar 5 on one track. Press Ctrl+Delete. Press Ctrl+Z.
+28. Turn on "Ripple". Delete a clip in the middle of a track. Drag a clip of a track one
+    bar to the right.
 
 Expected: the tempo and the meter change at the points, the curves play as drawn, and the
 clip plays with the groove while the notes in the editor do not change. Each paste puts a
@@ -461,24 +475,40 @@ the old point. In step 21 the volume point and the take clips move one bar later
 the compressor of track B keeps the side-chain from track A after the freeze, the save, the
 open and the unfreeze. In step 23 the pan stays at its last value after you let go, until
 the stop: the lane has a flat line from the release to the stop position, and the old
-points after the stop stay.
+points after the stop stay. In step 24 the strip shows the clips of all tracks and a frame
+for the visible part. The frame drag moves the view, the edge drag zooms, and the click
+shows the clicked place. In step 25 the audio under the pointer plays while the pointer
+moves (a slow drag plays on, a fast drag jumps), with no click and no metronome, and the
+sound stops when the pointer stops or the button goes up. The play button does not light.
+While the song plays, the drag moves the play position. In step 26 the clip moves three
+quarter notes to the right, then one bar to the left (not before bar 1), and one Ctrl+Z
+puts it back. In step 27 the range goes on all tracks, and all later clips, lanes, locators
+and tempo points move two bars earlier. In step 28 the gap closes on that track only, and
+the drag moves the later clips of the track with the clip.
 
 Result: date ____ · pass / fail · note ____
 
 ### W-017 Mixer, groups and routing
 
-Source: phases 5, 28.
+Source: phases 5, 28, 71.
 
-Done by: a person.
+Done by: a person. `ctrl_click_on_solo_solos_one_track_only` does step 6 in the
+Arrangement view, and `a_solo_safe_return_plays_while_another_return_is_soloed` checks the
+sound of step 7 in the engine.
 
 1. Move each control of a mixer channel: volume, pan, sends, mute, solo, arm.
 2. Group two tracks. Open the routing menu and send a track to a return.
 3. Set a side-chain on a compressor from another track.
 4. Set the crossfader A and B and move it.
 5. Drag a track to a new place.
+6. Solo two tracks. Ctrl+click "S" of a third track, then Ctrl+click it again.
+7. Make two return tracks with sends. Right-click "S" of return B and turn on "Solo safe".
+   Solo return A.
 
 Expected: each control changes the sound, the group sums its tracks, and the side-chain
-moves the gain reduction.
+moves the gain reduction. In step 6 only the third track has the solo after the first
+Ctrl+click, and no track after the second. In step 7 the button of return B shows
+"S safe", and return B plays while return A is soloed.
 
 Result: date ____ · pass / fail · note ____
 

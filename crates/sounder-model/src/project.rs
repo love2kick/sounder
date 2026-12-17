@@ -20,7 +20,7 @@ use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
 use crate::song::SongModel;
 use crate::takes::TakeLane;
-use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
+use crate::timeline::{AudioTimelineClip, ClipId, MIN_CLIP_TICKS, TimelineClip, TimelineContent};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -82,6 +82,10 @@ pub struct ChannelModel {
     pub mute: bool,
     /// Tells if the channel is soloed.
     pub solo: bool,
+    /// Tells if the channel keeps playing when other channels of its group
+    /// are soloed ("solo safe"). The window offers it for return tracks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo_safe: bool,
 }
 
 impl Default for ChannelModel {
@@ -91,6 +95,7 @@ impl Default for ChannelModel {
             pan: 0.0,
             mute: false,
             solo: false,
+            solo_safe: false,
         }
     }
 }
@@ -1313,6 +1318,90 @@ impl Project {
         }
     }
 
+    /// Delete the time from `start` to `end` ticks on the full song: the
+    /// content of all tracks and their take lanes in the range goes, and all
+    /// later clips, automation points of the tracks, the return tracks and the
+    /// master, locators, tempo points and time signature changes move
+    /// `end - start` ticks earlier. `tempo` is the project tempo in BPM. Give
+    /// `true` if something changed.
+    ///
+    /// The automation of session slots stays: it is relative to its clip.
+    pub fn delete_time(&mut self, start: f64, end: f64, tempo: f64) -> bool {
+        let length = end - start;
+        if length <= 0.0 {
+            return false;
+        }
+        let later = |clips: &[TimelineClip]| clips.iter().any(|c| c.end(tempo) > start);
+        let has_clips = self
+            .tracks
+            .iter()
+            .any(|t| later(&t.clips) || t.takes.iter().any(|lane| later(&lane.clips)));
+        let mut changed = has_clips;
+        if has_clips {
+            let ids: Vec<TrackId> = self.tracks.iter().map(|t| t.id).collect();
+            for id in ids {
+                self.clear_range(id, start, end, tempo);
+                let lanes = self.track(id).map_or(0, |t| t.takes.len());
+                for lane in 0..lanes {
+                    let clips = self
+                        .track_mut(id)
+                        .map(|t| std::mem::take(&mut t.takes[lane].clips))
+                        .unwrap_or_default();
+                    let mut parts = Vec::with_capacity(clips.len());
+                    for clip in clips {
+                        let clip_end = clip.end(tempo);
+                        if clip_end <= start || clip.start() >= end {
+                            parts.push(clip);
+                            continue;
+                        }
+                        let left = clip.part(clip.start(), start, tempo);
+                        let right = clip.part(end, clip_end, tempo);
+                        let both = left.is_some() && right.is_some();
+                        parts.extend(left);
+                        if let Some(mut right) = right {
+                            if both {
+                                right.id = self.new_clip_id();
+                            }
+                            parts.push(right);
+                        }
+                    }
+                    if let Some(track) = self.track_mut(id) {
+                        track.takes[lane].clips = parts;
+                    }
+                }
+                if let Some(track) = self.track_mut(id) {
+                    let clips = track
+                        .clips
+                        .iter_mut()
+                        .chain(track.takes.iter_mut().flat_map(|l| l.clips.iter_mut()));
+                    for clip in clips.filter(|c| c.start() >= end - MIN_CLIP_TICKS / 2.0) {
+                        clip.set_start((clip.start() - length).max(start));
+                    }
+                    track.sort_clips();
+                    for lane in &mut track.takes {
+                        lane.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
+                    }
+                }
+            }
+        }
+        self.touch();
+        for track in &mut self.tracks {
+            for lane in &mut track.automation {
+                changed |= lane.envelope.delete_time(start, end);
+            }
+        }
+        for ret in &mut self.returns {
+            for lane in &mut ret.automation {
+                changed |= lane.envelope.delete_time(start, end);
+            }
+        }
+        for lane in &mut self.song.master_automation {
+            changed |= lane.envelope.delete_time(start, end);
+        }
+        changed |= self.song.delete_time(start, end);
+        changed
+    }
+
     /// Add a return track. Give its ID.
     pub fn add_return(&mut self, name: impl Into<String>) -> ReturnId {
         self.touch();
@@ -1350,6 +1439,15 @@ impl Project {
             ChannelTarget::Track(id) => self.track(id).is_some(),
             ChannelTarget::Return(id) => self.return_track(id).is_some(),
             ChannelTarget::Master => true,
+        }
+    }
+
+    /// The settings of a mixer channel. `None` if the channel does not exist.
+    pub fn channel(&self, target: ChannelTarget) -> Option<&ChannelModel> {
+        match target {
+            ChannelTarget::Track(id) => self.track(id).map(|t| &t.channel),
+            ChannelTarget::Return(id) => self.return_track(id).map(|r| &r.channel),
+            ChannelTarget::Master => Some(&self.master),
         }
     }
 

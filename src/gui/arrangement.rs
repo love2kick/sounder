@@ -20,6 +20,14 @@
 //!   map: a double-click adds a tempo point, a drag moves it.
 //! - "Mixer lanes" shows the automation rows of the return tracks and the master.
 //! - The tracks of a folded group do not show.
+//! - The overview strip above the ruler shows the full song. A drag of its
+//!   frame moves the view, a drag of a frame edge zooms.
+//! - Shift and a drag on the ruler scrub: the audio under the pointer plays.
+//! - Alt+Left and Alt+Right move the selected clips by one grid step (Shift:
+//!   one bar). Ctrl+Delete deletes the time selection on all tracks and
+//!   closes the gap. With "Ripple" on, a clip delete or move on a track also
+//!   moves the later clips of the track.
+//! - Ctrl+click on S solos one track only.
 //!
 //! The view gives actions. The edits apply when the mouse button is released.
 
@@ -52,6 +60,13 @@ const HEADER_WIDTH: f32 = 150.0;
 
 /// The height of the ruler in points.
 const RULER_HEIGHT: f32 = 26.0;
+
+/// The height of the overview strip above the ruler in points.
+const OVERVIEW_HEIGHT: f32 = 22.0;
+
+/// The distance in points from a frame edge of the overview that a drag
+/// takes as an edge drag (a zoom).
+const OVERVIEW_EDGE: f32 = 5.0;
 
 /// The height of the clip row of a track in points.
 const ROW_HEIGHT: f32 = 56.0;
@@ -149,6 +164,26 @@ struct Wave {
     mesh: Arc<egui::Mesh>,
 }
 
+/// What a drag on the overview strip changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OverviewDrag {
+    /// Move the view: the pointer tick minus this offset is the left edge.
+    Move(f64),
+    /// Move the left edge of the view: the right edge (ticks) stays.
+    Start(f64),
+    /// Move the right edge of the view: the left edge (ticks) stays.
+    End(f64),
+}
+
+/// The values that the clip shapes of the overview depend on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OverviewKey {
+    revision: u64,
+    tempo: f64,
+    rect: Rect,
+    length: f64,
+}
+
 /// The state of the Arrangement view.
 pub struct ArrangementUi {
     /// The tempo map of the last frame: the snap follows its time signatures.
@@ -212,6 +247,19 @@ pub struct ArrangementUi {
     range: Option<TimeRange>,
     /// A drag on an empty place of a row that selects a time range or clips.
     row_drag: Option<RowDrag>,
+    /// Tells if the overview strip of the full song shows above the ruler.
+    overview: bool,
+    /// The overview strip of the last frame.
+    overview_rect: Rect,
+    /// A drag on the overview strip.
+    overview_drag: Option<OverviewDrag>,
+    /// The clip shapes of the overview, made again after an edit.
+    overview_mesh: Option<(OverviewKey, Arc<egui::Mesh>)>,
+    /// Tells if a clip delete or move closes the gap or moves the later
+    /// clips of its track ("Ripple").
+    ripple: bool,
+    /// The tick of the last scrub of the ruler while Shift+drag runs.
+    scrub: Option<f64>,
 }
 
 /// A time selection on one or more tracks.
@@ -286,6 +334,12 @@ impl Default for ArrangementUi {
             row_drag: None,
             groove: GrooveAmounts::default(),
             channel_rows: Vec::new(),
+            overview: true,
+            overview_rect: Rect::NOTHING,
+            overview_drag: None,
+            overview_mesh: None,
+            ripple: false,
+            scrub: None,
         }
     }
 }
@@ -420,6 +474,16 @@ impl ArrangementUi {
         self.follow = false;
     }
 
+    /// Zoom and scroll so that the range from `start` to `end` (ticks) fills
+    /// the full width of the view. The zoom limits apply.
+    fn zoom_to_exact(&mut self, start: f64, end: f64) {
+        let width = f64::from(self.timeline.width().max(1.0));
+        let span = (end - start).max(1.0);
+        let zoom = (width / span * f64::from(TICKS_PER_QUARTER)) as f32;
+        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.scroll = start.max(0.0);
+    }
+
     /// Zoom so that the full arrangement fills the view.
     pub fn zoom_to_fit(&mut self, controller: &Controller) {
         let end = controller
@@ -499,6 +563,18 @@ impl ArrangementUi {
         self.selection()
     }
 
+    /// The overview strip of the last frame and the left edge of the view in
+    /// ticks, for the window tests.
+    #[cfg(test)]
+    pub(super) fn overview_state(&self) -> (Rect, f64) {
+        (self.overview_rect, self.scroll)
+    }
+
+    /// The visible length of the timeline in ticks.
+    fn visible_ticks(&self) -> f64 {
+        f64::from(self.timeline.width()) / self.points_per_tick()
+    }
+
     /// Give the track and the snapped position for a file drop at `position`, or `None`.
     pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
         if !self.timeline.contains(position) {
@@ -567,11 +643,16 @@ pub fn show(
     let area = ui.available_rect_before_wrap();
     let response = ui.allocate_rect(area, Sense::click_and_drag());
     let tempo_height = if show_tempo { TEMPO_HEIGHT } else { 0.0 };
-    state.ruler_top = area.top();
+    let overview_height = if state.overview { OVERVIEW_HEIGHT } else { 0.0 };
+    state.overview_rect = Rect::from_min_max(
+        Pos2::new(area.left() + HEADER_WIDTH, area.top()),
+        Pos2::new(area.right(), area.top() + overview_height),
+    );
+    state.ruler_top = area.top() + overview_height;
     state.timeline = Rect::from_min_max(
         Pos2::new(
             area.left() + HEADER_WIDTH,
-            area.top() + RULER_HEIGHT + tempo_height,
+            state.ruler_top + RULER_HEIGHT + tempo_height,
         ),
         area.max,
     );
@@ -776,6 +857,9 @@ pub fn show(
     draw_range(ui, controller, state);
     draw_drag_preview(ui, state, controller);
 
+    if state.overview {
+        overview(ui, controller, state);
+    }
     ruler(ui, controller, state, actions);
     if show_tempo {
         tempo_lane(ui, controller, state, actions);
@@ -790,7 +874,7 @@ pub fn show(
         } else {
             Color32::from_rgb(255, 210, 90)
         };
-        painter.vline(x, area.top()..=area.bottom(), Stroke::new(1.5, color));
+        painter.vline(x, state.ruler_top..=area.bottom(), Stroke::new(1.5, color));
     }
 
     if let Some(text) = empty_text(controller) {
@@ -899,6 +983,10 @@ fn toolbar(
         }
         ui.toggle_value(&mut state.lanes.draw, "✏ Draw")
             .hint("Draw mode: a drag on an automation lane draws points on the grid. A drag on an empty place of a MIDI track draws a new clip.");
+        ui.toggle_value(&mut state.ripple, "Ripple").hint(
+            "Ripple: a deleted clip closes its gap, and a moved clip moves the later clips \
+             of its track. Ctrl+Delete deletes the time selection on all tracks.",
+        );
         groove_menu(ui, controller, state, actions);
         ui.separator();
         let undo = controller.undo_label();
@@ -976,7 +1064,9 @@ fn selected_clip_controls(
         .hint("Delete the selected clips (Delete key)")
         .clicked()
     {
-        actions.push(if more == 0 {
+        actions.push(if state.ripple {
+            Action::RippleDeleteClips(selection)
+        } else if more == 0 {
             Action::DeleteClip(clip.id)
         } else {
             Action::DeleteClips(selection)
@@ -1534,6 +1624,175 @@ fn draw_grid(
 /// The ruler: bar numbers, locators, time signature changes and the loop band.
 /// A click locates, a drag sets the loop. The context menu adds a locator or
 /// a time signature change.
+/// Give the length in ticks that the overview strip shows: the song, the
+/// visible range and some room after them.
+fn overview_length(song_end: f64, view_end: f64, signature: TimeSignature) -> f64 {
+    let bars = f64::from(signature.ticks_per_bar()) * 16.0;
+    (song_end * 1.1).max(bars).max(view_end)
+}
+
+/// Make the clip shapes of the overview: one thin row for each shown track.
+fn overview_mesh(controller: &Controller, rect: Rect, length: f64, tempo: f64) -> egui::Mesh {
+    let project = controller.project();
+    let tracks: Vec<(usize, &TrackModel)> = project
+        .tracks()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !project.is_hidden(t.id))
+        .collect();
+    let mut mesh = egui::Mesh::default();
+    if tracks.is_empty() || length <= 0.0 {
+        return mesh;
+    }
+    let inner = rect.shrink2(Vec2::new(0.0, 2.0));
+    let row = (inner.height() / tracks.len() as f32).clamp(1.0, 6.0);
+    let x_of = |tick: f64| rect.left() + (tick / length) as f32 * rect.width();
+    for (row_index, (index, track)) in tracks.iter().enumerate() {
+        let top = inner.top() + row_index as f32 * row;
+        if top >= inner.bottom() {
+            break;
+        }
+        let color = menus::track_color(track, *index);
+        for clip in &track.clips {
+            let left = x_of(clip.start());
+            let right = x_of(clip.end(tempo)).max(left + 1.0);
+            let color = clip.color.map_or(color, menus::palette_color);
+            let height = (row - 1.0).max(1.0);
+            mesh.add_colored_rect(
+                Rect::from_x_y_ranges(left..=right, top..=top + height),
+                color.gamma_multiply(0.8),
+            );
+        }
+    }
+    mesh
+}
+
+/// Draw the overview strip of the full song above the ruler: the clips of
+/// all tracks, the visible range as a frame and the play head.
+///
+/// A drag in the frame moves the view, a drag of a frame edge zooms, and a
+/// click or a drag outside the frame centers the view on the pointer.
+fn overview(ui: &mut Ui, controller: &Controller, state: &mut ArrangementUi) {
+    let rect = state.overview_rect;
+    if !rect.is_positive() {
+        return;
+    }
+    let settings = controller.settings();
+    let tempo = settings.tempo;
+    let song_end = controller.project().arrangement_end(tempo);
+    let visible = state.visible_ticks();
+    let length = overview_length(song_end, state.scroll + visible, settings.time_signature);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+    let key = OverviewKey {
+        revision: controller.project().revision(),
+        tempo,
+        rect,
+        length,
+    };
+    let mesh = match &state.overview_mesh {
+        Some((old, mesh)) if *old == key => Arc::clone(mesh),
+        _ => {
+            let mesh = Arc::new(overview_mesh(controller, rect, length, tempo));
+            state.overview_mesh = Some((key, Arc::clone(&mesh)));
+            mesh
+        }
+    };
+    painter.add(egui::Shape::Mesh(mesh));
+    let x_of = |tick: f64| rect.left() + (tick / length) as f32 * rect.width();
+    let tick_of = |x: f32| f64::from((x - rect.left()) / rect.width()) * length;
+    let frame = Rect::from_x_y_ranges(
+        x_of(state.scroll)..=x_of(state.scroll + visible).max(x_of(state.scroll) + 3.0),
+        rect.y_range(),
+    );
+    let accent = ui.visuals().selection.stroke.color;
+    painter.rect_filled(frame, 2.0, accent.gamma_multiply(0.12));
+    painter.rect_stroke(frame, 2.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+    let play = x_of(settings.position);
+    painter.vline(
+        play,
+        rect.y_range(),
+        Stroke::new(1.0, Color32::from_rgb(255, 210, 90)),
+    );
+
+    let response = ui
+        .interact(
+            rect,
+            Id::unique("arrangement overview"),
+            Sense::click_and_drag(),
+        )
+        .hint(
+            "Overview of the song. Drag the frame: move the view. Drag a frame edge: zoom. \
+             Click: show this place. Right-click: hide it.",
+        );
+    let near_edge = |x: f32| {
+        (x - frame.left()).abs() <= OVERVIEW_EDGE || (x - frame.right()).abs() <= OVERVIEW_EDGE
+    };
+    if let Some(pointer) = response.hover_pos() {
+        let icon = if near_edge(pointer.x)
+            || state
+                .overview_drag
+                .is_some_and(|d| matches!(d, OverviewDrag::Start(_) | OverviewDrag::End(_)))
+        {
+            CursorIcon::ResizeHorizontal
+        } else {
+            CursorIcon::Grab
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+    let press = ui.input(|input| input.pointer.press_origin());
+    if response.drag_started()
+        && let Some(position) = press.or_else(|| response.interact_pointer_pos())
+    {
+        let tick = tick_of(position.x);
+        let end = state.scroll + visible;
+        state.overview_drag = Some(if (position.x - frame.left()).abs() <= OVERVIEW_EDGE {
+            OverviewDrag::Start(end)
+        } else if (position.x - frame.right()).abs() <= OVERVIEW_EDGE {
+            OverviewDrag::End(state.scroll)
+        } else if frame.x_range().contains(position.x) {
+            OverviewDrag::Move(tick - state.scroll)
+        } else {
+            OverviewDrag::Move(visible / 2.0)
+        });
+    }
+    let pointer = response.interact_pointer_pos();
+    if let (Some(drag), Some(pointer)) = (state.overview_drag, pointer) {
+        let tick = tick_of(pointer.x).max(0.0);
+        // The shortest view of a drag of an edge: one beat.
+        let shortest = f64::from(TICKS_PER_QUARTER);
+        match drag {
+            OverviewDrag::Move(offset) => state.scroll = (tick - offset).max(0.0),
+            OverviewDrag::Start(end) => {
+                state.zoom_to_exact(tick.min(end - shortest).max(0.0), end);
+            }
+            OverviewDrag::End(start) => {
+                state.zoom_to_exact(start, tick.max(start + shortest));
+            }
+        }
+        state.follow = false;
+    }
+    if response.drag_stopped() {
+        state.overview_drag = None;
+    }
+    if response.clicked()
+        && let Some(pointer) = pointer
+    {
+        state.scroll = (tick_of(pointer.x) - visible / 2.0).max(0.0);
+        state.follow = false;
+    }
+    response.context_menu(|ui| {
+        if ui
+            .button("Hide the overview")
+            .hint("The ruler menu shows it again")
+            .clicked()
+        {
+            state.overview = false;
+            ui.close();
+        }
+    });
+}
+
 fn ruler(
     ui: &mut Ui,
     controller: &Controller,
@@ -1630,8 +1889,9 @@ fn ruler(
             Sense::click_and_drag(),
         )
         .hint(
-            "Click: go to the position. Drag: set the loop range. \
-             Right-click: add a locator or a time signature change.",
+            "Click: go to the position. Drag: set the loop range. Shift+drag: scrub \
+             (hear the audio under the pointer). Right-click: add a locator or a time \
+             signature change.",
         );
     if response.clicked()
         && let Some(position) = response.interact_pointer_pos()
@@ -1640,11 +1900,31 @@ fn ruler(
             state.snapped(state.tick_of(position.x), signature),
         ));
     }
-    let press = ui.input(|input| input.pointer.press_origin());
+    let (press, shift) = ui.input(|input| (input.pointer.press_origin(), input.modifiers.shift));
     if response.drag_started()
         && let Some(position) = press.or_else(|| response.interact_pointer_pos())
     {
-        state.loop_drag = Some(state.tick_of(position.x).max(0.0));
+        let tick = state.tick_of(position.x).max(0.0);
+        if shift {
+            state.scrub = Some(tick);
+            actions.push(Action::Scrub(tick));
+        } else {
+            state.loop_drag = Some(tick);
+        }
+    }
+    // A scrub follows the pointer: a new scrub after each move of one point.
+    if let Some(last) = state.scrub
+        && response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let tick = state.tick_of(pointer.x).max(0.0);
+        if (state.x_of(tick) - state.x_of(last)).abs() >= 1.0 {
+            state.scrub = Some(tick);
+            actions.push(Action::Scrub(tick));
+        }
+    }
+    if response.drag_stopped() && state.scrub.take().is_some() {
+        actions.push(Action::ScrubEnd);
     }
     if response.drag_stopped() && state.loop_drag.take().is_some() {
         let start_bar = (loop_start / bar).round() as u64 + 1;
@@ -1659,12 +1939,39 @@ fn ruler(
         .map(|p| state.snapped(state.tick_of(p.x), signature));
     response.context_menu(|ui| {
         let at = at.unwrap_or(settings.position);
+        if ui
+            .checkbox(&mut state.overview, "Overview of the song")
+            .hint("Show the full song above the ruler")
+            .clicked()
+        {
+            ui.close();
+        }
         if ui.button("Add locator here").clicked() {
             actions.push(Action::AddLocator(at));
             ui.close();
         }
         if ui.button("Add tempo point here").clicked() {
             actions.push(Action::AddTempoPoint(at, tempo.tempo_at(at), false));
+            ui.close();
+        }
+        let range = state
+            .range
+            .as_ref()
+            .map(|r| (r.tracks.clone(), r.start, r.end));
+        if ui
+            .add_enabled(
+                range.is_some(),
+                Button::new("Delete time (close the gap)").shortcut_text("Ctrl+Delete"),
+            )
+            .why("Delete time: select a time range first (drag on an empty place of a track)")
+            .hint(
+                "Delete the time selection on all tracks. The later clips, automation, \
+                 locators and tempo points move earlier.",
+            )
+            .clicked()
+            && let Some((tracks, start, end)) = range
+        {
+            actions.push(Action::Range(RangeEdit::DeleteTime, tracks, start, end));
             ui.close();
         }
         ui.menu_button("Time signature from this bar", |ui| {
@@ -2174,13 +2481,14 @@ fn track_headers(
         }
         if ui
             .put(button(74.0), Button::new("S").selected(track.channel.solo))
-            .hint("Solo")
+            .hint("Solo. Ctrl+click: solo this track only.")
             .clicked()
         {
-            actions.push(Action::Channel(
-                target,
-                ChannelParam::Solo(!track.channel.solo),
-            ));
+            actions.push(if ui.input(|i| i.modifiers.command) {
+                Action::SoloExclusive(target)
+            } else {
+                Action::Channel(target, ChannelParam::Solo(!track.channel.solo))
+            });
         }
         let existing: Vec<_> = track.automation.iter().map(|l| l.target).collect();
         let targets = controller.automation_targets(track.id);
@@ -2493,7 +2801,12 @@ fn clip_block(
                         .unwrap_or_default() as isize
                 };
                 let rows = row(drag.track) - row(track.id);
-                if drag.value != drag.start || rows != 0 {
+                if state.ripple && rows == 0 && drag.value != drag.start {
+                    actions.push(Action::RippleMoveClips(
+                        state.selection(),
+                        drag.value - drag.start,
+                    ));
+                } else if drag.value != drag.start || rows != 0 {
                     actions.push(Action::MoveClips(
                         state.selection(),
                         drag.value - drag.start,
@@ -2503,7 +2816,12 @@ fn clip_block(
             }
             DragKind::Move => {
                 let other = (drag.track != track.id).then_some(drag.track);
-                if drag.value != drag.start || other.is_some() {
+                if state.ripple && other.is_none() && drag.value != drag.start {
+                    actions.push(Action::RippleMoveClips(
+                        vec![clip.id],
+                        drag.value - drag.start,
+                    ));
+                } else if drag.value != drag.start || other.is_some() {
                     actions.push(Action::MoveClip(clip.id, drag.value, other));
                 }
             }
@@ -2554,7 +2872,11 @@ fn clip_block(
             ui.close();
         }
         if item(ui, "Delete", "Delete") {
-            actions.push(Action::DeleteClips(ids));
+            actions.push(if state.ripple {
+                Action::RippleDeleteClips(ids)
+            } else {
+                Action::DeleteClips(ids)
+            });
             ui.close();
         }
         ui.separator();
@@ -3047,7 +3369,7 @@ fn keyboard(
         let command = input.modifiers.command;
         let plain = !input.modifiers.any();
         (
-            input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
+            !command && (input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace)),
             command && input.key_pressed(Key::D),
             command && input.key_pressed(Key::C),
             command && input.key_pressed(Key::X),
@@ -3064,6 +3386,19 @@ fn keyboard(
     if ui.input(|input| input.key_pressed(Key::Escape)) {
         state.clear_selection();
     }
+    // Ctrl+Delete: delete the time selection on all tracks and close the gap.
+    let delete_time = ui.input(|input| {
+        input.modifiers.command && !input.modifiers.shift && input.key_pressed(Key::Delete)
+    });
+    if delete_time && let Some(range) = &state.range {
+        actions.push(Action::Range(
+            RangeEdit::DeleteTime,
+            range.tracks.clone(),
+            range.start,
+            range.end,
+        ));
+    }
+    nudge_keys(ui, state, settings.time_signature, actions);
     let (insert_clip, insert_time) = ui.input(|input| {
         let insert = input.key_pressed(Key::Insert);
         (
@@ -3117,6 +3452,8 @@ fn keyboard(
                 range.end,
             ));
         }
+    } else if delete && state.ripple && state.selected.is_some() {
+        actions.push(Action::RippleDeleteClips(state.selection()));
     } else if !state.extra.is_empty() {
         if delete {
             actions.push(Action::DeleteClips(state.selection()));
@@ -3157,6 +3494,32 @@ fn keyboard(
             state.paste_position(settings.position),
         ));
     }
+}
+
+/// Alt+Left and Alt+Right move the selected clips by one grid step (one
+/// sixteenth note with the snap off), with Shift by one bar.
+fn nudge_keys(ui: &Ui, state: &ArrangementUi, signature: TimeSignature, actions: &mut Vec<Action>) {
+    let (left, right, shift) = ui.input(|input| {
+        let alt = input.modifiers.alt && !input.modifiers.command;
+        (
+            alt && input.key_pressed(Key::ArrowLeft),
+            alt && input.key_pressed(Key::ArrowRight),
+            input.modifiers.shift,
+        )
+    });
+    if !(left || right) || state.selected.is_none() {
+        return;
+    }
+    let step = if shift {
+        f64::from(signature.ticks_per_bar())
+    } else {
+        state
+            .snap
+            .ticks(signature)
+            .unwrap_or(f64::from(TICKS_PER_QUARTER) / 4.0)
+    };
+    let ticks = if left { -step } else { step };
+    actions.push(Action::NudgeClips(state.selection(), ticks, state.ripple));
 }
 
 #[cfg(test)]

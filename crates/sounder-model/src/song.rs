@@ -244,6 +244,53 @@ impl ProjectScale {
 }
 
 impl SongModel {
+    /// Delete the time from `start` to `end` ticks: the locators, tempo
+    /// points and time signature changes in the range go, and the later ones
+    /// move `end - start` ticks earlier. Give `true` if one changed.
+    ///
+    /// The tempo of the last tempo point in the range goes to a point at
+    /// `start`, so the music after the cut keeps its tempo.
+    pub fn delete_time(&mut self, start: f64, end: f64) -> bool {
+        let length = end - start;
+        if length <= 0.0 {
+            return false;
+        }
+        let inside = |tick: f64| tick >= start && tick < end;
+        let later = |tick: f64| tick >= end;
+        let changed = self
+            .locators
+            .iter()
+            .map(|l| l.tick)
+            .chain(self.tempo.iter().map(|p| p.tick))
+            .chain(self.signatures.iter().map(|c| c.tick))
+            .any(|tick| tick >= start);
+        let last_tempo = self.tempo.iter().rev().find(|p| inside(p.tick)).copied();
+        self.locators.retain(|l| !inside(l.tick));
+        self.tempo.retain(|p| !inside(p.tick));
+        self.signatures.retain(|c| !inside(c.tick));
+        for tick in self
+            .locators
+            .iter_mut()
+            .map(|l| &mut l.tick)
+            .chain(self.tempo.iter_mut().map(|p| &mut p.tick))
+            .chain(self.signatures.iter_mut().map(|c| &mut c.tick))
+        {
+            if later(*tick) {
+                *tick -= length;
+            }
+        }
+        if let Some(point) = last_tempo
+            && !self.tempo.iter().any(|p| (p.tick - start).abs() < 1e-6)
+        {
+            self.tempo.push(TempoPoint {
+                tick: start,
+                ..point
+            });
+        }
+        self.sort();
+        changed
+    }
+
     /// Sort the locators, tempo points and signature changes by position.
     pub fn sort(&mut self) {
         self.locators.sort_by(|a, b| a.tick.total_cmp(&b.tick));

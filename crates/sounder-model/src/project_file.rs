@@ -60,6 +60,8 @@
 //!     `StepModulator` and `RandomModulator`, with a list of targets
 //!     (`modulation`: a target and an amount). A device of an older file has
 //!     no targets. All new fields have defaults.
+//! 13. Solo safe: mixer channels have a `solo_safe` switch. A channel of an
+//!     older file is not solo safe. The new field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -94,7 +96,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1539,6 +1541,32 @@ mod tests {
             .and_then(|s| s.clip.audio())
             .unwrap();
         assert_eq!(audio.warp, None);
+    }
+
+    #[test]
+    fn solo_safe_round_trips_and_version_12_channels_are_not_solo_safe() {
+        let mut project = Project::new();
+        let ret = project.add_return("A");
+        project
+            .channel_mut(ChannelTarget::Return(ret))
+            .unwrap()
+            .solo_safe = true;
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        assert!(loaded.project.returns()[0].channel.solo_safe);
+
+        // A version 12 file has no solo safe field.
+        let plain = Project::new();
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 12");
+        assert!(!text.contains("solo_safe"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        assert!(!read.into_project(None).project.master().solo_safe);
     }
 
     #[test]

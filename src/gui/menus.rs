@@ -137,6 +137,9 @@ pub fn bus_menu(
         actions.push(Action::AddReturn);
         ui.close();
     }
+    if let Some(ret) = ret {
+        super::mixer::solo_safe_item(ui, ret.id, ret.channel.solo_safe, actions);
+    }
     if let Some(ret) = ret
         && ui.button("Delete return track").clicked()
     {

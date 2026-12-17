@@ -374,6 +374,34 @@ impl Controller {
         self.rebuild_graph();
     }
 
+    /// Delete the time from `start` to `end` ticks on the full song and close
+    /// the gap: the content of all tracks in the range goes, and all later
+    /// clips, automation points, locators, tempo points and time signature
+    /// changes move earlier. One undo step. Give `false` if nothing comes at
+    /// or after `start`.
+    pub fn delete_time(&mut self, start: f64, end: f64) -> bool {
+        let tempo = self.settings.tempo;
+        let start = start.max(0.0);
+        if end.is_nan() || end <= start {
+            return false;
+        }
+        let mut copy = self.project.clone();
+        if !copy.delete_time(start, end, tempo) {
+            return false;
+        }
+        self.checkpoint("Delete time (close the gap)", None);
+        let song = self.project.song().clone();
+        self.project.delete_time(start, end, tempo);
+        if self.project.song().tempo != song.tempo
+            || self.project.song().signatures != song.signatures
+        {
+            self.tempo_map_changed();
+        } else {
+            self.rebuild_graph();
+        }
+        true
+    }
+
     /// Tell if the clipboard has clips.
     pub fn has_clipboard(&self) -> bool {
         self.timeline.clipboard.is_some()
@@ -599,6 +627,78 @@ mod tests {
         assert_eq!(starts(&controller, b), [end]);
         assert_eq!(controller.undo().unwrap(), "Cut time");
         assert!(controller.copy_range(&[a], 3.0 * BAR, 4.0 * BAR).is_err());
+    }
+
+    #[test]
+    fn delete_time_closes_the_gap_on_all_tracks_in_one_step() {
+        use sounder_model::{AutomationOwner, AutomationTarget, automation::lane};
+
+        let (mut controller, [a, b, _], [ca, _]) = setup();
+        // A clip at bar 3 on a, a take at bar 3, a pan curve, master and
+        // return points, a locator, a tempo point and a signature change.
+        controller
+            .insert_timeline_midi_clip(a, 2.0 * BAR, BAR)
+            .unwrap();
+        let mut take = controller.project().clip(ca).unwrap().1.clone();
+        take.set_start(2.0 * BAR);
+        controller.project.add_take(a, &[take]).unwrap();
+        let ret = controller.add_return("");
+        let owners = [
+            AutomationOwner::Track(a),
+            AutomationOwner::Master,
+            AutomationOwner::Return(ret),
+        ];
+        for owner in owners {
+            for (tick, value) in [(0.0, 0.0), (3.0 * BAR, 1.0)] {
+                controller
+                    .add_automation_point(owner, AutomationTarget::Pan, tick, value)
+                    .unwrap();
+            }
+        }
+        controller.add_locator(3.0 * BAR, "Chorus");
+        controller.add_locator(1.25 * BAR, "Gone");
+        controller.add_tempo_point(2.0 * BAR, 90.0, false).unwrap();
+        controller
+            .add_signature_change(4.0 * BAR, TimeSignature::new(3, 4).unwrap())
+            .unwrap();
+        let steps = controller.history_depth();
+
+        // Delete bar 2 (from 1 to 2 bars).
+        assert!(controller.delete_time(BAR, 2.0 * BAR));
+        assert_eq!(controller.history_depth(), steps + 1);
+        assert_eq!(starts(&controller, a), [0.0, BAR]);
+        // The clip of b was in the range: it is gone.
+        assert!(starts(&controller, b).is_empty());
+        let track = controller.project().track(a).unwrap();
+        assert_eq!(track.takes[0].clips[0].start(), BAR);
+        for owner in owners {
+            let lanes = controller.project().lanes(owner).unwrap();
+            let pan = lane(lanes, AutomationTarget::Pan).unwrap();
+            let ticks: Vec<f64> = pan.envelope.points().iter().map(|p| p.tick).collect();
+            assert_eq!(ticks.last(), Some(&(2.0 * BAR)), "{owner:?}");
+        }
+        let song = controller.project().song();
+        let locators: Vec<(f64, &str)> = song
+            .locators
+            .iter()
+            .map(|l| (l.tick, l.name.as_str()))
+            .collect();
+        assert_eq!(locators, [(2.0 * BAR, "Chorus")]);
+        assert_eq!(song.tempo[0].tick, BAR);
+        assert_eq!(song.signatures[0].tick, 3.0 * BAR);
+
+        assert_eq!(controller.undo().unwrap(), "Delete time (close the gap)");
+        assert_eq!(starts(&controller, a), [0.0, 2.0 * BAR]);
+        assert_eq!(starts(&controller, b), [BAR]);
+    }
+
+    #[test]
+    fn delete_time_after_the_song_makes_no_undo_step() {
+        let (mut controller, _, _) = setup();
+        let steps = controller.history_depth();
+        assert!(!controller.delete_time(8.0 * BAR, 9.0 * BAR));
+        assert!(!controller.delete_time(BAR, BAR));
+        assert_eq!(controller.history_depth(), steps);
     }
 
     #[test]

@@ -496,6 +496,31 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     ("Arrangement", "Ctrl+wheel", "Zoom"),
     (
+        "Arrangement",
+        "Alt+Left, Alt+Right (Shift: one bar)",
+        "Move the selected clips by one grid step",
+    ),
+    (
+        "Arrangement",
+        "Ctrl+Delete",
+        "Delete the time selection on all tracks and close the gap",
+    ),
+    (
+        "Arrangement",
+        "Shift+drag on the ruler",
+        "Scrub: hear the audio under the pointer",
+    ),
+    (
+        "Arrangement",
+        "Drag on the overview",
+        "Move the view. A drag of a frame edge zooms",
+    ),
+    (
+        "Arrangement",
+        "Ctrl+click on S",
+        "Solo this track only, also in the Mixer (the other tracks lose the solo)",
+    ),
+    (
         "Clip editor",
         "Click",
         "Give the keys to the editor (a click in the Session or Arrangement view gives them back)",

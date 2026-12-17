@@ -1691,6 +1691,19 @@ impl SounderApp {
                         controller.insert_time(&tracks, start, end - start);
                         Ok(format!("Inserted silence {bars}."))
                     }
+                    RangeEdit::DeleteTime => {
+                        if controller.delete_time(start, end) {
+                            self.arrangement.clear_selection();
+                            Ok(format!(
+                                "Deleted the time {bars} on all tracks. The later clips, \
+                                 automation and locators moved earlier."
+                            ))
+                        } else {
+                            Err(format!(
+                                "Delete time: nothing comes after the time selection {bars}."
+                            ))
+                        }
+                    }
                     RangeEdit::Duplicate => {
                         controller.duplicate_range(&tracks, start, end).map(|ids| {
                             self.arrangement.move_range(end - start);

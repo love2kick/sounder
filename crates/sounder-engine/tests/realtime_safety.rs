@@ -179,6 +179,36 @@ fn meters_need_no_allocation() {
     assert!(meters > 0);
 }
 
+#[test]
+fn scrubs_need_no_allocation() {
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    let mut project = Project::new();
+    project.add_audio_track("memory", None, memory_clip());
+    project.add_audio_track("stream", None, stream_clip());
+    engine.set_graph(compile(&project, 48_000));
+    let mut block = vec![0.0_f32; 256 * 2];
+    let mut sound = false;
+    for i in 0..120 {
+        // A drag of the pointer forward and back, a pause, the end and a play.
+        let command = match i {
+            0..40 => Some(Command::Scrub(f64::from(i) * 60.0)),
+            40..60 => Some(Command::Scrub(f64::from(80 - i) * 60.0)),
+            70 => Some(Command::ScrubEnd),
+            80 => Some(Command::Play),
+            90 => Some(Command::Scrub(1_920.0)),
+            100 => Some(Command::Stop),
+            _ => None,
+        };
+        if let Some(command) = command {
+            handle.send(command).unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        sound |= block.iter().any(|s| *s != 0.0);
+        while handle.pop_status().is_some() {}
+    }
+    assert!(sound, "the scrub plays the clips");
+}
+
 fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
     let mut clip = memory_clip();
     clip.params.looped = looped;
