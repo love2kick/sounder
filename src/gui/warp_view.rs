@@ -7,9 +7,12 @@
 //!   between the markers plays faster or slower.
 //! - A right-click on a marker handle removes it.
 
-use eframe::egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use std::sync::Arc;
+
+use eframe::egui::{self, Align2, Color32, FontId, Id, Mesh, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TICKS_PER_QUARTER;
-use sounder_model::{ClipId, ClipSource, TimelineContent};
+use sounder_model::{AudioTimelineClip, ClipId, ClipParams, ClipSource, TimelineContent};
 
 use super::actions::{Action, EditAction};
 use super::envelope::TimeAxis;
@@ -37,6 +40,56 @@ impl Default for WarpView {
             scroll: 0.0,
         }
     }
+}
+
+/// The values that the waveform shape depends on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WaveKey {
+    clip: ClipId,
+    buffer: usize,
+    render: u64,
+    params: ClipParams,
+    tempo: f64,
+    scroll: f64,
+    zoom: f32,
+    area: Rect,
+    ink: Color32,
+}
+
+/// Make the waveform of the source as one mesh: one rectangle of one point
+/// for each pixel column, as high as the peak of the frames under it.
+fn wave_mesh(
+    audio: &AudioTimelineClip,
+    buffer: &AudioBuffer,
+    axis: &TimeAxis,
+    waveform: Rect,
+    key: &WaveKey,
+) -> Mesh {
+    let samples = buffer.channel(0).unwrap_or(&[]);
+    let center = waveform.center().y;
+    let half = waveform.height() / 2.0;
+    let mut mesh = Mesh::default();
+    let mut x = key.area.left();
+    while x < key.area.right() {
+        let from = audio.frame_of(axis.tick_of(x), key.tempo).max(0.0) as usize;
+        let to =
+            (audio.frame_of(axis.tick_of(x + 1.0), key.tempo).max(0.0) as usize).min(samples.len());
+        if from < to {
+            let step = ((to - from) / 64).max(1);
+            let peak = samples[from..to]
+                .iter()
+                .step_by(step)
+                .fold(0.0_f32, |m, s| m.max(s.abs()));
+            let height = (peak.min(1.0) * half).max(0.5);
+            // The same pixels as a line of one point at `x` (see the arrangement).
+            mesh.add_colored_rect(
+                Rect::from_x_y_ranges(x..=x + 1.0, center - height..=center + height),
+                key.ink,
+            );
+        }
+        x += 1.0;
+    }
+    mesh
 }
 
 /// Show the editor of audio clip `id`.
@@ -108,26 +161,29 @@ pub fn show(
     }
 
     // The waveform of the source: each point column shows the peak of its frames.
-    let samples = buffer.channel(0).unwrap_or(&[]);
-    let center = waveform.center().y;
-    let half = waveform.height() / 2.0;
-    let ink = ui.visuals().text_color();
-    let mut x = area.left();
-    while x < area.right() {
-        let from = audio.frame_of(axis.tick_of(x), tempo).max(0.0) as usize;
-        let to =
-            (audio.frame_of(axis.tick_of(x + 1.0), tempo).max(0.0) as usize).min(samples.len());
-        if from < to {
-            let step = ((to - from) / 64).max(1);
-            let peak = samples[from..to]
-                .iter()
-                .step_by(step)
-                .fold(0.0_f32, |m, s| m.max(s.abs()));
-            let height = (peak.min(1.0) * half).max(0.5);
-            painter.vline(x, center - height..=center + height, Stroke::new(1.0, ink));
+    // The shape stays while the view and the clip do not change: the view
+    // draws a frame for each move of the play position.
+    let key = WaveKey {
+        clip: id,
+        buffer: Arc::as_ptr(buffer) as usize,
+        render: audio.render_key(),
+        params: audio.clip.params,
+        tempo,
+        scroll: view.scroll,
+        zoom: view.zoom,
+        area,
+        ink: ui.visuals().text_color(),
+    };
+    let cache = Id::unique("warp view waveform");
+    let mesh = match ui.data(|d| d.get_temp::<(WaveKey, Arc<Mesh>)>(cache)) {
+        Some((old, mesh)) if old == key => mesh,
+        _ => {
+            let mesh = Arc::new(wave_mesh(audio, buffer, &axis, waveform, &key));
+            ui.data_mut(|d| d.insert_temp(cache, (key, Arc::clone(&mesh))));
+            mesh
         }
-        x += 1.0;
-    }
+    };
+    painter.add(egui::Shape::Mesh(mesh));
     // The play position, in the color of the play line of the piano roll.
     if let Some(tick) = controller.clip_play_position(ClipRef::Timeline(id)) {
         painter.vline(

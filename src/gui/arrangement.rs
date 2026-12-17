@@ -36,8 +36,8 @@ use sounder_core::time::{
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AudioTimelineClip, AutomationLane, AutomationOwner, ClipId, GrooveAmounts, Quantization,
-    TimelineClip, TimelineContent, TrackModel, WarpMode,
+    AudioTimelineClip, AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts,
+    Quantization, TimelineClip, TimelineContent, TrackModel, WarpMode,
 };
 
 use super::actions::{Action, EditAction, RangeEdit};
@@ -129,6 +129,26 @@ impl Peaks {
     }
 }
 
+/// The values that a waveform shape depends on. A change of one of them
+/// makes the shape again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WaveKey {
+    buffer: usize,
+    params: ClipParams,
+    frames_per_tick: f64,
+    points_per_tick: f64,
+    body: Rect,
+    visible: Rect,
+}
+
+/// The waveform of the visible part of an audio clip as one mesh: a
+/// waveform of one line for each pixel column costs much to draw in each
+/// frame while the transport plays.
+struct Wave {
+    key: WaveKey,
+    mesh: Arc<egui::Mesh>,
+}
+
 /// The state of the Arrangement view.
 pub struct ArrangementUi {
     /// The tempo map of the last frame: the snap follows its time signatures.
@@ -156,6 +176,8 @@ pub struct ArrangementUi {
     loop_drag: Option<f64>,
     /// The waveform overviews, by the address of the audio data.
     peaks: HashMap<usize, Arc<Peaks>>,
+    /// The waveform shapes of the last frame, by clip.
+    waves: HashMap<ClipId, Wave>,
     /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
@@ -247,6 +269,7 @@ impl Default for ArrangementUi {
             drag: None,
             loop_drag: None,
             peaks: HashMap::new(),
+            waves: HashMap::new(),
             rows: Vec::new(),
             lanes: LaneState::default(),
             timeline: Rect::NOTHING,
@@ -495,13 +518,16 @@ impl ArrangementUi {
         )
     }
 
-    /// Remove the overviews of audio that no clip uses now.
+    /// Remove the overviews of audio that no clip plays now, and the
+    /// waveform shapes of removed clips.
     fn forget_unused_peaks(&mut self, tracks: &[TrackModel]) {
+        // The render of a warped clip is the audio that plays and that the
+        // view draws: keep its overview, not only the one of the source.
         let used: Vec<usize> = tracks
             .iter()
             .flat_map(|t| &t.clips)
             .filter_map(|clip| match &clip.content {
-                TimelineContent::Audio(audio) => match &audio.clip.source {
+                TimelineContent::Audio(audio) => match &audio.playback().source {
                     ClipSource::Memory(buffer) => Some(Arc::as_ptr(buffer) as usize),
                     ClipSource::Stream(_) => None,
                 },
@@ -509,6 +535,8 @@ impl ArrangementUi {
             })
             .collect();
         self.peaks.retain(|key, _| used.contains(key));
+        self.waves
+            .retain(|id, _| tracks.iter().any(|t| t.clips.iter().any(|c| c.id == *id)));
     }
 }
 
@@ -2601,6 +2629,52 @@ fn clips_between(track: &TrackModel, from: ClipId, to: ClipId) -> Option<Vec<Cli
     Some(clips.into_iter().map(|c| c.id).collect())
 }
 
+/// Make the waveform of the visible part of a clip: one rectangle of one
+/// point for each pixel column, as high as the highest sample of the frames
+/// under the column.
+fn wave_mesh(peaks: &Peaks, key: &WaveKey, color: Color32) -> egui::Mesh {
+    let WaveKey {
+        params,
+        frames_per_tick: fpt,
+        points_per_tick,
+        body,
+        visible,
+        ..
+    } = *key;
+    let content = params.content_frames().max(1);
+    let center = body.center().y;
+    let half = body.height() / 2.0;
+    let span = (fpt / points_per_tick).ceil() as u64;
+    let mut mesh = egui::Mesh::default();
+    let mut x = visible.left().floor();
+    while x < visible.right() {
+        let tick = f64::from(x - body.left()) / points_per_tick;
+        let offset = (tick * fpt).max(0.0) as u64;
+        let position = if params.looped {
+            (offset + params.loop_offset) % content
+        } else {
+            offset
+        };
+        if position < content {
+            let first = if params.reverse {
+                (params.source_end - 1 - position).saturating_sub(span)
+            } else {
+                params.source_start + position
+            };
+            let level = peaks.max(first, span) * params.gain;
+            let height = (level.min(1.0) * half).max(0.5);
+            // The same pixels as a line of one point at `x`: egui puts such
+            // a line on the pixel center right of `x`.
+            mesh.add_colored_rect(
+                Rect::from_x_y_ranges(x..=x + 1.0, center - height..=center + height),
+                color,
+            );
+        }
+        x += 1.0;
+    }
+    mesh
+}
+
 /// Draw the content of a clip: the waveform overview of audio in memory, or the MIDI notes.
 fn draw_content(
     painter: &egui::Painter,
@@ -2633,36 +2707,34 @@ fn draw_content(
                 );
                 return;
             };
-            let peaks = state.peaks_of(buffer);
             let params = played.params;
             let fpt = sounder_model::frames_per_tick(played.sample_rate, tempo);
+            let key = WaveKey {
+                buffer: Arc::as_ptr(buffer) as usize,
+                params,
+                frames_per_tick: fpt,
+                points_per_tick: state.points_per_tick(),
+                body,
+                visible,
+            };
+            let mesh = match state.waves.get(&clip.id) {
+                Some(wave) if wave.key == key => Arc::clone(&wave.mesh),
+                _ => {
+                    let peaks = state.peaks_of(buffer);
+                    let mesh = Arc::new(wave_mesh(&peaks, &key, ink));
+                    state.waves.insert(
+                        clip.id,
+                        Wave {
+                            key,
+                            mesh: Arc::clone(&mesh),
+                        },
+                    );
+                    mesh
+                }
+            };
+            painter.add(egui::Shape::Mesh(mesh));
             let content = params.content_frames().max(1);
             let points_per_tick = state.points_per_tick();
-            let center = body.center().y;
-            let half = body.height() / 2.0;
-            let mut x = visible.left().floor();
-            while x < visible.right() {
-                let tick = f64::from(x - rect.left()) / points_per_tick;
-                let frames = tick * fpt;
-                let span = (fpt / points_per_tick).ceil() as u64;
-                let offset = frames.max(0.0) as u64;
-                let position = if params.looped {
-                    (offset + params.loop_offset) % content
-                } else {
-                    offset
-                };
-                if position < content {
-                    let first = if params.reverse {
-                        (params.source_end - 1 - position).saturating_sub(span)
-                    } else {
-                        params.source_start + position
-                    };
-                    let level = peaks.max(first, span) * params.gain;
-                    let height = (level.min(1.0) * half).max(0.5);
-                    painter.vline(x, center - height..=center + height, Stroke::new(1.0, ink));
-                }
-                x += 1.0;
-            }
             if params.looped && content > 0 {
                 // Mark the start of each repeat of the content.
                 let pass = content as f64 / fpt;
@@ -3202,6 +3274,73 @@ mod tests {
         assert_eq!(peaks.max(0, PEAK_BLOCK as u64 * 2), 0.75);
         assert_eq!(peaks.max(PEAK_BLOCK as u64 * 2, 10), 0.0);
         assert_eq!(peaks.max(1_000_000, 10), 0.0);
+    }
+
+    #[test]
+    fn the_overview_of_a_render_stays_while_its_clip_plays_it() {
+        // Before phase 68 the view kept only the overview of the source and
+        // made the overview of each render again in each frame.
+        let source = Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 48_000]]));
+        let render = Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 41_143]]));
+        let mut project = sounder_model::Project::new();
+        let id = project.add_audio_track(
+            "loop",
+            None,
+            sounder_model::ClipModel {
+                source: ClipSource::Memory(source),
+                sample_rate: 48_000,
+                params: ClipParams::full(48_000, 0.0, 48_000.0),
+            },
+        );
+        let track = project.track_mut(id).unwrap();
+        let TimelineContent::Audio(audio) = &mut track.clips[0].content else {
+            panic!("an audio clip");
+        };
+        audio.warp = Some(120.0);
+        audio.stretched = Some(sounder_model::Stretched {
+            tempo: sounder_model::ClipTempo::constant(140.0),
+            key: audio.render_key(),
+            source: ClipSource::Memory(Arc::clone(&render)),
+        });
+        assert_eq!(audio.playback().source.frames(), 41_143);
+        let mut state = ArrangementUi::default();
+        let peaks = state.peaks_of(&render);
+        state.forget_unused_peaks(project.tracks());
+        assert!(Arc::ptr_eq(&peaks, &state.peaks_of(&render)));
+    }
+
+    #[test]
+    fn wave_mesh_has_one_column_of_the_block_peak_for_each_pixel() {
+        // Four blocks: silence, a full peak, a half peak, silence.
+        let mut samples = vec![0.0; PEAK_BLOCK * 4];
+        samples[PEAK_BLOCK + 3] = 1.0;
+        samples[PEAK_BLOCK * 2 + 3] = -0.5;
+        let frames = samples.len() as u64;
+        let peaks = Peaks::new(&AudioBuffer::new(48_000, vec![samples]));
+        let body = Rect::from_min_size(Pos2::new(10.0, 0.0), Vec2::new(4.0, 40.0));
+        let key = WaveKey {
+            buffer: 0,
+            params: ClipParams::full(frames, 0.0, 48_000.0),
+            // One pixel column is one block of frames.
+            frames_per_tick: PEAK_BLOCK as f64,
+            points_per_tick: 1.0,
+            body,
+            visible: body,
+        };
+        let mesh = wave_mesh(&peaks, &key, Color32::BLACK);
+        assert_eq!(mesh.vertices.len(), 4 * 4);
+        let heights: Vec<f32> = mesh
+            .vertices
+            .chunks(4)
+            .map(|quad| {
+                let (top, bottom) = quad.iter().fold((f32::MAX, f32::MIN), |(t, b), v| {
+                    (t.min(v.pos.y), b.max(v.pos.y))
+                });
+                bottom - top
+            })
+            .collect();
+        // Silence keeps a line of one point, a full peak fills the body.
+        assert_eq!(heights, [1.0, 40.0, 20.0, 1.0]);
     }
 
     #[test]

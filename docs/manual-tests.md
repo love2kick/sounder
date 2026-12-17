@@ -988,6 +988,26 @@ Expected: no dropout. The streaming reads the files in time.
 
 Result: date ____ · pass / fail · note ____
 
+### A-009 Window cost while playing
+
+Source: phases 59, 68.
+
+Done by: a person.
+
+1. Start Sounder with `SOUNDER_FRAME_STATS=5` on a real audio device. Open the demo.
+2. Play the demo for 15 s in the Session view, then in the Arrangement view, then in the
+   Mixer. Keep the pointer out of the window.
+3. In each view, read the last "Frame times" line of the log, and the window thread of
+   Sounder in `top -H` (the thread with the name `sounder`).
+4. Zoom in and out in the Arrangement view while the demo plays. Scroll the Mixer to its
+   right end.
+
+Expected: the log shows about 30 frames per second ("Play frame rate" 30). The window
+thread uses less than 8 % of a core in each view. The waveforms, the meters and the strips
+look the same as before phase 68, also after the zoom and the scroll.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

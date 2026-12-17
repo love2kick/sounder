@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    Button, Color32, DragValue, Frame, Id, Label, Response, RichText, ScrollArea, Sense, Slider,
-    Ui, vec2,
+    Button, Color32, DragValue, Frame, Id, Label, Rect, Response, RichText, ScrollArea, Sense,
+    Slider, Ui, Vec2, vec2,
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, TrackId};
@@ -57,8 +57,19 @@ pub fn show(
             let background = menus::clickable(ui, "mixer background", |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal_top(|ui| {
+                    // The size of the biggest strip of the last frame: a strip out of
+                    // the visible part takes its place without its widgets.
+                    let size_id = Id::unique("mixer strip size");
+                    let last_size = ui.data(|d| d.get_temp::<Vec2>(size_id));
+                    let mut size = Vec2::ZERO;
                     for (index, track) in project.tracks().iter().enumerate() {
                         if project.is_hidden(track.id) {
+                            continue;
+                        }
+                        if let Some(last) = last_size
+                            && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, last))
+                        {
+                            ui.allocate_exact_size(last, Sense::hover());
                             continue;
                         }
                         let strip = menus::clickable(ui, ("track strip", track.id.0), |ui| {
@@ -90,7 +101,11 @@ pub fn show(
                             actions,
                         );
                         accept_track_drop(ui, &strip, index, actions);
+                        size = size.max(strip.rect.size());
                         strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+                    }
+                    if size != Vec2::ZERO {
+                        ui.data_mut(|d| d.insert_temp(size_id, size));
                     }
                     if project.tracks().is_empty() {
                         empty_hint(ui);

@@ -355,6 +355,9 @@ struct SounderApp {
     frame_stats: Option<frame_stats::FrameStats>,
     /// The frame rate and the UI time for the info view.
     frame_meter: frame_stats::FrameMeter,
+    /// The time of the Sounder code of the last frame: eframe gives the full
+    /// CPU time of a frame one frame later.
+    last_ui: Duration,
     /// The MCP server for AI agents and its log.
     agents: agents::AgentsUi,
     /// The window with all parameters of a plugin.
@@ -413,6 +416,7 @@ impl SounderApp {
             screenshot: screenshot::Screenshot::from_env(),
             frame_stats: frame_stats::FrameStats::from_env(),
             frame_meter: frame_stats::FrameMeter::default(),
+            last_ui: Duration::ZERO,
             agents,
             plugin_params: plugin_params::PluginParamsUi::default(),
         }
@@ -1450,13 +1454,13 @@ impl SounderApp {
         let pending = controller.pending_imports();
         if pending > 0 {
             ui.separator();
-            ui.spinner();
+            status_spinner(ui);
             ui.label(format!("Loading {pending} file(s)…"));
         }
         let renders = controller.warp_renders_pending();
         if renders > 0 {
             ui.separator();
-            ui.spinner();
+            status_spinner(ui);
             ui.label(format!("Render… {renders}")).hint(
                 "Sounder renders warped clips for the new tempo or settings, the clips \
                  that play first. Until a render is ready, the clip stretches its old \
@@ -1465,7 +1469,7 @@ impl SounderApp {
         }
         if let Some(progress) = controller.export_progress() {
             ui.separator();
-            ui.spinner();
+            status_spinner(ui);
             ui.label(format!("Export {:.0} %", progress * 100.0));
         }
         ui.separator();
@@ -2630,20 +2634,30 @@ impl eframe::App for SounderApp {
             }
         }
 
-        let busy = controller.has_queued_actions()
-            || controller.pending_imports() > 0
+        // The spinners of the status bar turn at the play frame rate.
+        let spinning = controller.pending_imports() > 0
             || controller.export_progress().is_some()
-            || self.dialog.is_some()
-            || self.meters_move();
-        ctx.request_repaint_after(frame_time(
-            controller.settings().playing,
-            busy,
-            self.settings.saved().play_frame_rate,
+            || controller.warp_renders_pending() > 0;
+        let busy = controller.has_queued_actions() || self.dialog.is_some() || self.meters_move();
+        // The paint of eframe comes after this code: the paint of the last
+        // frame is the best guess for the paint of this frame.
+        let ui_time = now.elapsed();
+        let paint = frame.info().cpu_usage.map_or(Duration::ZERO, |cpu| {
+            Duration::from_secs_f32(cpu.max(0.0)).saturating_sub(self.last_ui)
+        });
+        ctx.request_repaint_after(next_frame_delay(
+            frame_time(
+                controller.settings().playing || spinning,
+                busy,
+                self.settings.saved().play_frame_rate,
+            ),
+            ui_time + paint,
         ));
         self.controller = Some(controller);
-        self.frame_meter.record(now, now.elapsed());
+        self.last_ui = ui_time;
+        self.frame_meter.record(now, ui_time);
         if let Some(stats) = &mut self.frame_stats {
-            stats.record(now.elapsed(), frame.info().cpu_usage);
+            stats.record(ui_time, frame.info().cpu_usage);
         }
     }
 
@@ -2736,6 +2750,41 @@ fn frame_time(playing: bool, busy: bool, rate: u32) -> Duration {
     } else {
         IDLE_FRAME
     }
+}
+
+/// Give the wait to the next frame: the frame time less the time that this
+/// frame takes (`spent`), so that a frame time of 1/30 s gives 30 frames a
+/// second and not fewer.
+fn next_frame_delay(frame_time: Duration, spent: Duration) -> Duration {
+    frame_time.saturating_sub(spent)
+}
+
+/// Show a spinner that turns at the frame rate of the window. The spinner
+/// of egui asks for a new frame at once, so it draws as many frames as the
+/// screen can show.
+fn status_spinner(ui: &mut Ui) {
+    let size = ui.style().spacing.interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::new(egui::Role::ProgressIndicator));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let radius = rect.height().min(rect.width()) * 0.5 - 2.0;
+    let points = (radius.round() as u32).clamp(8, 128);
+    let time = ui.input(|input| input.time);
+    let start = time * std::f64::consts::TAU;
+    let end = start + 240_f64.to_radians() * time.sin();
+    let line: Vec<egui::Pos2> = (0..points)
+        .map(|i| {
+            let angle = egui::lerp(start..=end, f64::from(i) / f64::from(points));
+            let (sin, cos) = angle.sin_cos();
+            rect.center() + radius * egui::Vec2::new(cos as f32, sin as f32)
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        line,
+        egui::Stroke::new(3.0, ui.visuals().strong_text_color()),
+    ));
 }
 
 /// Tell if a text field has the keys.
@@ -3028,6 +3077,19 @@ mod tests {
         );
         assert_eq!(frame_time(false, true, 20), ACTIVE_FRAME);
         assert_eq!(frame_time(false, false, 30), IDLE_FRAME);
+    }
+
+    #[test]
+    fn the_wait_to_the_next_frame_takes_off_the_frame_cost() {
+        let frame = Duration::from_millis(33);
+        assert_eq!(
+            next_frame_delay(frame, Duration::from_millis(5)),
+            Duration::from_millis(28)
+        );
+        assert_eq!(
+            next_frame_delay(frame, Duration::from_millis(40)),
+            Duration::ZERO
+        );
     }
 
     #[test]

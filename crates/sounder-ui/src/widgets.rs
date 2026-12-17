@@ -1,6 +1,6 @@
 //! Widgets for the mixer: faders, pan sliders, meters.
 
-use egui::{Align2, Color32, FontId, Rect, Response, Sense, Slider, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Rect, Response, Sense, Slider, Ui, Vec2, pos2, vec2};
 use sounder_core::level::gain_to_db;
 
 use crate::format::pan_text;
@@ -139,38 +139,63 @@ pub struct MeterSide {
 pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Response {
     let size = vec2(BAR_WIDTH * 2.0 + 3.0, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter_at(rect);
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    // One mesh of plain rectangles: the meters change in each frame while
+    // the transport plays, and a mesh costs less to draw than rounded shapes.
+    let mut mesh = egui::Mesh::default();
+    // A horizontal line of `width` points at `y`, on the pixels that egui
+    // gives to a line shape of the same width.
+    let line = |mesh: &mut egui::Mesh, left: f32, right: f32, y: f32, width: f32, color| {
+        let center = if width == 1.0 {
+            (y - 0.5).round() + 0.5
+        } else {
+            y.round()
+        };
+        let half = width / 2.0;
+        mesh.add_colored_rect(
+            Rect::from_x_y_ranges(left..=right, center - half..=center + half),
+            color,
+        );
+    };
     for (index, side) in sides.iter().enumerate() {
         let left = rect.left() + index as f32 * (BAR_WIDTH + 3.0);
         let bar = Rect::from_min_size(pos2(left, rect.top()), vec2(BAR_WIDTH, height));
-        painter.rect_filled(bar, 1.0, METER_BACKGROUND);
-
+        mesh.add_colored_rect(bar, METER_BACKGROUND);
         let rms_top = level_y(bar, side.rms.level_db);
-        painter.rect_filled(
+        mesh.add_colored_rect(
             Rect::from_min_max(pos2(bar.left(), rms_top), bar.right_bottom()),
-            1.0,
             zone_color(side.rms.level_db),
         );
         if side.peak.level_db > METER_MIN_DB {
             let y = level_y(bar, side.peak.level_db);
-            painter.line_segment(
-                [pos2(bar.left(), y), pos2(bar.right(), y)],
-                Stroke::new(2.0, zone_color(side.peak.level_db)),
+            line(
+                &mut mesh,
+                bar.left(),
+                bar.right(),
+                y,
+                2.0,
+                zone_color(side.peak.level_db),
             );
         }
         if side.peak.hold_db > METER_MIN_DB {
             let y = level_y(bar, side.peak.hold_db);
-            painter.line_segment(
-                [pos2(bar.left(), y), pos2(bar.right(), y)],
-                Stroke::new(1.0, Color32::WHITE),
-            );
+            line(&mut mesh, bar.left(), bar.right(), y, 1.0, Color32::WHITE);
         }
     }
     let zero = level_y(rect, 0.0);
-    painter.line_segment(
-        [pos2(rect.left(), zero), pos2(rect.right(), zero)],
-        Stroke::new(1.0, Color32::from_gray(140)),
+    line(
+        &mut mesh,
+        rect.left(),
+        rect.right(),
+        zero,
+        1.0,
+        Color32::from_gray(140),
     );
+    ui.painter()
+        .with_clip_rect(rect)
+        .add(egui::Shape::mesh(mesh));
     let hold = sides[0].peak.hold_db.max(sides[1].peak.hold_db);
     response.on_hover_text(format!(
         "Peak hold: {}",

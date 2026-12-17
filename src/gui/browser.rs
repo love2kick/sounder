@@ -86,6 +86,84 @@ pub struct BrowserUi {
     samples: SampleCache,
     /// Tells if the first row gets the selection when the list has rows.
     select_first: bool,
+    /// The count of catalogs that a scan made: a new catalog makes the lists again.
+    generation: u64,
+    /// The size of a row of the last frame: a row out of the visible part
+    /// takes its place without its widgets.
+    row_size: Option<egui::Vec2>,
+    /// The sections of the last frame. They change only with the catalog,
+    /// the search, the favorites or the recent items.
+    lists: Option<Lists>,
+}
+
+/// The sections of the browser with the entries that match the search.
+struct Lists {
+    key: ListsKey,
+    sections: Vec<Section>,
+}
+
+/// The values that the sections depend on.
+#[derive(PartialEq)]
+struct ListsKey {
+    generation: u64,
+    query: String,
+    favorites: Vec<String>,
+    recent: Vec<String>,
+}
+
+/// One section of the browser: its title, the salt of its ID, the entries
+/// and the open state at the start.
+struct Section {
+    title: String,
+    salt: String,
+    entries: Vec<Entry>,
+    open: bool,
+}
+
+impl Lists {
+    /// Find the entries of each section that match the query of `key`.
+    fn new(catalog: &Catalog, key: ListsKey) -> Self {
+        let query = key.query.as_str();
+        let pick = |keys: &[String]| -> Vec<Entry> {
+            keys.iter()
+                .filter_map(|k| catalog.find(k).cloned())
+                .filter(|e| e.matches(query))
+                .collect()
+        };
+        let mut sections = vec![
+            Section {
+                title: "Favorites".into(),
+                salt: "fav".into(),
+                entries: pick(&key.favorites),
+                open: true,
+            },
+            Section {
+                title: "Recent".into(),
+                salt: "recent".into(),
+                entries: pick(&key.recent),
+                open: false,
+            },
+        ];
+        let categories = Category::FIXED
+            .into_iter()
+            .chain((0..catalog.folders.len()).map(Category::Folder));
+        for category in categories {
+            sections.push(Section {
+                title: match category {
+                    Category::Folder(index) => folder_title(&catalog.folders[index]),
+                    _ => category.title().to_owned(),
+                },
+                salt: format!("{category:?}"),
+                entries: catalog
+                    .category(category)
+                    .filter(|e| e.matches(query))
+                    .cloned()
+                    .collect(),
+                open: matches!(category, Category::Instruments | Category::AudioEffects),
+            });
+        }
+        Self { key, sections }
+    }
 }
 
 /// Facts about audio files, read in a worker thread one file at a time.
@@ -197,18 +275,24 @@ impl BrowserUi {
     fn update_catalog(&mut self, ui: &Ui, controller: &Controller, settings: &Settings) {
         if let Some(catalog) = self.scan.as_ref().and_then(|r| r.try_recv().ok()) {
             self.catalog = catalog;
+            self.generation += 1;
             self.scan = None;
         }
+        // A copy of the plugin list only for a new scan: this runs in each frame.
         let catalog = controller.plugin_catalog();
+        let count = catalog.effects().count() + catalog.instruments().count();
+        let same = self.scanned.as_ref().is_some_and(|(folders, plugins)| {
+            *folders == settings.user_folders && *plugins == count
+        });
+        if self.scan.is_some() || same {
+            return;
+        }
         let plugins: Vec<_> = catalog
             .effects()
             .chain(catalog.instruments())
             .cloned()
             .collect();
         let state = (settings.user_folders.clone(), plugins.len());
-        if self.scan.is_some() || self.scanned.as_ref() == Some(&state) {
-            return;
-        }
         let input = ScanInput {
             plugins,
             factory_presets: crate::presets::factory_root(),
@@ -365,6 +449,16 @@ pub fn show(
     egui::Panel::bottom("browser where")
         .exact_size(FOOTER_HEIGHT)
         .show(ui, |ui| where_line(ui, controller, state, &place));
+    let key = ListsKey {
+        generation: state.generation,
+        query: query.clone(),
+        favorites: settings.favorites.clone(),
+        recent: settings.recent.clone(),
+    };
+    let lists = match state.lists.take() {
+        Some(lists) if lists.key == key => lists,
+        _ => Lists::new(&state.catalog, key),
+    };
     ScrollArea::vertical()
         .id_salt(if searching {
             "browser results"
@@ -380,43 +474,14 @@ pub fn show(
                 place: &place,
                 preset_target: preset_target.as_ref(),
             };
-            let favorites: Vec<Entry> = settings
-                .favorites
-                .iter()
-                .filter_map(|key| rows.state.catalog.find(key).cloned())
-                .filter(|e| e.matches(&query))
-                .collect();
-            rows.section(ui, "Favorites", "fav", &favorites, searching, true);
-            let recent: Vec<Entry> = settings
-                .recent
-                .iter()
-                .filter_map(|key| rows.state.catalog.find(key).cloned())
-                .filter(|e| e.matches(&query))
-                .collect();
-            rows.section(ui, "Recent", "recent", &recent, searching, false);
-            let categories = Category::FIXED
-                .into_iter()
-                .chain((0..rows.state.catalog.folders.len()).map(Category::Folder));
-            for category in categories {
-                let entries: Vec<Entry> = rows
-                    .state
-                    .catalog
-                    .category(category)
-                    .filter(|e| e.matches(&query))
-                    .cloned()
-                    .collect();
-                let title = match category {
-                    Category::Folder(index) => folder_title(&rows.state.catalog.folders[index]),
-                    _ => category.title().to_owned(),
-                };
-                let open = matches!(category, Category::Instruments | Category::AudioEffects);
+            for section in &lists.sections {
                 rows.section(
                     ui,
-                    &title,
-                    &format!("{category:?}"),
-                    &entries,
+                    &section.title,
+                    &section.salt,
+                    &section.entries,
                     searching,
-                    open,
+                    section.open,
                 );
             }
             if rows.settings.user_folders.is_empty() {
@@ -424,6 +489,7 @@ pub fn show(
                 ui.weak("Add your sample folders in Settings (Ctrl+,).");
             }
         });
+    state.lists = Some(lists);
     state.visible = std::mem::take(&mut state.next_visible);
     state.scroll_to_selected = false;
     if state.select_first && !state.visible.is_empty() {
@@ -678,6 +744,14 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
     fn row(&mut self, ui: &mut Ui, entry: &Entry) {
         let key = entry.item.key();
         let selected = self.state.selected.as_deref() == Some(key.as_str());
+        if let Some(size) = self.state.row_size
+            && !(selected && self.state.scroll_to_selected)
+            && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
+        {
+            ui.allocate_exact_size(size, Sense::hover());
+            self.state.next_visible.push(key);
+            return;
+        }
         let favorite = self.settings.favorites.contains(&key);
         let mut text = if favorite {
             format!("★ {}", entry.name)
@@ -690,18 +764,18 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         let kind = entry.kind();
         // One widget that takes clicks and drags: in egui 0.38 a widget inside
         // `dnd_drag_source` gets no click (D17 in the plan).
-        let response = ui
-            .horizontal(|ui| {
-                ui.label(
-                    RichText::new(kind.label())
-                        .small()
-                        .monospace()
-                        .color(Color32::WHITE)
-                        .background_color(kind_color(kind)),
-                );
-                ui.add(Button::selectable(selected, text).sense(Sense::click_and_drag()))
-            })
-            .inner;
+        let row = ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(kind.label())
+                    .small()
+                    .monospace()
+                    .color(Color32::WHITE)
+                    .background_color(kind_color(kind)),
+            );
+            ui.add(Button::selectable(selected, text).sense(Sense::click_and_drag()))
+        });
+        self.state.row_size = Some(row.response.rect.size());
+        let response = row.inner;
         response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
         self.state.next_visible.push(key.clone());
         if selected && self.state.scroll_to_selected {
