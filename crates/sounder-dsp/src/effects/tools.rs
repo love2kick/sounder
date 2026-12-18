@@ -60,6 +60,10 @@ impl Device for LoudnessDevice {
         (left, right)
     }
 
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        self.meter.process_block(frames);
+    }
+
     fn reset(&mut self) {
         self.meter.reset();
     }

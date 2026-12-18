@@ -514,7 +514,11 @@ processor threads, 3 workers, quiet system):
 On the same machine with other programs busy (load average 3), the pool was
 slower: 24 tracks took 4.03 ms with the pool and 1.36 ms without it. A
 worker that the system stops while it holds a track makes the audio thread
-wait. Thus the default is 0 workers (Settings: "Worker threads").
+wait. Thus the default was 0 workers (Settings: "Worker threads") until
+phase 81. Phase 81 measured the demo in real time (a sleep after each block
+until the next block is due) with real-time priority: the pool with the
+workers on their own cores has a lower p99 than one thread, so the default
+is now the physical cores less one.
 
 Phase 52 measured again (3 workers, 8 processor threads, load average 2 to
 3.7, other programs open). `SOUNDER_BENCH_PAUSE_MS=2` puts a pause after
@@ -530,8 +534,8 @@ priority.
 | Pause of 2 ms, real-time workers  | 2.59 to 3.08 ms | 2.29 to 2.55 ms |
 
 A worker that wakes up for each block costs most of the gain. Real-time
-priority did not change the times on this system. The default stays 0
-workers (see the decision log of `dev_plan.md`).
+priority did not change the times on this system. The default stayed 0
+workers until phase 81 (see the decision log of `dev_plan.md`).
 
 ### The cost of a block
 
@@ -568,6 +572,25 @@ and the other samples differ by less than 1e-7.
   gains until the values move.
 
 The numbers are in the phase 80 notes of `dev_plan.md`.
+
+Phase 81 removed the spikes and made the worker pool the default:
+
+- **The convolution reverb** spreads its work over the frames (see the
+  device notes below). A 4 s impulse costs 51 µs for a block of 512 frames
+  (it was 291 to 343 µs) and at most 122 µs (it was 551 µs).
+- **The worker threads.** The default number of workers is the physical
+  cores less one (`sounder_io::realtime::physical_core_count`, from the
+  topology in `/sys/devices/system/cpu`). Each worker keeps to the logical
+  CPUs of its own physical core (`keep_worker_apart`): two workers never
+  share the two threads of one core, and the first core stays free for the
+  audio thread. The audio thread wakes the parked workers at the start of
+  each block (`WorkerPool::wake`), so their wake-up time overlaps with the
+  command and MIDI work. Old settings files keep their worker count.
+- **The return tracks and the master** run their channel over the whole
+  block when no automation lane reads inside it. The loudness meter of the
+  master measures the block in one loop (`LoudnessMeter::process_block`).
+- **The status bar** shows the audio thread and the workers apart:
+  "CPU 8 % · workers 3 × 12 %", and "CPU idle" while nothing plays.
 
 ### Real-time priority
 
@@ -675,12 +698,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
     result reaches the controller as the display value of the instrument
     status. The input, the channels and the latency are parts of the graph:
     a change makes a new graph.
-  - The convolution reverb (`sounder_dsp::effects::convolution`) is a
-    uniformly partitioned overlap-save convolution: parts of 512 frames, one
-    complex FFT of 1024 points for both channels (left real, right
-    imaginary), a frequency-domain delay line and one inverse FFT for each
-    block. Its latency is 512 frames. The hall (340 parts) uses about 4 % of
-    one core in a release build. The controller imports impulse files into
+  - The convolution reverb (`sounder_dsp::effects::convolution`) is an
+    overlap-save convolution in two segments. The head (the first 7680
+    frames of the impulse) has parts of 512 frames. The tail has parts of
+    4096 frames. One complex FFT (`rustfft`, with AVX, SSE or NEON) carries
+    both channels (left real, right imaginary). The products of the older
+    head parts and all the tail work (the FFT, the products and the inverse
+    FFT) are spread over the frames of the next block, so no block does the
+    work of the whole impulse. The tail starts late enough in the impulse
+    that its result is ready in time. Its latency is 512 frames. The hall
+    uses about 0.5 % of one core in a release build (phase 81). The controller imports impulse files into
     `sounder_engine::impulses()` at the engine rate, then makes a new graph.
     A device with a file that is not loaded yet is silent.
 - A copy of a device (duplicate, paste, a move to another channel) is a new

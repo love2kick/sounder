@@ -81,7 +81,8 @@ pub struct Settings {
     midi_output: Option<String>,
     /// The color theme.
     pub theme: Theme,
-    /// The number of worker threads for the tracks. 0 processes all tracks on the audio thread.
+    /// The number of worker threads for the tracks. 0 processes all tracks on the
+    /// audio thread. The default is the physical cores less one (see [`suggested_threads`]).
     pub threads: usize,
     /// Ask the system for real-time priority for the audio thread and the worker threads.
     pub realtime: bool,
@@ -235,7 +236,7 @@ impl Default for Settings {
             midi_input: None,
             midi_output: None,
             theme: Theme::Dark,
-            threads: 0,
+            threads: suggested_threads(),
             realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             warp_new_loops: true,
@@ -385,12 +386,18 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Give the default number of worker threads that the settings window offers:
-/// half of the processor threads, less the audio thread.
+/// Give the default number of worker threads: the physical cores less one for
+/// the audio thread. The threads of one core (SMT) count as one core. Without
+/// a known topology, half of the processor threads count as cores.
 pub fn suggested_threads() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| (n.get() / 2).saturating_sub(1))
-        .clamp(1, MAX_THREADS)
+    sounder_io::realtime::physical_core_count()
+        .or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get() / 2)
+                .ok()
+        })
+        .map_or(0, |cores| cores.saturating_sub(1))
+        .min(MAX_THREADS)
 }
 
 #[cfg(test)]
@@ -521,6 +528,12 @@ mod tests {
 
     #[test]
     fn suggested_threads_is_in_range() {
-        assert!((1..=MAX_THREADS).contains(&suggested_threads()));
+        let threads = suggested_threads();
+        assert!(threads <= MAX_THREADS);
+        let cores = sounder_io::realtime::physical_core_count();
+        if let Some(cores) = cores {
+            assert_eq!(threads, (cores - 1).min(MAX_THREADS));
+        }
+        assert_eq!(Settings::default().threads, threads);
     }
 }

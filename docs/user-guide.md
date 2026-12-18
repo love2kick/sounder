@@ -2806,7 +2806,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Input device (recording) | The audio input for the arrangement recording.                 |
 | MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
 | Theme                    | Dark or light.                                                  |
-| Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. |
+| Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
@@ -2859,9 +2859,14 @@ Real-time priority:
 
 ### CPU load
 
-- The status bar shows "CPU" with the mean and the peak engine load of the
-  last half second. The load is the processing time as a part of the audio
-  time. At 100 %, the output has gaps. From a peak of 80 %, the text is red.
+- The status bar shows the engine load of the last half second, for
+  example "CPU 8 % · workers 3 × 12 %". The first number is the audio
+  thread: its processing time as a part of the audio time. At 100 %, the
+  output has gaps. The second part is the number of worker threads and the
+  mean load of one worker. From a peak of 80 % on the audio thread, the text
+  is red. Hold the pointer on the text to see the peak.
+- While the transport stops and the engine has almost no work, the text is
+  "CPU idle".
 - Each channel strip of a track shows the load of the track.
 - Each device box and the instrument box show their own load (see
   [Effects and plugins](#9-effects-and-plugins)). The instrument load

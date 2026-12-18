@@ -1,11 +1,26 @@
 //! A convolution reverb: the signal through a recorded or a made impulse response.
 //!
-//! The convolution is uniformly partitioned and runs in the frequency domain
-//! (overlap-save). The impulse is cut into parts of [`BLOCK`] frames. Each
-//! block of input goes through one FFT. A delay line keeps the spectra of the
-//! last input blocks, and each one multiplies the spectrum of its impulse part.
-//! One inverse FFT gives the wet block. The two channels share one complex FFT:
-//! the left side is the real part and the right side the imaginary part.
+//! The convolution runs in the frequency domain (overlap-save) in two
+//! segments with uniform parts:
+//!
+//! - The head: the first [`TAIL_START`] frames of the impulse in parts of
+//!   [`BLOCK`] frames. Each input block goes through one FFT at the block end.
+//!   The products of the older parts are made during the block, spread over
+//!   its frames, so the block end does only the FFT, the newest part and the
+//!   inverse FFT.
+//! - The tail: the rest of the impulse in parts of [`TAIL_BLOCK`] frames. The
+//!   work for one input block of the tail (the FFT, the products of all parts
+//!   and the inverse FFT) runs in small steps during the next tail block. The
+//!   tail starts late enough in the impulse that its result is ready in time.
+//!
+//! So no frame does the work of a whole long impulse, and the large tail parts
+//! read much less memory for each frame than small parts would.
+//!
+//! The two channels share one complex FFT: the left side is the real part and
+//! the right side the imaginary part. The FFT is `rustfft`, which picks the
+//! vector code of the CPU (AVX, SSE or NEON). The spectra keep the real and
+//! the imaginary values in separate arrays, so the products compile to vector
+//! code too.
 //!
 //! The wet signal of a block comes one block later: the latency is [`BLOCK`]
 //! frames. The dry signal has the same delay, and the engine compensates it.
@@ -13,10 +28,13 @@
 //! [`Convolution::new`] makes all buffers. [`Device::process`] does not allocate.
 
 use std::f32::consts::PI;
+use std::sync::Arc;
+
+use rustfft::num_complex::Complex32;
+use rustfft::{Fft, FftPlanner};
 
 use super::{Ramps, flush_tiny};
 use crate::device::Device;
-use crate::fft::Fft;
 use crate::param::{ParamInfo, Unit};
 
 /// The parameter index of the factory space (used without an impulse file).
@@ -39,8 +57,17 @@ pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::linear("Wet", 0.0, 1.0, 0.3, Unit::None),
 ];
 
-/// The length of one impulse part and the latency in frames.
+/// The length of one head part and the latency in frames.
 pub const BLOCK: usize = 512;
+
+/// The length of one tail part in frames.
+pub const TAIL_BLOCK: usize = 4096;
+
+/// The impulse frame where the tail starts. The tail result of an input
+/// block is ready one tail block after the block ends. The output reads it
+/// [`BLOCK`] frames late, so the tail must start `2 * TAIL_BLOCK - BLOCK`
+/// frames into the impulse. It is a multiple of [`BLOCK`].
+pub const TAIL_START: usize = 2 * TAIL_BLOCK - BLOCK;
 
 /// The longest impulse in seconds. A longer file is cut.
 pub const MAX_SECONDS: f32 = 10.0;
@@ -48,56 +75,247 @@ pub const MAX_SECONDS: f32 = 10.0;
 /// The longest pre-delay in seconds.
 const MAX_PRE_DELAY: f32 = 0.25;
 
-/// The FFT size: two blocks.
-const SIZE: usize = 2 * BLOCK;
-
-/// The number of spectrum bins of a real block: `SIZE / 2 + 1`.
-const BINS: usize = BLOCK + 1;
-
-/// A complex number as two `f32` values.
-#[derive(Debug, Clone, Copy, Default)]
-struct Complex {
-    re: f32,
-    im: f32,
+/// The spectra of a number of parts for one side: the real and the imaginary
+/// values in separate arrays, `parts * bins` values each.
+struct Spectra {
+    re: Box<[f32]>,
+    im: Box<[f32]>,
 }
 
-impl Complex {
-    fn mul_add(self, other: Self, sum: &mut Self) {
-        sum.re += self.re * other.re - self.im * other.im;
-        sum.im += self.re * other.im + self.im * other.re;
+impl Spectra {
+    fn zeros(len: usize) -> Self {
+        Self {
+            re: vec![0.0; len].into_boxed_slice(),
+            im: vec![0.0; len].into_boxed_slice(),
+        }
     }
 
-    fn conj(self) -> Self {
-        Self {
-            re: self.re,
-            im: -self.im,
+    fn clear(&mut self) {
+        self.re.fill(0.0);
+        self.im.fill(0.0);
+    }
+}
+
+/// Add the products `x * h` of two spectra to `sum`. All slices have the same length.
+fn multiply_add(sum: (&mut [f32], &mut [f32]), x: (&[f32], &[f32]), h: (&[f32], &[f32])) {
+    let (sum_re, sum_im) = sum;
+    let n = sum_re.len();
+    // The equal lengths let the compiler drop the bounds checks and use vectors.
+    let (sum_im, x_re, x_im, h_re, h_im) =
+        (&mut sum_im[..n], &x.0[..n], &x.1[..n], &h.0[..n], &h.1[..n]);
+    for k in 0..n {
+        sum_re[k] += x_re[k] * h_re[k] - x_im[k] * h_im[k];
+        sum_im[k] += x_re[k] * h_im[k] + x_im[k] * h_re[k];
+    }
+}
+
+/// One uniformly partitioned segment of the impulse. See the module documentation.
+struct Segment {
+    /// The part length in frames. The FFT has twice as many points.
+    size: usize,
+    /// The spectrum values of a real block: `size + 1`.
+    bins: usize,
+    /// The forward and the inverse FFT of `2 * size` points.
+    forward_fft: Arc<dyn Fft<f32>>,
+    inverse_fft: Arc<dyn Fft<f32>>,
+    /// The work memory of the FFTs, made once.
+    scratch: Box<[Complex32]>,
+    parts: usize,
+    /// The spectra of the impulse parts for each side.
+    impulse: [Spectra; 2],
+    /// The spectra of the last `parts` input blocks for each side, a ring.
+    history: [Spectra; 2],
+    /// The ring slot of the newest input block.
+    newest: usize,
+    /// The input of the last two blocks for each side (overlap-save).
+    window: [Box<[f32]>; 2],
+    /// The FFT work buffer: left + j right.
+    buffer: Box<[Complex32]>,
+    /// The sum of the products for each side.
+    sum: [Spectra; 2],
+    /// The work steps that are done in the current block.
+    done: usize,
+}
+
+impl Segment {
+    /// Make a segment with parts of `size` frames for the impulse frames
+    /// `start..end` of both sides. Give `None` if the range is empty.
+    fn new(size: usize, sides: [&[f32]; 2], start: usize, end: usize) -> Option<Self> {
+        if end <= start {
+            return None;
         }
+        let parts = (end - start).div_ceil(size);
+        let bins = size + 1;
+        let mut planner = FftPlanner::new();
+        let forward_fft = planner.plan_fft_forward(2 * size);
+        let inverse_fft = planner.plan_fft_inverse(2 * size);
+        let scratch_len = forward_fft
+            .get_inplace_scratch_len()
+            .max(inverse_fft.get_inplace_scratch_len());
+        let mut scratch = vec![Complex32::default(); scratch_len].into_boxed_slice();
+        let mut buffer = vec![Complex32::default(); 2 * size].into_boxed_slice();
+        let mut spectra = |side: &[f32]| {
+            let mut out = Spectra::zeros(parts * bins);
+            for part in 0..parts {
+                buffer.fill(Complex32::default());
+                let from = start + part * size;
+                let to = (from + size).min(end);
+                for (n, v) in side.iter().take(to).skip(from).enumerate() {
+                    buffer[n].re = *v;
+                }
+                forward_fft.process_with_scratch(&mut buffer, &mut scratch);
+                for (k, value) in buffer[..bins].iter().enumerate() {
+                    out.re[part * bins + k] = value.re;
+                    out.im[part * bins + k] = value.im;
+                }
+            }
+            out
+        };
+        let impulse = [spectra(sides[0]), spectra(sides[1])];
+        Some(Self {
+            size,
+            bins,
+            forward_fft,
+            inverse_fft,
+            scratch,
+            parts,
+            impulse,
+            history: [Spectra::zeros(parts * bins), Spectra::zeros(parts * bins)],
+            newest: 0,
+            window: [
+                vec![0.0; 2 * size].into_boxed_slice(),
+                vec![0.0; 2 * size].into_boxed_slice(),
+            ],
+            buffer,
+            sum: [Spectra::zeros(bins), Spectra::zeros(bins)],
+            done: 0,
+        })
+    }
+
+    /// Copy the input window into the FFT buffer and move the window by one part.
+    fn take_window(&mut self) {
+        for ((value, left), right) in self
+            .buffer
+            .iter_mut()
+            .zip(&*self.window[0])
+            .zip(&*self.window[1])
+        {
+            *value = Complex32::new(*left, *right);
+        }
+        let size = self.size;
+        for side in &mut self.window {
+            side.copy_within(size.., 0);
+        }
+    }
+
+    /// Transform the FFT buffer and put the spectra of the two real sides
+    /// into a new history slot.
+    fn forward(&mut self) {
+        self.forward_fft
+            .process_with_scratch(&mut self.buffer, &mut self.scratch);
+        self.newest = (self.newest + 1) % self.parts;
+        let slot = self.newest * self.bins;
+        let n = 2 * self.size;
+        for k in 0..self.bins {
+            let (x_re, x_im) = (self.buffer[k].re, self.buffer[k].im);
+            let mirror = (n - k) % n;
+            // The conjugate of the mirror value.
+            let (y_re, y_im) = (self.buffer[mirror].re, -self.buffer[mirror].im);
+            // The spectra of the two real signals from the spectrum of the complex signal.
+            self.history[0].re[slot + k] = 0.5 * (x_re + y_re);
+            self.history[0].im[slot + k] = 0.5 * (x_im + y_im);
+            self.history[1].re[slot + k] = 0.5 * (x_im - y_im);
+            self.history[1].im[slot + k] = -0.5 * (x_re - y_re);
+        }
+    }
+
+    /// Add the product of impulse part `part` and the input block `part`
+    /// blocks before the block at ring slot `newest` to the sums.
+    fn multiply(&mut self, part: usize, newest: usize) {
+        let bins = self.bins;
+        let input = ((newest + self.parts - part) % self.parts) * bins;
+        let parts = part * bins..(part + 1) * bins;
+        for side in 0..2 {
+            let (history, impulse, sum) = (
+                &self.history[side],
+                &self.impulse[side],
+                &mut self.sum[side],
+            );
+            multiply_add(
+                (&mut sum.re, &mut sum.im),
+                (
+                    &history.re[input..input + bins],
+                    &history.im[input..input + bins],
+                ),
+                (&impulse.re[parts.clone()], &impulse.im[parts.clone()]),
+            );
+        }
+    }
+
+    /// Turn the sums back into a time signal: the result is in the second
+    /// half of the FFT buffer, `size` times too large. The sums start again at zero.
+    fn inverse(&mut self) {
+        let n = 2 * self.size;
+        for k in 0..n {
+            // Z = YL + j YR, with the mirror half of each.
+            let (l_re, l_im, r_re, r_im) = if k < self.bins {
+                (
+                    self.sum[0].re[k],
+                    self.sum[0].im[k],
+                    self.sum[1].re[k],
+                    self.sum[1].im[k],
+                )
+            } else {
+                let m = n - k;
+                (
+                    self.sum[0].re[m],
+                    -self.sum[0].im[m],
+                    self.sum[1].re[m],
+                    -self.sum[1].im[m],
+                )
+            };
+            self.buffer[k] = Complex32::new(l_re - r_im, l_im + r_re);
+        }
+        self.inverse_fft
+            .process_with_scratch(&mut self.buffer, &mut self.scratch);
+        for sum in &mut self.sum {
+            sum.clear();
+        }
+    }
+
+    fn reset(&mut self) {
+        for side in 0..2 {
+            self.history[side].clear();
+            self.sum[side].clear();
+            self.window[side].fill(0.0);
+        }
+        self.buffer.fill(Complex32::default());
+        self.newest = 0;
+        self.done = 0;
     }
 }
 
 /// The convolution reverb. See the module documentation.
 pub struct Convolution {
     ramps: Ramps<4>,
-    fft: Fft,
-    /// The spectra of the impulse parts: `parts * BINS` values for each side.
-    impulse: [Box<[Complex]>; 2],
-    parts: usize,
-    /// The spectra of the last `parts` input blocks, a ring: `parts * BINS` for each side.
-    history: [Box<[Complex]>; 2],
-    /// The ring slot of the newest input block.
-    newest: usize,
-    /// The input of the last two blocks for each side (overlap-save).
-    window: [Box<[f32]>; 2],
-    /// The wet output of the last block for each side.
+    /// The impulse frames before [`TAIL_START`], in parts of [`BLOCK`].
+    head: Segment,
+    /// The impulse frames from [`TAIL_START`], in parts of [`TAIL_BLOCK`].
+    tail: Option<Segment>,
+    /// The wet output of the head for the current block, for each side.
     wet: [Box<[f32]>; 2],
+    /// The wet output of the tail for the next two tail blocks, a ring for each side.
+    tail_wet: [Box<[f32]>; 2],
+    /// Tells if the tail has an input block to work on.
+    tail_pending: bool,
+    /// The frame count at the start of the current tail block.
+    tail_block_start: usize,
     /// The dry input of the last block, for the dry delay.
     dry: [Box<[f32]>; 2],
-    /// The frame in the current block.
+    /// The frame in the current head block.
     fill: usize,
-    /// The FFT work buffers.
-    re: Box<[f32]>,
-    im: Box<[f32]>,
-    sum: [Box<[Complex]>; 2],
+    /// The frames since the start or the last reset (it wraps).
+    time: usize,
     /// The pre-delay line of the wet input, and its write index.
     pre: [Box<[f32]>; 2],
     pre_index: usize,
@@ -123,52 +341,23 @@ impl Convolution {
         };
         let max = (MAX_SECONDS * sample_rate) as usize;
         let length = sides[0].len().max(sides[1].len()).clamp(1, max.max(1));
-        let parts = length.div_ceil(BLOCK);
-        let fft = Fft::new(SIZE);
-        let mut re = vec![0.0; SIZE].into_boxed_slice();
-        let mut im = vec![0.0; SIZE].into_boxed_slice();
-        let spectra = |side: &[f32], re: &mut [f32], im: &mut [f32]| {
-            let mut out = vec![Complex::default(); parts * BINS].into_boxed_slice();
-            for part in 0..parts {
-                re.fill(0.0);
-                im.fill(0.0);
-                let start = part * BLOCK;
-                for (n, v) in side.iter().skip(start).take(BLOCK).enumerate() {
-                    re[n] = *v;
-                }
-                fft.forward(re, im);
-                for k in 0..BINS {
-                    out[part * BINS + k] = Complex {
-                        re: re[k],
-                        im: im[k],
-                    };
-                }
-            }
-            out
-        };
         let key = impulse_key(sides, length);
-        let left = spectra(&sides[0][..sides[0].len().min(length)], &mut re, &mut im);
-        let right = spectra(&sides[1][..sides[1].len().min(length)], &mut re, &mut im);
-        let ring = || vec![Complex::default(); parts * BINS].into_boxed_slice();
+        let head = Segment::new(BLOCK, sides, 0, length.min(TAIL_START))
+            .expect("the head has at least one frame");
+        let tail = Segment::new(TAIL_BLOCK, sides, TAIL_START, length);
         let block = |n: usize| vec![0.0_f32; n].into_boxed_slice();
         let pre_len = (MAX_PRE_DELAY * sample_rate) as usize + 1;
         Self {
             ramps,
-            fft,
-            impulse: [left, right],
-            parts,
-            history: [ring(), ring()],
-            newest: 0,
-            window: [block(SIZE), block(SIZE)],
+            head,
+            tail,
             wet: [block(BLOCK), block(BLOCK)],
+            tail_wet: [block(2 * TAIL_BLOCK), block(2 * TAIL_BLOCK)],
+            tail_pending: false,
+            tail_block_start: 0,
             dry: [block(BLOCK), block(BLOCK)],
             fill: 0,
-            re,
-            im,
-            sum: [
-                vec![Complex::default(); BINS].into_boxed_slice(),
-                vec![Complex::default(); BINS].into_boxed_slice(),
-            ],
+            time: 0,
             pre: [block(pre_len), block(pre_len)],
             pre_index: 0,
             sample_rate,
@@ -176,67 +365,79 @@ impl Convolution {
         }
     }
 
-    /// The number of impulse parts of [`BLOCK`] frames.
+    /// The number of impulse parts: the head parts of [`BLOCK`] frames and
+    /// the tail parts of [`TAIL_BLOCK`] frames.
     pub fn parts(&self) -> usize {
-        self.parts
+        self.head.parts + self.tail.as_ref().map_or(0, |tail| tail.parts)
     }
 
-    /// Convolve the full input block in `window` and put the result into `wet`.
-    fn convolve_block(&mut self) {
-        // One complex FFT for both sides: left + j right.
-        self.re.copy_from_slice(&self.window[0]);
-        self.im.copy_from_slice(&self.window[1]);
-        self.fft.forward(&mut self.re, &mut self.im);
-        self.newest = (self.newest + 1) % self.parts;
-        let slot = self.newest * BINS;
-        for k in 0..BINS {
-            let x = Complex {
-                re: self.re[k],
-                im: self.im[k],
-            };
-            let mirror = (SIZE - k) % SIZE;
-            let y = Complex {
-                re: self.re[mirror],
-                im: self.im[mirror],
-            }
-            .conj();
-            // The spectra of the two real signals from the spectrum of the complex signal.
-            self.history[0][slot + k] = Complex {
-                re: 0.5 * (x.re + y.re),
-                im: 0.5 * (x.im + y.im),
-            };
-            self.history[1][slot + k] = Complex {
-                re: 0.5 * (x.im - y.im),
-                im: -0.5 * (x.re - y.re),
-            };
+    /// Do the head work for the frame `fill` (1 to [`BLOCK`]) of the current
+    /// block: a share of the products of the older parts, and at the block
+    /// end the newest part and the wet block.
+    fn head_frame(&mut self, fill: usize) {
+        let head = &mut self.head;
+        // The parts 1.. use input blocks that exist now. They are for the next
+        // block end, when the ring slot after `newest` gets the new block.
+        let older = head.parts - 1;
+        let target = (older * fill).div_ceil(BLOCK);
+        let next = (head.newest + 1) % head.parts;
+        while head.done < target {
+            head.done += 1;
+            head.multiply(head.done, next);
         }
-        for side in 0..2 {
-            let sum = &mut self.sum[side];
-            sum.fill(Complex::default());
-            for part in 0..self.parts {
-                let input = ((self.newest + self.parts - part) % self.parts) * BINS;
-                let history = &self.history[side][input..input + BINS];
-                let impulse = &self.impulse[side][part * BINS..(part + 1) * BINS];
-                for ((x, h), s) in history.iter().zip(impulse).zip(sum.iter_mut()) {
-                    x.mul_add(*h, s);
+        if fill == BLOCK {
+            head.take_window();
+            head.forward();
+            let newest = head.newest;
+            head.multiply(0, newest);
+            head.inverse();
+            let scale = 1.0 / (2 * BLOCK) as f32;
+            for (i, value) in head.buffer[BLOCK..].iter().enumerate() {
+                self.wet[0][i] = value.re * scale;
+                self.wet[1][i] = value.im * scale;
+            }
+            head.done = 0;
+        }
+    }
+
+    /// Do a share of the tail work for the frame `fill` (1 to [`TAIL_BLOCK`])
+    /// of the current tail block. The steps: the FFT of the last input block,
+    /// one product for each part, then the inverse FFT into the output ring.
+    fn tail_frame(&mut self, fill: usize) {
+        let Some(tail) = self.tail.as_mut() else {
+            return;
+        };
+        if self.tail_pending {
+            let steps = tail.parts + 2;
+            let target = (steps * fill).div_ceil(TAIL_BLOCK);
+            while tail.done < target {
+                let step = tail.done;
+                tail.done += 1;
+                if step == 0 {
+                    tail.forward();
+                } else if step <= tail.parts {
+                    let newest = tail.newest;
+                    tail.multiply(step - 1, newest);
+                } else {
+                    tail.inverse();
+                    // The result of the block before this tail block plays in the
+                    // next tail block: the output reads it [`BLOCK`] frames late.
+                    let at = self.tail_block_start.wrapping_add(TAIL_BLOCK);
+                    let mask = 2 * TAIL_BLOCK - 1;
+                    let scale = 1.0 / (2 * TAIL_BLOCK) as f32;
+                    for (i, value) in tail.buffer[TAIL_BLOCK..].iter().enumerate() {
+                        let slot = at.wrapping_add(i) & mask;
+                        self.tail_wet[0][slot] = value.re * scale;
+                        self.tail_wet[1][slot] = value.im * scale;
+                    }
                 }
             }
         }
-        // Back to one complex spectrum: Z = YL + j YR, with the mirror half of each.
-        for k in 0..SIZE {
-            let (l, r) = if k < BINS {
-                (self.sum[0][k], self.sum[1][k])
-            } else {
-                (self.sum[0][SIZE - k].conj(), self.sum[1][SIZE - k].conj())
-            };
-            self.re[k] = l.re - r.im;
-            self.im[k] = l.im + r.re;
-        }
-        self.fft.inverse(&mut self.re, &mut self.im);
-        self.wet[0].copy_from_slice(&self.re[BLOCK..]);
-        self.wet[1].copy_from_slice(&self.im[BLOCK..]);
-        for side in &mut self.window {
-            side.copy_within(BLOCK.., 0);
+        if fill == TAIL_BLOCK {
+            tail.take_window();
+            tail.done = 0;
+            self.tail_pending = true;
+            self.tail_block_start = self.time.wrapping_add(1);
         }
     }
 }
@@ -263,19 +464,30 @@ impl Device for Convolution {
         self.pre_index = (self.pre_index + 1) % len;
 
         let n = self.fill;
+        let slot = self.time & (2 * TAIL_BLOCK - 1);
+        let (tail_left, tail_right) = (self.tail_wet[0][slot], self.tail_wet[1][slot]);
+        self.tail_wet[0][slot] = 0.0;
+        self.tail_wet[1][slot] = 0.0;
         let out = (
-            self.dry[0][n] * dry + flush_tiny(self.wet[0][n]) * wet,
-            self.dry[1][n] * dry + flush_tiny(self.wet[1][n]) * wet,
+            self.dry[0][n] * dry + flush_tiny(self.wet[0][n] + tail_left) * wet,
+            self.dry[1][n] * dry + flush_tiny(self.wet[1][n] + tail_right) * wet,
         );
         self.dry[0][n] = left;
         self.dry[1][n] = right;
-        self.window[0][BLOCK + n] = in_left;
-        self.window[1][BLOCK + n] = in_right;
+        self.head.window[0][BLOCK + n] = in_left;
+        self.head.window[1][BLOCK + n] = in_right;
+        let tail_fill = self.time % TAIL_BLOCK;
+        if let Some(tail) = self.tail.as_mut() {
+            tail.window[0][TAIL_BLOCK + tail_fill] = in_left;
+            tail.window[1][TAIL_BLOCK + tail_fill] = in_right;
+        }
         self.fill += 1;
+        self.head_frame(self.fill);
+        self.tail_frame(tail_fill + 1);
         if self.fill == BLOCK {
             self.fill = 0;
-            self.convolve_block();
         }
+        self.time = self.time.wrapping_add(1);
         out
     }
 
@@ -288,14 +500,20 @@ impl Device for Convolution {
     }
 
     fn reset(&mut self) {
+        self.head.reset();
+        if let Some(tail) = self.tail.as_mut() {
+            tail.reset();
+        }
         for side in 0..2 {
-            self.history[side].fill(Complex::default());
-            self.window[side].fill(0.0);
             self.wet[side].fill(0.0);
+            self.tail_wet[side].fill(0.0);
             self.dry[side].fill(0.0);
             self.pre[side].fill(0.0);
         }
+        self.tail_pending = false;
+        self.tail_block_start = 0;
         self.fill = 0;
+        self.time = 0;
     }
 }
 
@@ -428,6 +646,71 @@ mod tests {
         }
         assert!(worst < 1e-4, "largest difference {worst}");
         assert_eq!(reverb.latency(), BLOCK as u32);
+    }
+
+    #[test]
+    fn a_long_impulse_with_head_and_tail_is_the_direct_convolution() {
+        // A dense start and single taps in the head, at the tail start and in
+        // later tail parts. The direct sum runs over the taps that are not zero.
+        let length = TAIL_START + 3 * TAIL_BLOCK + 700;
+        let mut left_impulse = vec![0.0_f32; length];
+        let mut right_impulse = vec![0.0_f32; length - 2_000];
+        for (n, v) in noise(600, 13).into_iter().enumerate() {
+            left_impulse[n] = v;
+            right_impulse[n] = -0.5 * v;
+        }
+        for (i, at) in [
+            700,
+            BLOCK * 7 + 3,
+            TAIL_START - 1,
+            TAIL_START,
+            TAIL_START + 1,
+        ]
+        .into_iter()
+        .chain((1..40).map(|k| TAIL_START + k * 300))
+        .enumerate()
+        {
+            left_impulse[at] = 0.7 - 0.01 * i as f32;
+            if at < right_impulse.len() {
+                right_impulse[at] = 0.3 + 0.005 * i as f32;
+            }
+        }
+        let mut values = defaults(&PARAMS);
+        values[DRY] = 0.0;
+        values[WET] = 1.0;
+        let mut reverb = Convolution::new(48_000.0, &values, Some([&left_impulse, &right_impulse]));
+        assert_eq!(reverb.parts(), TAIL_START / BLOCK + 4);
+        let input_left = noise(length + 3 * TAIL_BLOCK, 3);
+        let input_right = noise(length + 3 * TAIL_BLOCK, 5);
+        let output: Vec<(f32, f32)> = input_left
+            .iter()
+            .zip(&input_right)
+            .map(|(l, r)| reverb.process(*l, *r))
+            .collect();
+        let sparse = |impulse: &[f32], input: &[f32], n: usize| -> f32 {
+            impulse
+                .iter()
+                .enumerate()
+                .take(n + 1)
+                .filter(|(_, h)| **h != 0.0)
+                .map(|(k, h)| input[n - k] * h)
+                .sum()
+        };
+        let mut worst = 0.0_f32;
+        for (n, (left, right)) in output.iter().enumerate().skip(BLOCK) {
+            worst = worst
+                .max((left - sparse(&left_impulse, &input_left, n - BLOCK)).abs())
+                .max((right - sparse(&right_impulse, &input_right, n - BLOCK)).abs());
+        }
+        assert!(worst < 1e-4, "largest difference {worst}");
+        // After a reset the reverb starts again from silence.
+        reverb.reset();
+        let again: Vec<(f32, f32)> = input_left
+            .iter()
+            .zip(&input_right)
+            .map(|(l, r)| reverb.process(*l, *r))
+            .collect();
+        assert_eq!(again, output);
     }
 
     #[test]

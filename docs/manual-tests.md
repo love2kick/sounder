@@ -1326,7 +1326,7 @@ Result: date ____ · pass / fail · note ____
 
 ### A-001 Real-time priority and worker threads
 
-Source: phases 13, 52, 54, 56, 62, 80.
+Source: phases 13, 52, 54, 56, 62, 80, 81.
 
 Done by: a person.
 
@@ -1343,6 +1343,10 @@ Done by: a person.
    play (D26).
 8. Play the demo, stop it during a loud part and listen for 10 s. Then click a pad of the
    drum machine and play again (phase 80).
+9. Start Sounder with a new settings file (or move the old one away). Look at Settings →
+   Worker threads and at the CPU text of the status bar while the demo plays and after the
+   stop. Put a convolution reverb with the Hall space on a return track and play the demo
+   with the block size 64 (phase 81).
 
 Expected: `info` shows "Real-time: on". No dropout in steps 2 and 3. Write which worker
 setting gives fewer dropouts. The frame time stays under 16 ms. In step 5 the log shows
@@ -1351,7 +1355,10 @@ about 4 frames per second, and Sounder uses less than 3 % of a core plus the aud
 CPU at 30 fps than at 60 fps, and the play head moves without jumps. In step 7 the audio
 does not stop and the armed track is silent. In step 8 the reverb and the delay tails ring
 out to the end, the "CPU" figure of the status bar falls to about 1 % after the tails, the
-pad plays at once and the play start has no click.
+pad plays at once and the play start has no click. In step 9 the worker threads are the
+physical cores less one (3 on a 4-core processor), the status bar shows "CPU x % · workers
+3 × y %" while the demo plays and "CPU idle" a moment after the stop, and the reverb gives
+no dropout.
 
 Result: date ____ · pass / fail · note ____
 

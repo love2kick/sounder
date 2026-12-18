@@ -2341,6 +2341,7 @@ mod tests {
             time: time_ms * 1_000_000,
             samples_per_tick: 25.0,
             load: 0.0,
+            worker_load: 0.0,
             count_in: 0,
             input: Default::default(),
             resample_dropped: 0,

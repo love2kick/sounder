@@ -4389,6 +4389,7 @@ name = "sounder-dsp"
 version = "0.5.0"
 dependencies = [
  "criterion",
+ "rustfft",
  "sounder-core",
 ]
 

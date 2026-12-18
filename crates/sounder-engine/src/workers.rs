@@ -64,6 +64,9 @@ struct Shared {
     /// Tells if a task panicked on a worker. The worker thread is gone, so
     /// the calling thread then does all tasks.
     broken: AtomicBool,
+    /// The time in nanoseconds that each worker spent on jobs since the last
+    /// [`WorkerPool::take_busy_nanos`].
+    busy: Box<[AtomicU64]>,
 }
 
 /// The worker pool. Share it with `Arc<WorkerPool>`: the last owner stops the threads.
@@ -95,18 +98,22 @@ impl WorkerPool {
     ///
     /// Gives an error if the system cannot start a thread.
     pub fn new(workers: usize) -> std::io::Result<Self> {
-        Self::with_start(workers, || Ok(()))
+        Self::with_start(workers, |_| Ok(()))
     }
 
-    /// Start a pool with `workers` threads that each call `start` once before
-    /// their loop, for example to get real-time priority. Call this in the UI
-    /// thread: it waits until each worker has called `start`.
-    /// [`WorkerPool::start_errors`] gives the errors of `start`.
+    /// Start a pool with `workers` threads that each call `start` with their
+    /// index (from 0) once before their loop, for example to get real-time
+    /// priority or a CPU set. Call this in the UI thread: it waits until each
+    /// worker has called `start`. [`WorkerPool::start_errors`] gives the
+    /// errors of `start`.
     ///
     /// # Errors
     ///
     /// Gives an error if the system cannot start a thread.
-    pub fn with_start(workers: usize, start: fn() -> Result<(), String>) -> std::io::Result<Self> {
+    pub fn with_start(
+        workers: usize,
+        start: fn(usize) -> Result<(), String>,
+    ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             claim: AtomicU64::new(0),
             count: AtomicUsize::new(0),
@@ -116,6 +123,7 @@ impl WorkerPool {
             stop: AtomicBool::new(false),
             parked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             broken: AtomicBool::new(false),
+            busy: (0..workers).map(|_| AtomicU64::new(0)).collect(),
         });
         let (started, results) = mpsc::channel();
         let mut threads = Vec::with_capacity(workers);
@@ -126,7 +134,7 @@ impl WorkerPool {
                 .name(format!("sounder-worker-{index}"))
                 .spawn(move || {
                     // The receiver lives until all workers report: the send cannot fail.
-                    let _ = started.send(start());
+                    let _ = started.send(start(index));
                     // Drop the sender now: the pool waits for all senders to go.
                     drop(started);
                     worker_loop(&shared, index);
@@ -154,6 +162,32 @@ impl WorkerPool {
     /// The number of worker threads (without the audio thread).
     pub fn workers(&self) -> usize {
         self.threads.len()
+    }
+
+    /// Give the time in nanoseconds that all workers spent on jobs since the
+    /// last call, and start the count again. Real-time safe: one atomic swap
+    /// for each worker.
+    pub fn take_busy_nanos(&self) -> u64 {
+        self.shared
+            .busy
+            .iter()
+            .map(|busy| busy.swap(0, Ordering::Relaxed))
+            .sum()
+    }
+
+    /// Wake the parked workers before a job comes, so their wake-up time
+    /// overlaps with the work of the calling thread. The workers spin for
+    /// [`SPIN_TIME`] and park again if no job comes. Real-time safe: `unpark`
+    /// does not block.
+    pub fn wake(&self) {
+        if self.shared.broken.load(Ordering::Relaxed) {
+            return;
+        }
+        for (parked, handle) in self.shared.parked.iter().zip(&self.handles) {
+            if parked.load(Ordering::Relaxed) {
+                handle.unpark();
+            }
+        }
     }
 
     /// Run tasks `0..count` on the workers and on the calling thread. Return
@@ -287,9 +321,12 @@ fn worker_loop(shared: &Shared, index: usize) {
         let generation = shared.claim.load(Ordering::Acquire) >> INDEX_BITS;
         if generation != seen {
             seen = generation;
+            let started = Instant::now();
             // SAFETY: the job of this generation follows the contract of `WorkerPool::run`.
             unsafe { work(shared, generation) };
             idle_since = Instant::now();
+            let nanos = idle_since.duration_since(started).as_nanos() as u64;
+            shared.busy[index].fetch_add(nanos, Ordering::Relaxed);
             continue;
         }
         if idle_since.elapsed() < SPIN_TIME {
@@ -348,9 +385,16 @@ mod tests {
 
     #[test]
     fn start_function_runs_in_each_worker() {
-        let pool = WorkerPool::with_start(3, || Err("refused".into())).unwrap();
+        let pool = WorkerPool::with_start(3, |_| Err("refused".into())).unwrap();
         assert_eq!(pool.start_errors(), ["refused", "refused", "refused"]);
-        let pool = WorkerPool::with_start(2, || Ok(())).unwrap();
+        let pool = WorkerPool::with_start(2, |index| {
+            if index < 2 {
+                Ok(())
+            } else {
+                Err("no such worker".into())
+            }
+        })
+        .unwrap();
         assert!(pool.start_errors().is_empty());
     }
 
@@ -387,6 +431,29 @@ mod tests {
         });
         let result = finished.recv_timeout(Duration::from_secs(10));
         assert_eq!(result, Ok(true));
+    }
+
+    /// Spin for about 200 µs in each task.
+    unsafe fn spin(_data: *mut (), _task: usize) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_micros(200) {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[test]
+    fn busy_time_counts_the_work_of_the_workers() {
+        let pool = WorkerPool::new(2).unwrap();
+        assert_eq!(pool.take_busy_nanos(), 0);
+        for _ in 0..20 {
+            pool.wake();
+            // SAFETY: `spin` uses no data.
+            unsafe { pool.run(6, std::ptr::null_mut(), spin) };
+        }
+        // 120 tasks of 200 µs on three threads: the workers did a part of them.
+        let busy = pool.take_busy_nanos();
+        assert!(busy > 0 && busy < 120 * 1_000_000, "{busy}");
+        assert_eq!(pool.take_busy_nanos(), 0);
     }
 
     #[test]

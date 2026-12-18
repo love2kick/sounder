@@ -295,6 +295,9 @@ pub struct BlockStatus {
     /// The processing time of the block as a part of its audio time. At 1.0
     /// or more, the engine is too slow and the output has gaps.
     pub load: f32,
+    /// The mean time that one worker thread spent on the tracks of the block,
+    /// as a part of its audio time. 0 without worker threads.
+    pub worker_load: f32,
     /// The beats of the count-in that are left at the end of the block,
     /// with the beat that plays: 0 when no count-in runs.
     pub count_in: u32,
@@ -686,6 +689,11 @@ impl Engine {
         // The audio callback, the offline render and the tests all come here:
         // flush-to-zero is on for each thread that runs the graph.
         sounder_core::denormal::flush_denormals();
+        if let Some(pool) = &self.pool {
+            // The workers wake while this thread reads the commands and the
+            // MIDI input: the first job of the block then finds them awake.
+            pool.wake();
+        }
         self.apply_commands();
 
         let channels = channels.max(1);
@@ -788,9 +796,7 @@ impl Engine {
                 if !self.was_playing {
                     self.master_loudness.reset();
                 }
-                for &(left, right) in &self.block_mix[..count] {
-                    self.master_loudness.process(left, right);
-                }
+                self.master_loudness.process_block(&self.block_mix[..count]);
             }
             self.was_playing = playing;
             if self
@@ -841,6 +847,12 @@ impl Engine {
         } else {
             0.0
         };
+        let worker_load = match &self.pool {
+            Some(pool) if pool.workers() > 0 && block_nanos > 0.0 => {
+                (pool.take_busy_nanos() as f64 / (block_nanos * pool.workers() as f64)) as f32
+            }
+            _ => 0.0,
+        };
 
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
         let _ = self.status.push(Status::Block(BlockStatus {
@@ -852,6 +864,7 @@ impl Engine {
             time: now,
             samples_per_tick,
             load,
+            worker_load,
             count_in: self.count_in.as_ref().map_or(0, CountIn::beats_left),
             input: self.input.stats(),
             resample_dropped: self.resampler.dropped(),

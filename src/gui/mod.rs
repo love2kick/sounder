@@ -1622,20 +1622,20 @@ impl SounderApp {
         }
         ui.separator();
         let load = controller.cpu_load();
-        let text = format!(
-            "CPU {} (peak {})",
-            percent(load.average),
-            percent(load.peak)
-        );
+        let text = load.status_text(controller.threads());
         let label = if load.peak >= HIGH_LOAD {
             ui.colored_label(Color32::LIGHT_RED, text)
         } else {
             ui.label(text)
         };
-        label.hint(
-            "The engine processing time as a part of the audio time. \
-             At 100 % the output has gaps.",
-        );
+        label.hint(format!(
+            "The engine processing time as a part of the audio time: {} on \
+             the audio thread, peak {}. Each worker thread: {} of the audio time. \
+             At 100 % on the audio thread the output has gaps.",
+            percent(load.average),
+            percent(load.peak),
+            percent(load.workers)
+        ));
         ui.separator();
         ui.label(format!("Underruns: {}", controller.xruns()));
         let pending = controller.pending_imports();

@@ -302,6 +302,34 @@ impl LoudnessMeter {
         self.true_peak = 0.0;
     }
 
+    /// Measure stereo frames. The result is the same as [`LoudnessMeter::process`]
+    /// for each frame: the frames of one step run in one loop with the energy
+    /// and the peak in registers.
+    pub fn process_block(&mut self, frames: &[(f32, f32)]) {
+        let mut rest = frames;
+        while !rest.is_empty() {
+            let run = (self.step_frames - self.frames).clamp(1, rest.len());
+            let (now, later) = rest.split_at(run);
+            let mut energy = self.energy;
+            let mut true_peak = self.true_peak;
+            for &(left, right) in now {
+                for (channel, sample) in [left, right].into_iter().enumerate() {
+                    let [shelf, high_pass] = &mut self.filters[channel];
+                    let weighted = high_pass.process(shelf.process(f64::from(sample)));
+                    energy += weighted * weighted;
+                    true_peak = true_peak.max(self.peaks[channel].process(sample, &self.phases));
+                }
+            }
+            self.energy = energy;
+            self.true_peak = true_peak;
+            self.frames += run;
+            if self.frames >= self.step_frames {
+                self.end_step();
+            }
+            rest = later;
+        }
+    }
+
     /// Measure one stereo frame.
     pub fn process(&mut self, left: f32, right: f32) {
         for (channel, sample) in [left, right].into_iter().enumerate() {
@@ -456,6 +484,23 @@ mod tests {
         let low = sine(997.0, -1.0, 1.0, 0.0);
         let values = LoudnessMeter::measure(&low, &low, RATE);
         assert!((values.true_peak + 1.0).abs() < 0.1, "{values:?}");
+    }
+
+    #[test]
+    fn a_block_gives_the_values_of_frame_by_frame() {
+        let left = sine(1_000.0, -20.0, 1.3, 0.0);
+        let right = sine(3_000.0, -14.0, 1.3, 0.2);
+        let mut by_frame = LoudnessMeter::new(RATE);
+        let mut by_block = LoudnessMeter::new(RATE);
+        let frames: Vec<(f32, f32)> = left.iter().copied().zip(right.iter().copied()).collect();
+        for (l, r) in &frames {
+            by_frame.process(*l, *r);
+        }
+        // Blocks of an odd length cross the 100 ms steps.
+        for part in frames.chunks(333) {
+            by_block.process_block(part);
+        }
+        assert_eq!(by_block.loudness(), by_frame.loudness());
     }
 
     #[test]

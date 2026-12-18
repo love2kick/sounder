@@ -77,6 +77,60 @@ pub fn promote_thread(thread: i32) -> Result<(), String> {
     }
 }
 
+/// Give the logical CPUs of each physical core that this process may use,
+/// one list for each core, in the order of the first CPU of each core.
+///
+/// On Linux this reads the topology in `/sys/devices/system/cpu`: the SMT
+/// siblings of a core (two threads of one core) are in one list. Gives an
+/// empty list on other systems or if the topology is not readable. Call it
+/// outside the audio thread: it reads files and allocates.
+pub fn physical_cores() -> Vec<Vec<usize>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::physical_cores()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Give the number of physical cores, or `None` if the system does not tell.
+pub fn physical_core_count() -> Option<usize> {
+    let cores = physical_cores().len();
+    (cores > 0).then_some(cores)
+}
+
+/// Keep worker thread `index` (from 0) on the logical CPUs of one physical
+/// core, so that two workers never share the two threads of one core. Worker
+/// 0 gets the second core, worker 1 the third, and so on: the first core
+/// stays free for the audio thread and the window. With more workers than
+/// cores, the count starts again at the second core.
+///
+/// Call it at the start of the worker thread. It is only a hint for the
+/// scheduler: a refusal of the system changes nothing.
+///
+/// # Errors
+///
+/// Gives the reason if the system has one core, does not tell its topology
+/// or refuses the CPU set.
+pub fn keep_worker_apart(index: usize) -> Result<(), String> {
+    let cores = physical_cores();
+    if cores.len() < 2 {
+        return Err("one core or an unknown topology".into());
+    }
+    let core = 1 + index % (cores.len() - 1);
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_affinity(&cores[core])
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = core;
+        Err("thread affinity is only available on Linux".into())
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -211,6 +265,87 @@ mod linux {
             .map_err(|e| format!("RTKit {name}: {e}"))
     }
 
+    /// Give the CPU lists of the physical cores. See [`super::physical_cores`].
+    pub(super) fn physical_cores() -> Vec<Vec<usize>> {
+        // SAFETY: an all-zero `cpu_set_t` is a valid empty set.
+        let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `allowed` is a valid set of the size that the call gets.
+        let known = unsafe {
+            libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut allowed)
+        } == 0;
+        let Ok(entries) = std::fs::read_dir("/sys/devices/system/cpu") else {
+            return Vec::new();
+        };
+        let mut cores: Vec<Vec<usize>> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(cpu) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("cpu"))
+                .and_then(|n| n.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            if cpu >= libc::CPU_SETSIZE as usize {
+                continue;
+            }
+            // SAFETY: `cpu` is below `CPU_SETSIZE`, and `allowed` is a valid set.
+            if known && !unsafe { libc::CPU_ISSET(cpu, &allowed) } {
+                continue;
+            }
+            let topology = entry.path().join("topology");
+            let Some(siblings) = ["core_cpus_list", "thread_siblings_list"]
+                .iter()
+                .find_map(|file| std::fs::read_to_string(topology.join(file)).ok())
+                .and_then(|text| parse_cpu_list(text.trim()))
+            else {
+                continue;
+            };
+            if let Some(core) = cores
+                .iter_mut()
+                .find(|core| core.first().is_some_and(|first| siblings.contains(first)))
+            {
+                if !core.contains(&cpu) {
+                    core.push(cpu);
+                    core.sort_unstable();
+                }
+            } else {
+                cores.push(vec![cpu]);
+            }
+        }
+        cores.sort_unstable();
+        cores
+    }
+
+    /// Read a CPU list such as `0-3,8,10-11`.
+    pub(super) fn parse_cpu_list(text: &str) -> Option<Vec<usize>> {
+        let mut cpus = Vec::new();
+        for part in text.split(',').filter(|p| !p.is_empty()) {
+            match part.split_once('-') {
+                Some((from, to)) => cpus.extend(from.parse::<usize>().ok()?..=to.parse().ok()?),
+                None => cpus.push(part.parse().ok()?),
+            }
+        }
+        (!cpus.is_empty()).then_some(cpus)
+    }
+
+    /// Keep the calling thread on the logical CPUs `cpus`.
+    pub(super) fn set_affinity(cpus: &[usize]) -> Result<(), String> {
+        // SAFETY: an all-zero `cpu_set_t` is a valid empty set.
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        for &cpu in cpus.iter().filter(|&&cpu| cpu < libc::CPU_SETSIZE as usize) {
+            // SAFETY: `cpu` is below `CPU_SETSIZE`.
+            unsafe { libc::CPU_SET(cpu, &mut set) };
+        }
+        // SAFETY: `set` is a valid set of the size that the call gets. The
+        // call changes only the calling thread.
+        if unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) } != 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
     /// Set the CPU time limit of real-time threads (`RLIMIT_RTTIME`): the
     /// hard limit to at most `micros`, the soft limit to half of it. RTKit
     /// refuses a process without this limit. Install the `SIGXCPU` handler
@@ -250,6 +385,56 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(main > 0 && other > 0);
             assert_ne!(main, other);
+        }
+    }
+
+    #[test]
+    fn physical_cores_have_each_cpu_once() {
+        let cores = physical_cores();
+        let mut all: Vec<usize> = cores.iter().flatten().copied().collect();
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
+        if cfg!(target_os = "linux") {
+            let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+            assert!((1..=logical).contains(&cores.len()), "{cores:?}");
+            assert!(count <= logical);
+            // Each core is one sibling list of the system.
+            let lists: std::collections::BTreeSet<String> = (0..logical)
+                .filter_map(|cpu| {
+                    std::fs::read_to_string(format!(
+                        "/sys/devices/system/cpu/cpu{cpu}/topology/core_cpus_list"
+                    ))
+                    .ok()
+                })
+                .collect();
+            if !lists.is_empty() {
+                assert_eq!(cores.len(), lists.len(), "{cores:?} {lists:?}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cpu_lists_read_ranges_and_single_cpus() {
+        assert_eq!(
+            linux::parse_cpu_list("0-3,8,10-11"),
+            Some(vec![0, 1, 2, 3, 8, 10, 11])
+        );
+        assert_eq!(linux::parse_cpu_list("5"), Some(vec![5]));
+        assert_eq!(linux::parse_cpu_list(""), None);
+        assert_eq!(linux::parse_cpu_list("x"), None);
+    }
+
+    #[test]
+    fn a_worker_kept_apart_stays_on_one_core() {
+        let cores = physical_cores();
+        let result = std::thread::spawn(|| keep_worker_apart(0)).join().unwrap();
+        if cores.len() >= 2 && cfg!(target_os = "linux") {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert!(result.is_err());
         }
     }
 

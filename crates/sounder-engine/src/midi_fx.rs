@@ -689,6 +689,8 @@ struct MidiRackChain {
     solo: bool,
     /// The pitches that went into the chain and did not end yet, one bit for each pitch.
     held: u128,
+    /// The events of one frame for the chain, kept between frames.
+    events: NoteBuffer,
 }
 
 /// A MIDI rack: parallel chains of MIDI effects.
@@ -721,6 +723,7 @@ impl MidiRack {
                     mute: c.mute,
                     solo: c.solo,
                     held: 0,
+                    events: NoteBuffer::default(),
                 })
                 .collect(),
             params: values,
@@ -733,7 +736,8 @@ impl MidiRack {
         let any_solo = self.chains.iter().any(|c| c.solo);
         for chain in &mut self.chains {
             let on = !chain.mute && (!any_solo || chain.solo) && chain.selector.contains(selector);
-            let mut events = NoteBuffer::default();
+            let events = &mut chain.events;
+            events.clear();
             for event in input.events() {
                 match *event {
                     MidiEvent::NoteOn { pitch, velocity } => {
@@ -752,8 +756,8 @@ impl MidiRack {
                     MidiEvent::Control { .. } => events.push(*event),
                 }
             }
-            chain.chain.process(&mut events, frame);
-            for event in events.events() {
+            chain.chain.process(&mut chain.events, frame);
+            for event in chain.events.events() {
                 out.push(*event);
             }
         }
@@ -799,6 +803,9 @@ impl MidiRack {
 #[derive(Default)]
 pub(crate) struct MidiChain {
     nodes: Vec<MidiNode>,
+    /// The output of one effect, kept between frames: a new buffer each frame
+    /// would fill its whole event array.
+    scratch: NoteBuffer,
 }
 
 impl MidiChain {
@@ -824,7 +831,10 @@ impl MidiChain {
                 })
             })
             .collect();
-        Self { nodes }
+        Self {
+            nodes,
+            scratch: NoteBuffer::default(),
+        }
     }
 
     /// Tell if the chain has no effects.
@@ -834,23 +844,24 @@ impl MidiChain {
 
     /// Process the events of one frame in place.
     pub(crate) fn process(&mut self, events: &mut NoteBuffer, frame: &TransportFrame) {
-        for node in &mut self.nodes {
-            let mut out = NoteBuffer::default();
+        let Self { nodes, scratch } = self;
+        for node in nodes {
+            let out = &mut *scratch;
+            out.clear();
             if node.flush {
                 node.flush = false;
-                node.processor.flush(&mut out);
+                node.processor.flush(out);
             }
             if node.bypass {
                 for event in events.events() {
                     out.push(*event);
                 }
             } else if !events.is_empty() || node.processor.is_timed() {
-                node.processor
-                    .process(events, &mut out, &node.params, frame);
+                node.processor.process(events, out, &node.params, frame);
             } else if out.is_empty() {
                 continue;
             }
-            *events = out;
+            std::mem::swap(events, out);
         }
     }
 

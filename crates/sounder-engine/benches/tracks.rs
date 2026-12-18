@@ -75,7 +75,15 @@ fn bench_tracks(c: &mut Criterion) {
     let workers = std::env::var("SOUNDER_BENCH_WORKERS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() / 2));
+        .unwrap_or_else(|| {
+            sounder_io::realtime::physical_core_count()
+                .or_else(|| {
+                    std::thread::available_parallelism()
+                        .map(|n| n.get() / 2)
+                        .ok()
+                })
+                .map_or(1, |cores| cores.saturating_sub(1))
+        });
     let realtime = std::env::var("SOUNDER_BENCH_RT").is_ok_and(|v| v == "1");
     // A pause after each block, like the wait for the next audio callback.
     // The workers then park as in the program. Real-time threads need it: a
@@ -86,15 +94,22 @@ fn bench_tracks(c: &mut Criterion) {
         .map(|ms| Duration::from_secs_f64(ms / 1000.0))
         .or(realtime.then_some(Duration::from_millis(2)));
     let pool = if realtime {
-        let pool =
-            WorkerPool::with_start(workers.max(1), sounder_io::realtime::promote_current_thread)
-                .expect("the threads start");
+        let pool = WorkerPool::with_start(workers.max(1), |index| {
+            // The CPU set is a hint: a refusal does not matter.
+            let _ = sounder_io::realtime::keep_worker_apart(index);
+            sounder_io::realtime::promote_current_thread()
+        })
+        .expect("the threads start");
         for error in pool.start_errors() {
             eprintln!("No real-time priority for a worker: {error}");
         }
         pool
     } else {
-        WorkerPool::new(workers.max(1)).expect("the threads start")
+        WorkerPool::with_start(workers.max(1), |index| {
+            let _ = sounder_io::realtime::keep_worker_apart(index);
+            Ok(())
+        })
+        .expect("the threads start")
     };
     let pool = Arc::new(pool);
     let mut group = c.benchmark_group("engine_block_512");

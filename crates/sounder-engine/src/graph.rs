@@ -300,6 +300,8 @@ struct TrackNode {
     notes: NoteBuffer,
     /// The note repeat of the live input.
     repeat: NoteRepeat,
+    /// The notes of the note repeat for one frame, kept between frames.
+    repeated: NoteBuffer,
     /// The drum pad notes of the window for the next frame (see [`RenderGraph::pad_note`]).
     pad_events: [MidiEvent; 16],
     pad_len: usize,
@@ -676,6 +678,7 @@ pub fn compile_with(
                 output_route: track.midi_output.clone(),
                 midi_fx: MidiChain::new(&track.devices),
                 notes: NoteBuffer::default(),
+                repeated: NoteBuffer::default(),
                 repeat: NoteRepeat::default(),
                 pad_events: [MidiEvent::default(); 16],
                 pad_len: 0,
@@ -1918,19 +1921,43 @@ impl RenderGraph {
             let may_sleep = stopped && ret.mods.is_empty();
             ret.quiet_frames = run_or_sleep(&mut ret.devices, block, may_sleep, ret.quiet_frames);
         }
-        for (frame, transport) in transports.iter().enumerate().take(frames) {
-            if automated && frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
-                self.read_channel_automation(transport.position, false, Lanes::Returns);
+        if automated {
+            for (frame, transport) in transports.iter().enumerate().take(frames) {
+                if frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
+                    self.read_channel_automation(transport.position, false, Lanes::Returns);
+                }
+                let mut sum = self.master_block[frame];
+                for ret in &mut self.returns {
+                    let input = ret.block[frame];
+                    let (left, right) = ret.compensation.process(input.0, input.1);
+                    let (_, post) = ret.strip.process(left, right);
+                    sum.0 += post.0;
+                    sum.1 += post.1;
+                }
+                self.master_block[frame] = sum;
             }
-            let mut sum = self.master_block[frame];
+        } else {
+            // No automation reads inside the block: each return channel runs
+            // over the whole block, then the sums add the returns in their
+            // order for each frame, as above.
             for ret in &mut self.returns {
-                let input = ret.block[frame];
-                let (left, right) = ret.compensation.process(input.0, input.1);
-                let (_, post) = ret.strip.process(left, right);
-                sum.0 += post.0;
-                sum.1 += post.1;
+                let block = &mut ret.block[..frames];
+                if ret.compensation.frames() == 0 && !ret.strip.is_moving() {
+                    ret.strip.process_settled(block);
+                } else {
+                    for frame in block {
+                        let (left, right) = ret.compensation.process(frame.0, frame.1);
+                        *frame = ret.strip.process(left, right).1;
+                    }
+                }
             }
-            self.master_block[frame] = sum;
+            for (frame, sum) in self.master_block[..frames].iter_mut().enumerate() {
+                for ret in &self.returns {
+                    let post = ret.block[frame];
+                    sum.0 += post.0;
+                    sum.1 += post.1;
+                }
+            }
         }
         self.master_quiet = run_or_sleep(
             &mut self.master_devices,
@@ -2155,7 +2182,8 @@ impl TrackNode {
             || !self.clip_automation.is_empty();
         let mut start = 0;
         while start < frames {
-            let sources = Instant::now();
+            // The clock read is only for the meter of the instrument.
+            let sources = self.instrument.is_some().then(Instant::now);
             self.source_frame(start, &mut next_input, context);
             let mut end = start + 1;
             if self.plays_clips_only(context) {
@@ -2173,7 +2201,9 @@ impl TrackNode {
                 // A rack processes its chains over the part.
                 node.instrument.render_block(&mut self.chain[start..end]);
                 // The time of the clips and the instrument: the instrument uses most of it.
-                self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
+                if let Some(sources) = sources {
+                    self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
+                }
             }
             if let Some(tap) = self.taps[0].get_mut(start..end) {
                 tap.copy_from_slice(&self.chain[start..end]);
@@ -2328,9 +2358,10 @@ impl TrackNode {
         }
         self.pad_len = 0;
         if !self.repeat.is_idle() {
-            let mut repeated = NoteBuffer::default();
-            self.repeat.process(&transport, &mut repeated);
-            for &event in repeated.events() {
+            self.repeated.clear();
+            self.repeat.process(&transport, &mut self.repeated);
+            for index in 0..self.repeated.events().len() {
+                let event = self.repeated.events()[index];
                 self.notes.push(event);
                 // A repeat of a held note is recorded like a key press. Only the starts
                 // and ends that the repeat makes, not the held press itself.

@@ -497,10 +497,19 @@ impl Controller {
             self.pool = None;
             Ok(())
         } else {
-            let start = if self.realtime.wanted {
-                sounder_io::realtime::promote_current_thread
+            // Each worker keeps to its own physical core: two workers on the two
+            // threads of one core would share its units. The CPU set is a hint,
+            // so a refusal is not an error.
+            let start: fn(usize) -> Result<(), String> = if self.realtime.wanted {
+                |index| {
+                    let _ = sounder_io::realtime::keep_worker_apart(index);
+                    sounder_io::realtime::promote_current_thread()
+                }
             } else {
-                || Ok(())
+                |index| {
+                    let _ = sounder_io::realtime::keep_worker_apart(index);
+                    Ok(())
+                }
             };
             match WorkerPool::with_start(threads, start) {
                 Ok(pool) => {
@@ -1369,7 +1378,12 @@ impl Controller {
                 Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
                 Status::MasterLoudness(loudness) => self.meters.master_loudness = Some(loudness),
                 Status::Block(block) => {
-                    self.load.add_block(block.load, Instant::now());
+                    self.load.add_block(
+                        block.load,
+                        block.worker_load,
+                        block.playing,
+                        Instant::now(),
+                    );
                     self.peak = self.peak.max(block.peak);
                     self.limiter_gain = self.limiter_gain.min(block.limiter_gain);
                     self.recent_limiter_gain = self.recent_limiter_gain.min(block.limiter_gain);
