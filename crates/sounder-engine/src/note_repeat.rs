@@ -84,6 +84,11 @@ impl NoteRepeat {
         }
     }
 
+    /// Tell if the repeat has nothing to do: no held note and no step to end.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.held_len == 0 && self.index.is_none() && self.countdown.is_none()
+    }
+
     /// Play the held notes again at each grid step while the transport plays,
     /// or each step length from the press while it is stopped. Call it once for
     /// each frame, after the live events of the frame.

@@ -82,6 +82,12 @@ impl SmoothedValue {
     pub fn is_smoothing(&self) -> bool {
         self.remaining > 0
     }
+
+    /// Tell if the value changes in the next samples: a ramp runs and the
+    /// value is not at the target. A ramp to the same value does not move.
+    pub fn is_moving(&self) -> bool {
+        self.remaining > 0 && self.current != self.target
+    }
 }
 
 #[cfg(test)]

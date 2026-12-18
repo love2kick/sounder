@@ -107,6 +107,18 @@ impl Lfo {
         sample_rate: f32,
     ) -> f32 {
         let value = self.value_at(shape, 0.0);
+        self.advance(rate, sync, transport, sample_rate);
+        value
+    }
+
+    /// Move the phase by one frame like [`Lfo::next_value`], without the value.
+    pub fn advance(
+        &mut self,
+        rate: f32,
+        sync: Option<f64>,
+        transport: &TransportInfo,
+        sample_rate: f32,
+    ) {
         let increment = match sync {
             Some(beats) if transport.playing => {
                 let phase = (transport.beats / beats).rem_euclid(1.0);
@@ -117,7 +129,25 @@ impl Lfo {
             None => f64::from(rate) / f64::from(sample_rate),
         };
         self.move_to(self.phase + increment);
-        value
+    }
+
+    /// Move the phase by `frames` frames of a free or a stopped synced LFO
+    /// in one step, like `frames` calls of [`Lfo::advance`] up to the
+    /// rounding of the sum. A wrap gives one new random cycle: use it only for
+    /// the shapes that do not use the random values.
+    pub fn advance_frames(
+        &mut self,
+        frames: usize,
+        rate: f32,
+        sync: Option<f64>,
+        transport: &TransportInfo,
+        sample_rate: f32,
+    ) {
+        let increment = match sync {
+            Some(beats) => transport.tempo / 60.0 / beats / f64::from(sample_rate),
+            None => f64::from(rate) / f64::from(sample_rate),
+        };
+        self.move_to(self.phase + increment * frames as f64);
     }
 
     /// Give the value at the current phase plus `offset` cycles. The phase does not move.
@@ -149,7 +179,15 @@ impl Lfo {
     /// Move the phase. A wrap starts a new random cycle.
     fn move_to(&mut self, phase: f64) {
         let wrapped = phase >= 1.0 || phase < self.phase - 0.5;
-        self.phase = phase.rem_euclid(1.0);
+        // The fast cases give the same bits as `rem_euclid`: `phase - 1.0` is
+        // exact from 1 to 2.
+        self.phase = if (0.0..1.0).contains(&phase) {
+            phase
+        } else if (1.0..2.0).contains(&phase) {
+            phase - 1.0
+        } else {
+            phase.rem_euclid(1.0)
+        };
         if wrapped {
             self.random = (self.random.1, self.next_random());
         }

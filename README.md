@@ -533,6 +533,42 @@ A worker that wakes up for each block costs most of the gain. Real-time
 priority did not change the times on this system. The default stays 0
 workers (see the decision log of `dev_plan.md`).
 
+### The cost of a block
+
+Phase 80 made the work of each block smaller. The output stays the same: an
+offline render of the demo is the same to the bit in 99.8 % of the samples,
+and the other samples differ by less than 1e-7.
+
+- **Flush-to-zero.** `sounder_core::denormal::flush_denormals` turns on
+  flush-to-zero and denormals-are-zero for the thread (MXCSR on x86_64, FPCR
+  on aarch64). `Engine::process`, each worker, each job thread and the plugin
+  process call it. A filter that decays to silence no longer costs 80 times
+  more than a loud signal. The biquad also keeps its state at 0 below 1e-20.
+- **Parts with clips only.** A part of a track that has only arrangement
+  clips (no instrument, no MIDI, no input, no session clip) reads the clips
+  in one loop. The first frame of the part does the full work: the
+  automation read and the transport for the devices.
+- **A channel that does not move.** If the volume, the pan, the mute fade,
+  the crossfader and the sends do not move and the channel has no delay, the
+  channel processes the part with one gain. The pan gains are kept until the
+  pan moves.
+- **The device chain.** A device with no side-chain and a bypass that does
+  not move processes the whole part (`Device::process_frames`). The
+  modulators move their phase for the whole part and compute the value only
+  for the last frame, the one that the engine reads.
+- **Silent tracks sleep.** While the transport stops, a track, a return
+  track or the master chain skips the block if no input comes, nothing moves
+  and it gave only silence for longer than its delay lines and one block. A
+  track with a modulator, a plugin, a rack, a loudness meter or a scope does
+  not sleep. A pad click, a note of the piano roll, MIDI input, an input that
+  the track monitors and the transport start wake it in the same block.
+- **No work without a voice.** Synth version 2 skips its voices while no
+  voice sounds, and a device scans its parameter ramps only while a ramp
+  moves. The EQ, the compressor, the sampler and the test tone keep their
+  gains until the values move.
+
+The numbers are in the phase 80 notes of `dev_plan.md`.
+
 ### Real-time priority
 
 `sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,

@@ -145,8 +145,10 @@ impl Biquad {
         let c = self.coefficients;
         let [z1, z2] = &mut self.state[index];
         let output = c.b0 * input + *z1;
-        *z1 = c.b1 * input - c.a1 * output + *z2;
-        *z2 = c.b2 * input - c.a2 * output;
+        // A decaying state can fall below the normal range: keep it at 0 so a
+        // silent tail stays cheap also where flush-to-zero is off.
+        *z1 = super::flush_tiny(c.b1 * input - c.a1 * output + *z2);
+        *z2 = super::flush_tiny(c.b2 * input - c.a2 * output);
         output
     }
 }

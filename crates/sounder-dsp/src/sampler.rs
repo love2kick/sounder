@@ -124,6 +124,9 @@ struct SamplerVoice {
     zone: usize,
     /// The zone of a note that waits for the fast release of this stolen voice.
     next_zone: usize,
+    /// The last pitch offset in semitones and its read step: the power
+    /// function runs only when the pitch moves.
+    step: (f64, f64),
 }
 
 impl Voice for SamplerVoice {
@@ -199,6 +202,7 @@ impl Sampler {
             position: 0.0,
             zone: 0,
             next_zone: 0,
+            step: (f64::NAN, 0.0),
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let turns = vec![0; zones.len()].into_boxed_slice();
@@ -295,7 +299,10 @@ impl Instrument for Sampler {
             out.1 += (r0 + (r1 - r0) * fraction) * gain;
             let note_bend = f64::from(self.expression.note_bend(voice.state.note));
             let semitones = f64::from(voice.state.note) - root + bend + note_bend;
-            voice.position += 2.0_f64.powf(semitones / 12.0);
+            if semitones != voice.step.0 {
+                voice.step = (semitones, 2.0_f64.powf(semitones / 12.0));
+            }
+            voice.position += voice.step.1;
         }
         (out.0 * volume, out.1 * volume)
     }

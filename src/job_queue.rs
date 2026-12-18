@@ -163,6 +163,8 @@ impl<J: Send + 'static> JobQueue<J> {
             let run = Arc::clone(&run);
             let thread_name = name.clone();
             let spawned = thread::Builder::new().name(name.clone()).spawn(move || {
+                // The jobs render audio: subnormal numbers make them slow.
+                sounder_core::denormal::flush_denormals();
                 while let Some(job) = next_job(&shared) {
                     // A panic ends this job only: the next jobs still run.
                     let result = panic::catch_unwind(AssertUnwindSafe(|| run(job)));

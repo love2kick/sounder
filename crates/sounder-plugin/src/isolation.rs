@@ -1013,6 +1013,7 @@ impl ChildHost {
 
 /// The audio thread of the plugin process: process the requested slots in order.
 fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
+    sounder_core::denormal::flush_denormals();
     let block = shared.get();
     let mut input = [[0.0f32; BLOCK_FRAMES]; 2];
     let mut output = [[0.0f32; BLOCK_FRAMES]; 2];

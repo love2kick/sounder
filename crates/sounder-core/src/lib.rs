@@ -3,6 +3,7 @@
 //! All other crates of the workspace use this crate.
 
 pub mod buffer;
+pub mod denormal;
 pub mod input;
 pub mod level;
 pub mod midi;

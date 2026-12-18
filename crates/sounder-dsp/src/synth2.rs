@@ -1199,6 +1199,8 @@ pub struct Synth2 {
     spans: [f32; PARAM_COUNT],
     /// Tells if `base` needs an update from the ramps.
     dirty: bool,
+    /// Tells that no voice sounds and no voice waits: `next_frame` skips the voices.
+    voices_idle: bool,
     matrix: Matrix,
     /// The modulation of the current voice, for each parameter.
     mods: [f32; PARAM_COUNT],
@@ -1338,6 +1340,7 @@ impl Synth2 {
             base,
             spans,
             dirty: false,
+            voices_idle: false,
         };
         for index in DRIVE_ON..=REVERB_MIX {
             synth.update_effect(index);
@@ -2168,6 +2171,7 @@ impl Instrument for Synth2 {
     }
 
     fn note_on(&mut self, pitch: u8, velocity: u8) {
+        self.voices_idle = false;
         if self.mono() {
             self.mono_note_on(pitch, velocity);
         } else {
@@ -2258,6 +2262,9 @@ impl Instrument for Synth2 {
                 );
             }
         }
+        if self.voices_idle {
+            return self.voices_off();
+        }
         // Start the notes of stolen voices after their fast release.
         for index in 0..VOICES {
             let voice = &mut self.voices[index];
@@ -2299,14 +2306,31 @@ impl Instrument for Synth2 {
             control_frames: self.control_frames,
         };
         let (mut left, mut right) = (0.0, 0.0);
+        let mut sounding = false;
         for voice in &mut self.voices {
             if voice.state.amp.is_idle() {
+                sounding |= voice.state.pending.is_some();
                 continue;
             }
+            sounding = true;
             let (l, r) = voice.render(&frame, &mut self.mods);
             left += l;
             right += r;
         }
+        self.voices_idle = !sounding;
+        self.output(left, right)
+    }
+}
+
+impl Synth2 {
+    /// Finish a frame with no voice: the same steps as `next_frame` after the voices.
+    fn voices_off(&mut self) -> (f32, f32) {
+        self.output(0.0, 0.0)
+    }
+
+    /// Finish a frame from the sum of the voices: the transport step, the
+    /// volume, the DC filter and the effects.
+    fn output(&mut self, left: f32, right: f32) -> (f32, f32) {
         self.transport = self.transport.advanced(1);
         let gain = VOICE_GAIN * self.volume;
         // Hard sync and narrow pulses give a DC part: the high pass takes it away.

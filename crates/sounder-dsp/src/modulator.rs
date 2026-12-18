@@ -186,6 +186,39 @@ impl Device for LfoModulator {
         (left, right)
     }
 
+    /// The engine reads the output only after the last frame of a part: the
+    /// frames before it only move the phase.
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        let Some((last, rest)) = frames.split_last_mut() else {
+            return;
+        };
+        let shape = LfoShape::from_step(self.values[lfo::SHAPE]);
+        let sync = sync_beats(self.values[lfo::SYNC]);
+        let rate = self.values[lfo::RATE];
+        let random = matches!(shape, LfoShape::SampleHold | LfoShape::Random);
+        let steps = rest.len() as u32;
+        if random {
+            // A random shape needs each wrap of the phase.
+            for _ in 0..steps {
+                self.lfo
+                    .advance(rate, sync, &self.transport, self.sample_rate);
+                self.transport = self.transport.advanced(1);
+            }
+        } else if steps > 0 && sync.is_some() && self.transport.playing {
+            // The song position sets the phase in each frame: only the last
+            // move before the last frame counts.
+            self.transport = self.transport.advanced(steps - 1);
+            self.lfo
+                .advance(rate, sync, &self.transport, self.sample_rate);
+            self.transport = self.transport.advanced(1);
+        } else if steps > 0 {
+            self.lfo
+                .advance_frames(rest.len(), rate, sync, &self.transport, self.sample_rate);
+            self.transport = self.transport.advanced(steps);
+        }
+        *last = self.process(last.0, last.1);
+    }
+
     fn set_tempo(&mut self, bpm: f64) {
         self.transport.tempo = bpm;
     }
@@ -349,6 +382,35 @@ impl Device for StepModulator {
         (left, right)
     }
 
+    /// Only the output of the last frame counts: the frames before it only
+    /// move the position, in one step.
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        let Some((last, rest)) = frames.split_last_mut() else {
+            return;
+        };
+        match sync_beats(self.values[steps::SYNC]) {
+            // The song position sets the position in the last frame.
+            Some(_) if self.transport.playing => {
+                self.transport = self.transport.advanced(rest.len() as u32);
+            }
+            sync => {
+                let increment = match sync {
+                    Some(beats) => {
+                        self.transport.tempo / 60.0 / beats / f64::from(self.sample_rate)
+                    }
+                    None => f64::from(self.values[steps::RATE]) / f64::from(self.sample_rate),
+                };
+                // One step for the whole part, up to the rounding of the sum.
+                self.position += increment * rest.len() as f64;
+                if self.position > 1.0e9 {
+                    self.position = self.position.rem_euclid(steps::STEPS as f64);
+                }
+                self.transport = self.transport.advanced(rest.len() as u32);
+            }
+        }
+        *last = self.process(last.0, last.1);
+    }
+
     fn set_tempo(&mut self, bpm: f64) {
         self.transport.tempo = bpm;
     }
@@ -411,6 +473,21 @@ impl Device for RandomModulator {
         );
         self.transport = self.transport.advanced(1);
         (left, right)
+    }
+
+    /// Only the output of the last frame counts: the frames before it only move the phase.
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        let Some((last, rest)) = frames.split_last_mut() else {
+            return;
+        };
+        let rate = self.values[random::RATE];
+        let sync = sync_beats(self.values[random::SYNC]);
+        for _ in 0..rest.len() {
+            self.lfo
+                .advance(rate, sync, &self.transport, self.sample_rate);
+            self.transport = self.transport.advanced(1);
+        }
+        *last = self.process(last.0, last.1);
     }
 
     fn set_tempo(&mut self, bpm: f64) {
@@ -531,5 +608,64 @@ mod tests {
         let changes = values.windows(2).filter(|w| w[0] != w[1]).count();
         assert_eq!(changes, 9);
         assert!(values.iter().all(|v| (-1.0..=1.0).contains(v)));
+    }
+
+    #[test]
+    fn process_frames_gives_the_output_of_frame_by_frame() {
+        let playing = TransportInfo {
+            playing: true,
+            tempo: 120.0,
+            beats: 3.25,
+            beats_per_frame: 2.0 / f64::from(RATE),
+            ..TransportInfo::default()
+        };
+        let lfo = |shape: f32, sync: f32| {
+            let mut params = defaults(&lfo::PARAMS);
+            params[lfo::SHAPE] = shape;
+            params[lfo::SYNC] = sync;
+            params[lfo::RATE] = 7.0;
+            Box::new(LfoModulator::new(RATE, &params)) as Box<dyn Device>
+        };
+        let step = |sync: f32| {
+            let mut params = defaults(&steps::PARAMS);
+            params[steps::SYNC] = sync;
+            params[steps::GLIDE] = 0.5;
+            for (index, value) in params[steps::FIRST..].iter_mut().enumerate() {
+                *value = (index as f32 * 0.37).sin();
+            }
+            Box::new(StepModulator::new(RATE, &params)) as Box<dyn Device>
+        };
+        type Make<'a> = &'a dyn Fn() -> Box<dyn Device>;
+        let make: [(&str, Make); 7] = [
+            ("lfo sine free", &|| lfo(0.0, 0.0)),
+            ("lfo triangle synced", &|| lfo(1.0, 5.0)),
+            ("lfo random free", &|| lfo(6.0, 0.0)),
+            ("lfo sample and hold synced", &|| lfo(5.0, 3.0)),
+            ("steps free", &|| step(0.0)),
+            ("steps synced", &|| step(4.0)),
+            ("random", &|| {
+                Box::new(RandomModulator::new(RATE, &defaults(&random::PARAMS))) as Box<dyn Device>
+            }),
+        ];
+        for transport in [playing, TransportInfo::default()] {
+            for (name, make) in make {
+                let (mut frame_by_frame, mut by_part) = (make(), make());
+                frame_by_frame.set_transport(&transport);
+                by_part.set_transport(&transport);
+                for part in [1, 7, 32, 32, 5, 512, 32, 300] {
+                    for _ in 0..part {
+                        frame_by_frame.process(0.3, -0.2);
+                    }
+                    let mut frames = vec![(0.3, -0.2); part];
+                    by_part.process_frames(&mut frames);
+                    assert!(frames.iter().all(|f| *f == (0.3, -0.2)), "{name}");
+                    let (a, b) = (
+                        frame_by_frame.modulation().unwrap(),
+                        by_part.modulation().unwrap(),
+                    );
+                    assert!((a - b).abs() < 1e-5, "{name}: {a} {b}");
+                }
+            }
+        }
     }
 }

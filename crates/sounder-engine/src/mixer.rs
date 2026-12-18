@@ -83,6 +83,8 @@ pub(crate) struct ChannelStrip {
     auto_pan: Option<Automated>,
     auto_mute: Option<bool>,
     pub(crate) meter: Meter,
+    /// The last pan position and its gains: the sine and cosine run only when the pan moves.
+    pan_gains: (f32, (f32, f32)),
 }
 
 impl ChannelStrip {
@@ -101,6 +103,7 @@ impl ChannelStrip {
             auto_pan: None,
             auto_mute: None,
             meter: Meter::default(),
+            pan_gains: (0.0, (1.0, 1.0)),
         }
     }
 
@@ -214,10 +217,43 @@ impl ChannelStrip {
             pan = auto.next_value();
         }
         let volume = volume * self.activity.next_value();
-        let (pan_left, pan_right) = constant_power_pan(pan);
+        if pan != self.pan_gains.0 {
+            self.pan_gains = (pan, constant_power_pan(pan));
+        }
+        let (pan_left, pan_right) = self.pan_gains.1;
         let post = (left * volume * pan_left, right * volume * pan_right);
         self.meter.add(post.0, post.1);
         ((left, right), post)
+    }
+
+    /// Process frames in place to the post-fader signal while no value moves
+    /// (see [`ChannelStrip::is_moving`]). The result is the same as
+    /// [`ChannelStrip::process`] for each frame.
+    pub(crate) fn process_settled(&mut self, frames: &mut [(f32, f32)]) {
+        let volume = self
+            .auto_volume
+            .map_or(self.volume.current(), |a| a.current());
+        let pan = self.auto_pan.map_or(self.pan.current(), |a| a.current());
+        let volume = volume * self.activity.current();
+        if pan != self.pan_gains.0 {
+            self.pan_gains = (pan, constant_power_pan(pan));
+        }
+        let (pan_left, pan_right) = self.pan_gains.1;
+        for frame in frames {
+            *frame = (frame.0 * volume * pan_left, frame.1 * volume * pan_right);
+            self.meter.add(frame.0, frame.1);
+        }
+    }
+
+    /// Tell if a value of the channel moves: the volume, the pan, the mute fade
+    /// or their automation. A channel that does not move gives the same gain
+    /// in each frame.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.volume.is_moving()
+            || self.pan.is_moving()
+            || self.activity.is_moving()
+            || self.auto_volume.as_ref().is_some_and(Automated::is_moving)
+            || self.auto_pan.as_ref().is_some_and(Automated::is_moving)
     }
 
     /// Continue the ramps and the meter of `old`, with the targets of this channel.

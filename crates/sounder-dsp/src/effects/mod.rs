@@ -41,6 +41,8 @@ const PARAM_RAMP_SECONDS: f32 = 0.02;
 pub(crate) struct Ramps<const N: usize> {
     params: &'static [ParamInfo; N],
     values: [SmoothedValue; N],
+    /// Tell if a ramp can move. `advance` skips the scan when no ramp moves.
+    moving: bool,
 }
 
 impl<const N: usize> Ramps<N> {
@@ -53,7 +55,11 @@ impl<const N: usize> Ramps<N> {
             let length = if info.steps.is_empty() { ramp } else { 0 };
             SmoothedValue::new(value, length)
         });
-        Self { params, values }
+        Self {
+            params,
+            values,
+            moving: false,
+        }
     }
 
     /// Start a ramp of parameter `index` to `value`. Give `false` for an index out of range.
@@ -62,18 +68,28 @@ impl<const N: usize> Ramps<N> {
             return false;
         };
         ramp.set_target(info.clamp(value));
+        self.moving |= ramp.is_smoothing();
         true
     }
 
     /// Move all ramps one sample. Give `true` if a value changed.
+    ///
+    /// A device with no moving ramp pays only one test: the scan of all ramps
+    /// runs only after a `set` until each ramp is at its target.
     pub(crate) fn advance(&mut self) -> bool {
+        if !self.moving {
+            return false;
+        }
         let mut changed = false;
+        let mut moving = false;
         for value in &mut self.values {
             if value.is_smoothing() {
                 value.next_value();
                 changed = true;
+                moving |= value.is_smoothing();
             }
         }
+        self.moving = moving;
         changed
     }
 

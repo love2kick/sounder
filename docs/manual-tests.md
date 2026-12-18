@@ -1326,7 +1326,7 @@ Result: date ____ · pass / fail · note ____
 
 ### A-001 Real-time priority and worker threads
 
-Source: phases 13, 52, 54, 56, 62.
+Source: phases 13, 52, 54, 56, 62, 80.
 
 Done by: a person.
 
@@ -1341,13 +1341,17 @@ Done by: a person.
    Settings → Play frame rate to 60 fps and do it again.
 7. Start Sounder with no input device (or Settings → Input: none). Arm an audio track and
    play (D26).
+8. Play the demo, stop it during a loud part and listen for 10 s. Then click a pad of the
+   drum machine and play again (phase 80).
 
 Expected: `info` shows "Real-time: on". No dropout in steps 2 and 3. Write which worker
 setting gives fewer dropouts. The frame time stays under 16 ms. In step 5 the log shows
 about 4 frames per second, and Sounder uses less than 3 % of a core plus the audio thread
 (the "CPU" figure of the status bar). In step 6 the window thread uses about half of the
 CPU at 30 fps than at 60 fps, and the play head moves without jumps. In step 7 the audio
-does not stop and the armed track is silent.
+does not stop and the armed track is silent. In step 8 the reverb and the delay tails ring
+out to the end, the "CPU" figure of the status bar falls to about 1 % after the tails, the
+pad plays at once and the play start has no click.
 
 Result: date ____ · pass / fail · note ____
 

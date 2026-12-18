@@ -14,6 +14,11 @@
 //!
 //! The group `rack_block_512` measures one track with an audio rack of 1 and
 //! 8 chains, each chain with an EQ, a compressor and a reverb.
+//!
+//! The group `cheap_block_512` measures the fixed costs of phase 80 on one
+//! thread: 64 empty tracks while the transport plays, 32 tracks of
+//! `project` after the stop (the tracks sleep), and one track with 16 LFOs
+//! on its volume.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -194,5 +199,55 @@ fn bench_racks(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_tracks, bench_racks);
+/// The fixed costs of a block on one thread (phase 80).
+fn bench_cheap(c: &mut Criterion) {
+    let mut group = c.benchmark_group("cheap_block_512");
+    let mut empty = Project::new();
+    for _ in 0..64 {
+        empty.add_track("t");
+    }
+    let mut lfos = project(1);
+    let track = lfos.tracks()[0].id;
+    for _ in 0..16 {
+        let id = lfos
+            .add_device(
+                ChannelTarget::Track(track),
+                DeviceKind::Lfo,
+                defaults(device_params(DeviceKind::Lfo)),
+            )
+            .expect("the track exists");
+        lfos.set_modulation(id, sounder_model::AutomationTarget::Volume, Some(0.5))
+            .expect("the device exists");
+    }
+    for (name, project, play) in [
+        ("empty_tracks_64", empty, true),
+        ("stopped_tracks_32", project(32), false),
+        ("lfos_16", lfos, true),
+    ] {
+        let settings = EngineSettings {
+            metronome: false,
+            ..EngineSettings::default()
+        };
+        let (mut engine, mut handle) = Engine::new(RATE as f32, &settings);
+        engine.set_graph(compile(&project, RATE));
+        if play {
+            handle.send(Command::Play).expect("the queue is empty");
+        }
+        let mut block = vec![0.0_f32; BLOCK * 2];
+        // Two seconds first: the silent tracks of a stopped project go to sleep.
+        for _ in 0..200 {
+            engine.process(&mut block, 2);
+            while handle.pop_status().is_some() {}
+        }
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                engine.process(black_box(&mut block), 2);
+                while handle.pop_status().is_some() {}
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_tracks, bench_racks, bench_cheap);
 criterion_main!(benches);

@@ -389,6 +389,16 @@ impl Automated {
         self.value.next_value()
     }
 
+    /// The current value.
+    pub(crate) fn current(&self) -> f32 {
+        self.value.current()
+    }
+
+    /// Tell if the value changes in the next frames.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.value.is_moving()
+    }
+
     /// End the automation: give a value that ramps from the current value to
     /// `target` (the value from the model) in the slow ramp.
     pub(crate) fn release(self, target: f32) -> SmoothedValue {

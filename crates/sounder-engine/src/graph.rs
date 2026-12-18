@@ -387,6 +387,10 @@ struct TrackNode {
     /// Tells if the track plays while other tracks are soloed: it is soloed,
     /// or a group around it or a track in it is soloed.
     solo_keep: bool,
+    /// The frames since the track last made a sound or got a signal (see [`TrackNode::sleeps`]).
+    quiet_frames: usize,
+    /// The peak of the device chain input in the current block.
+    source_peak: f32,
 }
 
 /// The tracks of one play level: they need only tracks of lower levels.
@@ -410,6 +414,8 @@ struct ReturnNode {
     automation: Vec<LaneNode>,
     /// The parameters that the modulators of the chain move.
     mods: Box<[ModNode]>,
+    /// The frames since the device chain last gave a sound (see [`run_or_sleep`]).
+    quiet_frames: usize,
 }
 
 /// The compiled mix. The engine processes it one frame at a time.
@@ -418,6 +424,8 @@ pub struct RenderGraph {
     tracks: Vec<TrackNode>,
     returns: Vec<ReturnNode>,
     master_devices: DeviceChain,
+    /// The frames since the master chain last gave a sound (see [`run_or_sleep`]).
+    master_quiet: usize,
     master: ChannelStrip,
     /// The arrangement automation of the master.
     master_automation: Vec<LaneNode>,
@@ -740,6 +748,8 @@ pub fn compile_with(
                 crossfade,
                 crossfade_gain: SmoothedValue::new(crossfade.gain(project.crossfader()), send_ramp),
                 solo_keep: false,
+                quiet_frames: 0,
+                source_peak: 0.0,
             }
         })
         .collect::<Vec<_>>();
@@ -776,6 +786,7 @@ pub fn compile_with(
                 resolve_channel_mod(target, &ret.devices)
             })
             .into_boxed_slice(),
+            quiet_frames: 0,
         })
         .collect();
 
@@ -788,6 +799,7 @@ pub fn compile_with(
         tracks,
         returns,
         master_devices,
+        master_quiet: 0,
         master: ChannelStrip::new(project.master(), rate),
         master_automation: compile_channel_lanes(
             &project.song().master_automation,
@@ -1879,26 +1891,32 @@ impl RenderGraph {
             || !self.master_automation.is_empty()
             || !self.master_mods.is_empty();
         let returns = self.returns.len();
-        for frame in 0..frames {
-            for (index, ret) in self.returns.iter_mut().enumerate() {
-                let mut sum = (0.0, 0.0);
-                for track in &self.tracks {
-                    let send = track.send_out[frame * returns + index];
+        // The sums go track by track over the block: the same order of the
+        // additions as frame by frame, with reads in memory order.
+        for (index, ret) in self.returns.iter_mut().enumerate() {
+            let block = &mut ret.block[..frames];
+            block.fill((0.0, 0.0));
+            for track in &self.tracks {
+                let sends = track.send_out[index..].iter().step_by(returns.max(1));
+                for (sum, send) in block.iter_mut().zip(sends) {
                     sum.0 += send.0;
                     sum.1 += send.1;
                 }
-                ret.block[frame] = sum;
             }
-            let mut sum = (0.0, 0.0);
-            for track in self.tracks.iter().filter(|t| t.output_track.is_none()) {
-                let direct = track.direct_out[frame];
+        }
+        let master = &mut self.master_block[..frames];
+        master.fill((0.0, 0.0));
+        for track in self.tracks.iter().filter(|t| t.output_track.is_none()) {
+            for (sum, direct) in master.iter_mut().zip(&track.direct_out[..frames]) {
                 sum.0 += direct.0;
                 sum.1 += direct.1;
             }
-            self.master_block[frame] = sum;
         }
+        let stopped = transports[..frames].iter().all(|t| !t.playing);
         for ret in &mut self.returns {
-            ret.devices.process_block(&mut ret.block[..frames]);
+            let block = &mut ret.block[..frames];
+            let may_sleep = stopped && ret.mods.is_empty();
+            ret.quiet_frames = run_or_sleep(&mut ret.devices, block, may_sleep, ret.quiet_frames);
         }
         for (frame, transport) in transports.iter().enumerate().take(frames) {
             if automated && frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
@@ -1914,8 +1932,12 @@ impl RenderGraph {
             }
             self.master_block[frame] = sum;
         }
-        self.master_devices
-            .process_block(&mut self.master_block[..frames]);
+        self.master_quiet = run_or_sleep(
+            &mut self.master_devices,
+            &mut self.master_block[..frames],
+            stopped && self.master_mods.is_empty(),
+            self.master_quiet,
+        );
         for (frame, out) in mix.iter_mut().enumerate().take(frames) {
             if automated && frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
                 self.read_channel_automation(transports[frame].position, false, Lanes::Master);
@@ -2047,6 +2069,35 @@ fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
     tracks[index].instrument = instrument;
 }
 
+/// Process `block` through the device chain of a return track or the master,
+/// or skip it while the chain sleeps. Give the new count of quiet frames.
+///
+/// The chain sleeps if `may_sleep` (the transport stops and no modulator
+/// runs), the input is silence and the chain gave only silence for longer than its latency and one block. The
+/// output of a sleeping chain is the silence of the input.
+fn run_or_sleep(
+    devices: &mut DeviceChain,
+    block: &mut [(f32, f32)],
+    may_sleep: bool,
+    quiet_frames: usize,
+) -> usize {
+    let silent = |block: &[(f32, f32)]| block.iter().all(|f| f.0 == 0.0 && f.1 == 0.0);
+    let input_silent = silent(block);
+    if may_sleep
+        && input_silent
+        && quiet_frames > devices.latency() as usize + MAX_BLOCK
+        && devices.can_sleep()
+    {
+        return quiet_frames;
+    }
+    devices.process_block(block);
+    if input_silent && silent(block) {
+        quiet_frames.saturating_add(block.len())
+    } else {
+        0
+    }
+}
+
 /// Give the transport of `frame` for the devices.
 fn transport_info(
     frame: &TransportFrame,
@@ -2082,6 +2133,18 @@ impl TrackNode {
         let frames = input.transports.len().min(MAX_BLOCK);
         self.routed.clear();
         self.track_midi_cursor = 0;
+        if self.sleeps(context, frames) {
+            self.direct_out[..frames].fill((0.0, 0.0));
+            self.send_out[..frames * context.returns].fill((0.0, 0.0));
+            for tap in &mut self.taps {
+                if let Some(tap) = tap.get_mut(..frames) {
+                    tap.fill((0.0, 0.0));
+                }
+            }
+            self.busy_nanos += started.elapsed().as_nanos() as u64;
+            return;
+        }
+        self.source_peak = 0.0;
         let mut next_input = input
             .midi_in
             .partition_point(|m| m.frame < input.frame_offset);
@@ -2093,10 +2156,18 @@ impl TrackNode {
         let mut start = 0;
         while start < frames {
             let sources = Instant::now();
-            let mut end = start;
-            while end < frames && (end == start || !self.part_ends_at(end, automated, context)) {
-                self.source_frame(end, &mut next_input, context);
-                end += 1;
+            self.source_frame(start, &mut next_input, context);
+            let mut end = start + 1;
+            if self.plays_clips_only(context) {
+                while end < frames && !self.part_ends_at(end, automated, context) {
+                    end += 1;
+                }
+                self.clip_frames(start + 1..end, context);
+            } else {
+                while end < frames && !self.part_ends_at(end, automated, context) {
+                    self.source_frame(end, &mut next_input, context);
+                    end += 1;
+                }
             }
             if let Some(node) = &mut self.instrument {
                 // A rack processes its chains over the part.
@@ -2111,12 +2182,69 @@ impl TrackNode {
             if let Some(tap) = self.taps[1].get_mut(start..end) {
                 tap.copy_from_slice(&self.chain[start..end]);
             }
-            for frame in start..end {
-                self.channel_frame(frame, context);
+            if self.channel_settled() {
+                self.channel_part(start..end, context);
+            } else {
+                for frame in start..end {
+                    self.channel_frame(frame, context);
+                }
             }
             start = end;
         }
+        let silent = |frames: &[(f32, f32)]| frames.iter().all(|f| f.0 == 0.0 && f.1 == 0.0);
+        if self.source_peak == 0.0
+            && silent(&self.chain[..frames])
+            && silent(&self.direct_out[..frames])
+            && silent(&self.send_out[..frames * context.returns])
+        {
+            self.quiet_frames = self.quiet_frames.saturating_add(frames);
+        } else {
+            self.quiet_frames = 0;
+        }
         self.busy_nanos += started.elapsed().as_nanos() as u64;
+    }
+
+    /// Tell if the track can skip the block: the transport stops, nothing
+    /// comes in, nothing moves, and the track made no sound for longer than
+    /// its delay lines are long.
+    ///
+    /// The output of a sleeping track is silence, the same as when it runs.
+    /// The devices keep their state: a reverb tail that ended stays ended.
+    fn sleeps(&self, context: &TrackContext<'_>, frames: usize) -> bool {
+        let input = context.input;
+        let delays = self.compensation.frames()
+            + self.direct.frames()
+            + self.source_delay.frames()
+            + self.send_delays.0.frames().max(self.send_delays.1.frames())
+            + self
+                .aux_delays
+                .iter()
+                .map(DelayLine::frames)
+                .max()
+                .unwrap_or(0)
+            + self.devices.latency() as usize;
+        self.quiet_frames > delays + MAX_BLOCK
+            && input.transports[..frames].iter().all(|t| !t.playing)
+            && self.pad_len == 0
+            && self.notes.events().is_empty()
+            && self.instrument_device.is_none()
+            && input.midi_in.is_empty()
+            && self.track_midi.is_empty()
+            && self.repeat.is_idle()
+            && self.mods.is_empty()
+            && self.devices.can_sleep()
+            && self.aux.is_empty()
+            && !self.instrument_input
+            && !(self.device_input.is_some() && self.monitor.plays(self.armed))
+            && self.ext_in[..frames.min(self.ext_in.len())]
+                .iter()
+                .all(|f| f.0 == 0.0 && f.1 == 0.0)
+            && !self.strip.is_moving()
+            && !self.crossfade_gain.is_moving()
+            && !self
+                .sends
+                .iter()
+                .any(|s| s.level.is_moving() || s.auto.as_ref().is_some_and(Automated::is_moving))
     }
 
     /// Tell if a part of the block ends before frame `frame`: the frame reads
@@ -2124,6 +2252,64 @@ impl TrackNode {
     fn part_ends_at(&self, frame: usize, automated: bool, context: &TrackContext<'_>) -> bool {
         (automated && context.reads_automation(frame))
             || context.input.transports[frame].generation != self.transport_generation
+    }
+
+    /// Tell if the rest of a part needs only the arrangement clips: no
+    /// instrument, no MIDI, no input, no session clip and no source delay.
+    /// Then [`TrackNode::clip_frames`] makes the input of the device chain.
+    fn plays_clips_only(&self, context: &TrackContext<'_>) -> bool {
+        self.instrument.is_none()
+            && self.midi_players.is_empty()
+            && self.midi_fx.is_empty()
+            && !self.routes_midi
+            && self.repeat.is_idle()
+            && self.pad_len == 0
+            && self.notes.events().is_empty()
+            && self.track_midi.is_empty()
+            && context.input.midi_in.is_empty()
+            && self.ext_in.is_empty()
+            && self.source_delay.frames() == 0
+            && !(self.device_input.is_some() && self.monitor.plays(self.armed))
+            && self.session.is_idle()
+    }
+
+    /// Make the input of the device chain for `frames` of a part that has
+    /// only arrangement clips (see [`TrackNode::plays_clips_only`]).
+    ///
+    /// The result is the same as [`TrackNode::source_frame`] for each frame:
+    /// the first frame of the part already read the automation and gave the
+    /// transport to the devices. The idle session lane takes the last frame
+    /// only.
+    fn clip_frames(&mut self, frames: std::ops::Range<usize>, context: &TrackContext<'_>) {
+        let input = context.input;
+        let mut last = None;
+        for frame in frames {
+            let transport = input.transports[frame];
+            let ahead = TransportFrame {
+                position: transport.position + context.read_ahead,
+                read_ahead: context.read_ahead,
+                ..transport
+            };
+            let level = self.session.next_arrangement_level();
+            let (mut left, mut right) = (0.0, 0.0);
+            for (_, player) in &mut self.players {
+                let (l, r) = player.next_frame(&ahead);
+                left += l;
+                right += r;
+            }
+            let (left, right) = (left * level, right * level);
+            self.source_peak = self.source_peak.max(left.abs()).max(right.abs());
+            self.chain[frame] = (left, right);
+            last = Some(ahead);
+        }
+        if let Some(ahead) = last {
+            self.session.process(
+                &ahead,
+                (input.grid, input.bar_origin),
+                input.signature,
+                &mut self.notes,
+            );
+        }
     }
 
     /// Make the input of the device chain for frame `frame`: the MIDI input,
@@ -2141,13 +2327,15 @@ impl TrackNode {
             self.pad_event(event, &transport, context);
         }
         self.pad_len = 0;
-        let mut repeated = NoteBuffer::default();
-        self.repeat.process(&transport, &mut repeated);
-        for &event in repeated.events() {
-            self.notes.push(event);
-            // A repeat of a held note is recorded like a key press. Only the starts
-            // and ends that the repeat makes, not the held press itself.
-            self.record_event(event, &transport, context);
+        if !self.repeat.is_idle() {
+            let mut repeated = NoteBuffer::default();
+            self.repeat.process(&transport, &mut repeated);
+            for &event in repeated.events() {
+                self.notes.push(event);
+                // A repeat of a held note is recorded like a key press. Only the starts
+                // and ends that the repeat makes, not the held press itself.
+                self.record_event(event, &transport, context);
+            }
         }
         let ahead = TransportFrame {
             position: transport.position + context.read_ahead,
@@ -2275,7 +2463,51 @@ impl TrackNode {
             left += in_left;
             right += in_right;
         }
+        self.source_peak = self.source_peak.max(left.abs()).max(right.abs());
         self.chain[frame] = (left, right);
+    }
+
+    /// Tell if the channel of the track gives the same gains in each frame
+    /// and has no delay: then [`TrackNode::channel_part`] processes a part.
+    fn channel_settled(&self) -> bool {
+        !self.strip.is_moving()
+            && (self.crossfade == Crossfade::None || !self.crossfade_gain.is_moving())
+            && self.compensation.frames() == 0
+            && self.direct.frames() == 0
+            && self.send_delays.0.frames() == 0
+            && self.send_delays.1.frames() == 0
+            && self.aux.is_empty()
+            && !self
+                .sends
+                .iter()
+                .any(|s| s.level.is_moving() || s.auto.as_ref().is_some_and(Automated::is_moving))
+    }
+
+    /// Process `frames` of the device chain output through a settled channel
+    /// (see [`TrackNode::channel_settled`]) with the same result as
+    /// [`TrackNode::channel_frame`] for each frame.
+    fn channel_part(&mut self, frames: std::ops::Range<usize>, context: &TrackContext<'_>) {
+        let returns = context.returns;
+        let pre = &self.chain[frames.clone()];
+        let post = &mut self.direct_out[frames.clone()];
+        post.copy_from_slice(pre);
+        self.strip.process_settled(post);
+        if self.crossfade != Crossfade::None {
+            let gain = self.crossfade_gain.current();
+            for frame in post.iter_mut() {
+                *frame = (frame.0 * gain, frame.1 * gain);
+            }
+        }
+        if let Some(tap) = self.taps[2].get_mut(frames.clone()) {
+            tap.copy_from_slice(post);
+        }
+        for (index, send) in self.sends.iter().enumerate() {
+            let level = send.auto.map_or(send.level.current(), |a| a.current());
+            let source = if send.pre_fader { pre } else { &*post };
+            for (frame, source) in frames.clone().zip(source) {
+                self.send_out[frame * returns + index] = (source.0 * level, source.1 * level);
+            }
+        }
     }
 
     /// Process frame `frame` of the device chain output through the channel

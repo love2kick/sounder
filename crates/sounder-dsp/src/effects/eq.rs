@@ -54,6 +54,8 @@ pub struct Eq {
     rate: f32,
     ramps: Ramps<11>,
     bands: [Biquad; 4],
+    /// The output gain as a factor, from the output value in dB.
+    output: f32,
 }
 
 impl Eq {
@@ -63,6 +65,7 @@ impl Eq {
             rate,
             ramps: Ramps::new(&PARAMS, params, rate),
             bands: [Biquad::new(); 4],
+            output: 1.0,
         };
         eq.update_bands();
         eq
@@ -70,6 +73,7 @@ impl Eq {
 
     /// Calculate the coefficients of all bands from the current values.
     fn update_bands(&mut self) {
+        self.output = db_to_gain(self.ramps.get(OUTPUT));
         let r = &self.ramps;
         let rate = self.rate;
         let [low, mid1, mid2, high] = &mut self.bands;
@@ -134,7 +138,9 @@ pub fn response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
 
 impl Device for Eq {
     fn set_param(&mut self, index: usize, value: f32) {
-        self.ramps.set(index, value);
+        if self.ramps.set(index, value) && index == OUTPUT {
+            self.output = db_to_gain(self.ramps.get(OUTPUT));
+        }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
@@ -145,8 +151,7 @@ impl Device for Eq {
         for band in &mut self.bands {
             frame = band.process(frame.0, frame.1);
         }
-        let output = db_to_gain(self.ramps.get(OUTPUT));
-        (frame.0 * output, frame.1 * output)
+        (frame.0 * self.output, frame.1 * self.output)
     }
 
     fn reset(&mut self) {

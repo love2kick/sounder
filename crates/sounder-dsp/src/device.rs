@@ -32,6 +32,17 @@ pub trait Device: Send {
         }
     }
 
+    /// Process stereo frames in place with the same result as [`Device::process`]
+    /// for each frame.
+    ///
+    /// The device chain of the engine calls it for each part of a block. A
+    /// device that has work it does not need in each frame overrides it.
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        for frame in frames {
+            *frame = self.process(frame.0, frame.1);
+        }
+    }
+
     /// The delay of the output in frames. The engine compensates it.
     ///
     /// The value must not change after the device is made: a change of the

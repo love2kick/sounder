@@ -730,6 +730,19 @@ impl SessionLane {
         self.dirty = true;
     }
 
+    /// Tell if the lane has nothing to do: no clip plays, waits, records or
+    /// fades out, and no follow action waits.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.playing.is_none()
+            && self.pending.is_none()
+            && self.recording.is_none()
+            && self.follow_at.is_none()
+            && self
+                .slots
+                .iter()
+                .all(|slot| slot.as_ref().is_none_or(|n| n.state == VoiceState::Idle))
+    }
+
     /// Give the next level of the arrangement clip: 1 when the arrangement plays, 0 when not.
     pub(crate) fn next_arrangement_level(&mut self) -> f32 {
         self.arrangement_level.next_value()

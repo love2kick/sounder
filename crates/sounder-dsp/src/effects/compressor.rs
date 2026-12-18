@@ -62,6 +62,8 @@ pub struct Compressor {
     lookahead: DelayLine,
     /// The side-chain frame for the next frame, if the engine gave one.
     side: Option<(f32, f32)>,
+    /// The last gain in dB and its factor: the power function runs only when the gain moves.
+    gain: (f32, f32),
 }
 
 impl Compressor {
@@ -75,6 +77,7 @@ impl Compressor {
             release: 0.0,
             lookahead: DelayLine::new(latency(params, rate) as usize),
             side: None,
+            gain: (0.0, 1.0),
         };
         compressor.update_times();
         compressor
@@ -131,7 +134,11 @@ impl Device for Compressor {
         self.reduction = target + coefficient * (self.reduction - target);
 
         let dry = self.lookahead.process(left, right);
-        let gain = db_to_gain(self.reduction + self.ramps.get(MAKEUP));
+        let db = self.reduction + self.ramps.get(MAKEUP);
+        if db != self.gain.0 {
+            self.gain = (db, db_to_gain(db));
+        }
+        let gain = self.gain.1;
         mix(dry, (dry.0 * gain, dry.1 * gain), self.ramps.get(MIX))
     }
 

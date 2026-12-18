@@ -336,6 +336,13 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Give the folder that the unit tests use for the settings and the data:
+/// a test must never write into the folders of the user.
+#[cfg(test)]
+fn test_home() -> PathBuf {
+    std::env::temp_dir().join(format!("sounder-test-home-{}", std::process::id()))
+}
+
 /// Give the home folder of the user: `HOME`, or `USERPROFILE` on Windows.
 pub fn home_dir() -> Option<PathBuf> {
     env_path("HOME").or_else(|| env_path("USERPROFILE"))
@@ -343,6 +350,9 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Give the configuration folder of Sounder for this platform.
 fn config_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return Some(test_home().join("config"));
+    #[allow(unreachable_code)]
     if cfg!(target_os = "windows") {
         env_path("APPDATA").map(|dir| dir.join("Sounder"))
     } else if cfg!(target_os = "macos") {
@@ -361,6 +371,9 @@ fn config_dir() -> Option<PathBuf> {
 /// - macOS: `~/Library/Application Support/Sounder`.
 /// - Windows: `%LOCALAPPDATA%\Sounder`.
 pub fn data_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return Some(test_home().join("data"));
+    #[allow(unreachable_code)]
     if cfg!(target_os = "windows") {
         env_path("LOCALAPPDATA").map(|dir| dir.join("Sounder"))
     } else if cfg!(target_os = "macos") {

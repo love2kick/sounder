@@ -452,6 +452,17 @@ impl DeviceChain {
             .any(|node| node.device.device().is_plugin())
     }
 
+    /// Tell if the chain can skip blocks of silence: no plugin, no rack, no
+    /// meter that measures the silence and no scope that shows it.
+    pub(crate) fn can_sleep(&self) -> bool {
+        self.nodes.iter().all(|node| match &node.device {
+            Processor::Device(device) => {
+                !device.is_plugin() && device.loudness().is_none() && node.scope.is_none()
+            }
+            Processor::Rack(_) => false,
+        })
+    }
+
     /// Process a block of frames in place through all devices.
     ///
     /// Each device processes all frames before the next device starts. The
@@ -468,6 +479,36 @@ impl DeviceChain {
         for node in &mut self.nodes {
             let mut peak = node.meter.peak;
             match &mut node.device {
+                Processor::Device(device) if node.side.is_none() && !node.active.is_smoothing() => {
+                    // The bypass does not move: the device takes the whole part.
+                    if node.active.current() >= 1.0 {
+                        if node.dry.frames() > 0 {
+                            // Keep the dry path filled for a later bypass fade.
+                            for frame in frames.iter() {
+                                node.dry.process(frame.0, frame.1);
+                            }
+                        }
+                        device.process_frames(frames);
+                    } else {
+                        for part in frames.chunks_mut(crate::graph::MAX_BLOCK) {
+                            let mut wet = [(0.0, 0.0); crate::graph::MAX_BLOCK];
+                            let wet = &mut wet[..part.len()];
+                            wet.copy_from_slice(part);
+                            device.process_frames(wet);
+                            let active = node.active.current();
+                            for (frame, wet) in part.iter_mut().zip(wet.iter()) {
+                                let dry = node.dry.process(frame.0, frame.1);
+                                *frame = (
+                                    dry.0 + (wet.0 - dry.0) * active,
+                                    dry.1 + (wet.1 - dry.1) * active,
+                                );
+                            }
+                        }
+                    }
+                    peak = frames.iter().fold(peak, |peak, frame| {
+                        peak.max(frame.0.abs()).max(frame.1.abs())
+                    });
+                }
                 Processor::Device(device) => {
                     for (index, frame) in frames.iter_mut().enumerate() {
                         if let Some(side) = &node.side {

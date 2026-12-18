@@ -274,6 +274,7 @@ impl Drop for TaskDone<'_> {
 
 /// The loop of one worker thread.
 fn worker_loop(shared: &Shared, index: usize) {
+    sounder_core::denormal::flush_denormals();
     let mut seen = 0_u64;
     let mut idle_since = Instant::now();
     let mut awake_since = Instant::now();
