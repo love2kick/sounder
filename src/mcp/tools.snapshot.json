@@ -1,7 +1,7 @@
 [
   {
     "name": "project_info",
-    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the file and the undo history. Call it first.",
+    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

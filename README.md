@@ -93,6 +93,9 @@ Quick start:
   pointer does. "History" (Ctrl+H) shows the undo history.
 - Right-click a control → "MIDI learn" or "Map computer key". The window
   "Mappings" (Ctrl+Shift+M) lists all connections.
+- Settings → Controllers: a Mackie Control surface (faders, pans, mute, solo,
+  arm, select, banks, transport, display, meters) and a Launchpad X, Mini MK3
+  or Pro MK3 (the Session grid with launch, scene launch and arrows).
 - File → "Save as template…" and "New from template". The template "Default"
   starts each new project.
 - Export (Ctrl+Shift+R) to WAV or FLAC, with dither, for a bar range, as
@@ -392,6 +395,12 @@ only if `SOUNDER_WINDOWS` names it.
    `Project::routing_levels`), so the source processes the block first, and
    `gather_inputs` copies the list without an allocation. A cycle is refused.
 7. Controllers with a MIDI learn connection go only to the UI thread.
+8. Control surfaces (`src/controller/surfaces.rs`) have their own ports. The
+   input callback puts the bytes into a queue and wakes the window. The UI
+   thread reads the queue in `Controller::tick` and sends the changes back
+   through the feedback caches of `sounder_io::surface`: a fader, a light or
+   a display cell goes out only when its value changes, and a meter at most
+   every 100 ms. The audio thread does not take part.
 
 ### Time model
 

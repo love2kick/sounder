@@ -14,7 +14,10 @@ use sounder_io::midi::MidiPort;
 
 use crate::controller::{Controller, Rescan, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
-use crate::settings::{MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, Theme, suggested_threads};
+use crate::settings::{
+    MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, SurfaceKind, SurfaceSetting, Theme,
+    suggested_threads,
+};
 use sounder_model::PluginFormat;
 
 /// The block sizes that the window offers, in frames.
@@ -167,6 +170,8 @@ impl SettingsUi {
                 ui.separator();
                 self.midi_section(ui);
                 ui.separator();
+                self.controller_section(ui, controller);
+                ui.separator();
                 self.other_section(ui);
                 ui.separator();
                 self.folder_section(ui);
@@ -287,6 +292,70 @@ impl SettingsUi {
                 });
             ui.end_row();
         });
+    }
+
+    /// The control surfaces: a protocol and two ports for each, with a light test.
+    fn controller_section(&mut self, ui: &mut Ui, controller: &mut Controller) {
+        ui.strong("Controllers");
+        let open = controller.surfaces();
+        let mut remove = None;
+        for (index, surface) in self.draft.surfaces.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ComboBox::from_id_salt(("surface-kind", index))
+                    .width(150.0)
+                    .selected_text(surface.kind.protocol().name())
+                    .show_ui(ui, |ui| {
+                        for kind in SurfaceKind::ALL {
+                            ui.selectable_value(&mut surface.kind, kind, kind.protocol().name());
+                        }
+                    });
+                port_combo(
+                    ui,
+                    ("surface-in", index),
+                    "In",
+                    &self.midi_inputs,
+                    &mut surface.input,
+                );
+                port_combo(
+                    ui,
+                    ("surface-out", index),
+                    "Out",
+                    &self.midi_outputs,
+                    &mut surface.output,
+                );
+                let running = open.get(index).is_some();
+                let test = ui
+                    .add_enabled(running, egui::Button::new("Test"))
+                    .hint("Light all lights of the surface for two seconds");
+                let test = if running {
+                    test
+                } else {
+                    test.why("The surface is not open. Select both ports.")
+                };
+                if test.clicked() {
+                    controller.test_surface(index);
+                }
+                if ui.small_button("✕").hint("Remove the surface").clicked() {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            self.draft.surfaces.remove(index);
+        }
+        if ui
+            .button("+ Add a controller")
+            .hint(
+                "Add a Mackie Control surface or a Launchpad. Do not also select its \
+                 ports in the MIDI inputs above.",
+            )
+            .clicked()
+        {
+            self.draft.surfaces.push(SurfaceSetting::default());
+        }
+        if self.draft.surfaces.is_empty() {
+            ui.weak("No controllers.");
+        }
     }
 
     fn other_section(&mut self, ui: &mut Ui) {
@@ -661,6 +730,7 @@ impl SettingsUi {
             || draft.midi_outputs != self.applied.midi_outputs
             || draft.clock_outputs != self.applied.clock_outputs
             || draft.clock_follow != self.applied.clock_follow;
+        let surfaces_changed = draft.surfaces != self.applied.surfaces;
         self.applied = draft.clone();
 
         controller.set_output_request(OutputRequest {
@@ -671,6 +741,16 @@ impl SettingsUi {
         controller.set_input_device(draft.input_device.clone());
         if midi_changed {
             errors.extend(apply_midi(controller, &draft));
+        }
+        // A surface without both ports waits for the user: no error yet.
+        if surfaces_changed {
+            let ready: Vec<_> = draft
+                .surfaces
+                .iter()
+                .filter(|s| !s.input.is_empty() && !s.output.is_empty())
+                .cloned()
+                .collect();
+            errors.extend(controller.set_surfaces(&ready));
         }
         controller.set_realtime(draft.realtime);
         if let Err(error) = controller.set_threads(draft.threads) {
@@ -771,6 +851,29 @@ fn apply_midi(controller: &mut Controller, settings: &Settings) -> Vec<String> {
     }
     controller.set_clock_follow(settings.clock_follow.clone());
     errors
+}
+
+/// A choice of a MIDI port of a surface by its ID.
+fn port_combo(ui: &mut Ui, id: (&str, usize), label: &str, ports: &[MidiPort], value: &mut String) {
+    let text = ports.iter().find(|p| &p.id == value).map_or_else(
+        || {
+            if value.is_empty() {
+                "None".to_owned()
+            } else {
+                value.clone()
+            }
+        },
+        |p| p.name.clone(),
+    );
+    ui.label(label);
+    ComboBox::from_id_salt(id)
+        .width(150.0)
+        .selected_text(text)
+        .show_ui(ui, |ui| {
+            for port in ports {
+                ui.selectable_value(value, port.id.clone(), &port.name);
+            }
+        });
 }
 
 /// A choice of a number from `values` or `None` (the default).

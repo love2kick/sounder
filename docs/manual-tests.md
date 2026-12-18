@@ -1440,6 +1440,34 @@ an export.
 
 Result: date ____ · pass / fail · note ____
 
+### A-011 Control surfaces: Mackie Control and Launchpad
+
+Source: phase 78.
+
+Done by: automatic in part. The tests in `src/controller/surfaces.rs` and
+`crates/sounder-io/src/surface.rs` send the bytes of a surface through a fake port and
+check each byte that goes out. A person uses a real surface.
+
+1. Connect a Mackie Control surface (or a surface in its MCU mode). In Settings →
+   Controllers click "+ Add a controller", select "Mackie Control", its "In" and "Out"
+   ports. Click "Test".
+2. Open the demo. Move fader 1, turn V-Pot 1, press Mute and Solo of strip 1.
+3. Move the volume of track 1 with the mouse.
+4. Press Bank ▶, then Bank ◀. Press Play, Stop, Cycle.
+5. Connect a Launchpad X, Mini MK3 or Pro MK3. Add it with its protocol and ports.
+6. In the Session view, press a pad with a clip, a pad of an empty slot, and a scene
+   button. Press ▼ and ▶ of the top row.
+
+Expected: step 1 lights all lights for two seconds, then the surface shows the tracks.
+In step 2 the volume, pan, mute and solo of track 1 change in the window, and the lights
+follow. In step 3 the motor fader moves. Step 4 shows tracks 9 to 11 on the display,
+then tracks 1 to 8, and the transport follows. In step 6 the pad flashes green, then
+pulses green while the clip plays. The empty slot stops the track, the scene button
+launches the scene, and the arrows move the grid. No light flickers, and the meters move
+without delay.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

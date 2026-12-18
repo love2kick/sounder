@@ -141,6 +141,55 @@ pub struct Settings {
     pub agent_token: String,
     /// The folders that agents can read and write, in addition to the project and data folders.
     pub agent_paths: Vec<PathBuf>,
+    /// The control surfaces (Settings → Controllers).
+    pub surfaces: Vec<SurfaceSetting>,
+}
+
+/// The protocol of a control surface in the settings file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SurfaceKind {
+    /// A Mackie Control surface.
+    #[default]
+    MackieControl,
+    /// A Launchpad X.
+    LaunchpadX,
+    /// A Launchpad Mini MK3.
+    LaunchpadMiniMk3,
+    /// A Launchpad Pro MK3.
+    LaunchpadProMk3,
+}
+
+impl SurfaceKind {
+    /// All kinds, in the order of the settings list.
+    pub const ALL: [SurfaceKind; 4] = [
+        SurfaceKind::MackieControl,
+        SurfaceKind::LaunchpadX,
+        SurfaceKind::LaunchpadMiniMk3,
+        SurfaceKind::LaunchpadProMk3,
+    ];
+
+    /// The protocol of the surface.
+    pub fn protocol(self) -> sounder_io::surface::Protocol {
+        use sounder_io::surface::Protocol;
+        match self {
+            SurfaceKind::MackieControl => Protocol::MackieControl,
+            SurfaceKind::LaunchpadX => Protocol::LaunchpadX,
+            SurfaceKind::LaunchpadMiniMk3 => Protocol::LaunchpadMiniMk3,
+            SurfaceKind::LaunchpadProMk3 => Protocol::LaunchpadProMk3,
+        }
+    }
+}
+
+/// One control surface: its protocol and its MIDI ports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SurfaceSetting {
+    /// The protocol.
+    pub kind: SurfaceKind,
+    /// The ID of the MIDI input port of the surface.
+    pub input: String,
+    /// The ID of the MIDI output port of the surface.
+    pub output: String,
 }
 
 /// The default port of the MCP server.
@@ -212,6 +261,7 @@ impl Default for Settings {
             agent_port: DEFAULT_AGENT_PORT,
             agent_token: String::new(),
             agent_paths: Vec::new(),
+            surfaces: Vec::new(),
         }
     }
 }
@@ -429,6 +479,24 @@ mod tests {
         assert_eq!(settings.midi_outputs, ["out-1"]);
         let text = ron::to_string(&settings).unwrap();
         assert!(!text.contains("midi_input:"), "{text}");
+    }
+
+    #[test]
+    fn surfaces_round_trip_and_old_files_have_none() {
+        let path = temp_file("surfaces.ron");
+        let settings = Settings {
+            surfaces: vec![SurfaceSetting {
+                kind: SurfaceKind::LaunchpadMiniMk3,
+                input: "in-9".into(),
+                output: "out-9".into(),
+            }],
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        fs::write(&path, "(theme: Light)").unwrap();
+        assert!(Settings::load(&path).unwrap().surfaces.is_empty());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

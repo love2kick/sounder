@@ -59,6 +59,7 @@ mod routing;
 mod sampler_warp;
 mod scenes;
 mod song;
+mod surfaces;
 mod timeline;
 mod tracks;
 mod warp_queue;
@@ -209,6 +210,11 @@ pub struct Controller {
     /// The MIDI clock output and the clock follow.
     clock: routing::ClockState,
     learn: midi::Learn,
+    /// The open control surfaces.
+    surfaces: surfaces::Surfaces,
+    /// The engine commands of a controller without an audio output, for the tests.
+    #[cfg(test)]
+    sent: Vec<String>,
     /// The modulator that waits in the map mode for a click on a knob.
     modulation_map: Option<sounder_engine::DeviceId>,
     /// The tap tempo times and the tempo nudge.
@@ -271,6 +277,9 @@ impl Controller {
             record: midi_record::RecordState::default(),
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
+            surfaces: surfaces::Surfaces::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
             modulation_map: None,
             tempo_tools: control::TempoTools::default(),
             history: History::new(),
@@ -402,6 +411,7 @@ impl Controller {
         self.spectrum_tick();
         self.handle_plugins();
         self.handle_controls();
+        self.surfaces_tick();
         self.handle_sync();
         self.overdub_tick();
         self.handle_stream_events();
@@ -1795,6 +1805,8 @@ impl Controller {
 
     fn send(&mut self, command: Command) {
         let Some(audio) = &mut self.audio else {
+            #[cfg(test)]
+            self.sent.push(format!("{command:?}"));
             return;
         };
         if let Err(command) = audio.engine.send(command) {

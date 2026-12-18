@@ -1433,6 +1433,42 @@ connections.
 | Right-click on a control (device panel) | "MIDI learn": then move a controller. "Remove MIDI connection" removes it. A connected control shows `CC <number>`. |
 | Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
 
+### Control surfaces
+
+Sounder drives a Mackie Control surface and a Launchpad. Add them in
+Settings → Controllers: "+ Add a controller", then select the protocol, the
+input port ("In") and the output port ("Out"). Do not also select these ports
+in "MIDI inputs". "Test" lights all lights for two seconds.
+
+A Mackie Control surface (MCU, or a surface in its MCU mode) shows 8 tracks:
+
+| Control               | Function                                                   |
+|-----------------------|------------------------------------------------------------|
+| Fader 1 to 8, master  | The volume of the track (-60 to +6 dB) and of the master. A volume change in the window moves the motor fader. A touched fader does not move. |
+| V-Pot                 | The pan of the track. A push sets the center. The ring shows the pan. |
+| Mute, Solo, Rec, Select | Mute, solo, arm and select the track. The lights show the state. |
+| Bank ◀ ▶, Channel ◀ ▶ | Move the 8 strips by 8 tracks or by 1 track. |
+| Play, Stop, Record, Cycle | The transport, the arrangement recording and the loop. |
+| Rewind, Fast forward  | Move the play position by one bar. |
+| Display               | The top row has the track names, the bottom row the volume in dB. |
+| Meters                | The peak level of each track. |
+
+A Launchpad (X, Mini MK3 or Pro MK3) goes into its programmer mode and shows
+8 tracks × 8 scenes of the Session view:
+
+| Control               | Function                                                   |
+|-----------------------|------------------------------------------------------------|
+| Pad                   | Launch the clip of the slot. A pad of an empty slot stops the clip of the track. |
+| Right column          | Launch the scene of the row. |
+| ▲ ▼ (top row 1 and 2) | Move the grid by one scene. |
+| ◀ ▶ (top row 3 and 4) | Move the grid by one track. |
+| Top row 8             | Stop all clips. It is red while a clip plays. |
+
+The pad colors: dark is an empty slot, the track color is a clip that does not
+play, green flashes for a clip that starts at the next grid step, green pulses
+for a clip that plays, orange flashes for a clip that stops, red pulses for a
+recording. When the surface closes, a Launchpad goes back to its own mode.
+
 The computer keyboard (on by default, see the MIDI window):
 
 | Keys                            | Function                                  |

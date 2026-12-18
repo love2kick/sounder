@@ -45,23 +45,31 @@ pub struct SampleInfo {
     pub rate: Option<u32>,
     /// The number of channels: 1 or 2.
     pub channels: usize,
-    /// The tempo guess in BPM, or `None` for a file with no clear beat or a long file.
+    /// The tempo of a loop in BPM (see [`loop_tempo`]), or `None` for a file
+    /// that plays at its own speed after a drop.
     pub tempo: Option<f64>,
     /// The highest level of each part of the file, from 0 to 1, [`PEAKS`] values.
     pub peaks: Vec<f32>,
 }
 
 impl SampleInfo {
-    /// Give one line for people: `2.0 s · 44.1 kHz · stereo · about 120 BPM`.
+    /// Give one line for people, for example
+    /// `2.0 s · 44.1 kHz · stereo · about 120 BPM, 1 bar: follows the tempo`.
     pub fn summary(&self) -> String {
         let mut parts = vec![format!("{:.1} s", self.seconds)];
         if let Some(rate) = self.rate {
             parts.push(format!("{:.1} kHz", f64::from(rate) / 1000.0));
         }
         parts.push(if self.channels == 1 { "mono" } else { "stereo" }.to_owned());
-        if let Some(tempo) = self.tempo {
-            parts.push(format!("about {tempo:.0} BPM"));
-        }
+        // The same rule as a drop: the text tells what the drop does.
+        parts.push(match self.tempo {
+            Some(tempo) => {
+                let bars = (self.seconds * tempo / 60.0 / 4.0).round();
+                let unit = if bars == 1.0 { "bar" } else { "bars" };
+                format!("about {tempo:.0} BPM, {bars:.0} {unit}: follows the tempo")
+            }
+            None => "no clear beat: plays at its own speed".to_owned(),
+        });
         parts.join(" · ")
     }
 }
@@ -92,9 +100,7 @@ pub fn read(path: &Path) -> Result<SampleInfo, String> {
         return Err("The file is too long for a preview.".to_owned());
     };
     let seconds = buffer.frames() as f64 / f64::from(buffer.sample_rate());
-    let tempo = (seconds <= MAX_TEMPO_SECONDS)
-        .then(|| clear_beat(&buffer))
-        .flatten();
+    let tempo = loop_tempo(path, seconds, Some(&buffer));
     Ok(SampleInfo {
         seconds,
         rate: imported.source_rate,
@@ -148,7 +154,9 @@ pub fn loop_tempo(path: &Path, seconds: f64, buffer: Option<&AudioBuffer>) -> Op
     let tempo = clear_beat(buffer?)?;
     let count = beats(tempo);
     let whole = (count - count.round()).abs() < BEAT_TOLERANCE;
-    (whole && count >= MIN_GUESSED_BEATS - BEAT_TOLERANCE).then_some(tempo)
+    // The guess shows with two decimals in the window and in the agent tools.
+    (whole && count >= MIN_GUESSED_BEATS - BEAT_TOLERANCE)
+        .then_some((tempo * 100.0).round() / 100.0)
 }
 
 /// Give the tempo of `buffer` in BPM if it has a clear beat, or `None`.
@@ -363,6 +371,21 @@ mod tests {
         assert_eq!(info.peaks.len(), PEAKS);
         assert!(info.peaks.iter().all(|p| (0.4..=0.51).contains(p)));
         assert!(info.summary().starts_with("1.0 s · 44.1 kHz · stereo"));
+        // A tone has no beat: the line tells that a drop keeps its speed.
+        assert!(
+            info.summary()
+                .ends_with("no clear beat: plays at its own speed")
+        );
+        let looped = SampleInfo {
+            tempo: Some(120.0),
+            seconds: 2.0,
+            ..info
+        };
+        assert!(
+            looped
+                .summary()
+                .ends_with("about 120 BPM, 1 bar: follows the tempo")
+        );
         assert!(read(&dir.join("missing.wav")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

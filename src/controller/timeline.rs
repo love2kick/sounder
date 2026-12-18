@@ -84,6 +84,8 @@ pub(super) struct TimelineState {
     warp_rx: Receiver<WarpDone>,
     /// The warp renders in progress or in the queue: clip, tempo and render key.
     warp_pending: Vec<RenderKey>,
+    /// The clips and slots of the last render jobs that play now.
+    warp_playing: Vec<WarpTarget>,
     /// The renders that failed. A clip does not ask again for the same render.
     warp_failed: Vec<RenderKey>,
     /// The number of finished warp renders.
@@ -116,6 +118,7 @@ impl TimelineState {
             warp_queue: WarpQueue::new(warp_tx),
             warp_rx,
             warp_pending: Vec::new(),
+            warp_playing: Vec::new(),
             warp_failed: Vec::new(),
             warp_renders: 0,
             warp_new_loops: true,
@@ -787,6 +790,11 @@ impl Controller {
         // A waiting job of a clip that needs no render now is stale: the clip
         // is gone, has no warp, or has its render.
         let needed: Vec<WarpTarget> = jobs.iter().map(|job| job.1).collect();
+        self.timeline.warp_playing = jobs
+            .iter()
+            .filter(|job| job.0 == PLAYING)
+            .map(|job| job.1)
+            .collect();
         let stale = self
             .timeline
             .warp_queue
@@ -821,6 +829,15 @@ impl Controller {
     /// The number of the warp renders that wait or run.
     pub fn warp_renders_pending(&self) -> usize {
         self.timeline.warp_pending.len()
+    }
+
+    /// The number of the warp renders that wait or run for clips that play now.
+    pub fn warp_renders_playing(&self) -> usize {
+        self.timeline
+            .warp_pending
+            .iter()
+            .filter(|key| self.timeline.warp_playing.contains(&key.0))
+            .count()
     }
 
     /// Use the finished warp renders.
@@ -1876,6 +1893,10 @@ mod tests {
             controller.timeline.warp_queue.waiting_priority(target),
             Some(PLAYING)
         );
+        // The status bar tells the renders of the playing clips apart. The
+        // render for 121 BPM can still run: it counts for the playing clip too.
+        let playing = controller.warp_renders_playing();
+        assert!((1..=controller.warp_renders_pending()).contains(&playing));
     }
 
     #[test]

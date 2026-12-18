@@ -682,6 +682,16 @@ fn project_info(c: &Controller) -> Value {
         "returns": returns,
         "master_devices": devices(project.devices(ChannelTarget::Master).unwrap_or_default()),
         "scenes": scenes,
+        "surfaces": c
+            .surfaces()
+            .iter()
+            .map(|s| json!({
+                "protocol": s.protocol.name(),
+                "port": s.port,
+                "first_track": s.first_track + 1,
+                "first_scene": s.first_scene + 1,
+            }))
+            .collect::<Vec<_>>(),
         "undo": undo.iter().rev().take(10).collect::<Vec<_>>(),
         "redo": redo.iter().take(10).collect::<Vec<_>>(),
     })
@@ -1977,6 +1987,15 @@ mod tests {
                 .warp,
             None
         );
+    }
+
+    #[test]
+    fn project_info_lists_the_control_surfaces() {
+        let mut c = crate::controller::offline_controller();
+        let _port = c.add_fake_surface(sounder_io::surface::Protocol::LaunchpadX);
+        let info = project_info(&c);
+        assert_eq!(info["surfaces"][0]["protocol"], "Launchpad X");
+        assert_eq!(info["surfaces"][0]["first_track"], 1);
     }
 
     #[test]

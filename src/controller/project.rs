@@ -829,6 +829,13 @@ impl Controller {
         }
     }
 
+    /// Write the autosave now if the project has unsaved changes, else
+    /// delete an old autosave. A stop by `SIGTERM` calls this.
+    pub fn autosave_now(&mut self) {
+        self.file.next_autosave = Instant::now();
+        self.autosave_tick();
+    }
+
     /// Delete the autosave file of the current project. A clean stop calls this.
     pub(super) fn remove_autosave(&mut self) {
         let _ = fs::remove_file(autosave_path(self.file.path.as_deref()));

@@ -822,7 +822,7 @@ pub fn definitions() -> Vec<Tool> {
     vec![
         tool::<NoArgs>(
             "project_info",
-            "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the file and the undo history. Call it first.",
+            "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
         ),
         tool::<NoArgs>(
             "project_new",

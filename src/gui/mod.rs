@@ -158,10 +158,47 @@ pub fn run(
         options,
         Box::new(|context| {
             settings::apply_theme(&context.egui_ctx, settings.theme());
+            watch_terminate(context.egui_ctx.clone());
             Ok(Box::new(SounderApp::new(controller, settings)))
         }),
     )
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
+}
+
+/// Set by `SIGTERM`: the window closes like the close button, without the
+/// save question. Unsaved changes stay in the autosave.
+static TERMINATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Catch `SIGTERM` and wake the window when it comes. A window that does not
+/// draw frames does not see the flag by itself.
+fn watch_terminate(ctx: egui::Context) {
+    #[cfg(unix)]
+    {
+        extern "C" fn on_terminate(_: libc::c_int) {
+            TERMINATE.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        // SAFETY: the handler only stores into an atomic, which is safe in a
+        // signal handler.
+        unsafe {
+            libc::signal(
+                libc::SIGTERM,
+                on_terminate as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
+        let spawned = std::thread::Builder::new()
+            .name("sounder-terminate".into())
+            .spawn(move || {
+                while !TERMINATE.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                ctx.request_repaint();
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "No SIGTERM watch");
+        }
+    }
+    #[cfg(not(unix))]
+    drop(ctx);
 }
 
 /// The view in the center of the window.
@@ -1611,7 +1648,13 @@ impl SounderApp {
         if renders > 0 {
             ui.separator();
             status_spinner(ui);
-            ui.label(format!("Render… {renders}")).hint(
+            let playing = controller.warp_renders_playing();
+            let text = if playing > 0 && playing < renders {
+                format!("Render… {playing} playing, {} more", renders - playing)
+            } else {
+                format!("Render… {renders}")
+            };
+            ui.label(text).hint(
                 "Sounder renders warped clips for the new tempo or settings, the clips \
                  that play first. Until a render is ready, the clip stretches its old \
                  render: it stays on the grid and keeps its pitch.",
@@ -2108,6 +2151,17 @@ impl eframe::App for SounderApp {
         let seconds = now.duration_since(self.last_frame).as_secs_f32().min(0.5);
         self.last_frame = now;
 
+        if TERMINATE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            // Unsaved changes go into the autosave, a clean project leaves none.
+            controller.autosave_now();
+            self.file.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if !controller.has_surface_waker() {
+            let waker = ctx.clone();
+            controller.set_surface_waker(std::sync::Arc::new(move || waker.request_repaint()));
+        }
+        controller.note_selected_track(self.selected_track);
         controller.tick();
         for notice in controller.take_notices() {
             self.add_notice(notice);
@@ -2144,6 +2198,9 @@ impl eframe::App for SounderApp {
             .selected_track
             .filter(|id| controller.project().track(*id).is_some());
         let mut actions = Vec::new();
+        if let Some(track) = controller.take_surface_select() {
+            actions.push(Action::SelectTrack(track));
+        }
         if let Some(result) = self.poll_file_dialog() {
             self.dialog_done(&ctx, &mut controller, result, &mut actions);
         }

@@ -1526,6 +1526,27 @@ fn a_settings_change_applies_at_once() {
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
 }
 
+/// A-011: Settings → Controllers adds a surface. Without its ports it
+/// does not open, and "Test" tells why.
+#[test]
+fn settings_add_a_controller_without_ports() {
+    let mut harness = window();
+    click_label(&mut harness, "Settings");
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "No controllers.").is_empty());
+    click_label(&mut harness, "+ Add a controller");
+    frames(&mut harness, 2);
+    let surfaces = &harness.state().settings.saved().surfaces;
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(
+        surfaces[0].kind,
+        crate::settings::SurfaceKind::MackieControl
+    );
+    assert!(!rects_of(&harness, "Test").is_empty());
+    let controller = harness.state().controller.as_ref().unwrap();
+    assert!(controller.surfaces().is_empty(), "no ports, no surface");
+}
+
 /// Phase 77: the sampler box has "Loop follows the tempo". A click turns
 /// it on with the tempo of the file name.
 #[test]

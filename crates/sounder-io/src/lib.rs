@@ -8,3 +8,4 @@ pub mod midi;
 pub mod realtime;
 pub mod record;
 mod resample;
+pub mod surface;

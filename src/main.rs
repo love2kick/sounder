@@ -223,6 +223,9 @@ fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
         controller.set_clock_output(port, true);
     }
     controller.set_clock_follow(settings.clock_follow.clone());
+    for message in controller.set_surfaces(&settings.surfaces) {
+        tracing::warn!(message, "Cannot open a control surface of the settings");
+    }
 }
 
 /// Render a project to WAV without an audio device and stop. Without a

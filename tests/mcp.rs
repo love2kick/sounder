@@ -212,6 +212,8 @@ async fn agent_makes_renders_and_hears_a_song() {
     let info = ok(&client, "project_info", json!({})).await;
     assert_eq!(info["tracks"].as_array().unwrap().len(), 2);
     assert_eq!(info["undo"][0], json!("Agent: param_set"));
+    // A console run opens no control surface.
+    assert_eq!(info["surfaces"], json!([]));
 
     let render = ok(
         &client,
