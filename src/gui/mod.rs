@@ -113,9 +113,6 @@ const INFO_TOAST_SECONDS: f64 = 4.0;
 /// The "What's new" text: the first line names the version, each other line is one change.
 const WHATS_NEW: &str = include_str!("whats_new.txt");
 
-/// The largest number of characters of the device name in the status bar.
-const MAX_DEVICE_NAME: usize = 20;
-
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 
@@ -293,6 +290,13 @@ struct SounderApp {
     /// The key presses of an Edit menu item for the next frame: the place
     /// that has the edit keys handles them as if the user pressed them.
     menu_keys: Vec<egui::Event>,
+    /// The floating window that Escape closes, or `None`.
+    window_focus: Option<&'static str>,
+    /// The floating windows that were open in the last frame.
+    open_windows: Vec<&'static str>,
+    /// The top of the info view and the status bar in the last frame: the
+    /// toasts show above it.
+    bottom_top: f32,
     /// Tells if Ctrl+C or Ctrl+X came in this frame: the frame then puts a
     /// text on the system clipboard, so the next Ctrl+V comes as a key.
     copy_key: bool,
@@ -319,6 +323,10 @@ struct SounderApp {
     /// The part of the detail area with the clip editor in the last frame, or
     /// `None` if the editor did not show.
     editor_rect: Option<egui::Rect>,
+    /// The area of the view (Session, Arrangement, Mixer) and of the detail
+    /// area in the last frame, for the window tests.
+    #[cfg(test)]
+    layout_rects: (egui::Rect, egui::Rect),
     /// What the window does at the start for the live checks (`SOUNDER_CLIP`, `SOUNDER_PLAY`).
     startup: Option<screenshot::Startup>,
     /// The track that a click on its header selected: the target of the Delete key.
@@ -399,7 +407,12 @@ impl SounderApp {
             midi_ports: MidiPorts::default(),
             devices: devices::DevicePanelUi::default(),
             editor_rect: None,
+            #[cfg(test)]
+            layout_rects: (egui::Rect::NOTHING, egui::Rect::NOTHING),
             menu_keys: Vec::new(),
+            bottom_top: 800.0,
+            window_focus: None,
+            open_windows: Vec::new(),
             copy_key: false,
             startup: screenshot::Startup::from_env(),
             selected_track: None,
@@ -641,6 +654,73 @@ impl SounderApp {
         {
             self.editor.open(ClipRef::Timeline(clip.id));
             self.show_detail(DetailTab::Clip);
+        }
+    }
+
+    /// Give the open flag of the floating window with the title `title`.
+    fn window_flag(&mut self, title: &str) -> Option<&mut bool> {
+        match title {
+            "Help" => Some(&mut self.help.open),
+            "Messages" => Some(&mut self.show_log),
+            "Settings" => Some(&mut self.settings.open),
+            "Undo history" => Some(&mut self.show_history),
+            "Mappings" => Some(&mut self.show_mappings),
+            "MIDI" => Some(&mut self.show_midi),
+            _ => None,
+        }
+    }
+
+    /// Close the floating window with the focus on Escape. The focus is on
+    /// the window that opened last, or that got the last click. A click
+    /// outside the floating windows takes the focus away from them.
+    fn escape_closes_window(&mut self, ctx: &egui::Context) {
+        let open: Vec<&'static str> = FLOATING_WINDOWS
+            .into_iter()
+            .filter(|title| self.window_flag(title).is_some_and(|open| *open))
+            .collect();
+        if let Some(new) = open.iter().find(|title| !self.open_windows.contains(title)) {
+            self.window_focus = Some(new);
+        }
+        let press = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if let Some(position) = press {
+            let layer = ctx.layer_id_at(position);
+            self.window_focus = open
+                .iter()
+                .copied()
+                .find(|title| layer.is_some_and(|l| l.id == window_id(title)));
+        }
+        self.window_focus = self.window_focus.filter(|title| open.contains(title));
+        if let Some(title) = self.window_focus
+            && !text_field_focused(ctx)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+            && let Some(flag) = self.window_flag(title)
+        {
+            *flag = false;
+            self.window_focus = None;
+        }
+        self.open_windows = FLOATING_WINDOWS
+            .into_iter()
+            .filter(|title| self.window_flag(title).is_some_and(|open| *open))
+            .collect();
+    }
+
+    /// Show the track of `clip` in the Devices tab when no track is selected,
+    /// so that the Clip tab and the Devices tab show the same track.
+    fn follow_clip_track(&mut self, controller: &Controller, clip: ClipRef) {
+        if self.selected_track.is_some() {
+            return;
+        }
+        let track = match clip {
+            ClipRef::Slot(track, _) => Some(track),
+            ClipRef::Timeline(id) => controller.project().clip(id).map(|(track, _)| track),
+        };
+        if let Some(track) = track {
+            self.devices.show_channel(ChannelTarget::Track(track));
         }
     }
 
@@ -1100,6 +1180,17 @@ impl SounderApp {
                 self.answer_unsaved(ctx, controller, answer);
             }
         }
+        if let Some((project, pid)) = controller
+            .open_elsewhere()
+            .map(|(path, pid)| (path.to_path_buf(), pid))
+            && let Some(copy) = file::elsewhere_modal(ctx, &project, pid)
+            && let Err(text) = controller.answer_open_elsewhere(copy)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
         if let Some(autosave) = controller.recovery().map(PathBuf::from) {
             match file::recovery_modal(ctx, &autosave) {
                 Some(true) => {
@@ -1478,17 +1569,15 @@ impl SounderApp {
     fn status_texts(&mut self, ui: &mut Ui, controller: &Controller) {
         match controller.device_info() {
             Some(device) => {
+                // One short text: the rest is in the hover, so the bar has room.
                 let block = device
                     .block_size
                     .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
-                ui.label(format!(
-                    "{} · {} Hz · {block} · {} · {} ch",
-                    short_text(&device.name, MAX_DEVICE_NAME),
-                    device.sample_rate,
-                    device.format,
-                    device.channels
-                ))
-                .hint(format!("{} ({})", device.name, device.id));
+                ui.label(audio_text(device.sample_rate, device.block_size))
+                    .hint(format!(
+                        "Audio output: {} ({}) · {} Hz · {block} · {} · {} ch",
+                        device.name, device.id, device.sample_rate, device.format, device.channels
+                    ));
             }
             None => {
                 ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
@@ -1822,7 +1911,11 @@ impl SounderApp {
                 let (pivot, position) = toast_place(rect, ctx.content_rect());
                 area.pivot(pivot).fixed_pos(position).constrain(true)
             }
-            None => area.anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -40.0)),
+            // Above the info view and the status bar: never over their texts.
+            None => area.pivot(egui::Align2::RIGHT_BOTTOM).fixed_pos(egui::pos2(
+                ctx.content_rect().right() - 12.0,
+                self.bottom_top - 6.0,
+            )),
         };
         area.show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -1916,6 +2009,35 @@ impl SounderApp {
         let mut open = self.show_log;
         self.log.window(ctx, &mut open);
         self.show_log = open;
+    }
+}
+
+/// The titles of the floating windows that Escape closes.
+const FLOATING_WINDOWS: [&str; 6] = [
+    "Help",
+    "Messages",
+    "Settings",
+    "Undo history",
+    "Mappings",
+    "MIDI",
+];
+
+/// Give the ID of the area of the floating window `title`, as `egui::Window` makes it.
+fn window_id(title: &str) -> egui::Id {
+    egui::Id::unique(Some(title))
+}
+
+/// Give the short audio text of the status bar, for example "48 kHz · 240".
+fn audio_text(sample_rate: u32, block_size: Option<u32>) -> String {
+    let rate = f64::from(sample_rate) / 1000.0;
+    let rate = if rate.fract() == 0.0 {
+        format!("{rate:.0} kHz")
+    } else {
+        format!("{rate:.1} kHz")
+    };
+    match block_size {
+        Some(frames) => format!("{rate} · {frames}"),
+        None => rate,
     }
 }
 
@@ -2014,6 +2136,7 @@ impl eframe::App for SounderApp {
             self.show_detail(DetailTab::Clip);
         }
         self.update_meters(&mut controller, seconds);
+        self.escape_closes_window(&ctx);
 
         self.watch_close_and_title(&ctx, &mut controller);
         // A removed track (also by undo) is not selected.
@@ -2119,9 +2242,11 @@ impl eframe::App for SounderApp {
         let status = egui::Panel::bottom("status").show(ui, |ui| {
             self.status_bar(ui, &controller);
         });
+        self.bottom_top = status.response.rect.top();
         if self.settings.saved().show_info {
             let meter = self.frame_meter.text();
-            info::panel(ui, self.info_text.as_deref(), self.info_area, &meter);
+            let info = info::panel(ui, self.info_text.as_deref(), self.info_area, &meter);
+            self.bottom_top = self.bottom_top.min(info.top());
         }
         if let Some(startup) = self.startup.take() {
             if let Some(text) = &startup.browse {
@@ -2168,6 +2293,31 @@ impl eframe::App for SounderApp {
             if !in_browser && !self.settings.saved().browser_window {
                 self.browser.set_keys(false);
             }
+        }
+        // The browser takes the full height at the left, as in Live: the list
+        // shows more rows, and the detail area starts at its right side.
+        let mut browser_rect = None;
+        let saved = self.settings.saved();
+        if saved.show_browser && saved.browser_window {
+            self.browser_window(&ctx, &controller, &mut actions);
+        } else if saved.show_browser {
+            let browser = egui::Panel::left("browser")
+                .resizable(true)
+                .default_size(BROWSER_WIDTH)
+                .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART)
+                .show(ui, |ui| {
+                    browser::show(
+                        ui,
+                        &controller,
+                        &mut self.browser,
+                        self.settings.saved(),
+                        self.selected_track,
+                        self.devices.channel(),
+                        false,
+                        &mut actions,
+                    );
+                });
+            browser_rect = Some(browser.response.rect);
         }
         let mut panel = egui::Panel::bottom("devices")
             .resizable(true)
@@ -2224,30 +2374,7 @@ impl eframe::App for SounderApp {
             });
         }
         self.agents.panel(ui, &controller, &mut actions);
-        let mut browser_rect = None;
-        let saved = self.settings.saved();
-        if saved.show_browser && saved.browser_window {
-            self.browser_window(&ctx, &controller, &mut actions);
-        } else if saved.show_browser {
-            let browser = egui::Panel::left("browser")
-                .resizable(true)
-                .default_size(BROWSER_WIDTH)
-                .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART)
-                .show(ui, |ui| {
-                    browser::show(
-                        ui,
-                        &controller,
-                        &mut self.browser,
-                        self.settings.saved(),
-                        self.selected_track,
-                        self.devices.channel(),
-                        false,
-                        &mut actions,
-                    );
-                });
-            browser_rect = Some(browser.response.rect);
-        }
-        egui::CentralPanel::default().show(ui, |ui| {
+        let _view = egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 let shown = self.settings.saved().show_browser;
                 if ui
@@ -2302,6 +2429,10 @@ impl eframe::App for SounderApp {
                 ),
             }
         });
+        #[cfg(test)]
+        {
+            self.layout_rects = (_view.response.rect, panel_rect);
+        }
 
         // The label next to a dragged browser item or device.
         dnd::show_label(&ctx, || drag_name(&ctx, &controller));
@@ -2495,11 +2626,13 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenEditor(clip) => {
                     self.editor.open(clip);
+                    self.follow_clip_track(&controller, clip);
                     self.show_detail(DetailTab::Clip);
                     continue;
                 }
                 Action::SelectClip(clip) => {
                     self.editor.open(clip);
+                    self.follow_clip_track(&controller, clip);
                     continue;
                 }
                 action @ (Action::CopyClips(_)
@@ -2999,16 +3132,6 @@ fn capture_text(controller: &Controller, clip: ClipRef, count: usize) -> String 
     format!("Clip '{name}' {place}{more}")
 }
 
-/// Give at most `max` characters of a text. A longer text ends with "…".
-fn short_text(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
-    short.push('…');
-    short
-}
-
 /// Give the first line of the "What's new" text: its title and version.
 fn whats_new_title() -> &'static str {
     WHATS_NEW.lines().next().unwrap_or_default().trim()
@@ -3188,9 +3311,9 @@ mod tests {
     }
 
     #[test]
-    fn short_text_cuts_long_names() {
-        assert_eq!(short_text("default", 28), "default");
-        assert_eq!(short_text("abcdef", 4), "abc…");
+    fn audio_text_gives_the_rate_and_the_block() {
+        assert_eq!(audio_text(48_000, Some(240)), "48 kHz · 240");
+        assert_eq!(audio_text(44_100, None), "44.1 kHz");
     }
 
     #[test]

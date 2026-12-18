@@ -760,16 +760,23 @@ pub(crate) fn device_box(
         if device.bypass {
             title = title.weak();
         }
-        ui.dnd_drag_source(
-            Id::unique(("device drag", device.id.0)),
-            DeviceDrag(device.id),
-            |ui| ui.label(title),
-        )
-        .response
-        .hint(
-            "Drag to move the device: in the chain, to the + or to a track header. \
-             Ctrl at the drop makes a copy. Right-click for more.",
-        );
+        // One widget takes the click and the drag: a widget inside a drag source
+        // gets no click in egui 0.38 (D17 in the plan).
+        let response = ui
+            .add(eframe::egui::Label::new(title).sense(Sense::click_and_drag()))
+            .hint(
+                "Click to fold the box to its title. Drag to move the device: in the chain, \
+                 to the + or to a track header. Ctrl at the drop makes a copy. Right-click \
+                 for more.",
+            );
+        response.dnd_set_drag_payload(DeviceDrag(device.id));
+        if response.clicked() {
+            collapsed = !collapsed;
+            actions.push(Action::SetCollapsed(
+                sounder_model::CollapsedBox::Device(device.id),
+                collapsed,
+            ));
+        }
         if let Some(side) = device.sidechain
             && let Some(source) = controller.project().track(side.track)
         {

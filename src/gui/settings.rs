@@ -1,8 +1,9 @@
 //! The Settings window: audio and MIDI devices, theme, threads and files.
 //!
-//! "Apply" changes the running program and writes the settings file. A change
-//! of the output device, the block size, the sample rate or the threads
-//! starts the audio output again. The browser folders change at once.
+//! Each change applies at once: it changes the running program and writes the
+//! settings file. A number field applies at the end of its drag, the cache
+//! folder at the end of its text edit. A change of the output device, the
+//! block size, the sample rate or the threads starts the audio output again.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -28,8 +29,11 @@ pub struct SettingsUi {
     pub open: bool,
     /// The settings in the file.
     saved: Settings,
-    /// The settings in the window, before "Apply".
+    /// The settings in the window.
     draft: Settings,
+    /// The settings of the window that the program uses: a difference to
+    /// `draft` is a change to apply.
+    applied: Settings,
     /// The settings file, or `None` if the system has no configuration folder.
     path: Option<PathBuf>,
     outputs: Vec<DeviceInfo>,
@@ -54,6 +58,7 @@ impl SettingsUi {
         Self {
             open: false,
             draft: saved.clone(),
+            applied: saved.clone(),
             saved,
             path,
             outputs: Vec::new(),
@@ -86,6 +91,7 @@ impl SettingsUi {
     pub fn set_device_panel_height(&mut self, height: f32) -> Result<(), String> {
         self.saved.device_panel_height = height;
         self.draft.device_panel_height = height;
+        self.applied.device_panel_height = height;
         match &self.path {
             Some(path) => self.saved.save(path),
             None => Ok(()),
@@ -105,6 +111,7 @@ impl SettingsUi {
     pub fn update(&mut self, change: impl Fn(&mut Settings)) -> Result<(), String> {
         change(&mut self.saved);
         change(&mut self.draft);
+        change(&mut self.applied);
         match &self.path {
             Some(path) => self.saved.save(path),
             None => Ok(()),
@@ -140,6 +147,7 @@ impl SettingsUi {
             .cache_dir
             .as_ref()
             .map_or_else(String::new, |dir| dir.display().to_string());
+        self.applied = self.draft.clone();
         self.message = None;
     }
 
@@ -167,15 +175,14 @@ impl SettingsUi {
                 ui.separator();
                 self.agent_section(ui, agent_state);
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        self.apply(ctx, controller);
-                    }
-                    if ui.button("Defaults").clicked() {
-                        self.draft = Settings::default();
-                        self.cache_text.clear();
-                    }
-                });
+                if ui
+                    .button("Defaults")
+                    .hint("Use the default settings. They apply at once.")
+                    .clicked()
+                {
+                    self.draft = Settings::default();
+                    self.cache_text.clear();
+                }
                 if let Some((error, text)) = &self.message {
                     let text = RichText::new(text);
                     ui.label(if *error {
@@ -189,6 +196,10 @@ impl SettingsUi {
                     None => ui.weak("No configuration folder: the settings are not saved."),
                 };
             });
+        // Each change applies at once, after a drag of a number field ends.
+        if self.draft != self.applied && !ctx.egui_is_using_pointer() {
+            self.apply(ctx, controller);
+        }
         self.open = open;
     }
 
@@ -333,11 +344,16 @@ impl SettingsUi {
             ui.end_row();
 
             ui.label("Cache folder");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.cache_text)
-                    .hint_text("System temporary folder"),
-            )
-            .hint("Sounder uses a new folder at the next start.");
+            let cache = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.cache_text)
+                        .hint_text("System temporary folder"),
+                )
+                .hint("Sounder uses a new folder at the next start.");
+            if cache.lost_focus() {
+                let text = self.cache_text.trim();
+                self.draft.cache_dir = (!text.is_empty()).then(|| PathBuf::from(text));
+            }
             ui.end_row();
 
             ui.label("Bottom area");
@@ -619,10 +635,15 @@ impl SettingsUi {
 
     /// Apply the settings to the program and write the settings file.
     fn apply(&mut self, ctx: &egui::Context, controller: &mut Controller) {
-        let cache = self.cache_text.trim();
-        self.draft.cache_dir = (!cache.is_empty()).then(|| PathBuf::from(cache));
         let draft = self.draft.clone();
         let mut errors = Vec::new();
+        // The MIDI ports and the clock change only with their own settings:
+        // a change of the theme does not stop the clock output.
+        let midi_changed = draft.midi_inputs != self.applied.midi_inputs
+            || draft.midi_outputs != self.applied.midi_outputs
+            || draft.clock_outputs != self.applied.clock_outputs
+            || draft.clock_follow != self.applied.clock_follow;
+        self.applied = draft.clone();
 
         controller.set_output_request(OutputRequest {
             device_id: draft.output_device.clone(),
@@ -630,7 +651,9 @@ impl SettingsUi {
             sample_rate: draft.sample_rate,
         });
         controller.set_input_device(draft.input_device.clone());
-        errors.extend(apply_midi(controller, &draft));
+        if midi_changed {
+            errors.extend(apply_midi(controller, &draft));
+        }
         controller.set_realtime(draft.realtime);
         if let Err(error) = controller.set_threads(draft.threads) {
             errors.push(error);
@@ -646,7 +669,7 @@ impl SettingsUi {
         }
         self.saved = draft;
         self.message = Some(if errors.is_empty() {
-            (false, "Settings applied and saved.".to_owned())
+            (false, "Applied and saved.".to_owned())
         } else {
             (true, errors.join(" "))
         });

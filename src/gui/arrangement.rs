@@ -971,17 +971,10 @@ fn toolbar(
             .hint("Scroll with the play head");
         if ui
             .button("Fit")
-            .hint("Zoom to the full arrangement (Ctrl+0)")
+            .hint("Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the selected clips.")
             .clicked()
         {
             state.zoom_to_fit(controller);
-        }
-        if ui
-            .button("Fit selection")
-            .hint("Zoom to the selected clips (Ctrl+Shift+0)")
-            .clicked()
-        {
-            state.zoom_to_selection(controller);
         }
         ui.separator();
         let (mut tempo, mut channels) = shown;
@@ -1009,7 +1002,7 @@ fn toolbar(
         ui.separator();
         let undo = controller.undo_label();
         if ui
-            .add_enabled(undo.is_some(), Button::new("↶ Undo"))
+            .add_enabled(undo.is_some(), Button::new("↶"))
             .why("Undo: nothing to undo")
             .hint(undo.map_or("Nothing to undo".to_owned(), |l| {
                 format!("Undo: {l} (Ctrl+Z)")
@@ -1020,7 +1013,7 @@ fn toolbar(
         }
         let redo = controller.redo_label();
         if ui
-            .add_enabled(redo.is_some(), Button::new("↷ Redo"))
+            .add_enabled(redo.is_some(), Button::new("↷"))
             .why("Redo: nothing to redo")
             .hint(redo.map_or("Nothing to redo".to_owned(), |l| {
                 format!("Redo: {l} (Ctrl+Shift+Z)")
@@ -1034,11 +1027,26 @@ fn toolbar(
     });
 }
 
-/// The controls for the selected clip: split, duplicate, delete, loop and warp.
+/// The longest clip name in the toolbar, in characters.
+const TOOLBAR_NAME_CHARS: usize = 22;
+
+/// Give at most `max` characters of `text`. A longer text ends with "…".
+fn short_name(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+/// The controls for the selected clip: a menu with the name of the clip
+/// (split, duplicate, delete, loop, zoom) and the warp line. They fit the
+/// first row of the toolbar at 1400 points.
 fn selected_clip_controls(
     ui: &mut Ui,
     controller: &Controller,
-    state: &ArrangementUi,
+    state: &mut ArrangementUi,
     settings: &EngineSettings,
     actions: &mut Vec<Action>,
 ) {
@@ -1052,62 +1060,86 @@ fn selected_clip_controls(
     // Duplicate and Delete act on all selected clips, as their keys do (D16 in the plan).
     let selection = state.selection();
     let more = selection.len() - 1;
-    let title = if more == 0 {
-        format!("{} {}", clip.id, clip.name)
-    } else {
-        format!("{} {} + {more} more", clip.id, clip.name)
-    };
-    ui.label(RichText::new(title).strong())
-        .hint(format!("Start {start}"));
-    if ui
-        .button("Split")
-        .hint("Split the clip at the play position (S or Ctrl+E)")
-        .clicked()
-    {
-        actions.push(Action::SplitClip(clip.id, settings.position));
-    }
-    if ui
-        .button("Duplicate")
-        .hint("Duplicate the selected clips (Ctrl+D)")
-        .clicked()
-    {
-        actions.push(if more == 0 {
-            Action::DuplicateClip(clip.id)
-        } else {
-            Action::DuplicateClips(selection.clone())
-        });
-    }
-    if ui
-        .button("Delete")
-        .hint("Delete the selected clips (Delete key)")
-        .clicked()
-    {
-        actions.push(if state.ripple {
-            Action::RippleDeleteClips(selection)
-        } else if more == 0 {
-            Action::DeleteClip(clip.id)
-        } else {
-            Action::DeleteClips(selection)
-        });
+    let title = format!("{} {}", clip.id, clip.name);
+    let mut name = short_name(&title, TOOLBAR_NAME_CHARS);
+    if more > 0 {
+        name.push_str(&format!(" + {more} more"));
     }
     let ticks_per_bar = f64::from(signature.ticks_per_bar());
-    let mut looped = clip.is_looped();
-    if ui
-        .checkbox(&mut looped, "Loop")
-        .hint("Repeat the clip content in the clip length")
-        .changed()
-    {
-        let length = (clip.length(tempo) / ticks_per_bar).ceil().max(1.0) * ticks_per_bar;
-        actions.push(Action::ClipLoop(clip.id, looped.then_some(length)));
-    }
+    let name = RichText::new(format!("{name} ▾")).strong();
+    ui.menu_button(name, |ui| {
+        if ui
+            .button("Split")
+            .hint("Split the clip at the play position (S or Ctrl+E)")
+            .clicked()
+        {
+            actions.push(Action::SplitClip(clip.id, settings.position));
+            ui.close();
+        }
+        if ui
+            .button("Duplicate")
+            .hint("Duplicate the selected clips (Ctrl+D)")
+            .clicked()
+        {
+            actions.push(if more == 0 {
+                Action::DuplicateClip(clip.id)
+            } else {
+                Action::DuplicateClips(selection.clone())
+            });
+            ui.close();
+        }
+        if ui
+            .button("Delete")
+            .hint("Delete the selected clips (Delete key)")
+            .clicked()
+        {
+            actions.push(if state.ripple {
+                Action::RippleDeleteClips(selection.clone())
+            } else if more == 0 {
+                Action::DeleteClip(clip.id)
+            } else {
+                Action::DeleteClips(selection.clone())
+            });
+            ui.close();
+        }
+        let mut looped = clip.is_looped();
+        if ui
+            .checkbox(&mut looped, "Loop")
+            .hint("Repeat the clip content in the clip length")
+            .changed()
+        {
+            let length = (clip.length(tempo) / ticks_per_bar).ceil().max(1.0) * ticks_per_bar;
+            actions.push(Action::ClipLoop(clip.id, looped.then_some(length)));
+        }
+        ui.separator();
+        if ui
+            .button("Fit selection")
+            .hint("Zoom to the selected clips (Ctrl+Shift+0)")
+            .clicked()
+        {
+            state.zoom_to_selection(controller);
+            ui.close();
+        }
+    })
+    .response
+    .hint(format!(
+        "{title}, start {start}. Click for Split, Duplicate, Delete, Loop and Fit selection."
+    ));
     if let TimelineContent::Audio(audio) = &clip.content {
         // All settings of the audio clip are in the panel of the Clip tab.
         let rendering =
             super::audio_panel::rendering(controller, ClipRef::Timeline(clip.id), audio);
         let line = super::audio_panel::warp_line(audio, rendering);
+        let short = match audio.warp {
+            Some(bpm) => format!("W {bpm:.1} {}", audio.warp_mode.name()),
+            None => "No warp".to_owned(),
+        };
         if ui
-            .link(line)
-            .hint("Open the clip settings in the Clip tab (Ctrl+Shift+W). W turns warp on or off.")
+            .link(short)
+            .hint(format!(
+                "{line}. Click to open the clip settings in the Clip tab (Ctrl+Shift+W). \
+                 W turns warp on or off."
+            ))
             .clicked()
         {
             actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));

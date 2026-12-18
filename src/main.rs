@@ -138,6 +138,16 @@ fn main() -> anyhow::Result<()> {
         None => {}
     }
     controller.set_recovery(recovery);
+    // Another Sounder with the same project: ask before both write one autosave.
+    if let Some(path) = controller.project_path().map(Path::to_path_buf)
+        && let Some(pid) = project_io::lock_owner(
+            &project_io::autosave_path(Some(&path)),
+            project_io::process_runs,
+        )
+    {
+        controller.set_open_elsewhere(path, pid);
+    }
+    controller.keep_autosave_lock();
     for file in audio_files {
         // The audio output runs, so a load cannot fail here.
         if let Err(message) = controller.load(file) {

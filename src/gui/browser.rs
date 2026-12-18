@@ -49,6 +49,9 @@ const SAMPLE_CACHE: usize = 200;
 /// The height of the line at the bottom of the browser in points.
 pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 
+/// The height of the line at the bottom of the browser while no row is selected.
+pub(super) const FOLDED_FOOTER_HEIGHT: f32 = 22.0;
+
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserDrag(pub BrowserItem);
@@ -447,9 +450,15 @@ pub fn show(
     if state.keys && !ui.ctx().egui_wants_keyboard_input() {
         list_keys(ui, state, &place, preset_target.as_ref(), actions);
     }
+    // The info box folds to one line until a row is selected: the list takes the room.
+    let footer = if state.selected.is_some() {
+        FOOTER_HEIGHT
+    } else {
+        FOLDED_FOOTER_HEIGHT
+    };
     egui::Panel::bottom("browser where")
         .resizable(false)
-        .exact_size(FOOTER_HEIGHT)
+        .exact_size(footer)
         .show(ui, |ui| where_line(ui, controller, state, &place));
     let key = ListsKey {
         generation: state.generation,
@@ -578,9 +587,11 @@ fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         .and_then(|key| state.catalog.find(key))
         .cloned()
     else {
-        ui.weak(
-            "Select an item to see where it goes. Drag it to a track, a chain, a slot or a pad.",
-        );
+        ui.add(
+            egui::Label::new(RichText::new("Select an item to see where it goes.").weak())
+                .truncate(),
+        )
+        .hint("Drag an item to a track, a chain, a slot or a pad.");
         return;
     };
     let text = match controller.plan_item_drop(&entry.item, place(&entry.item, &state.hot_swap)) {

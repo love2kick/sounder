@@ -111,16 +111,17 @@ The tracks show "Loading..." until their files are ready.
 The window has six parts:
 
 1. The transport bar at the top.
-2. The browser at the left: instruments, effects, plugins, presets, drum
-   kits and samples. See [Browser](#browser) below. "☰ Browser" at the top
-   of the view (or Ctrl+Alt+B) shows or hides it.
+2. The browser at the left, from the transport bar to the status bar:
+   instruments, effects, plugins, presets, drum kits and samples. See
+   [Browser](#browser) below. "☰ Browser" at the top of the view (or
+   Ctrl+Alt+B) shows or hides it.
 3. The view in the middle. "Session", "Arrangement" and "Mixer" at the top of
    the view (or the Tab key) select it:
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track, then the return tracks,
      then the master track. Scroll to the side if the strips do not fit.
-4. The detail area above the status bar, with two tabs:
+4. The detail area above the status bar, at the right of the browser, with two tabs:
    - "Devices": the devices of one channel (see
      [Effects and plugins](#9-effects-and-plugins)).
    - "Clip": the clip editor of the selected clip (see
@@ -297,9 +298,13 @@ Help for actions that do nothing:
 
 ### Status bar
 
-From left to right: the audio device, the CPU load, the underruns, the
-computer keyboard ("Keys"), the current tool, the selected object, and the
-buttons for the windows.
+From left to right: the audio output ("48 kHz · 240": the sample rate and the
+block size, the hover text gives the device, the format and the channels), the
+CPU load, the underruns, the computer keyboard ("Keys"), the current tool, the
+selected object, and the buttons for the windows.
+
+A short message (a toast) shows at the bottom right, above the info view and
+the status bar. It never covers their texts.
 
 - The current tool shows in yellow: "Draw", "Step input", "MIDI learn: move a
   controller" or "Key map: press a key".
@@ -422,7 +427,9 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 ### Browser
 
 The browser shows all things that you can add, in one list with a search
-field. Drag its right edge to make it wider.
+field. Drag its right edge to make it wider. The browser takes the full height
+of the window at the left. The line at its bottom tells where an item goes.
+While no row is selected, the line is one line, so the list gets the room.
 
 | Section       | Items                                                              |
 |---------------|--------------------------------------------------------------------|
@@ -723,14 +730,16 @@ Toolbar, from left to right:
 | Snap             | The grid for edits: Off, 1/16, 1/8, 1/4, 1, 2 or 4 bars.        |
 | −, +             | Zoom out and in.                                                |
 | Follow           | Scroll with the play head.                                      |
-| Fit, Fit selection | Zoom to the full arrangement (Ctrl+0) or to the selected clips (Ctrl+Shift+0). |
+| Fit              | Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the selected clips. |
 | Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
 | Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
 | ✏ Draw           | Draw mode: a drag on an automation lane draws points on the grid. |
 | Ripple           | A clip delete closes the gap on its track, and a clip move moves the later clips of its track. |
 | Groove           | The groove pool: add, extract and commit grooves (see below).  |
-| ↶ Undo, ↷ Redo   | Undo or redo an edit. Hold the pointer on the button to see the edit. |
-| Selected clip    | Split, Duplicate, Delete, Loop and Warp for the selected clip.  |
+| ↶, ↷             | Undo or redo an edit. Hold the pointer on the button to see the edit. |
+| Selected clip    | A menu with the clip name ("c15 drums_main_120.wav ▾"): Split, Duplicate, Delete, Loop and Fit selection. Next to it, the warp of an audio clip ("W 120.0 Beats" or "No warp"): a click opens the clip panel. |
+
+The toolbar is one row in a window of 1400 points.
 
 Mouse:
 
@@ -915,8 +924,9 @@ and select "Capture MIDI here". The slot gets a looped clip of whole bars.
 ### Audio clip edits
 
 Select an audio clip in the Arrangement view. The bar above the timeline shows
-Split, Duplicate, Delete, Loop and the warp of the clip: "Warp 120.0 BPM,
-Beats" or "No warp: plays at its own speed". Click the warp text, or press
+the clip menu (Split, Duplicate, Delete, Loop) and the warp of the clip: "W
+120.0 Beats" or "No warp". The hover text gives the full line, for example
+"Warp 120.0 BPM, Beats". Click the warp text, or press
 Ctrl+Shift+W, to open the clip panel in the Clip tab. The hover text of a clip
 (in the Arrangement view and of a slot in the Session view) also gives the
 warp, and "render in progress" while the render for the tempo runs.
@@ -1023,6 +1033,12 @@ While the clip plays, a green line shows the play position on the waveform.
 The Mixer view shows one channel strip for each track, then the return
 tracks, then the master track. See [The window](#3-the-window) for the
 controls of a strip.
+
+When the view is short (the detail area at "M" or "L"), each strip puts the
+routing, the devices and the sends into the fold "▸ Routing and sends", and
+the fader gets the rest of the height, at least 120 points. Click the fold to
+open it. With the detail area at "S", the strips show all parts. A strip that
+does not fit scrolls: the scroll bars show at the right and at the bottom.
 
 - Each track and each return track has a channel: volume, pan, mute and solo.
   The master track has volume, pan and mute.
@@ -1815,7 +1831,8 @@ parameter groups.
 | Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
 | Click on a box     | Select the device. The box gets a frame in the selection color. |
 | Right-click on a box | The menu of the instrument or of the effect (see [Right-click menus](#right-click-menus)). |
-| ▾ and ▸            | Collapse the box to its title bar and one row of its main knobs (for example the cutoff and the resonance of a filter, the threshold, the ratio and the makeup of a compressor, the first macros of a rack, or the favorites of a plugin), or show all knobs again. A collapsed chain fits about six devices in a window of 1400 points. The project file keeps this state. |
+| ▾ and ▸            | Collapse the box to its title bar and one row of its main knobs (for example the cutoff and the resonance of a filter, the threshold, the ratio and the makeup of a compressor, the first macros of a rack, or the favorites of a plugin), or show all knobs again. A click on the name of an effect does the same. A collapsed chain fits about six devices in a window of 1400 points. The project file keeps this state. |
+| Scroll bar         | A chain that is wider than the panel shows a scroll bar at the bottom. Click a box of the chain strip to scroll to its device. |
 | ✎ Notes            | In the instrument box: show the notes of a clip of the track in the "Clip" tab. |
 | ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
 | Name               | Drag the name to move the device (see below).                   |
@@ -2629,6 +2646,13 @@ Autosave and recovery:
   finds it and asks: "Recover" or "Delete the autosave". In the console, type
   `recover` or `discard`.
 - A recovered project has unsaved changes until you save it.
+- A lock file `<autosave>.lock` next to the autosave file names the Sounder
+  that writes the autosave. A second Sounder with the same project does not
+  ask "Recover?". It tells "The project is open in another Sounder" and offers
+  "Open a copy" (a copy without a file: a save asks for a new file) or "Open
+  it here too" (both windows then save to the same file). After a crash, the
+  lock file stays, but its program does not run: the next start offers the
+  recovery.
 
 Versions:
 
@@ -2705,7 +2729,9 @@ Export:
 ## 12. Settings
 
 Click "Settings" in the status bar (or press Ctrl+,) to open the Settings
-window. "Apply" changes the running program and writes the settings file.
+window. Each change applies at once: it changes the running program and
+writes the settings file. A number field applies when its drag ends, the cache
+folder when you leave its field. "Defaults" sets the default settings.
 
 | Setting                  | Function                                                       |
 |--------------------------|----------------------------------------------------------------|
@@ -2723,7 +2749,7 @@ window. "Apply" changes the running program and writes the settings file.
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
-| Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. The change applies at once, without "Apply". |
+| Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. |
 | Agents                   | "Allow MCP connections" starts the server for AI agents, with the port and the token. "Allow the browser folders" lets agents use the browser folders too. The change applies at once (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). |
 
 - A change of the output device, the block size, the sample rate or the
@@ -2780,11 +2806,14 @@ Real-time priority:
 ## 13. Keyboard shortcuts
 
 Press F1 (or click "Help" in the status bar) to see this list in the window.
-The Help window has a tab for each part of the window (Global, Session,
+The Help window opens at the right half of the window. It has a tab for each part of the window (Global, Session,
 Arrangement, Clip editor, Device panel, Piano and others) and a tab with the
 console commands. Type words into "Search" to filter the lists. Click the keys
 of a global shortcut to run it. Press Ctrl+Shift+P to find any command by its
 name (see [Command palette](#command-palette)).
+Escape closes the floating window that opened last or that got the last click:
+Help, Messages, Settings, Undo history, Mappings and MIDI. After a click in
+the views, Escape goes to the views again.
 "Ctrl" is "Cmd" on macOS. The shortcuts do not work while a text field has
 the focus.
 
@@ -3245,7 +3274,7 @@ says, find its test there and write the result.
 | A CLAP plugin is "missing". | The plugin file is not in a plugin folder, or it did not load. Run `plugins` in the console to see the scan errors. Add the folder to `CLAP_PATH`, then "Rescan plugins". |
 | A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Run `plugins` in the console to see the scan errors. Add the folder to `VST3_PATH`, then "Rescan plugins". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |
-| The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Click "Apply" in the Settings window to write a new file. |
+| The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Change a setting in the Settings window to write a new file. |
 | An agent cannot connect to Sounder. | Settings → Agents shows the state of the server. "Cannot use the port" means that another program uses the port: set another port. Check the token in the agent configuration. |
 | An agent gets "does not let agents use". | The file is outside the allowed folders. Save the project first, or allow the folder (Settings → Agents, or `--allow-path`). |
 

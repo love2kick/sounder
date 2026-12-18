@@ -554,6 +554,35 @@ pub fn recovery_modal(ctx: &egui::Context, autosave: &Path) -> Option<bool> {
     answer
 }
 
+/// Ask what to do with a project that another Sounder (process `pid`) has
+/// open. Gives `Some(true)` for "Open a copy", `Some(false)` for "Open it
+/// here too", or `None` before an answer.
+pub fn elsewhere_modal(ctx: &egui::Context, project: &Path, pid: u32) -> Option<bool> {
+    let mut answer = None;
+    egui::Modal::new(egui::Id::unique("open elsewhere")).show(ctx, |ui| {
+        ui.heading("The project is open in another Sounder");
+        ui.label(format!(
+            "Sounder (process {pid}) has this project open and writes its autosave:"
+        ));
+        ui.monospace(project.display().to_string());
+        ui.label("Open a copy to work on it here. A save of the copy asks for a new file.");
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Open a copy").clicked() {
+                answer = Some(true);
+            }
+            if ui
+                .button("Open it here too")
+                .hint("Both Sounder windows then save to the same file. The last save wins.")
+                .clicked()
+            {
+                answer = Some(false);
+            }
+        });
+    });
+    answer
+}
+
 /// Show the files that the last load did not find. Gives the answer of a clicked button.
 pub fn missing_window(ctx: &egui::Context, files: &[PathBuf]) -> Option<MissingAnswer> {
     let mut answer = None;

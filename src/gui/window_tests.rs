@@ -332,11 +332,14 @@ fn duplicate_button_duplicates_all_selected_clips() {
     assert!(
         texts_in(&harness, all)
             .iter()
-            .any(|(text, _)| text.ends_with("+ 1 more"))
+            .any(|(text, _)| text.ends_with("+ 1 more ▾"))
     );
+    // The clip menu of the toolbar has the buttons (phase 76: one toolbar row).
+    click_label(&mut harness, "c11 ");
     let button = rects_of(&harness, "Duplicate")[0];
     click_at(&mut harness, button.center(), Modifiers::NONE);
     assert_eq!(timeline_clip_count(&harness), before + 2);
+    click_label(&mut harness, "c11 ");
     let button = rects_of(&harness, "Delete")[0];
     click_at(&mut harness, button.center(), Modifiers::NONE);
     assert_eq!(timeline_clip_count(&harness), before);
@@ -1148,7 +1151,7 @@ fn ctrl_shift_w_shows_the_labelled_panel_of_an_audio_clip() {
     click_at(&mut harness, rect.center(), Modifiers::NONE);
     // The toolbar tells the warp of the clip without a hover.
     assert!(
-        shows_text(&harness, "Warp 120.0 BPM, "),
+        shows_text(&harness, "W 120.0 Beats"),
         "the toolbar shows the warp"
     );
     harness.state_mut().show_detail(DetailTab::Devices);
@@ -1219,4 +1222,306 @@ fn the_menu_and_the_hover_of_an_audio_clip_tell_the_warp() {
     }
     click_label(&mut harness, "Warp off");
     assert_eq!(audio_clip(&harness, id).warp, None);
+}
+
+/// Give the role and the rectangle of each widget of the AccessKit tree
+/// that a person clicks or drags.
+fn controls(harness: &Harness<'static, SounderApp>) -> Vec<(String, egui::Role, Rect)> {
+    use egui::Role;
+    harness
+        .query_all_by(|node| {
+            matches!(
+                node.role(),
+                Role::Button
+                    | Role::CheckBox
+                    | Role::Slider
+                    | Role::SpinButton
+                    | Role::ComboBox
+                    | Role::Link
+                    | Role::TextInput
+            )
+        })
+        .map(|node| {
+            let label = node.accesskit_node().label().unwrap_or_default();
+            (label, node.accesskit_node().role(), node.rect())
+        })
+        .collect()
+}
+
+/// Give the rectangle of the top bar of the view (the view tabs and the
+/// toolbar rows): the controls there do not scroll.
+fn view_bar(harness: &Harness<'static, SounderApp>, rows: f32) -> Rect {
+    let (view, _) = harness.state().layout_rects;
+    Rect::from_min_max(view.min, egui::pos2(view.right(), view.top() + rows))
+}
+
+/// W-027: the transport, the view tabs, the toolbars and the status bar of
+/// each view fit a 1400 × 860 window: no control is cut by the window edge.
+#[test]
+fn the_bars_of_each_view_fit_the_window() {
+    let mut harness = window();
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    for view in [View::Session, View::Arrangement, View::Mixer] {
+        harness.state_mut().view = view;
+        frames(&mut harness, 3);
+        // The transport row and the status bar: nothing goes out of the window.
+        let transport = Rect::from_min_max(Pos2::ZERO, egui::pos2(SIZE.x, 60.0));
+        let status = Rect::from_min_max(egui::pos2(0.0, SIZE.y - 30.0), SIZE.to_pos2());
+        for bar in [transport, status, view_bar(&harness, 60.0)] {
+            let outside: Vec<_> = controls(&harness)
+                .into_iter()
+                .filter(|(_, _, rect)| bar.intersects(*rect) && !all.contains_rect(*rect))
+                .map(|(label, _, rect)| format!("'{label}' at {rect:?}"))
+                .collect();
+            assert_eq!(outside, Vec::<String>::new(), "{view:?}");
+        }
+        assert_eq!(overlaps(&texts_in(&harness, all)), [], "{view:?}");
+    }
+}
+
+/// W-027: with a clip selected, the toolbar of the Arrangement view is one
+/// row at 1400 points: the clip menu and the warp line are next to "Fit".
+#[test]
+fn the_arrangement_toolbar_is_one_row_with_a_selected_clip() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let rect = timeline_clip(&harness, ClipId(15));
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    let fit = rects_of(&harness, "Fit")[0];
+    let menu: Vec<String> = labels_with(&harness, "c15 ")
+        .into_iter()
+        .filter(|label| label.ends_with('▾'))
+        .collect();
+    assert_eq!(menu.len(), 1, "the clip menu shows: {menu:?}");
+    let menu = rects_of(&harness, &menu[0])[0];
+    let warp = labels_with(&harness, "W 120");
+    assert!(!warp.is_empty(), "the warp line shows");
+    let warp = rects_of(&harness, &warp[0])[0];
+    for rect in [menu, warp] {
+        assert!(
+            (rect.center().y - fit.center().y).abs() < 4.0,
+            "{rect:?} {fit:?}"
+        );
+        assert!(rect.right() <= SIZE.x, "{rect:?}");
+    }
+}
+
+/// W-027: the strips of the mixer fit the view at the heights S and M of
+/// the detail area: the faders are at least 120 points high and not cut.
+#[test]
+fn the_mixer_strips_fit_the_view_with_the_detail_area() {
+    let mut harness = window();
+    harness.state_mut().view = View::Mixer;
+    for height in [240.0, 360.0] {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().set_panel_height(&ctx, height);
+        frames(&mut harness, 4);
+        let (view, _) = harness.state().layout_rects;
+        // The strips scroll to the right: only the top and the bottom must not cut them.
+        let cut: Vec<String> = controls(&harness)
+            .into_iter()
+            .filter(|(_, _, rect)| view.x_range().contains(rect.center().x))
+            .filter(|(_, _, rect)| {
+                let inside = rect.intersect(view).height() > 1.0;
+                inside && (rect.top() < view.top() - 1.0 || rect.bottom() > view.bottom() + 1.0)
+            })
+            .map(|(label, role, rect)| format!("{role:?} '{label}' at {rect:?}"))
+            .collect();
+        assert_eq!(cut, Vec::<String>::new(), "{height}");
+        let faders: Vec<Rect> = controls(&harness)
+            .into_iter()
+            .filter(|(_, role, rect)| {
+                *role == egui::Role::Slider && rect.height() > rect.width() * 3.0
+            })
+            .map(|(_, _, rect)| rect)
+            .filter(|rect| view.intersects(*rect))
+            .collect();
+        assert!(!faders.is_empty(), "{height}: the faders show");
+        for fader in faders {
+            assert!(fader.height() >= 119.0, "{height}: {fader:?}");
+            assert!(view.contains_rect(fader), "{height}: {fader:?} in {view:?}");
+        }
+    }
+}
+
+/// W-027: a long device chain scrolls. A click on a device in the chain
+/// strip shows its box in the detail area, and a click on a device title
+/// folds the box to its title.
+#[test]
+fn a_long_device_chain_scrolls_to_the_clicked_device_and_folds() {
+    use sounder_model::DeviceKind;
+    let mut harness = window();
+    let track = controller(&harness).project().tracks()[0].id;
+    {
+        let c = harness
+            .state_mut()
+            .controller
+            .as_mut()
+            .expect("the window runs");
+        for kind in [
+            DeviceKind::Eq,
+            DeviceKind::Compressor,
+            DeviceKind::Delay,
+            DeviceKind::Reverb,
+            DeviceKind::Lfo,
+        ] {
+            c.insert_device(
+                ChannelTarget::Track(track),
+                None,
+                &crate::controller::DeviceChoice::Builtin(kind),
+            )
+            .expect("the track takes the device");
+        }
+    }
+    harness
+        .state_mut()
+        .devices
+        .show_channel(ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 3);
+    let (_, detail) = harness.state().layout_rects;
+    let maps = rects_of(&harness, "Map");
+    assert!(
+        maps.iter().all(|rect| !detail.contains_rect(*rect)),
+        "the LFO is out of the view before the click: {maps:?}"
+    );
+    // The chain strip at the top of the chain has a box for each device.
+    let strip = texts_in(&harness, detail)
+        .into_iter()
+        .find(|(text, _)| text.contains("LFO") && text.starts_with('●'))
+        .expect("the chain strip shows the LFO");
+    click_at(&mut harness, strip.1.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    let map = rects_of(&harness, "Map");
+    assert!(
+        map.iter().any(|rect| detail.contains_rect(*rect)),
+        "the click scrolls the LFO into the view: {map:?} in {detail:?}"
+    );
+    // A click on the title folds the box: its knobs go away.
+    let lfo_title = texts_in(&harness, detail)
+        .into_iter()
+        .find(|(text, _)| text == "LFO")
+        .expect("the LFO box has its title");
+    click_at(&mut harness, lfo_title.1.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(
+        rects_of(&harness, "Map").is_empty(),
+        "the folded LFO shows no Map"
+    );
+}
+
+/// W-027: Escape closes the floating window that opened last, and after a
+/// click into another window, that window.
+#[test]
+fn escape_closes_the_floating_window_with_the_focus() {
+    let mut harness = window();
+    press_key(&mut harness, Key::F1, Modifiers::NONE);
+    harness.state_mut().show_history = true;
+    frames(&mut harness, 3);
+    assert!(harness.state().help.open && harness.state().show_history);
+    // The history opened last: Escape closes it.
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(!harness.state().show_history);
+    assert!(harness.state().help.open);
+    // A click outside the floating windows: Escape does not close the Help.
+    click_at(&mut harness, egui::pos2(450.0, 400.0), Modifiers::NONE);
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(harness.state().help.open);
+    // A click into the Help gives it the focus again.
+    let help = shows_text(&harness, "Sounder ");
+    assert!(help);
+    let version = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .find(|(text, _)| text.starts_with("Sounder ") && text.contains('.'))
+        .expect("the Help shows the version");
+    click_at(&mut harness, version.1.center(), Modifiers::NONE);
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    assert!(!harness.state().help.open);
+}
+
+/// W-027: the Devices tab follows the track of a clicked slot clip when no
+/// track is selected, so the Clip tab and the Devices tab show one track.
+#[test]
+fn the_devices_tab_follows_the_track_of_the_selected_clip() {
+    let mut harness = window();
+    harness.state_mut().selected_track = None;
+    harness
+        .state_mut()
+        .devices
+        .show_channel(ChannelTarget::Master);
+    frames(&mut harness, 2);
+    let (view, _) = harness.state().layout_rects;
+    let slot = texts_in(&harness, view)
+        .into_iter()
+        .find(|(text, _)| text.starts_with("vocal_count"))
+        .expect("the Session view shows the count-in slot");
+    click_at(&mut harness, slot.1.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let track = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .find(|t| t.name == "Count-in")
+        .map(|t| t.id)
+        .expect("the demo has the count-in track");
+    assert_eq!(harness.state().selected_track, None);
+    assert_eq!(
+        harness.state().devices.channel(),
+        Some(ChannelTarget::Track(track))
+    );
+}
+
+/// W-027: a toast shows above the info view and the status bar, not over their texts.
+#[test]
+fn a_toast_shows_above_the_status_bar() {
+    let mut harness = window();
+    harness.state_mut().add_notice(Notice {
+        kind: NoticeKind::Info,
+        text: "A test notice with some words".into(),
+    });
+    frames(&mut harness, 3);
+    // The status bar also shows the last message: the toast is the other text.
+    let texts: Vec<Rect> = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .filter(|(text, _)| text.contains("A test notice"))
+        .map(|(_, rect)| rect)
+        .collect();
+    let bottom = harness.state().bottom_top;
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts.iter().any(|rect| rect.bottom() <= bottom),
+        "{texts:?} over the bottom bars at {bottom}"
+    );
+}
+
+/// W-027: the browser takes the full height at the left, and its info line
+/// is one line until a row is selected: the list gets the room.
+#[test]
+fn the_browser_list_takes_the_full_height() {
+    let harness = window();
+    let browser = harness.state().browser.rect().expect("the browser shows");
+    assert!(browser.height() > SIZE.y - 140.0, "{browser:?}");
+    let line = texts_in(&harness, browser)
+        .into_iter()
+        .find(|(text, _)| text.starts_with("Select an item"))
+        .expect("the info line shows");
+    assert!(line.1.height() < 20.0, "one line: {:?}", line.1);
+    assert!(line.1.top() > SIZE.y - 120.0, "at the bottom: {:?}", line.1);
+}
+
+/// W-027: a change in the Settings window applies at once, without "Apply".
+#[test]
+fn a_settings_change_applies_at_once() {
+    let mut harness = window();
+    click_label(&mut harness, "Settings");
+    frames(&mut harness, 2);
+    assert!(rects_of(&harness, "Apply").is_empty(), "no Apply button");
+    click_label(&mut harness, "Light");
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.state().settings.saved().theme,
+        crate::settings::Theme::Light
+    );
+    assert_eq!(harness.ctx.theme(), egui::Theme::Light);
 }

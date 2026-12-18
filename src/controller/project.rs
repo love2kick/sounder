@@ -23,8 +23,8 @@ use sounder_model::{
 
 use super::{Controller, ImportKind, NoticeKind};
 use crate::project_io::{
-    self, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary, add_recent_project,
-    autosave_path,
+    self, AutosaveLock, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary,
+    add_recent_project, autosave_path, lock_owner, process_runs,
 };
 
 /// The time between two checks for an autosave.
@@ -80,6 +80,11 @@ pub(super) struct ProjectState {
     stream_warp_told: bool,
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
+    /// The lock of the autosave that this Sounder writes, or `None`.
+    lock: Option<AutosaveLock>,
+    /// The project file and the process ID of another Sounder that has the
+    /// project open, until the user answers the question.
+    elsewhere: Option<(PathBuf, u32)>,
     export: Option<ExportJob>,
     /// The loudness of the last finished mix export, or `None`.
     last_export: Option<sounder_engine::Loudness>,
@@ -102,6 +107,8 @@ impl Default for ProjectState {
             missing: Vec::new(),
             stream_warp_told: false,
             recovery: None,
+            lock: None,
+            elsewhere: None,
             export: None,
             last_export: None,
             waiting: Vec::new(),
@@ -414,6 +421,66 @@ impl Controller {
             format!("Recovered {}.", autosave.display()),
         );
         Ok(())
+    }
+
+    /// The project file and the process ID of another Sounder that has the
+    /// project open, or `None`. `main` sets it at the start.
+    pub fn open_elsewhere(&self) -> Option<(&Path, u32)> {
+        self.file
+            .elsewhere
+            .as_ref()
+            .map(|(path, pid)| (path.as_path(), *pid))
+    }
+
+    /// Tell that another Sounder (process `pid`) has the project file `path` open.
+    pub fn set_open_elsewhere(&mut self, path: PathBuf, pid: u32) {
+        self.file.elsewhere = Some((path, pid));
+    }
+
+    /// Answer the question about a project that another Sounder has open:
+    /// `copy` opens it as a copy without a file, else it stays open here too.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the copy cannot be read.
+    pub fn answer_open_elsewhere(&mut self, copy: bool) -> Result<(), String> {
+        let Some((path, _)) = self.file.elsewhere.take() else {
+            return Ok(());
+        };
+        if copy {
+            let name = format!("{} (copy)", project_name_of(&path));
+            self.open_template(&path, &name)?;
+        }
+        // The next autosave check takes the lock of the copy.
+        Ok(())
+    }
+
+    /// Take the lock of the autosave of the current project, and give back
+    /// the lock of another autosave. A lock that another running Sounder
+    /// holds stays with it. `main` calls this at the start, the autosave
+    /// check later.
+    pub fn keep_autosave_lock(&mut self) {
+        if self.file.elsewhere.is_some() {
+            // Wait for the answer of the user.
+            return;
+        }
+        let autosave = autosave_path(self.file.path.as_deref());
+        if self
+            .file
+            .lock
+            .as_ref()
+            .is_some_and(|lock| lock.autosave() == autosave)
+        {
+            return;
+        }
+        self.file.lock = None;
+        if lock_owner(&autosave, process_runs).is_some() {
+            return;
+        }
+        match AutosaveLock::take(&autosave) {
+            Ok(lock) => self.file.lock = Some(lock),
+            Err(error) => tracing::warn!(%error, "Cannot lock the autosave"),
+        }
     }
 
     /// Delete the autosave file that [`Controller::recovery`] offers.
@@ -730,6 +797,7 @@ impl Controller {
             return;
         }
         self.file.next_autosave = Instant::now() + AUTOSAVE_INTERVAL;
+        self.keep_autosave_lock();
         self.store_plugin_states();
         let Ok(text) = self.document_text() else {
             return;
@@ -959,6 +1027,27 @@ mod tests {
             c.project_name()
         );
         assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_open_in_another_sounder_opens_as_a_copy_or_stays() {
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut c, ..) = saved_edit_project();
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        c.set_open_elsewhere(path.clone(), 4_194_303);
+        assert_eq!(c.open_elsewhere(), Some((path.as_path(), 4_194_303)));
+        c.answer_open_elsewhere(true).unwrap();
+        assert_eq!(c.open_elsewhere(), None);
+        assert_eq!(c.project_path(), None);
+        assert_eq!(c.project_name(), "song (copy)");
+        c.open_project(&path).unwrap();
+        c.set_open_elsewhere(path.clone(), 4_194_303);
+        c.answer_open_elsewhere(false).unwrap();
+        assert_eq!(c.project_path(), Some(path.as_path()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

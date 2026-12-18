@@ -136,7 +136,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// Show the info view in a bottom panel of `ui`, with the frame rate text `meter` on the right.
-pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>, meter: &str) {
+pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>, meter: &str) -> egui::Rect {
     egui::Panel::bottom("info-view").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -148,5 +148,7 @@ pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>, meter: &str) {
                 });
             });
         });
-    });
+    })
+    .response
+    .rect
 }

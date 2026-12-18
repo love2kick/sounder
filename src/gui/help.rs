@@ -15,6 +15,9 @@ const GLOBAL: &str = "Global";
 /// The tab of the console commands.
 const CONSOLE: &str = "Console";
 
+/// The widest column of the key lists in points: longer texts wrap.
+const HELP_TEXT_WIDTH: f32 = 380.0;
+
 /// The state of the Help window.
 #[derive(Debug)]
 pub struct HelpUi {
@@ -77,16 +80,16 @@ impl HelpUi {
 
     /// Show the window. Give the shortcut of a key button that the user clicked.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Shortcut> {
-        // Escape closes the window, as it closes the other floating windows (D70).
-        if self.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.open = false;
-            return None;
-        }
         let mut open = self.open;
         let mut run = None;
+        // At the right side at half the width: the work area at the left stays free.
+        let screen = ctx.content_rect();
         egui::Window::new("Help")
             .open(&mut open)
-            .default_size([620.0, 480.0])
+            .default_pos(egui::pos2(screen.center().x, screen.top() + 64.0))
+            .default_size([screen.width() / 2.0 - 16.0, screen.height() - 160.0])
+            .max_width(screen.width() / 2.0 - 8.0)
+            .constrain(true)
             .show(ctx, |ui| {
                 ui.weak(format!("Sounder {}", env!("CARGO_PKG_VERSION")));
                 ui.horizontal_wrapped(|ui| {
@@ -99,7 +102,8 @@ impl HelpUi {
                     ui.text_edit_singleline(&mut self.search);
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                // Both directions: a long line must not make the window wider than the screen.
+                egui::ScrollArea::both().show(ui, |ui| {
                     if self.tab == ALL || self.tab == GLOBAL {
                         run = self.global_keys(ui);
                     }
@@ -126,42 +130,48 @@ impl HelpUi {
     /// Show the global shortcuts. A click on the keys runs the shortcut.
     fn global_keys(&self, ui: &mut Ui) -> Option<Shortcut> {
         let mut run = None;
-        egui::Grid::new("help global").striped(true).show(ui, |ui| {
-            for binding in shortcuts::GLOBAL {
-                if !matches(&self.search, &[binding.keys, binding.text, GLOBAL]) {
-                    continue;
+        egui::Grid::new("help global")
+            .striped(true)
+            .max_col_width(HELP_TEXT_WIDTH)
+            .show(ui, |ui| {
+                for binding in shortcuts::GLOBAL {
+                    if !matches(&self.search, &[binding.keys, binding.text, GLOBAL]) {
+                        continue;
+                    }
+                    if ui
+                        .button(egui::RichText::new(binding.keys).monospace())
+                        .on_hover_text("Click to run")
+                        .clicked()
+                    {
+                        run = Some(binding.action);
+                    }
+                    ui.label(binding.text);
+                    ui.end_row();
                 }
-                if ui
-                    .button(egui::RichText::new(binding.keys).monospace())
-                    .on_hover_text("Click to run")
-                    .clicked()
-                {
-                    run = Some(binding.action);
-                }
-                ui.label(binding.text);
-                ui.end_row();
-            }
-        });
+            });
         run
     }
 
     /// Show the keys of the views for the tab.
     fn local_keys(&self, ui: &mut Ui) {
-        egui::Grid::new("help local").striped(true).show(ui, |ui| {
-            for (place, keys, text) in shortcuts::LOCAL {
-                if (self.tab != ALL && self.tab != *place)
-                    || !matches(&self.search, &[place, keys, text])
-                {
-                    continue;
+        egui::Grid::new("help local")
+            .striped(true)
+            .max_col_width(HELP_TEXT_WIDTH)
+            .show(ui, |ui| {
+                for (place, keys, text) in shortcuts::LOCAL {
+                    if (self.tab != ALL && self.tab != *place)
+                        || !matches(&self.search, &[place, keys, text])
+                    {
+                        continue;
+                    }
+                    if self.tab == ALL {
+                        ui.weak(*place);
+                    }
+                    ui.monospace(*keys);
+                    ui.label(*text);
+                    ui.end_row();
                 }
-                if self.tab == ALL {
-                    ui.weak(*place);
-                }
-                ui.monospace(*keys);
-                ui.label(*text);
-                ui.end_row();
-            }
-        });
+            });
     }
 
     /// Show the console commands. They also run from the palette with `>`.
@@ -169,6 +179,7 @@ impl HelpUi {
         ui.label("Console commands (type them in the palette after \">\", or start Sounder with --console):");
         egui::Grid::new("help console")
             .striped(true)
+            .max_col_width(HELP_TEXT_WIDTH)
             .show(ui, |ui| {
                 for entry in commands::console_entries(crate::console::HELP) {
                     if !matches(&self.search, &[entry.section, entry.syntax, &entry.text]) {

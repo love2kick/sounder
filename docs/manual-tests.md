@@ -709,7 +709,7 @@ Done by: automatic in part. `ctrl_shift_w_shows_the_labelled_panel_of_an_audio_c
 A person checks the mouse work and the look.
 
 1. Open the demo. In the Arrangement view, click the clip "drums_main_120.wav".
-2. Read the toolbar. Click the warp text ("Warp 120.0 BPM, Beats").
+2. Read the toolbar. Click the warp text ("W 120.0 Beats").
 3. In the Clip tab, read the panel at the left. Change "Original" with ÷2, then ×2. Change
    "Gain" with a drag, then press Ctrl+Z one time.
 4. Drag a warp marker in the warp view with "Snap" on.
@@ -727,6 +727,47 @@ warp ("Warp 120.0 BPM, Beats" or "No warp: plays at its own speed"). In step 6 t
 the clip goes and comes back. In step 7 the first W turns warp off, the second turns it on,
 and Ctrl+Shift+W shows the Clip tab. In step 8 the same panel shows the slot clip, without
 the Quantize row.
+
+Result: date ____ · pass / fail · note ____
+
+### W-027 Layout that fits the window
+
+Source: phase 76.
+
+Done by: automatic in part. `the_bars_of_each_view_fit_the_window`,
+`the_arrangement_toolbar_is_one_row_with_a_selected_clip`,
+`the_mixer_strips_fit_the_view_with_the_detail_area`,
+`a_long_device_chain_scrolls_to_the_clicked_device_and_folds`,
+`escape_closes_the_floating_window_with_the_focus`,
+`the_devices_tab_follows_the_track_of_the_selected_clip`, `a_toast_shows_above_the_status_bar`,
+`the_browser_list_takes_the_full_height` and `a_settings_change_applies_at_once` check the
+window at 1400 × 860 points in `cargo test`. A person checks the look, the mouse work and
+the second Sounder.
+
+1. Start Sounder with a window of 1400 × 860 points and the demo. Look at the browser, the
+   status bar and each view.
+2. In the Arrangement view, click a clip. Click the clip name in the toolbar.
+3. Show the Mixer view. Click "M", then "S" in the title row of the detail area. Open
+   "▸ Routing and sends" of one strip.
+4. Add five effects to one track. Click the last box of the chain strip. Click the name of
+   an effect in its box.
+5. With no track selected, click a slot clip in the Session view. Click the "Devices" tab.
+6. Press F1, then open "History". Press Escape two times. Open Help again, click in the
+   Session view and press Escape.
+7. Open Settings and select "Light". Drag "Threads".
+8. Save the demo as a project file. Start a second Sounder with the same file.
+
+Expected: in step 1 the browser goes from the transport bar to the status bar, its list has
+many rows and its bottom line is one line. The status bar shows "48 kHz · 240" with the
+device in the hover text, and no text is cut. In step 2 the toolbar is one row, and the
+menu has Split, Duplicate, Delete, Loop and Fit selection. In step 3 the faders are not cut:
+at "M" the strips show the fold, at "S" all parts. In step 4 the chain scrolls to the last
+device, a scroll bar shows at the bottom of the chain, and the click on the name folds the
+box. In step 5 the Devices tab shows the track of the clip. In step 6 the first Escape
+closes History, the second closes Help, and after the click in the view Escape does not
+close Help. In step 7 the theme changes at once without "Apply", and the threads change
+at the end of the drag. In step 8 the second Sounder asks "The project is open in another
+Sounder" with "Open a copy" and "Open it here too", not "Recover the project?".
 
 Result: date ____ · pass / fail · note ____
 

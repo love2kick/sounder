@@ -40,6 +40,9 @@ use sounder_plugin::{Catalog, PluginHost};
 /// The file name extension of an autosave file, after the project extension.
 const AUTOSAVE_SUFFIX: &str = ".autosave";
 
+/// The end of the name of the lock file of an autosave.
+const LOCK_SUFFIX: &str = ".lock";
+
 /// The name ending of the folder of the versions, after the project file name.
 const BACKUPS_SUFFIX: &str = ".backups";
 
@@ -218,12 +221,111 @@ pub fn backup_label(path: &Path) -> String {
 /// Give the autosave file to offer after a crash, or `None`.
 ///
 /// For a project file, the autosave file must be newer than the project file.
+/// An autosave that another running Sounder writes is not a crash: it gives `None`.
 pub fn recovery_candidate(project: Option<&Path>) -> Option<PathBuf> {
+    recovery_with(project, process_runs)
+}
+
+/// Give the recovery of [`recovery_candidate`]. `runs` tells if a process
+/// ID belongs to a running Sounder.
+fn recovery_with(project: Option<&Path>, runs: impl Fn(u32) -> bool) -> Option<PathBuf> {
     let autosave = autosave_path(project);
+    if lock_owner(&autosave, runs).is_some() {
+        return None;
+    }
     let saved = modified(&autosave)?;
     match project {
         Some(path) if modified(path).is_some_and(|project| project >= saved) => None,
         _ => Some(autosave),
+    }
+}
+
+/// Give the lock file of an autosave: `<autosave>.lock`. It holds the
+/// process ID of the Sounder that writes the autosave.
+pub fn lock_path(autosave: &Path) -> PathBuf {
+    let mut name = autosave.as_os_str().to_owned();
+    name.push(LOCK_SUFFIX);
+    PathBuf::from(name)
+}
+
+/// The lock of the autosave that this Sounder writes. The lock file goes
+/// away with the lock. After a crash it stays, but its process does not run:
+/// the next Sounder then offers the recovery.
+#[derive(Debug)]
+pub struct AutosaveLock {
+    /// The autosave file of the lock.
+    autosave: PathBuf,
+}
+
+impl AutosaveLock {
+    /// Write the lock file of `autosave` with the ID of this process.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the file cannot be written.
+    pub fn take(autosave: &Path) -> Result<Self, String> {
+        let path = lock_path(autosave);
+        path.parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(&path, std::process::id().to_string()))
+            .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        Ok(Self {
+            autosave: autosave.to_owned(),
+        })
+    }
+
+    /// The autosave file of the lock.
+    pub fn autosave(&self) -> &Path {
+        &self.autosave
+    }
+}
+
+impl Drop for AutosaveLock {
+    fn drop(&mut self) {
+        // Remove only our own lock: another Sounder can have taken it.
+        let path = lock_path(&self.autosave);
+        if read_lock(&path) == Some(std::process::id()) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Give the process ID of the other Sounder that writes `autosave`, or
+/// `None` if no lock exists, the lock is ours, or its process does not run.
+/// `runs` tells if a process ID belongs to a running Sounder.
+pub fn lock_owner(autosave: &Path, runs: impl Fn(u32) -> bool) -> Option<u32> {
+    read_lock(&lock_path(autosave)).filter(|pid| *pid != std::process::id() && runs(*pid))
+}
+
+/// Read the process ID of a lock file.
+fn read_lock(path: &Path) -> Option<u32> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Tell if the process `pid` runs and is a Sounder. A process ID that the
+/// system gave to another program after a crash does not count.
+pub fn process_runs(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        fs::read_to_string(format!("/proc/{pid}/comm"))
+            .is_ok_and(|name| name.trim_start().starts_with("sounder"))
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        // Signal 0 only checks that the process exists. EPERM: it exists, but
+        // belongs to another user.
+        // SAFETY: `kill` with signal 0 sends no signal and reads no memory.
+        let result = unsafe { libc::kill(pid, 0) };
+        result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        // No check on this system: a lock never blocks the recovery.
+        let _ = pid;
+        false
     }
 }
 
@@ -988,6 +1090,50 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_lock_names_its_process_and_goes_away_with_it() {
+        let dir = dir("lock");
+        let autosave = dir.join("song.sounder.autosave");
+        assert_eq!(lock_path(&autosave), dir.join("song.sounder.autosave.lock"));
+        let lock = AutosaveLock::take(&autosave).unwrap();
+        assert_eq!(read_lock(&lock_path(&autosave)), Some(std::process::id()));
+        // Our own lock is no other Sounder.
+        assert_eq!(lock_owner(&autosave, |_| true), None);
+        drop(lock);
+        assert!(!lock_path(&autosave).exists());
+    }
+
+    #[test]
+    fn a_lock_of_a_running_sounder_blocks_the_recovery_and_a_stale_lock_does_not() {
+        let dir = dir("lock-owner");
+        let autosave = dir.join("song.sounder.autosave");
+        fs::write(lock_path(&autosave), "4194303").unwrap();
+        assert_eq!(
+            lock_owner(&autosave, |pid| pid == 4_194_303),
+            Some(4_194_303)
+        );
+        // A crash leaves the lock, but its process does not run.
+        assert_eq!(lock_owner(&autosave, |_| false), None);
+        // No running process has this ID: the real check finds no Sounder.
+        assert!(!process_runs(4_194_303));
+        let project = dir.join("song.sounder");
+        fs::write(&project, "project").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&autosave, "autosave").unwrap();
+        assert_eq!(recovery_with(Some(&project), |_| true), None);
+        assert_eq!(recovery_with(Some(&project), |_| false), Some(autosave));
+    }
+
+    #[test]
+    fn dropping_a_lock_keeps_the_lock_of_another_sounder() {
+        let dir = dir("lock-other");
+        let autosave = dir.join("song.sounder.autosave");
+        let lock = AutosaveLock::take(&autosave).unwrap();
+        fs::write(lock_path(&autosave), "4194303").unwrap();
+        drop(lock);
+        assert_eq!(read_lock(&lock_path(&autosave)), Some(4_194_303));
     }
 
     #[test]

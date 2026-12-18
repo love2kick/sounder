@@ -65,7 +65,7 @@ Quick start:
 - `cargo run --release` opens the window with the demo project. Press Space
   to play. Press F1 for the keyboard shortcuts.
 - "Settings" in the status bar (Ctrl+,) selects the audio and MIDI devices,
-  the theme and the worker threads.
+  the theme and the worker threads. Each change applies at once.
 - `cargo run --release -- --console` gives the text commands. Type `help`.
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.
@@ -1278,7 +1278,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |
 | `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
-| `src/project_io.rs`   | Data folder, autosave paths, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
+| `src/project_io.rs`   | Data folder, autosave paths and their lock files, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
