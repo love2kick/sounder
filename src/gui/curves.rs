@@ -240,11 +240,13 @@ fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
         rect.y_range(),
         (2.0, visuals.selection.stroke.color),
     );
-    response.hint(format!(
-        "Bar: the short-term loudness (3 s). Line: the momentary loudness (400 ms). \
+    response.hint_with(|| {
+        format!(
+            "Bar: the short-term loudness (3 s). Line: the momentary loudness (400 ms). \
          Mark: the target {target:.0} LUFS. Streaming services play at about -14 LUFS \
          with the true peak under -1 dBTP."
-    ));
+        )
+    });
     let mut reset = false;
     eframe::egui::Grid::new(ui.scope_id().with("loudness values"))
         .num_columns(4)
@@ -333,7 +335,7 @@ fn eq_handles(
         } else {
             ""
         };
-        response.hint(format!(
+        response.hint_with(|| format!(
             "{}: {}, {}{q_text}\nDrag to change the frequency and the gain. Double-click: 0 dB.{q_help}",
             band_name(label),
             infos[freq].format(hz),
@@ -392,7 +394,7 @@ fn filter_handle(
             ],
         ));
     }
-    response.hint(format!(
+    response.hint_with(|| format!(
         "Cutoff {}, resonance {}\nDrag left and right for the cutoff, up and down for the resonance.",
         infos[filter::CUTOFF].format(cutoff),
         infos[filter::RESONANCE].format(resonance)

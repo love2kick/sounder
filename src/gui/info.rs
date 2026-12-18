@@ -14,6 +14,11 @@ pub trait Hint {
     /// Show `text` as the tooltip of a disabled control, and in the info view:
     /// the reason why the control does nothing now and what to do first.
     fn why(self, text: impl Into<WidgetText>) -> Self;
+
+    /// Show the text that `text` makes, like [`Hint::hint`]. The text is made
+    /// only while the pointer is on the control, so a control that is not
+    /// under the pointer costs no `format!`.
+    fn hint_with<T: Into<WidgetText>>(self, text: impl FnOnce() -> T) -> Self;
 }
 
 impl Hint for Response {
@@ -31,6 +36,14 @@ impl Hint for Response {
             set(&self.ctx, text.text());
         }
         self.on_disabled_hover_text(text)
+    }
+
+    fn hint_with<T: Into<WidgetText>>(self, text: impl FnOnce() -> T) -> Self {
+        if self.contains_pointer() {
+            self.hint(text())
+        } else {
+            self
+        }
     }
 }
 

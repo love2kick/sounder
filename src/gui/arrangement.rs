@@ -156,6 +156,17 @@ struct WaveKey {
     visible: Rect,
 }
 
+/// What the note mesh of a MIDI clip depends on: the project revision (each
+/// note edit changes it), the tempo and the place of the clip on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NotesKey {
+    revision: u64,
+    tempo: f64,
+    points_per_tick: f64,
+    body: Rect,
+    visible: Rect,
+}
+
 /// The waveform of the visible part of an audio clip as one mesh: a
 /// waveform of one line for each pixel column costs much to draw in each
 /// frame while the transport plays.
@@ -187,7 +198,7 @@ struct OverviewKey {
 /// The state of the Arrangement view.
 pub struct ArrangementUi {
     /// The tempo map of the last frame: the snap follows its time signatures.
-    tempo_map: Option<TempoTimeline>,
+    tempo_map: Option<std::sync::Arc<TempoTimeline>>,
     /// The zoom in points for one quarter note.
     zoom: f32,
     /// The position at the left edge of the timeline, in ticks.
@@ -213,6 +224,8 @@ pub struct ArrangementUi {
     peaks: HashMap<usize, Arc<Peaks>>,
     /// The waveform shapes of the last frame, by clip.
     waves: HashMap<ClipId, Wave>,
+    /// The notes of the visible part of each MIDI clip as one mesh.
+    notes: HashMap<ClipId, (NotesKey, Arc<egui::Mesh>)>,
     /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
@@ -318,6 +331,7 @@ impl Default for ArrangementUi {
             loop_drag: None,
             peaks: HashMap::new(),
             waves: HashMap::new(),
+            notes: HashMap::new(),
             rows: Vec::new(),
             lanes: LaneState::default(),
             timeline: Rect::NOTHING,
@@ -369,7 +383,7 @@ impl ArrangementUi {
 
     /// Give `tick` on the snap grid (the nearest step), or `tick` without snap.
     fn snapped(&self, tick: f64, signature: TimeSignature) -> f64 {
-        snap_tick(self.tempo_map.as_ref(), self.snap, signature, tick)
+        snap_tick(self.tempo_map.as_deref(), self.snap, signature, tick)
     }
 
     /// The length of a new MIDI clip of a double-click: one bar, or two bars
@@ -606,20 +620,19 @@ impl ArrangementUi {
     fn forget_unused_peaks(&mut self, tracks: &[TrackModel]) {
         // The render of a warped clip is the audio that plays and that the
         // view draws: keep its overview, not only the one of the source.
-        let used: Vec<usize> = tracks
-            .iter()
-            .flat_map(|t| &t.clips)
-            .filter_map(|clip| match &clip.content {
-                TimelineContent::Audio(audio) => match &audio.playback().source {
-                    ClipSource::Memory(buffer) => Some(Arc::as_ptr(buffer) as usize),
-                    ClipSource::Stream(_) => None,
-                },
-                TimelineContent::Midi(_) => None,
-            })
-            .collect();
+        let mut used = std::collections::HashSet::new();
+        let mut clips = std::collections::HashSet::new();
+        for clip in tracks.iter().flat_map(|t| &t.clips) {
+            clips.insert(clip.id);
+            if let TimelineContent::Audio(audio) = &clip.content
+                && let ClipSource::Memory(buffer) = &audio.playback().source
+            {
+                used.insert(Arc::as_ptr(buffer) as usize);
+            }
+        }
         self.peaks.retain(|key, _| used.contains(key));
-        self.waves
-            .retain(|id, _| tracks.iter().any(|t| t.clips.iter().any(|c| c.id == *id)));
+        self.waves.retain(|id, _| clips.contains(id));
+        self.notes.retain(|id, _| clips.contains(id));
     }
 }
 
@@ -635,7 +648,7 @@ pub fn show(
     let song = controller.project().song();
     state.tempo_map = song
         .has_tempo_changes()
-        .then(|| controller.tempo_timeline(48_000.0));
+        .then(|| controller.tempo_timeline_48k());
     let channel_automation = !song.master_automation.is_empty()
         || controller
             .project()
@@ -721,7 +734,7 @@ pub fn show(
 
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
-    let timeline = controller.tempo_timeline(48_000.0);
+    let timeline = controller.tempo_timeline_48k();
     draw_grid(&painter, state, settings, &timeline);
 
     // Empty row areas: a click selects the track, a right-click offers a paste.
@@ -1122,9 +1135,11 @@ fn selected_clip_controls(
         }
     })
     .response
-    .hint(format!(
-        "{title}, start {start}. Click for Split, Duplicate, Delete, Loop and Fit selection."
-    ));
+    .hint_with(|| {
+        format!(
+            "{title}, start {start}. Click for Split, Duplicate, Delete, Loop and Fit selection."
+        )
+    });
     if let TimelineContent::Audio(audio) = &clip.content {
         // All settings of the audio clip are in the panel of the Clip tab.
         let render =
@@ -1137,10 +1152,12 @@ fn selected_clip_controls(
         };
         if ui
             .link(short)
-            .hint(format!(
-                "{line}. Click to open the clip settings in the Clip tab (Ctrl+Shift+W). \
+            .hint_with(|| {
+                format!(
+                    "{line}. Click to open the clip settings in the Clip tab (Ctrl+Shift+W). \
                  W turns warp on or off."
-            ))
+                )
+            })
             .clicked()
         {
             actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
@@ -1460,8 +1477,6 @@ fn channel_header(
         FontId::proportional(12.0),
         ui.visuals().strong_text_color(),
     );
-    let existing: Vec<_> = lanes.iter().map(|l| l.target).collect();
-    let targets = controller.automation_targets(owner.channel());
     let button = Rect::from_min_size(
         Pos2::new(row.right() - 34.0, row.top() + 3.0),
         Vec2::new(28.0, 20.0),
@@ -1469,6 +1484,9 @@ fn channel_header(
     ui.put(button, |ui: &mut Ui| {
         ui.menu_button("A", |ui| {
             ui.label(RichText::new("Add an automation lane").strong());
+            // The list of all targets is long: make it only while the menu is open.
+            let existing: Vec<_> = lanes.iter().map(|l| l.target).collect();
+            let targets = controller.automation_targets(owner.channel());
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -1504,7 +1522,7 @@ fn automation_lanes(
     let axis = state.axis();
     let snap_state = (state.snap, state.timeline);
     let map = state.tempo_map.clone();
-    let snap = |tick: f64| snap_tick(map.as_ref(), snap_state.0, signature, tick);
+    let snap = |tick: f64| snap_tick(map.as_deref(), snap_state.0, signature, tick);
     for (number, lane) in lanes.iter().enumerate() {
         let rect = lane_rect_at(top, number, snap_state.1.left(), snap_state.1.right());
         if !rect.intersects(state.timeline) {
@@ -1774,7 +1792,7 @@ fn ruler(
 ) {
     let settings = controller.settings();
     let signature = settings.time_signature;
-    let tempo = controller.tempo_timeline(48_000.0);
+    let tempo = controller.tempo_timeline_48k();
     let rect = Rect::from_min_max(
         Pos2::new(state.timeline.left(), state.ruler_top),
         Pos2::new(state.timeline.right(), state.ruler_top + RULER_HEIGHT),
@@ -2032,10 +2050,12 @@ fn locators(
                 Id::unique(("locator", index)),
                 Sense::click_and_drag(),
             )
-            .hint(format!(
-                "{}: click to go there, drag to move, right-click to rename or remove",
-                locator.name
-            ));
+            .hint_with(|| {
+                format!(
+                    "{}: click to go there, drag to move, right-click to rename or remove",
+                    locator.name
+                )
+            });
         if response.clicked() {
             actions.push(Action::LocateLocator(index));
         }
@@ -2082,7 +2102,7 @@ fn tempo_lane(
     actions: &mut Vec<Action>,
 ) {
     let signature = controller.settings().time_signature;
-    let tempo = controller.tempo_timeline(48_000.0);
+    let tempo = controller.tempo_timeline_48k();
     let points = controller.project().song().tempo.clone();
     let rect = Rect::from_min_max(
         Pos2::new(state.timeline.left(), state.ruler_top + RULER_HEIGHT),
@@ -2157,7 +2177,7 @@ fn tempo_lane(
                 Id::unique(("tempo point", index)),
                 Sense::click_and_drag(),
             )
-            .hint(format!("{bpm:.1} BPM"));
+            .hint_with(|| format!("{bpm:.1} BPM"));
         if response.drag_started() {
             state.tempo_drag = Some((index, point.tick, point.tempo));
         }
@@ -2292,7 +2312,7 @@ fn track_headers(
         corner.left_center() + Vec2::new(6.0, 0.0),
         Align2::LEFT_CENTER,
         controller
-            .tempo_timeline(48_000.0)
+            .tempo_timeline_48k()
             .position(controller.settings().position)
             .to_string(),
         FontId::monospace(13.0),
@@ -2463,11 +2483,12 @@ fn track_headers(
                 Action::Channel(target, ChannelParam::Solo(!track.channel.solo))
             });
         }
-        let existing: Vec<_> = track.automation.iter().map(|l| l.target).collect();
-        let targets = controller.automation_targets(track.id);
         ui.put(button(106.0), |ui: &mut Ui| {
             ui.menu_button("A", |ui| {
                 ui.label(RichText::new("Add an automation lane").strong());
+                // The list of all targets is long: make it only while the menu is open.
+                let existing: Vec<_> = track.automation.iter().map(|l| l.target).collect();
+                let targets = controller.automation_targets(track.id);
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
@@ -2559,7 +2580,7 @@ fn lane_headers(
         );
         if ui
             .put(remove, Button::new("✕"))
-            .hint(format!("Remove the lane \"{name}\" and its points"))
+            .hint_with(|| format!("Remove the lane \"{name}\" and its points"))
             .clicked()
         {
             actions.push(Action::RemoveAutomationLane(owner, lane.target));
@@ -2604,7 +2625,14 @@ fn clip_block(
     painter.rect_filled(rect, 3.0, fill);
     let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 15.0));
     painter.rect_filled(title, 3.0, color);
-    draw_content(&painter, state, clip, rect, tempo);
+    draw_content(
+        &painter,
+        state,
+        clip,
+        rect,
+        tempo,
+        controller.project().revision(),
+    );
     let stroke = if selected {
         Stroke::new(2.0, Color32::WHITE)
     } else {
@@ -2651,18 +2679,20 @@ fn clip_block(
         }
         _ => String::new(),
     };
-    let response = response.hint(format!(
-        "{} {}: {} to {}{warp}{}",
-        clip.id,
-        clip.name,
-        MusicalPosition::from_ticks(clip.start(), signature),
-        MusicalPosition::from_ticks(clip.end(tempo), signature),
-        if stream_warp {
-            format!(". {}", super::session::STREAM_WARP_HINT)
-        } else {
-            String::new()
-        }
-    ));
+    let response = response.hint_with(|| {
+        format!(
+            "{} {}: {} to {}{warp}{}",
+            clip.id,
+            clip.name,
+            MusicalPosition::from_ticks(clip.start(), signature),
+            MusicalPosition::from_ticks(clip.end(tempo), signature),
+            if stream_warp {
+                format!(". {}", super::session::STREAM_WARP_HINT)
+            } else {
+                String::new()
+            }
+        )
+    });
     let edge_at = |p: Pos2| {
         if p.x - rect.left() < EDGE_WIDTH {
             DragKind::TrimStart
@@ -3027,6 +3057,7 @@ fn draw_content(
     clip: &TimelineClip,
     rect: Rect,
     tempo: f64,
+    revision: u64,
 ) {
     let body = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + 16.0),
@@ -3099,46 +3130,74 @@ fn draw_content(
             }
         }
         TimelineContent::Midi(midi) => {
-            let notes = midi.clip.notes();
-            let Some(low) = notes.iter().map(|n| n.pitch).min() else {
-                return;
+            // The notes are one mesh that changes only with the notes, the
+            // tempo or the place: a dense pattern is thousands of rectangles.
+            let key = NotesKey {
+                revision,
+                tempo,
+                points_per_tick: state.points_per_tick(),
+                body,
+                visible,
             };
-            let high = notes.iter().map(|n| n.pitch).max().unwrap_or(low);
-            let range = f32::from(high - low + 1);
-            let note_height = (body.height() / range).clamp(1.5, 6.0);
-            let content = midi.clip.length();
-            let length = clip.length(tempo);
-            let points_per_tick = state.points_per_tick();
-            // Each pass of the content, from the offset of the clip.
-            let mut pass_start = -midi.offset;
-            while pass_start < length {
-                for note in notes {
-                    let start = pass_start + note.start;
-                    let end = (start + note.length).min(length);
-                    if end <= 0.0 || start >= length {
-                        continue;
-                    }
-                    let y =
-                        body.bottom() - (f32::from(note.pitch - low) + 1.0) / range * body.height();
-                    let note_rect = Rect::from_min_max(
-                        Pos2::new(rect.left() + (start.max(0.0) * points_per_tick) as f32, y),
-                        Pos2::new(
-                            rect.left() + (end * points_per_tick) as f32,
-                            y + note_height,
-                        ),
-                    );
-                    let shown = note_rect.intersect(visible);
-                    if shown.is_positive() {
-                        painter.rect_filled(shown, 0.0, ink);
-                    }
+            let mesh = match state.notes.get(&clip.id) {
+                Some((cached, mesh)) if *cached == key => Arc::clone(mesh),
+                _ => {
+                    let mesh =
+                        Arc::new(notes_mesh(midi, clip.length(tempo), &key, rect.left(), ink));
+                    state.notes.insert(clip.id, (key, Arc::clone(&mesh)));
+                    mesh
                 }
-                if !midi.clip.looped {
-                    break;
-                }
-                pass_start += content;
-            }
+            };
+            painter.add(egui::Shape::Mesh(mesh));
         }
     }
+}
+
+/// Make the mesh of the notes of a MIDI clip in the visible part of its
+/// body. `length` is the clip length in ticks, `left` the left edge of the clip.
+fn notes_mesh(
+    midi: &sounder_model::MidiArrangementClip,
+    length: f64,
+    key: &NotesKey,
+    left: f32,
+    ink: Color32,
+) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    let (body, visible) = (key.body, key.visible);
+    let notes = midi.clip.notes();
+    let Some(low) = notes.iter().map(|n| n.pitch).min() else {
+        return mesh;
+    };
+    let high = notes.iter().map(|n| n.pitch).max().unwrap_or(low);
+    let range = f32::from(high - low + 1);
+    let note_height = (body.height() / range).clamp(1.5, 6.0);
+    let content = midi.clip.length();
+    let points_per_tick = key.points_per_tick;
+    // Each pass of the content, from the offset of the clip.
+    let mut pass_start = -midi.offset;
+    while pass_start < length {
+        for note in notes {
+            let start = pass_start + note.start;
+            let end = (start + note.length).min(length);
+            if end <= 0.0 || start >= length {
+                continue;
+            }
+            let y = body.bottom() - (f32::from(note.pitch - low) + 1.0) / range * body.height();
+            let note_rect = Rect::from_min_max(
+                Pos2::new(left + (start.max(0.0) * points_per_tick) as f32, y),
+                Pos2::new(left + (end * points_per_tick) as f32, y + note_height),
+            );
+            let shown = note_rect.intersect(visible);
+            if shown.is_positive() {
+                mesh.add_colored_rect(shown, ink);
+            }
+        }
+        if !midi.clip.looped || content <= 0.0 {
+            break;
+        }
+        pass_start += content;
+    }
+    mesh
 }
 
 /// A drag on an empty place of a row: it selects a time range (Shift: over

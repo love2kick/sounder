@@ -311,7 +311,7 @@ fn chain_strip(
             let rect = strip_box(ui, device, selected, peak);
             let response = ui
                 .interact(rect, Id::unique(("strip box", device.id.0)), Sense::click_and_drag())
-                .hint(format!(
+                .hint_with(|| format!(
                     "{}: click to show it in the chain, drag to move it. Ctrl at the drop makes a copy.",
                     device.name()
                 ));
@@ -780,13 +780,15 @@ pub(crate) fn device_box(
         if let Some(side) = device.sidechain
             && let Some(source) = controller.project().track(side.track)
         {
-            ui.weak(format!("SC ← {}", source.name)).hint(format!(
-                "Side-chain: the signal of track {} {} ({}) controls the device. \
+            ui.weak(format!("SC ← {}", source.name)).hint_with(|| {
+                format!(
+                    "Side-chain: the signal of track {} {} ({}) controls the device. \
                  Right-click → Side-chain to change it.",
-                source.id,
-                source.name,
-                side.tap.label()
-            ));
+                    source.id,
+                    source.name,
+                    side.tap.label()
+                )
+            });
         }
         if !collapsed {
             if device.plugin.is_some() {
@@ -939,12 +941,14 @@ pub fn plugin_menu(
         ui.weak("No plugins found.");
     }
     for plugin in plugins {
-        let button = ui.button(&plugin.name).hint(format!(
-            "{} {}\n{}",
-            plugin.vendor,
-            plugin.version,
-            plugin.path.display()
-        ));
+        let button = ui.button(&plugin.name).hint_with(|| {
+            format!(
+                "{} {}\n{}",
+                plugin.vendor,
+                plugin.version,
+                plugin.path.display()
+            )
+        });
         if button.clicked() {
             actions.push(action(plugin.id.clone()));
             ui.close();
@@ -1001,23 +1005,23 @@ pub fn plugin_status(
     let crashes = controller.plugin_crashes(owner);
     if crashes > 0 {
         ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {crashes}"))
-            .hint(format!(
-                "The plugin process stopped {crashes} {} since Sounder started.",
-                if crashes == 1 { "time" } else { "times" }
-            ));
+            .hint_with(|| {
+                format!(
+                    "The plugin process stopped {crashes} {} since Sounder started.",
+                    if crashes == 1 { "time" } else { "times" }
+                )
+            });
     }
     match controller.plugin_status(owner) {
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
-                .hint(format!(
+                .hint_with(|| format!(
                     "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
                 ));
         }
         Some(PluginStatus::Crashed(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "crashed")
-                .hint(format!(
-                    "{reason}\nThe project keeps the last state of the plugin."
-                ));
+                .hint_with(|| format!("{reason}\nThe project keeps the last state of the plugin."));
             if ui
                 .button("Restart")
                 .hint("Start the plugin process again with the last state")

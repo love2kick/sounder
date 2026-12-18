@@ -451,10 +451,12 @@ impl SettingsUi {
                 &mut self.draft.side_by_side,
                 "Devices and clip side by side",
             )
-            .hint(format!(
-                "In a window wider than {SIDE_BY_SIDE_WIDTH} points, the clip editor and the \
+            .hint_with(|| {
+                format!(
+                    "In a window wider than {SIDE_BY_SIDE_WIDTH} points, the clip editor and the \
                      devices show at the same time. The devices are on the right."
-            ));
+                )
+            });
             ui.end_row();
 
             ui.label("Play frame rate");

@@ -260,9 +260,11 @@ fn badges(ui: &mut Ui) {
                 )
             })
             .response
-            .hint(format!(
-                "Drag {name} onto a knob: a new slot of the matrix modulates the knob with 50 %"
-            ));
+            .hint_with(|| {
+                format!(
+                    "Drag {name} onto a knob: a new slot of the matrix modulates the knob with 50 %"
+                )
+            });
         }
     }
 }
@@ -656,7 +658,9 @@ pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
     // not change the picture. While the transport plays, the window draws
     // frames at the play frame rate.
     if !controller.settings().playing && controller.instrument_wave_live(track) {
-        ui.ctx().request_repaint();
+        // 15 frames a second are enough for a picture of the wave.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(66));
     }
 }
 
@@ -927,7 +931,7 @@ fn compare(ui: &mut Ui, track: TrackId, values: &[f32], actions: &mut Vec<Action
     let (from, to) = if state.b { ("B", "A") } else { ("A", "B") };
     if ui
         .small_button(format!("{from}→{to}"))
-        .hint(format!("Copy {from} to {to}"))
+        .hint_with(|| format!("Copy {from} to {to}"))
         .clicked()
     {
         state.other = Some(values.to_vec());

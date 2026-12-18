@@ -43,6 +43,9 @@ pub(super) struct Learn {
     pub key_toggles: HashMap<String, bool>,
     /// Tells if the map mode is on: a click on a control starts its MIDI learn.
     pub map_mode: bool,
+    /// The connections and the wait state that the MIDI input knows: the
+    /// controller sends them again only after a change.
+    pub sent: Option<(Vec<(u8, u8)>, bool)>,
 }
 
 /// Give the parameter list of an instrument kind.
@@ -463,10 +466,17 @@ impl Controller {
     pub(super) fn handle_controls(&mut self) {
         let controls = self.midi.take_controls();
         self.apply_controls(controls);
-        self.midi.set_learned(
-            self.learn.map.iter().map(|(key, _)| *key),
-            self.learn.waiting.is_some(),
-        );
+        let waiting = self.learn.waiting.is_some();
+        let changed = self.learn.sent.as_ref().is_none_or(|(keys, was_waiting)| {
+            *was_waiting != waiting
+                || keys.len() != self.learn.map.len()
+                || keys.iter().zip(&self.learn.map).any(|(a, (b, _))| a != b)
+        });
+        if changed {
+            let keys: Vec<(u8, u8)> = self.learn.map.iter().map(|(key, _)| *key).collect();
+            self.midi.set_learned(keys.iter().copied(), waiting);
+            self.learn.sent = Some((keys, waiting));
+        }
     }
 
     /// Use controller messages (channel, controller number, value): connect a

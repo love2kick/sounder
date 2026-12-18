@@ -9,4 +9,5 @@ pub mod level;
 pub mod midi;
 pub mod stream;
 pub mod time;
+pub mod wake;
 pub mod warp;

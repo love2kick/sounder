@@ -88,6 +88,9 @@ const RESTART_INTERVAL: Duration = Duration::from_secs(2);
 /// The time between two checks of the default output device.
 const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
+/// The key of the cached tempo map: the project revision, the tempo bits and the time signature.
+type TempoKey = (u64, u64, sounder_core::time::TimeSignature);
+
 /// The time for the fade-out before the output stops. It is longer than the engine
 /// ramp and the metronome click.
 const FADE_OUT: Duration = Duration::from_millis(60);
@@ -204,6 +207,10 @@ pub struct Controller {
     restart_at: Option<Instant>,
     next_default_check: Instant,
     importer: Importer,
+    /// Asks the window for a frame (see [`Controller::wake`]).
+    wake: sounder_core::wake::Wake,
+    /// The last tempo map at 48 kHz and its key (see [`Controller::tempo_timeline_48k`]).
+    tempo_cache: std::sync::Mutex<Option<(TempoKey, Arc<sounder_core::time::TempoTimeline>)>>,
     notices: Vec<Notice>,
     midi: MidiIo,
     /// The MIDI recordings in progress and the overdub.
@@ -273,6 +280,8 @@ impl Controller {
             restart_at: None,
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
+            wake: sounder_core::wake::Wake::new(),
+            tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
             midi: MidiIo::new(),
             record: midi_record::RecordState::default(),
@@ -304,6 +313,8 @@ impl Controller {
             hardware: hardware::HardwareState::default(),
         };
         controller.keep_transport_values();
+        let wake = controller.wake.clone();
+        controller.midi.set_wake(wake);
         controller
     }
 
@@ -317,6 +328,7 @@ impl Controller {
         let rate = device.sample_rate();
         let (mut engine, mut handle) = Engine::new(rate as f32, &self.settings);
         engine.set_midi_clock(self.midi.clock());
+        engine.set_wake(self.wake.clone());
         self.midi.connect_engine(&mut handle);
         // The processors of the old engine are gone: all plugins start new, with their saved state.
         self.plugins.retire_all();
@@ -437,6 +449,18 @@ impl Controller {
             self.next_default_check = Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL;
             self.follow_default_device();
         }
+    }
+
+    /// The signal that the engine and the MIDI input use to wake the
+    /// window while the transport stops. The window watches its count.
+    pub fn wake(&self) -> sounder_core::wake::Wake {
+        self.wake.clone()
+    }
+
+    /// The time of the next job of [`Controller::tick`] that must not wait
+    /// for the next idle frame of the window: a restart of the output.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.restart_at
     }
 
     // --- State for the views ---
@@ -734,6 +758,31 @@ impl Controller {
             self.settings.tempo,
             self.settings.time_signature,
         )
+    }
+
+    /// Give the tempo map of the project at 48 kHz, the rate of the views.
+    ///
+    /// The views ask for it several times in each frame. The map is made
+    /// again only after a change of the project, the tempo or the time
+    /// signature.
+    pub fn tempo_timeline_48k(&self) -> Arc<sounder_core::time::TempoTimeline> {
+        let key = (
+            self.project.revision(),
+            self.settings.tempo.to_bits(),
+            self.settings.time_signature,
+        );
+        let mut cache = self
+            .tempo_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match cache.as_ref() {
+            Some((cached, timeline)) if *cached == key => Arc::clone(timeline),
+            _ => {
+                let timeline = Arc::new(self.tempo_timeline(48_000.0));
+                *cache = Some((key, Arc::clone(&timeline)));
+                timeline
+            }
+        }
     }
 
     /// Set the loop range in bars and turn the loop on.

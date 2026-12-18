@@ -83,6 +83,8 @@ pub struct MidiIo {
     sync_rx: Receiver<SyncMessage>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Wakes the window for a control change or a clock message.
+    wake: sounder_core::wake::Wake,
 }
 
 impl MidiIo {
@@ -108,6 +110,7 @@ impl MidiIo {
             output_queue,
             outputs,
             inputs: Vec::new(),
+            wake: sounder_core::wake::Wake::default(),
             learned: Arc::default(),
             controls_tx,
             controls_rx,
@@ -116,6 +119,12 @@ impl MidiIo {
             stop,
             thread,
         }
+    }
+
+    /// Set the signal that wakes the window. The input ports opened after
+    /// this call wake the window for each control change and clock message.
+    pub fn set_wake(&mut self, wake: sounder_core::wake::Wake) {
+        self.wake = wake;
     }
 
     /// The clock of all MIDI timestamps. The engine must use it.
@@ -149,12 +158,13 @@ impl MidiIo {
         }
         let index = free_place(&self.inputs)?;
         let port = index as u8;
-        let (queue, controls, sync, learned, clock) = (
+        let (queue, controls, sync, learned, clock, wake) = (
             self.input_queue.clone(),
             self.controls_tx.clone(),
             self.sync_tx.clone(),
             self.learned.clone(),
             self.clock,
+            self.wake.clone(),
         );
         let device = MidiInputDevice::open(id, move |bytes| {
             let time = clock.now();
@@ -169,6 +179,7 @@ impl MidiIo {
                     value,
                 } => {
                     let _ = controls.send((channel, controller, value));
+                    wake.wake();
                     if !learned.takes(channel, controller) {
                         push_input(&queue, time, port, message);
                     }
@@ -179,6 +190,7 @@ impl MidiIo {
                 | MidiMessage::Stop
                 | MidiMessage::SongPosition(_) => {
                     let _ = sync.send((time, port, message));
+                    wake.wake();
                 }
                 _ => push_input(&queue, time, port, message),
             }

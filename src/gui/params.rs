@@ -485,6 +485,17 @@ where
         let info = self.infos.get(index)?;
         let value = self.values[index];
         let id = self.id_salt.with(index);
+        // A knob out of view takes its place and its name for the window
+        // tools, and skips the texts, the rules and the paint.
+        let cell = egui::Rect::from_min_size(ui.cursor().min, KNOB_CELL);
+        if !ui.is_rect_visible(cell) && ui.data(|d| d.get_temp::<String>(id.with("text")).is_none())
+        {
+            let (_, response) = ui.allocate_exact_size(KNOB_CELL, egui::Sense::click_and_drag());
+            response.widget_info(|| {
+                egui::WidgetInfo::slider(true, f64::from(info.to_normalized(value)), info.name)
+            });
+            return Some(response);
+        }
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
@@ -650,12 +661,14 @@ fn continuous(
                 .request_repaint_after(std::time::Duration::from_secs_f64(TYPE_DELAY));
         }
     }
-    response.hint(format!(
-        "{}: {}\nDrag up or down, Shift + drag for fine steps. Click to type a value. \
+    response.hint_with(|| {
+        format!(
+            "{}: {}\nDrag up or down, Shift + drag for fine steps. Click to type a value. \
          Double-click: default value. Right-click: more.",
-        info.name,
-        info.format(value)
-    ))
+            info.name,
+            info.format(value)
+        )
+    })
 }
 
 /// Show the menu of a stepped parameter in a knob cell.
@@ -697,6 +710,8 @@ fn stepped(
                 }
             })
             .response
+            // The hover text is also the name of the menu for screen readers
+            // and the window tools: it must be there in each frame.
             .hint(format!("{}: {}", info.name, info.format(value)))
     })
 }
@@ -947,7 +962,15 @@ pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     {
         return true;
     }
-    let words: Vec<&str> = name.split(' ').collect();
+    let has_modes = infos.iter().any(|p| {
+        let bytes = p.name.as_bytes();
+        bytes.len() > 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b" mode")
+    });
+    let words: Vec<&str> = if has_modes {
+        name.split(' ').collect()
+    } else {
+        Vec::new()
+    };
     for end in 1..words.len() {
         let prefix = words[..end].join(" ");
         if let Some((mode, value)) = find(&format!("{prefix} mode"))

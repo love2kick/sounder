@@ -26,8 +26,10 @@ use serde_json::{Value, json};
 use crate::mcp::tools::{UiClickArgs, UiDragArgs, UiFindArgs, UiKeyArgs, UiPlace};
 use crate::mcp::{Answer, Call};
 
-/// The seconds after the last window tool after which the AccessKit tree goes off.
-const IDLE_SECONDS: u64 = 30;
+/// The seconds after the last window tool after which the AccessKit tree goes
+/// off. The tree costs about 1.5 ms a frame, and an agent that uses the window
+/// tools calls them less than 3 s apart.
+const IDLE_SECONDS: u64 = 3;
 
 /// The most widgets in the answer of `ui_find`.
 const MAX_FOUND: usize = 100;
@@ -133,12 +135,17 @@ impl egui::Plugin for UiDriver {
                 let _ = job.call.reply.send(Answer::of(answer));
             }
             ctx.request_repaint();
-        } else if self
-            .last_use
-            .is_some_and(|at| at.elapsed() > Duration::from_secs(IDLE_SECONDS))
-        {
-            self.last_use = None;
-            ctx.disable_accesskit();
+        } else if let Some(at) = self.last_use {
+            let idle = Duration::from_secs(IDLE_SECONDS);
+            if at.elapsed() > idle {
+                self.last_use = None;
+                ctx.disable_accesskit();
+            } else {
+                // The idle window draws no frame of its own: one frame turns the tree off.
+                ctx.request_repaint_after(
+                    idle.saturating_sub(at.elapsed()) + Duration::from_millis(10),
+                );
+            }
         }
     }
 }

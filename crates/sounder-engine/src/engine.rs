@@ -7,6 +7,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::input::InputLink;
 use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
+use sounder_core::wake::Wake;
 use sounder_dsp::loudness::{Loudness, LoudnessMeter};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
 use sounder_model::{
@@ -56,6 +57,10 @@ const COMMAND_QUEUE_CAPACITY: usize = 1024;
 /// The number of status messages that the status queue holds. The meters
 /// send one message for each channel in each meter interval.
 const STATUS_QUEUE_CAPACITY: usize = 8192;
+
+/// The peak level over which a meter, a device or an instrument wakes the
+/// window while the transport stops (about -100 dB).
+const WAKE_LEVEL: f32 = 1e-5;
 
 /// The number of samples that the spectrum queue holds: about 170 ms at 48 kHz.
 const SCOPE_CAPACITY: usize = 8192;
@@ -488,6 +493,10 @@ pub struct Engine {
     master_loudness: Box<LoudnessMeter>,
     /// Tells if the transport played in the last block: a play start clears the master loudness.
     was_playing: bool,
+    /// The signal that asks the window for a frame (see [`Engine::set_wake`]).
+    wake: Wake,
+    /// The play state of the last status block: a change wakes the window.
+    status_playing: bool,
     /// The frames that a scrub plays before the transport stops, or 0 when
     /// no scrub plays.
     scrub_frames: usize,
@@ -575,6 +584,8 @@ impl Engine {
             limiter_enabled: true,
             master_loudness: Box::new(LoudnessMeter::new(sample_rate)),
             was_playing: false,
+            wake: Wake::default(),
+            status_playing: false,
             scrub_frames: 0,
             launch_quantization: settings.launch_quantization,
             meter_interval: (METER_INTERVAL_SECONDS * sample_rate) as usize,
@@ -805,11 +816,17 @@ impl Engine {
             {
                 let position = self.block_transports[0].position;
                 let _ = self.status.push(Status::ResampleStarted(position));
+                self.wake.wake();
             }
             let status = &mut self.status;
+            let mut recorded = false;
             self.graph.take_recorded(|track, event| {
+                recorded = true;
                 let _ = status.push(Status::Recorded(track, event));
             });
+            if recorded {
+                self.wake.wake();
+            }
 
             let frames =
                 output[done * channels..(done + count) * channels].chunks_exact_mut(channels);
@@ -854,10 +871,16 @@ impl Engine {
             _ => 0.0,
         };
 
+        let block_playing = self.transport.is_playing() && self.scrub_frames == 0;
+        // While the transport stops, the window draws no frame of its own: a
+        // status that the window must show wakes it.
+        let changed = block_playing != self.status_playing;
+        self.status_playing = block_playing;
+        let mut news = false;
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
         let _ = self.status.push(Status::Block(BlockStatus {
             peak,
-            playing: self.transport.is_playing() && self.scrub_frames == 0,
+            playing: block_playing,
             position: self.transport.position(),
             limiter_gain: self.limiter.gain(),
             start_position,
@@ -871,11 +894,16 @@ impl Engine {
         }));
 
         let status = &mut self.status;
-        self.graph
-            .report_session(|track, lane| status.push(Status::Session(track, lane)).is_ok());
-        self.scenes
-            .report_change(|scene| status.push(Status::Scene(scene)).is_ok());
+        self.graph.report_session(|track, lane| {
+            news = true;
+            status.push(Status::Session(track, lane)).is_ok()
+        });
+        self.scenes.report_change(|scene| {
+            news = true;
+            status.push(Status::Scene(scene)).is_ok()
+        });
         self.graph.take_recordings(|track, finished| {
+            news = true;
             status
                 .push(Status::RecordingFinished(track, finished))
                 .is_ok()
@@ -888,6 +916,7 @@ impl Engine {
             self.frames_since_meters = 0;
             let status = &mut self.status;
             self.graph.take_meters(|target, levels| {
+                news |= levels.peak[0].max(levels.peak[1]) > WAKE_LEVEL;
                 let _ = status.push(Status::Meter(target, levels));
             });
             if self.was_playing {
@@ -898,6 +927,7 @@ impl Engine {
                 let _ = status.push(Status::TrackLoad(track, load(nanos)));
             });
             self.graph.take_device_meters(|device, meter: DeviceMeter| {
+                news |= meter.peak > WAKE_LEVEL || meter.reduction < -0.1;
                 let _ = status.push(Status::Device(
                     device,
                     DeviceStatus {
@@ -911,6 +941,7 @@ impl Engine {
             });
             self.graph
                 .take_instrument_meters(|track, meter: InstrumentMeter| {
+                    news |= meter.notes || meter.voices > 0 || meter.peak > WAKE_LEVEL;
                     let _ = status.push(Status::Instrument(
                         track,
                         InstrumentStatus {
@@ -923,6 +954,21 @@ impl Engine {
                     ));
                 });
         }
+        // While the transport plays, the window draws at its play frame rate
+        // and needs no wake. A full queue needs no wake either: it drops
+        // only block and meter messages, and the next block sends new ones.
+        // The session, scene and recording messages wait in the engine.
+        if changed || (news && !block_playing) {
+            self.wake.wake();
+        }
+    }
+
+    /// Set the signal that asks the window for a frame. The engine wakes the
+    /// window when the transport starts or stops, and, while the transport
+    /// stops, for each status that the window must show: a meter over the
+    /// silence, a sounding instrument, a session, scene or recording change.
+    pub fn set_wake(&mut self, wake: Wake) {
+        self.wake = wake;
     }
 
     /// Give the spectrum queue to the device of the spectrum display, or keep it.
@@ -2561,6 +2607,49 @@ mod tests {
         assert!(
             !std::iter::from_fn(|| handle.pop_status()).any(|s| matches!(s, Status::Recorded(..)))
         );
+    }
+
+    #[test]
+    fn a_stopped_engine_wakes_the_window_only_for_news() {
+        let mut project = synth_project();
+        project.track_mut(TrackId(1)).unwrap().armed = false;
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        let wake = Wake::new();
+        engine.set_wake(wake.clone());
+        fn run(engine: &mut Engine, handle: &mut EngineHandle, from: u64, blocks: u64) {
+            for n in from..from + blocks {
+                block_at(engine, n * 10 * MS);
+                while handle.pop_status().is_some() {}
+            }
+        }
+        // The first blocks report the session state of the new graph: news.
+        run(&mut engine, &mut handle, 1, 5);
+        let start = wake.count();
+        // Two seconds of silence while the transport stops: no wake.
+        run(&mut engine, &mut handle, 6, 200);
+        assert_eq!(
+            wake.count(),
+            start,
+            "a silent stopped engine woke the window"
+        );
+        // A pad note makes sound: the meters and the instrument wake the window.
+        handle.send(Command::PadNote(TrackId(1), 60, 100)).unwrap();
+        run(&mut engine, &mut handle, 206, 20);
+        let after_note = wake.count();
+        assert!(after_note > start, "a note did not wake the window");
+        // A play start wakes it once. While the transport plays, the window
+        // draws at its own rate: no more wakes for the meters.
+        handle.send(Command::PadNote(TrackId(1), 60, 0)).unwrap();
+        handle.send(Command::Play).unwrap();
+        run(&mut engine, &mut handle, 226, 5);
+        let after_play = wake.count();
+        assert!(
+            after_play > after_note,
+            "the play start did not wake the window"
+        );
+        run(&mut engine, &mut handle, 231, 100);
+        assert_eq!(wake.count(), after_play, "the meters woke a playing window");
     }
 
     #[test]

@@ -56,7 +56,8 @@ pub fn show(
     let project = controller.project();
     let signature = controller.settings().time_signature;
     let load = controller.cpu_load();
-    let ports = PortNames::of(controller);
+    // The port names only for a strip that shows its routing.
+    let ports = std::cell::OnceCell::new();
     let layout = StripLayout::for_height(ui, ui.available_height());
     // Both directions: a strip with an open fold can be higher than the area.
     // Solid scroll bars show that more of the strips is below or to the right.
@@ -168,7 +169,8 @@ struct StripContext<'a> {
     signature: TimeSignature,
     meters: &'a MeterDisplay,
     load: &'a CpuLoad,
-    ports: &'a PortNames,
+    /// The MIDI port and track names, read at the first use in a frame.
+    ports: &'a std::cell::OnceCell<PortNames>,
 }
 
 /// A track strip with its display state.
@@ -321,6 +323,7 @@ fn track_strip(
         let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
             routing_row(ui, project, track, actions);
             if instrument.is_some() {
+                let ports = ports.get_or_init(|| PortNames::of(controller));
                 routing::show(ui, track, ports, STRIP_WIDTH, actions);
             }
             device_list(ui, track, actions);
@@ -361,7 +364,7 @@ fn sends(ui: &mut Ui, track: &TrackModel, returns: &[ReturnModel], actions: &mut
             let mut pre_fader = send.is_some_and(|s| s.pre_fader);
             ui.horizontal(|ui| {
                 ui.label(ret.id.to_string())
-                    .hint(format!("Send to {}", ret.name));
+                    .hint_with(|| format!("Send to {}", ret.name));
                 let mut changed = level_slider(ui, &mut level, SEND_WIDTH).changed();
                 changed |= ui
                     .checkbox(&mut pre_fader, "pre")

@@ -39,10 +39,18 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
     let mapping = controller.modulation_mapping() == Some(id);
     if !device.bypass && !controller.settings().playing {
         // The output moves also while the transport stops. While it plays,
-        // the window draws at the play frame rate anyway. Four frames a
-        // second keep the window cheap.
+        // the window draws at the play frame rate anyway. A moving output
+        // draws 15 frames a second, a still one is read 4 times a second.
+        let output = controller.modulator_output(id).unwrap_or(0.0);
+        let key = egui::Id::unique(("modulator-output", id));
+        let moved = ui.ctx().data_mut(|data| {
+            let before = data.get_temp::<f32>(key);
+            data.insert_temp(key, output);
+            before.is_none_or(|before| (before - output).abs() > 1e-4)
+        });
+        let wait = if moved { 66 } else { 250 };
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
+            .request_repaint_after(std::time::Duration::from_millis(wait));
     }
     ui.vertical(|ui| {
         ui.set_width(WIDTH);
@@ -82,7 +90,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
                             .suffix(" %")
                             .fixed_decimals(0),
                     )
-                    .hint(format!(
+                    .hint_with(|| format!(
                         "The amount of the modulation of {name}. Negative values move the other way. \
                          Double-click for 50 %."
                     ));
@@ -94,7 +102,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
                 }
                 if ui
                     .add(Button::new("✕").frame(false))
-                    .hint(format!("Remove the target {name}"))
+                    .hint_with(|| format!("Remove the target {name}"))
                     .clicked()
                 {
                     actions.push(Action::Modulation(id, route.target, None));

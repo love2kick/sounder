@@ -592,6 +592,23 @@ Phase 81 removed the spikes and made the worker pool the default:
 - **The status bar** shows the audio thread and the workers apart:
   "CPU 8 % · workers 3 × 12 %", and "CPU idle" while nothing plays.
 
+Phase 82 made the window cheap while nothing moves:
+
+- **The idle window.** While the transport stops and nothing moves, the window
+  draws one frame every 2 s (the check of the default output device). A wake
+  signal (`sounder_core::wake::Wake`, one atomic counter) brings the news at
+  once: the engine counts a transport start or stop and, while the transport
+  stops, a meter over -100 dB, a sounding instrument and a session, scene or
+  recording change. The MIDI input counts the controller and clock messages.
+  The watch thread of the window (`src/gui/wake_watch.rs`) reads the counter
+  15 times a second and asks for a frame after a change. The stopped window
+  costs 0.0 to 0.3 % of a core (it was 1.4 to 2.0 %).
+- **Less work in each frame.** The hover texts are made only under the pointer
+  (`Hint::hint_with`). Knobs and slots out of view skip their texts and paint.
+  The views share one tempo map for each change of the project. The notes of a
+  MIDI clip in the Arrangement view are one cached mesh. The list of automation
+  targets is made only in the open "A" menu.
+
 ### Real-time priority
 
 `sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,

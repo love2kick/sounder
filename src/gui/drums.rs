@@ -1298,11 +1298,13 @@ fn step_cell(
         }
     }
     response
-        .hint(format!(
-            "Velocity {}, chance {} %, ratchet {}. Shift+click: accent. Alt+drag: velocity. \
+        .hint_with(|| {
+            format!(
+                "Velocity {}, chance {} %, ratchet {}. Shift+click: accent. Alt+drag: velocity. \
              Right-click: settings.",
-            step.velocity, step.chance, step.ratchet
-        ))
+                step.velocity, step.chance, step.ratchet
+            )
+        })
         .context_menu(|ui| {
             let mut changed = step;
             ui.add(Slider::new(&mut changed.velocity, 1..=127).text("Velocity"));

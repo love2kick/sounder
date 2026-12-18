@@ -201,10 +201,12 @@ pub fn show(
             Some(index) => value_text(kind, points[index].value),
             None => value_text(kind, value_at(pointer.y)),
         };
-        response.clone().hint(format!(
-            "{text}. Double-click: add or remove a value. Drag: move a value or draw values. \
+        response.clone().hint_with(|| {
+            format!(
+                "{text}. Double-click: add or remove a value. Drag: move a value or draw values. \
              Shift+drag: draw a ramp."
-        ));
+            )
+        });
     }
     if (response.double_clicked() || response.secondary_clicked())
         && let Some(pointer) = response.interact_pointer_pos()

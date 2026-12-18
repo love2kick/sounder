@@ -120,6 +120,8 @@ struct Section {
     title: String,
     salt: String,
     entries: Vec<Entry>,
+    /// The key of each entry (see [`BrowserItem::key`]), made once with the list.
+    keys: Vec<String>,
     open: bool,
 }
 
@@ -138,12 +140,14 @@ impl Lists {
                 title: "Favorites".into(),
                 salt: "fav".into(),
                 entries: pick(&key.favorites),
+                keys: Vec::new(),
                 open: true,
             },
             Section {
                 title: "Recent".into(),
                 salt: "recent".into(),
                 entries: pick(&key.recent),
+                keys: Vec::new(),
                 open: false,
             },
         ];
@@ -162,8 +166,12 @@ impl Lists {
                     .filter(|e| e.matches(query))
                     .cloned()
                     .collect(),
+                keys: Vec::new(),
                 open: matches!(category, Category::Instruments | Category::AudioEffects),
             });
+        }
+        for section in &mut sections {
+            section.keys = section.entries.iter().map(|e| e.item.key()).collect();
         }
         Self { key, sections }
     }
@@ -460,15 +468,25 @@ pub fn show(
         .resizable(false)
         .exact_size(footer)
         .show(ui, |ui| where_line(ui, controller, state, &place));
-    let key = ListsKey {
-        generation: state.generation,
-        query: query.clone(),
-        favorites: settings.favorites.clone(),
-        recent: settings.recent.clone(),
-    };
+    // Compare by reference: the clones of the key only for a new list.
     let lists = match state.lists.take() {
-        Some(lists) if lists.key == key => lists,
-        _ => Lists::new(&state.catalog, key),
+        Some(lists)
+            if lists.key.generation == state.generation
+                && lists.key.query == *query
+                && lists.key.favorites == settings.favorites
+                && lists.key.recent == settings.recent =>
+        {
+            lists
+        }
+        _ => Lists::new(
+            &state.catalog,
+            ListsKey {
+                generation: state.generation,
+                query: query.clone(),
+                favorites: settings.favorites.clone(),
+                recent: settings.recent.clone(),
+            },
+        ),
     };
     ScrollArea::vertical()
         .id_salt(if searching {
@@ -486,14 +504,7 @@ pub fn show(
                 preset_target: preset_target.as_ref(),
             };
             for section in &lists.sections {
-                rows.section(
-                    ui,
-                    &section.title,
-                    &section.salt,
-                    &section.entries,
-                    searching,
-                    section.open,
-                );
+                rows.section(ui, section, searching);
             }
             if rows.settings.user_folders.is_empty() {
                 ui.add_space(8.0);
@@ -718,54 +729,48 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
     /// An empty section is not shown. During a search all sections start
     /// open. The search has its own open state, so the folders of the tree
     /// stay as the user left them.
-    fn section(
-        &mut self,
-        ui: &mut Ui,
-        title: &str,
-        salt: &str,
-        entries: &[Entry],
-        searching: bool,
-        default_open: bool,
-    ) {
+    fn section(&mut self, ui: &mut Ui, section: &Section, searching: bool) {
+        let (entries, keys) = (&section.entries, &section.keys);
         if entries.is_empty() {
             return;
         }
-        CollapsingHeader::new(RichText::new(format!("{title} ({})", entries.len())).strong())
-            .id_salt(("browser section", salt, searching))
-            .default_open(default_open || searching)
-            .show(ui, |ui| {
-                for (group, rows) in groups(entries) {
-                    if group.is_empty() {
-                        for entry in rows {
-                            self.row(ui, entry);
-                        }
-                    } else {
-                        CollapsingHeader::new(format!("{group} ({})", rows.len()))
-                            .id_salt(("browser group", salt, group, searching))
-                            .default_open(searching)
-                            .show(ui, |ui| {
-                                for entry in rows {
-                                    self.row(ui, entry);
-                                }
-                            });
+        CollapsingHeader::new(
+            RichText::new(format!("{} ({})", section.title, entries.len())).strong(),
+        )
+        .id_salt(("browser section", &section.salt, searching))
+        .default_open(section.open || searching)
+        .show(ui, |ui| {
+            for (group, rows) in groups(entries) {
+                if group.is_empty() {
+                    for index in rows {
+                        self.row(ui, &entries[index], &keys[index]);
                     }
+                } else {
+                    CollapsingHeader::new(format!("{group} ({})", rows.len()))
+                        .id_salt(("browser group", &section.salt, group, searching))
+                        .default_open(searching)
+                        .show(ui, |ui| {
+                            for index in rows {
+                                self.row(ui, &entries[index], &keys[index]);
+                            }
+                        });
                 }
-            });
+            }
+        });
     }
 
     /// Show one item: click, double-click, drag and its menu.
-    fn row(&mut self, ui: &mut Ui, entry: &Entry) {
-        let key = entry.item.key();
-        let selected = self.state.selected.as_deref() == Some(key.as_str());
+    fn row(&mut self, ui: &mut Ui, entry: &Entry, key: &str) {
+        let selected = self.state.selected.as_deref() == Some(key);
         if let Some(size) = self.state.row_size
             && !(selected && self.state.scroll_to_selected)
             && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
         {
             ui.allocate_exact_size(size, Sense::hover());
-            self.state.next_visible.push(key);
+            self.state.next_visible.push(key.to_owned());
             return;
         }
-        let favorite = self.settings.favorites.contains(&key);
+        let favorite = self.settings.favorites.iter().any(|f| f == key);
         let mut text = if favorite {
             format!("★ {}", entry.name)
         } else {
@@ -798,14 +803,18 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         });
         self.state.row_size = Some(row.response.rect.size());
         let response = row.inner.inner;
-        response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
+        // The payload only for a drag: a copy of the item for each row and
+        // frame costs an allocation for nothing.
+        if response.drag_started() {
+            response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
+        }
         // egui sets the payload only in the frame where the drag starts: a
         // row that was not drawn in that frame (a second pass of the frame)
         // gets it in the next frame (D55).
         if response.dragged() && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
             egui::DragAndDrop::set_payload(ui.ctx(), BrowserDrag(entry.item.clone()));
         }
-        self.state.next_visible.push(key.clone());
+        self.state.next_visible.push(key.to_owned());
         if selected && self.state.scroll_to_selected {
             response.scroll_to_me(None);
         }
@@ -829,7 +838,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             });
         }
         if response.clicked() {
-            self.state.selected = Some(key.clone());
+            self.state.selected = Some(key.to_owned());
             self.state.keys = true;
             if self.state.preview && entry.item.can_preview() {
                 self.actions.push(Action::PreviewItem(entry.item.clone()));
@@ -867,7 +876,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 "Add to favorites"
             };
             if ui.button(favorite_text).clicked() {
-                self.actions.push(Action::FavoriteItem(key.clone()));
+                self.actions.push(Action::FavoriteItem(key.to_owned()));
                 ui.close();
             }
         });
@@ -878,6 +887,10 @@ impl<F> Rows<'_, F> {
     /// Show the hover card of a row: the facts and the waveform of an audio
     /// file, the device and the tags of a preset, or the hover text.
     fn hover(&mut self, entry: &Entry, response: Response) -> Response {
+        // The text only for the row under the pointer.
+        if !response.contains_pointer() {
+            return response;
+        }
         let text = hover_text(entry);
         match &entry.item {
             BrowserItem::Sample(path) if entry.kind() == Kind::Sample => {
@@ -906,12 +919,12 @@ impl<F> Rows<'_, F> {
 ///
 /// Each group gets one header, also when its entries are not next to each
 /// other (two headers with one ID share one open state, see D13 in the plan).
-fn groups(entries: &[Entry]) -> Vec<(&str, Vec<&Entry>)> {
-    let mut groups: Vec<(&str, Vec<&Entry>)> = Vec::new();
-    for entry in entries {
+fn groups(entries: &[Entry]) -> Vec<(&str, Vec<usize>)> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
         match groups.iter_mut().find(|(group, _)| *group == entry.group) {
-            Some((_, rows)) => rows.push(entry),
-            None => groups.push((&entry.group, vec![entry])),
+            Some((_, rows)) => rows.push(index),
+            None => groups.push((&entry.group, vec![index])),
         }
     }
     groups

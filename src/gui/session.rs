@@ -220,12 +220,18 @@ fn grid(
     let time = ui.input(|input| input.time);
     let primary_down = ui.input(|input| input.pointer.primary_down());
     let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    // The routing scan of each track once for each frame, not once for each slot.
+    let shown: Vec<&TrackModel> = project
+        .tracks()
+        .iter()
+        .filter(|t| !project.is_hidden(t.id))
+        .collect();
     egui::Grid::new("session_grid")
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
             ui.label(RichText::new("Scenes").strong());
             for (index, track) in project.tracks().iter().enumerate() {
-                if project.is_hidden(track.id) {
+                if !shown.iter().any(|t| t.id == track.id) {
                     continue;
                 }
                 let is_selected = selected == Some(track.id);
@@ -239,8 +245,18 @@ fn grid(
 
             for (scene, scene_model) in project.scenes().iter().enumerate() {
                 scene_cell(ui, controller, scene, scene_model, time, state, actions);
-                for track in project.tracks().iter().filter(|t| !project.is_hidden(t.id)) {
+                for &track in &shown {
                     let cell = (track.id, scene);
+                    // A slot out of view keeps its place and skips its
+                    // texts and widgets: a big grid costs only what shows.
+                    let place =
+                        egui::Rect::from_min_size(ui.cursor().min, vec2(CELL_WIDTH, CELL_HEIGHT));
+                    if !ui.is_rect_visible(place) && state.held != Some(cell) {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(CELL_WIDTH, CELL_HEIGHT), Sense::hover());
+                        state.slot_rects.push((rect, track.id, scene));
+                        continue;
+                    }
                     let (press, rect) =
                         slot_cell(ui, controller, track, scene, time, state, actions);
                     if press.is_pointer_button_down_on() && primary_down {
@@ -271,7 +287,7 @@ fn grid(
 
             if !project.scenes().is_empty() {
                 ui.label("Stop clip");
-                for track in project.tracks().iter().filter(|t| !project.is_hidden(t.id)) {
+                for &track in &shown {
                     if ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
                         .hint("Stop the session clip of this track at the next grid step")
@@ -826,7 +842,7 @@ fn slot_cell(
                             )
                         })
                         .unwrap_or_default();
-                    let name = name.hint(slot_hover(slot, slot_state, render));
+                    let name = name.hint_with(|| slot_hover(slot, slot_state, render));
                     if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
                         let pads = controller.pad_notes(track);
                         let picture = Rect::from_min_max(
@@ -1378,7 +1394,7 @@ fn follow_editor(
             ui.horizontal(|ui| {
                 changed |= ui
                     .checkbox(&mut value.linked, "Linked")
-                    .hint(format!("The time is {linked_text}"))
+                    .hint_with(|| format!("The time is {linked_text}"))
                     .changed();
                 ui.add_enabled_ui(!value.linked, |ui| {
                     changed |= follow_time(ui, &mut value.time, signature);

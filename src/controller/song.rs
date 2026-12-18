@@ -223,7 +223,7 @@ impl Controller {
         signature: TimeSignature,
     ) -> Result<usize, String> {
         // The change starts on a bar line of the signature before it.
-        let state = self.tempo_timeline(48_000.0).state_at(tick.max(0.0));
+        let state = self.tempo_timeline_48k().state_at(tick.max(0.0));
         let bar = f64::from(state.signature.ticks_per_bar());
         let tick =
             state.bar_origin + ((tick.max(0.0) - state.bar_origin) / bar - 1e-9).ceil() * bar;
@@ -266,8 +266,7 @@ impl Controller {
 
     /// Give the tempo (BPM) at the play position.
     pub fn tempo_at_position(&self) -> f64 {
-        self.tempo_timeline(48_000.0)
-            .tempo_at(self.settings.position)
+        self.tempo_timeline_48k().tempo_at(self.settings.position)
     }
 
     fn tempo_point(&self, index: usize) -> Result<TempoPoint, String> {

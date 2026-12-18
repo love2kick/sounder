@@ -17,8 +17,8 @@ use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, LoopRange};
 use sounder_io::import::ImportOptions;
 use sounder_model::{
-    ClipModel, KeyMapping, LoadedProject, MidiMapping, Project, ProjectFile, SlotClip,
-    TimelineContent, TransportFile, project_file::write_atomic,
+    ClipModel, LoadedProject, Project, ProjectFile, SlotClip, TimelineContent, TransportFile,
+    project_file::write_atomic,
 };
 
 use super::{Controller, ImportKind, NoticeKind};
@@ -40,9 +40,9 @@ struct DocumentKey {
     /// The revision of the project (see [`Project::revision`]).
     revision: u64,
     transport: TransportFile,
-    midi_map: Vec<MidiMapping>,
-    key_map: Vec<KeyMapping>,
-    path: Option<PathBuf>,
+    /// A hash of the MIDI and key mappings and of the file path: the window
+    /// asks for the key in each frame, and a hash needs no copy of them.
+    mappings: u64,
 }
 
 /// The name of a project without a file.
@@ -180,12 +180,15 @@ impl Controller {
 
     /// Give the key of the current project file text.
     fn document_key(&self) -> DocumentKey {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.learn.map.hash(&mut hasher);
+        self.learn.keys.hash(&mut hasher);
+        self.file.path.hash(&mut hasher);
         DocumentKey {
             revision: self.project.revision(),
             transport: transport_file(&self.settings),
-            midi_map: self.midi_map(),
-            key_map: self.key_map(),
-            path: self.file.path.clone(),
+            mappings: hasher.finish(),
         }
     }
 

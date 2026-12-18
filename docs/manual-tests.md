@@ -1529,6 +1529,33 @@ without delay.
 
 Result: date ____ · pass / fail · note ____
 
+### A-012 Window cost while stopped and while playing
+
+Source: phases 68, 82.
+
+Done by: automatic in part. `a_stopped_engine_wakes_the_window_only_for_news` and
+`a_wake_asks_the_window_for_a_frame` check the wake signal. A person checks the window
+on a real audio device.
+
+1. Start Sounder with `SOUNDER_FRAME_STATS=5` on a real audio device. Open the demo. Keep
+   the pointer out of the window.
+2. Wait 20 s in the Session view, the Arrangement view and the Mixer with the transport
+   stopped. Read the "Frame times" lines of the log and the window thread of Sounder in
+   `top -H` (the thread with the name `sounder`).
+3. Play the demo for 15 s in each view and read the same values.
+4. Stop the transport. Watch the meters of the Mixer.
+5. With the transport stopped, play notes on a MIDI keyboard or click a drum pad. Move a
+   mapped MIDI controller. Let an agent call a tool.
+6. Open the stress project of the v5.6 review (64 tracks, 192 clips) and do steps 2 and 3.
+
+Expected: in step 2 the log shows 0.5 frames a second (one frame each 2 s) and the window
+thread uses 0.1 % of a core or less. In step 3 the log shows about 30 frames a second. In
+step 4 the meters fall to zero in about 1.5 s, then the frames stop. In step 5 the
+instrument light, the meters, the mapped knob and the agent panel react at once (within
+0.1 s). Step 6 gives the same frame rates.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

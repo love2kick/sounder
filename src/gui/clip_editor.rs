@@ -421,6 +421,9 @@ pub struct ClipEditorUi {
     loop_start_drag: Option<f64>,
     /// Tells if the notes of the clips of the other tracks show in grey.
     other_tracks: bool,
+    /// The ghost notes of the last frame and what they depend on: the clip,
+    /// the project revision and the two ghost switches.
+    ghost_cache: Option<(GhostKey, std::sync::Arc<Vec<Ghost>>)>,
     /// Tells if new notes snap to the scale.
     scale_snap: bool,
     /// A quantize that the command palette asks for: it runs in the next frame.
@@ -504,6 +507,7 @@ impl Default for ClipEditorUi {
             step_chord: Vec::new(),
             loop_start_drag: None,
             other_tracks: false,
+            ghost_cache: None,
             scale_snap: false,
             quantize_request: false,
             message: None,
@@ -842,13 +846,7 @@ pub fn show(
         (ClipRef::Timeline(id), Some((_, midi))) => controller
             .project()
             .clip(id)
-            .map(|(_, c)| {
-                Meter::of(
-                    &controller.tempo_timeline(48_000.0),
-                    c.start(),
-                    midi.length(),
-                )
-            })
+            .map(|(_, c)| Meter::of(&controller.tempo_timeline_48k(), c.start(), midi.length()))
             .unwrap_or_default(),
         _ => Meter::default(),
     };
@@ -1006,7 +1004,27 @@ pub fn show(
             ruler(
                 ui, ruler_rect, &grid.axis, midi, signature, state, clip, actions,
             );
-            let ghosts = ghost_notes(controller, clip, midi, state.ghosts, state.other_tracks);
+            // The notes of all other clips change only with the project.
+            let key = (
+                clip,
+                controller.project().revision(),
+                state.ghosts,
+                state.other_tracks,
+            );
+            let ghosts = match &state.ghost_cache {
+                Some((cached, ghosts)) if *cached == key => std::sync::Arc::clone(ghosts),
+                _ => {
+                    let ghosts = std::sync::Arc::new(ghost_notes(
+                        controller,
+                        clip,
+                        midi,
+                        state.ghosts,
+                        state.other_tracks,
+                    ));
+                    state.ghost_cache = Some((key, std::sync::Arc::clone(&ghosts)));
+                    ghosts
+                }
+            };
             lane_edge(ui, grid_rect, lane_rect, state, lane_height);
             let mut pressed = None;
             note_area(
@@ -1827,6 +1845,9 @@ fn place_ghosts(
 /// content of the edited clip, its clip, and `true` if the clip is on another track.
 type Ghost = (Note, ClipRef, bool);
 
+/// The key of the cached ghost notes: the clip, the project revision and the two ghost switches.
+type GhostKey = (ClipRef, u64, bool, bool);
+
 /// Give the notes of the other MIDI clips, at their places in the content
 /// of `clip`. With `same_track`, the clips of the track of `clip`: a
 /// timeline clip gets the notes of the other timeline clips that it
@@ -2375,14 +2396,16 @@ fn note_response(
         String::new()
     };
     ui.interact(hit, Id::unique(("note", index)), Sense::click_and_drag())
-        .hint(format!(
-            "{} ({}), velocity {}{chance}, at {}. Drag: move (Shift: one axis, Ctrl: copy). \
+        .hint_with(|| {
+            format!(
+                "{} ({}), velocity {}{chance}, at {}. Drag: move (Shift: one axis, Ctrl: copy). \
              Ends: start and length. Alt+drag: velocity. Right-click: menu.",
-            note_name(note.pitch),
-            note.pitch,
-            note.velocity,
-            MusicalPosition::from_ticks(note.start, signature)
-        ))
+                note_name(note.pitch),
+                note.pitch,
+                note.velocity,
+                MusicalPosition::from_ticks(note.start, signature)
+            )
+        })
 }
 
 /// Give the drag after a pointer move to `pointer`. `step` is the snap step.
@@ -2911,11 +2934,13 @@ fn value_lane(
             actions.push(Action::SetNotes(clip, notes, field.name().into()));
         }
     }
-    response.hint(format!(
-        "{}: drag a bar to set the value of the note and of the selected notes. \
+    response.hint_with(|| {
+        format!(
+            "{}: drag a bar to set the value of the note and of the selected notes. \
          Drag on an empty place to draw a line (Shift: only the selected notes).",
-        field.name()
-    ));
+            field.name()
+        )
+    });
 }
 
 /// The top edge of the lane under the notes: a drag changes the lane height.

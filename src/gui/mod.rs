@@ -53,6 +53,7 @@ mod synth_panel;
 mod tools;
 mod transport;
 mod ui_driver;
+mod wake_watch;
 mod warp_view;
 #[cfg(test)]
 mod window_tests;
@@ -92,8 +93,10 @@ use shortcuts::Shortcut;
 /// The frame time when something moves: 60 frames per second.
 const ACTIVE_FRAME: Duration = Duration::from_millis(16);
 
-/// The frame time when nothing moves. The controller still checks the device and the imports.
-const IDLE_FRAME: Duration = Duration::from_millis(250);
+/// The frame time when nothing moves: the controller checks the default
+/// output device and the plugins. A note, a meter or a recording wakes the
+/// window at once through the wake signal (see [`wake_watch`]).
+const IDLE_FRAME: Duration = Duration::from_secs(2);
 
 /// The seconds that a toast with a link to a clip or an error stays.
 const TOAST_SECONDS: f64 = 8.0;
@@ -416,6 +419,9 @@ struct SounderApp {
     agents: agents::AgentsUi,
     /// The window with all parameters of a plugin.
     plugin_params: plugin_params::PluginParamsUi,
+    /// The thread that wakes the window for the news of the engine, or
+    /// `None` before the first frame.
+    wake_watch: Option<wake_watch::WakeWatch>,
 }
 
 impl SounderApp {
@@ -478,6 +484,7 @@ impl SounderApp {
             last_ui: Duration::ZERO,
             agents,
             plugin_params: plugin_params::PluginParamsUi::default(),
+            wake_watch: None,
         }
     }
 
@@ -608,7 +615,7 @@ impl SounderApp {
                     ] {
                         if ui
                             .selectable_label(tab == value, text)
-                            .hint(format!("{hint}. Shift+Tab switches."))
+                            .hint_with(|| format!("{hint}. Shift+Tab switches."))
                             .clicked()
                         {
                             actions.push(Action::ShowDetail(value));
@@ -620,10 +627,12 @@ impl SounderApp {
                 for (text, value) in PANEL_HEIGHTS.iter().rev() {
                     if ui
                         .selectable_label((height - value).abs() < 2.0, *text)
-                        .hint(format!(
-                            "Make the detail area {value:.0} points high. \
+                        .hint_with(|| {
+                            format!(
+                                "Make the detail area {value:.0} points high. \
                              A double-click on its top border gives {DEFAULT_PANEL_HEIGHT:.0}."
-                        ))
+                            )
+                        })
                         .clicked()
                     {
                         self.set_panel_height(ui.ctx(), *value);
@@ -1283,7 +1292,10 @@ impl SounderApp {
             )
             .chain([ChannelTarget::Master])
             .collect();
-        self.meters.retain(|target, _| targets.contains(target));
+        // A removed channel leaves one meter more than channels: only then the scan.
+        if self.meters.len() > targets.len() {
+            self.meters.retain(|target, _| targets.contains(target));
+        }
         for target in targets {
             let levels = controller
                 .meters()
@@ -1611,10 +1623,16 @@ impl SounderApp {
                     .block_size
                     .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
                 ui.label(audio_text(device.sample_rate, device.block_size))
-                    .hint(format!(
-                        "Audio output: {} ({}) · {} Hz · {block} · {} · {} ch",
-                        device.name, device.id, device.sample_rate, device.format, device.channels
-                    ));
+                    .hint_with(|| {
+                        format!(
+                            "Audio output: {} ({}) · {} Hz · {block} · {} · {} ch",
+                            device.name,
+                            device.id,
+                            device.sample_rate,
+                            device.format,
+                            device.channels
+                        )
+                    });
             }
             None => {
                 ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
@@ -1628,14 +1646,16 @@ impl SounderApp {
         } else {
             ui.label(text)
         };
-        label.hint(format!(
-            "The engine processing time as a part of the audio time: {} on \
+        label.hint_with(|| {
+            format!(
+                "The engine processing time as a part of the audio time: {} on \
              the audio thread, peak {}. Each worker thread: {} of the audio time. \
              At 100 % on the audio thread the output has gaps.",
-            percent(load.average),
-            percent(load.peak),
-            percent(load.workers)
-        ));
+                percent(load.average),
+                percent(load.peak),
+                percent(load.workers)
+            )
+        });
         ui.separator();
         ui.label(format!("Underruns: {}", controller.xruns()));
         let pending = controller.pending_imports();
@@ -2161,6 +2181,9 @@ impl eframe::App for SounderApp {
             let waker = ctx.clone();
             controller.set_surface_waker(std::sync::Arc::new(move || waker.request_repaint()));
         }
+        if self.wake_watch.is_none() {
+            self.wake_watch = wake_watch::WakeWatch::start(ctx.clone(), controller.wake());
+        }
         controller.note_selected_track(self.selected_track);
         controller.tick();
         for notice in controller.take_notices() {
@@ -2451,7 +2474,7 @@ impl eframe::App for SounderApp {
                 let place = view_name(self.view);
                 if ui
                     .small_button("?")
-                    .hint(format!("The keys of the {place} view (Help window)"))
+                    .hint_with(|| format!("The keys of the {place} view (Help window)"))
                     .clicked()
                 {
                     self.help.open_at(place);
@@ -2926,21 +2949,33 @@ impl eframe::App for SounderApp {
         let spinning = controller.pending_imports() > 0
             || controller.export_progress().is_some()
             || controller.warp_renders_pending() > 0;
-        let busy = controller.has_queued_actions() || self.dialog.is_some() || self.meters_move();
+        // Falling meters draw at the play frame rate: they are motion, not input.
+        let falling = self.meters_move();
+        let busy = controller.has_queued_actions() || self.dialog.is_some();
         // The paint of eframe comes after this code: the paint of the last
         // frame is the best guess for the paint of this frame.
         let ui_time = now.elapsed();
         let paint = frame.info().cpu_usage.map_or(Duration::ZERO, |cpu| {
             Duration::from_secs_f32(cpu.max(0.0)).saturating_sub(self.last_ui)
         });
-        ctx.request_repaint_after(next_frame_delay(
+        let mut delay = next_frame_delay(
             frame_time(
-                controller.settings().playing || spinning,
+                controller.settings().playing || spinning || falling,
                 busy,
                 self.settings.saved().play_frame_rate,
             ),
             ui_time + paint,
-        ));
+        );
+        // A restart of the output waits for its time, not for the next idle frame.
+        // A time in the past is a job that waits for something else (a failed
+        // restart tries again later): it asks for no frame.
+        if let Some(wait) = controller
+            .next_due()
+            .and_then(|due| due.checked_duration_since(Instant::now()))
+        {
+            delay = delay.min(wait);
+        }
+        ctx.request_repaint_after(delay);
         self.controller = Some(controller);
         self.last_ui = ui_time;
         self.frame_meter.record(now, ui_time);
