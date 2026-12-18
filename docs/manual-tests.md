@@ -1629,6 +1629,28 @@ and tempo, not one for each slot).
 
 Result: date ____ · pass / fail · note ____
 
+### A-014 CPU of a project with many synths
+
+Source: phase 85 (D86).
+
+Done by: automatic in part. `workers_park_at_once_after_the_block_ends`,
+`a_light_project_plays_on_the_audio_thread_only`, `a_heavy_project_uses_the_workers`
+and `a_track_with_a_drive_sleeps_after_its_tail` check the causes. A person checks the
+load on a real audio device.
+
+1. Open `tbm/tbm.sounder` (the song of the MCP test, 9 MIDI tracks with Synth version 2),
+   or another project with 8 or more synth tracks and drive effects.
+2. Play the song for 30 s. Read the CPU of Sounder in `top` (all threads together).
+3. Stop. Wait 15 s. Read the CPU again.
+4. Read the status bar: "CPU x % · workers n × y %".
+
+Expected: in step 2 Sounder uses less than one core (the program measured 54 % with
+`alsa:null`, before phase 85 the user saw 200 %). In step 3 Sounder uses under 5 %. In
+step 4 the workers show 0 % while the song is light, and a load when the block load goes
+over half of the block.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

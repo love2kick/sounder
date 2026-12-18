@@ -32,6 +32,13 @@ use crate::transport::{LoopRange, Transport};
 use crate::workers::WorkerPool;
 
 /// The number of nanoseconds in one second.
+/// The load of a block (all threads, as a part of the block time) over which
+/// the tracks use the worker pool.
+const POOL_ON_LOAD: f32 = 0.5;
+
+/// The load of a block under which the tracks go back to the audio thread.
+const POOL_OFF_LOAD: f32 = 0.3;
+
 const NANOS_PER_SECOND: f64 = 1.0e9;
 
 /// The lowest tone frequency in Hz.
@@ -522,6 +529,12 @@ pub struct Engine {
     block_mix: Box<[(f32, f32)]>,
     /// The worker threads for the tracks, or `None` for one thread.
     pool: Option<Arc<WorkerPool>>,
+    /// Tell if the tracks use the pool now. A light project plays on the
+    /// audio thread only: the workers would spin for no gain.
+    pool_on: bool,
+    /// The block loads that turn the pool on and off: [`POOL_ON_LOAD`] and
+    /// [`POOL_OFF_LOAD`]. Tests change them.
+    pool_marks: (f32, f32),
     scenes: ScenePlayer,
     commands: Consumer<Command>,
     status: Producer<Status>,
@@ -618,6 +631,8 @@ impl Engine {
             block_mono: vec![0.0; MAX_BLOCK].into_boxed_slice(),
             block_mix: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
             pool: None,
+            pool_on: false,
+            pool_marks: (POOL_ON_LOAD, POOL_OFF_LOAD),
             scenes: ScenePlayer::default(),
             commands: command_rx,
             status: status_tx,
@@ -661,6 +676,18 @@ impl Engine {
         self.pool = pool;
     }
 
+    /// Turn the worker pool on or off from the load of the last block (the
+    /// time of the audio thread and the workers as a part of the block). The
+    /// pool turns on over [`POOL_ON_LOAD`] and off under [`POOL_OFF_LOAD`].
+    fn choose_pool(&mut self, load: f32) {
+        let (on, off) = self.pool_marks;
+        if self.pool_on && load < off {
+            self.pool_on = false;
+        } else if !self.pool_on && load > on {
+            self.pool_on = true;
+        }
+    }
+
     /// Turn the output limiter on or off. It is on by default.
     ///
     /// The offline render of stems turns it off: then the sum of the stems
@@ -700,7 +727,7 @@ impl Engine {
         // The audio callback, the offline render and the tests all come here:
         // flush-to-zero is on for each thread that runs the graph.
         sounder_core::denormal::flush_denormals();
-        if let Some(pool) = &self.pool {
+        if let Some(pool) = self.pool.as_deref().filter(|_| self.pool_on) {
             // The workers wake while this thread reads the commands and the
             // MIDI input: the first job of the block then finds them awake.
             pool.wake();
@@ -800,7 +827,7 @@ impl Engine {
                 &input,
                 &mut self.block_mix[..count],
                 &mut self.midi_output,
-                self.pool.as_deref(),
+                self.pool.as_deref().filter(|_| self.pool_on),
             );
             let playing = self.block_transports[0].playing && !scrubbing;
             if playing {
@@ -864,12 +891,25 @@ impl Engine {
         } else {
             0.0
         };
-        let worker_load = match &self.pool {
+        let pool = self.pool.as_deref().filter(|_| self.pool_on);
+        if let Some(pool) = pool {
+            // No job comes before the next block: the idle workers park now
+            // instead of spinning, so they cost no CPU between the blocks.
+            pool.rest();
+        }
+        let worker_load = match pool {
             Some(pool) if pool.workers() > 0 && block_nanos > 0.0 => {
                 (pool.take_busy_nanos() as f64 / (block_nanos * pool.workers() as f64)) as f32
             }
             _ => 0.0,
         };
+        if self.pool.is_some() && block_nanos > 0.0 {
+            // The work of all threads as a part of the block decides the next
+            // block. The wait of this thread for the workers is not work.
+            let waited = pool.map_or(0, WorkerPool::take_wait_nanos) as f64 / block_nanos;
+            let workers = pool.map_or(0, WorkerPool::workers) as f32;
+            self.choose_pool(load - waited as f32 + worker_load * workers);
+        }
 
         let block_playing = self.transport.is_playing() && self.scrub_frames == 0;
         // While the transport stops, the window draws no frame of its own: a
@@ -3148,6 +3188,71 @@ mod tests {
         // The clip stops, the reverb of the track goes on.
         assert!(peak_of_blocks(&mut engine, 500, 10) > 1e-3);
         assert!(peak_of_blocks(&mut engine, 600, 30) > 1e-5);
+    }
+
+    #[test]
+    fn a_light_project_plays_on_the_audio_thread_only() {
+        // D86: the workers spin while the audio thread works. A project that
+        // needs a small part of the block gets no gain from them, only cost.
+        // Tracks without an instrument cost little also in a debug build.
+        let mut project = sounder_model::Project::new();
+        for name in ["one", "two", "three"] {
+            project.add_midi_track(name, None);
+        }
+        let pool = Arc::new(crate::WorkerPool::new(2).unwrap());
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        engine.set_worker_pool(Some(Arc::clone(&pool)));
+        // The marks of a light project: the block time of a debug build on a
+        // busy test machine is not a stable load, so the test sets the marks.
+        engine.pool_marks = (f32::INFINITY, f32::INFINITY);
+        handle.send(Command::Play).unwrap();
+        peak_of_blocks(&mut engine, 0, 100);
+        assert_eq!(pool.take_jobs(), 0);
+        // Over the high mark the tracks use the workers.
+        engine.pool_marks = (-1.0, -2.0);
+        peak_of_blocks(&mut engine, 1_000, 10);
+        assert!(pool.take_jobs() > 0);
+    }
+
+    #[test]
+    fn a_heavy_project_uses_the_workers() {
+        let mut engine = Engine::new(SAMPLE_RATE, &silent_settings()).0;
+        // The load of a block over the high mark turns the pool on, and a
+        // load under the low mark turns it off again.
+        assert!(!engine.pool_on);
+        engine.choose_pool(0.6);
+        assert!(engine.pool_on);
+        engine.choose_pool(0.4);
+        assert!(engine.pool_on);
+        engine.choose_pool(0.2);
+        assert!(!engine.pool_on);
+    }
+
+    #[test]
+    fn a_track_with_a_drive_sleeps_after_its_tail() {
+        // D86: the filters of a drive decay to a tiny constant (about -230 dB),
+        // not to an exact zero, so the track never slept after a stop.
+        let mut project = synth_project();
+        let params = sounder_dsp::param::defaults(&sounder_dsp::effects::overdrive::PARAMS);
+        project
+            .add_device(
+                ChannelTarget::Track(TrackId(1)),
+                sounder_model::DeviceKind::Overdrive,
+                params,
+            )
+            .unwrap();
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_limiter_enabled(false);
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle
+            .send(Command::TrackNote(TrackId(1), 48, 120))
+            .unwrap();
+        assert!(peak_of_blocks(&mut engine, 0, 50) > 1e-3);
+        handle.send(Command::TrackNote(TrackId(1), 48, 0)).unwrap();
+        peak_of_blocks(&mut engine, 500, 1_000);
+        // Ten seconds later the track sleeps: its output is an exact zero.
+        assert_eq!(peak_of_blocks(&mut engine, 10_500, 50), 0.0);
     }
 
     #[test]

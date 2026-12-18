@@ -183,7 +183,14 @@ mod linux {
         let connection = connection()?;
         let mut limited = LIMIT.lock().map_err(|_| "RTKit lock poisoned".to_owned())?;
         if !*limited {
-            set_time_limit(property(connection, "RTTimeUSecMax")?)?;
+            let micros = property(connection, "RTTimeUSecMax")?;
+            set_time_limit(micros)?;
+            tracing::info!(
+                limit_ms = micros / 1000,
+                "RTKit gives real-time priority with a CPU limit: a real-time thread \
+                 that runs half of this time without a pause gets its normal priority back, \
+                 and the system stops the process at the full time"
+            );
             *limited = true;
         }
         let max = i32::try_from(property(connection, "MaxRealtimePriority")?).unwrap_or(PRIORITY);

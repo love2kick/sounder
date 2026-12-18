@@ -1365,6 +1365,16 @@ impl Controller {
         if self.realtime.demoted {
             return;
         }
+        if self
+            .audio
+            .as_ref()
+            .is_some_and(|a| a.output.device().has_no_clock())
+        {
+            // D87: a device without a clock (alsa:null) gets its pauses from
+            // the stream itself. Real-time priority gives it nothing, and a
+            // real-time thread without pauses meets the CPU limit of RTKit.
+            return;
+        }
         let Some(thread) = self.audio.as_ref().and_then(|a| a.output.audio_thread_id()) else {
             return;
         };

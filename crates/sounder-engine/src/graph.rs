@@ -2096,6 +2096,16 @@ fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
     tracks[index].instrument = instrument;
 }
 
+/// The level under which a frame counts as silence for the sleep of a track or
+/// a chain: -140 dBFS. The filters of a drive or a compressor decay to a tiny
+/// constant, not to an exact zero, so an exact test kept the tracks awake.
+const QUIET_LEVEL: f32 = 1e-7;
+
+/// Tell if both sides of a frame are under [`QUIET_LEVEL`].
+fn is_quiet(frame: (f32, f32)) -> bool {
+    frame.0.abs() <= QUIET_LEVEL && frame.1.abs() <= QUIET_LEVEL
+}
+
 /// Process `block` through the device chain of a return track or the master,
 /// or skip it while the chain sleeps. Give the new count of quiet frames.
 ///
@@ -2108,7 +2118,7 @@ fn run_or_sleep(
     may_sleep: bool,
     quiet_frames: usize,
 ) -> usize {
-    let silent = |block: &[(f32, f32)]| block.iter().all(|f| f.0 == 0.0 && f.1 == 0.0);
+    let silent = |block: &[(f32, f32)]| block.iter().all(|&f| is_quiet(f));
     let input_silent = silent(block);
     if may_sleep
         && input_silent
@@ -2221,8 +2231,8 @@ impl TrackNode {
             }
             start = end;
         }
-        let silent = |frames: &[(f32, f32)]| frames.iter().all(|f| f.0 == 0.0 && f.1 == 0.0);
-        if self.source_peak == 0.0
+        let silent = |frames: &[(f32, f32)]| frames.iter().all(|&f| is_quiet(f));
+        if self.source_peak <= QUIET_LEVEL
             && silent(&self.chain[..frames])
             && silent(&self.direct_out[..frames])
             && silent(&self.send_out[..frames * context.returns])

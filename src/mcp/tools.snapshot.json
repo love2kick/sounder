@@ -642,7 +642,7 @@
   },
   {
     "name": "device_add",
-    "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices.",
+    "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

@@ -498,8 +498,15 @@ and these connections make a graph without loops:
    - The audio thread publishes a job with one atomic word (generation and
      next track). Workers and the audio thread claim tracks with a
      compare-and-swap. A claim of an old generation fails.
-   - An idle worker spins for 0.5 ms, then parks. The audio thread wakes it
-     with `unpark` (a system call that does not block).
+   - An idle worker spins for 0.1 ms, then parks. At the end of each block
+     the audio thread calls `WorkerPool::rest`: the idle workers then park
+     at once, because no job comes before the next block. The audio thread
+     wakes them with `unpark` (a system call that does not block).
+   - The engine uses the pool only for a heavy project: the load of a block
+     (the work of all threads as a part of the block time) over 50 % turns
+     the pool on, and a load under 30 % turns it off. A light project plays
+     on the audio thread only: spinning workers cost CPU and give nothing
+     there (phase 85, D86).
    - A track with a CLAP plugin always runs on the audio thread.
 5. The mix in step 3 has the same order of operations with and without
    workers. Thus the output is the same to the bit (a test checks this).
@@ -568,6 +575,9 @@ and the other samples differ by less than 1e-7.
   track with a modulator, a plugin, a rack, a loudness meter or a scope does
   not sleep. A pad click, a note of the piano roll, MIDI input, an input that
   the track monitors and the transport start wake it in the same block.
+  "Silence" is a level under -140 dBFS: the filters of a drive, a saturator
+  or a compressor decay to a tiny constant (about -230 dBFS), not to an
+  exact zero, and an exact test kept those tracks awake (phase 85, D86).
 - **No work without a voice.** Synth version 2 skips its voices while no
   voice sounds, and a device scans its parameter ramps only while a ramp
   moves. The EQ, the compressor, the sampler and the test tone keep their

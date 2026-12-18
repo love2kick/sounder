@@ -2855,7 +2855,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Input device (recording) | The audio input for the arrangement recording.                 |
 | MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
 | Theme                    | Dark or light.                                                  |
-| Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. |
+| Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. Sounder uses the workers only while the project needs more than half of each block, so a light project costs one core at most. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |

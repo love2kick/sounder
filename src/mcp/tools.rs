@@ -877,7 +877,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<DeviceAddArgs>(
             "device_add",
-            "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices.",
+            "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20).",
         ),
         tool::<DeviceArgs>("device_remove", "Remove a device."),
         tool::<DeviceArgs>("device_bypass", "Turn the bypass of a device on or off."),

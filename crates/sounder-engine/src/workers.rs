@@ -14,7 +14,9 @@
 //!    task. The audio thread waits until all tasks are done. After a panic on
 //!    a worker, the audio thread does all tasks of later jobs itself.
 //!
-//! A worker spins for [`SPIN_TIME`] after its last task, then parks. The audio
+//! A worker spins for [`SPIN_TIME`] after its last task, then parks. At the end
+//! of a block the audio thread calls [`WorkerPool::rest`]: the idle workers then
+//! park at once, because no job comes before the next block. The audio
 //! thread wakes a parked worker with `unpark`: a system call that does not
 //! block. The pool never allocates and never locks after the start.
 
@@ -24,7 +26,7 @@ use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 /// The time that an idle worker spins before it parks.
-const SPIN_TIME: Duration = Duration::from_micros(500);
+const SPIN_TIME: Duration = Duration::from_micros(100);
 
 /// The longest time that a worker runs without a sleep. A worker with
 /// real-time priority must sleep now and then: the system stops a process
@@ -67,6 +69,16 @@ struct Shared {
     /// The time in nanoseconds that each worker spent on jobs since the last
     /// [`WorkerPool::take_busy_nanos`].
     busy: Box<[AtomicU64]>,
+    /// The number of jobs since the last [`WorkerPool::take_jobs`].
+    jobs: AtomicU64,
+    /// The time in nanoseconds that the calling thread waited for the
+    /// workers since the last [`WorkerPool::take_wait_nanos`].
+    wait: AtomicU64,
+    /// The time that an idle worker spins before it parks.
+    spin: Duration,
+    /// Tells the workers that the block ended: no job comes before the next
+    /// [`WorkerPool::wake`], so an idle worker parks at once.
+    resting: AtomicBool,
 }
 
 /// The worker pool. Share it with `Arc<WorkerPool>`: the last owner stops the threads.
@@ -114,6 +126,16 @@ impl WorkerPool {
         workers: usize,
         start: fn(usize) -> Result<(), String>,
     ) -> std::io::Result<Self> {
+        Self::with_spin(workers, start, SPIN_TIME)
+    }
+
+    /// Start a pool like [`WorkerPool::with_start`], with `spin` as the time
+    /// that an idle worker spins before it parks.
+    fn with_spin(
+        workers: usize,
+        start: fn(usize) -> Result<(), String>,
+        spin: Duration,
+    ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             claim: AtomicU64::new(0),
             count: AtomicUsize::new(0),
@@ -124,6 +146,10 @@ impl WorkerPool {
             parked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             broken: AtomicBool::new(false),
             busy: (0..workers).map(|_| AtomicU64::new(0)).collect(),
+            jobs: AtomicU64::new(0),
+            wait: AtomicU64::new(0),
+            spin,
+            resting: AtomicBool::new(false),
         });
         let (started, results) = mpsc::channel();
         let mut threads = Vec::with_capacity(workers);
@@ -180,6 +206,7 @@ impl WorkerPool {
     /// [`SPIN_TIME`] and park again if no job comes. Real-time safe: `unpark`
     /// does not block.
     pub fn wake(&self) {
+        self.shared.resting.store(false, Ordering::Release);
         if self.shared.broken.load(Ordering::Relaxed) {
             return;
         }
@@ -188,6 +215,24 @@ impl WorkerPool {
                 handle.unpark();
             }
         }
+    }
+
+    /// Give the number of jobs since the last call, and start the count again.
+    pub fn take_jobs(&self) -> u64 {
+        self.shared.jobs.swap(0, Ordering::Relaxed)
+    }
+
+    /// Give the time in nanoseconds that the calling thread waited for the
+    /// workers at the end of the jobs since the last call, and start again.
+    pub fn take_wait_nanos(&self) -> u64 {
+        self.shared.wait.swap(0, Ordering::Relaxed)
+    }
+
+    /// Tell the workers that the block ended. An idle worker then parks at
+    /// once instead of spinning for the spin time: no job comes before the
+    /// next [`WorkerPool::wake`]. Real-time safe: one atomic store.
+    pub fn rest(&self) {
+        self.shared.resting.store(true, Ordering::Release);
     }
 
     /// Run tasks `0..count` on the workers and on the calling thread. Return
@@ -214,6 +259,8 @@ impl WorkerPool {
         let generation = (self.generation.load(Ordering::Relaxed) + 1) & INDEX_MASK;
         let generation = generation.max(1);
         self.generation.store(generation, Ordering::Relaxed);
+        shared.jobs.fetch_add(1, Ordering::Relaxed);
+        shared.resting.store(false, Ordering::Relaxed);
         shared.done.store(0, Ordering::Relaxed);
         shared.count.store(count, Ordering::Relaxed);
         shared.data.store(data, Ordering::Relaxed);
@@ -232,6 +279,7 @@ impl WorkerPool {
 
         // SAFETY: the caller guarantees the job contract.
         unsafe { work(shared, generation) };
+        let waited = Instant::now();
         let mut spins = 0_u32;
         while shared.done.load(Ordering::Acquire) < count {
             // A worker runs a task that it claimed. Wait for it.
@@ -242,6 +290,8 @@ impl WorkerPool {
                 std::hint::spin_loop();
             }
         }
+        let nanos = waited.elapsed().as_nanos() as u64;
+        shared.wait.fetch_add(nanos, Ordering::Relaxed);
     }
 }
 
@@ -329,7 +379,7 @@ fn worker_loop(shared: &Shared, index: usize) {
             shared.busy[index].fetch_add(nanos, Ordering::Relaxed);
             continue;
         }
-        if idle_since.elapsed() < SPIN_TIME {
+        if idle_since.elapsed() < shared.spin && !shared.resting.load(Ordering::Acquire) {
             std::hint::spin_loop();
             continue;
         }
@@ -454,6 +504,33 @@ mod tests {
         let busy = pool.take_busy_nanos();
         assert!(busy > 0 && busy < 120 * 1_000_000, "{busy}");
         assert_eq!(pool.take_busy_nanos(), 0);
+    }
+
+    #[test]
+    fn workers_park_at_once_after_the_block_ends() {
+        // D86: a worker spun for the spin time after each block, so three
+        // workers kept two cores busy with a project that has little work.
+        let pool = WorkerPool::with_spin(2, |_| Ok(()), Duration::from_secs(2)).unwrap();
+        let mut counters = vec![0_u32; 8];
+        pool.wake();
+        let data = counters.as_mut_ptr().cast::<()>();
+        // SAFETY: as above.
+        unsafe { pool.run(counters.len(), data, increment) };
+        pool.rest();
+        let start = Instant::now();
+        while !pool.shared.parked.iter().all(|p| p.load(Ordering::SeqCst)) {
+            assert!(
+                start.elapsed() < Duration::from_millis(500),
+                "the workers still spin"
+            );
+            thread::sleep(Duration::from_micros(100));
+        }
+        // A new block wakes them again and the jobs work.
+        pool.wake();
+        let data = counters.as_mut_ptr().cast::<()>();
+        // SAFETY: as above.
+        unsafe { pool.run(counters.len(), data, increment) };
+        assert!(counters.iter().all(|&c| c == 2));
     }
 
     #[test]

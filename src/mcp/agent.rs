@@ -363,7 +363,7 @@ impl Agent {
             .catalog(c)
             .entries
             .iter()
-            .filter(|e| category.is_none_or(|k| e.category == k))
+            .filter(|e| category.is_none_or(|k| in_category(e, k)))
             .filter(|e| e.matches(&args.query))
             .take(limit)
             .map(|e| {
@@ -394,6 +394,20 @@ impl Agent {
         let place = device_place(&args)?;
         let before = all_devices(c);
         let tracks_before: Vec<TrackId> = c.project().tracks().iter().map(|t| t.id).collect();
+        // A preset changes the values of a device that exists: keep them to
+        // tell the agent what changed.
+        let preset_owner = match (&item, args.replace_device, args.track) {
+            (browser::BrowserItem::Preset { .. }, Some(device), _) => {
+                Some(ParamOwner::Device(DeviceId(device)))
+            }
+            (browser::BrowserItem::Preset { .. }, None, Some(track))
+                if args.scene.is_none() && args.pad.is_none() =>
+            {
+                Some(ParamOwner::Instrument(TrackId(track)))
+            }
+            _ => None,
+        };
+        let values_before = preset_owner.and_then(|owner| params_of(c, owner).ok());
         c.use_item(&item, place)?;
         let devices: Vec<Value> = all_devices(c)
             .into_iter()
@@ -408,7 +422,15 @@ impl Agent {
             .filter(|id| !tracks_before.contains(id))
             .map(|id| id.0)
             .collect();
-        Ok(json!({ "new_devices": devices, "new_tracks": new_tracks }))
+        let mut answer = json!({ "new_devices": devices, "new_tracks": new_tracks });
+        if let (browser::BrowserItem::Preset { path, .. }, Some(owner), Some((infos, old))) =
+            (&item, preset_owner, values_before)
+            && let Ok((_, new)) = params_of(c, owner)
+            && devices.is_empty()
+        {
+            answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+        }
+        Ok(answer)
     }
 
     /// Prepare a render: check the input and give the task for a worker thread.
@@ -1557,6 +1579,56 @@ fn param_owner(device: Option<u32>, track: Option<u32>) -> Result<ParamOwner, St
     }
 }
 
+/// The most changed parameters that the answer of a preset lists.
+const MAX_PRESET_CHANGES: usize = 20;
+
+/// Give the answer part of a preset that went into the device `owner`: the
+/// preset name, the device and the parameters that changed (old and new
+/// text, at most [`MAX_PRESET_CHANGES`]).
+fn preset_answer(
+    c: &Controller,
+    owner: ParamOwner,
+    path: &Path,
+    infos: &[ParamInfo],
+    old: &[f32],
+    new: &[f32],
+) -> Value {
+    let changed: Vec<Value> = infos
+        .iter()
+        .zip(old.iter().zip(new))
+        .filter(|(info, (a, b))| info.format(**a) != info.format(**b))
+        .map(|(info, (a, b))| json!({ "param": info.name, "old": info.format(*a), "new": info.format(*b) }))
+        .collect();
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut answer = json!({
+        "name": name,
+        "changed_count": changed.len(),
+        "changed": changed.into_iter().take(MAX_PRESET_CHANGES).collect::<Vec<_>>(),
+    });
+    match owner {
+        ParamOwner::Instrument(track) => {
+            answer["track"] = json!(track.0);
+            answer["device"] = json!(
+                c.project()
+                    .track(track)
+                    .and_then(|t| t.instrument.as_ref())
+                    .map_or_else(String::new, |i| match &i.plugin {
+                        Some(plugin) => plugin.name.clone(),
+                        None => browser::instrument_name(i.kind).to_owned(),
+                    })
+            );
+        }
+        ParamOwner::Device(id) => {
+            answer["device_id"] = json!(id.0);
+            answer["device"] = json!(c.project().device(id).map_or("", |d| d.kind.name()));
+        }
+    }
+    answer
+}
+
 /// Give the parameter descriptions and the values of an owner.
 fn params_of(
     c: &Controller,
@@ -1849,11 +1921,73 @@ fn check_render_length(
     Ok(())
 }
 
+/// Tell if a browser entry is in a category of `browser_search`. The category
+/// `plugins` also gives the plugin instruments that the browser shows with the
+/// built-in instruments (the Sounder synths).
+fn in_category(entry: &browser::Entry, category: Category) -> bool {
+    entry.category == category
+        || (category == Category::Plugins && entry.item.key().starts_with("plugin:"))
+}
+
 #[cfg(test)]
 mod tests {
     use sounder_model::InstrumentKind;
 
     use super::*;
+
+    #[test]
+    fn a_preset_on_an_instrument_names_the_device_and_the_changes() {
+        // An agent cannot hear a preset: before, `device_add` gave an empty
+        // list for a preset that went into the instrument of a track.
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let path = crate::presets::factory_root()
+            .expect("the factory presets")
+            .join("builtin.synth2/Kick.sounderpreset");
+        let key = format!("preset:{}", path.display());
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": key, "track": 1 }),
+        );
+        let Answer::Json(answer) = answer else {
+            panic!("device_add gives JSON: {answer:?}");
+        };
+        let preset = &answer.get("result").unwrap_or(&answer)["preset"];
+        assert_eq!(preset["name"], "Kick", "{answer}");
+        assert_eq!(preset["track"], 1, "{answer}");
+        assert_eq!(preset["device"], "Synth", "{answer}");
+        let changed = preset["changed"].as_array().expect("a list of changes");
+        assert!(!changed.is_empty() && changed.len() <= 20, "{answer}");
+        assert!(
+            changed
+                .iter()
+                .all(|p| p["param"].is_string() && p["old"] != p["new"])
+        );
+        assert!(preset["changed_count"].as_u64().unwrap() >= changed.len() as u64);
+    }
+
+    #[test]
+    fn the_plugins_category_gives_the_plugin_instruments_too() {
+        // D88: the Sounder synths are in the instruments of the browser, so the
+        // category `plugins` was empty.
+        let entry = browser::Entry {
+            name: "Mono".into(),
+            detail: String::new(),
+            group: "Sounder synths".into(),
+            category: Category::Instruments,
+            item: browser::BrowserItem::Instrument(crate::controller::InstrumentChoice::Plugin(
+                "org.sounder.mono".into(),
+            )),
+            tags: Vec::new(),
+            badge: "",
+        };
+        assert!(in_category(&entry, Category::Plugins));
+        assert!(in_category(&entry, Category::Instruments));
+        assert!(!in_category(&entry, Category::AudioEffects));
+    }
 
     /// Run one tool call and give its answer.
     fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {

@@ -11,6 +11,7 @@
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use assert_no_alloc::assert_no_alloc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -220,6 +221,13 @@ impl OutputDevice {
         &self.id
     }
 
+    /// Tell if the device has no clock: a null sink that takes each block at
+    /// once (for example `alsa:null`). The stream then waits for the time of
+    /// each block itself, and the audio thread gets no real-time priority.
+    pub fn has_no_clock(&self) -> bool {
+        is_clockless(&self.id, &self.name)
+    }
+
     /// The device name for people.
     pub fn name(&self) -> &str {
         &self.name
@@ -257,38 +265,80 @@ impl OutputDevice {
         let callback = Arc::new(CallbackState::default());
         let device = &self.device;
         let config = self.config;
+        let pacer = self.has_no_clock().then(|| Pacer::new(config.sample_rate));
         let stream = match self.sample_format {
-            SampleFormat::F32 => {
-                build_stream::<f32, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::F64 => {
-                build_stream::<f64, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::I8 => {
-                build_stream::<i8, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::I16 => {
-                build_stream::<i16, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
+            SampleFormat::F32 => build_stream::<f32, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::F64 => build_stream::<f64, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::I8 => build_stream::<i8, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::I16 => build_stream::<i16, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
             SampleFormat::I24 => build_stream::<cpal::I24, F>(
                 device,
                 config,
                 render,
                 error_tx,
                 Arc::clone(&callback),
+                pacer,
             ),
-            SampleFormat::I32 => {
-                build_stream::<i32, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::U8 => {
-                build_stream::<u8, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::U16 => {
-                build_stream::<u16, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
-            SampleFormat::U32 => {
-                build_stream::<u32, F>(device, config, render, error_tx, Arc::clone(&callback))
-            }
+            SampleFormat::I32 => build_stream::<i32, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::U8 => build_stream::<u8, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::U16 => build_stream::<u16, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
+            SampleFormat::U32 => build_stream::<u32, F>(
+                device,
+                config,
+                render,
+                error_tx,
+                Arc::clone(&callback),
+                pacer,
+            ),
             other => return Err(AudioError::UnsupportedFormat(other)),
         }?;
         stream.play()?;
@@ -422,6 +472,7 @@ fn build_stream<T, F>(
     mut render: F,
     mut errors: Producer<cpal::Error>,
     state: Arc<CallbackState>,
+    mut pacer: Option<Pacer>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -452,6 +503,9 @@ where
                     }
                 }
             });
+            if let Some(pacer) = &mut pacer {
+                pacer.wait(data.len() / channels);
+            }
         },
         // A full queue drops the error. The UI thread already has errors to show.
         move |error| {
@@ -461,9 +515,74 @@ where
     )
 }
 
+/// Tell if the output device with this ID and name is a null sink with no
+/// clock. Its driver takes each block at once, so the audio thread would run
+/// without a pause.
+fn is_clockless(id: &str, name: &str) -> bool {
+    id.eq_ignore_ascii_case("alsa:null") || name.eq_ignore_ascii_case("null")
+}
+
+/// The clock of a device without a clock: it waits until the time of each
+/// block has passed, so the audio thread plays in real time with pauses.
+#[derive(Debug)]
+struct Pacer {
+    sample_rate: f64,
+    /// The time at which the next block is due.
+    due: Option<Instant>,
+}
+
+impl Pacer {
+    /// The longest delay behind the due time. After a longer stop (a debugger,
+    /// a sleep of the machine) the clock starts again from now.
+    const MAX_LATE: Duration = Duration::from_millis(200);
+
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate: f64::from(sample_rate.max(1)),
+            due: None,
+        }
+    }
+
+    /// Wait until `frames` frames after the last due time. Does not allocate.
+    fn wait(&mut self, frames: usize) {
+        let now = Instant::now();
+        let start = match self.due {
+            Some(due) if now.saturating_duration_since(due) < Self::MAX_LATE => due,
+            _ => now,
+        };
+        let due = start + Duration::from_secs_f64(frames as f64 / self.sample_rate);
+        self.due = Some(due);
+        if let Some(rest) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(rest);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_null_device_has_no_clock() {
+        assert!(is_clockless("alsa:null", "Discard all samples"));
+        assert!(is_clockless("pulse:x", "null"));
+        assert!(!is_clockless("alsa:default", "Default ALSA Output"));
+        assert!(!is_clockless("alsa:hw:CARD=PCH,DEV=0", "HDA Intel PCH"));
+    }
+
+    #[test]
+    fn the_pacer_gives_real_time_to_a_device_without_a_clock() {
+        // D87: on `alsa:null` the audio thread ran without a pause, and the
+        // kernel stopped the process at its real-time CPU limit.
+        let mut pacer = Pacer::new(48_000);
+        let start = Instant::now();
+        for _ in 0..10 {
+            pacer.wait(480);
+        }
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(95), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(400), "{elapsed:?}");
+    }
 
     #[test]
     fn stream_errors_map_to_events() {
