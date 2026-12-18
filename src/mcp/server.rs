@@ -34,6 +34,9 @@ use tokio::sync::oneshot;
 use super::{Answer, Call, INSTRUCTIONS, tools};
 use crate::project_io::ExportProgress;
 
+/// The time after which the server closes a session without requests.
+const SESSION_IDLE: Duration = Duration::from_secs(120);
+
 /// The time between two progress messages of a long call.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -418,11 +421,12 @@ fn run_http(
         // `Origin` header is refused: a web page cannot call the server.
         let config = StreamableHttpServerConfig::default().enforce_origin_validation();
         let cancel = config.cancellation_token.clone();
-        let service = StreamableHttpService::new(
-            move || Ok(server.clone()),
-            Arc::new(LocalSessionManager::default()),
-            config,
-        );
+        // A client that does not end its session (no `DELETE`) leaves one
+        // session for each `initialize`: the idle limit closes them.
+        let mut sessions = LocalSessionManager::default();
+        sessions.session_config.keep_alive = Some(SESSION_IDLE);
+        let service =
+            StreamableHttpService::new(move || Ok(server.clone()), Arc::new(sessions), config);
         let expected = Arc::new(expected);
         loop {
             let stream = tokio::select! {

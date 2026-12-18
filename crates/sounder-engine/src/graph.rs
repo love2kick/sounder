@@ -611,7 +611,7 @@ pub fn compile_with(
             let audio_thread_only = devices.has_plugin()
                 || instrument
                     .as_ref()
-                    .is_some_and(|node| node.instrument.instance_key() != 0);
+                    .is_some_and(|node| node.instrument.is_plugin());
             let sends: Vec<SendNode> = project
                 .returns()
                 .iter()
@@ -2138,7 +2138,7 @@ impl TrackNode {
         }
         for n in 0..self.pad_len {
             let event = self.pad_events[n];
-            self.live_event(event, &transport, context);
+            self.pad_event(event, &transport, context);
         }
         self.pad_len = 0;
         let mut repeated = NoteBuffer::default();
@@ -2350,8 +2350,7 @@ impl TrackNode {
         self.live_event(event, transport, context);
     }
 
-    /// Play a live event (the MIDI input or a drum pad of the window) and
-    /// record it like the MIDI input.
+    /// Play a live event of the MIDI input and record it like the MIDI input.
     fn live_event(
         &mut self,
         event: MidiEvent,
@@ -2361,6 +2360,20 @@ impl TrackNode {
         if self.monitor.plays(self.armed) {
             self.repeat.live(event, &mut self.notes);
         }
+        self.record_event(event, transport, context);
+    }
+
+    /// Play a drum pad press of the window and record it like the MIDI input.
+    ///
+    /// A click on a pad always plays, also on a track that is not armed: the
+    /// person asks for the sound, so the monitor setting does not apply.
+    fn pad_event(
+        &mut self,
+        event: MidiEvent,
+        transport: &TransportFrame,
+        context: &TrackContext<'_>,
+    ) {
+        self.repeat.live(event, &mut self.notes);
         self.record_event(event, transport, context);
     }
 
@@ -2931,6 +2944,21 @@ mod tests {
             .solo = true;
         let mut graph = compile(&project, RATE);
         assert!((last(&mut graph, &mut playing_transport(), 2_000) - 0.375).abs() < 1e-6);
+    }
+
+    /// D84: a convolution reverb keeps its state over a swap, but it is no
+    /// plugin: its track runs on the worker threads too.
+    #[test]
+    fn a_track_with_a_convolution_reverb_is_not_audio_thread_only() {
+        use sounder_model::DeviceKind;
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.25, 0.0);
+        let params = sounder_dsp::param::defaults(&sounder_dsp::effects::convolution::PARAMS);
+        project
+            .add_device(ChannelTarget::Track(track), DeviceKind::Convolution, params)
+            .unwrap();
+        let graph = compile(&project, RATE);
+        assert!(!graph.tracks[0].audio_thread_only);
     }
 
     /// Add a compressor with a lookahead of `frames` frames that does not compress.

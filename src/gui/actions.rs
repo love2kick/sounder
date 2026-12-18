@@ -106,6 +106,8 @@ pub enum Action {
     ClipLoop(ClipId, Option<f64>),
     /// Turn warp on with the original tempo in BPM, or off (`None`).
     Warp(ClipId, Option<f64>),
+    /// Turn warp of several audio clips on (`true`) or off, in one undo step.
+    WarpClips(Vec<ClipId>, bool),
     /// Turn warp on with the tempo of the audio (see `Controller::turn_warp_on`).
     WarpOn(ClipId),
     /// An audio clip edit, a take edit or a recording setting.
@@ -429,6 +431,8 @@ pub enum Action {
     SetControls(ClipRef, Vec<ControlPoint>, String),
     /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
     PreviewNote(TrackId, u8, u8),
+    /// Tell why a click on a preset plays nothing: its name and its device.
+    ExplainPreset(String, String),
     /// Add an empty automation lane.
     AddAutomationLane(AutomationOwner, AutomationTarget),
     /// Remove an automation lane with its points.
@@ -724,6 +728,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::WarpOn(id) => {
             controller.turn_warp_on(id)?;
         }
+        Action::WarpClips(ids, on) => controller.set_clips_warp(&ids, on)?,
         Action::Edit(edit) => apply_edit(controller, edit)?,
         Action::AddClipFromFile(track, path, at) => {
             controller.add_clip_from_file(track, path, at)?
@@ -950,6 +955,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::PreviewNote(track, pitch, velocity) => {
             controller.preview_note(track, pitch, velocity);
         }
+        Action::ExplainPreset(name, device) => controller.explain_preset(&name, &device),
         Action::InsertChainDevice(chain, position, choice) => {
             controller.insert_chain_device(chain, position, &choice)?;
         }

@@ -166,6 +166,18 @@ impl Controller {
             .map(Owner::Device)
     }
 
+    /// Tell why a click on a preset plays nothing: the selected track has
+    /// another device. The notice gives the ways to use the preset.
+    pub fn explain_preset(&mut self, name: &str, device: &str) {
+        self.notice(
+            NoticeKind::Info,
+            format!(
+                "{name} is a {device} preset. Double-click it to make a new track with it, \
+                 or select a {device} track and click it again."
+            ),
+        );
+    }
+
     /// Load a preset: into the device of a hot-swap of the same kind, else into a new device.
     fn use_preset(&mut self, device: &str, path: &Path, place: Place) -> Result<(), String> {
         if let Place::Replace(owner) = place
@@ -174,7 +186,25 @@ impl Controller {
             return self.load_preset(owner, path);
         }
         let owner = match self.preset_item(device)? {
-            BrowserItem::Instrument(choice) => self.use_instrument(&choice, place)?,
+            BrowserItem::Instrument(choice) => {
+                // A preset of another instrument does not replace the instrument
+                // of a track: it gets a new track after it.
+                let other = |track| {
+                    self.preset_id(Owner::Instrument(track))
+                        .is_some_and(|id| id != device)
+                };
+                let place = match place {
+                    Place::Track(track) | Place::Chain(ChannelTarget::Track(track), _)
+                        if other(track) =>
+                    {
+                        let id =
+                            self.add_track(NewTrack::Midi(Some(choice.clone())), Some(track))?;
+                        return self.load_preset(Owner::Instrument(id), path);
+                    }
+                    place => place,
+                };
+                self.use_instrument(&choice, place)?
+            }
             BrowserItem::Effect(choice) => self.use_effect(&choice, place)?,
             _ => return Err("The preset has no device.".into()),
         };
@@ -279,14 +309,16 @@ impl Controller {
                 Err("Drop the sample on a sampler, a drum machine or an audio track.".into())
             }
             _ => {
-                let scene = match model.slots.iter().position(Option::is_none) {
-                    Some(scene) => scene,
-                    None => {
-                        let count = self.project.scenes().len();
-                        self.add_scene(&(count + 1).to_string())
-                    }
+                // A full column gets a new scene without a name: the button shows its number.
+                let (scene, added) = match model.slots.iter().position(Option::is_none) {
+                    Some(scene) => (scene, false),
+                    None => (self.add_scene(""), true),
                 };
-                self.load_into_slot(path, track, scene, true)
+                let result = self.load_into_slot(path, track, scene, true);
+                if result.is_err() && added {
+                    let _ = self.remove_scene(scene);
+                }
+                result
             }
         }
     }
@@ -364,6 +396,38 @@ impl Controller {
 mod tests {
     use super::*;
     use crate::controller::offline_controller as controller;
+
+    /// D71 review: a preset of another instrument makes a new track with it and
+    /// keeps the instrument of the selected track.
+    #[test]
+    fn a_preset_of_another_instrument_gets_a_new_track() {
+        let mut c = controller();
+        let synth = c
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+                None,
+            )
+            .unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("presets/builtin.drums/Tight.sounderpreset");
+        let kick = BrowserItem::Preset {
+            device: "builtin.drums".into(),
+            path,
+        };
+        c.use_item(&kick, Place::Track(synth)).unwrap();
+        let kind = |c: &Controller, track| {
+            c.project()
+                .track(track)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .kind
+        };
+        assert_eq!(kind(&c, synth), InstrumentKind::Synth);
+        assert_eq!(c.project().tracks().len(), 2);
+        assert_eq!(kind(&c, c.project().tracks()[1].id), InstrumentKind::Drums);
+    }
 
     #[test]
     fn instrument_goes_into_midi_track_or_new_track() {

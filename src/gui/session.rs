@@ -814,11 +814,19 @@ fn slot_cell(
                         .hint(launch_hover(slot_state));
                     let name = ui.add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name);
                     // The render state only for the slot under the pointer.
-                    let rendering = name.hovered()
-                        && slot.clip.audio().is_some_and(|audio| {
-                            super::audio_panel::rendering(controller, ClipRef::Slot(track, scene), audio)
-                        });
-                    let name = name.hint(slot_hover(slot, slot_state, rendering));
+                    let render = slot
+                        .clip
+                        .audio()
+                        .filter(|_| name.hovered())
+                        .map(|audio| {
+                            super::audio_panel::render_state(
+                                controller,
+                                ClipRef::Slot(track, scene),
+                                audio,
+                            )
+                        })
+                        .unwrap_or_default();
+                    let name = name.hint(slot_hover(slot, slot_state, render));
                     if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
                         let pads = controller.pad_notes(track);
                         let picture = Rect::from_min_max(
@@ -1023,7 +1031,11 @@ fn launch_hover(state: SlotState) -> String {
 }
 
 /// Give the hover text of the clip name of a full slot.
-fn slot_hover(slot: &sounder_model::SlotModel, state: SlotState, rendering: bool) -> String {
+fn slot_hover(
+    slot: &sounder_model::SlotModel,
+    state: SlotState,
+    rendering: super::audio_panel::RenderState,
+) -> String {
     let warp = slot
         .clip
         .audio()

@@ -323,7 +323,8 @@ impl SettingsUi {
                     &self.midi_outputs,
                     &mut surface.output,
                 );
-                let running = open.get(index).is_some();
+                let open_index = crate::controller::open_surface_index(&open, surface);
+                let running = open_index.is_some();
                 let test = ui
                     .add_enabled(running, egui::Button::new("Test"))
                     .hint("Light all lights of the surface for two seconds");
@@ -332,8 +333,10 @@ impl SettingsUi {
                 } else {
                     test.why("The surface is not open. Select both ports.")
                 };
-                if test.clicked() {
-                    controller.test_surface(index);
+                if test.clicked()
+                    && let Some(open_index) = open_index
+                {
+                    controller.test_surface(open_index);
                 }
                 if ui.small_button("✕").hint("Remove the surface").clicked() {
                     remove = Some(index);

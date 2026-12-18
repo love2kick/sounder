@@ -781,6 +781,10 @@ impl Device for RemoteProcessor {
         self.push(EVENT_RESET, 0, 0);
     }
 
+    fn is_plugin(&self) -> bool {
+        true
+    }
+
     fn instance_key(&self) -> u64 {
         self.key
     }

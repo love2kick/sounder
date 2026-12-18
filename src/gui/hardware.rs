@@ -94,7 +94,7 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
     if instrument.zones.is_empty() {
         return;
     }
-    let (rect, response) = ui.allocate_exact_size(vec2(MAP[0], MAP[1]), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(MAP[0], MAP[1]), Sense::click());
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
     painter.rect_filled(rect, 2.0, visuals.extreme_bg_color);
@@ -127,6 +127,7 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
             egui::Stroke::new(1.0, Color32::WHITE),
         );
     }
+    play_zone(ui, track, instrument, &response, &zone_rect, actions);
     if let Some(pointer) = response.hover_pos()
         && let Some(zone) = instrument
             .zones
@@ -147,7 +148,7 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
             ""
         };
         response.on_hover_text(format!(
-            "{file}\nKeys {} to {}, root {}, velocity {} to {}{group}",
+            "{file}\nKeys {} to {}, root {}, velocity {} to {}{group}\nClick to play the root key",
             note_name(zone.keys.0),
             note_name(zone.keys.1),
             note_name(zone.root),
@@ -155,6 +156,38 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
             zone.velocities.1,
         ));
     }
+}
+
+/// Play the root key of the zone under a press on the zone map, and end it at
+/// the release. The note has the lowest velocity of the zone, so the press
+/// hears this zone and not a louder layer.
+fn play_zone(
+    ui: &Ui,
+    track: TrackId,
+    instrument: &InstrumentModel,
+    response: &egui::Response,
+    zone_rect: &dyn Fn(&SampleZone) -> Rect,
+    actions: &mut Vec<Action>,
+) {
+    let held_id = egui::Id::unique(("zone-held", track.0));
+    let held = ui.data(|d| d.get_temp::<Option<u8>>(held_id)).flatten();
+    let down = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+    let next = match held {
+        None if down => response
+            .interact_pointer_pos()
+            .and_then(|p| instrument.zones.iter().find(|z| zone_rect(z).contains(p)))
+            .map(|zone| {
+                let velocity = zone.velocities.0.max(1);
+                actions.push(Action::PreviewNote(track, zone.root, velocity));
+                zone.root
+            }),
+        Some(root) if !down => {
+            actions.push(Action::PreviewNote(track, root, 0));
+            None
+        }
+        other => other,
+    };
+    ui.data_mut(|d| d.insert_temp(held_id, next));
 }
 
 /// Give the name of a note with middle C as C3.

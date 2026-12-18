@@ -281,7 +281,7 @@ impl Agent {
             "clip_create" => clip_create(c, input(args)?),
             "notes_read" => {
                 let ClipArgs { clip, track, scene } = input(args)?;
-                notes_read(c, clip_ref(clip, track, scene)?)
+                notes_read(c, clip_ref(c, clip, track, scene)?)
             }
             "notes_write" => notes_write(c, input(args)?),
             "launch" => launch(c, input(args)?),
@@ -798,13 +798,26 @@ fn track_set(c: &mut Controller, args: TrackSetArgs) -> Result<Value, String> {
 }
 
 /// Give a clip reference from the input: a timeline clip, or a track and a scene.
+///
+/// A timeline clip with its track (as `project_info` shows them) is the clip
+/// when the track has it.
 fn clip_ref(
+    c: &Controller,
     clip: Option<u32>,
     track: Option<u32>,
     scene: Option<usize>,
 ) -> Result<ClipRef, String> {
     match (clip, track, scene) {
         (Some(id), None, None) => Ok(ClipRef::Timeline(ClipId(id))),
+        (Some(id), Some(track), None) => match c.project().clip(ClipId(id)) {
+            Some((owner, _)) if owner == TrackId(track) => Ok(ClipRef::Timeline(ClipId(id))),
+            Some((owner, _)) => Err(format!(
+                "Clip {id} is on track {owner}, not on track {track}."
+            )),
+            None => Err(format!(
+                "Clip {id} is gone. Read project_info for the clips."
+            )),
+        },
         (None, Some(track), Some(scene)) if scene >= 1 => {
             Ok(ClipRef::Slot(TrackId(track), scene - 1))
         }
@@ -976,7 +989,7 @@ fn note_tool(transform: Transform) -> Result<NoteTool, String> {
 }
 
 fn notes_transform(c: &mut Controller, args: NotesTransformArgs) -> Result<Value, String> {
-    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     let tool = note_tool(args.transform)?;
     let (_, midi) = c.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
     let group = args
@@ -1001,7 +1014,7 @@ fn notes_transform(c: &mut Controller, args: NotesTransformArgs) -> Result<Value
 }
 
 /// Give the generator of a `notes_generate` input.
-fn generator(generate: Generate) -> Result<Generator, String> {
+fn generator(c: &Controller, generate: Generate) -> Result<Generator, String> {
     let step = |what: &str, value: Option<f64>, default: f64| {
         let value = value.unwrap_or(default);
         (value > 0.0 && value <= 64.0)
@@ -1067,7 +1080,7 @@ fn generator(generate: Generate) -> Result<Generator, String> {
             step_beats,
             octaves,
         } => Generator::Bass {
-            source: clip_ref(chords_clip, chords_track, chords_scene)?,
+            source: clip_ref(c, chords_clip, chords_track, chords_scene)?,
             step: step("step_beats", step_beats, 1.0)?,
             octaves: in_range("octaves", octaves.unwrap_or(1), 0..=4)?,
         },
@@ -1075,8 +1088,8 @@ fn generator(generate: Generate) -> Result<Generator, String> {
 }
 
 fn notes_generate(c: &mut Controller, args: NotesGenerateArgs) -> Result<Value, String> {
-    let clip = clip_ref(args.clip, args.track, args.scene)?;
-    let generator = generator(args.generate)?;
+    let clip = clip_ref(c, args.clip, args.track, args.scene)?;
+    let generator = generator(c, args.generate)?;
     let (_, midi) = c.midi_clip(clip).ok_or("The clip is not a MIDI clip.")?;
     let start = args.from_beat.map_or(0.0, ticks);
     let end = args.to_beat.map_or(midi.length(), ticks);
@@ -1259,7 +1272,7 @@ fn chain_instrument(c: &mut Controller, args: ChainInstrumentArgs) -> Result<Val
 }
 
 fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String> {
-    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     let index = args
         .groove
         .map(|n| n.checked_sub(1).ok_or("Grooves start at 1."))
@@ -1282,7 +1295,7 @@ fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String
 }
 
 fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
-    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     if args.warp.is_none()
         && args.bpm.is_none()
         && args.mode.is_none()
@@ -1384,7 +1397,7 @@ fn plugin_restart(c: &mut Controller, args: PluginRestartArgs) -> Result<Value, 
 }
 
 fn notes_write(c: &mut Controller, args: NotesWriteArgs) -> Result<Value, String> {
-    let clip = clip_ref(args.clip, args.track, args.scene)?;
+    let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     if args.notes.len() > MAX_NOTES {
         return Err(format!("At most {MAX_NOTES} notes in one call."));
     }
@@ -2189,17 +2202,32 @@ mod tests {
 
     #[test]
     fn clip_refs_need_one_form() {
+        let mut c = crate::controller::offline_controller();
+        let track = c
+            .add_track(crate::controller::NewTrack::Midi(None), None)
+            .unwrap();
+        let other = c
+            .add_track(crate::controller::NewTrack::Midi(None), None)
+            .unwrap();
+        let made = c.insert_timeline_midi_clip(track, 0.0, 3_840.0).unwrap();
+        let c = &c;
+        // A clip with its own track, as `project_info` shows them.
         assert_eq!(
-            clip_ref(Some(3), None, None),
+            clip_ref(c, Some(made.0), Some(track.0), None),
+            Ok(ClipRef::Timeline(made))
+        );
+        assert!(clip_ref(c, Some(made.0), Some(other.0), None).is_err());
+        assert_eq!(
+            clip_ref(c, Some(3), None, None),
             Ok(ClipRef::Timeline(ClipId(3)))
         );
         assert_eq!(
-            clip_ref(None, Some(2), Some(1)),
+            clip_ref(c, None, Some(2), Some(1)),
             Ok(ClipRef::Slot(TrackId(2), 0))
         );
-        assert!(clip_ref(None, Some(2), Some(0)).is_err());
-        assert!(clip_ref(Some(3), Some(2), Some(1)).is_err());
-        assert!(clip_ref(None, None, None).is_err());
+        assert!(clip_ref(c, None, Some(2), Some(0)).is_err());
+        assert!(clip_ref(c, Some(3), Some(2), Some(1)).is_err());
+        assert!(clip_ref(c, None, None, None).is_err());
     }
 
     #[test]

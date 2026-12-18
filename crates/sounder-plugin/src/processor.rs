@@ -388,6 +388,10 @@ impl Device for PluginProcessor {
         }
     }
 
+    fn is_plugin(&self) -> bool {
+        true
+    }
+
     fn instance_key(&self) -> u64 {
         self.key
     }

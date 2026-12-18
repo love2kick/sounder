@@ -485,7 +485,10 @@ Use an item:
 - Preview of presets: turn on "Preview" and select a track. A click on a
   preset of the instrument of that track loads the preset and plays C4 for
   one beat (a chord for two beats for a pad). Undo goes back to the old
-  sound.
+  sound. A click on a preset of another device plays nothing: a notice
+  tells how to use it. A double-click on a preset of another instrument
+  makes a new track with that instrument and the preset. The instrument of
+  the selected track stays.
 - Tags: type a tag (for example `bass`, `warm` or `mpe`) in the search field
   to see the presets with that tag.
 - Type in the search field (Ctrl+F) to show only the items that contain all
@@ -1654,7 +1657,8 @@ names give the zones:
 
 A file without a note is not used. Each note plays the sample of the nearest
 root, at the pitch of the note. The zone map shows keys from left to right and
-velocities from the bottom to the top: point at a block to see its file. "One
+velocities from the bottom to the top: point at a block to see its file. Click
+a block to play its root key at its lowest velocity. "One
 sample" removes the zones. The Root knob applies only without zones.
 
 Loop follows the tempo: a sampler with a loop can play it at the project tempo.
@@ -1711,8 +1715,11 @@ Rim, Cymbal or Noise.
 
 The pad view (device panel of a drum track):
 
-- Click a pad to play it and to select it. The parameters of the selected
-  pad show on the right.
+- Click a pad to play it and to select it. The pad plays on each track,
+  also on a track that is not armed and while the transport stops. The
+  height of the click gives the velocity: the top edge plays 127, the
+  bottom edge 1. Shift+click plays 127. The note ends at the release. The
+  parameters of the selected pad show on the right.
 - Drop an audio file on a pad to load it as the sample of the pad. A pad
   that gets its first sample plays it to the end (Sustain 100 %).
 - Right-click a pad: "Load sample…", "Clear sample", "Copy pad",
@@ -1763,8 +1770,9 @@ roll" above the editor change the view. Both views edit the same notes.
 
 The pads are on the left of the steps (pad 1 at the bottom left):
 
-- Click a pad to play it and to select its row. The selected row has a
-  blue name, and the velocity lane under the steps shows it.
+- Click a pad or the name of a row to play the pad and to select its row.
+  The note ends at the release, so note repeat stops too. The selected row
+  has a blue name, and the velocity lane under the steps shows it.
 - Drop a sample from the browser or the file manager on a pad to load it.
 - A pad lights for a short time when a note of the clip plays it.
 - The pad parameters, the kit buttons and the pad chains stay in the

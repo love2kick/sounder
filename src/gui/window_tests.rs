@@ -1630,3 +1630,131 @@ fn a_scene_button_shows_its_tempo_and_meter() {
         "{labels:?}"
     );
 }
+
+/// D71: a press on a drum pad plays it with the velocity of the press height, and the
+/// release ends the note.
+#[test]
+fn a_press_on_a_drum_pad_plays_it_and_the_release_ends_it() {
+    use crate::controller::{InstrumentChoice, NewTrack};
+    let mut harness = window();
+    let track = {
+        let controller = harness.state_mut().controller.as_mut().unwrap();
+        controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Drums))),
+                None,
+            )
+            .unwrap()
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    frames(&mut harness, 4);
+    let rect = super::drums::pad_rect(&harness.ctx, track, 0).expect("the pads show");
+    harness
+        .state_mut()
+        .controller
+        .as_mut()
+        .unwrap()
+        .sent
+        .clear();
+    // A press near the top of the pad, then the release in a later frame.
+    let pos = Pos2::new(rect.center().x, rect.top() + 2.0);
+    let press = vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let release = vec![Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }];
+    play(&mut harness, VecDeque::from([press, Vec::new(), release]));
+    let pads: Vec<String> = controller(&harness)
+        .sent
+        .iter()
+        .filter(|c| c.starts_with("PadNote"))
+        .cloned()
+        .collect();
+    assert_eq!(pads.len(), 2, "{pads:?}");
+    let velocity = |c: &str| -> u8 {
+        c.trim_end_matches(')')
+            .rsplit(", ")
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert!(velocity(&pads[0]) >= 120, "{pads:?}");
+    assert_eq!(velocity(&pads[1]), 0, "{pads:?}");
+}
+
+/// D73: a drag of a warp marker moves it to the place of the release.
+#[test]
+fn a_drag_of_a_warp_marker_moves_it() {
+    use crate::browser::BrowserItem;
+    use crate::controller::Place;
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    // The audio of the opened demo waits for an output: import a new loop instead.
+    let track = TrackId(2);
+    let file = crate::demo::find_dir()
+        .unwrap()
+        .join("audio/drums_main_120.wav");
+    let tick = 3_840.0 * 40.0;
+    harness
+        .state_mut()
+        .controller
+        .as_mut()
+        .unwrap()
+        .use_item(&BrowserItem::Sample(file), Place::Timeline(track, tick))
+        .unwrap();
+    let find = |h: &Harness<'static, SounderApp>| {
+        controller(h)
+            .project()
+            .track(track)
+            .unwrap()
+            .clips
+            .iter()
+            .find(|c| c.start() == tick)
+            .map(|c| c.id)
+    };
+    let mut id = None;
+    wait_for(&mut harness, "the audio of the new clip", |h| {
+        id = find(h);
+        id.is_some_and(|id| {
+            let c = h.state_mut().controller.as_mut().unwrap();
+            c.add_warp_marker(id, 48_000).is_ok()
+        })
+    });
+    let id = id.unwrap();
+    harness.state_mut().editor.open(ClipRef::Timeline(id));
+    harness.state_mut().show_detail(DetailTab::Clip);
+    frames(&mut harness, 3);
+    // Snap off: the marker lands at the pointer.
+    click_label(&mut harness, "Snap");
+    let before = audio_clip(&harness, id).markers[0].tick;
+    let handle = harness
+        .ctx
+        .data(|d| d.get_temp::<Vec<Rect>>(egui::Id::unique("warp-marker-handles")))
+        .and_then(|rects| rects.first().copied())
+        .expect("the warp view shows the marker");
+    drag(
+        &mut harness,
+        handle.center(),
+        handle.center() + Vec2::new(100.0, 0.0),
+    );
+    let after = audio_clip(&harness, id).markers[0].tick;
+    assert!(
+        after > before + 1.0,
+        "the marker stayed at {before}, now {after}"
+    );
+}

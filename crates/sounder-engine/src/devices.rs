@@ -449,7 +449,7 @@ impl DeviceChain {
     pub(crate) fn has_plugin(&self) -> bool {
         self.nodes
             .iter()
-            .any(|node| node.device.device().instance_key() != 0)
+            .any(|node| node.device.device().is_plugin())
     }
 
     /// Process a block of frames in place through all devices.

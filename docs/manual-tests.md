@@ -797,6 +797,36 @@ text tells if the device has fewer than 4 channels.
 
 Result: date ____ · pass / fail · note ____
 
+### W-029 Click to hear: pads, step rows, zones, presets, warp markers
+
+Source: phase 79 (D71, D73, D85).
+
+Done by: automatic in part. `a_pad_click_plays_on_a_track_that_is_not_armed`,
+`a_press_on_a_drum_pad_plays_it_and_the_release_ends_it`,
+`a_click_gives_a_press_and_then_a_release`, `a_preset_of_another_instrument_gets_a_new_track`
+and `a_drag_of_a_warp_marker_moves_it` check the engine and the window in `cargo test`. A
+person checks the mouse work and the sound.
+
+1. Make a new project. Drag "Drum machine" from the browser to the Session view. Do not
+   arm the track. Click pad 1 near its top edge, then near its bottom edge.
+2. Turn note repeat on (1/16). Hold pad 1 for one second, then release it.
+3. Double-click a slot of the drum track. On the "Steps" page, click the name of row 1.
+   Turn "Play steps" on and click a step cell.
+4. Add a sampler track and load a folder of samples with "Load folder…". Click a zone in the
+   zone map.
+5. Select an audio track. Click the preset "Kick" of the drum machine in the browser. Then
+   double-click it.
+6. Open an audio clip with warp in the Clip tab. Turn "Snap" off and drag a warp marker.
+
+Expected: in step 1 each click plays the pad: the top click is loud, the bottom click is
+soft. In step 2 the pad repeats while you hold it and stops at the release. In step 3 the
+row name and the step cell each play the pad one time. In step 4 the root key of the zone
+plays while you hold the mouse button. In step 5 the click shows "Kick is a Drum machine
+preset…" and the double-click makes a new drum machine track with the preset. The track
+of step 5 keeps its instrument. In step 6 the marker stays where you release it.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -1269,6 +1299,26 @@ tempo with no change of pitch. C4 plays the loop one octave higher. In step 3 th
 the ramp while the clip plays, and the track volume (or its automation) is back after the clip.
 In step 4 the tempo changes on the launch grid step and the warped loops follow it. In step 5
 the preview plays only in the headphones (outputs 3 and 4), not in the speakers.
+
+Result: date ____ · pass / fail · note ____
+
+### L-022 Two Sounders on one project, a stop by SIGTERM
+
+Source: phase 79 (D72, D83).
+
+Done by: automatic in part. `a_stop_by_sigterm_keeps_the_autosave_of_unsaved_changes` and
+`file_open_of_a_project_of_another_sounder_asks_and_keeps_its_autosave` check the
+controller in `cargo test`. A person checks the windows.
+
+1. Save a project as `song.sounder`. Change it (add a track), then wait 30 seconds.
+2. Start a second Sounder. Open `song.sounder` with File → Open.
+3. Answer "Open a copy". Close the second Sounder.
+4. In a terminal, stop the first Sounder with `kill -TERM <its PID>`.
+5. Start Sounder again with `song.sounder`.
+
+Expected: in step 2 the second Sounder asks "The project is open in another Sounder". In
+step 3 the autosave of the first Sounder stays. In step 4 the window closes without a
+question. In step 5 Sounder offers to recover the unsaved changes of step 1.
 
 Result: date ____ · pass / fail · note ____
 

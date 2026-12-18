@@ -165,6 +165,22 @@ impl From<ClipModel> for AudioTimelineClip {
 }
 
 impl AudioTimelineClip {
+    /// Take the source `clip` of a reload at another sample rate. `ratio` is
+    /// the new rate over the old rate and `frames` the new length. The
+    /// settings and the warp markers keep their place in the audio (D76), and
+    /// the render is made again.
+    pub fn reload_at_rate(&mut self, clip: ClipModel, ratio: f64, frames: u64) {
+        self.clip = ClipModel {
+            params: self.clip.params.rescaled(ratio, frames),
+            ..clip
+        };
+        for marker in &mut self.markers {
+            // The cast is exact for the frames of a file.
+            marker.frame = ((marker.frame as f64 * ratio).round() as u64).min(frames);
+        }
+        self.stretched = None;
+    }
+
     /// Make a clip without warp.
     pub fn new(clip: ClipModel) -> Self {
         Self {
@@ -693,6 +709,34 @@ impl TimelineClip {
             part.trim_start(start, tempo);
         }
         Some(part)
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+    use sounder_core::warp::WarpMarker;
+
+    #[test]
+    fn a_reload_at_another_rate_moves_the_warp_markers() {
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![vec![0.0; 96_000]]);
+        let clip = ClipModel {
+            source: crate::ClipSource::Memory(std::sync::Arc::new(buffer)),
+            sample_rate: 48_000,
+            params: crate::ClipParams::full(96_000, 0.0, 48_000.0),
+        };
+        let mut audio = AudioTimelineClip::new(clip.clone());
+        audio.markers.push(WarpMarker {
+            frame: 48_000,
+            tick: 960.0,
+        });
+        let reloaded = ClipModel {
+            sample_rate: 44_100,
+            ..clip
+        };
+        audio.reload_at_rate(reloaded, 44_100.0 / 48_000.0, 88_200);
+        assert_eq!(audio.markers[0].frame, 44_100);
+        assert_eq!(audio.markers[0].tick, 960.0);
     }
 }
 

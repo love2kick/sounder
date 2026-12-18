@@ -54,16 +54,30 @@ pub struct SurfaceInfo {
     pub protocol: Protocol,
     /// The name of the input port for people.
     pub port: String,
+    /// The ID of the input port, as in the settings.
+    pub input: String,
     /// The index of the first track that the surface shows.
     pub first_track: usize,
     /// The index of the first scene that a Launchpad shows.
     pub first_scene: usize,
 }
 
+/// Give the index of the open surface of a settings row: the same protocol
+/// and input port, or `None` if the row did not open (D81).
+pub fn open_surface_index(open: &[SurfaceInfo], setting: &SurfaceSetting) -> Option<usize> {
+    if setting.input.is_empty() {
+        return None;
+    }
+    open.iter()
+        .position(|s| s.protocol == setting.kind.protocol() && s.input == setting.input)
+}
+
 /// One open control surface.
 struct Surface {
     protocol: Protocol,
     port: String,
+    /// The setting that opened the surface, or `None` for a test surface.
+    setting: Option<SurfaceSetting>,
     incoming: Incoming,
     /// The input connection. Drop it to close the port.
     _input: Option<MidiInputDevice>,
@@ -81,6 +95,7 @@ impl Surface {
         let mut surface = Self {
             protocol,
             port,
+            setting: None,
             incoming,
             _input: None,
             output,
@@ -92,6 +107,10 @@ impl Surface {
         };
         if let Some(mode) = surface::launchpad_mode(protocol, true) {
             surface.send(&[mode]);
+        } else {
+            // Some Mackie units keep the meters dark without the meter mode.
+            let modes: Vec<_> = (0..8).map(surface::mackie_meter_mode).collect();
+            surface.send(&modes);
         }
         surface
     }
@@ -199,10 +218,25 @@ impl Controller {
 
     /// Close all surfaces and open the surfaces of the settings. Give one
     /// message for each surface that does not open.
+    ///
+    /// A surface with the same setting stays open with its bank and its
+    /// lights. A surface that did not open is tried again.
     pub fn set_surfaces(&mut self, settings: &[SurfaceSetting]) -> Vec<String> {
-        self.surfaces.list.clear();
-        settings
+        self.surfaces
+            .list
+            .retain(|s| s.setting.as_ref().is_some_and(|s| settings.contains(s)));
+        let new: Vec<_> = settings
             .iter()
+            .filter(|s| {
+                !self
+                    .surfaces
+                    .list
+                    .iter()
+                    .any(|o| o.setting.as_ref() == Some(*s))
+            })
+            .cloned()
+            .collect();
+        new.iter()
             .filter_map(|s| self.open_surface(s).err())
             .collect()
     }
@@ -245,6 +279,7 @@ impl Controller {
             Box::new(move |bytes| output.send(bytes).map_err(|e| e.to_string())),
         );
         surface._input = Some(input);
+        surface.setting = Some(setting.clone());
         self.surfaces.list.push(surface);
         Ok(())
     }
@@ -257,6 +292,11 @@ impl Controller {
             .map(|s| SurfaceInfo {
                 protocol: s.protocol,
                 port: s.port.clone(),
+                input: s
+                    .setting
+                    .as_ref()
+                    .map(|s| s.input.clone())
+                    .unwrap_or_default(),
                 first_track: s.first_track,
                 first_scene: s.first_scene,
             })
@@ -291,6 +331,12 @@ impl Controller {
     pub(super) fn surfaces_tick(&mut self) {
         if self.surfaces.list.is_empty() {
             return;
+        }
+        // A delete, an undo or another project can leave a bank past the end (D82).
+        let (tracks, scenes) = (self.project.tracks().len(), self.project.scenes().len());
+        for surface in &mut self.surfaces.list {
+            surface.first_track = surface.first_track.min(tracks.saturating_sub(1));
+            surface.first_scene = surface.first_scene.min(scenes.saturating_sub(1));
         }
         let now = Instant::now();
         for index in 0..self.surfaces.list.len() {
@@ -735,6 +781,53 @@ pub(crate) mod tests {
         port.receive(&[0x90, 0x2E, 0x7F]);
         c.surfaces_tick();
         assert_eq!(c.surfaces()[0].first_track, 0);
+    }
+
+    /// D82: the bank of a surface stays inside the project when tracks go away.
+    #[test]
+    fn the_bank_clamps_after_a_track_delete() {
+        let mut c = controller_with_tracks(10);
+        let port = c.add_fake_surface(Protocol::MackieControl);
+        c.surfaces_tick();
+        port.receive(&[0x90, 0x2F, 0x7F]);
+        c.surfaces_tick();
+        assert_eq!(c.surfaces()[0].first_track, 8);
+        for _ in 0..3 {
+            let last = c.project.tracks().last().unwrap().id;
+            c.remove_track(last).unwrap();
+        }
+        c.surfaces_tick();
+        assert_eq!(c.surfaces()[0].first_track, 6);
+    }
+
+    /// The Mackie meter mode goes out at the connect.
+    #[test]
+    fn a_mackie_surface_turns_its_meters_on_at_the_connect() {
+        let mut c = controller_with_tracks(1);
+        let port = c.add_fake_surface(Protocol::MackieControl);
+        let out = port.take();
+        assert!(out.contains(&surface::mackie_meter_mode(0)), "{out:?}");
+        assert!(out.contains(&surface::mackie_meter_mode(7)), "{out:?}");
+    }
+
+    /// D81: the settings find an open surface by its protocol and input port,
+    /// not by the row number.
+    #[test]
+    fn the_settings_find_an_open_surface_by_its_port() {
+        let open = [SurfaceInfo {
+            protocol: Protocol::MackieControl,
+            port: "X-Touch".into(),
+            input: "in-2".into(),
+            first_track: 0,
+            first_scene: 0,
+        }];
+        let row = |input: &str| SurfaceSetting {
+            kind: crate::settings::SurfaceKind::MackieControl,
+            input: input.into(),
+            output: "out".into(),
+        };
+        assert_eq!(open_surface_index(&open, &row("")), None);
+        assert_eq!(open_surface_index(&open, &row("in-2")), Some(0));
     }
 
     #[test]

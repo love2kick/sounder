@@ -64,9 +64,15 @@ impl SampleInfo {
         // The same rule as a drop: the text tells what the drop does.
         parts.push(match self.tempo {
             Some(tempo) => {
-                let bars = (self.seconds * tempo / 60.0 / 4.0).round();
-                let unit = if bars == 1.0 { "bar" } else { "bars" };
-                format!("about {tempo:.0} BPM, {bars:.0} {unit}: follows the tempo")
+                let beats = (self.seconds * tempo / 60.0).round();
+                // Under one bar the length is in beats: a 2-beat loop is not "1 bar".
+                let (count, unit) = if beats < 4.0 {
+                    (beats, if beats == 1.0 { "beat" } else { "beats" })
+                } else {
+                    let bars = (beats / 4.0).round();
+                    (bars, if bars == 1.0 { "bar" } else { "bars" })
+                };
+                format!("about {tempo:.0} BPM, {count:.0} {unit}: follows the tempo")
             }
             None => "no clear beat: plays at its own speed".to_owned(),
         });
@@ -286,6 +292,12 @@ fn name_tempo(name: &str) -> Option<f64> {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    // A recording is `take-<seconds>-<take>-<track>`: its numbers are no tempo (D74).
+    let digits = |word: &str| word.bytes().all(|b| b.is_ascii_digit());
+    let words = match words.as_slice() {
+        ["take", seconds, take, rest @ ..] if digits(seconds) && digits(take) => rest.to_vec(),
+        _ => words,
+    };
     let number = |word: &str| {
         (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
             .then(|| word.parse::<f64>().ok())
@@ -386,6 +398,18 @@ mod tests {
                 .summary()
                 .ends_with("about 120 BPM, 1 bar: follows the tempo")
         );
+        // Under one bar the length is in beats.
+        let short = SampleInfo {
+            seconds: 1.0,
+            ..looped
+        };
+        assert!(
+            short
+                .summary()
+                .ends_with("about 120 BPM, 2 beats: follows the tempo"),
+            "{}",
+            short.summary()
+        );
         assert!(read(&dir.join("missing.wav")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -396,6 +420,9 @@ mod tests {
         assert_eq!(name_tempo("Bass 92bpm"), Some(92.0));
         assert_eq!(name_tempo("pad_174_BPM_take2"), Some(174.0));
         assert_eq!(name_tempo("kick_808"), None);
+        // D74: the take number of a recording is not a tempo.
+        assert_eq!(name_tempo("take-1766000000-57-Vox_1"), None);
+        assert_eq!(name_tempo("take-1766000000-57-Drums_120"), Some(120.0));
         assert_eq!(name_tempo("vocal_word_up"), None);
     }
 

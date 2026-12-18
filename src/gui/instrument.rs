@@ -478,17 +478,21 @@ fn sample_warp(
         let Some(warp) = sample.warp else {
             return;
         };
-        let mut tempo = warp.tempo;
-        let response = ui
-            .add(
-                egui::DragValue::new(&mut tempo)
+        // One action at the end of a drag: each action drops the render and queues a new one.
+        let (response, tempo) = super::clip_editor::drag_field(
+            ui,
+            egui::Id::unique(("sampler-warp-bpm", track.0)),
+            warp.tempo,
+            |tempo| {
+                egui::DragValue::new(tempo)
                     .range(20.0..=999.0)
                     .speed(0.1)
                     .fixed_decimals(2)
-                    .suffix(" BPM"),
-            )
-            .hint("The original tempo of the sample");
-        if response.changed() {
+                    .suffix(" BPM")
+            },
+        );
+        response.hint("The original tempo of the sample");
+        if let Some(tempo) = tempo {
             actions.push(Action::SampleWarp(
                 track,
                 Some(SampleWarp { tempo, ..warp }),
@@ -543,7 +547,10 @@ fn sample_warp(
             .render
             .as_ref()
             .is_some_and(|r| r.fits(&warp, controller.settings().tempo));
-        if !rendered {
+        if controller.sample_render_failed(track, 0) {
+            ui.weak("render failed")
+                .hint("The render failed. Turn the loop off and on to try again.");
+        } else if !rendered {
             ui.spinner()
                 .hint("The render for the project tempo is in progress");
         }

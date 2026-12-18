@@ -60,6 +60,13 @@ pub trait Device: Send {
         0
     }
 
+    /// Tell if the device is a plugin, or holds one. A plugin runs only on
+    /// the audio thread. A built-in device with a state key (the convolution
+    /// reverb) is no plugin.
+    fn is_plugin(&self) -> bool {
+        false
+    }
+
     /// Set all parameters, for example after a graph swap. Does not allocate.
     ///
     /// The default calls [`Self::set_param`] for each value. A plugin sends

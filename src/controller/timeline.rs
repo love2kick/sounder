@@ -332,8 +332,11 @@ impl Controller {
         self.edit_clip(id, "Clip loop", |clip, _| match &mut clip.content {
             TimelineContent::Audio(audio) => {
                 let params = &mut audio.clip.params;
+                // A new length keeps the trimmed start of the loop (D80).
+                if params.looped != length.is_some() {
+                    params.loop_offset = 0;
+                }
                 params.looped = length.is_some();
-                params.loop_offset = 0;
                 if let Some(length) = length {
                     params.loop_length = length.max(MIN_CLIP_TICKS);
                 }
@@ -471,7 +474,7 @@ impl Controller {
             .project
             .clip(id)
             .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
-        let TimelineContent::Audio(_) = &clip.content else {
+        let TimelineContent::Audio(audio) = &clip.content else {
             return Err("Warp is for audio clips only.".into());
         };
         if let Some(bpm) = bpm
@@ -479,8 +482,10 @@ impl Controller {
         {
             return Err("The original tempo must be 20 to 999 BPM.".into());
         }
+        // Only a change of the tempo merges with a drag: "Warp off" or "on" is its own step (D75).
+        let merge = (audio.warp.is_some() && bpm.is_some()).then(|| format!("warp clip {id}"));
         self.clip_track(id)?;
-        self.checkpoint("Warp", Some(&format!("warp clip {id}")));
+        self.checkpoint("Warp", merge.as_deref());
         self.project.change_clip(id, |clip| {
             if let TimelineContent::Audio(audio) = &mut clip.content {
                 audio.warp = bpm;
@@ -519,6 +524,54 @@ impl Controller {
         Ok(found.bpm())
     }
 
+    /// Turn warp of the audio clips `ids` on (with the tempo of each audio,
+    /// see [`Controller::turn_warp_on`]) or off. One undo step and one notice
+    /// for all clips. MIDI clips stay as they are.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no clip of `ids` is an audio clip.
+    pub fn set_clips_warp(&mut self, ids: &[ClipId], on: bool) -> Result<(), String> {
+        let tempo = self.settings.tempo;
+        let changes: Vec<(ClipId, Option<f64>)> = ids
+            .iter()
+            .filter_map(|&id| {
+                let (_, clip) = self.project.clip(id)?;
+                let TimelineContent::Audio(audio) = &clip.content else {
+                    return None;
+                };
+                let name = (clip.file.as_ref())
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&clip.name);
+                let bpm = on.then(|| clip_warp_tempo(name, audio, tempo).bpm());
+                Some((id, bpm))
+            })
+            .collect();
+        if changes.is_empty() {
+            return Err("Select an audio clip: warp is for audio clips only.".into());
+        }
+        self.checkpoint(if on { "Warp on" } else { "Warp off" }, None);
+        for &(id, bpm) in &changes {
+            self.project.change_clip(id, |clip| {
+                if let TimelineContent::Audio(audio) = &mut clip.content {
+                    audio.warp = bpm;
+                }
+            });
+        }
+        let count = changes.len();
+        let text = match (on, count) {
+            (true, 1) => "Warp on: the clip follows the project tempo.".to_owned(),
+            (true, _) => format!("Warp on for {count} clips: they follow the project tempo."),
+            (false, 1) => "Warp off: the clip plays at its own speed.".to_owned(),
+            (false, _) => format!("Warp off for {count} clips: they play at their own speed."),
+        };
+        self.notice(NoticeKind::Info, text);
+        self.refresh_warp();
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Give the audio clip of a slot.
     fn slot_audio(&self, track: TrackId, scene: usize) -> Result<&AudioTimelineClip, String> {
         let slot = self
@@ -545,12 +598,24 @@ impl Controller {
         if let Some(slot) = self.project.slot_mut(track, scene)
             && let SlotClip::Audio(audio) = &mut slot.clip
         {
+            // The render stays until a new one comes: `render_key` tells if
+            // the change needs one (D79).
             change(audio);
-            audio.stretched = None;
         }
         self.refresh_warp();
         self.rebuild_graph();
         Ok(())
+    }
+
+    /// Check that the audio clip of a slot is in memory: transpose and
+    /// reverse need a render, and a clip that streams from disk has none (D78).
+    fn slot_in_memory(&self, track: TrackId, scene: usize) -> Result<(), String> {
+        match self.slot_audio(track, scene)?.clip.source {
+            ClipSource::Memory(_) => Ok(()),
+            ClipSource::Stream(_) => {
+                Err("This edit needs a clip in memory, not a streamed clip.".into())
+            }
+        }
     }
 
     /// Set the original tempo of the audio clip of a slot in BPM, or turn
@@ -565,14 +630,16 @@ impl Controller {
         scene: usize,
         bpm: Option<f64>,
     ) -> Result<(), String> {
-        self.slot_audio(track, scene)?;
+        let old = self.slot_audio(track, scene)?.warp;
         if let Some(bpm) = bpm
             && !WARP_TEMPO_RANGE.contains(&bpm)
         {
             return Err("The original tempo must be 20 to 999 BPM.".into());
         }
-        let merge = format!("warp slot {track} {scene}");
-        self.edit_slot_audio(track, scene, "Warp", Some(&merge), |audio| audio.warp = bpm)
+        let merge = (old.is_some() && bpm.is_some()).then(|| format!("warp slot {track} {scene}"));
+        self.edit_slot_audio(track, scene, "Warp", merge.as_deref(), |audio| {
+            audio.warp = bpm
+        })
     }
 
     /// Turn warp on for the audio clip of a slot with the original tempo of
@@ -623,6 +690,7 @@ impl Controller {
         scene: usize,
         semitones: f32,
     ) -> Result<(), String> {
+        self.slot_in_memory(track, scene)?;
         let semitones = semitones
             .round()
             .clamp(-super::edits::MAX_TRANSPOSE, super::edits::MAX_TRANSPOSE);
@@ -642,6 +710,7 @@ impl Controller {
         scene: usize,
         on: bool,
     ) -> Result<(), String> {
+        self.slot_in_memory(track, scene)?;
         self.edit_slot_audio(track, scene, "Clip reverse", None, |audio| {
             audio.clip.params.reverse = on
         })
@@ -824,6 +893,25 @@ impl Controller {
                 self.timeline.warp_pending.retain(|k| *k != old);
             }
         }
+    }
+
+    /// Tell if the last warp render of a clip failed and no new render waits
+    /// or runs for it. The clip then plays the real-time stretch (D77).
+    pub fn render_failed(&self, clip: ClipRef) -> bool {
+        let target = match clip {
+            ClipRef::Timeline(id) => WarpTarget::Clip(id),
+            ClipRef::Slot(track, scene) => WarpTarget::Slot(track, scene),
+        };
+        let pending = self.timeline.warp_pending.iter().any(|k| k.0 == target);
+        !pending && self.timeline.warp_failed.iter().any(|k| k.0 == target)
+    }
+
+    /// Tell if the last warp render of sampler sample `index` of a track failed
+    /// and no new render waits or runs for it (D77).
+    pub fn sample_render_failed(&self, track: TrackId, index: usize) -> bool {
+        let target = WarpTarget::Sample(track, index);
+        let pending = self.timeline.warp_pending.iter().any(|k| k.0 == target);
+        !pending && self.timeline.warp_failed.iter().any(|k| k.0 == target)
     }
 
     /// The number of the warp renders that wait or run.
@@ -1769,9 +1857,10 @@ mod tests {
     #[test]
     fn warp_of_a_bpm_drag_is_one_undo_step() {
         let mut controller = offline_controller();
-        let steps = controller.history.len();
-        // The first warp change is the undo step, the drag merges into it.
         let clip = warped_loop(&mut controller);
+        // "Warp on" is its own step (D75). The first tempo change of the drag
+        // is the next undo step, the drag merges into it.
+        let steps = controller.history.len();
         for step in 1..=20 {
             controller
                 .set_warp(clip, Some(120.0 + f64::from(step) * 0.1))
@@ -1780,6 +1869,87 @@ mod tests {
         // Before phase 73 each change was one step: 20 steps.
         assert_eq!(controller.history.len(), steps + 1);
         assert_eq!(audio_of(&controller, clip).warp, Some(122.0));
+    }
+
+    /// "W" on several clips is one undo step and one notice.
+    #[test]
+    fn warp_of_six_clips_is_one_undo_step_and_one_notice() {
+        let mut controller = offline_controller();
+        let ids: Vec<ClipId> = (0..6).map(|_| warped_loop(&mut controller)).collect();
+        let (steps, notices) = (controller.history.len(), controller.notices.len());
+        controller.set_clips_warp(&ids, false).unwrap();
+        assert!(
+            ids.iter()
+                .all(|id| audio_of(&controller, *id).warp.is_none())
+        );
+        assert_eq!(controller.history.len(), steps + 1);
+        assert_eq!(controller.notices.len(), notices + 1);
+        controller.set_clips_warp(&ids, true).unwrap();
+        assert!(
+            ids.iter()
+                .all(|id| audio_of(&controller, *id).warp.is_some())
+        );
+        assert_eq!(controller.history.len(), steps + 2);
+        assert_eq!(controller.notices.len(), notices + 2);
+    }
+
+    /// D75: "Warp off" after a BPM drag is its own undo step.
+    #[test]
+    fn warp_off_after_a_bpm_drag_is_its_own_undo_step() {
+        let mut controller = offline_controller();
+        let clip = warped_loop(&mut controller);
+        controller.set_warp(clip, Some(121.0)).unwrap();
+        controller.set_warp(clip, None).unwrap();
+        controller.undo().unwrap();
+        assert_eq!(audio_of(&controller, clip).warp, Some(121.0));
+    }
+
+    /// D80: a new loop length keeps the loop offset.
+    #[test]
+    fn a_new_loop_length_keeps_the_loop_offset() {
+        let mut controller = offline_controller();
+        let clip = warped_loop(&mut controller);
+        controller.set_clip_loop(clip, Some(3_840.0)).unwrap();
+        controller
+            .edit_clip(clip, "offset", |clip, _| {
+                if let TimelineContent::Audio(audio) = &mut clip.content {
+                    audio.clip.params.loop_offset = 1_000;
+                }
+            })
+            .unwrap();
+        controller.set_clip_loop(clip, Some(7_680.0)).unwrap();
+        assert_eq!(audio_of(&controller, clip).clip.params.loop_offset, 1_000);
+        controller.set_clip_loop(clip, None).unwrap();
+        assert_eq!(audio_of(&controller, clip).clip.params.loop_offset, 0);
+    }
+
+    /// D79: a fade of a slot clip keeps its finished render.
+    #[test]
+    fn a_fade_of_a_slot_clip_keeps_its_render() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        controller.set_slot_warp(track, 0, Some(120.0)).unwrap();
+        controller.set_tempo(100.0);
+        wait_for_warp(&mut controller);
+        assert!(slot_audio_of(&controller, track).stretched.is_some());
+        controller.set_slot_fades(track, 0, 10.0, 20.0).unwrap();
+        assert!(slot_audio_of(&controller, track).stretched.is_some());
+    }
+
+    /// D78: transpose and reverse of a slot clip that streams from disk are refused.
+    #[test]
+    fn transpose_of_a_streamed_slot_clip_is_refused() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        if let Some(slot) = controller.project.slot_mut(track, 0)
+            && let SlotClip::Audio(audio) = &mut slot.clip
+        {
+            audio.clip.source = ClipSource::Stream(Arc::new(
+                sounder_core::stream::StreamCache::new(1, 96_000, 1),
+            ));
+        }
+        assert!(controller.set_slot_transpose(track, 0, 3.0).is_err());
+        assert!(controller.set_slot_reverse(track, 0, true).is_err());
     }
 
     #[test]
@@ -1860,12 +2030,15 @@ mod tests {
             WarpQueue::with_render(tx, |_| panic!("a defect in the render"));
         controller.timeline.warp_rx = rx;
         let notices = controller.notices.len();
-        warped_loop(&mut controller);
+        let clip = warped_loop(&mut controller);
         assert_eq!(controller.warp_renders_pending(), 1);
+        assert!(!controller.render_failed(ClipRef::Timeline(clip)));
         // Before phase 74 no result came: the render stayed pending for ever.
         wait_for_warp(&mut controller);
         assert_eq!(controller.warp_renders_pending(), 0);
         assert_eq!(controller.notices.len(), notices + 1);
+        // D77: the window tells "render failed", not "render in progress".
+        assert!(controller.render_failed(ClipRef::Timeline(clip)));
         // The clip does not ask again for the same render, and no second notice comes.
         controller.refresh_warp();
         assert_eq!(controller.warp_renders_pending(), 0);

@@ -71,20 +71,52 @@ pub fn grid_name(grid: f64) -> String {
 /// Give the warp line of a clip for people: "Warp 120.0 BPM, Beats" or "No
 /// warp: plays at its own speed", with the stream note and "render in
 /// progress" while the render runs.
-pub fn warp_line(audio: &AudioTimelineClip, rendering: bool) -> String {
+pub fn warp_line(audio: &AudioTimelineClip, render: RenderState) -> String {
     let mut text = audio.warp_text();
     if super::session::streams_with_warp(audio) {
         text.push_str(" (streams from disk: real-time stretch)");
     }
-    if rendering {
-        text.push_str(", render in progress");
+    match render {
+        RenderState::Done => {}
+        RenderState::Rendering => text.push_str(", render in progress"),
+        RenderState::Failed => text.push_str(", render failed: turn Warp off and on to try again"),
     }
     text
 }
 
+/// The state of the warp render of a clip for the current tempo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RenderState {
+    /// The clip plays its render, or needs none.
+    #[default]
+    Done,
+    /// The render waits or runs.
+    Rendering,
+    /// The render failed: the clip plays the real-time stretch.
+    Failed,
+}
+
+/// Give the state of the render of `audio` for the current tempo.
+pub fn render_state(
+    controller: &Controller,
+    clip: ClipRef,
+    audio: &AudioTimelineClip,
+) -> RenderState {
+    if controller.render_failed(clip) {
+        RenderState::Failed
+    } else if rendering(controller, clip, audio) {
+        RenderState::Rendering
+    } else {
+        RenderState::Done
+    }
+}
+
 /// Tell if the render of `audio` for the current tempo is in progress.
 pub fn rendering(controller: &Controller, clip: ClipRef, audio: &AudioTimelineClip) -> bool {
-    if !audio.needs_render() || super::session::streams_with_warp(audio) {
+    if !audio.needs_render()
+        || super::session::streams_with_warp(audio)
+        || controller.render_failed(clip)
+    {
         return false;
     }
     let tempo = match clip {
@@ -127,7 +159,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, clip: ClipRef, actions: &mut V
         .id_salt(("audio panel", clip))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let line = warp_line(audio, rendering(controller, clip, audio));
+            let line = warp_line(audio, render_state(controller, clip, audio));
             let text = if audio.warp.is_some() {
                 RichText::new(line).strong()
             } else {

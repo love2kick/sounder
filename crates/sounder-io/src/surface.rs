@@ -227,6 +227,12 @@ pub fn mackie_light(button: MackieButton, on: bool) -> [u8; 3] {
     [0x90, button.note(), if on { 0x7F } else { 0x00 }]
 }
 
+/// Make the Mackie meter mode message of a strip (0 to 7): the signal LED and
+/// the peak hold on. Some units keep the meters dark until they get it.
+pub fn mackie_meter_mode(strip: u8) -> Vec<u8> {
+    vec![0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, strip & 0x07, 0x03, 0xF7]
+}
+
 /// Make the SysEx message that writes `text` into the display at `offset`
 /// (0 to 55 is the top row, 56 to 111 the bottom row). Characters out of
 /// the ASCII range become spaces.

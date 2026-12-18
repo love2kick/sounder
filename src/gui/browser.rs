@@ -956,12 +956,15 @@ fn preview_preset(
     entry: &Entry,
     actions: &mut Vec<Action>,
 ) {
-    let (BrowserItem::Preset { device, path }, Some(target)) = (&entry.item, target) else {
+    let BrowserItem::Preset { device, path } = &entry.item else {
         return;
     };
-    if *device != target.device {
+    let Some(target) = target.filter(|t| t.device == *device) else {
+        // A preset of another instrument or an effect: say why nothing plays.
+        let owner = entry.group.split(" · ").next().unwrap_or_default();
+        actions.push(Action::ExplainPreset(entry.name.clone(), owner.to_owned()));
         return;
-    }
+    };
     let track = target.track;
     if let Some((old, pitches, _)) = state.preview_notes.take() {
         for pitch in pitches {

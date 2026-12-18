@@ -1127,9 +1127,10 @@ fn selected_clip_controls(
     ));
     if let TimelineContent::Audio(audio) = &clip.content {
         // All settings of the audio clip are in the panel of the Clip tab.
-        let rendering =
-            super::audio_panel::rendering(controller, ClipRef::Timeline(clip.id), audio);
-        let line = super::audio_panel::warp_line(audio, rendering);
+        let render =
+            super::audio_panel::render_state(controller, ClipRef::Timeline(clip.id), audio);
+        let rendering = render == super::audio_panel::RenderState::Rendering;
+        let line = super::audio_panel::warp_line(audio, render);
         let short = match audio.warp {
             Some(bpm) => format!("W {bpm:.1} {}", audio.warp_mode.name()),
             None => "No warp".to_owned(),
@@ -1164,10 +1165,17 @@ pub(super) fn warp_toggle(controller: &Controller, ids: &[ClipId]) -> Vec<Action
     let Some(&(_, warped)) = audio.first() else {
         return Vec::new();
     };
-    audio
-        .into_iter()
-        .map(|(id, _)| super::audio_panel::warp_action(ClipRef::Timeline(id), !warped))
-        .collect()
+    if let [(id, _)] = audio[..] {
+        return vec![super::audio_panel::warp_action(
+            ClipRef::Timeline(id),
+            !warped,
+        )];
+    }
+    // Several clips: one undo step and one notice.
+    vec![Action::WarpClips(
+        audio.into_iter().map(|(id, _)| id).collect(),
+        !warped,
+    )]
 }
 
 /// Give the factor of the ÷2 and ×2 buttons of the original tempo, or `None`.
@@ -2637,9 +2645,9 @@ fn clip_block(
     // the tempo map: only the clip under the pointer asks for it.
     let warp = match &clip.content {
         TimelineContent::Audio(audio) if response.hovered() => {
-            let rendering =
-                super::audio_panel::rendering(controller, ClipRef::Timeline(clip.id), audio);
-            format!(". {}", super::audio_panel::warp_line(audio, rendering))
+            let render =
+                super::audio_panel::render_state(controller, ClipRef::Timeline(clip.id), audio);
+            format!(". {}", super::audio_panel::warp_line(audio, render))
         }
         _ => String::new(),
     };

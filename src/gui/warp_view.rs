@@ -266,11 +266,20 @@ pub fn show(
             Id::unique(("warp marker", id, index)),
             Sense::click_and_drag(),
         );
-        let shown = match (drag.dragged(), ui.input(|i| i.pointer.hover_pos())) {
-            (true, Some(pointer)) if view.snap => {
-                axis.x_of(snap_to(axis.tick_of(pointer.x), origin, quarter / 4.0))
-            }
-            (true, Some(pointer)) => pointer.x,
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            let rects = d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique("warp-marker-handles"));
+            rects.truncate(index);
+            rects.push(handle);
+        });
+        // egui clears "dragged" in the frame of the release, so the release
+        // frame takes the pointer of `drag_stopped` (D73).
+        let moving = drag.dragged() || drag.drag_stopped();
+        let pointer = ui
+            .input(|i| i.pointer.hover_pos())
+            .or_else(|| drag.interact_pointer_pos());
+        let shown = match (moving, pointer) {
+            (true, Some(pointer)) => marker_x(&axis, pointer.x, view.snap, origin, quarter),
             _ => x,
         };
         painter.vline(
@@ -324,5 +333,14 @@ pub fn show(
             actions.push(Action::WarpOn(id));
         }
         actions.push(Action::Edit(EditAction::AddMarker(id, frame)));
+    }
+}
+
+/// Give the x of a marker that the pointer drags to `x`: on the 1/16 grid with Snap on.
+fn marker_x(axis: &TimeAxis, x: f32, snap: bool, origin: f64, quarter: f64) -> f32 {
+    if snap {
+        axis.x_of(snap_to(axis.tick_of(x), origin, quarter / 4.0))
+    } else {
+        x
     }
 }

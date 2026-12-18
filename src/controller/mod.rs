@@ -79,6 +79,7 @@ pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, s
 pub use project::{engine_settings, read_project};
 pub use racks::ChainChange;
 pub use routing::KEYBOARD_PORT_NAME;
+pub use surfaces::open_surface_index;
 pub use tracks::{InstrumentChoice, NewTrack};
 
 /// The time between two tries to open the output again after a device loss.
@@ -214,7 +215,7 @@ pub struct Controller {
     surfaces: surfaces::Surfaces,
     /// The engine commands of a controller without an audio output, for the tests.
     #[cfg(test)]
-    sent: Vec<String>,
+    pub(crate) sent: Vec<String>,
     /// The modulator that waits in the map mode for a click on a knob.
     modulation_map: Option<sounder_engine::DeviceId>,
     /// The tap tempo times and the tempo nudge.
@@ -1228,7 +1229,7 @@ impl Controller {
         }
         drop(self.audio.take());
         // A clean stop: no recovery is necessary at the next start.
-        self.remove_autosave();
+        self.remove_autosave_at_stop();
         tracing::info!("Sounder stopped");
     }
 
@@ -1628,11 +1629,7 @@ impl Controller {
                             continue;
                         }
                         let ratio = f64::from(clip_rate) / f64::from(old.clip.sample_rate);
-                        old.clip = ClipModel {
-                            params: old.clip.params.rescaled(ratio, frames),
-                            ..clip.clone()
-                        };
-                        old.stretched = None;
+                        old.reload_at_rate(clip.clone(), ratio, frames);
                     }
                 });
                 ImportKind::ReloadClips
@@ -1678,11 +1675,7 @@ impl Controller {
                         && old.clip.sample_rate != clip_rate
                     {
                         let ratio = f64::from(clip_rate) / f64::from(old.clip.sample_rate);
-                        old.clip = ClipModel {
-                            params: old.clip.params.rescaled(ratio, frames),
-                            ..clip.clone()
-                        };
-                        old.stretched = None;
+                        old.reload_at_rate(clip.clone(), ratio, frames);
                     }
                 });
                 ImportKind::ReloadSlot(track, scene)

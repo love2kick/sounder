@@ -413,9 +413,9 @@ impl Rack {
 
     /// Tell if a chain has a plugin instance.
     pub(crate) fn has_plugin(&self) -> bool {
-        self.chains.iter().any(|c| {
-            c.devices.has_plugin() || c.instrument.as_ref().is_some_and(|i| i.instance_key() != 0)
-        })
+        self.chains
+            .iter()
+            .any(|c| c.devices.has_plugin() || c.instrument.as_ref().is_some_and(|i| i.is_plugin()))
     }
 
     /// Give the meter values of the devices in the chains to `report`.
@@ -591,9 +591,13 @@ impl Device for Rack {
     }
 
     fn instance_key(&self) -> u64 {
-        // A rack is never the same instance as a plugin. A rack with a plugin
-        // must run on the audio thread: see `has_plugin`.
+        // A rack is never the same instance as a plugin.
         u64::from(self.has_plugin())
+    }
+
+    fn is_plugin(&self) -> bool {
+        // A rack with a plugin must run on the audio thread: see `has_plugin`.
+        self.has_plugin()
     }
 }
 

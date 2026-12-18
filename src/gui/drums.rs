@@ -79,6 +79,52 @@ fn pad_rects_id() -> Id {
     Id::unique("sounder-drum-pad-rects")
 }
 
+/// Give the screen rectangle of a pad that the pad view drew last, for the window tests.
+#[cfg(test)]
+pub(super) fn pad_rect(ctx: &egui::Context, track: TrackId, pad: usize) -> Option<Rect> {
+    ctx.data(|data| data.get_temp::<PadRects>(pad_rects_id()))?
+        .rects
+        .into_iter()
+        .find(|(_, t, p)| *t == track && *p == pad)
+        .map(|(rect, ..)| rect)
+}
+
+/// The velocity of a pad click without a position: the name row of the step view.
+const CLICK_VELOCITY: u8 = 100;
+
+/// Give the velocity of a press at the height `y` on a pad: 127 at the top, 1 at
+/// the bottom, like the pads of FL Studio. Shift gives 127.
+fn pad_velocity(rect: Rect, y: f32, shift: bool) -> u8 {
+    if shift || rect.height() <= 0.0 {
+        return 127;
+    }
+    let up = ((rect.bottom() - y) / rect.height()).clamp(0.0, 1.0);
+    // The cast is exact: the value is 1 to 127.
+    (1.0 + up * 126.0).round() as u8
+}
+
+/// Follow a press and a release on a widget that plays a pad.
+///
+/// Give `Some(true)` on the press, `Some(false)` on the release, `None`
+/// otherwise. `held` keeps the key of the widget that is down now.
+fn press_or_release<K: PartialEq + Copy>(
+    ui: &Ui,
+    response: &egui::Response,
+    key: K,
+    held: &mut Option<K>,
+) -> Option<bool> {
+    let down = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+    if down && held.is_none() {
+        *held = Some(key);
+        Some(true)
+    } else if !down && *held == Some(key) {
+        *held = None;
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Give the drum pad under a screen position, if the pad view drew it in this pass.
 pub fn pad_at(ctx: &egui::Context, position: Pos2) -> Option<(TrackId, usize)> {
     let pass = ctx.cumulative_pass_nr();
@@ -205,19 +251,23 @@ fn pads(
                     ink,
                 );
                 let hover = format!(
-                    "Pad {} · {note}: {name}. Click to play and select. Drop a sample, an effect or a device \
-                     here. Right-click for the menu.",
+                    "Pad {} · {note}: {name}. Click to play and select: the height of the click \
+                     gives the velocity, Shift gives 127. Drop a sample, an effect or a device here. \
+                     Right-click for the menu.",
                     pad + 1
                 );
-                let down =
-                    response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
-                if down && held.is_none() {
-                    held = Some(pad);
-                    *selected = pad;
-                    actions.push(Action::PreviewPad(track, pad, 100));
-                } else if !down && held == Some(pad) {
-                    held = None;
-                    actions.push(Action::PreviewPad(track, pad, 0));
+                match press_or_release(ui, &response, pad, &mut held) {
+                    Some(true) => {
+                        *selected = pad;
+                        let (y, shift) = ui.input(|i| {
+                            let y = i.pointer.press_origin().map_or(rect.center().y, |p| p.y);
+                            (y, i.modifiers.shift)
+                        });
+                        let velocity = pad_velocity(rect, y, shift);
+                        actions.push(Action::PreviewPad(track, pad, velocity));
+                    }
+                    Some(false) => actions.push(Action::PreviewPad(track, pad, 0)),
+                    None => {}
                 }
                 let chain = sounder_model::ChainRef::Pad(track, pad);
                 super::dnd::item_target(ui, &response, controller, Place::Pad(track, pad), actions);
@@ -813,10 +863,20 @@ fn step_row(
                 Button::new(name).truncate().selected(pad == *selected),
             )
             .hint("Click to play the pad and select the row. Right-click for the row menu.");
-        if label.clicked() {
-            *selected = pad;
-            actions.push(Action::PreviewPad(track, pad, 100));
+        let held_id = Id::unique(("drum-row-held", track.0));
+        let mut held = ui.data(|d| d.get_temp::<Option<usize>>(held_id)).flatten();
+        match press_or_release(ui, &label, pad, &mut held) {
+            Some(true) => {
+                *selected = pad;
+                let shift = ui.input(|i| i.modifiers.shift);
+                let velocity = if shift { 127 } else { CLICK_VELOCITY };
+                actions.push(Action::PreviewPad(track, pad, velocity));
+            }
+            // The release ends the note: with note repeat on, the pad repeats until then (D85).
+            Some(false) => actions.push(Action::PreviewPad(track, pad, 0)),
+            None => {}
         }
+        ui.data_mut(|d| d.insert_temp(held_id, held));
         label.context_menu(|ui| row_menu(ui, cells, pitch, actions));
         let row = settings.row_length(pitch, pattern.count);
         let mut new_row = row;
@@ -841,7 +901,10 @@ fn step_row(
             .map(|index| {
                 let (set, rect) = step_cell(ui, cells, pitch, index, row, actions);
                 if let Some(velocity) = set.filter(|_| view.play_steps) {
+                    // A step click is short: the release follows at once, so a
+                    // note repeat stops after its first hit (D85).
                     actions.push(Action::PreviewPad(track, pad, velocity));
+                    actions.push(Action::PreviewPad(track, pad, 0));
                 }
                 rect
             })
@@ -1335,6 +1398,53 @@ pub fn clip_picture(
                 painter.rect_filled(note_rect, 0.0, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod velocity_tests {
+    use super::*;
+
+    #[test]
+    fn the_press_height_gives_the_velocity() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(60.0, 50.0));
+        assert_eq!(pad_velocity(rect, 100.0, false), 127);
+        assert_eq!(pad_velocity(rect, 150.0, false), 1);
+        assert_eq!(pad_velocity(rect, 125.0, false), 64);
+        assert_eq!(pad_velocity(rect, 150.0, true), 127);
+    }
+
+    /// The name row of the step view and the pads share this helper: a click
+    /// gives a press and then a release (D85).
+    #[test]
+    fn a_click_gives_a_press_and_then_a_release() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use std::cell::RefCell;
+        let log = RefCell::new(Vec::new());
+        let held = RefCell::new(None::<usize>);
+        let mut harness = Harness::new_ui(|ui| {
+            let response = ui.add(egui::Button::new("1 Kick").sense(egui::Sense::click()));
+            if let Some(press) = press_or_release(ui, &response, 0, &mut held.borrow_mut()) {
+                log.borrow_mut().push(press);
+            }
+        });
+        harness.run();
+        let pos = harness.get_by_label("1 Kick").rect().center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness
+            .input_mut()
+            .events
+            .extend([egui::Event::PointerMoved(pos), button(true)]);
+        harness.run();
+        harness.input_mut().events.push(button(false));
+        harness.run();
+        assert_eq!(*log.borrow(), [true, false]);
     }
 }
 

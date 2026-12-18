@@ -2520,6 +2520,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pad_click_plays_on_a_track_that_is_not_armed() {
+        // D71: a new MIDI track has the monitor "Auto" and is not armed.
+        let mut project = synth_project();
+        project.track_mut(TrackId(1)).unwrap().armed = false;
+        let track = project.track(TrackId(1)).unwrap();
+        assert_eq!(track.monitor, sounder_model::Monitor::Auto);
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::PadNote(TrackId(1), 60, 100)).unwrap();
+        let mut peak = 0.0f32;
+        for n in 1..=10 {
+            let block = block_at(&mut engine, n * 10 * MS);
+            peak = block.iter().fold(peak, |p, s| p.max(s.abs()));
+        }
+        assert!(peak > 0.001, "the pad gave silence: {peak}");
+        // Nothing is recorded on a track that is not armed.
+        assert!(
+            !std::iter::from_fn(|| handle.pop_status()).any(|s| matches!(s, Status::Recorded(..)))
+        );
+    }
+
+    #[test]
     fn pad_notes_and_their_repeats_are_recorded() {
         let mut project = synth_project();
         project.track_mut(TrackId(1)).unwrap().armed = true;

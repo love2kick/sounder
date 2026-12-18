@@ -72,6 +72,9 @@ pub(super) struct ProjectState {
     text_checks: usize,
     /// The text of the last autosave.
     autosave_text: String,
+    /// Tells if the stop keeps the autosave: a stop by `SIGTERM` with unsaved
+    /// changes wrote it for the recovery at the next start.
+    keep_autosave: bool,
     next_autosave: Instant,
     /// The audio files that a load did not find.
     missing: Vec<PathBuf>,
@@ -85,6 +88,9 @@ pub(super) struct ProjectState {
     /// The project file and the process ID of another Sounder that has the
     /// project open, until the user answers the question.
     elsewhere: Option<(PathBuf, u32)>,
+    /// Tells if the user chose "Open it here too": this Sounder then writes the
+    /// autosave although another Sounder holds its lock.
+    share_autosave: bool,
     export: Option<ExportJob>,
     /// The loudness of the last finished mix export, or `None`.
     last_export: Option<sounder_engine::Loudness>,
@@ -103,12 +109,14 @@ impl Default for ProjectState {
             #[cfg(test)]
             text_checks: 0,
             autosave_text: String::new(),
+            keep_autosave: false,
             next_autosave: Instant::now() + AUTOSAVE_INTERVAL,
             missing: Vec::new(),
             stream_warp_told: false,
             recovery: None,
             lock: None,
             elsewhere: None,
+            share_autosave: false,
             export: None,
             last_export: None,
             waiting: Vec::new(),
@@ -450,6 +458,8 @@ impl Controller {
         if copy {
             let name = format!("{} (copy)", project_name_of(&path));
             self.open_template(&path, &name)?;
+        } else {
+            self.file.share_autosave = true;
         }
         // The next autosave check takes the lock of the copy.
         Ok(())
@@ -632,6 +642,32 @@ impl Controller {
         self.file.saved_text = text;
         self.file.saved_key = Some(self.document_key());
         self.file.dirty = None;
+        // Another running Sounder with this project: ask before both write one autosave (D83).
+        self.file.share_autosave = false;
+        if let Some(path) = self.file.path.clone()
+            && let Some(pid) =
+                project_io::lock_owner(&autosave_path(Some(&path)), project_io::process_runs)
+        {
+            self.file.elsewhere = Some((path, pid));
+        }
+        // The lock follows a Save As or an Open at once, not at the next check. A
+        // project without a file waits for the check: the tests do not lock the
+        // autosave of the data folder of the user.
+        if self.file.path.is_some() {
+            self.keep_autosave_lock();
+        }
+    }
+
+    /// Tell if another running Sounder owns the autosave of the project: this
+    /// Sounder then neither writes nor deletes it.
+    fn autosave_of_other(&self) -> bool {
+        let autosave = autosave_path(self.file.path.as_deref());
+        let ours = (self.file.lock.as_ref()).is_some_and(|lock| lock.autosave() == autosave);
+        if self.file.share_autosave || ours {
+            return false;
+        }
+        self.file.elsewhere.is_some()
+            || project_io::lock_owner(&autosave, project_io::process_runs).is_some()
     }
 
     /// Put a loaded project in place of the current project and start the imports of its audio.
@@ -798,6 +834,9 @@ impl Controller {
         }
         self.file.next_autosave = Instant::now() + AUTOSAVE_INTERVAL;
         self.keep_autosave_lock();
+        if self.autosave_of_other() {
+            return;
+        }
         self.store_plugin_states();
         let Ok(text) = self.document_text() else {
             return;
@@ -834,10 +873,22 @@ impl Controller {
     pub fn autosave_now(&mut self) {
         self.file.next_autosave = Instant::now();
         self.autosave_tick();
+        self.file.keep_autosave = self.file.autosave_text != self.file.saved_text;
+    }
+
+    /// Delete the autosave file at a clean stop, unless [`Self::autosave_now`]
+    /// wrote it for the recovery.
+    pub(super) fn remove_autosave_at_stop(&mut self) {
+        if !self.file.keep_autosave {
+            self.remove_autosave();
+        }
     }
 
     /// Delete the autosave file of the current project. A clean stop calls this.
     pub(super) fn remove_autosave(&mut self) {
+        if self.autosave_of_other() {
+            return;
+        }
         let _ = fs::remove_file(autosave_path(self.file.path.as_deref()));
     }
 
@@ -1005,6 +1056,23 @@ mod tests {
         (c, clip, eq, audio, other)
     }
 
+    /// D72: a stop by `SIGTERM` keeps the autosave of unsaved changes.
+    #[test]
+    fn a_stop_by_sigterm_keeps_the_autosave_of_unsaved_changes() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-sigterm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut c, ..) = saved_edit_project();
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        c.add_track(NewTrack::Audio, None).unwrap();
+        c.autosave_now();
+        let autosave = project_io::autosave_path(Some(&path));
+        assert!(autosave.is_file());
+        c.shutdown();
+        assert!(autosave.is_file(), "the stop deleted the autosave");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn each_save_makes_a_version_that_opens_as_a_copy() {
         let dir =
@@ -1056,6 +1124,41 @@ mod tests {
         c.answer_open_elsewhere(false).unwrap();
         assert_eq!(c.project_path(), Some(path.as_path()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D83: a project that another running Sounder has open asks the question
+    /// also for File → Open, and this Sounder does not write or delete its autosave.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_open_of_a_project_of_another_sounder_asks_and_keeps_its_autosave() {
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-open-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut first, ..) = saved_edit_project();
+        let path = first.save_project(Some(dir.join("song"))).unwrap();
+        drop(first);
+        // The other Sounder: a process with a "sounder" name that holds the lock.
+        let other_bin = dir.join("sounder-other");
+        std::fs::copy("/bin/sleep", &other_bin).unwrap();
+        let mut other = std::process::Command::new(&other_bin)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let autosave = project_io::autosave_path(Some(&path));
+        std::fs::write(project_io::lock_path(&autosave), other.id().to_string()).unwrap();
+        std::fs::write(&autosave, "the autosave of the other Sounder").unwrap();
+        let (mut c, ..) = saved_edit_project();
+        c.open_project(&path).unwrap();
+        assert_eq!(c.open_elsewhere().map(|(_, pid)| pid), Some(other.id()));
+        c.add_track(NewTrack::Audio, None).unwrap();
+        c.autosave_now();
+        c.shutdown();
+        let text = std::fs::read_to_string(&autosave);
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text.unwrap(), "the autosave of the other Sounder");
     }
 
     #[test]
