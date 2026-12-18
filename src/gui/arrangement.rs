@@ -112,9 +112,24 @@ struct ClipDrag {
     value: f64,
 }
 
+/// A finished overview of a worker thread: the buffer address, the overview
+/// and the buffer. The buffer stays alive until the view takes the overview,
+/// so no new buffer gets its address before.
+type PeaksDone = (usize, Arc<Peaks>, Arc<AudioBuffer>);
+
+/// The channel of the overviews that worker threads make.
+type PeaksChannel = (
+    std::sync::mpsc::Sender<PeaksDone>,
+    std::sync::mpsc::Receiver<PeaksDone>,
+);
+
 /// A waveform overview: the highest absolute sample of each block of frames.
+///
+/// Level 0 has one value for each [`PEAK_BLOCK`] frames, each next level one
+/// value for two values of the level before. A column of a zoomed-out view
+/// reads a few values of a high level, not thousands of level 0.
 struct Peaks {
-    values: Vec<f32>,
+    levels: Vec<Vec<f32>>,
 }
 
 impl Peaks {
@@ -131,48 +146,128 @@ impl Peaks {
                     .fold(0.0_f32, |m, s| m.max(s.abs()))
             })
             .collect();
-        Self { values }
+        let mut levels: Vec<Vec<f32>> = vec![values];
+        while let Some(last) = levels.last().filter(|level| level.len() > 1) {
+            let next = last
+                .chunks(2)
+                .map(|pair| pair[0].max(pair[pair.len() - 1]))
+                .collect();
+            levels.push(next);
+        }
+        Self { levels }
     }
 
     /// The highest value from frame `first` for `count` frames.
+    ///
+    /// The value comes from the highest level with blocks of at most half of
+    /// `count` frames: it can include up to one block of that level before and
+    /// after the range.
     fn max(&self, first: u64, count: u64) -> f32 {
-        let start = (first as usize / PEAK_BLOCK).min(self.values.len());
-        let end = ((first + count.max(1)) as usize)
-            .div_ceil(PEAK_BLOCK)
-            .clamp(start, self.values.len());
-        self.values[start..end].iter().fold(0.0, |m, v| m.max(*v))
+        let count = count.max(1);
+        let mut level = 0;
+        while level + 1 < self.levels.len() && ((PEAK_BLOCK << (level + 1)) as u64) * 2 <= count {
+            level += 1;
+        }
+        let block = PEAK_BLOCK << level;
+        let values = &self.levels[level];
+        let start = (first as usize / block).min(values.len());
+        let end = ((first + count) as usize)
+            .div_ceil(block)
+            .clamp(start, values.len());
+        values[start..end].iter().fold(0.0, |m, v| m.max(*v))
     }
 }
 
 /// The values that a waveform shape depends on. A change of one of them
-/// makes the shape again.
+/// makes the shape again. The place of the clip on the screen is not part of
+/// the key: a scroll moves the shape (see [`ClipMesh`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct WaveKey {
     buffer: usize,
     params: ClipParams,
     frames_per_tick: f64,
     points_per_tick: f64,
-    body: Rect,
-    visible: Rect,
+    /// The size of the clip body in points.
+    size: Vec2,
 }
 
 /// What the note mesh of a MIDI clip depends on: the project revision (each
-/// note edit changes it), the tempo and the place of the clip on the screen.
+/// note edit changes it), the tempo, the zoom and the size of the clip body.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct NotesKey {
     revision: u64,
     tempo: f64,
     points_per_tick: f64,
-    body: Rect,
-    visible: Rect,
+    size: Vec2,
 }
 
-/// The waveform of the visible part of an audio clip as one mesh: a
-/// waveform of one line for each pixel column costs much to draw in each
-/// frame while the transport plays.
-struct Wave {
-    key: WaveKey,
+/// The shape of the content of a clip (the waveform or the notes) as one
+/// mesh: one line for each pixel column or each note costs much to draw in
+/// each frame while the transport plays.
+///
+/// The mesh is in clip coordinates (the body starts at 0, 0) and covers the
+/// visible part of the body and a quarter of the view width on each side. A
+/// scroll only moves it, so the shape is made again only for a zoom, an edit
+/// or a scroll past the covered part.
+struct ClipMesh<K> {
+    key: K,
+    /// The part of the body that the mesh covers, in clip coordinates.
+    covered: egui::Rangef,
     mesh: Arc<egui::Mesh>,
+    /// The mesh at the place of the last frame on the screen.
+    shown: (Vec2, Arc<egui::Mesh>),
+}
+
+impl<K: PartialEq> ClipMesh<K> {
+    /// Give the mesh for the clip `body` on the screen if the cache has the
+    /// shape `key` for the `visible` part, or `None`.
+    fn place(&mut self, key: &K, body: Rect, visible: Rect) -> Option<Arc<egui::Mesh>> {
+        let need = egui::Rangef::new(visible.left() - body.left(), visible.right() - body.left());
+        if self.key != *key || need.min < self.covered.min || need.max > self.covered.max {
+            return None;
+        }
+        // Whole points keep the columns of the waveform on the pixels.
+        let offset = body.min.to_vec2().round();
+        if self.shown.0 != offset {
+            let mut moved = (*self.mesh).clone();
+            moved.translate(offset);
+            self.shown = (offset, Arc::new(moved));
+        }
+        Some(Arc::clone(&self.shown.1))
+    }
+
+    /// Make a cache entry for the shape `key` made by `make` for the clip
+    /// `body` on the screen. `make` gets the body and the part to cover in
+    /// clip coordinates. Give the mesh at its place.
+    fn make(
+        key: K,
+        body: Rect,
+        visible: Rect,
+        view_width: f32,
+        make: impl FnOnce(Rect, Rect) -> egui::Mesh,
+    ) -> (Self, Arc<egui::Mesh>) {
+        let local = Rect::from_min_size(Pos2::ZERO, body.size());
+        // A margin of a quarter of the view: each vertex costs in each frame,
+        // so a wide margin costs more than the shapes that it saves.
+        let margin = view_width * 0.25;
+        let covered = egui::Rangef::new(
+            (visible.left() - body.left() - margin).max(0.0),
+            (visible.right() - body.left() + margin).min(body.width()),
+        );
+        let part = Rect::from_x_y_ranges(covered, local.y_range());
+        let mesh = Arc::new(make(local, part));
+        let offset = body.min.to_vec2().round();
+        let mut moved = (*mesh).clone();
+        moved.translate(offset);
+        let shown = Arc::new(moved);
+        let entry = Self {
+            key,
+            covered,
+            mesh,
+            shown: (offset, Arc::clone(&shown)),
+        };
+        (entry, shown)
+    }
 }
 
 /// What a drag on the overview strip changes.
@@ -200,11 +295,11 @@ pub struct ArrangementUi {
     /// The tempo map of the last frame: the snap follows its time signatures.
     tempo_map: Option<std::sync::Arc<TempoTimeline>>,
     /// The zoom in points for one quarter note.
-    zoom: f32,
+    pub(super) zoom: f32,
     /// The position at the left edge of the timeline, in ticks.
-    scroll: f64,
+    pub(super) scroll: f64,
     /// The vertical scroll of the tracks in points.
-    track_scroll: f32,
+    pub(super) track_scroll: f32,
     /// The grid for edits, or `Quantization::None` for no snap.
     snap: Quantization,
     /// Tells if the view scrolls with the play head.
@@ -222,10 +317,14 @@ pub struct ArrangementUi {
     loop_drag: Option<f64>,
     /// The waveform overviews, by the address of the audio data.
     peaks: HashMap<usize, Arc<Peaks>>,
+    /// The overviews that worker threads make, by buffer address.
+    peaks_pending: std::collections::HashSet<usize>,
+    /// The finished overviews of the worker threads.
+    peaks_done: PeaksChannel,
     /// The waveform shapes of the last frame, by clip.
-    waves: HashMap<ClipId, Wave>,
+    waves: HashMap<ClipId, ClipMesh<WaveKey>>,
     /// The notes of the visible part of each MIDI clip as one mesh.
-    notes: HashMap<ClipId, (NotesKey, Arc<egui::Mesh>)>,
+    notes: HashMap<ClipId, ClipMesh<NotesKey>>,
     /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
@@ -330,6 +429,8 @@ impl Default for ArrangementUi {
             drag: None,
             loop_drag: None,
             peaks: HashMap::new(),
+            peaks_pending: std::collections::HashSet::new(),
+            peaks_done: std::sync::mpsc::channel(),
             waves: HashMap::new(),
             notes: HashMap::new(),
             rows: Vec::new(),
@@ -606,6 +707,7 @@ impl ArrangementUi {
     }
 
     /// Give the waveform overview of an audio buffer. The first call makes it.
+    #[cfg(test)]
     fn peaks_of(&mut self, buffer: &Arc<AudioBuffer>) -> Arc<Peaks> {
         let key = Arc::as_ptr(buffer) as usize;
         Arc::clone(
@@ -613,6 +715,35 @@ impl ArrangementUi {
                 .entry(key)
                 .or_insert_with(|| Arc::new(Peaks::new(buffer))),
         )
+    }
+
+    /// Give the overview of `buffer` if it is ready. Else start it on a
+    /// worker thread that asks `ctx` for a frame when it ends, and give `None`:
+    /// the view draws a grey body until then.
+    fn peaks_or_start(
+        &mut self,
+        buffer: &Arc<AudioBuffer>,
+        ctx: &egui::Context,
+    ) -> Option<Arc<Peaks>> {
+        while let Ok((key, peaks, _buffer)) = self.peaks_done.1.try_recv() {
+            self.peaks_pending.remove(&key);
+            self.peaks.insert(key, peaks);
+        }
+        let key = Arc::as_ptr(buffer) as usize;
+        if let Some(peaks) = self.peaks.get(&key) {
+            return Some(Arc::clone(peaks));
+        }
+        if self.peaks_pending.insert(key) {
+            let buffer = Arc::clone(buffer);
+            let done = self.peaks_done.0.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let peaks = Arc::new(Peaks::new(&buffer));
+                let _ = done.send((key, peaks, buffer));
+                ctx.request_repaint();
+            });
+        }
+        None
     }
 
     /// Remove the overviews of audio that no clip plays now, and the
@@ -956,7 +1087,7 @@ fn toolbar(
             actions.push(Action::ArrangementRecord(!recording));
         }
         ui.separator();
-        ui.label("Snap");
+        let snap_label = ui.label("Snap");
         egui::ComboBox::from_id_salt("arrangement snap")
             .selected_text(if state.snap == Quantization::None {
                 "Off".to_owned()
@@ -973,7 +1104,9 @@ fn toolbar(
                     };
                     ui.selectable_value(&mut state.snap, value, text);
                 }
-            });
+            })
+            .response
+            .labelled_by(snap_label.id);
         if ui.button("−").hint("Zoom out (Ctrl + wheel)").clicked() {
             state.zoom_out();
         }
@@ -2632,6 +2765,7 @@ fn clip_block(
         rect,
         tempo,
         controller.project().revision(),
+        controller.missing_files(),
     );
     let stroke = if selected {
         Stroke::new(2.0, Color32::WHITE)
@@ -3007,13 +3141,17 @@ fn clips_between(track: &TrackModel, from: ClipId, to: ClipId) -> Option<Vec<Cli
 /// Make the waveform of the visible part of a clip: one rectangle of one
 /// point for each pixel column, as high as the highest sample of the frames
 /// under the column.
-fn wave_mesh(peaks: &Peaks, key: &WaveKey, color: Color32) -> egui::Mesh {
+fn wave_mesh(
+    peaks: &Peaks,
+    key: &WaveKey,
+    body: Rect,
+    visible: Rect,
+    color: Color32,
+) -> egui::Mesh {
     let WaveKey {
         params,
         frames_per_tick: fpt,
         points_per_tick,
-        body,
-        visible,
         ..
     } = *key;
     let content = params.content_frames().max(1);
@@ -3058,6 +3196,7 @@ fn draw_content(
     rect: Rect,
     tempo: f64,
     revision: u64,
+    missing: &[std::path::PathBuf],
 ) {
     let body = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + 16.0),
@@ -3073,6 +3212,27 @@ fn draw_content(
             // The audio that plays: the render if it is ready. It plays at the
             // project tempo, so its frames per tick do not depend on warp.
             let played = audio.playback();
+            // The audio of an opened project comes from the import threads:
+            // a grey body until then, or the missing file.
+            if played.source.is_placeholder() {
+                let missing = clip
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| missing.iter().any(|m| m == file));
+                painter.rect_filled(visible, 0.0, Color32::from_black_alpha(40));
+                painter.text(
+                    visible.left_center() + Vec2::new(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    if missing {
+                        "file is missing"
+                    } else {
+                        "loading…"
+                    },
+                    FontId::proportional(10.0),
+                    ink,
+                );
+                return;
+            }
             let ClipSource::Memory(buffer) = &played.source else {
                 painter.text(
                     visible.left_center() + Vec2::new(4.0, 0.0),
@@ -3090,25 +3250,30 @@ fn draw_content(
                 params,
                 frames_per_tick: fpt,
                 points_per_tick: state.points_per_tick(),
-                body,
-                visible,
+                size: body.size(),
             };
-            let mesh = match state.waves.get(&clip.id) {
-                Some(wave) if wave.key == key => Arc::clone(&wave.mesh),
-                _ => {
-                    let peaks = state.peaks_of(buffer);
-                    let mesh = Arc::new(wave_mesh(&peaks, &key, ink));
-                    state.waves.insert(
-                        clip.id,
-                        Wave {
-                            key,
-                            mesh: Arc::clone(&mesh),
-                        },
-                    );
+            let cached =
+                (state.waves.get_mut(&clip.id)).and_then(|wave| wave.place(&key, body, visible));
+            let mesh = match cached {
+                Some(mesh) => Some(mesh),
+                None => state.peaks_or_start(buffer, painter.ctx()).map(|peaks| {
+                    let width = state.timeline.width();
+                    let (entry, mesh) = ClipMesh::make(key, body, visible, width, |body, part| {
+                        wave_mesh(&peaks, &key, body, part, ink)
+                    });
+                    state.waves.insert(clip.id, entry);
                     mesh
-                }
+                }),
             };
-            painter.add(egui::Shape::Mesh(mesh));
+            match mesh {
+                Some(mesh) => {
+                    painter.add(egui::Shape::Mesh(mesh));
+                }
+                // The overview of new audio comes from a worker thread.
+                None => {
+                    painter.rect_filled(visible, 0.0, Color32::from_black_alpha(40));
+                }
+            }
             let content = params.content_frames().max(1);
             let points_per_tick = state.points_per_tick();
             if params.looped && content > 0 {
@@ -3136,34 +3301,37 @@ fn draw_content(
                 revision,
                 tempo,
                 points_per_tick: state.points_per_tick(),
-                body,
-                visible,
+                size: body.size(),
             };
-            let mesh = match state.notes.get(&clip.id) {
-                Some((cached, mesh)) if *cached == key => Arc::clone(mesh),
-                _ => {
-                    let mesh =
-                        Arc::new(notes_mesh(midi, clip.length(tempo), &key, rect.left(), ink));
-                    state.notes.insert(clip.id, (key, Arc::clone(&mesh)));
-                    mesh
-                }
-            };
+            let cached =
+                (state.notes.get_mut(&clip.id)).and_then(|notes| notes.place(&key, body, visible));
+            let mesh = cached.unwrap_or_else(|| {
+                let length = clip.length(tempo);
+                let width = state.timeline.width();
+                let (entry, mesh) = ClipMesh::make(key, body, visible, width, |body, part| {
+                    notes_mesh(midi, length, &key, body, part, ink)
+                });
+                state.notes.insert(clip.id, entry);
+                mesh
+            });
             painter.add(egui::Shape::Mesh(mesh));
         }
     }
 }
 
-/// Make the mesh of the notes of a MIDI clip in the visible part of its
-/// body. `length` is the clip length in ticks, `left` the left edge of the clip.
+/// Make the mesh of the notes of a MIDI clip in the part `visible` of its
+/// `body`. `length` is the clip length in ticks. The clip starts at the left
+/// edge of the body.
 fn notes_mesh(
     midi: &sounder_model::MidiArrangementClip,
     length: f64,
     key: &NotesKey,
-    left: f32,
+    body: Rect,
+    visible: Rect,
     ink: Color32,
 ) -> egui::Mesh {
     let mut mesh = egui::Mesh::default();
-    let (body, visible) = (key.body, key.visible);
+    let left = body.left();
     let notes = midi.clip.notes();
     let Some(low) = notes.iter().map(|n| n.pitch).min() else {
         return mesh;
@@ -3722,7 +3890,10 @@ mod tests {
         let mut samples = vec![0.0; PEAK_BLOCK * 3];
         samples[PEAK_BLOCK + 5] = -0.75;
         let peaks = Peaks::new(&AudioBuffer::new(48_000, vec![samples]));
-        assert_eq!(peaks.values, [0.0, 0.75, 0.0]);
+        assert_eq!(peaks.levels[0], [0.0, 0.75, 0.0]);
+        // The next levels keep the highest value of two values.
+        assert_eq!(peaks.levels[1], [0.75, 0.0]);
+        assert_eq!(peaks.levels[2], [0.75]);
         assert_eq!(peaks.max(0, PEAK_BLOCK as u64 * 2), 0.75);
         assert_eq!(peaks.max(PEAK_BLOCK as u64 * 2, 10), 0.0);
         assert_eq!(peaks.max(1_000_000, 10), 0.0);
@@ -3776,10 +3947,9 @@ mod tests {
             // One pixel column is one block of frames.
             frames_per_tick: PEAK_BLOCK as f64,
             points_per_tick: 1.0,
-            body,
-            visible: body,
+            size: body.size(),
         };
-        let mesh = wave_mesh(&peaks, &key, Color32::BLACK);
+        let mesh = wave_mesh(&peaks, &key, body, body, Color32::BLACK);
         assert_eq!(mesh.vertices.len(), 4 * 4);
         let heights: Vec<f32> = mesh
             .vertices

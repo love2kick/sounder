@@ -88,6 +88,9 @@ pub(super) struct TimelineState {
     warp_playing: Vec<WarpTarget>,
     /// The renders that failed. A clip does not ask again for the same render.
     warp_failed: Vec<RenderKey>,
+    /// The audio, the tempo key and the render key of the renders in
+    /// progress or in the queue: a clip with the same render waits for it.
+    warp_sources: Vec<(usize, u64, u64)>,
     /// The number of finished warp renders.
     warp_renders: usize,
     /// Tells if an imported loop gets warp with its tempo.
@@ -120,6 +123,7 @@ impl TimelineState {
             warp_pending: Vec::new(),
             warp_playing: Vec::new(),
             warp_failed: Vec::new(),
+            warp_sources: Vec::new(),
             warp_renders: 0,
             warp_new_loops: true,
             takes: 0,
@@ -871,6 +875,9 @@ impl Controller {
         self.timeline
             .warp_pending
             .retain(|key| !stale.contains(key));
+        // Clips with the same audio, settings and tempo share one render: a
+        // big project has the same loop in many slots.
+        let mut started = Vec::new();
         for (priority, target, original, audio, tempo) in jobs {
             let key = (target, tempo.key(), audio.render_key_for(&tempo));
             if self.timeline.warp_failed.contains(&key) {
@@ -881,6 +888,16 @@ impl Controller {
                 self.timeline.warp_queue.set_priority(priority, target);
                 continue;
             }
+            let render = (Arc::as_ptr(&original) as usize, key.1, key.2);
+            let other = |k: &RenderKey| k.0 != target && k.1 == render.1 && k.2 == render.2;
+            if started.contains(&render)
+                || (self.timeline.warp_pending.iter().any(other)
+                    && self.timeline.warp_sources.contains(&render))
+            {
+                continue;
+            }
+            started.push(render);
+            self.timeline.warp_sources.push(render);
             self.timeline.warp_pending.push(key);
             let job = WarpJob {
                 key,
@@ -941,6 +958,10 @@ impl Controller {
             let target = key.0;
             self.timeline.warp_pending.retain(|pending| *pending != key);
             let Some(stretched) = stretched else {
+                let source = Arc::as_ptr(&original) as usize;
+                self.timeline
+                    .warp_sources
+                    .retain(|render| render.0 != source || render.2 != key.2);
                 // The clip plays the real-time stretch. One notice for each render.
                 self.timeline.warp_failed.push(key);
                 self.notice(
@@ -955,6 +976,7 @@ impl Controller {
                 changed |= self.take_sample_render(track, index, &original, &stretched);
                 continue;
             }
+            let source = Arc::as_ptr(&original) as usize;
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
             let slot_tempo = ClipTempo::constant(self.settings.tempo);
@@ -964,28 +986,55 @@ impl Controller {
                     && (audio.warp.is_none() || stretched.tempo == *tempo)
                     && audio.clip.source.same_data(&original)
             };
-            self.apply_everywhere(|project| match target {
-                WarpTarget::Clip(clip) => {
-                    project.change_clip(clip, |clip| {
-                        let start = clip.start();
-                        if let TimelineContent::Audio(audio) = &mut clip.content
-                            && fits(audio, &audio.clip_tempo(&timeline, start))
-                        {
-                            audio.stretched = Some(stretched.clone());
-                            changed = true;
-                        }
-                    });
-                }
-                WarpTarget::Slot(track, scene) => {
-                    if let Some(slot) = project.slot_mut(track, scene)
-                        && let SlotClip::Audio(audio) = &mut slot.clip
-                        && fits(audio, &slot_tempo)
+            // The render goes to each clip and slot that it fits: clips with the
+            // same audio, settings and tempo share it (their jobs did not start).
+            self.timeline
+                .warp_sources
+                .retain(|render| render.0 != source || render.2 != stretched.key);
+            let mut targets = Vec::new();
+            for track in self.project.tracks() {
+                for clip in &track.clips {
+                    if let TimelineContent::Audio(audio) = &clip.content
+                        && (WarpTarget::Clip(clip.id) == target
+                            || fits(audio, &audio.clip_tempo(&timeline, clip.start())))
                     {
-                        audio.stretched = Some(stretched.clone());
-                        changed = true;
+                        targets.push(WarpTarget::Clip(clip.id));
                     }
                 }
-                WarpTarget::Sample(..) => {}
+                for (scene, slot) in track.slots.iter().enumerate() {
+                    if let Some(audio) = slot.as_ref().and_then(|s| s.clip.audio())
+                        && (WarpTarget::Slot(track.id, scene) == target || fits(audio, &slot_tempo))
+                    {
+                        targets.push(WarpTarget::Slot(track.id, scene));
+                    }
+                }
+            }
+            self.apply_everywhere(|project| {
+                for &target in &targets {
+                    match target {
+                        WarpTarget::Clip(clip) => {
+                            project.change_clip(clip, |clip| {
+                                let start = clip.start();
+                                if let TimelineContent::Audio(audio) = &mut clip.content
+                                    && fits(audio, &audio.clip_tempo(&timeline, start))
+                                {
+                                    audio.stretched = Some(stretched.clone());
+                                    changed = true;
+                                }
+                            });
+                        }
+                        WarpTarget::Slot(track, scene) => {
+                            if let Some(slot) = project.slot_mut(track, scene)
+                                && let SlotClip::Audio(audio) = &mut slot.clip
+                                && fits(audio, &slot_tempo)
+                            {
+                                audio.stretched = Some(stretched.clone());
+                                changed = true;
+                            }
+                        }
+                        WarpTarget::Sample(..) => {}
+                    }
+                }
             });
         }
         if changed {
@@ -2218,6 +2267,48 @@ mod tests {
         controller.undo().unwrap();
         assert_eq!(slot_audio_of(&controller, track).warp, Some(120.0));
         assert!(controller.set_slot_warp(track, 0, Some(5.0)).is_err());
+    }
+
+    /// Phase 83: slots with the same loop share one render, so a big
+    /// project keeps one copy of the audio for each tempo.
+    #[test]
+    fn slots_with_the_same_loop_share_one_render() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        controller.add_scene("2");
+        controller.add_scene("3");
+        let slot = controller.project.slot(track, 0).cloned();
+        for scene in 1..3 {
+            controller
+                .project
+                .set_slot(track, scene, slot.clone())
+                .unwrap();
+        }
+        for scene in 0..3 {
+            controller.set_slot_warp(track, scene, Some(120.0)).unwrap();
+        }
+        wait_for_warp(&mut controller);
+        let before = controller.timeline.warp_renders;
+        controller.set_tempo(140.0);
+        wait_for_warp(&mut controller);
+        assert_eq!(
+            controller.timeline.warp_renders - before,
+            1,
+            "one render for three slots"
+        );
+        let renders: Vec<_> = (0..3)
+            .map(|scene| {
+                let audio = controller
+                    .project
+                    .slot(track, scene)
+                    .and_then(|s| s.clip.audio())
+                    .cloned()
+                    .unwrap();
+                assert_eq!(audio.playback_tempo(), Some(140.0));
+                audio.playback().source.clone()
+            })
+            .collect();
+        assert!(renders.iter().all(|r| r.same_data(&renders[0])));
     }
 
     #[test]

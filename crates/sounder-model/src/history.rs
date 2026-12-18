@@ -7,6 +7,7 @@
 //! Edits with the same merge key that come fast one after the other (for
 //! example the values of one fader drag) give one undo step.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::project::Project;
@@ -27,7 +28,9 @@ struct Step {
 /// The undo and redo history.
 #[derive(Debug, Default)]
 pub struct History {
-    undo: Vec<Step>,
+    /// The undo steps, the oldest first. A deque drops the oldest step at the
+    /// limit without a move of the other steps.
+    undo: VecDeque<Step>,
     redo: Vec<Step>,
     /// The merge key and the time of the last edit.
     last: Option<(String, Instant)>,
@@ -66,10 +69,10 @@ impl History {
             return;
         }
         if self.undo.len() >= MAX_STEPS {
-            self.undo.remove(0);
+            self.undo.pop_front();
             self.dropped += 1;
         }
-        self.undo.push(Step {
+        self.undo.push_back(Step {
             label: label.to_owned(),
             project: before.clone(),
         });
@@ -78,7 +81,7 @@ impl History {
 
     /// Put back the project before the last edit. Give the label of the edit.
     pub fn undo(&mut self, current: &mut Project) -> Option<String> {
-        let step = self.undo.pop()?;
+        let step = self.undo.pop_back()?;
         self.last = None;
         let after = std::mem::replace(current, step.project);
         self.redo.push(Step {
@@ -93,7 +96,7 @@ impl History {
         let step = self.redo.pop()?;
         self.last = None;
         let before = std::mem::replace(current, step.project);
-        self.undo.push(Step {
+        self.undo.push_back(Step {
             label: step.label.clone(),
             project: before,
         });
@@ -102,7 +105,7 @@ impl History {
 
     /// The label of the edit that undo puts back, or `None`.
     pub fn undo_label(&self) -> Option<&str> {
-        self.undo.last().map(|step| step.label.as_str())
+        self.undo.back().map(|step| step.label.as_str())
     }
 
     /// The label of the edit that redo does again, or `None`.

@@ -4,6 +4,10 @@
 //! The controller compares the project file text of the current project with
 //! the text of the last save. A difference means unsaved changes. Thus each
 //! change of the model counts, and the controller needs no change flags.
+//!
+//! The text of a big project takes milliseconds to make. The check for
+//! unsaved changes and the autosave make it on a worker thread from a copy of
+//! the project, so the window never waits for it (see [`TextJobs`]).
 
 use std::collections::HashMap;
 use std::fs;
@@ -48,6 +52,60 @@ struct DocumentKey {
 /// The name of a project without a file.
 const UNTITLED: &str = "Untitled";
 
+/// The work that gives a project file text on another thread.
+type TextMaker = Box<dyn FnOnce() -> Result<String, String> + Send>;
+
+/// The text compare of the check for unsaved changes on a worker thread.
+struct DirtyJob {
+    /// The key of the project state of the text.
+    key: DocumentKey,
+    /// Gives `true` if the text differs from the saved text.
+    done: Receiver<bool>,
+}
+
+/// What an autosave on a worker thread did.
+enum AutosaveDone {
+    /// The text is the saved text: an old autosave is not necessary.
+    Clean(Arc<str>),
+    /// The text is the text of the last autosave: nothing to write.
+    Unchanged,
+    /// The worker wrote the text to the autosave file.
+    Written(Arc<str>),
+    /// The text or the write failed, with the reason.
+    Failed(String),
+}
+
+/// An autosave on a worker thread.
+struct AutosaveJob {
+    done: Receiver<AutosaveDone>,
+}
+
+/// The project file texts that worker threads make.
+///
+/// A copy of the project is cheap (the audio and the MIDI data are shared), so
+/// the window thread copies the project and a worker makes the text. Tests
+/// make the text at once on the calling thread (`inline`), so a check gives
+/// its answer without a wait. The test of the worker turns `inline` off.
+struct TextJobs {
+    dirty: Option<DirtyJob>,
+    autosave: Option<AutosaveJob>,
+    inline: bool,
+}
+
+#[allow(
+    clippy::derivable_impls,
+    reason = "the tests make the texts on the calling thread"
+)]
+impl Default for TextJobs {
+    fn default() -> Self {
+        Self {
+            dirty: None,
+            autosave: None,
+            inline: cfg!(test),
+        }
+    }
+}
+
 /// An export in a worker thread.
 struct ExportJob {
     progress: Arc<ExportProgress>,
@@ -61,7 +119,7 @@ pub(super) struct ProjectState {
     /// The name for people: the file name, or a name for a project without a file.
     name: String,
     /// The project file text at the last save or open.
-    saved_text: String,
+    saved_text: Arc<str>,
     /// The key of the saved text, or `None` when no save gave the saved text.
     saved_key: Option<DocumentKey>,
     /// The key, the result and the time of the last text compare for unsaved
@@ -71,7 +129,9 @@ pub(super) struct ProjectState {
     #[cfg(test)]
     text_checks: usize,
     /// The text of the last autosave.
-    autosave_text: String,
+    autosave_text: Arc<str>,
+    /// The texts that worker threads make.
+    texts: TextJobs,
     /// Tells if the stop keeps the autosave: a stop by `SIGTERM` with unsaved
     /// changes wrote it for the recovery at the next start.
     keep_autosave: bool,
@@ -103,12 +163,13 @@ impl Default for ProjectState {
         Self {
             path: None,
             name: UNTITLED.to_owned(),
-            saved_text: String::new(),
+            saved_text: Arc::from(""),
             saved_key: None,
             dirty: None,
             #[cfg(test)]
             text_checks: 0,
-            autosave_text: String::new(),
+            autosave_text: Arc::from(""),
+            texts: TextJobs::default(),
             keep_autosave: false,
             next_autosave: Instant::now() + AUTOSAVE_INTERVAL,
             missing: Vec::new(),
@@ -139,14 +200,17 @@ impl Controller {
 
     /// Tell if the project has changes after the last save.
     ///
-    /// The window asks each frame, so the check is fast:
+    /// The window asks each frame, so the check is fast and never waits:
     /// - The key of the saved text gives "no changes" (also after an undo
     ///   back to the saved state).
     /// - The key of the last text compare gives its result.
     /// - A project with changes stays "changed" for 500 ms without a compare,
     ///   so a fader drag does not make the text each frame.
-    /// - Else the check compares the project file text with the saved text.
+    /// - Else a worker compares the project file text with the saved text.
+    ///   Until it ends, the check gives "changed": the key is not the key of
+    ///   the save, so a change is the likely answer.
     pub fn is_dirty(&mut self) -> bool {
+        self.poll_dirty_job();
         let key = self.document_key();
         if self.file.saved_key.as_ref() == Some(&key) {
             return false;
@@ -156,15 +220,55 @@ impl Controller {
         {
             return *dirty;
         }
+        if self.file.texts.dirty.is_none() {
+            self.start_dirty_job(key);
+            self.poll_dirty_job();
+        }
+        self.file
+            .dirty
+            .as_ref()
+            .filter(|(last, ..)| *last == self.document_key())
+            .is_none_or(|(_, dirty, _)| *dirty)
+    }
+
+    /// Start the text compare for unsaved changes of the state `key`.
+    fn start_dirty_job(&mut self, key: DocumentKey) {
         #[cfg(test)]
         {
             self.file.text_checks += 1;
         }
-        let dirty = self
-            .document_text()
-            .is_ok_and(|text| text != self.file.saved_text);
-        self.file.dirty = Some((key, dirty, Instant::now()));
-        dirty
+        let make = self.text_maker(self.file.path.as_deref().and_then(Path::parent));
+        let saved = Arc::clone(&self.file.saved_text);
+        let wake = self.wake.clone();
+        let (tx, rx) = mpsc::channel();
+        let work = move || {
+            let dirty = make().is_ok_and(|text| *text != *saved);
+            let _ = tx.send(dirty);
+            wake.wake();
+        };
+        if self.file.texts.inline {
+            work();
+        } else {
+            thread::spawn(work);
+        }
+        self.file.texts.dirty = Some(DirtyJob { key, done: rx });
+    }
+
+    /// Take the result of a finished text compare for unsaved changes.
+    fn poll_dirty_job(&mut self) {
+        let Some(job) = &self.file.texts.dirty else {
+            return;
+        };
+        match job.done.try_recv() {
+            Ok(dirty) => {
+                let Some(job) = self.file.texts.dirty.take() else {
+                    return;
+                };
+                self.file.dirty = Some((job.key, dirty, Instant::now()));
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.file.texts.dirty = None,
+        }
     }
 
     /// Give the project file text, for tests that check the saved values.
@@ -176,6 +280,23 @@ impl Controller {
     /// Make the next check for unsaved changes compare the text.
     pub(super) fn forget_dirty_check(&mut self) {
         self.file.dirty = None;
+    }
+
+    /// Make the work that gives the project file text of the current state
+    /// for the project folder `base`. The window thread copies the project
+    /// (the audio and the MIDI data are shared), the work runs on any thread.
+    fn text_maker(&self, base: Option<&Path>) -> TextMaker {
+        let project = self.project_to_save();
+        let transport = transport_file(&self.settings);
+        let base = base.map(Path::to_owned);
+        let midi_map = self.midi_map();
+        let key_map = self.key_map();
+        Box::new(move || {
+            let (mut file, _) = ProjectFile::new(&project, transport, base.as_deref());
+            file.midi_map = midi_map;
+            file.key_map = key_map;
+            file.to_text().map_err(|e| e.to_string())
+        })
     }
 
     /// Give the key of the current project file text.
@@ -243,7 +364,7 @@ impl Controller {
         self.write_version(&path);
         // The old autosave belongs to the state before this save.
         self.remove_autosave();
-        self.set_project_file(Some(path.clone()));
+        self.set_project_file_with_text(Some(path.clone()), Some(text));
         add_recent_project(&path);
         self.notice(NoticeKind::Info, format!("Saved {}.", path.display()));
         Ok(path)
@@ -424,7 +545,7 @@ impl Controller {
         self.file.path = project;
         self.file.name = name;
         // A text that no save gives: the project shows unsaved changes.
-        self.file.saved_text = String::new();
+        self.file.saved_text = Arc::from("");
         self.file.saved_key = None;
         self.file.dirty = None;
         self.notice(
@@ -632,6 +753,15 @@ impl Controller {
 
     /// Set the project file and take the current project as the saved state.
     pub(super) fn set_project_file(&mut self, path: Option<PathBuf>) {
+        self.set_project_file_with_text(path, None);
+    }
+
+    /// Set the project file like [`Self::set_project_file`]. `text` is the
+    /// project file text for the folder of `path` if the caller has it.
+    fn set_project_file_with_text(&mut self, path: Option<PathBuf>, text: Option<String>) {
+        // An autosave of the old state must not land after the new saved state.
+        self.finish_autosave_job();
+        self.file.texts.dirty = None;
         // An absolute path keeps the folder of the project when the working folder changes.
         // The agent path check also needs it (see `mcp::paths`).
         let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
@@ -640,8 +770,9 @@ impl Controller {
             .map_or_else(|| UNTITLED.to_owned(), project_name_of);
         self.file.path = path;
         // The text depends on the path: the paths of the audio files are relative to its folder.
-        let text = self.document_text().unwrap_or_default();
-        self.file.autosave_text = text.clone();
+        let text: Arc<str> =
+            Arc::from(text.unwrap_or_else(|| self.document_text().unwrap_or_default()));
+        self.file.autosave_text = Arc::clone(&text);
         self.file.saved_text = text;
         self.file.saved_key = Some(self.document_key());
         self.file.dirty = None;
@@ -736,7 +867,7 @@ impl Controller {
     }
 
     /// Start the imports that wait for the audio output. `start_audio` calls this.
-    pub(super) fn start_waiting_imports(&mut self, rate: u32) {
+    pub(crate) fn start_waiting_imports(&mut self, rate: u32) {
         for (file, kind) in std::mem::take(&mut self.file.waiting) {
             self.importer.start(file, kind, rate);
         }
@@ -830,9 +961,11 @@ impl Controller {
         self.file.next_autosave = Instant::now() + Duration::from_secs(365 * 24 * 3600);
     }
 
-    /// Write the autosave file when the project changed. `tick` calls this.
+    /// Start an autosave on a worker thread when the project changed, and
+    /// take the result of the last one. `tick` calls this.
     pub(super) fn autosave_tick(&mut self) {
-        if Instant::now() < self.file.next_autosave {
+        self.poll_autosave_job(false);
+        if Instant::now() < self.file.next_autosave || self.file.texts.autosave.is_some() {
             return;
         }
         self.file.next_autosave = Instant::now() + AUTOSAVE_INTERVAL;
@@ -841,47 +974,79 @@ impl Controller {
             return;
         }
         self.store_plugin_states();
-        let Ok(text) = self.document_text() else {
+        let make = self.text_maker(self.file.path.as_deref().and_then(Path::parent));
+        let saved = Arc::clone(&self.file.saved_text);
+        let last = Arc::clone(&self.file.autosave_text);
+        let path = autosave_path(self.file.path.as_deref());
+        let wake = self.wake.clone();
+        let (tx, rx) = mpsc::channel();
+        let work = move || {
+            let _ = tx.send(write_autosave(make, &saved, &last, &path));
+            wake.wake();
+        };
+        if self.file.texts.inline {
+            work();
+        } else {
+            thread::spawn(work);
+        }
+        self.file.texts.autosave = Some(AutosaveJob { done: rx });
+        self.poll_autosave_job(false);
+    }
+
+    /// Take the result of the autosave on the worker thread. `wait` waits
+    /// for it: a stop, a save and an open must not race with the write.
+    fn poll_autosave_job(&mut self, wait: bool) {
+        let Some(job) = &self.file.texts.autosave else {
             return;
         };
-        if text == self.file.saved_text {
-            // No unsaved changes: an old autosave is not necessary.
-            if text != self.file.autosave_text {
-                self.remove_autosave();
+        let done = if wait {
+            job.done.recv().ok()
+        } else {
+            match job.done.try_recv() {
+                Ok(done) => Some(done),
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        self.file.texts.autosave = None;
+        match done {
+            Some(AutosaveDone::Clean(text)) => {
+                if *text != *self.file.autosave_text {
+                    self.remove_autosave();
+                    self.file.autosave_text = text;
+                }
+            }
+            Some(AutosaveDone::Written(text)) => {
+                tracing::debug!("Autosave");
                 self.file.autosave_text = text;
             }
-            return;
-        }
-        if text == self.file.autosave_text {
-            return;
-        }
-        let path = autosave_path(self.file.path.as_deref());
-        let result = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| write_atomic(&path, &text));
-        match result {
-            Ok(()) => {
-                tracing::debug!(path = %path.display(), "Autosave");
-                self.file.autosave_text = text;
+            Some(AutosaveDone::Failed(error)) => {
+                tracing::warn!(%error, "Cannot write the autosave");
             }
-            Err(error) => {
-                tracing::warn!(%error, path = %path.display(), "Cannot write the autosave")
-            }
+            Some(AutosaveDone::Unchanged) | None => {}
         }
+    }
+
+    /// Wait for the autosave on the worker thread and take its result.
+    fn finish_autosave_job(&mut self) {
+        self.poll_autosave_job(true);
     }
 
     /// Write the autosave now if the project has unsaved changes, else
     /// delete an old autosave. A stop by `SIGTERM` calls this.
     pub fn autosave_now(&mut self) {
+        self.finish_autosave_job();
+        let inline = std::mem::replace(&mut self.file.texts.inline, true);
         self.file.next_autosave = Instant::now();
         self.autosave_tick();
-        self.file.keep_autosave = self.file.autosave_text != self.file.saved_text;
+        self.file.texts.inline = inline;
+        self.file.keep_autosave = *self.file.autosave_text != *self.file.saved_text;
     }
 
     /// Delete the autosave file at a clean stop, unless [`Self::autosave_now`]
     /// wrote it for the recovery.
     pub(super) fn remove_autosave_at_stop(&mut self) {
+        self.finish_autosave_job();
         if !self.file.keep_autosave {
             self.remove_autosave();
         }
@@ -990,6 +1155,29 @@ pub fn transport_file(settings: &sounder_engine::EngineSettings) -> TransportFil
 /// # Errors
 ///
 /// Gives a message if the file cannot be read or is not a correct project file.
+/// Make the project file text with `make` and write it to the autosave file
+/// `path` when it differs from the `saved` text and from the `last` autosave.
+fn write_autosave(make: TextMaker, saved: &str, last: &str, path: &Path) -> AutosaveDone {
+    let text = match make() {
+        Ok(text) => text,
+        Err(error) => return AutosaveDone::Failed(error),
+    };
+    if text == saved {
+        return AutosaveDone::Clean(Arc::from(text));
+    }
+    if text == last {
+        return AutosaveDone::Unchanged;
+    }
+    let result = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| write_atomic(path, &text));
+    match result {
+        Ok(()) => AutosaveDone::Written(Arc::from(text)),
+        Err(error) => AutosaveDone::Failed(format!("{}: {error}", path.display())),
+    }
+}
+
 pub fn read_project(path: &Path) -> Result<LoadedProject, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
@@ -1018,6 +1206,67 @@ mod tests {
     use sounder_io::export::{FileType, WavFormat};
 
     use super::*;
+
+    /// Measure the costs of a big project (phase 83). Run with
+    /// `SOUNDER_STRESS=<project file> cargo test --release -p sounder big_project_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measure, not a check"]
+    fn big_project_costs() {
+        use std::time::Instant;
+        let Some(path) = std::env::var_os("SOUNDER_STRESS").map(PathBuf::from) else {
+            return;
+        };
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let mut c = crate::controller::offline_controller();
+        c.stop_autosave();
+        let t = Instant::now();
+        let loaded = read_project(&path).unwrap();
+        println!("read_project: {:.1} ms", ms(t));
+        let t = Instant::now();
+        c.apply_loaded(loaded);
+        c.set_project_file(Some(path.clone()));
+        println!("apply and set file: {:.1} ms", ms(t));
+        let t = Instant::now();
+        c.start_waiting_imports(48_000);
+        while c.importer.pending() > 0 {
+            c.tick();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        c.tick();
+        println!("all audio: {:.1} ms", ms(t));
+        for _ in 0..3 {
+            let t = Instant::now();
+            let copy = c.project.clone();
+            let clone = ms(t);
+            drop(copy);
+            let t = Instant::now();
+            let saved = c.project_to_save();
+            let to_save = ms(t);
+            let t = Instant::now();
+            let (file, _) = ProjectFile::new(&saved, transport_file(&c.settings), path.parent());
+            let new = ms(t);
+            let t = Instant::now();
+            let text = file.to_text().unwrap();
+            let to_text = ms(t);
+            let t = Instant::now();
+            c.checkpoint("x", None);
+            let checkpoint = ms(t);
+            let t = Instant::now();
+            c.file.dirty = None;
+            let _ = c.is_dirty();
+            let dirty = ms(t);
+            // The part of the window thread: the copy for the worker.
+            let t = Instant::now();
+            let maker = c.text_maker(path.parent());
+            println!("text_maker on the window thread: {:.2} ms", ms(t));
+            drop(maker);
+            println!(
+                "clone {clone:.2} ms, project_to_save {to_save:.2}, ProjectFile::new {new:.2}, \
+                 to_text {to_text:.2} ({} kB), checkpoint {checkpoint:.2}, is_dirty with text {dirty:.2}",
+                text.len() / 1024
+            );
+        }
+    }
     use sounder_model::{ChannelTarget, ClipId, DeviceId, ProjectFileError, TrackId};
 
     use crate::controller::{ClipRef, NewTrack, offline_controller};
@@ -1057,6 +1306,103 @@ mod tests {
         c.set_project_file(None);
         assert!(!c.is_dirty());
         (c, clip, eq, audio, other)
+    }
+
+    /// Phase 83: the worker threads make the texts. The check gives "changed"
+    /// at once and the true answer when the worker ends, and the autosave
+    /// lands in the file without a wait of the window.
+    #[test]
+    fn the_texts_of_the_check_and_the_autosave_come_from_a_worker() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-texts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut c, ..) = saved_edit_project();
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        let autosave = project_io::autosave_path(Some(&path));
+        c.file.texts.inline = false;
+        let settle = |c: &mut Controller| {
+            for _ in 0..2_000 {
+                let dirty = c.is_dirty();
+                if c.file.texts.dirty.is_none() {
+                    return dirty;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("the worker does not end");
+        };
+        assert!(!c.is_dirty());
+        c.add_track(NewTrack::Audio, None).unwrap();
+        assert!(c.is_dirty(), "a new key is a change until the worker ends");
+        assert!(settle(&mut c));
+        // An undo back to the saved text: the worker finds no change.
+        c.undo().unwrap();
+        assert!(!settle(&mut c));
+        // The autosave of a change: the worker writes the file.
+        c.add_track(NewTrack::Midi(None), None).unwrap();
+        c.file.next_autosave = Instant::now();
+        c.autosave_tick();
+        c.finish_autosave_job();
+        assert!(autosave.is_file());
+        assert_eq!(
+            *c.file.autosave_text,
+            *fs::read_to_string(&autosave).unwrap()
+        );
+        // A save waits for a running autosave, and a clean stop removes the file.
+        c.file.next_autosave = Instant::now();
+        c.autosave_tick();
+        c.save_project(None).unwrap();
+        assert!(c.file.texts.autosave.is_none());
+        c.remove_autosave_at_stop();
+        assert!(!autosave.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Phase 83: the project opens at once and its audio comes later. A play,
+    /// an edit and a save while the audio loads keep the clips of the file.
+    #[test]
+    fn a_play_an_edit_and_a_save_while_the_audio_loads_keep_the_clips() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-loading-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let demo = crate::demo::find_dir().expect("the source tree has the demo");
+        let mut c = offline_controller();
+        c.open_template(&demo.join(crate::demo::PROJECT_FILE), crate::demo::NAME)
+            .unwrap();
+        c.stop_autosave();
+        c.start_waiting_imports(48_000);
+        // Nothing waits for the audio: the clips are placeholders now.
+        let placeholders = |c: &Controller| {
+            c.project()
+                .tracks()
+                .iter()
+                .flat_map(|track| &track.clips)
+                .filter(|clip| match &clip.content {
+                    TimelineContent::Audio(audio) => audio.clip.source.is_placeholder(),
+                    TimelineContent::Midi(_) => false,
+                })
+                .count()
+        };
+        assert!(placeholders(&c) > 0, "the audio loads after the open");
+        c.play();
+        let track = c.add_track(NewTrack::Audio, None).unwrap();
+        let early = c.save_project(Some(dir.join("early"))).unwrap();
+        for _ in 0..5_000 {
+            c.tick();
+            if c.importer.pending() == 0 && placeholders(&c) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(placeholders(&c), 0, "all audio came");
+        assert!(c.project().track(track).is_some());
+        let late = c.save_project(Some(dir.join("late"))).unwrap();
+        // The same folder gives the same relative paths: the two files have
+        // the same clips, and the early save lost nothing of the file.
+        assert_eq!(
+            fs::read_to_string(&early).unwrap(),
+            fs::read_to_string(&late).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// D72: a stop by `SIGTERM` keeps the autosave of unsaved changes.
@@ -1226,7 +1572,11 @@ mod tests {
         for (name, edit) in edits {
             let (mut c, clip, eq, audio, other) = saved_edit_project();
             edit(&mut c, clip, eq, audio, other);
-            assert_ne!(c.document_text().unwrap(), c.file.saved_text, "{name}");
+            assert_ne!(
+                c.document_text().unwrap().as_str(),
+                &*c.file.saved_text,
+                "{name}"
+            );
             assert!(c.is_dirty(), "{name} is not shown as unsaved");
         }
     }

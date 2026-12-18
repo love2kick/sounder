@@ -94,6 +94,9 @@ pub struct SessionUi {
     pending_stop: Option<(Cell, f64)>,
     /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
     pub keyboard_piano: bool,
+    /// The height of a track header in the last frame: a header out of view
+    /// keeps this place.
+    header_height: f32,
 }
 
 impl SessionUi {
@@ -230,12 +233,28 @@ fn grid(
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
             ui.label(RichText::new("Scenes").strong());
+            let view = ui.clip_rect();
             for (index, track) in project.tracks().iter().enumerate() {
                 if !shown.iter().any(|t| t.id == track.id) {
                     continue;
                 }
+                // A header out of view keeps its place: its width is the
+                // width of the column, so the grid keeps the column widths.
+                // Before the first header shows, a usual header height.
+                let height = if state.header_height > 0.0 {
+                    state.header_height
+                } else {
+                    24.0
+                };
+                let place = egui::Rect::from_min_size(ui.cursor().min, vec2(CELL_WIDTH, height));
                 let is_selected = selected == Some(track.id);
-                let header = track_header(ui, controller, track, index, is_selected, actions);
+                let header = if ui.is_rect_visible(place) {
+                    let header = track_header(ui, controller, track, index, is_selected, actions);
+                    state.header_height = header.rect.height();
+                    header
+                } else {
+                    ui.allocate_exact_size(place.size(), Sense::hover()).1
+                };
                 if state.scroll_to == Some(track.id) {
                     header.scroll_to_me(None);
                     state.scroll_to = None;
@@ -244,9 +263,23 @@ fn grid(
             ui.end_row();
 
             for (scene, scene_model) in project.scenes().iter().enumerate() {
+                // A row out of view keeps its height with one empty cell: the
+                // grid takes the column widths from the other rows. A big
+                // grid costs only the rows that show.
+                let top = ui.cursor().min.y;
+                let held_here = state.held.is_some_and(|(_, row)| row == scene);
+                if (top > view.bottom() || top + CELL_HEIGHT < view.top()) && !held_here {
+                    ui.allocate_exact_size(vec2(1.0, CELL_HEIGHT), Sense::hover());
+                    ui.end_row();
+                    continue;
+                }
                 scene_cell(ui, controller, scene, scene_model, time, state, actions);
                 for &track in &shown {
                     let cell = (track.id, scene);
+                    // The slots right of the view: nothing of the row shows there.
+                    if ui.cursor().min.x > view.right() && state.held != Some(cell) {
+                        break;
+                    }
                     // A slot out of view keeps its place and skips its
                     // texts and widgets: a big grid costs only what shows.
                     let place =
@@ -288,6 +321,9 @@ fn grid(
             if !project.scenes().is_empty() {
                 ui.label("Stop clip");
                 for &track in &shown {
+                    if ui.cursor().min.x > view.right() {
+                        break;
+                    }
                     if ui
                         .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
                         .hint("Stop the session clip of this track at the next grid step")
@@ -939,11 +975,17 @@ fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::tex
             egui::TextFormat::simple(small, Color32::from_white_alpha(alpha)),
         );
     }
-    job.append(
-        &slot_name(slot),
-        0.0,
-        egui::TextFormat::simple(font, Color32::WHITE),
-    );
+    // An audio slot of an opened project is grey until its audio comes.
+    let loading = slot
+        .clip
+        .audio()
+        .is_some_and(|a| a.clip.source.is_placeholder());
+    let color = if loading {
+        Color32::from_white_alpha(110)
+    } else {
+        Color32::WHITE
+    };
+    job.append(&slot_name(slot), 0.0, egui::TextFormat::simple(font, color));
     job
 }
 

@@ -1758,3 +1758,77 @@ fn a_drag_of_a_warp_marker_moves_it() {
         "the marker stayed at {before}, now {after}"
     );
 }
+
+/// Measure the frames of a big project (phase 83): the Arrangement still,
+/// scrolled and zoomed, and the Session grid. Run with
+/// `SOUNDER_STRESS=<project file> cargo test --release -p sounder big_project_frames -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure, not a check"]
+fn big_project_frames() {
+    use std::time::Instant;
+    let Some(path) = std::env::var_os("SOUNDER_STRESS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let mut controller = offline_controller();
+    controller.open_project(&path).expect("the project opens");
+    controller.stop_autosave();
+    controller.start_waiting_imports(48_000);
+    let mut saved = crate::settings::Settings::default();
+    whats_new_title().clone_into(&mut saved.whats_new_seen);
+    let mut harness = Harness::builder()
+        .with_size(SIZE)
+        .with_max_steps(WAIT_FRAMES as u64)
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_eframe(move |cc| {
+            settings::apply_theme(&cc.egui_ctx, saved.theme);
+            let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
+            app.view = View::Arrangement;
+            app
+        });
+    // Wait for the audio, the warp renders and the overviews.
+    for _ in 0..600 {
+        frames(&mut harness, 1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let measure = |harness: &mut Harness<'static, SounderApp>,
+                   name: &str,
+                   change: &dyn Fn(&mut SounderApp, usize)| {
+        let mut times = Vec::new();
+        for frame in 0..60 {
+            change(harness.state_mut(), frame);
+            let t = Instant::now();
+            frames(harness, 1);
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        println!(
+            "{name}: mean {mean:.2} ms, median {:.2}, p95 {:.2}, max {:.2}",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1]
+        );
+    };
+    // Fit the song in the view: all clips of the rows in view show.
+    // The audio tracks are the second half: scroll them into view.
+    harness.state_mut().arrangement.zoom = 4.0;
+    harness.state_mut().arrangement.track_scroll = 1_792.0;
+    for _ in 0..200 {
+        frames(&mut harness, 1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    measure(&mut harness, "arrangement still", &|_, _| {});
+    measure(&mut harness, "arrangement scroll", &|app, frame| {
+        app.arrangement.scroll = (frame % 30) as f64 * 240.0;
+    });
+    measure(&mut harness, "arrangement track scroll", &|app, frame| {
+        app.arrangement.track_scroll = 1_792.0 + (frame % 30) as f32 * 7.0;
+    });
+    measure(&mut harness, "arrangement zoom", &|app, frame| {
+        app.arrangement.zoom = 4.0 * 1.1_f32.powi((frame % 16) as i32 - 8);
+    });
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    measure(&mut harness, "session still", &|_, _| {});
+}

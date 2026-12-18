@@ -609,6 +609,28 @@ Phase 82 made the window cheap while nothing moves:
   MIDI clip in the Arrangement view are one cached mesh. The list of automation
   targets is made only in the open "A" menu.
 
+Phase 83 made big projects (64 tracks, 64 × 16 slots, 200 clips) like the demo:
+
+- **The project file text on a worker.** The text of a big project takes 3 to
+  10 ms. The check for unsaved changes and the autosave copy the project on the
+  window thread (0.2 ms: the audio and the MIDI data are shared) and make the
+  text on a worker thread. Until the worker ends, the check gives "changed". A
+  save, an open and a stop wait for a running autosave, so an old autosave
+  never lands after a new save. The tests make the texts on the calling thread.
+- **One render for many clips.** Clips and slots with the same audio, warp
+  settings and tempo share one warp render. Before, each of the 512 audio slots
+  of the stress project had its own render.
+- **The open.** The project shows at once. Each audio file imports on its own
+  thread, the clips are grey ("loading…") until their audio comes, and the
+  overviews of the waveforms come from worker threads.
+- **Scroll and zoom.** The waveform and the note shapes are in clip
+  coordinates and cover a quarter of the view more on each side: a scroll only
+  moves them. The waveform overview has levels (each level has the highest
+  value of two values of the level before), so a zoomed-out column reads a few
+  values. The Session view lays out only the rows, the headers and the slots in
+  view.
+- **The undo history** drops its oldest step from a deque.
+
 ### Real-time priority
 
 `sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,

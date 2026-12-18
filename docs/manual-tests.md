@@ -1556,6 +1556,31 @@ instrument light, the meters, the mapped knob and the agent panel react at once 
 
 Result: date ____ · pass / fail · note ____
 
+### A-013 A big project
+
+Source: phase 83.
+
+Done by: automatic in part. `big_project_costs` and `big_project_frames` (ignored
+tests, run with `SOUNDER_STRESS=<file>`) measure the text, the load and the frames.
+`the_texts_of_the_check_and_the_autosave_come_from_a_worker`,
+`a_play_an_edit_and_a_save_while_the_audio_loads_keep_the_clips` and
+`slots_with_the_same_loop_share_one_render` check the behaviour. A person checks the
+feel on a real audio device.
+
+1. Open a project with 64 tracks and 16 scenes full of loops (the stress project of
+   phase 83, made by `scenes.py` from the stress project of the v5.6 review).
+2. Look at the window while the project opens. Play at once, add a track and save.
+3. Scroll and zoom the Arrangement view fast. Scroll the Session grid.
+4. Move a fader for 10 s. Wait for the autosave (30 s).
+5. Read the memory of Sounder in `top`.
+
+Expected: in step 2 the window shows the project at once, the audio clips are grey with
+"loading…" for a moment, and the play, the edit and the save work. Steps 3 and 4 give
+no stop of the window. In step 5 the memory is under 600 MB (one render for each loop
+and tempo, not one for each slot).
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

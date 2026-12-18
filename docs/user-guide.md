@@ -2695,6 +2695,9 @@ The File menu (in the window) and the shortcuts:
   unfinished file.
 - Before New, New from template, Open and the close of the window, Sounder
   asks about unsaved changes: "Save", "Do not save" or "Cancel".
+- An opened project shows at once. Its audio clips are grey with "loading…"
+  until their audio comes. You can play, edit and save in this time: the
+  clips keep their files. A clip of a missing file shows "file is missing".
 - If a file of the project is missing, the window "Missing files" shows it.
   Its clips are silent. "Relink…" uses another file for all clips of the
   missing file. "Skip" keeps the clips silent; a save keeps their paths.
@@ -2706,7 +2709,8 @@ Autosave and recovery:
   or `autosave/untitled.sounder` in the data folder for a project without a
   file. The data folder is `$XDG_DATA_HOME/sounder` (default
   `~/.local/share/sounder`) on Linux, `~/Library/Application Support/Sounder`
-  on macOS and `%LOCALAPPDATA%\Sounder` on Windows.
+  on macOS and `%LOCALAPPDATA%\Sounder` on Windows. A worker thread writes
+  the autosave, so a big project does not stop the window.
 - A clean stop deletes the autosave file. After a crash, the next start
   finds it and asks: "Recover" or "Delete the autosave". In the console, type
   `recover` or `discard`.
