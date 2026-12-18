@@ -57,7 +57,7 @@ use sounder_dsp::{
 use sounder_model::{
     ChannelTarget, ClipId, Crossfade, DeviceId, ExternalInput, InstrumentKind, InstrumentModel,
     LaunchMode, MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent,
-    ReturnId, SampleZone, Tap, TimelineContent, TrackId,
+    ReturnId, SampleZone, SamplerSample, Tap, TimelineContent, TrackId,
 };
 
 use crate::automation::{
@@ -308,6 +308,8 @@ struct TrackNode {
     automation: Vec<LaneNode>,
     /// The clip envelopes of each slot (scene index), in the order of the session slots.
     slot_automation: Vec<Vec<LaneNode>>,
+    /// The clip envelopes of the timeline clips with envelopes.
+    clip_automation: Vec<ClipLanes>,
     /// The parameters that the modulators of the chain move.
     mods: Box<[ModNode]>,
     devices: DeviceChain,
@@ -456,6 +458,45 @@ impl std::fmt::Debug for RenderGraph {
             .field("latency", &self.latency)
             .finish_non_exhaustive()
     }
+}
+
+/// The clip envelopes of a timeline clip in the render graph. The point
+/// positions are ticks from the clip start.
+struct ClipLanes {
+    /// The clip start in ticks.
+    start: f64,
+    /// The clip end in ticks at the tempo of the compile.
+    end: f64,
+    lanes: Vec<LaneNode>,
+}
+
+impl ClipLanes {
+    /// Tell if the clip plays at `position` (ticks).
+    fn plays_at(&self, position: f64) -> bool {
+        (self.start..self.end).contains(&position)
+    }
+}
+
+/// Make the clip envelopes of the timeline clips of a track. The end of a
+/// clip without warp depends on the tempo: the compile uses the tempo of
+/// the project transport.
+fn compile_clip_lanes(track: &sounder_model::TrackModel, project: &Project) -> Vec<ClipLanes> {
+    let tempo = if project.transport.tempo > 0.0 {
+        project.transport.tempo
+    } else {
+        120.0
+    };
+    track
+        .clips
+        .iter()
+        .filter(|clip| !clip.envelopes.is_empty())
+        .map(|clip| ClipLanes {
+            start: clip.start(),
+            end: clip.end(tempo),
+            lanes: compile_lanes(&clip.envelopes, track, project.returns()),
+        })
+        .filter(|clip| !clip.lanes.is_empty())
+        .collect()
 }
 
 /// Compile the project into a render graph for a sample rate in Hz.
@@ -641,6 +682,7 @@ pub fn compile_with(
                         })
                     })
                     .collect(),
+                clip_automation: compile_clip_lanes(track, project),
                 mods: compile_mods(&track.devices, |target| {
                     resolve_track_mod(target, track, project.returns())
                 })
@@ -838,7 +880,7 @@ fn instrument_node(
     let sample = |index: usize| {
         model
             .sample(index)
-            .map(|s| &s.buffer)
+            .map(SamplerSample::playback)
             .filter(|buffer| buffer.sample_rate() == sample_rate)
             .cloned()
     };
@@ -2046,7 +2088,8 @@ impl TrackNode {
         // Without lanes an automation read changes nothing: the parts can be longer.
         let automated = !self.automation.is_empty()
             || !self.mods.is_empty()
-            || self.slot_automation.iter().any(|l| !l.is_empty());
+            || self.slot_automation.iter().any(|l| !l.is_empty())
+            || !self.clip_automation.is_empty();
         let mut start = 0;
         while start < frames {
             let sources = Instant::now();
@@ -2403,12 +2446,38 @@ impl TrackNode {
             }
         }
 
+        for clip in 0..self.clip_automation.len() {
+            let active = arrangement && self.clip_automation[clip].plays_at(position);
+            for index in 0..self.clip_automation[clip].lanes.len() {
+                let lane = &mut self.clip_automation[clip].lanes[index];
+                if lane.applied && !active {
+                    lane.applied = false;
+                    let target = lane.target;
+                    mute_changed |= self.set_target(target, None);
+                }
+            }
+        }
+
         if arrangement {
             for index in 0..self.automation.len() {
                 let lane = &mut self.automation[index];
                 let (target, value) = (lane.target, lane.value_at(position));
                 lane.applied = true;
                 mute_changed |= self.set_target(target, Some(value));
+            }
+            // The envelopes of the clip at the play position come after the
+            // lanes of the track: they replace the lanes of the same parameters.
+            for clip in 0..self.clip_automation.len() {
+                if !self.clip_automation[clip].plays_at(position) {
+                    continue;
+                }
+                let phase = position - self.clip_automation[clip].start;
+                for index in 0..self.clip_automation[clip].lanes.len() {
+                    let lane = &mut self.clip_automation[clip].lanes[index];
+                    let (target, value) = (lane.target, lane.value_at(phase));
+                    lane.applied = true;
+                    mute_changed |= self.set_target(target, Some(value));
+                }
             }
         }
         if let Some((slot, phase)) = playing {
@@ -2463,6 +2532,7 @@ impl TrackNode {
         self.automation
             .iter()
             .chain(self.slot_automation.iter().flatten())
+            .chain(self.clip_automation.iter().flat_map(|c| &c.lanes))
             .any(|lane| lane.target == target)
             || self.mods.iter().any(|node| node.target == target)
     }
@@ -2487,6 +2557,7 @@ impl TrackNode {
             .automation
             .iter()
             .chain(self.slot_automation.iter().flatten())
+            .chain(self.clip_automation.iter().flat_map(|c| &c.lanes))
             .find(|lane| lane.applied && lane.target == target);
         if let Some(lane) = lane {
             return lane.last;
@@ -2532,6 +2603,7 @@ impl TrackNode {
             .automation
             .iter_mut()
             .chain(self.slot_automation.iter_mut().flatten())
+            .chain(self.clip_automation.iter_mut().flat_map(|c| &mut c.lanes))
         {
             lane.applied = is_automated(lane.target, &self.sends);
         }
@@ -3301,6 +3373,52 @@ mod tests {
     }
 
     #[test]
+    fn timeline_clip_envelope_plays_with_the_clip_and_replaces_the_track_lane() {
+        // A clip of 1 s (1920 ticks at 120 BPM) at tick 960, after a gap of 0.5 s.
+        let mut project = Project::new();
+        let track = add_constant_track(&mut project, 0.5, 960.0);
+        project.track_mut(track).unwrap().automation = vec![lane(
+            sounder_model::AutomationTarget::Volume,
+            &[(0.0, 0.25)],
+        )];
+        let clip = project.track(track).unwrap().clips[0].id;
+        project
+            .change_clip(clip, |clip| {
+                clip.envelopes = vec![lane(
+                    sounder_model::AutomationTarget::Volume,
+                    &[(0.0, 0.0), (1_920.0, 1.0)],
+                )];
+            })
+            .unwrap();
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 96_000);
+        // Half of the clip: the envelope is at 0.5 (gain 0.5 of 0.5).
+        assert!((out[48_000] - 0.25).abs() < 0.01, "{}", out[48_000]);
+        // Near the clip start the envelope is near 0.
+        assert!(out[24_400] < 0.02, "{}", out[24_400]);
+        // After the clip end the track lane is back: a second clip without
+        // envelopes plays at the volume of the track lane.
+        let buffer = AudioBuffer::new(RATE, vec![vec![0.5; 48_000], vec![0.5; 48_000]]);
+        let second = ClipModel {
+            source: ClipSource::Memory(Arc::new(buffer)),
+            sample_rate: RATE,
+            params: ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                ..ClipParams::full(48_000, 3_840.0, RATE as f32)
+            },
+        };
+        project.add_clip(track, "second", None, TimelineContent::Audio(second.into()));
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 120_000);
+        assert!(
+            (out[110_000] - 0.125).abs() < 1e-3,
+            "the track lane plays: {}",
+            out[110_000]
+        );
+    }
+
+    #[test]
     fn track_note_plays_instrument() {
         let mut project = Project::new();
         let instrument = sounder_model::InstrumentModel {
@@ -3317,6 +3435,68 @@ mod tests {
         graph.track_note(track, 60, 100);
         let out = run(&mut graph, &mut playing_transport(), 4_000);
         assert!(out.iter().any(|s| s.abs() > 0.01));
+    }
+
+    #[test]
+    fn a_warped_sampler_sample_plays_its_render_at_the_same_pitch() {
+        // The sample: 1 s of a 440 Hz sine. The render for the tempo: 0.5 s
+        // of the same sine (the loop at twice its tempo).
+        let sine = |frames: usize| {
+            (0..frames)
+                .map(|i| (std::f32::consts::TAU * 440.0 * i as f32 / RATE as f32).sin() * 0.5)
+                .collect::<Vec<f32>>()
+        };
+        let sample = |warp: bool| {
+            let mut sample = sounder_model::SamplerSample::new(
+                Arc::new(AudioBuffer::new(RATE, vec![sine(48_000)])),
+                None,
+            );
+            if warp {
+                let warp = sounder_model::SampleWarp {
+                    tempo: 60.0,
+                    mode: sounder_core::warp::WarpMode::Complex,
+                };
+                sample.warp = Some(warp);
+                sample.render = Some(sounder_model::SampleRender {
+                    tempo: 120.0,
+                    warp,
+                    buffer: Arc::new(AudioBuffer::new(RATE, vec![sine(24_000)])),
+                });
+            }
+            sample
+        };
+        let sounding = |warp: bool| {
+            let mut params = sounder_dsp::param::defaults(&sounder_dsp::sampler::PARAMS);
+            params[sounder_dsp::sampler::SUSTAIN] = 1.0;
+            let instrument = sounder_model::InstrumentModel {
+                kind: InstrumentKind::Sampler,
+                params,
+                samples: vec![Some(sample(warp))],
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+            };
+            let mut project = Project::new();
+            let track = project.add_midi_track("sampler", Some(instrument));
+            let mut graph = compile(&project, RATE);
+            graph.track_note(track, 60, 127);
+            let out = run(&mut graph, &mut playing_transport(), 60_000);
+            let last = out.iter().rposition(|s| s.abs() > 0.01).unwrap_or(0);
+            let rising = out[1_000..20_000]
+                .windows(2)
+                .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+                .count();
+            (last, rising)
+        };
+        let (plain_end, plain_rising) = sounding(false);
+        let (warp_end, warp_rising) = sounding(true);
+        assert!(plain_end > 46_000, "the sample plays 1 s: {plain_end}");
+        assert!(
+            (22_000..26_000).contains(&warp_end),
+            "the render plays 0.5 s: {warp_end}"
+        );
+        assert_eq!(plain_rising, warp_rising, "the same pitch");
     }
 
     #[test]

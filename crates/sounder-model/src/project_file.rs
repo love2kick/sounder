@@ -67,6 +67,9 @@
 //!     instrument kind `External`, MIDI input routes from another track
 //!     (`midi_input.track`), and the device kind `Convolution` with an
 //!     impulse file (`impulse`). All new fields have defaults.
+//! 15. The loop user: sampler samples can follow the tempo (`sample_warps`:
+//!     the original tempo and the warp mode of each sample), and timeline
+//!     clips have clip envelopes (`envelopes`). All new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -81,7 +84,8 @@ use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::DeviceModel;
 use crate::mapping::{KeyMapping, MidiMapping};
 use crate::midi::{
-    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleZone, SamplerSample,
+    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
+    SamplerSample,
 };
 use crate::plugin::PluginRef;
 use crate::project::{
@@ -103,7 +107,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 14;
+pub const FORMAT_VERSION: u32 = 15;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -207,6 +211,9 @@ pub struct ClipFile {
     pub color: Option<u8>,
     /// The content.
     pub content: ClipContentFile,
+    /// The clip envelopes (version 15 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub envelopes: Vec<AutomationLane>,
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -294,6 +301,10 @@ pub struct InstrumentFile {
     /// The zones of a sampler (version 14 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<SampleZone>,
+    /// The warp of each sample, in the order of `samples` (version 15 and
+    /// later). An entry is `None` for a sample without warp.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sample_warps: Vec<Option<SampleWarp>>,
 }
 
 /// A track in a project file.
@@ -550,6 +561,16 @@ impl ProjectFile {
                         rack: instrument.rack.clone(),
                         pad_chains: instrument.pad_chains.clone(),
                         zones: instrument.zones.clone(),
+                        sample_warps: if instrument.samples.iter().flatten().any(|s| s.warp.is_some())
+                        {
+                            instrument
+                                .samples
+                                .iter()
+                                .map(|s| s.as_ref().and_then(|s| s.warp))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -687,6 +708,7 @@ impl ProjectFile {
                         file,
                         content,
                         color: clip.color,
+                        envelopes: clip.envelopes,
                     }
                 };
                 let clips = track.clips.into_iter().map(&mut clip_model).collect();
@@ -732,6 +754,7 @@ impl ProjectFile {
                     })
                     .collect();
                 let instrument = track.instrument.map(|instrument| {
+                    let warps = &instrument.sample_warps;
                     let samples_of_track = instrument
                         .samples
                         .into_iter()
@@ -741,11 +764,11 @@ impl ProjectFile {
                                 let file = resolve_path(&file, base);
                                 samples.push((track.id, index, file.clone()));
                                 SamplerSample {
-                                    buffer: Arc::new(AudioBuffer::new(
-                                        PLACEHOLDER_RATE,
-                                        Vec::new(),
-                                    )),
-                                    file: Some(file),
+                                    warp: warps.get(index).copied().flatten(),
+                                    ..SamplerSample::new(
+                                        Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new())),
+                                        Some(file),
+                                    )
                                 }
                             })
                         })
@@ -846,6 +869,7 @@ fn clip_file(
         name: clip.name.clone(),
         color: clip.color,
         content,
+        envelopes: clip.envelopes.clone(),
     })
 }
 
@@ -1232,6 +1256,8 @@ mod tests {
                 samples: vec![Some(SamplerSample {
                     buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 10]])),
                     file: Some(base.join("samples/hit.wav")),
+                    warp: None,
+                    render: None,
                 })],
                 plugin: None,
                 rack: None,
@@ -1253,6 +1279,7 @@ mod tests {
                     length: 7_680.0,
                     offset: 240.0,
                 }),
+                envelopes: Vec::new(),
             },
         );
         project.set_slot(
@@ -1448,6 +1475,7 @@ mod tests {
             name: "take".into(),
             file: None,
             content: TimelineContent::Audio(AudioTimelineClip::new(audio_clip(10, 0.0))),
+            envelopes: Vec::new(),
         };
         project.insert_clip(track, clip);
         let (file, warnings) = ProjectFile::new(&project, transport(), None);
@@ -1474,6 +1502,7 @@ mod tests {
             name: "a".into(),
             file: Some(PathBuf::from("/a.wav")),
             content: TimelineContent::Audio(audio),
+            envelopes: Vec::new(),
         };
         project
             .add_take(track, std::slice::from_ref(&clip))
@@ -1584,6 +1613,76 @@ mod tests {
     }
 
     #[test]
+    fn sample_warps_and_clip_envelopes_round_trip_and_version_14_files_have_none() {
+        let mut project = Project::new();
+        let warp = SampleWarp {
+            tempo: 92.0,
+            mode: WarpMode::Beats,
+        };
+        let sampler = project.add_midi_track(
+            "loop",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Sampler,
+                params: Vec::new(),
+                samples: vec![Some(SamplerSample {
+                    warp: Some(warp),
+                    ..SamplerSample::new(
+                        Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 4]])),
+                        Some(PathBuf::from("/loops/break_92.wav")),
+                    )
+                })],
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+            }),
+        );
+        let clip = project
+            .add_clip(
+                sampler,
+                "notes",
+                None,
+                TimelineContent::Midi(MidiArrangementClip {
+                    clip: Arc::new(midi_clip()),
+                    start: 0.0,
+                    length: 3_840.0,
+                    offset: 0.0,
+                }),
+            )
+            .unwrap();
+        let mut lane = AutomationLane::new(crate::automation::AutomationTarget::Volume);
+        lane.envelope
+            .insert(crate::automation::AutomationPoint::new(0.0, 0.5));
+        project.change_clip(clip, |clip| clip.envelopes = vec![lane.clone()]);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let track = loaded.project.track(sampler).unwrap();
+        assert_eq!(
+            track.instrument.as_ref().unwrap().sample(0).unwrap().warp,
+            Some(warp)
+        );
+        assert_eq!(loaded.project.clip(clip).unwrap().1.envelopes, vec![lane]);
+
+        // A version 14 file has none of the new fields.
+        let mut plain = Project::new();
+        plain.add_midi_track("keys", None);
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 14");
+        assert!(
+            !text.contains("sample_warps") && !text.contains("envelopes"),
+            "{text}"
+        );
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        assert!(loaded.project.tracks()[0].clips.is_empty());
+    }
+
+    #[test]
     fn zones_routes_and_impulses_round_trip_and_version_13_files_have_none() {
         let mut project = Project::new();
         let source = project.add_midi_track("keys", None);
@@ -1595,6 +1694,8 @@ mod tests {
                 samples: vec![Some(SamplerSample {
                     buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.0; 4]])),
                     file: Some(PathBuf::from("/samples/C3.wav")),
+                    warp: None,
+                    render: None,
                 })],
                 plugin: None,
                 rack: None,
@@ -1711,6 +1812,7 @@ mod tests {
             name: "a".into(),
             file: Some(PathBuf::from("/a.wav")),
             content: TimelineContent::Audio(audio),
+            envelopes: Vec::new(),
         };
         project.insert_clip(track, clip);
         let (file, _) = ProjectFile::new(&project, transport(), None);

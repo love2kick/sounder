@@ -54,7 +54,8 @@ fn stream_clip() -> ClipModel {
 #[test]
 fn process_does_not_allocate() {
     let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
-    let mut block = vec![0.0_f32; 512 * 2];
+    // Four channels: the cue output (channels 3 and 4) runs too.
+    let mut block = vec![0.0_f32; 512 * 4];
     let signature = TimeSignature::new(7, 8).unwrap();
     let loop_range = LoopRange::new(0.0, 1_920.0).unwrap();
 
@@ -70,6 +71,9 @@ fn process_does_not_allocate() {
             .send(Command::SetFrequency(200.0 + i as f32))
             .unwrap();
         handle.send(Command::SetVolume(0.5)).unwrap();
+        if i == 10 {
+            handle.send(Command::SetCue(Some(0.5))).unwrap();
+        }
         if i == 20 {
             // Structural changes: a new return track, sends and a device latency.
             let ret = project.add_return("A");
@@ -147,7 +151,7 @@ fn process_does_not_allocate() {
             handle.send(Command::Locate(960.0)).unwrap();
             handle.send(Command::Play).unwrap();
         }
-        assert_no_alloc(|| engine.process(&mut block, 2));
+        assert_no_alloc(|| engine.process(&mut block, 4));
         while handle.pop_status().is_some() {}
     }
 
@@ -363,9 +367,21 @@ fn midi_project() -> Project {
         Some(InstrumentModel {
             kind: InstrumentKind::Sampler,
             params: defaults(&sounder_dsp::sampler::PARAMS),
+            // The sample follows the tempo: the sampler plays the render.
             samples: vec![Some(SamplerSample {
-                buffer: Arc::new(sample),
-                file: None,
+                warp: Some(sounder_model::SampleWarp {
+                    tempo: 100.0,
+                    mode: sounder_model::WarpMode::Complex,
+                }),
+                render: Some(sounder_model::SampleRender {
+                    tempo: 120.0,
+                    warp: sounder_model::SampleWarp {
+                        tempo: 100.0,
+                        mode: sounder_model::WarpMode::Complex,
+                    },
+                    buffer: Arc::new(sample.clone()),
+                }),
+                ..SamplerSample::new(Arc::new(sample), None)
             })],
             plugin: None,
             rack: None,
@@ -382,6 +398,8 @@ fn midi_project() -> Project {
     drum_samples[12] = Some(SamplerSample {
         buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.2; 4_800]])),
         file: None,
+        warp: None,
+        render: None,
     });
     let drums = project.add_midi_track(
         "drums",
@@ -400,6 +418,8 @@ fn midi_project() -> Project {
         Some(SamplerSample {
             buffer: Arc::new(AudioBuffer::new(48_000, vec![vec![0.1; 9_600]])),
             file: None,
+            warp: None,
+            render: None,
         })
     };
     let zone = |sample, velocities, group| sounder_model::SampleZone {
@@ -911,6 +931,14 @@ fn automation_and_note_edits_need_no_allocation() {
         ),
     ];
     project.set_slot(audio, 0, Some(slot)).unwrap();
+    // The timeline clip of the audio track gets clip envelopes.
+    let clip = project.track(audio).unwrap().clips[0].id;
+    project.change_clip(clip, |clip| {
+        clip.envelopes = vec![
+            automation_lane(AutomationTarget::Volume, &[(0.0, 1.0), (960.0, 0.2)]),
+            automation_lane(AutomationTarget::Device(utility, 0), &[(0.0, -6.0)]),
+        ];
+    });
     // The synth (track 1) gets an instrument lane.
     project.track_mut(TrackId(1)).unwrap().automation = vec![automation_lane(
         AutomationTarget::Instrument(sounder_dsp::synth2::FILTER1 + sounder_dsp::synth2::CUTOFF),

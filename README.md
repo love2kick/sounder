@@ -745,6 +745,19 @@ limit: a first test with `alsa:null` (a device that never waits) got
   decrements the count. `Controller::tick` drops the buffers that the engine
   let go. The engine plays the buffer once with a 5 ms fade in and out,
   before the output limiter, at about -3 dB.
+- The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output
+  device of 4 or more channels, the engine writes the preview to channels 3 and
+  4 with the cue gain and not into the master. With 2 channels, or with the cue
+  off, the preview stays in the master. The settings file keeps the switch and
+  the volume (`cue_output`, `cue_volume`). The cue of a track (pre-listen of a
+  track on the cue output) is not done.
+- Sampler warp (phase 77): a `SamplerSample` with `warp` gets a warp render for
+  the project tempo from the warp queue (`WarpTarget::Sample`). The graph plays
+  `SamplerSample::playback`: the render if it is ready, else the sample.
+- Timeline clip envelopes (phase 77): the graph compiles the envelopes of each
+  timeline clip into `ClipLanes` with the clip start and end. At each
+  automation read in the arrangement, the envelopes of the clip at the play
+  position apply after the lanes of the track, and the lanes stop at the clip end.
 
 ### MCP server for agents
 
@@ -1209,6 +1222,12 @@ the test program `sounder-plugin-host`.
   MIDI input (`midi_input.track`), and the device kind `Convolution` with an
   impulse file (`impulse`, an absolute path). An instrument without zones plays
   sample 0 on all keys. A version 13 build cannot open a version 14 file.
+- Version 15 (phase 77) adds the warp of sampler samples (`sample_warps` of
+  the instrument: the original tempo and the warp mode of each sample, in the
+  order of `samples`) and the clip envelopes of timeline clips (`envelopes` of
+  a clip: points from the clip start). The warp render of a sample is not in
+  the file: Sounder renders it again after the load. A version 14 build cannot
+  open a version 15 file.
 
 ### Offline render and export
 

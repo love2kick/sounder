@@ -10,6 +10,7 @@ use crate::steps::StepSettings;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
+use sounder_core::warp::WarpMode;
 
 /// One note of a MIDI clip.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -739,6 +740,61 @@ pub struct SamplerSample {
     pub buffer: Arc<AudioBuffer>,
     /// The source audio file, or `None`.
     pub file: Option<PathBuf>,
+    /// The warp of a sampler sample: the sample follows the project tempo
+    /// ("Loop follows the tempo"), or `None`.
+    pub warp: Option<SampleWarp>,
+    /// The warp render for the current tempo, or `None` while it is not
+    /// ready. The project file does not keep it.
+    pub render: Option<SampleRender>,
+}
+
+impl SamplerSample {
+    /// Make a sample without warp.
+    pub fn new(buffer: Arc<AudioBuffer>, file: Option<PathBuf>) -> Self {
+        Self {
+            buffer,
+            file,
+            warp: None,
+            render: None,
+        }
+    }
+
+    /// Give the audio that the sampler plays: the warp render if it is
+    /// ready, else the sample.
+    pub fn playback(&self) -> &Arc<AudioBuffer> {
+        match (&self.warp, &self.render) {
+            (Some(_), Some(render)) => &render.buffer,
+            _ => &self.buffer,
+        }
+    }
+}
+
+/// The warp of a sampler sample: its original tempo and the algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SampleWarp {
+    /// The original tempo of the sample in BPM.
+    pub tempo: f64,
+    /// The algorithm of the warp render.
+    #[serde(default)]
+    pub mode: WarpMode,
+}
+
+/// The warp render of a sampler sample.
+#[derive(Debug, Clone)]
+pub struct SampleRender {
+    /// The project tempo of the render in BPM.
+    pub tempo: f64,
+    /// The warp of the render.
+    pub warp: SampleWarp,
+    /// The rendered audio. Its sample rate is the sample rate of the sample.
+    pub buffer: Arc<AudioBuffer>,
+}
+
+impl SampleRender {
+    /// Tell if the render fits the warp `warp` at the project tempo `tempo`.
+    pub fn fits(&self, warp: &SampleWarp, tempo: f64) -> bool {
+        self.warp == *warp && (self.tempo - tempo).abs() < 1e-9
+    }
 }
 
 /// The instrument of a MIDI track.

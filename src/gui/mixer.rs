@@ -499,6 +499,34 @@ fn master_strip(
             ui.label(format!("Limiter {}", reduction_text(limiter_gain)));
         });
         master_loudness(ui, controller, actions);
+        cue_volume(ui, controller, actions);
+    });
+}
+
+/// Show the volume of the cue output while it is on (see Settings → Cue output).
+fn cue_volume(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    let Some(mut db) = controller.cue_db() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Cue").small());
+        let response = ui
+            .add(
+                eframe::egui::DragValue::new(&mut db)
+                    .range(-60.0..=12.0)
+                    .speed(0.2)
+                    .fixed_decimals(1)
+                    .suffix(" dB"),
+            )
+            .hint(if controller.cue_active() {
+                "The volume of the cue output: the browser preview on the outputs 3 and 4"
+            } else {
+                "The volume of the cue output. The output device has fewer than 4 channels: \
+                 the preview plays in the master"
+            });
+        if response.changed() {
+            actions.push(Action::CueVolume(db));
+        }
     });
 }
 

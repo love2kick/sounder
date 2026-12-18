@@ -862,15 +862,34 @@ pub fn show(
     };
     if midi.is_none() && slot.is_none() {
         if let ClipRef::Timeline(id) = clip {
-            // The labelled panel of the clip at the left, the warp view at the right.
+            // The labelled panel of the clip at the left, the warp view at the
+            // right, the clip envelopes under the warp view.
             let area = ui.available_rect_before_wrap();
-            let (panel, view) = split_panel(area);
+            let (panel, mut view) = split_panel(area);
             ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
                 super::audio_panel::show(ui, controller, clip, actions);
+            });
+            let envelopes = state.show_envelope.then(|| {
+                let top = (view.bottom() - ENVELOPE_HEIGHT).max(view.top() + view.height() / 2.0);
+                let rect = Rect::from_min_max(Pos2::new(view.left(), top), view.max);
+                view.max.y = top;
+                rect
             });
             ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
                 super::warp_view::show(ui, controller, &mut state.warp, id, actions);
             });
+            if let Some(rect) = envelopes {
+                let length = timeline_clip_length(controller, id);
+                clip_envelopes(
+                    ui,
+                    controller,
+                    state,
+                    AutomationOwner::Clip(track, id),
+                    length,
+                    rect,
+                    actions,
+                );
+            }
         }
         return;
     }
@@ -923,7 +942,10 @@ pub fn show(
         });
         area = rest;
     }
-    let envelope_height = if slot.is_some() && (midi.is_none() || state.show_envelope) {
+    let timeline = matches!(clip, ClipRef::Timeline(_));
+    let envelope_height = if (slot.is_some() && (midi.is_none() || state.show_envelope))
+        || (timeline && state.show_envelope)
+    {
         ENVELOPE_HEIGHT
     } else {
         0.0
@@ -1066,6 +1088,21 @@ pub fn show(
     }
 
     if envelope_height > 0.0
+        && let ClipRef::Timeline(id) = clip
+    {
+        let rect = Rect::from_min_max(Pos2::new(area.left(), notes_bottom), area.max);
+        let length = timeline_clip_length(controller, id);
+        clip_envelopes(
+            ui,
+            controller,
+            state,
+            AutomationOwner::Clip(track, id),
+            length,
+            rect,
+            actions,
+        );
+    }
+    if envelope_height > 0.0
         && let (Some(slot), ClipRef::Slot(track, scene)) = (slot, clip)
     {
         let rect = Rect::from_min_max(Pos2::new(area.left(), notes_bottom), area.max);
@@ -1083,6 +1120,15 @@ pub fn show(
             actions,
         );
     }
+}
+
+/// Give the length of a timeline clip in ticks at the project tempo: the
+/// time axis of its clip envelopes.
+fn timeline_clip_length(controller: &Controller, id: sounder_model::ClipId) -> f64 {
+    controller
+        .project()
+        .clip(id)
+        .map_or(0.0, |(_, clip)| clip.length(controller.settings().tempo))
 }
 
 /// Give the track of a clip, or `None` if the clip does not exist.
@@ -1276,7 +1322,16 @@ fn header(
                     }
                 }
             }
-            ClipRef::Timeline(_) => {}
+            ClipRef::Timeline(id) => {
+                if let Some((_, model)) = controller.project().clip(id) {
+                    let points = model.envelopes.iter().any(|l| !l.envelope.is_empty());
+                    let text = if points { "Envelope ●" } else { "Envelope" };
+                    ui.toggle_value(&mut state.show_envelope, text).hint(
+                        "Show the clip envelopes: while the clip plays, they replace the \
+                         automation of the track",
+                    );
+                }
+            }
         }
         ui.separator();
         ui.toggle_value(follow, "Follow")

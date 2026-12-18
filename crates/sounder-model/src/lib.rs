@@ -33,8 +33,9 @@ pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,
-    MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SampleZone, SamplerSample,
-    controls_from_recording, humanize_notes, legato_notes, notes_from_recording, quantize_notes,
+    MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SampleRender, SampleWarp,
+    SampleZone, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
+    notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{

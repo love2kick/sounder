@@ -41,7 +41,7 @@ type WarpNeed = (
 const MAX_TIMINGS: usize = 4_000;
 
 /// The lowest and the highest original tempo of a warped clip in BPM.
-const WARP_TEMPO_RANGE: std::ops::RangeInclusive<f64> = 20.0..=999.0;
+pub(super) const WARP_TEMPO_RANGE: std::ops::RangeInclusive<f64> = 20.0..=999.0;
 
 /// The timeline state of the controller.
 pub(super) struct TimelineState {
@@ -768,6 +768,14 @@ impl Controller {
                 }
             }
         }
+        for (track, index, audio) in self.sample_warp_jobs() {
+            add(
+                SLOT,
+                WarpTarget::Sample(track, index),
+                &audio,
+                slot_tempo.clone(),
+            );
+        }
         jobs
     }
 
@@ -838,6 +846,10 @@ impl Controller {
                 );
                 continue;
             };
+            if let WarpTarget::Sample(track, index) = target {
+                changed |= self.take_sample_render(track, index, &original, &stretched);
+                continue;
+            }
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
             let slot_tempo = ClipTempo::constant(self.settings.tempo);
@@ -868,6 +880,7 @@ impl Controller {
                         changed = true;
                     }
                 }
+                WarpTarget::Sample(..) => {}
             });
         }
         if changed {

@@ -8,7 +8,7 @@
 
 use eframe::egui::{self, Pos2, Rect, RichText, Sense, Ui, vec2};
 use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
-use sounder_model::TrackModel;
+use sounder_model::{SampleWarp, TrackModel};
 use sounder_plugin::Owner;
 
 use super::actions::Action;
@@ -179,6 +179,9 @@ pub fn show(
                 instrument.sample(0).and_then(|s| s.file.as_ref()),
                 actions,
             );
+        }
+        if let Some(sample) = instrument.sample(0) {
+            sample_warp(ui, controller, track.id, sample, actions);
         }
         super::hardware::zones(ui, track.id, instrument, actions);
     }
@@ -443,6 +446,108 @@ fn sample_zone(
     {
         actions.push(Action::OpenSampleDialog(track.id, 0));
     }
+}
+
+/// Show "Loop follows the tempo" for the first sample of a sampler: the
+/// switch, the original tempo with ÷2 and ×2, and the warp mode.
+fn sample_warp(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: TrackId,
+    sample: &sounder_model::SamplerSample,
+    actions: &mut Vec<Action>,
+) {
+    use sounder_core::warp::WarpMode;
+
+    ui.horizontal(|ui| {
+        let mut on = sample.warp.is_some();
+        if ui
+            .checkbox(&mut on, "Loop follows the tempo")
+            .hint(
+                "The sample plays at the project tempo with its pitch: a warp render for \
+                 each tempo. Each key still changes the pitch, as without warp.",
+            )
+            .changed()
+        {
+            actions.push(if on {
+                Action::SampleWarpOn(track)
+            } else {
+                Action::SampleWarp(track, None)
+            });
+        }
+        let Some(warp) = sample.warp else {
+            return;
+        };
+        let mut tempo = warp.tempo;
+        let response = ui
+            .add(
+                egui::DragValue::new(&mut tempo)
+                    .range(20.0..=999.0)
+                    .speed(0.1)
+                    .fixed_decimals(2)
+                    .suffix(" BPM"),
+            )
+            .hint("The original tempo of the sample");
+        if response.changed() {
+            actions.push(Action::SampleWarp(
+                track,
+                Some(SampleWarp { tempo, ..warp }),
+            ));
+        }
+        for (label, factor, hint) in [
+            (
+                "÷2",
+                0.5,
+                "Half the original tempo: the loop plays twice as long",
+            ),
+            (
+                "×2",
+                2.0,
+                "Twice the original tempo: the loop plays half as long",
+            ),
+        ] {
+            let next = warp.tempo * factor;
+            if ui
+                .add_enabled(
+                    (20.0..=999.0).contains(&next),
+                    egui::Button::new(label).small(),
+                )
+                .hint(hint)
+                .clicked()
+            {
+                actions.push(Action::SampleWarp(
+                    track,
+                    Some(SampleWarp {
+                        tempo: next,
+                        ..warp
+                    }),
+                ));
+            }
+        }
+        egui::ComboBox::from_id_salt(("sample warp mode", track))
+            .width(80.0)
+            .selected_text(warp.mode.name())
+            .show_ui(ui, |ui| {
+                for mode in WarpMode::ALL {
+                    if ui
+                        .selectable_label(warp.mode == mode, mode.name())
+                        .clicked()
+                    {
+                        actions.push(Action::SampleWarp(track, Some(SampleWarp { mode, ..warp })));
+                    }
+                }
+            })
+            .response
+            .hint("The algorithm of the warp render");
+        let rendered = sample
+            .render
+            .as_ref()
+            .is_some_and(|r| r.fits(&warp, controller.settings().tempo));
+        if !rendered {
+            ui.spinner()
+                .hint("The render for the project tempo is in progress");
+        }
+    });
 }
 
 /// Tell if a built-in instrument has the preset header of the synths instead of the preset bar.

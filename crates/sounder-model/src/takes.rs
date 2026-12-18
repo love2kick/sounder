@@ -115,6 +115,7 @@ mod tests {
                 length,
                 offset: 0.0,
             }),
+            envelopes: Vec::new(),
         }
     }
 

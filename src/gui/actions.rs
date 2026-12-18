@@ -511,6 +511,12 @@ pub enum Action {
     AutomationLatch(bool),
     /// Clear a loudness meter device, or the master loudness (`None`).
     ResetLoudness(Option<DeviceId>),
+    /// Set the volume of the cue output in dB. The settings file keeps it.
+    CueVolume(f32),
+    /// Set the warp of the first sample of the sampler of a track, or turn it off.
+    SampleWarp(TrackId, Option<sounder_model::SampleWarp>),
+    /// Turn the warp of the first sample of the sampler of a track on with its tempo.
+    SampleWarpOn(TrackId),
     /// Turn on again the lanes that a manual change turned off.
     ReenableAutomation,
     /// Put a browser item at a place: add, replace or load it.
@@ -1063,6 +1069,11 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::AutomationWrite(on) => controller.set_automation_write(on),
         Action::AutomationLatch(on) => controller.set_automation_latch(on),
         Action::ResetLoudness(device) => controller.reset_loudness(device),
+        Action::CueVolume(db) => controller.set_cue(Some(db)),
+        Action::SampleWarp(track, warp) => controller.set_sample_warp(track, 0, warp)?,
+        Action::SampleWarpOn(track) => {
+            controller.turn_sample_warp_on(track, 0)?;
+        }
         Action::ReenableAutomation => controller.reenable_automation(),
     }
     Ok(())

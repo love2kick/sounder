@@ -203,6 +203,10 @@ pub enum Command {
     /// (`None`). The buffer must have the engine sample rate. Keep a
     /// reference in the UI thread: the engine must not free the buffer.
     Preview(Option<Arc<AudioBuffer>>),
+    /// Turn the cue output on with a volume (a gain), or off (`None`). With
+    /// the cue output on and an output device of 4 or more channels, the
+    /// preview plays on channels 3 and 4, not in the master.
+    SetCue(Option<f32>),
 }
 
 /// A status message from the engine to the UI thread.
@@ -471,6 +475,8 @@ pub struct Engine {
     /// The count-in that runs, or `None`.
     count_in: Option<CountIn>,
     preview: Preview,
+    /// The gain of the cue output (channels 3 and 4), or `None` for off.
+    cue: Option<f32>,
     graph: Box<RenderGraph>,
     limiter: Limiter,
     limiter_enabled: bool,
@@ -560,6 +566,7 @@ impl Engine {
             metronome: Metronome::new(sample_rate, settings.metronome),
             count_in: None,
             preview: Preview::new(f64::from(sample_rate)),
+            cue: None,
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
             limiter_enabled: true,
@@ -791,19 +798,29 @@ impl Engine {
 
             let frames =
                 output[done * channels..(done + count) * channels].chunks_exact_mut(channels);
+            // With 4 or more channels the cue output takes the preview.
+            let cue = self.cue.filter(|_| channels >= 4);
             for ((frame, &(mix_left, mix_right)), &mono) in frames
                 .zip(&self.block_mix[..count])
                 .zip(&self.block_mono[..count])
             {
                 let (preview_left, preview_right) = self.preview.next_frame();
-                let mix_left = mix_left + mono + preview_left;
-                let mix_right = mix_right + mono + preview_right;
+                let (to_master, to_cue) = match cue {
+                    Some(gain) => ((0.0, 0.0), (preview_left * gain, preview_right * gain)),
+                    None => ((preview_left, preview_right), (0.0, 0.0)),
+                };
+                let mix_left = mix_left + mono + to_master.0;
+                let mix_right = mix_right + mono + to_master.1;
                 let (left, right) = if self.limiter_enabled {
                     self.limiter.process(mix_left, mix_right)
                 } else {
                     (mix_left, mix_right)
                 };
                 write_frame(frame, left, right);
+                if let [_, _, cue_left, cue_right, ..] = frame {
+                    *cue_left = to_cue.0.clamp(-1.0, 1.0);
+                    *cue_right = to_cue.1.clamp(-1.0, 1.0);
+                }
                 peak = peak.max(left.abs()).max(right.abs());
             }
             done += count;
@@ -984,6 +1001,7 @@ impl Engine {
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
                 Command::Preview(buffer) => self.preview.play(buffer),
+                Command::SetCue(gain) => self.cue = gain.map(|g| g.clamp(0.0, 4.0)),
                 Command::SwapGraph(mut graph) => {
                     graph.take_state_from(&mut self.graph);
                     let mut old = std::mem::replace(&mut self.graph, graph);
@@ -1317,6 +1335,61 @@ mod tests {
             }
         }
         starts
+    }
+
+    /// Give the peak of channels `channels` of an interleaved block.
+    fn channel_peak(block: &[f32], channels: usize, channel: usize) -> f32 {
+        block
+            .iter()
+            .skip(channel)
+            .step_by(channels)
+            .fold(0.0_f32, |peak, s| peak.max(s.abs()))
+    }
+
+    #[test]
+    fn the_cue_output_takes_the_preview_on_channels_3_and_4() {
+        let quiet = EngineSettings {
+            metronome: false,
+            ..EngineSettings::default()
+        };
+        let preview = Arc::new(AudioBuffer::new(
+            SAMPLE_RATE as u32,
+            vec![vec![0.5; BLOCK_FRAMES * 8]; 2],
+        ));
+        // Cue on with a 4-channel device: the preview is on 3 and 4 only.
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
+        handle.send(Command::SetCue(Some(0.5))).unwrap();
+        handle
+            .send(Command::Preview(Some(Arc::clone(&preview))))
+            .unwrap();
+        let mut block = vec![0.0; BLOCK_FRAMES * 4];
+        engine.process(&mut block, 4);
+        engine.process(&mut block, 4);
+        assert_eq!(channel_peak(&block, 4, 0), 0.0);
+        assert_eq!(channel_peak(&block, 4, 1), 0.0);
+        // The preview gain is 0.7, the cue gain 0.5.
+        assert!((channel_peak(&block, 4, 2) - 0.175).abs() < 1e-3);
+        assert!((channel_peak(&block, 4, 3) - 0.175).abs() < 1e-3);
+
+        // Cue on with a stereo device: the preview stays in the master.
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
+        handle.send(Command::SetCue(Some(0.5))).unwrap();
+        handle
+            .send(Command::Preview(Some(Arc::clone(&preview))))
+            .unwrap();
+        let mut block = vec![0.0; BLOCK_FRAMES * 2];
+        engine.process(&mut block, 2);
+        engine.process(&mut block, 2);
+        assert!(channel_peak(&block, 2, 0) > 0.3);
+
+        // Cue off with a 4-channel device: the preview is in the master, 3 and 4 are silent.
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
+        handle.send(Command::Preview(Some(preview))).unwrap();
+        let mut block = vec![0.0; BLOCK_FRAMES * 4];
+        engine.process(&mut block, 4);
+        engine.process(&mut block, 4);
+        assert!(channel_peak(&block, 4, 0) > 0.3);
+        assert_eq!(channel_peak(&block, 4, 2), 0.0);
     }
 
     #[test]

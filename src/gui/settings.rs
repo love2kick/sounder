@@ -332,6 +332,24 @@ impl SettingsUi {
             );
             ui.end_row();
 
+            ui.label("Cue output");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.draft.cue_output, "Preview on channels 3 and 4")
+                    .hint(
+                        "The browser preview plays on the outputs 3 and 4 (headphones), not in \
+                         the master. The output device needs 4 or more channels.",
+                    );
+                ui.add_enabled(
+                    self.draft.cue_output,
+                    DragValue::new(&mut self.draft.cue_volume)
+                        .range(-60.0..=12.0)
+                        .speed(0.2)
+                        .suffix(" dB"),
+                )
+                .hint("The volume of the cue output");
+            });
+            ui.end_row();
+
             ui.label("Warp new loops");
             ui.checkbox(
                 &mut self.draft.warp_new_loops,
@@ -660,6 +678,7 @@ impl SettingsUi {
         }
         controller.set_stream_threshold(draft.stream_threshold);
         controller.set_warp_new_loops(draft.warp_new_loops);
+        controller.set_cue(draft.cue_output.then_some(draft.cue_volume));
         apply_theme(ctx, draft.theme);
 
         if let Some(path) = &self.path

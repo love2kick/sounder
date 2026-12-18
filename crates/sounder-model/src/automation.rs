@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceId;
 use crate::project::{ChannelTarget, ReturnId, TrackId};
+use crate::timeline::ClipId;
 
 /// Two points closer than this (in ticks) have the same position.
 pub const POINT_EPSILON: f64 = 1e-6;
@@ -102,6 +103,8 @@ pub enum AutomationOwner {
     Track(TrackId),
     /// The clip envelopes of a slot (track, scene index).
     Slot(TrackId, usize),
+    /// The clip envelopes of a timeline clip (track, clip).
+    Clip(TrackId, ClipId),
     /// The arrangement lanes of a return track.
     Return(ReturnId),
     /// The arrangement lanes of the master.
@@ -112,7 +115,7 @@ impl AutomationOwner {
     /// The track of the owner, or `None` for a return track and the master.
     pub fn track(self) -> Option<TrackId> {
         match self {
-            Self::Track(track) | Self::Slot(track, _) => Some(track),
+            Self::Track(track) | Self::Slot(track, _) | Self::Clip(track, _) => Some(track),
             Self::Return(_) | Self::Master => None,
         }
     }
@@ -120,7 +123,9 @@ impl AutomationOwner {
     /// The mixer channel of the owner.
     pub fn channel(self) -> ChannelTarget {
         match self {
-            Self::Track(track) | Self::Slot(track, _) => ChannelTarget::Track(track),
+            Self::Track(track) | Self::Slot(track, _) | Self::Clip(track, _) => {
+                ChannelTarget::Track(track)
+            }
             Self::Return(id) => ChannelTarget::Return(id),
             Self::Master => ChannelTarget::Master,
         }
@@ -141,6 +146,7 @@ impl fmt::Display for AutomationOwner {
         match self {
             Self::Track(track) => write!(f, "track {track}"),
             Self::Slot(track, scene) => write!(f, "slot {track}:{}", scene + 1),
+            Self::Clip(track, clip) => write!(f, "clip {track}:{clip}"),
             Self::Return(id) => write!(f, "return {id}"),
             Self::Master => write!(f, "master"),
         }

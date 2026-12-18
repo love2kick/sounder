@@ -771,6 +771,32 @@ Sounder" with "Open a copy" and "Open it here too", not "Recover the project?".
 
 Result: date ____ · pass / fail · note ____
 
+### W-028 Loop user: sampler warp, clip envelopes, scene tempo, cue output
+
+Source: phase 77.
+
+Done by: automatic in part. `the_sampler_turns_loop_follows_the_tempo_on`,
+`a_timeline_clip_shows_its_clip_envelopes`, `a_scene_button_shows_its_tempo_and_meter`
+and `the_cue_output_takes_the_preview_on_channels_3_and_4` check the window and the
+engine in `cargo test`. A person checks the mouse work and the output device.
+
+1. Add a MIDI track with the sampler. Drop a drum loop with a tempo in its name (for
+   example `break_92.wav`) on the sampler box. Click "Loop follows the tempo".
+2. Click "÷2", then "×2". Select another warp mode.
+3. In the Arrangement view, double-click a clip. Click "Envelope" in the clip header.
+   Select "Volume" and draw a ramp.
+4. Right-click a scene in the Session view and open its settings. Set "Tempo" to 128 and
+   the time signature to 3/4.
+5. Open Settings. Turn "Cue output" on. Look at the master strip in the Mixer view.
+
+Expected: in step 1 the BPM field shows 92 and a notice names the tempo of the file name. In
+step 2 the BPM field shows 46, then 92, and a spinner shows while the render runs. In step 3
+the envelope editor shows under the notes or the warp view. In step 4 the scene button shows
+"1 128 3/4 ·" before the name. In step 5 the master strip shows "Cue" with a volume in dB, and the hover
+text tells if the device has fewer than 4 channels.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -1217,6 +1243,32 @@ Done by: automatic in part. `quantize_audio_puts_loose_clicks_on_the_grid` and
 Expected: in step 2 the hits play on the clicks of the metronome, with no doubled or lost
 hits, and the sound of the drums does not change. A notice tells the number of hits. In
 step 3 the hits are half way between the take and the grid.
+
+Result: date ____ · pass / fail · note ____
+
+### L-021 Loop user: sampler warp, clip envelopes, scene tempo, cue output
+
+Source: phase 77.
+
+Done by: automatic in part. `a_warped_sampler_sample_plays_its_render_at_the_same_pitch`,
+`warp_on_takes_the_name_tempo_and_renders_for_the_project_tempo` and
+`timeline_clip_envelope_plays_with_the_clip_and_replaces_the_track_lane` check the render
+in `cargo test`. A person listens. Step 5 needs an output device with 4 or more channels
+and headphones on the outputs 3 and 4.
+
+1. Load a drum loop into the sampler and turn on "Loop follows the tempo". Hold C3 (the root)
+   while the transport plays with the metronome.
+2. Change the project tempo from 120 to 100 BPM, then to 140 BPM. Hold C3 again. Play C4.
+3. Draw a volume ramp in the clip envelope of a timeline clip. Play over the clip and past its
+   end.
+4. Give a scene a tempo of 140 BPM and launch it while another scene plays at 120 BPM.
+5. Turn "Cue output" on in Settings. Click a sample in the browser while the song plays.
+
+Expected: in step 1 the loop plays in time with the metronome. In step 2 the loop follows each
+tempo with no change of pitch. C4 plays the loop one octave higher. In step 3 the volume follows
+the ramp while the clip plays, and the track volume (or its automation) is back after the clip.
+In step 4 the tempo changes on the launch grid step and the warped loops follow it. In step 5
+the preview plays only in the headphones (outputs 3 and 4), not in the speakers.
 
 Result: date ____ · pass / fail · note ____
 

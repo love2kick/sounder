@@ -316,6 +316,8 @@ impl Controller {
         let sample = SamplerSample {
             buffer,
             file: Some(path.clone()),
+            warp: None,
+            render: None,
         };
         if user {
             self.checkpoint("Load sample", None);
@@ -333,12 +335,20 @@ impl Controller {
                 else {
                     return;
                 };
-                // An undo state with another file at the index keeps it.
-                if instrument
+                // An undo state with another file at the index keeps it. The
+                // reload keeps the warp, and the warp queue renders it again.
+                if let Some(old) = instrument
                     .sample(index)
-                    .is_some_and(|old| old.file.as_ref() == Some(&path))
+                    .filter(|old| old.file.as_ref() == Some(&path))
                 {
-                    instrument.set_sample(index, Some(sample.clone()));
+                    let warp = old.warp;
+                    instrument.set_sample(
+                        index,
+                        Some(SamplerSample {
+                            warp,
+                            ..sample.clone()
+                        }),
+                    );
                 }
             });
         }
@@ -347,7 +357,10 @@ impl Controller {
                 self.importer
                     .start(path, ImportKind::ReloadSample(track, index), rate);
             }
-            Some(_) => self.rebuild_graph(),
+            Some(_) => {
+                self.refresh_warp();
+                self.rebuild_graph();
+            }
             None => {}
         }
     }

@@ -2587,6 +2587,9 @@ impl eframe::App for SounderApp {
             ctx.copy_text(format!("Sounder: {text}"));
         }
         for action in actions {
+            if let Action::CueVolume(db) = action {
+                self.update_settings(|s| s.cue_volume = db);
+            }
             match action {
                 Action::OpenFileDialog => {
                     self.open_file_dialog(&ctx, DialogTarget::Tracks);

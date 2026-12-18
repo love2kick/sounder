@@ -331,6 +331,7 @@ mod tests {
                 sample_rate: RATE,
                 params,
             })),
+            envelopes: Vec::new(),
         }
     }
 
@@ -375,6 +376,7 @@ mod tests {
                 length: 2_880.0,
                 offset: 0.0,
             }),
+            envelopes: Vec::new(),
         };
         let merged = merge_midi(&[clip], 0.0, 3_840.0, 120.0);
         let starts: Vec<f64> = merged.notes().iter().map(|n| n.start).collect();

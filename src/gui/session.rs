@@ -476,8 +476,24 @@ fn scene_cell(
     } else {
         ("▷", None)
     };
-    let mut label = format!("{} {}", scene + 1, model.name);
-    if model.tempo.is_some() || model.signature.is_some() || model.follow.is_some() {
+    // The tempo and the meter of the launch come before the name: a person
+    // sees them without a hover, also when the name is cut.
+    let mut label = format!("{}", scene + 1);
+    if let Some(tempo) = model.tempo {
+        label.push_str(&format!(" {}", trim_tempo(tempo)));
+    }
+    if let Some(signature) = model.time_signature() {
+        label.push_str(&format!(
+            " {}/{}",
+            signature.numerator(),
+            signature.denominator()
+        ));
+    }
+    if model.tempo.is_some() || model.signature.is_some() {
+        label.push_str(" ·");
+    }
+    label.push_str(&format!(" {}", model.name));
+    if model.follow.is_some() {
         label.push_str(" ⚙");
     }
     let mut launch = Button::new(mark);
@@ -528,6 +544,15 @@ fn scene_cell(
         );
     }
     whole.context_menu(|ui| scene_menu(ui, controller, scene, model, state, actions));
+}
+
+/// Give a tempo for a scene button: no decimals for a whole number.
+fn trim_tempo(tempo: f64) -> String {
+    if tempo.fract() == 0.0 {
+        format!("{tempo:.0}")
+    } else {
+        format!("{tempo:.1}")
+    }
 }
 
 /// Give the hover text of a scene button: the settings of the scene.

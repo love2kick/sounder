@@ -299,7 +299,7 @@ pub struct ParamSetArgs {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PointArgs {
-    /// The time in beats from the song start (or the clip start for a slot).
+    /// The time in beats from the song start (or the clip start for a slot or a clip owner).
     pub beat: f64,
     /// The value in the unit of the target: a gain for volume (or a text `-6db`),
     /// -1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device parameter.
@@ -310,7 +310,8 @@ pub struct PointArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutomationArgs {
-    /// The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.
+    /// The owner: a track number (`3`), a session slot (`3:2`), the clip envelopes of a
+    /// timeline clip (`3:c5`), a return track (`r1`) or `master`.
     pub owner: String,
     /// The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)
     /// or `inst:4` (instrument parameter 4).
@@ -651,6 +652,37 @@ pub struct ScaleArgs {
     pub scale: Option<String>,
 }
 
+/// The input of `scene_set`. Only the given fields change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneSetArgs {
+    /// The scene (1 is the first scene).
+    pub scene: usize,
+    /// A new name.
+    pub name: Option<String>,
+    /// The tempo in BPM that a launch of the scene sets, or 0 for none.
+    pub tempo: Option<f64>,
+    /// The time signature that a launch of the scene sets, like `3/4`, or `off`.
+    pub signature: Option<String>,
+}
+
+/// The input of `sampler_warp`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerWarpArgs {
+    /// The MIDI track with the sampler.
+    pub track: u32,
+    /// The sample (1 is the first sample, the default).
+    pub sample: Option<usize>,
+    /// `true`: the sample follows the project tempo with its own tempo (from
+    /// the file name, the beat or the length). `false`: it plays at its own speed.
+    pub on: Option<bool>,
+    /// The original tempo of the sample in BPM (turns warp on).
+    pub bpm: Option<f64>,
+    /// The warp mode.
+    pub mode: Option<WarpModeArg>,
+}
+
 /// When a track plays its input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -880,6 +912,14 @@ pub fn definitions() -> Vec<Tool> {
         tool::<ScaleArgs>(
             "scale_set",
             "Set the project scale (root and scale) or remove it. The scale tools and generators use it.",
+        ),
+        tool::<SceneSetArgs>(
+            "scene_set",
+            "Change a scene: its name, and the tempo and the time signature that its launch sets.",
+        ),
+        tool::<SamplerWarpArgs>(
+            "sampler_warp",
+            "Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed.",
         ),
         tool::<TrackInputArgs>(
             "track_input",

@@ -1209,6 +1209,7 @@ impl Project {
             .iter_mut()
             .flatten()
             .flat_map(|slot| &mut slot.envelopes)
+            .chain(copy.clips.iter_mut().flat_map(|clip| &mut clip.envelopes))
             .for_each(&follow);
         let copy_id = copy.id;
         self.tracks.insert(index + 1, copy);
@@ -1253,6 +1254,9 @@ impl Project {
         for slot in track.slots.iter_mut().flatten() {
             slot.envelopes.retain(keep);
         }
+        for clip in &mut track.clips {
+            clip.envelopes.retain(keep);
+        }
         Some(old)
     }
 
@@ -1285,6 +1289,7 @@ impl Project {
             file,
             content,
             color: None,
+            envelopes: Vec::new(),
         };
         self.insert_clip(track, clip).then_some(id)
     }
@@ -2133,6 +2138,10 @@ impl Project {
             AutomationOwner::Slot(track, scene) => {
                 self.slot(track, scene).map(|s| &s.envelopes[..])
             }
+            AutomationOwner::Clip(track, clip) => self
+                .clip(clip)
+                .filter(|(t, _)| *t == track)
+                .map(|(_, c)| &c.envelopes[..]),
             AutomationOwner::Return(id) => self.return_track(id).map(|r| &r.automation[..]),
             AutomationOwner::Master => Some(&self.song.master_automation),
         }
@@ -2146,6 +2155,12 @@ impl Project {
             AutomationOwner::Slot(track, scene) => {
                 self.slot_mut(track, scene).map(|s| &mut s.envelopes)
             }
+            AutomationOwner::Clip(track, clip) => self
+                .track_mut(track)?
+                .clips
+                .iter_mut()
+                .find(|c| c.id == clip)
+                .map(|c| &mut c.envelopes),
             AutomationOwner::Return(id) => self
                 .returns
                 .iter_mut()
@@ -2174,6 +2189,7 @@ impl Project {
                 t.automation
                     .iter()
                     .chain(t.slots.iter().flatten().flat_map(|s| &s.envelopes))
+                    .chain(t.clips.iter().flat_map(|c| &c.envelopes))
             })
             .chain(self.returns.iter().flat_map(|r| &r.automation))
             .chain(&self.song.master_automation)
@@ -2188,6 +2204,7 @@ impl Project {
                 t.automation
                     .iter_mut()
                     .chain(t.slots.iter_mut().flatten().flat_map(|s| &mut s.envelopes))
+                    .chain(t.clips.iter_mut().flat_map(|c| &mut c.envelopes))
             })
             .chain(self.returns.iter_mut().flat_map(|r| &mut r.automation))
             .chain(&mut self.song.master_automation)
@@ -2199,6 +2216,9 @@ impl Project {
             track.automation.retain(|lane| keep(lane.target));
             for slot in track.slots.iter_mut().flatten() {
                 slot.envelopes.retain(|lane| keep(lane.target));
+            }
+            for clip in &mut track.clips {
+                clip.envelopes.retain(|lane| keep(lane.target));
             }
         }
         for ret in &mut self.returns {
@@ -2835,6 +2855,7 @@ mod tests {
             name: "x".into(),
             file: None,
             content: audio_content(10, 0.0),
+            envelopes: Vec::new(),
         };
         assert!(project.insert_clip(track, clip.clone()));
         assert!(!project.insert_clip(track, clip.clone()));

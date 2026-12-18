@@ -993,6 +993,7 @@ pub fn session_clips_ticks(project: &Project, tempo: f64) -> f64 {
                 file: None,
                 content: slot_content(&slot.clip),
                 color: None,
+                envelopes: Vec::new(),
             };
             clip.length(tempo).max(0.0)
         })

@@ -93,6 +93,8 @@ impl Controller {
                             Vec::new(),
                         )),
                         file: Some(file.clone()),
+                        warp: None,
+                        render: None,
                     })
                 })
                 .collect();

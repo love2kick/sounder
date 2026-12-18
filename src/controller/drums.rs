@@ -109,6 +109,8 @@ impl Controller {
                 Some(SamplerSample {
                     buffer: Arc::new(sounder_core::buffer::AudioBuffer::new(rate, Vec::new())),
                     file: Some(file.clone()),
+                    warp: None,
+                    render: None,
                 }),
             );
         }

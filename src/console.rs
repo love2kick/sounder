@@ -188,6 +188,10 @@ Session (SCENE is a scene number from 1):
   capture             Make a new scene below the selected scene from the clips that play.
   scenes              Show the scene settings and the clip launch settings.
   scenetempo <SCENE> <BPM>|off   The tempo that a launch of the scene sets.
+  samplewarp <TRACK> on|off|<BPM>  The sample of a sampler follows the project tempo
+                      with its own tempo (on: from the name, the beat or the length).
+  cue on|off|<DB>     The browser preview plays on the outputs 3 and 4 (headphones),
+                      with a volume in dB. The output device needs 4 or more channels.
   scenesig <SCENE> <N/D>|off     The time signature that a launch of the scene sets.
   scenefollow <SCENE> <A> [B] [CHANCE%] [TIME]|off  Set the follow action of a scene.
                       A and B: none, stop, again, previous, next, first, last, any, other.
@@ -612,6 +616,13 @@ pub enum ConsoleCommand {
     Scenes,
     /// Set the tempo of a scene, or none.
     SceneTempo(usize, Option<f64>),
+    /// Set the original tempo of the first sample of a sampler (it follows
+    /// the project tempo), or turn its warp off (`None`).
+    SampleWarp(TrackId, Option<f64>),
+    /// Turn the warp of the first sample of a sampler on with its own tempo.
+    SampleWarpOn(TrackId),
+    /// Turn the cue output on with a volume in dB, or off (`None`).
+    Cue(Option<f32>),
     /// Set the time signature of a scene, or none.
     SceneSignature(usize, Option<TimeSignature>),
     /// Set the follow action of a scene, or none.
@@ -1527,6 +1538,14 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("capture", []) => ConsoleCommand::CaptureScene,
         ("scenes", []) => ConsoleCommand::Scenes,
+        ("samplewarp", [track, "off"]) => ConsoleCommand::SampleWarp(parse_track(track)?, None),
+        ("samplewarp", [track, "on"]) => ConsoleCommand::SampleWarpOn(parse_track(track)?),
+        ("samplewarp", [track, bpm]) => {
+            ConsoleCommand::SampleWarp(parse_track(track)?, Some(parse_tempo(bpm)?))
+        }
+        ("cue", ["off"]) => ConsoleCommand::Cue(None),
+        ("cue", ["on"]) => ConsoleCommand::Cue(Some(0.0)),
+        ("cue", [db]) => ConsoleCommand::Cue(Some(parse_number(db.trim_end_matches("dB"))?)),
         ("scenetempo", [scene, "off"]) => ConsoleCommand::SceneTempo(parse_scene(scene)?, None),
         ("scenetempo", [scene, bpm]) => {
             ConsoleCommand::SceneTempo(parse_scene(scene)?, Some(parse_tempo(bpm)?))
@@ -1746,6 +1765,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "selscene" | "insertscene" | "dupscene" | "movescene" | "removescene"
             | "renamescene" | "capture" | "scenes" | "scenetempo" | "scenesig" | "scenefollow"
+            | "samplewarp" | "cue"
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
@@ -2442,9 +2462,14 @@ fn parse_clip_ref(value: &str) -> Result<ClipRef, String> {
     }
 }
 
-/// Read an automation owner: a track (`3`) or a slot (`TRACK:SCENE`, like `10:2`).
+/// Read an automation owner: a track (`3`), a slot (`TRACK:SCENE`, like
+/// `10:2`) or the envelopes of a timeline clip (`TRACK:cCLIP`, like `10:c4`).
 pub fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
     match value.split_once(':') {
+        Some((track, clip)) if clip.starts_with('c') => Ok(AutomationOwner::Clip(
+            parse_track(track)?,
+            parse_clip(clip)?,
+        )),
         Some((track, scene)) => Ok(AutomationOwner::Slot(
             parse_track(track)?,
             parse_scene(scene)?,
@@ -3426,6 +3451,20 @@ mod tests {
             Ok(Some(C::RenameScene(1, "Big drop".into())))
         );
         assert_eq!(parse("scenetempo 1 off"), Ok(Some(C::SceneTempo(0, None))));
+        assert_eq!(
+            parse("samplewarp 3 92"),
+            Ok(Some(C::SampleWarp(TrackId(3), Some(92.0))))
+        );
+        assert_eq!(
+            parse("samplewarp 3 on"),
+            Ok(Some(C::SampleWarpOn(TrackId(3))))
+        );
+        assert_eq!(
+            parse("samplewarp 3 off"),
+            Ok(Some(C::SampleWarp(TrackId(3), None)))
+        );
+        assert_eq!(parse("cue -6"), Ok(Some(C::Cue(Some(-6.0)))));
+        assert_eq!(parse("cue off"), Ok(Some(C::Cue(None))));
         assert_eq!(
             parse("scenetempo 1 90"),
             Ok(Some(C::SceneTempo(0, Some(90.0))))

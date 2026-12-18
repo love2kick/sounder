@@ -635,9 +635,9 @@ below", "Duplicate scene" (with its clips), "Move up", "Move down",
 launch this scene" and "Remove scene". All scene edits are undo steps.
 
 The name of the selected scene is highlighted. The launch button tells the
-state: ▷ stopped, ◌ queued (blinks), ▶ the last launched scene. A ⚙ after
-the name tells that the scene has a tempo, a time signature or a follow
-action.
+state: ▷ stopped, ◌ queued (blinks), ▶ the last launched scene. The tempo
+and the time signature of a launch show before the name ("2 140 7/8 ·
+Drop"). A ⚙ after the name tells that the scene has a follow action.
 
 Scene settings ("Tempo, time signature and follow action…"):
 
@@ -1165,7 +1165,7 @@ Header strip, from left to right:
 | Loop             | Repeat the clip content.                                       |
 | Loop from        | A looped MIDI clip: the loop start, for example `1.3` (bar 1, beat 3). The clip plays from its start one time, then repeats from the loop start to the clip end. |
 | Launch mode, Grid | A slot clip: the launch mode and the launch grid ("Global" uses the launch grid of the Session view). |
-| Envelope         | A MIDI slot clip: show the clip envelopes under the notes. "●" tells that an envelope has points. |
+| Envelope         | A MIDI slot clip or a timeline clip: show the clip envelopes under the notes or the warp view. "●" tells that an envelope has points. |
 | Transpose, Gain  | An audio clip on the timeline: the transpose in semitones and the clip gain in dB. An audio clip in a slot has only the gain. |
 | Follow           | Scroll the notes with the play position. The Arrangement view uses the same setting. |
 
@@ -1620,6 +1620,23 @@ A file without a note is not used. Each note plays the sample of the nearest
 root, at the pitch of the note. The zone map shows keys from left to right and
 velocities from the bottom to the top: point at a block to see its file. "One
 sample" removes the zones. The Root knob applies only without zones.
+
+Loop follows the tempo: a sampler with a loop can play it at the project tempo.
+Turn on "Loop follows the tempo" under the sample zone. Sounder finds the
+original tempo of the sample from its file name, its beat or its length (as
+"Warp" of a clip), shows it in the BPM field and tells it in a notice. Then the
+sample plays a warp render for the project tempo: the loop keeps its pitch and
+fits the bars. Each key still changes the pitch of the render, as without warp.
+
+- "÷2" and "×2" halve or double the original tempo, for a loop that Sounder
+  counted with half or twice its length.
+- The menu next to the BPM field selects the warp mode (Beats, Tones, Texture,
+  Re-Pitch, Complex). Re-Pitch changes the pitch with the tempo.
+- A spinner shows while the render for a new tempo runs. Until then the
+  sampler plays the render of the old tempo: the pitch stays, only the length
+  is off for a moment.
+- The setting applies to the first sample. Each zone sample can also have it
+  through the console and agent tools (see `sampler_warp`).
 
 ### External instrument
 
@@ -2540,15 +2557,19 @@ Arrangement lanes (Arrangement view):
 - The lanes play while the track plays its arrangement. A session clip that
   plays on the track stops them, "Back to arrangement" starts them again.
 
-Clip envelopes (clip editor of a slot):
+Clip envelopes (clip editor of a slot or of a timeline clip):
 
 - Select the parameter in the "Clip envelope" menu. A "●" marks the
   parameters with points. Edit the points as on an arrangement lane. The value
   next to the menu is the envelope value at the play position, or the value
   of the track. An empty envelope shows the value of the track as a dashed line.
-- The positions are from the clip start. The envelope repeats with each pass
-  of a looped clip.
-- While the clip plays, its envelopes replace the arrangement lanes of the track.
+- The positions are from the clip start. The envelope of a slot clip repeats
+  with each pass of a looped clip. The envelope of a timeline clip runs over
+  the whole clip on the timeline and does not repeat.
+- While the clip plays, its envelopes replace the arrangement lanes of the
+  track. After the end of a timeline clip, the lanes of the track play again.
+- Click "Envelope" in the clip header to show the clip envelopes of a timeline
+  clip: under the notes of a MIDI clip, under the warp view of an audio clip.
 
 Override (as in Ableton Live):
 
@@ -2745,6 +2766,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
+| Cue output               | The browser preview plays on the outputs 3 and 4 (headphones), not in the master. The field is the cue volume in dB. The output device needs 4 or more channels: with 2 channels the preview stays in the master. The master strip of the Mixer view shows "Cue" with the volume while the cue output is on. |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. |
@@ -3009,6 +3031,8 @@ Session. `<SCENE>` is a scene number from 1:
 | `capture`                        | Make a new scene below the selected scene from the clips that play. |
 | `scenes`                         | Show the scene settings and the clip launch settings.       |
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
+| `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
+| `cue on\|off\|<DB>`              | The browser preview plays on the outputs 3 and 4 with a volume in dB. |
 | `scenesig <SCENE> <N/D>\|off`    | The time signature that a launch of the scene sets.         |
 | `scenefollow <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a scene. `A` and `B`: `none`, `stop`, `again`, `previous`, `next`, `first`, `last`, `any`, `other`. `CHANCE%`: the chance of A, for example `75%` (default 100 %). `TIME`: bars (default 1, for example `0.25` or `2`) or `linked`. |
 | `slotfollow <TRACK> <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a slot clip. `linked` is the clip length. |
@@ -3166,7 +3190,8 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `duploop <CLIP>`                 | Copy the loop after the clip end.                         |
 | `inserttime <CLIP> <POS> <TICKS>`, `deletetime …` | Insert silence, or remove time, in a MIDI clip. |
 
-Automation (OWNER is a track such as `3`, or a slot `TRACK:SCENE` for clip envelopes.
+Automation (OWNER is a track such as `3`, a slot `TRACK:SCENE` or a timeline clip
+`TRACK:cCLIP` (for example `3:c5`) for clip envelopes.
 TARGET is `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3, parameter 2) or `inst:4`
 (instrument parameter 4). POS is on the timeline for a track, from the clip start for a slot):
 
@@ -3368,6 +3393,8 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
+| `scene_set` | Change a scene: `name`, `tempo` (0 for none) and `signature` (`3/4`, or `off`). `project_info` gives the tempo and the time signature of each scene. |
+| `sampler_warp` | Make a sample of a sampler follow the project tempo: `on` (the tempo from the file name, the beat or the length), `bpm` (the original tempo), `mode` (the warp mode), `on: false` for its own speed. `sample` selects a zone sample (1 is the first). |
 | `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo (`bpm`) or the length in bars (`bars`) and the warp mode. `quantize` ("1/4" to "1/32") with `strength` (0 to 100 %) puts the hits of a timeline clip on the grid. `project_info` gives `warp_bpm`, `warp_mode` and `warp` (one line for people) of each audio clip. |
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
@@ -3434,7 +3461,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 40 tools.
+   `sounder` shows as connected with 42 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

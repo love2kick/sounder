@@ -29,12 +29,14 @@ pub(super) const TIMELINE: u8 = 1;
 /// The priority of the render of a session slot that does not play now.
 pub(super) const SLOT: u8 = 2;
 
-/// The clip of a render: a timeline clip, or the clip of a session slot
-/// (track and scene).
+/// The clip of a render: a timeline clip, the clip of a session slot
+/// (track and scene), or a sampler sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WarpTarget {
     Clip(ClipId),
     Slot(TrackId, usize),
+    /// A sample of a sampler (track, sample index).
+    Sample(TrackId, usize),
 }
 
 /// The key of a render: the clip, the tempo key and the render key.

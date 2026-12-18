@@ -56,6 +56,7 @@ mod presets;
 mod project;
 mod racks;
 mod routing;
+mod sampler_warp;
 mod scenes;
 mod song;
 mod timeline;
@@ -187,6 +188,8 @@ pub struct Controller {
     audio: Option<RunningAudio>,
     /// The highest output peak since the last [`Controller::take_peak`].
     peak: f32,
+    /// The gain of the cue output (channels 3 and 4), or `None` for off.
+    cue: Option<f32>,
     /// The lowest limiter gain since the last [`Controller::take_peak`].
     limiter_gain: f32,
     /// The lowest limiter gain since the last [`Controller::take_recent_limiter_gain`].
@@ -254,6 +257,7 @@ impl Controller {
             project: Project::new(),
             audio: None,
             peak: 0.0,
+            cue: None,
             limiter_gain: 1.0,
             recent_limiter_gain: 1.0,
             meters: Meters::default(),
@@ -353,6 +357,9 @@ impl Controller {
         self.start_waiting_imports(rate);
         // The new engine starts without session clips. It reports its state.
         self.session.clear();
+        if let Some(gain) = self.cue {
+            self.send(Command::SetCue(Some(gain)));
+        }
 
         let output = device.start(move |buffer, channels| engine.process(buffer, channels))?;
 
@@ -1576,6 +1583,7 @@ impl Controller {
                         name: name.clone(),
                         file: Some(path.clone()),
                         content,
+                        envelopes: Vec::new(),
                     };
                     if takes {
                         self.project
@@ -1764,6 +1772,25 @@ impl Controller {
     /// The link of the audio input to the engine, or `None` if the output does not run.
     fn input_link(&self) -> Option<Arc<sounder_core::input::InputLink>> {
         self.audio.as_ref().map(|audio| audio.engine.input_link())
+    }
+
+    /// Turn the cue output on with a volume in dB, or off (`None`). With the
+    /// cue output on and an output device of 4 or more channels, the browser
+    /// preview plays on channels 3 and 4 (headphones), not in the master.
+    pub fn set_cue(&mut self, volume_db: Option<f32>) {
+        self.cue = volume_db.map(|db| sounder_core::level::db_to_gain(db.clamp(-60.0, 12.0)));
+        self.send(Command::SetCue(self.cue));
+    }
+
+    /// The cue output volume in dB, or `None` if the cue output is off.
+    pub fn cue_db(&self) -> Option<f32> {
+        self.cue.map(sounder_core::level::gain_to_db)
+    }
+
+    /// Tell if the browser preview plays on the cue output now: the cue
+    /// output is on and the output device has 4 or more channels.
+    pub fn cue_active(&self) -> bool {
+        self.cue.is_some() && self.device_info().is_some_and(|d| d.channels >= 4)
     }
 
     fn send(&mut self, command: Command) {

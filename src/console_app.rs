@@ -232,6 +232,34 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo),
+        ConsoleCommand::SampleWarp(track, tempo) => {
+            let mode = controller
+                .project()
+                .track(track)
+                .and_then(|t| t.instrument.as_ref())
+                .and_then(|i| i.sample(0))
+                .and_then(|s| s.warp)
+                .map(|w| w.mode)
+                .unwrap_or_default();
+            let warp = tempo.map(|tempo| sounder_model::SampleWarp { tempo, mode });
+            controller.set_sample_warp(track, 0, warp)
+        }
+        ConsoleCommand::SampleWarpOn(track) => controller
+            .turn_sample_warp_on(track, 0)
+            .map(|bpm| say!("The sample follows the tempo. Its own tempo: {bpm:.2} BPM.")),
+        ConsoleCommand::Cue(db) => {
+            controller.set_cue(db);
+            match db {
+                Some(db) if controller.cue_active() => {
+                    say!("Cue output on: {db:.1} dB on the outputs 3 and 4.")
+                }
+                Some(_) => say!(
+                    "Cue output on. The output device has fewer than 4 channels: the preview plays in the master."
+                ),
+                None => say!("Cue output off."),
+            }
+            Ok(())
+        }
         ConsoleCommand::SceneSignature(scene, signature) => {
             controller.set_scene_signature(scene, signature)
         }

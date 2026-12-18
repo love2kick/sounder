@@ -317,6 +317,8 @@ impl Agent {
             "notes_transform" => notes_transform(c, input(args)?),
             "notes_generate" => notes_generate(c, input(args)?),
             "scale_set" => scale_set(c, input(args)?),
+            "scene_set" => scene_set(c, input(args)?),
+            "sampler_warp" => sampler_warp(c, input(args)?),
             "track_input" => track_input(c, input(args)?),
             "chain_instrument" => chain_instrument(c, input(args)?),
             "clip_groove" => clip_groove(c, input(args)?),
@@ -659,7 +661,7 @@ fn project_info(c: &Controller) -> Value {
         .scenes()
         .iter()
         .enumerate()
-        .map(|(i, s)| json!({ "scene": i + 1, "name": s.name }))
+        .map(|(i, _)| scene_json(c, i))
         .collect();
     let (undo, redo) = c.history_labels();
     json!({
@@ -1088,6 +1090,120 @@ fn scale_set(c: &mut Controller, args: ScaleArgs) -> Result<Value, String> {
     )))
 }
 
+/// Give the warp mode of a tool argument.
+fn warp_mode(mode: WarpModeArg) -> sounder_model::WarpMode {
+    match mode {
+        WarpModeArg::Beats => sounder_model::WarpMode::Beats,
+        WarpModeArg::Tones => sounder_model::WarpMode::Tones,
+        WarpModeArg::Texture => sounder_model::WarpMode::Texture,
+        WarpModeArg::RePitch => sounder_model::WarpMode::RePitch,
+        WarpModeArg::Complex => sounder_model::WarpMode::Complex,
+    }
+}
+
+fn scene_set(c: &mut Controller, args: SceneSetArgs) -> Result<Value, String> {
+    let count = c.project().scenes().len();
+    let scene = args
+        .scene
+        .checked_sub(1)
+        .filter(|scene| *scene < count)
+        .ok_or_else(|| {
+            format!(
+                "Scene {} does not exist. The project has {count} scenes.",
+                args.scene
+            )
+        })?;
+    if args.name.is_none() && args.tempo.is_none() && args.signature.is_none() {
+        return Err("Give `name`, `tempo` or `signature`.".into());
+    }
+    if let Some(name) = args.name {
+        c.rename_scene(scene, &name)?;
+    }
+    if let Some(tempo) = args.tempo {
+        c.set_scene_tempo(scene, (tempo != 0.0).then_some(tempo))?;
+    }
+    if let Some(text) = args.signature {
+        let signature = match text.trim() {
+            "off" | "" => None,
+            text => Some(console::parse_signature(text)?),
+        };
+        c.set_scene_signature(scene, signature)?;
+    }
+    Ok(scene_json(c, scene))
+}
+
+/// Give the settings of a scene as JSON.
+fn scene_json(c: &Controller, scene: usize) -> Value {
+    let Some(model) = c.project().scenes().get(scene) else {
+        return Value::Null;
+    };
+    json!({
+        "scene": scene + 1,
+        "name": model.name,
+        "tempo": model.tempo,
+        "signature": model
+            .time_signature()
+            .map(|s| format!("{}/{}", s.numerator(), s.denominator())),
+    })
+}
+
+fn sampler_warp(c: &mut Controller, args: SamplerWarpArgs) -> Result<Value, String> {
+    let track = TrackId(args.track);
+    let index = args
+        .sample
+        .unwrap_or(1)
+        .checked_sub(1)
+        .ok_or("`sample` starts at 1.")?;
+    let current = c
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .and_then(|i| i.sample(index))
+        .and_then(|s| s.warp);
+    let mode = args.mode.map(warp_mode);
+    match (args.on, args.bpm) {
+        (Some(false), _) => c.set_sample_warp(track, index, None)?,
+        (_, Some(bpm)) => {
+            let mode = mode.or(current.map(|w| w.mode)).unwrap_or_default();
+            c.set_sample_warp(
+                track,
+                index,
+                Some(sounder_model::SampleWarp { tempo: bpm, mode }),
+            )?;
+        }
+        (Some(true), None) if current.is_none() => {
+            c.turn_sample_warp_on(track, index)?;
+        }
+        _ => {}
+    }
+    if let (Some(mode), Some(warp)) = (
+        mode,
+        c.project()
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .and_then(|i| i.sample(index))
+            .and_then(|s| s.warp),
+    ) && warp.mode != mode
+    {
+        c.set_sample_warp(
+            track,
+            index,
+            Some(sounder_model::SampleWarp { mode, ..warp }),
+        )?;
+    }
+    let warp = c
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .and_then(|i| i.sample(index))
+        .and_then(|s| s.warp);
+    Ok(json!({
+        "track": track.0,
+        "sample": index + 1,
+        "warp": warp.map(|w| json!({ "bpm": w.tempo, "mode": w.mode.name() })),
+    }))
+}
+
 fn track_input(c: &mut Controller, args: TrackInputArgs) -> Result<Value, String> {
     let track = TrackId(args.track);
     if args.monitor.is_none() && args.resample_master.is_none() && args.midi_from_track.is_none() {
@@ -1175,13 +1291,7 @@ fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
         return Err("Give `strength` only with `quantize`.".into());
     }
     if let Some(mode) = args.mode {
-        let mode = match mode {
-            WarpModeArg::Beats => sounder_model::WarpMode::Beats,
-            WarpModeArg::Tones => sounder_model::WarpMode::Tones,
-            WarpModeArg::Texture => sounder_model::WarpMode::Texture,
-            WarpModeArg::RePitch => sounder_model::WarpMode::RePitch,
-            WarpModeArg::Complex => sounder_model::WarpMode::Complex,
-        };
+        let mode = warp_mode(mode);
         match clip {
             ClipRef::Timeline(id) => c.set_warp_mode(id, mode)?,
             ClipRef::Slot(track, scene) => c.set_slot_warp_mode(track, scene, mode)?,
@@ -1867,6 +1977,83 @@ mod tests {
                 .warp,
             None
         );
+    }
+
+    #[test]
+    fn scene_set_sampler_warp_and_clip_envelopes() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        c.add_scene("one");
+        let args = json!({ "scene": 1, "tempo": 128.0, "signature": "3/4" });
+        let Answer::Json(scene) = call(&mut agent, &mut c, "scene_set", args) else {
+            panic!("scene_set gives JSON");
+        };
+        assert_eq!(scene["tempo"], 128.0);
+        assert_eq!(scene["signature"], "3/4");
+        let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
+            panic!("project_info gives JSON");
+        };
+        assert_eq!(info["scenes"][0]["tempo"], 128.0);
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "scene_set",
+            json!({ "scene": 9, "tempo": 90.0 }),
+        );
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+
+        call(
+            &mut agent,
+            &mut c,
+            "track_add",
+            json!({ "kind": "midi", "instrument": "sampler" }),
+        );
+        let track = c.project().tracks()[0].id;
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![vec![0.0; 96_000]]);
+        c.set_sample_for_test(
+            track,
+            0,
+            sounder_model::SamplerSample::new(Arc::new(buffer), Some("/x/pad_90.wav".into())),
+        );
+        let args = json!({ "track": track.0, "on": true });
+        let answer = call(&mut agent, &mut c, "sampler_warp", args);
+        let Answer::Json(warp) = answer else {
+            panic!("sampler_warp gives JSON: {answer:?}");
+        };
+        assert_eq!(
+            warp["result"]["warp"]["bpm"], 90.0,
+            "the tempo of the name: {warp}"
+        );
+        let args = json!({ "track": track.0, "bpm": 100.0, "mode": "beats" });
+        let Answer::Json(warp) = call(&mut agent, &mut c, "sampler_warp", args) else {
+            panic!("sampler_warp gives JSON");
+        };
+        assert_eq!(warp["warp"], json!({ "bpm": 100.0, "mode": "Beats" }));
+        let args = json!({ "track": track.0, "on": false });
+        let Answer::Json(warp) = call(&mut agent, &mut c, "sampler_warp", args) else {
+            panic!("sampler_warp gives JSON");
+        };
+        assert_eq!(warp["warp"], Value::Null);
+
+        // The envelopes of a timeline clip: the owner `TRACK:cCLIP`.
+        call(
+            &mut agent,
+            &mut c,
+            "clip_create",
+            json!({ "track": track.0, "bar": 1 }),
+        );
+        let clip = c.project().tracks()[0].clips[0].id;
+        let owner = format!("{}:c{}", track.0, clip.0);
+        let args = json!({
+            "owner": owner,
+            "target": "volume",
+            "points": [{ "beat": 0.0, "value": 0.0 }, { "beat": 4.0, "value": 1.0 }],
+        });
+        let answer = call(&mut agent, &mut c, "automation_write", args);
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        let clip = &c.project().tracks()[0].clips[0];
+        assert_eq!(clip.envelopes.len(), 1);
+        assert_eq!(clip.envelopes[0].envelope.points().len(), 2);
     }
 
     #[test]

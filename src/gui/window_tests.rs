@@ -1525,3 +1525,87 @@ fn a_settings_change_applies_at_once() {
     );
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
 }
+
+/// Phase 77: the sampler box has "Loop follows the tempo". A click turns
+/// it on with the tempo of the file name.
+#[test]
+fn the_sampler_turns_loop_follows_the_tempo_on() {
+    use crate::controller::{InstrumentChoice, NewTrack};
+    let mut harness = window();
+    let track = {
+        let controller = harness.state_mut().controller.as_mut().unwrap();
+        let track = controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Sampler))),
+                None,
+            )
+            .unwrap();
+        let buffer = sounder_core::buffer::AudioBuffer::new(48_000, vec![vec![0.0; 96_000]]);
+        controller.set_sample_for_test(
+            track,
+            0,
+            sounder_model::SamplerSample::new(
+                std::sync::Arc::new(buffer),
+                Some("/loops/break_92.wav".into()),
+            ),
+        );
+        track
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    frames(&mut harness, 4);
+    click_label(&mut harness, "Loop follows the tempo");
+    frames(&mut harness, 2);
+    let warp = controller(&harness)
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .and_then(|i| i.sample(0))
+        .and_then(|s| s.warp)
+        .expect("the sample has warp");
+    assert_eq!(warp.tempo, 92.0);
+    assert!(shows_text(&harness, "÷2") && shows_text(&harness, "×2"));
+}
+
+/// Phase 77: "Envelope" in the Clip tab of a timeline clip shows the clip
+/// envelopes under the warp view.
+#[test]
+fn a_timeline_clip_shows_its_clip_envelopes() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let rect = timeline_clip(&harness, ClipId(11));
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    press_key(&mut harness, Key::W, Modifiers::COMMAND | Modifiers::SHIFT);
+    frames(&mut harness, 2);
+    assert!(!shows_text(&harness, "Clip envelope"));
+    click_label(&mut harness, "Envelope");
+    frames(&mut harness, 2);
+    assert!(
+        shows_text(&harness, "Clip envelope"),
+        "the envelope editor shows"
+    );
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert_eq!(overlaps(&texts_in(&harness, all)), []);
+}
+
+/// Phase 77: a scene with a tempo and a time signature shows them on its button.
+#[test]
+fn a_scene_button_shows_its_tempo_and_meter() {
+    let mut harness = window();
+    {
+        let controller = harness.state_mut().controller.as_mut().unwrap();
+        controller.set_scene_tempo(0, Some(128.0)).unwrap();
+        controller
+            .set_scene_signature(0, sounder_core::time::TimeSignature::new(3, 4))
+            .unwrap();
+    }
+    frames(&mut harness, 2);
+    let labels = labels_with(&harness, "1 ");
+    assert!(
+        labels.iter().any(|l| l.starts_with("1 128 3/4 · ")),
+        "{labels:?}"
+    );
+}

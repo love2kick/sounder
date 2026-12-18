@@ -888,7 +888,7 @@
           "description": "One automation point.",
           "properties": {
             "beat": {
-              "description": "The time in beats from the song start (or the clip start for a slot).",
+              "description": "The time in beats from the song start (or the clip start for a slot or a clip owner).",
               "format": "double",
               "type": "number"
             },
@@ -908,7 +908,7 @@
       "description": "The input of `automation_read` and `automation_write`.",
       "properties": {
         "owner": {
-          "description": "The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.",
+          "description": "The owner: a track number (`3`), a session slot (`3:2`), the clip envelopes of a\ntimeline clip (`3:c5`), a return track (`r1`) or `master`.",
           "type": "string"
         },
         "points": {
@@ -946,7 +946,7 @@
           "description": "One automation point.",
           "properties": {
             "beat": {
-              "description": "The time in beats from the song start (or the clip start for a slot).",
+              "description": "The time in beats from the song start (or the clip start for a slot or a clip owner).",
               "format": "double",
               "type": "number"
             },
@@ -966,7 +966,7 @@
       "description": "The input of `automation_read` and `automation_write`.",
       "properties": {
         "owner": {
-          "description": "The owner: a track number (`3`), a session slot (`3:2`), a return track (`r1`) or `master`.",
+          "description": "The owner: a track number (`3`), a session slot (`3:2`), the clip envelopes of a\ntimeline clip (`3:c5`), a return track (`r1`) or `master`.",
           "type": "string"
         },
         "points": {
@@ -1744,6 +1744,139 @@
         }
       },
       "title": "ScaleArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "scene_set",
+    "description": "Change a scene: its name, and the tempo and the time signature that its launch sets.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `scene_set`. Only the given fields change.",
+      "properties": {
+        "name": {
+          "description": "A new name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scene": {
+          "description": "The scene (1 is the first scene).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signature": {
+          "description": "The time signature that a launch of the scene sets, like `3/4`, or `off`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tempo": {
+          "description": "The tempo in BPM that a launch of the scene sets, or 0 for none.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scene"
+      ],
+      "title": "SceneSetArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "sampler_warp",
+    "description": "Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed.",
+    "inputSchema": {
+      "$defs": {
+        "WarpModeArg": {
+          "description": "The warp mode of an audio clip.",
+          "oneOf": [
+            {
+              "const": "beats",
+              "description": "Cut at the transients. Good for drums.",
+              "type": "string"
+            },
+            {
+              "const": "tones",
+              "description": "Keep the pitch. Good for a melody.",
+              "type": "string"
+            },
+            {
+              "const": "texture",
+              "description": "Grains. Good for pads.",
+              "type": "string"
+            },
+            {
+              "const": "re_pitch",
+              "description": "Like a tape: the pitch follows the tempo.",
+              "type": "string"
+            },
+            {
+              "const": "complex",
+              "description": "A phase vocoder. Good for full mixes.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `sampler_warp`.",
+      "properties": {
+        "bpm": {
+          "description": "The original tempo of the sample in BPM (turns warp on).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarpModeArg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The warp mode."
+        },
+        "on": {
+          "description": "`true`: the sample follows the project tempo with its own tempo (from\nthe file name, the beat or the length). `false`: it plays at its own speed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sample": {
+          "description": "The sample (1 is the first sample, the default).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The MIDI track with the sampler.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "SamplerWarpArgs",
       "type": "object"
     }
   },

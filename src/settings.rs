@@ -90,6 +90,13 @@ pub struct Settings {
     /// Tells if an imported loop gets warp with its tempo (see
     /// `sample_info::loop_tempo`), so it follows the project tempo.
     pub warp_new_loops: bool,
+    /// Tells if the browser preview plays on the cue output (channels 3 and
+    /// 4 of an output device with 4 or more channels).
+    #[serde(default)]
+    pub cue_output: bool,
+    /// The volume of the cue output in dB.
+    #[serde(default)]
+    pub cue_volume: f32,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
     /// The height of the detail area (devices or clip editor) in points.
@@ -183,6 +190,8 @@ impl Default for Settings {
             realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             warp_new_loops: true,
+            cue_output: false,
+            cue_volume: 0.0,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_tab: DetailTab::Devices,
@@ -355,6 +364,8 @@ mod tests {
             threads: 3,
             stream_threshold: 30.0,
             warp_new_loops: false,
+            cue_output: true,
+            cue_volume: -6.0,
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
             browser_window: true,

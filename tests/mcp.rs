@@ -565,3 +565,44 @@ async fn modulators_move_parameters_of_their_track() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn scenes_set_their_tempo_and_samplers_need_a_sample_for_warp() {
+    let home = home("loop-user");
+    let client = start(&home).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["scene_set", "sampler_warp"] {
+        assert!(tools.iter().any(|t| t.name == name), "{name}");
+    }
+    ok(&client, "console", json!({ "line": "addscene" })).await;
+    let scene = ok(
+        &client,
+        "scene_set",
+        json!({ "scene": 1, "name": "Drop", "tempo": 140.0, "signature": "7/8" }),
+    )
+    .await;
+    assert_eq!(scene["name"], json!("Drop"), "{scene}");
+    assert_eq!(scene["tempo"], json!(140.0), "{scene}");
+    assert_eq!(scene["signature"], json!("7/8"), "{scene}");
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["scenes"][0]["tempo"], json!(140.0), "{info}");
+
+    let sampler = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "midi", "instrument": "sampler" }),
+    )
+    .await;
+    let sampler = sampler["track"].as_u64().unwrap();
+    let wrong = fails(
+        &client,
+        "sampler_warp",
+        json!({ "track": sampler, "on": true }),
+    )
+    .await;
+    assert!(wrong.contains("no sample"), "{wrong}");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}

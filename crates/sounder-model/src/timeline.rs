@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoTimeline};
 use sounder_core::warp::{WarpMarker, WarpMode, inverse, piecewise};
 
+use crate::automation::AutomationLane;
 use crate::clip::{ClipModel, ClipSource};
 use crate::midi::MidiArrangementClip;
 
@@ -492,6 +493,10 @@ pub struct TimelineClip {
     pub content: TimelineContent,
     /// The color index of the clip, or `None` for the color of the track.
     pub color: Option<u8>,
+    /// The clip envelopes. The point positions are ticks from the clip
+    /// start. While the clip plays, they replace the arrangement automation
+    /// of the same parameters.
+    pub envelopes: Vec<AutomationLane>,
 }
 
 impl TimelineClip {
@@ -553,6 +558,22 @@ impl TimelineClip {
     /// [`MIN_CLIP_TICKS`] before the end. A clip that is not looped cannot
     /// start before its content start.
     pub fn trim_start(&mut self, new_start: f64, tempo: f64) {
+        let old_start = self.start();
+        self.trim_start_content(new_start, tempo);
+        // The clip envelopes keep their place on the timeline: the points
+        // move by the change of the start.
+        let moved = self.start() - old_start;
+        for lane in &mut self.envelopes {
+            if moved > 0.0 {
+                lane.envelope.delete_time(0.0, moved);
+            } else if moved < 0.0 {
+                lane.envelope.insert_time(0.0, -moved);
+            }
+        }
+    }
+
+    /// Move the content and the start for [`Self::trim_start`].
+    fn trim_start_content(&mut self, new_start: f64, tempo: f64) {
         let end = self.end(tempo);
         let new_start = new_start.max(0.0).min(end - MIN_CLIP_TICKS);
         let delta = new_start - self.start();
@@ -706,6 +727,7 @@ mod tests {
                 sample_rate: RATE,
                 params,
             })),
+            envelopes: Vec::new(),
         }
     }
 
@@ -729,6 +751,7 @@ mod tests {
                 length,
                 offset: 0.0,
             }),
+            envelopes: Vec::new(),
         }
     }
 
@@ -861,6 +884,22 @@ mod tests {
         audio_clip.transpose = 3.0;
         assert_eq!(audio_clip.playback().source.frames(), 48_000);
         assert!(!audio_clip.is_rendered(&ClipTempo::constant(60.0)));
+    }
+
+    #[test]
+    fn a_split_keeps_the_clip_envelopes_on_the_timeline() {
+        use crate::automation::{AutomationLane, AutomationPoint, AutomationTarget};
+        let mut clip = midi(3_840.0, 960.0, true);
+        let mut lane = AutomationLane::new(AutomationTarget::Volume);
+        lane.envelope.insert(AutomationPoint::new(0.0, 0.0));
+        lane.envelope.insert(AutomationPoint::new(3_840.0, 1.0));
+        clip.envelopes = vec![lane];
+        let (left, right) = clip.split(2_880.0, TEMPO).unwrap();
+        assert_eq!(left.envelopes, clip.envelopes);
+        // The right part starts 1920 ticks later: the value there was 0.5.
+        let envelope = &right.envelopes[0].envelope;
+        assert_eq!(envelope.value_at(0.0, false), Some(0.5));
+        assert_eq!(envelope.value_at(1_920.0, false), Some(1.0));
     }
 
     fn warped(clip: &mut TimelineClip) -> &mut AudioTimelineClip {
