@@ -25,6 +25,12 @@ const PAD_SIZE: Vec2 = Vec2::new(78.0, 44.0);
 /// The size of a pad button next to the step view.
 const SMALL_PAD_SIZE: Vec2 = Vec2::new(36.0, 36.0);
 
+/// The width of one character of the pad name on a small pad, in points.
+const SMALL_CHAR_WIDTH: f32 = 5.5;
+
+/// The height of the header row of the step grid, in points.
+const HEADER_HEIGHT: f32 = 14.0;
+
 /// How long a pad lights after its note starts, in seconds.
 const LIGHT_SECONDS: f64 = 0.08;
 
@@ -234,7 +240,10 @@ fn pads(
                 let name = pad_name(instrument, pad);
                 let note = sounder_dsp::param::note_name(notes[pad]);
                 let text = if small {
-                    (pad + 1).to_string()
+                    // The number and the start of the name: the hover gives all of it.
+                    let room = ((size.x - 6.0) / SMALL_CHAR_WIDTH).max(1.0) as usize;
+                    let short: String = name.chars().take(room).collect();
+                    format!("{}\n{short}", pad + 1)
                 } else {
                     format!("{} · {note}\n{name}", pad + 1)
                 };
@@ -618,7 +627,7 @@ fn repeat_button(
     actions: &mut Vec<Action>,
 ) {
     let on = controller.note_repeat(pattern.track).is_some();
-    let text = format!("Repeat {}", resolution_name(pattern.settings.step));
+    let text = format!("Note repeat {}", resolution_name(pattern.settings.step));
     if ui
         .add_sized(
             [PAD_COLUMNS as f32 * (SMALL_PAD_SIZE.x + 4.0), 20.0],
@@ -810,6 +819,7 @@ fn grid(
     egui::ScrollArea::horizontal()
         .id_salt(("drum-grid", pattern.track.0))
         .show(ui, |ui| {
+            let header = header_row(ui);
             let columns = egui::ScrollArea::vertical()
                 .id_salt(("drum-rows", pattern.track.0))
                 .max_height(rows_height)
@@ -829,6 +839,7 @@ fn grid(
                     columns
                 })
                 .inner;
+            step_numbers(ui, header, &columns);
             let pad = *selected;
             velocity_lane(
                 ui,
@@ -839,6 +850,35 @@ fn grid(
                 actions,
             );
         });
+}
+
+/// Show the header of the step grid: "Row" and "Len" over the columns of
+/// [`step_row`]. Give the rectangle of the header for [`step_numbers`].
+fn header_row(ui: &mut Ui) -> Rect {
+    ui.horizontal(|ui| {
+        ui.add_sized([ROW_NAME_WIDTH, HEADER_HEIGHT], egui::Label::new("Row"))
+            .hint("Click a row name to play the pad. Right-click for the row menu.");
+        ui.add_sized([ROW_LENGTH_WIDTH, HEADER_HEIGHT], egui::Label::new("Len"))
+            .hint("The length of the row in steps. A shorter row repeats.");
+        ui.allocate_space(Vec2::new(ui.available_width(), HEADER_HEIGHT));
+    })
+    .response
+    .rect
+}
+
+/// Paint the numbers of the steps at each beat in the header, over the step
+/// cells `columns` of one row: the numbers stay over their cells.
+fn step_numbers(ui: &Ui, header: Rect, columns: &[Rect]) {
+    let weak = ui.visuals().weak_text_color();
+    for (index, cell) in columns.iter().enumerate().step_by(4) {
+        ui.painter().text(
+            egui::pos2(cell.left() + 2.0, header.center().y),
+            egui::Align2::LEFT_CENTER,
+            (index + 1).to_string(),
+            egui::FontId::proportional(10.0),
+            weak,
+        );
+    }
 }
 
 /// Show one row of the step grid: the name with the row menu, the row

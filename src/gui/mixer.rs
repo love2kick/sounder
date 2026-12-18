@@ -244,18 +244,14 @@ fn strip(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Show the name of a channel and a remove button. Give `true` if the user clicked remove.
-fn title(ui: &mut Ui, name: RichText, hover: &str, removable: bool) -> bool {
-    let mut remove = false;
+/// Show the name of a channel. The strip has no remove button: a click there
+/// removed a track by mistake. The right-click menu has "Delete the track".
+fn title(ui: &mut Ui, name: RichText, hover: &str) {
     ui.horizontal(|ui| {
-        if removable {
-            remove = ui.small_button("✕").hint("Remove").clicked();
-        }
         // A selectable label takes the clicks: the strip background must get them.
         ui.add(Label::new(name).truncate().selectable(false))
             .hint(hover);
     });
-    remove
 }
 
 fn track_strip(
@@ -287,7 +283,7 @@ fn track_strip(
             name = name.background_color(ui.visuals().selection.bg_fill);
         }
         ui.horizontal(|ui| {
-            drag_handle(ui, track.id);
+            drag_handle(ui, controller, track, actions);
             let depth = project.group_depth(track.id);
             if depth > 0 {
                 ui.add_space(6.0 * depth as f32);
@@ -305,9 +301,7 @@ fn track_strip(
                     )));
                 }
             }
-            if title(ui, name, &hover, true) {
-                actions.push(Action::RemoveTrack(track.id));
-            }
+            title(ui, name, &hover);
         });
         let instrument = match (&track.instrument, track.is_midi()) {
             (Some(instrument), _) => Some(instrument.name()),
@@ -441,9 +435,7 @@ fn return_strip(
     let target = ChannelTarget::Return(ret.id);
     strip(ui, |ui| {
         let name = RichText::new(format!("{} {}", ret.id, ret.name)).strong();
-        if title(ui, name, "Return track", true) {
-            actions.push(Action::RemoveReturn(ret.id));
-        }
+        title(ui, name, "Return track. Right-click for its menu.");
         channel_controls(
             ui,
             controller,
@@ -466,7 +458,7 @@ fn master_strip(
 ) {
     let master = controller.project().master();
     strip(ui, |ui| {
-        title(ui, RichText::new("Master").strong(), "Master track", false);
+        title(ui, RichText::new("Master").strong(), "Master track");
         let automated =
             controller.automated_value(AutomationOwner::Master, AutomationTarget::Crossfader);
         let mut position = automated.unwrap_or_else(|| controller.crossfader());
@@ -703,16 +695,25 @@ fn device_list(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
 pub struct TrackDrag(pub TrackId);
 
 /// Show a handle that drags a track to a new position.
-pub fn drag_handle(ui: &mut Ui, track: TrackId) {
+///
+/// The handle also gives the track menu on a right-click, like the rest of
+/// the header: without it the handle took the right-click and showed nothing.
+pub fn drag_handle(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &sounder_model::TrackModel,
+    actions: &mut Vec<Action>,
+) {
     ui.dnd_drag_source(
-        Id::unique(("track drag", track.0)),
-        TrackDrag(track),
+        Id::unique(("track drag", track.id.0)),
+        TrackDrag(track.id),
         |ui| {
             ui.weak("⠿");
         },
     )
     .response
-    .hint("Drag the track to a new position");
+    .hint("Drag the track to a new position. Right-click for the track menu.")
+    .context_menu(|ui| menus::track_menu(ui, controller, track, actions));
 }
 
 /// Accept a dropped track on the strip or header of the track at `index`:

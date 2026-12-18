@@ -107,7 +107,7 @@ pub fn track_menu(
         });
     }
     ui.separator();
-    if ui.button("Delete track").clicked() {
+    if ui.button("Delete the track").clicked() {
         actions.push(Action::RemoveTrack(track.id));
         ui.close();
     }
@@ -141,7 +141,7 @@ pub fn bus_menu(
         super::mixer::solo_safe_item(ui, ret.id, ret.channel.solo_safe, actions);
     }
     if let Some(ret) = ret
-        && ui.button("Delete return track").clicked()
+        && ui.button("Delete the return track").clicked()
     {
         actions.push(Action::RemoveReturn(ret.id));
         ui.close();

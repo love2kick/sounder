@@ -154,6 +154,8 @@ pub(super) struct ProjectState {
     export: Option<ExportJob>,
     /// The loudness of the last finished mix export, or `None`.
     last_export: Option<sounder_engine::Loudness>,
+    /// The first file of the last finished export, for "Show in folder".
+    last_export_file: Option<PathBuf>,
     /// The audio files of an opened project that wait for a running output.
     waiting: Vec<(PathBuf, ImportKind)>,
 }
@@ -180,6 +182,7 @@ impl Default for ProjectState {
             share_autosave: false,
             export: None,
             last_export: None,
+            last_export_file: None,
             waiting: Vec::new(),
         }
     }
@@ -488,7 +491,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Start a new project: from the template `Default` if it exists, else empty.
+    /// Start a new project: from the template `Default` if it exists, else
+    /// empty with one scene.
     pub fn new_default_project(&mut self) {
         if let Some(path) = project_io::default_template() {
             match self.new_from_template(&path) {
@@ -496,14 +500,22 @@ impl Controller {
                 Err(message) => self.notice(NoticeKind::Error, message),
             }
         }
-        self.new_project();
+        // One scene: a new track has a slot for its first clip in the Session view.
+        let mut project = Project::new();
+        project.add_scene("");
+        self.start_project(project);
     }
 
     /// Start a new empty project. The audio device and the MIDI settings stay.
     pub fn new_project(&mut self) {
+        self.start_project(Project::new());
+    }
+
+    /// Start a new project without a file from `project`, with the default transport.
+    fn start_project(&mut self, project: Project) {
         let transport = transport_file(&sounder_engine::EngineSettings::default());
         self.apply_loaded(LoadedProject {
-            project: Project::new(),
+            project,
             transport,
             files: Vec::new(),
             samples: Vec::new(),
@@ -1060,6 +1072,29 @@ impl Controller {
         let _ = fs::remove_file(autosave_path(self.file.path.as_deref()));
     }
 
+    /// The first file of the last finished export, or `None`.
+    pub fn last_export_file(&self) -> Option<&Path> {
+        self.file.last_export_file.as_deref()
+    }
+
+    /// Give the file of an export without a file dialog: the project name in
+    /// the project folder, else in the recordings folder (`Sounder/Recordings`
+    /// in the home folder). A file that exists gets a number: `song 2.wav`.
+    pub fn default_export_path(&self, extension: &str) -> PathBuf {
+        let folder = self
+            .project_path()
+            .and_then(Path::parent)
+            .map_or_else(|| self.timeline.record_dir.clone(), Path::to_owned);
+        let name = sanitize_export_name(self.project_name());
+        let mut path = folder.join(format!("{name}.{extension}"));
+        let mut number = 2;
+        while path.exists() {
+            path = folder.join(format!("{name} {number}.{extension}"));
+            number += 1;
+        }
+        path
+    }
+
     /// The integrated loudness and the true peak of the last finished mix export, or `None`.
     pub fn last_export_loudness(&self) -> Option<sounder_engine::Loudness> {
         self.file.last_export
@@ -1093,6 +1128,7 @@ impl Controller {
                     )
                 });
                 self.file.last_export = summary.loudness;
+                self.file.last_export_file = summary.files.first().cloned();
                 self.notice(
                     NoticeKind::Info,
                     format!(
@@ -1112,6 +1148,27 @@ impl Controller {
 }
 
 /// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.
+/// Give a file name from a project name: no folder separators and no
+/// control characters, "export" for an empty name.
+fn sanitize_export_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_matches('.');
+    if clean.is_empty() {
+        "export".to_owned()
+    } else {
+        clean.to_owned()
+    }
+}
+
 fn loudness_text(value: f32) -> String {
     if value.is_finite() {
         format!("{value:.1}")
@@ -1206,6 +1263,32 @@ mod tests {
     use sounder_io::export::{FileType, WavFormat};
 
     use super::*;
+
+    #[test]
+    fn the_default_export_file_is_the_project_name_in_its_folder() {
+        let mut c = crate::controller::offline_controller();
+        c.stop_autosave();
+        let folder =
+            std::env::temp_dir().join(format!("sounder-export-path-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        c.set_project_file(Some(folder.join("my beat.sounder")));
+        assert_eq!(c.default_export_path("wav"), folder.join("my beat.wav"));
+        std::fs::write(folder.join("my beat.wav"), b"x").unwrap();
+        assert_eq!(c.default_export_path("wav"), folder.join("my beat 2.wav"));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(sanitize_export_name(" a/b:c "), "a_b_c");
+        assert_eq!(sanitize_export_name(".."), "export");
+    }
+
+    #[test]
+    fn a_new_default_project_has_one_scene() {
+        let mut c = crate::controller::offline_controller();
+        c.stop_autosave();
+        c.new_default_project();
+        assert_eq!(c.project().scenes().len(), 1);
+        assert!(c.project().tracks().is_empty());
+        assert!(!c.is_dirty());
+    }
 
     /// Measure the costs of a big project (phase 83). Run with
     /// `SOUNDER_STRESS=<project file> cargo test --release -p sounder big_project_costs -- --ignored --nocapture`.

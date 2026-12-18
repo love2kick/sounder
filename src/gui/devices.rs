@@ -91,6 +91,9 @@ pub struct DevicePanelUi {
     offsets: HashMap<ChannelTarget, Vec2>,
     /// The channel of the last frame: a new channel gets its own scroll position back.
     shown: Option<ChannelTarget>,
+    /// The devices of the shown channel in the last frame: a new device in
+    /// the same channel is selected and scrolls into view.
+    known: Vec<DeviceId>,
 }
 
 impl DevicePanelUi {
@@ -191,6 +194,13 @@ pub fn clip_title(ui: &mut Ui, controller: &Controller, track: TrackId, clip: &s
     ui.label(channel_summary(controller, target));
 }
 
+/// The smallest width of a device box in points: the title row fits.
+const MIN_BOX_WIDTH: f32 = 140.0;
+
+/// The width of the scroll bars of the chain in points: thick enough to see
+/// and to grab (the default solid bar is 6 points).
+const CHAIN_BAR_WIDTH: f32 = 10.0;
+
 /// Show the color bar of a channel at the start of the title row.
 fn color_bar(ui: &mut Ui, color: eframe::egui::Color32) {
     let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
@@ -214,6 +224,15 @@ pub fn show(
     panel.selected = panel
         .selected
         .filter(|selected| is_in_channel(project, target, devices, *selected));
+    // A device that came new in this channel (from a menu, the browser or an
+    // agent) is selected, and the chain scrolls to it.
+    if panel.shown == Some(target)
+        && let Some(new) = devices.iter().rev().find(|d| !panel.known.contains(&d.id))
+    {
+        panel.selected = Some(Selected::Device(new.id));
+        panel.scroll = true;
+    }
+    panel.known = devices.iter().map(|d| d.id).collect();
     selection_keys(ui, controller, panel, target, devices, actions);
     // A tuner or a spectrum analyzer comes first: else the first EQ or filter.
     let open = |d: &&sounder_model::DeviceModel| {
@@ -235,7 +254,10 @@ pub fn show(
 
     // The chain scrolls inside the panel: the panel keeps the height that the user set.
     // Solid scroll bars show that more of the chain is below or to the right.
-    ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
+    ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle {
+        bar_width: CHAIN_BAR_WIDTH,
+        ..eframe::egui::style::ScrollStyle::solid()
+    };
     let mut area = ScrollArea::both()
         .id_salt("device_chain")
         .auto_shrink([false, false])
@@ -718,6 +740,8 @@ fn device_frame(
             frame = frame.stroke(Stroke::new(2.0, ui.visuals().selection.stroke.color));
         }
         frame.show(ui, |ui| {
+            // A folded box keeps room for its title row and its buttons.
+            ui.set_min_width(MIN_BOX_WIDTH);
             ui.vertical(contents);
         });
     })

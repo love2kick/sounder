@@ -177,6 +177,16 @@ The computer keyboard item in the status bar, for example
 and the armed track that the keys play. Click it, or press Ctrl+Shift+K, to
 turn the computer keyboard on or off.
 
+The keys follow the selection: a click on the header of a MIDI track arms it
+alone, so the keys play the track that you see. To keep the keys on one track,
+right-click "Keys" and turn on "Pin the keys to the armed track". The item then
+ends with "(pinned)". During an arrangement recording a click does not change
+the armed track.
+
+A new track selects itself: a track from the "+ Track" menu, the browser, a
+duplicate or an AI agent. Its device panel shows at once, for example the pads
+of a new drum machine.
+
 The selected track has a frame in its track color in the Session view. A
 click on a track header, a click on a mixer strip or the arm of a track
 selects the track. The device panel then shows the selected track, and the
@@ -315,13 +325,22 @@ the status bar. It never covers their texts.
 
 An empty view tells the next step with its keys: the Session view and the
 timeline without tracks, the timeline without clips, the "Clip" tab without a
-clip, and a device chain without effects.
+clip, and a device chain without effects. With no open clip, the "Clip" tab
+shows a clip of the selected track: the first full slot, else the first clip
+of the timeline.
+
+With "Follow" on, the Arrangement view also scrolls to the play head after a
+stop or a jump of the stopped play head (for example "go to start"), not only
+while the transport plays. A new device in the shown chain is selected and
+scrolls into the view.
 
 ### What's new
 
-After an update, the "What's new" window shows a short list of the changes.
-A long list scrolls. Click "OK" or press Escape to close it. It opens again only after the next update. To see it
-again, open the Help window (F1) and click "What's new".
+After an update, the "What's new" window shows the five newest changes.
+"More…" shows all of them, and the list scrolls. Click "OK" or press Escape to
+close it. It opens again only after the next update. The very first start
+shows no "What's new": the demo and the info line are the welcome. To see the
+list again, open the Help window (F1) and click "What's new".
 
 ### Info view
 
@@ -446,8 +465,9 @@ While no row is selected, the line is one line, so the list gets the room.
 
 Use an item:
 
-- Double-click: add the item. An instrument goes to the selected track (an
-  audio track gets a new MIDI track after it). An effect or a preset goes to
+- Double-click: add the item. An instrument makes a new MIDI track, so a
+  second instrument never replaces the first one. To replace the instrument
+  of a track, drag the instrument onto the track or use the hot-swap. An effect or a preset goes to
   the end of the chain that the device panel shows. A kit goes to the drum
   machine of the selected track, else to a new drum machine track. A sample
   goes to the sampler, to the first free pad of a drum machine, or to the
@@ -563,11 +583,12 @@ last row has a stop button (■) for each track.
 | Launch grid          | The global grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
 | ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. |
 | Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
-| + Scene              | Add a scene at the bottom.                                   |
+| ● Record to the arrangement | Record the clips that you launch into the arrangement (the same as Ctrl+R). Click again to stop. |
+| + Scene              | Add a scene at the bottom. A new project (Ctrl+N) starts with one scene. |
 | Capture              | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
-| Track header         | Click: select the track. Right-click: the track menu (see [Right-click menus](#right-click-menus)). |
+| Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
 
 ### Clip slots
@@ -586,9 +607,20 @@ empty slot of a MIDI track makes an empty clip of one bar (see
 onto a full slot replaces its clip. An audio clip can go only to an audio
 track, a MIDI clip only to a MIDI track.
 
-The slot menu: launch mode, loop, "Launch settings…", "Put on timeline"
-(MIDI clips), "Copy", "Duplicate", "Paste", "Edit clip…", "Load file…" and
-"Clear slot". "Duplicate" puts the copy into the slot below. If that slot
+The slot menu: launch mode, loop, "Launch settings…", "Copy to the
+arrangement at the play head", "Put on timeline" (MIDI clips), "Copy",
+"Duplicate", "Paste", "Edit clip…", "Load file…" and "Clear slot".
+
+"Copy to the arrangement at the play head" puts one pass of the clip on the
+timeline of its track, at the play position. The scene menu has the same item
+for all clips of the scene. The copies replace the timeline clips in their
+range, the Arrangement view selects them, and one Ctrl+Z takes them back.
+
+The Session view has no clip to play when you press Space without
+arrangement clips: a message then tells you to click ▶ of a scene or a slot.
+
+The slot columns are 120 points wide. When the grid is wider than the view,
+a scroll bar shows at the bottom, and a selected track scrolls into the view. "Duplicate" puts the copy into the slot below. If that slot
 is full or does not exist, a new scene below gets the copy.
 
 Colors and marks of a slot:
@@ -1036,6 +1068,9 @@ While the clip plays, a green line shows the play position on the waveform.
 The Mixer view shows one channel strip for each track, then the return
 tracks, then the master track. See [The window](#3-the-window) for the
 controls of a strip.
+
+A strip has no remove button. To delete a track, right-click its strip and
+click "Delete the track". Ctrl+Z brings it back.
 
 When the view is short (the detail area at "M" or "L"), each strip puts the
 routing, the devices and the sends into the fold "▸ Routing and sends", and
@@ -1768,7 +1803,10 @@ double-click on an empty slot of the drum track (or "Insert MIDI clip" in the
 slot menu) makes an empty clip of one bar and opens it. "Steps" and "Piano
 roll" above the editor change the view. Both views edit the same notes.
 
-The pads are on the left of the steps (pad 1 at the bottom left):
+The pads are on the left of the steps (pad 1 at the bottom left). Each pad
+shows its number and the start of its name: the hover text gives the full
+name. A header row above the steps names the columns: "Row" (the pad names),
+"Len" (the length of the row in steps) and the step numbers at each beat.
 
 - Click a pad or the name of a row to play the pad and to select its row.
   The note ends at the release, so note repeat stops too. The selected row
@@ -1818,10 +1856,10 @@ The toolbar and the menus:
   repeats its first steps (polymeter). The repeats are darker: change them
   in the first steps of the row.
 
-Note repeat: click "Repeat 1/16" under the pads. Then hold a pad, a key of
+Note repeat: click "Note repeat 1/16" under the pads. Then hold a pad, a key of
 the computer keyboard or a key of a MIDI keyboard: the note plays again at
 each step. While the transport stops, the repeats start at the press. The
-step length of the view sets the rate (for example "Repeat 1/32" with 1/32
+step length of the view sets the rate (for example "Note repeat 1/32" with 1/32
 steps). Only one track repeats at a time. The repeat is not part of the
 project. A recording keeps the repeats like played notes. A click on a pad
 also records when the track records (a slot, the arrangement, the overdub,
@@ -2790,6 +2828,13 @@ Export:
   the integrated loudness (LUFS) and the true peak (dBTP) of the file.
   Streaming services play at about -14 LUFS. Keep the true peak under -1
   dBTP: lossy encoders can clip above it. The value is orange above -1 dBTP.
+- The file: the export window shows "File: <name>" with the name of the
+  project in the project folder (a project without a file: the recordings
+  folder, `Sounder/Recordings` in the home folder). "Export" writes it at
+  once. A file that exists stays: the new file gets a number, for example
+  `song 2.wav`. "Choose a file…" opens the file dialog for another folder or
+  name. After the export, "Last export: <name>" and "Show in folder" (it opens
+  the file manager) show in the window.
 - MIDI: "MIDI file…" in the export window writes the MIDI clips of the
   arrangement as one standard MIDI file (type 1): one track with the tempo map
   and the time signatures, then one track for each MIDI track. Loops repeat as

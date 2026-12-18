@@ -1487,6 +1487,64 @@ impl Controller {
         self.rebuild_graph();
     }
 
+    /// Copy session clips to the arrangement at the tick `at`, one pass each,
+    /// in one undo step. The clips replace the timeline clips in their range.
+    /// Give the IDs of the new timeline clips.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no slot of `slots` has a clip.
+    pub fn copy_slots_to_arrangement(
+        &mut self,
+        slots: &[(TrackId, usize)],
+        at: f64,
+    ) -> Result<Vec<ClipId>, String> {
+        let tempo = self.settings.tempo;
+        let at = at.max(0.0);
+        let models: Vec<(TrackId, sounder_model::SlotModel)> = slots
+            .iter()
+            .filter_map(|&(track, scene)| Some((track, self.project.slot(track, scene)?.clone())))
+            .collect();
+        if models.is_empty() {
+            return Err("The slot is empty. Select a slot with a clip.".into());
+        }
+        self.checkpoint("Copy to the arrangement", None);
+        let mut ids = Vec::new();
+        for (track, model) in models {
+            let (content, length) = match &model.clip {
+                SlotClip::Audio(clip) => {
+                    let mut audio = AudioTimelineClip {
+                        stretched: None,
+                        ..clip.clone()
+                    };
+                    audio.clip.params.start = at;
+                    let length = clip.content_ticks(tempo);
+                    (TimelineContent::Audio(audio), length)
+                }
+                SlotClip::Midi(clip) => {
+                    let length = clip.length().max(MIN_CLIP_TICKS);
+                    let content = TimelineContent::Midi(MidiArrangementClip {
+                        clip: Arc::clone(clip),
+                        start: at,
+                        length,
+                        offset: 0.0,
+                    });
+                    (content, length)
+                }
+            };
+            self.project.clear_range(track, at, at + length, tempo);
+            if let Some(id) =
+                self.project
+                    .add_clip(track, model.name.clone(), model.file.clone(), content)
+            {
+                ids.push(id);
+            }
+            self.capture_envelopes(track, &model, at, (at, at + length));
+        }
+        self.rebuild_graph();
+        Ok(ids)
+    }
+
     /// Copy the clip envelopes of a session clip into the arrangement lanes of
     /// its track for the range `(start, end)`. The clip started at `since`. A
     /// looped clip repeats its envelopes at each pass.
@@ -1745,6 +1803,32 @@ mod tests {
         let id = controller.project.track(track).unwrap().clips[0].id;
         controller.set_warp(id, Some(120.0)).unwrap();
         id
+    }
+
+    #[test]
+    fn slots_copy_to_the_arrangement_at_the_play_head_in_one_undo_step() {
+        use crate::controller::InstrumentChoice;
+        use sounder_model::InstrumentKind;
+        let mut c = offline_controller();
+        let scene = c.add_scene("A");
+        let synth = Some(InstrumentChoice::Builtin(InstrumentKind::Synth2));
+        let a = c.add_track(NewTrack::Midi(synth.clone()), None).unwrap();
+        let b = c.add_track(NewTrack::Midi(synth), None).unwrap();
+        c.insert_midi_clip(a, scene).unwrap();
+        c.insert_midi_clip(b, scene).unwrap();
+        let at = 4.0 * f64::from(sounder_core::time::TICKS_PER_QUARTER);
+        let ids = c
+            .copy_slots_to_arrangement(&[(a, scene), (b, scene)], at)
+            .unwrap();
+        assert_eq!(ids.len(), 2);
+        for (track, id) in [(a, ids[0]), (b, ids[1])] {
+            let (owner, clip) = c.project().clip(id).unwrap();
+            assert_eq!(owner, track);
+            assert_eq!(clip.start(), at);
+        }
+        c.undo().unwrap();
+        assert!(c.project().tracks().iter().all(|t| t.clips.is_empty()));
+        assert!(c.copy_slots_to_arrangement(&[(a, scene + 1)], at).is_err());
     }
 
     /// Wait until no warp render is in progress.

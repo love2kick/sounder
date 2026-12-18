@@ -397,7 +397,10 @@ fn browser_drag_of_an_effect_to_a_track_header_adds_it() {
     find_in_browser(&mut harness, "EQ");
     let from = rects_of(&harness, "EQ")[0].center();
     // The header of the first track: right of its drag handle.
-    let handle = rects_of(&harness, "Drag the track to a new position")[0];
+    let handle = rects_of(
+        &harness,
+        "Drag the track to a new position. Right-click for the track menu.",
+    )[0];
     let to = handle.right_center() + egui::vec2(40.0, 0.0);
     drag(&mut harness, from, to);
     assert_eq!(count(&harness), before + 1);
@@ -789,7 +792,10 @@ fn agent_window_tools_find_click_press_and_drag() {
     harness.state_mut().view = View::Session;
     frames(&mut harness, 2);
     find_in_browser(&mut harness, "EQ");
-    let handle = rects_of(&harness, "Drag the track to a new position")[0];
+    let handle = rects_of(
+        &harness,
+        "Drag the track to a new position. Right-click for the track menu.",
+    )[0];
     let to = handle.right_center() + egui::vec2(40.0, 0.0);
     let before = controller(&harness)
         .project()
@@ -1831,4 +1837,325 @@ fn big_project_frames() {
     harness.state_mut().view = View::Session;
     frames(&mut harness, 3);
     measure(&mut harness, "session still", &|_, _| {});
+}
+
+/// Give the controller of the window to change it like an agent does.
+fn controller_mut<'h>(harness: &'h mut Harness<'static, SounderApp>) -> &'h mut Controller {
+    harness
+        .state_mut()
+        .controller
+        .as_mut()
+        .expect("the window runs")
+}
+
+/// W-030 step 2: a new track (here from an agent) selects itself, its device
+/// panel shows, and the computer keyboard plays it. Pinned keys stay on the
+/// armed track.
+#[test]
+fn a_new_track_selects_itself_and_gets_the_keys() {
+    use crate::controller::{InstrumentChoice, NewTrack};
+    use sounder_model::InstrumentKind;
+    let mut harness = window();
+    let drums = Some(InstrumentChoice::Builtin(InstrumentKind::Drums));
+    let first = controller_mut(&mut harness)
+        .add_track(NewTrack::Midi(drums), None)
+        .expect("the track comes");
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().selected_track, Some(first));
+    assert_eq!(
+        harness.state().devices.channel(),
+        Some(ChannelTarget::Track(first))
+    );
+    assert_eq!(controller(&harness).armed_track(), Some(first));
+    // The pad grid of the drum machine shows at once.
+    assert!(!rects_of(&harness, "Note repeat 1/16").is_empty() || shows_text(&harness, "1 · "));
+
+    let synth = Some(InstrumentChoice::Builtin(InstrumentKind::Synth2));
+    let second = controller_mut(&mut harness)
+        .add_track(NewTrack::Midi(synth), None)
+        .expect("the track comes");
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().selected_track, Some(second));
+    assert_eq!(controller(&harness).armed_track(), Some(second));
+    // A click on the header of a MIDI track gives it the keys, unless they are pinned.
+    let header = |h: &Harness<'static, SounderApp>, id: TrackId| {
+        let model = controller(h).project().track(id).unwrap();
+        let name = format!("{} {}", model.id, model.name);
+        let (view, _) = h.state().layout_rects;
+        texts_in(h, view)
+            .into_iter()
+            .find(|(text, _)| *text == name)
+            .map(|(_, rect)| rect.center())
+            .expect("the header shows")
+    };
+    harness.state_mut().keys_pinned = true;
+    let at = header(&harness, first);
+    click_at(&mut harness, at, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().selected_track, Some(first));
+    assert_eq!(
+        controller(&harness).armed_track(),
+        Some(second),
+        "pinned keys stay on the armed track"
+    );
+    harness.state_mut().keys_pinned = false;
+    let at = header(&harness, second);
+    click_at(&mut harness, at, Modifiers::NONE);
+    let at = header(&harness, first);
+    click_at(&mut harness, at, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(controller(&harness).armed_track(), Some(first));
+}
+
+/// Click the button with exactly the label `label`.
+fn click_button(harness: &mut Harness<'static, SounderApp>, label: &str) {
+    let rect = harness
+        .query_all_by(|node| {
+            node.label().as_deref() == Some(label) && node.role() == egui::accesskit::Role::Button
+        })
+        .map(|node| node.rect())
+        .next()
+        .unwrap_or_else(|| panic!("no button {label}"));
+    click_at(harness, rect.center(), Modifiers::NONE);
+}
+
+/// W-030: the Session grid scrolls to the selected track. The selected header
+/// is in the view at 1400 points, also for the last track.
+#[test]
+fn the_session_grid_scrolls_to_the_selected_track() {
+    let mut harness = window();
+    let last = controller(&harness)
+        .project()
+        .tracks()
+        .last()
+        .map(|t| (t.id, format!("{} {}", t.id, t.name)))
+        .expect("the demo has tracks");
+    let header_in_view = |h: &Harness<'static, SounderApp>| {
+        let (view, _) = h.state().layout_rects;
+        texts_in(h, view)
+            .iter()
+            .any(|(text, rect)| *text == last.1 && view.contains_rect(*rect))
+    };
+    assert!(
+        !header_in_view(&harness),
+        "the last track is right of the view at the start"
+    );
+    harness.state_mut().select_track(last.0);
+    frames(&mut harness, 4);
+    assert!(header_in_view(&harness), "the grid scrolls to {}", last.1);
+}
+
+/// W-030 step 4: with no open clip, the Clip tab shows a clip of the selected track.
+#[test]
+fn the_clip_tab_shows_a_clip_of_the_selected_track() {
+    let mut harness = window();
+    assert!(harness.state().editor.clip().is_none());
+    let track = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .find(|t| t.slots.iter().any(Option::is_some))
+        .map(|t| t.id)
+        .expect("the demo has a track with a slot clip");
+    harness.state_mut().select_track(track);
+    harness.state_mut().show_detail(DetailTab::Clip);
+    frames(&mut harness, 2);
+    let clip = harness.state().editor.clip().expect("the tab opens a clip");
+    assert!(
+        matches!(clip, ClipRef::Slot(t, _) if t == track),
+        "{clip:?}"
+    );
+    assert!(!shows_text(&harness, "No clip."));
+}
+
+/// W-030 step 5: with Follow on, a stop (a jump of the stopped play head)
+/// scrolls the Arrangement view to the play head, and "Fit" shows bar 1.
+#[test]
+fn a_stop_with_follow_and_fit_show_the_start() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    harness.state_mut().arrangement.scroll = 200_000.0;
+    // The play head stopped at 0 after it was somewhere else.
+    harness.state_mut().arrangement.last_position = 50_000.0;
+    frames(&mut harness, 2);
+    assert!(
+        harness.state().arrangement.scroll < 1.0,
+        "the view follows the stop: {}",
+        harness.state().arrangement.scroll
+    );
+    // "Fit" from a scrolled view (Follow is off after a zoom) shows bar 1.
+    harness.state_mut().arrangement.scroll = 200_000.0;
+    frames(&mut harness, 1);
+    click_button(&mut harness, "Fit");
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().arrangement.scroll, 0.0);
+}
+
+/// W-030 step 7: "Copy to the arrangement at the play head" in the scene menu
+/// puts the clips of the scene on the timeline, and one Ctrl+Z takes them back.
+#[test]
+fn the_scene_menu_copies_its_clips_to_the_arrangement() {
+    let mut harness = window();
+    let (view, _) = harness.state().layout_rects;
+    let scene = controller(&harness).project().scenes()[0].name.clone();
+    let button = texts_in(&harness, view)
+        .into_iter()
+        .find(|(text, _)| text.ends_with(&scene))
+        .expect("the Session view shows the first scene");
+    let slots = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| t.slots.first().is_some_and(Option::is_some))
+        .count();
+    let before = timeline_clip_count(&harness);
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            button.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_label(&mut harness, "Copy to the arrangement at the play head");
+    frames(&mut harness, 2);
+    // The copies start at the play head (bar 1) and replace the clips there.
+    let at_start = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| t.slots.first().is_some_and(Option::is_some))
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.start() == 0.0 && c.name == t.slots[0].as_ref().unwrap().name)
+        })
+        .count();
+    assert_eq!(at_start, slots);
+    assert!(shows_text(&harness, &format!("Copied {slots} clips")));
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    frames(&mut harness, 2);
+    assert_eq!(timeline_clip_count(&harness), before);
+}
+
+/// W-030 step 8: "Export" writes the file of the project name in the project
+/// folder without a file dialog, and "Show in folder" comes after it.
+#[test]
+fn export_writes_the_default_file_in_the_project_folder() {
+    let mut harness = window();
+    let folder = std::env::temp_dir().join(format!("sounder-export-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = folder.join("beat.sounder");
+    controller_mut(&mut harness)
+        .save_project(Some(project.clone()))
+        .expect("the project saves");
+    {
+        let form = &mut harness.state_mut().file.export;
+        form.open = true;
+        form.range = file::RangeChoice::Bars;
+        form.bars = (1, 1);
+        form.tail_seconds = 0.0;
+    }
+    frames(&mut harness, 2);
+    assert!(shows_text(&harness, "File: beat.wav"));
+    click_button(&mut harness, "Export");
+    wait_for(&mut harness, "the finished export", |h| {
+        controller(h).last_export_file().is_some()
+    });
+    frames(&mut harness, 2);
+    assert!(folder.join("beat.wav").is_file());
+    assert!(!rects_of(&harness, "Show in folder").is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// W-030: a mixer strip has no remove button. The track menu deletes the
+/// track, and Ctrl+Z brings it back.
+#[test]
+fn the_mixer_strip_has_no_remove_button_and_the_menu_deletes() {
+    let mut harness = window();
+    harness.state_mut().view = View::Mixer;
+    frames(&mut harness, 3);
+    assert!(rects_of(&harness, "Remove").is_empty());
+    let count = controller(&harness).project().tracks().len();
+    let (view, _) = harness.state().layout_rects;
+    let first = &controller(&harness).project().tracks()[0];
+    let name = format!("{} {}", first.id, first.name);
+    let strip = texts_in(&harness, view)
+        .into_iter()
+        .find(|(text, _)| *text == name)
+        .expect("the mixer shows the first strip");
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            strip.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_label(&mut harness, "Delete the track");
+    frames(&mut harness, 2);
+    assert_eq!(controller(&harness).project().tracks().len(), count - 1);
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    frames(&mut harness, 2);
+    assert_eq!(controller(&harness).project().tracks().len(), count);
+}
+
+/// W-030: a device that comes new in the shown chain is selected and
+/// scrolls into view (here the last of five, an LFO).
+#[test]
+fn a_new_device_scrolls_into_view() {
+    use sounder_model::DeviceKind;
+    let mut harness = window();
+    let track = controller(&harness).project().tracks()[0].id;
+    harness.state_mut().select_track(track);
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 2);
+    for kind in [
+        DeviceKind::Eq,
+        DeviceKind::Compressor,
+        DeviceKind::Delay,
+        DeviceKind::Reverb,
+        DeviceKind::Lfo,
+    ] {
+        controller_mut(&mut harness)
+            .insert_device(
+                ChannelTarget::Track(track),
+                None,
+                &crate::controller::DeviceChoice::Builtin(kind),
+            )
+            .expect("the track takes the device");
+        frames(&mut harness, 3);
+    }
+    let (_, detail) = harness.state().layout_rects;
+    let map = rects_of(&harness, "Map");
+    assert!(
+        map.iter().any(|rect| detail.contains_rect(*rect)),
+        "the new LFO is in the view: {map:?} in {detail:?}"
+    );
+}
+
+/// W-030: the very first start (no settings) shows no "What's new". A new
+/// version shows five lines and "More…".
+#[test]
+fn whats_new_waits_for_the_second_start_and_is_short() {
+    let mut harness = window_with(|s| s.whats_new_seen.clear());
+    frames(&mut harness, 2);
+    assert!(!harness.state().show_whats_new);
+    assert_eq!(
+        harness.state().settings.saved().whats_new_seen,
+        whats_new_title()
+    );
+    let mut harness = window_with(|s| s.whats_new_seen = "Sounder 0.1.0".into());
+    frames(&mut harness, 2);
+    assert!(harness.state().show_whats_new);
+    assert!(!rects_of(&harness, "More…").is_empty());
+    let bullets = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .filter(|(text, _)| text == "•")
+        .count();
+    assert_eq!(bullets, WHATS_NEW_SHORT);
 }

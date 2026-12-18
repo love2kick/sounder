@@ -215,6 +215,8 @@ pub enum Action {
     ClearSample(TrackId, usize),
     /// Open the folder dialog for the zones of the sampler of a track.
     OpenSampleFolderDialog(TrackId),
+    /// Open the folder dialog for a new sample folder of the browser, and the Settings window.
+    ChooseSampleFolder,
     /// Map the audio files of a folder to the zones of the sampler of a track.
     LoadSampleFolder(TrackId, PathBuf),
     /// Set the zones of the sampler of a track (an empty list: one sample on all keys).
@@ -267,6 +269,9 @@ pub enum Action {
     RecordQuantization(Quantization),
     /// Copy the MIDI clip of a slot (track, scene index) to the timeline at bar 1, four times.
     PutOnTimeline(TrackId, usize),
+    /// Copy the clips of slots (track, scene index) to the timeline at the play
+    /// position, one pass each, in one undo step.
+    CopyToArrangement(Vec<(TrackId, usize)>),
     /// Start a note on the armed track (pitch, velocity).
     NoteOn(u8, u8),
     /// End a note on the armed track.
@@ -645,6 +650,7 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSlotDialog(..)
         | Action::OpenSampleDialog(..)
         | Action::OpenSampleFolderDialog(..)
+        | Action::ChooseSampleFolder
         | Action::OpenImpulseDialog(..)
         | Action::OpenChainSampleDialog(..)
         | Action::OpenKitDialog(..)
@@ -837,6 +843,10 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::PutOnTimeline(track, scene) => {
             controller.put_on_timeline(track, scene, 1, TIMELINE_REPEATS)?;
+        }
+        Action::CopyToArrangement(slots) => {
+            let at = controller.settings().position;
+            controller.copy_slots_to_arrangement(&slots, at)?;
         }
         Action::NoteOn(pitch, velocity) => controller.play_note(pitch, velocity),
         Action::NoteOff(pitch) => controller.release_note(pitch),

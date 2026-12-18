@@ -1,4 +1,9 @@
-Sounder 0.5.0 (2026-12-16)
+Sounder 0.5.0 (2026-12-18)
+A new track selects itself: its device panel shows at once, and the computer keyboard plays it. Right-click "Keys" to pin the keys.
+A click on a drum pad plays it on any track. The step view has a header row, and the small pads show their names.
+"Copy to the arrangement at the play head" in the slot and scene menus. "● Record to the arrangement" in the Session view.
+"Export" writes the file of the project name in the project folder at once. "Choose a file…" opens the dialog.
+Sounder uses about half the CPU for the audio and nothing for the window while the transport stops.
 The synths Sketch, Mono, Supernova, FM6 and Workstation are built in: no build step, always in the browser.
 Console lines in the command palette show their answer in a window.
 The clip editor is in the bottom area: the "Clip" tab next to "Devices" (Ctrl+4, Ctrl+5, Shift+Tab).

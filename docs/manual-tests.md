@@ -827,6 +827,54 @@ of step 5 keeps its instrument. In step 6 the marker stays where you release it.
 
 Result: date ____ · pass / fail · note ____
 
+### W-030 The first ten minutes: a beat from an empty project
+
+Source: phase 84 (the beat walk of the v5.6 review).
+
+Done by: automatic in part. `a_new_track_selects_itself_and_gets_the_keys`,
+`the_session_grid_scrolls_to_the_selected_track`, `the_clip_tab_shows_a_clip_of_the_selected_track`,
+`a_stop_with_follow_and_fit_show_the_start`, `the_scene_menu_copies_its_clips_to_the_arrangement`,
+`export_writes_the_default_file_in_the_project_folder`,
+`the_mixer_strip_has_no_remove_button_and_the_menu_deletes`, `a_new_device_scrolls_into_view`
+and `whats_new_waits_for_the_second_start_and_is_short` check the window in `cargo test`. An
+agent did the walk on 2026-12-18 through the MCP window tools (see the times below). A person
+does the walk with a clock and writes the time of each step. Do not open the Help window.
+
+1. Press Ctrl+N and click "Do not save". The Session view has one scene.
+2. Double-click "Drum machine" in the browser.
+3. Double-click the empty slot of the new track ("○ rec · 2×: new clip").
+4. On the "Steps" page, click the steps of a kick, a snare and a hat pattern.
+5. Press Space. Then click ▶ of scene 1. Press Space to stop.
+6. Double-click "Synth" in the browser. Double-click its empty slot, turn on "Draw" and click
+   four notes in the piano roll.
+7. Press Home. Right-click the scene button "1" and click "Copy to the arrangement at the play
+   head". Press Tab.
+8. Press Ctrl+Shift+R and click "Export". Then click "Show in folder".
+
+Expected: after step 2 the track is selected, its pads show in the Devices tab and "Keys"
+names the track. In step 5, Space without arrangement clips shows "The arrangement has no
+clips. Click ▶ of a scene or a slot to play the session clips.", and the scene plays the
+pattern. In step 6 a new track comes: the drum track keeps its drum machine. In step 7 the
+message says "Copied 2 clips to the arrangement at bar 1", and the Arrangement view shows the
+two clips at bar 1. In step 8 the window shows "File: <project name>.wav", the file is in the
+project folder (a project without a file: `Sounder/Recordings` in the home folder), and the
+file manager opens at it.
+
+Times of the agent walk (release build, `--device alsa:null`, about one second of wait after
+each step, so the times are the work of the window, not of a person):
+
+| Step | Time | Note |
+|------|------|------|
+| 1. New project | 1.1 s | One scene. |
+| 2. Drum machine | 1.2 s | The pads show at once. |
+| 3 and 4. Slot and pattern | 3.5 s | 14 steps. |
+| 5. Hear it | 1.3 s | The message for Space, then ▶ of the scene. |
+| 6. Bass | 3 s | Before the fix of phase 84 the double-click replaced the drum machine. |
+| 7. Arrange | 3.1 s | Home, scene menu, Tab. |
+| 8. Export | 4 s | "Untitled.wav" in `Sounder/Recordings`, 35x real time. |
+
+Result: date ____ · total time ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -964,7 +1012,7 @@ Done by: a person.
 
 1. Play a sample at different pitches with the sampler.
 2. Play a drum pattern against the metronome. Add swing. Use a choke group.
-3. Turn on "Repeat 1/16" and hold a pad.
+3. Turn on "Note repeat 1/16" and hold a pad.
 
 Expected: the pitch is correct, the timing is on the grid, the choke makes no click, and
 the synthesized drum voices sound clean.

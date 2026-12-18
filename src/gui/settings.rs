@@ -542,16 +542,25 @@ impl SettingsUi {
                 .why("A folder dialog is open. Close it first")
                 .clicked()
             {
-                let (sender, receiver) = mpsc::channel();
-                let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
-                    // The receiver can be gone when the window closed: nothing to do then.
-                    let _ = sender.send(rfd::FileDialog::new().pick_folder());
-                    ctx.request_repaint();
-                });
-                self.folder_dialog = Some(receiver);
+                self.choose_folder(ui.ctx());
             }
         });
+    }
+
+    /// Open the folder dialog for a new sample folder of the browser. The
+    /// chosen folder goes into the list of the Settings window.
+    pub fn choose_folder(&mut self, ctx: &egui::Context) {
+        if self.folder_dialog.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            // The receiver can be gone when the window closed: nothing to do then.
+            let _ = sender.send(rfd::FileDialog::new().pick_folder());
+            ctx.request_repaint();
+        });
+        self.folder_dialog = Some(receiver);
     }
 
     /// Show the MCP server for AI agents. A change applies and saves at once.

@@ -58,7 +58,7 @@ mod warp_view;
 #[cfg(test)]
 mod window_tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -116,6 +116,9 @@ const INFO_TOAST_SECONDS: f64 = 4.0;
 /// The "What's new" text: the first line names the version, each other line is one change.
 const WHATS_NEW: &str = include_str!("whats_new.txt");
 
+/// The lines of the "What's new" window before "More…".
+const WHATS_NEW_SHORT: usize = 5;
+
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
 
@@ -151,7 +154,7 @@ pub fn run(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Sounder")
-            .with_inner_size([1400.0, 860.0])
+            .with_inner_size(window_size_from_env().unwrap_or([1400.0, 860.0]))
             .with_min_inner_size([640.0, 420.0])
             .with_drag_and_drop(true),
         ..Default::default()
@@ -166,6 +169,25 @@ pub fn run(
         }),
     )
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
+}
+
+/// Read the start size of the window from `SOUNDER_WINDOW_SIZE`
+/// (`<width>x<height>` in points, for example `1920x1080`), for reviews and
+/// screenshots. Gives `None` without the variable or for a wrong value.
+fn window_size_from_env() -> Option<[f32; 2]> {
+    parse_window_size(&std::env::var("SOUNDER_WINDOW_SIZE").ok()?)
+}
+
+/// Read a window size `<width>x<height>`. Each side is 320 to 8000 points.
+fn parse_window_size(text: &str) -> Option<[f32; 2]> {
+    let (width, height) = text.trim().split_once(['x', 'X'])?;
+    let side = |s: &str| {
+        s.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| (320.0..=8000.0).contains(v))
+    };
+    Some([side(width)?, side(height)?])
 }
 
 /// Set by `SIGTERM`: the window closes like the close button, without the
@@ -371,6 +393,11 @@ struct SounderApp {
     startup: Option<screenshot::Startup>,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
+    /// The tracks of the last frame. A track that comes new selects itself.
+    known_tracks: Vec<TrackId>,
+    /// Tells if the computer keyboard stays on the armed track. Else a click on
+    /// a MIDI track arms it, so the keys play the selected track.
+    keys_pinned: bool,
     /// Tells if the user changes the height of the device panel with the mouse now.
     panel_resized: bool,
     /// The height that the detail area gets in the next frame: a click on a
@@ -388,6 +415,8 @@ struct SounderApp {
     palette: palette::PaletteUi,
     /// Tells if the "What's new" window is open.
     show_whats_new: bool,
+    /// Tells if the "What's new" window shows all lines, not only the first ones.
+    whats_new_all: bool,
     /// Tells if the window of the MIDI connections and key mappings is open.
     show_mappings: bool,
     /// Tells if the undo history window is open.
@@ -426,8 +455,12 @@ struct SounderApp {
 
 impl SounderApp {
     fn new(controller: Controller, mut settings: SettingsUi) -> Self {
+        // The very first start (no title seen yet) shows no list of changes:
+        // the demo and the info line are the welcome.
+        let seen = &settings.saved().whats_new_seen;
         let show_whats_new = window_from_env("whats_new")
-            || (settings.saved().whats_new_seen != whats_new_title()
+            || (!seen.is_empty()
+                && *seen != whats_new_title()
                 && std::env::var_os("SOUNDER_SCREENSHOT").is_none());
         let mut agents = agents::AgentsUi::new(settings.saved());
         agents.show_panel = window_from_env("agent");
@@ -459,6 +492,8 @@ impl SounderApp {
             copy_key: false,
             startup: screenshot::Startup::from_env(),
             selected_track: None,
+            known_tracks: Vec::new(),
+            keys_pinned: false,
             panel_resized: false,
             forced_panel_height: None,
             side_resized: false,
@@ -469,6 +504,7 @@ impl SounderApp {
             help: help::HelpUi::with_open(window_from_env("help")),
             palette: palette::PaletteUi::from_env(window_from_env("palette")),
             show_whats_new,
+            whats_new_all: false,
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
             toast: None,
@@ -517,6 +553,13 @@ impl SounderApp {
         let saved_lane_height = self.settings.saved().lane_height;
         let mut lane_height = saved_lane_height;
         self.editor.set_piano(self.keyboard.enabled);
+        // With no open clip, the Clip tab shows a clip of the selected track:
+        // "No clip" for a track with clips sent people to look for them.
+        if self.editor.clip().is_none()
+            && let Some(clip) = self.selected_track.and_then(|t| first_clip(controller, t))
+        {
+            self.editor.open(clip);
+        }
         let mut editor_rect = None;
         self.title_row(ui, controller, tab, side_by_side, actions);
         if side_by_side {
@@ -767,6 +810,58 @@ impl SounderApp {
         };
         if let Some(track) = track {
             self.devices.show_channel(ChannelTarget::Track(track));
+        }
+    }
+
+    /// Select a track that came since the last frame (from a menu, the
+    /// browser, an agent or a duplicate), so that its device panel shows at
+    /// once. A new project with many tracks selects nothing.
+    fn follow_new_tracks(&mut self, controller: &mut Controller) {
+        let ids: Vec<TrackId> = controller.project().tracks().iter().map(|t| t.id).collect();
+        let kept = self.known_tracks.iter().any(|id| ids.contains(id));
+        let new: Vec<TrackId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.known_tracks.contains(id))
+            .collect();
+        if let Some(&track) = new.last()
+            && (kept || new.len() == 1)
+        {
+            self.select_and_arm(controller, track);
+            // The device panel of the new track: its instrument, its pads. A
+            // new track with an open clip (a slice) keeps the Clip tab.
+            let clip_here = self.editor.clip().is_some_and(|clip| match clip {
+                ClipRef::Slot(t, _) => t == track,
+                ClipRef::Timeline(id) => controller
+                    .project()
+                    .clip(id)
+                    .is_some_and(|(t, _)| t == track),
+            });
+            if !clip_here {
+                self.show_detail(DetailTab::Devices);
+            }
+        }
+        self.known_tracks = ids;
+    }
+
+    /// Select a track like a click on its header, and give it the computer
+    /// keyboard: a MIDI track is armed alone, unless the keys are pinned or a
+    /// recording runs.
+    fn select_and_arm(&mut self, controller: &mut Controller, track: TrackId) {
+        self.select_track(track);
+        let midi = controller
+            .project()
+            .track(track)
+            .is_some_and(|t| t.is_midi() && !t.armed);
+        if midi
+            && !self.keys_pinned
+            && !controller.is_arrangement_recording()
+            && let Err(text) = controller.arm_only(track)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
         }
     }
 
@@ -1184,22 +1279,44 @@ impl SounderApp {
 
     /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
     fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        let default_file = if self.file.export.open {
+            controller.default_export_path(self.file.export.file_type.extension())
+        } else {
+            PathBuf::new()
+        };
         let click = file::export_window(
             ctx,
             &mut self.file.export,
             controller.export_progress(),
             controller.last_export_loudness(),
+            &default_file,
+            controller.last_export_file(),
         );
+        if click == Some(file::ExportClick::ShowFolder)
+            && let Some(folder) = controller.last_export_file().and_then(Path::parent)
+            && let Err(error) = open_folder(folder)
+        {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text: format!(
+                    "Cannot open the folder {}: {error}. Open it in your file manager.",
+                    folder.display()
+                ),
+            });
+        }
         if click == Some(file::ExportClick::Midi) {
             self.open_file_dialog(ctx, DialogTarget::ArrangementMidi);
         }
         if click == Some(file::ExportClick::Cancel) {
             controller.cancel_export();
         }
-        if click == Some(file::ExportClick::Start) {
+        if matches!(
+            click,
+            Some(file::ExportClick::Start | file::ExportClick::Export)
+        ) {
             let form = &self.file.export;
             let request = ExportRequest {
-                path: PathBuf::new(),
+                path: default_file.clone(),
                 file_type: form.file_type,
                 format: form.format,
                 dither: form.dither,
@@ -1207,7 +1324,26 @@ impl SounderApp {
                 tail_seconds: form.tail_seconds,
                 content: form.content,
             };
-            self.open_file_dialog(ctx, DialogTarget::Export(request));
+            if click == Some(file::ExportClick::Export) {
+                if let Some(folder) = default_file.parent()
+                    && let Err(error) = std::fs::create_dir_all(folder)
+                {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text: format!(
+                            "Cannot make the folder {}: {error}. Use \"Choose a file…\".",
+                            folder.display()
+                        ),
+                    });
+                } else if let Err(text) = controller.start_export(request) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Error,
+                        text,
+                    });
+                }
+            } else {
+                self.open_file_dialog(ctx, DialogTarget::Export(request));
+            }
         }
         if let Some(version) = file::versions_window(ctx, &mut self.file.versions) {
             self.ask_unsaved(ctx, controller, Pending::Version(version));
@@ -1411,10 +1547,19 @@ impl SounderApp {
 
     /// Show the "What's new" window. Closing it keeps its title in the settings.
     fn whats_new_window(&mut self, ctx: &egui::Context) {
-        self.show_whats_new |= std::mem::take(&mut self.help.whats_new);
+        if std::mem::take(&mut self.help.whats_new) {
+            self.show_whats_new = true;
+            self.whats_new_all = true;
+        }
+        if self.settings.saved().whats_new_seen.is_empty() {
+            let title = whats_new_title().to_owned();
+            self.update_settings(move |s| s.whats_new_seen = title.clone());
+        }
         if !self.show_whats_new {
             return;
         }
+        let all = self.whats_new_all;
+        let mut more = false;
         let mut open = true;
         let mut ok = ctx.input(|i| i.key_pressed(Key::Escape));
         // The window fits in the main window: the list scrolls, the OK button stays.
@@ -1431,7 +1576,9 @@ impl SounderApp {
                     .max_height(height - 90.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for line in WHATS_NEW.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+                        let lines = WHATS_NEW.lines().skip(1).filter(|l| !l.trim().is_empty());
+                        let count = if all { usize::MAX } else { WHATS_NEW_SHORT };
+                        for line in lines.take(count) {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("•");
                                 ui.label(line);
@@ -1439,10 +1586,20 @@ impl SounderApp {
                         }
                     });
                 ui.separator();
-                ok |= ui.button("OK").clicked();
+                ui.horizontal(|ui| {
+                    ok |= ui.button("OK").clicked();
+                    if !all {
+                        more = ui
+                            .button("More…")
+                            .hint("Show all changes. Help (F1) → \"What's new\" shows them later.")
+                            .clicked();
+                    }
+                });
             });
+        self.whats_new_all |= more;
         if !open || ok {
             self.show_whats_new = false;
+            self.whats_new_all = false;
             let title = whats_new_title().to_owned();
             if self.settings.saved().whats_new_seen != title {
                 self.update_settings(move |s| s.whats_new_seen = title.clone());
@@ -1690,22 +1847,32 @@ impl SounderApp {
             .armed_track()
             .and_then(|id| controller.project().track(id))
             .map(|t| format!("{} {}", t.id, t.name));
-        let text = keys_text(
+        let mut text = keys_text(
             self.keyboard.enabled,
             self.keyboard.octave(),
             self.keyboard.velocity(),
             target.as_deref(),
         );
-        if ui
-            .selectable_label(self.keyboard.enabled, text)
-            .hint(
-                "The computer keyboard plays the armed track: A to K are the notes, \
-                 Z and X change the octave, C and V the velocity. Click to turn it on or off.",
-            )
-            .clicked()
-        {
+        if self.keys_pinned && self.keyboard.enabled {
+            text.push_str(" (pinned)");
+        }
+        let keys = ui.selectable_label(self.keyboard.enabled, text).hint(
+            "The computer keyboard plays the armed track: A to K are the notes, \
+                 Z and X change the octave, C and V the velocity. A click on a MIDI track \
+                 arms it, so the keys follow the selection. Click to turn the keys on or off. \
+                 Right-click to pin the keys to the armed track.",
+        );
+        if keys.clicked() {
             self.keyboard.enabled = !self.keyboard.enabled;
         }
+        keys.context_menu(|ui| {
+            if ui
+                .checkbox(&mut self.keys_pinned, "Pin the keys to the armed track")
+                .changed()
+            {
+                ui.close();
+            }
+        });
         let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
         let owner = key_owner(
             ctx_wants_text(ui),
@@ -2197,6 +2364,7 @@ impl eframe::App for SounderApp {
         if let Some(view) = polled.view {
             self.view = view;
         }
+        self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
         // settings, for example the folders that agents can use.
         if self.settings.open && ui_driver::busy(&ctx) {
@@ -2833,7 +3001,50 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 Action::SelectTrack(track) => {
-                    self.select_track(track);
+                    self.select_and_arm(&mut controller, track);
+                    continue;
+                }
+                Action::ChooseSampleFolder => {
+                    // The folders of the browser are settings: agents cannot change them.
+                    if !ui_driver::busy(&ctx) {
+                        self.settings.open = true;
+                        self.settings.choose_folder(&ctx);
+                    }
+                    continue;
+                }
+                Action::CopyToArrangement(ref slots) => {
+                    let at = controller.settings().position;
+                    let tempo = controller.settings().tempo;
+                    match controller.copy_slots_to_arrangement(slots, at) {
+                        Ok(ids) => {
+                            let clips: Vec<_> = ids
+                                .iter()
+                                .filter_map(|&id| {
+                                    let (track, clip) = controller.project().clip(id)?;
+                                    Some((track, id, clip.start(), clip.end(tempo)))
+                                })
+                                .collect();
+                            self.arrangement.select_pasted(&clips);
+                            let bar = sounder_core::time::MusicalPosition::from_ticks(
+                                at,
+                                controller.settings().time_signature,
+                            )
+                            .bar;
+                            let count = clips.len();
+                            let noun = if count == 1 { "clip" } else { "clips" };
+                            self.add_notice(Notice {
+                                kind: NoticeKind::Info,
+                                text: format!(
+                                    "Copied {count} {noun} to the arrangement at bar {bar}. \
+                                     Tab shows the Arrangement view. Ctrl+Z takes it back."
+                                ),
+                            });
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
                     continue;
                 }
                 Action::SelectDevice(target, device) => {
@@ -2929,6 +3140,14 @@ impl eframe::App for SounderApp {
                 }
                 // A new user preset or SysEx voices show in the browser.
                 Action::SavePreset(..) => self.browser.rescan(),
+                Action::Play => {
+                    if let Some(text) = silent_play_hint(&controller) {
+                        self.add_notice(Notice {
+                            kind: NoticeKind::Info,
+                            text,
+                        });
+                    }
+                }
                 _ => {}
             }
             let done = actions::undo_text(controller.project(), &action);
@@ -3080,6 +3299,56 @@ fn frame_time(playing: bool, busy: bool, rate: u32) -> Duration {
 /// second and not fewer.
 fn next_frame_delay(frame_time: Duration, spent: Duration) -> Duration {
     frame_time.saturating_sub(spent)
+}
+
+/// Give a hint for a play start that has nothing to play: no arrangement
+/// clips, session clips that do not play. A person pressed Space and heard
+/// only the metronome.
+fn silent_play_hint(controller: &Controller) -> Option<String> {
+    let project = controller.project();
+    let tracks = project.tracks();
+    let arrangement = tracks.iter().any(|t| !t.clips.is_empty());
+    let slots = tracks.iter().any(|t| t.slots.iter().any(Option::is_some));
+    let session = tracks.iter().any(|t| {
+        controller
+            .lane_status(t.id)
+            .is_some_and(|lane| lane.playing.is_some())
+    });
+    (!arrangement && slots && !session).then(|| {
+        "The arrangement has no clips. Click ▶ of a scene or a slot to play the session clips."
+            .to_owned()
+    })
+}
+
+/// Open a folder in the file manager of the system.
+///
+/// # Errors
+///
+/// Gives the error of the start of the file manager.
+fn open_folder(folder: &Path) -> std::io::Result<()> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(folder)
+        .spawn()
+        .map(|_| ())
+}
+
+/// Give the first clip of a track: the first full slot, else the first clip
+/// of the timeline.
+fn first_clip(controller: &Controller, track: TrackId) -> Option<ClipRef> {
+    let model = controller.project().track(track)?;
+    model
+        .slots
+        .iter()
+        .position(Option::is_some)
+        .map(|scene| ClipRef::Slot(track, scene))
+        .or_else(|| model.clips.first().map(|c| ClipRef::Timeline(c.id)))
 }
 
 /// Show a spinner that turns at the frame rate of the window. The spinner
@@ -3526,6 +3795,15 @@ mod tests {
             key_owner(false, false, false, false, View::Arrangement),
             "Arrangement"
         );
+    }
+
+    #[test]
+    fn window_size_reads_width_and_height() {
+        assert_eq!(parse_window_size("1920x1080"), Some([1920.0, 1080.0]));
+        assert_eq!(parse_window_size(" 1400 X 860 "), Some([1400.0, 860.0]));
+        assert_eq!(parse_window_size("1920"), None);
+        assert_eq!(parse_window_size("10x10"), None);
+        assert_eq!(parse_window_size("ax860"), None);
     }
 
     #[test]

@@ -508,7 +508,16 @@ pub fn show(
             }
             if rows.settings.user_folders.is_empty() {
                 ui.add_space(8.0);
-                ui.weak("Add your sample folders in Settings (Ctrl+,).");
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Your own samples:");
+                    if ui
+                        .button("Add a folder…")
+                        .hint("Choose a folder with samples. Settings (Ctrl+,) lists the folders.")
+                        .clicked()
+                    {
+                        rows.actions.push(Action::ChooseSampleFolder);
+                    }
+                });
             }
         });
     state.lists = Some(lists);
@@ -1002,7 +1011,12 @@ fn preview_preset(
 }
 
 /// Give the place of a double-click: the hot-swap target, else the channel of
-/// the device panel for effects and presets, else the selected track, else a new track.
+/// the device panel for effects and presets, else a new track for an
+/// instrument, else the selected track, else a new track.
+///
+/// An instrument goes to a new track: a new track selects itself, so a second
+/// instrument on the selected track replaced the first one (the beat walk of
+/// phase 84 lost its drums for a bass). A drag or the hot-swap replaces it.
 fn default_place(
     item: &BrowserItem,
     hot_swap: Option<Place>,
@@ -1016,6 +1030,7 @@ fn default_place(
         (BrowserItem::Effect(_) | BrowserItem::Preset { .. }, Some(channel), _) => {
             Place::Chain(channel, None)
         }
+        (BrowserItem::Instrument(_), _, _) => Place::NewTrack,
         (_, _, Some(track)) => Place::Track(track),
         _ => Place::NewTrack,
     }
@@ -1159,5 +1174,13 @@ mod tests {
         );
         assert_eq!(default_place(&sample, None, None, None), Place::NewTrack);
         assert_eq!(default_place(&eq, None, None, None), Place::NewTrack);
+        let synth = BrowserItem::Instrument(crate::controller::InstrumentChoice::Builtin(
+            sounder_model::InstrumentKind::Synth2,
+        ));
+        assert_eq!(
+            default_place(&synth, None, Some(track), Some(fx)),
+            Place::NewTrack
+        );
+        assert_eq!(default_place(&synth, Some(swap), Some(track), None), swap);
     }
 }

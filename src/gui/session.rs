@@ -41,8 +41,10 @@ use super::menus;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
-/// The width of a slot cell in points.
-const CELL_WIDTH: f32 = 130.0;
+/// The width of a slot cell in points. Eight track columns and the scene
+/// column fit a window of 1400 points with the browser open, and the track
+/// header keeps room for the start of the name.
+const CELL_WIDTH: f32 = 120.0;
 
 /// The height of a slot cell in points. It leaves room for the note or step
 /// picture under the clip name.
@@ -143,6 +145,8 @@ pub fn show(
     state.slot_rects.clear();
     let mut down_now = None;
 
+    // A solid scroll bar: a person sees that more tracks are to the right.
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -372,6 +376,17 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             .clicked()
         {
             actions.push(Action::BackToArrangement);
+        }
+        let recording = controller.is_arrangement_recording();
+        if ui
+            .add(Button::new("● Record to the arrangement").selected(recording))
+            .hint(
+                "Record the clips that you launch into the arrangement (Ctrl+R). \
+                 Click again to stop the recording.",
+            )
+            .clicked()
+        {
+            actions.push(Action::ArrangementRecord(!recording));
         }
         if ui.button("+ Scene").clicked() {
             actions.push(Action::AddScene);
@@ -652,6 +667,19 @@ fn scene_menu(
     };
     item(ui, true, "Launch", Action::LaunchScene(scene));
     item(ui, true, "Select", Action::SelectScene(scene));
+    let full: Vec<(TrackId, usize)> = controller
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| controller.project().slot(t.id, scene).is_some())
+        .map(|t| (t.id, scene))
+        .collect();
+    item(
+        ui,
+        !full.is_empty(),
+        "Copy to the arrangement at the play head",
+        Action::CopyToArrangement(full),
+    );
     ui.separator();
     item(ui, true, "Insert scene above", Action::InsertScene(scene));
     item(
@@ -741,7 +769,7 @@ fn track_header(
                 ui.set_width(CELL_WIDTH - 2.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
                 ui.painter().rect_filled(bar, 0.0, color);
-                super::mixer::drag_handle(ui, track.id);
+                super::mixer::drag_handle(ui, controller, track, actions);
                 if track.routing.group {
                     let fold = if track.routing.folded { "▸" } else { "▾" };
                     if ui
@@ -1174,6 +1202,14 @@ fn slot_menu(
                 actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
                 ui.close();
             }
+        }
+        if ui
+            .button("Copy to the arrangement at the play head")
+            .hint("Put one pass of the clip on the timeline of the track, at the play position")
+            .clicked()
+        {
+            actions.push(Action::CopyToArrangement(vec![(track, scene)]));
+            ui.close();
         }
         if slot.clip.midi().is_some()
             && ui

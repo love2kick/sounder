@@ -304,6 +304,9 @@ pub struct ArrangementUi {
     snap: Quantization,
     /// Tells if the view scrolls with the play head.
     follow: bool,
+    /// The play position of the last frame: a jump of a stopped transport (a
+    /// stop, "go to start") scrolls to the play head too.
+    pub(super) last_position: f64,
     /// The selected clip.
     selected: Option<ClipId>,
     /// The selected track: the target of a paste.
@@ -423,6 +426,7 @@ impl Default for ArrangementUi {
             track_scroll: 0.0,
             snap: Quantization::Quarter,
             follow: true,
+            last_position: 0.0,
             selected: None,
             insert: None,
             selected_track: None,
@@ -810,9 +814,14 @@ pub fn show(
     handle_wheel(ui, &response, state);
     // The area is below all rows: a right-click on the empty part adds a track.
     response.context_menu(|ui| menus::add_menu(ui, controller, actions));
-    if state.follow && settings.playing {
+    // With Follow on, the play head stays in view while it plays, and after a
+    // stop or a jump of the stopped transport: a person who stops and presses
+    // Play sees the play head.
+    let jumped = settings.position != state.last_position;
+    if state.follow && (settings.playing || jumped) {
         follow_play_head(state, settings.position);
     }
+    state.last_position = settings.position;
 
     let project = controller.project();
     let tracks = project.tracks();
@@ -2546,7 +2555,7 @@ fn track_headers(
                 Vec2::new(14.0, 18.0),
             );
             ui.scope_builder(egui::UiBuilder::new().max_rect(handle), |ui| {
-                super::mixer::drag_handle(ui, track.id);
+                super::mixer::drag_handle(ui, controller, track, actions);
             });
             if track.routing.group {
                 let fold = Rect::from_min_size(

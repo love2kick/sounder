@@ -342,8 +342,12 @@ pub fn template_window(ctx: &egui::Context, name: &mut Option<String>) -> Option
 /// A button of the export window that the user pushed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportClick {
-    /// "Export…": choose the file and start.
+    /// "Export": start with the default file, without a file dialog.
+    Export,
+    /// "Choose a file…": choose the file and start.
     Start,
+    /// "Show in folder": open the folder of the last export in the file manager.
+    ShowFolder,
     /// "Cancel": stop the running export.
     Cancel,
     /// "MIDI file…": choose the file of the arrangement MIDI export.
@@ -354,11 +358,15 @@ pub enum ExportClick {
 ///
 /// `running` is the progress of a running export (0 to 1), or `None`.
 /// `last` is the loudness of the last mix export, or `None`.
+/// `default_file` is the file of "Export", `last_file` the first file of the
+/// last finished export.
 pub fn export_window(
     ctx: &egui::Context,
     form: &mut ExportForm,
     running: Option<f32>,
     last: Option<sounder_engine::Loudness>,
+    default_file: &std::path::Path,
+    last_file: Option<&std::path::Path>,
 ) -> Option<ExportClick> {
     let mut click = None;
     let mut open = form.open;
@@ -470,8 +478,27 @@ pub fn export_window(
                     });
                 }
                 None => {
+                    let name = default_file
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    ui.label(format!("File: {name}"))
+                        .hint(default_file.display().to_string());
                     ui.horizontal(|ui| {
-                        if ui.button("Export…").clicked() {
+                        if ui
+                            .button("Export")
+                            .hint(format!(
+                                "Write {}. Stems and session clips go next to it.",
+                                default_file.display()
+                            ))
+                            .clicked()
+                        {
+                            click = Some(ExportClick::Export);
+                        }
+                        if ui
+                            .button("Choose a file…")
+                            .hint("Choose the folder and the name, then export")
+                            .clicked()
+                        {
                             click = Some(ExportClick::Start);
                         }
                         if ui
@@ -486,6 +513,24 @@ pub fn export_window(
                         }
                     });
                 }
+            }
+            if let Some(file) = last_file
+                && running.is_none()
+            {
+                ui.horizontal(|ui| {
+                    let name = file
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    ui.label(format!("Last export: {name}"))
+                        .hint(file.display().to_string());
+                    if ui
+                        .button("Show in folder")
+                        .hint("Open the folder of the file in the file manager")
+                        .clicked()
+                    {
+                        click = Some(ExportClick::ShowFolder);
+                    }
+                });
             }
             if let Some(loudness) = last {
                 let text = format!(
