@@ -1651,6 +1651,29 @@ over half of the block.
 
 Result: date ____ · pass / fail · note ____
 
+### A-015 Freeze and convert a heavy project
+
+Source: phase 86.
+
+Done by: automatic in part. `freeze_renders_clips_and_slots_and_keeps_the_mixer_lanes`,
+`freeze_all_is_one_undo_step`, `a_frozen_track_stays_frozen_after_a_save_and_a_load`,
+`convert_to_audio_has_no_original`, `a_heavy_project_names_the_costly_tracks_once` and
+the MCP test `an_agent_freezes_and_unfreezes_a_midi_track` check the steps. A person
+checks the sound and the load on a real audio device.
+
+1. Open a copy of `tbm/tbm.sounder`. Play it and read the CPU of the mixer strips.
+2. Choose Edit → **Freeze all MIDI tracks**. Wait until the status bar shows no render.
+3. Play the song again. Listen: it sounds the same as in step 1. Read the CPU.
+4. Press Ctrl+Z once: all tracks are MIDI tracks again.
+5. Press Ctrl+Shift+Z. Save, close and open the project: the tracks are still frozen.
+6. Right-click one track → Freeze and convert → **Unfreeze**: the instrument is back.
+
+Expected: in step 3 Sounder uses much less CPU (the program measured 79 % of one core
+before and 16 % after the freeze with `alsa:null`). The sound is the same, but the
+tails after the arrangement end are cut.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

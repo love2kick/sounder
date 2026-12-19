@@ -62,6 +62,8 @@ pub enum Action {
     AddTrack(NewTrack, Option<TrackId>),
     /// Put a copy of a track directly after it.
     DuplicateTrack(TrackId),
+    /// Freeze each MIDI track that is not frozen, as one undo step.
+    FreezeAllMidi,
     /// Change the routing of the mix: groups, outputs, inputs, side-chains.
     Routing(RoutingAction),
     /// Remove a track.
@@ -685,6 +687,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::DuplicateTrack(id) => {
             controller.duplicate_track(id)?;
+        }
+        Action::FreezeAllMidi => {
+            controller.freeze_all_midi()?;
         }
         Action::Routing(change) => change.apply(controller)?,
         Action::RemoveTrack(id) => controller.remove_track(id)?,

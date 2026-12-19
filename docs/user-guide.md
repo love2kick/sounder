@@ -1121,7 +1121,7 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Input channels | The channels of the audio input device for the recording and the monitoring. |
 | Monitor | When an audio track plays its input channels: In, Auto or Off. |
 | Crossfader | Put the track on side A or side B of the crossfader. |
-| Render | Bounce to new track, Freeze, Flatten and Unfreeze. See below. |
+| Freeze and convert | Freeze, Convert to audio, Bounce to new track, Unfreeze and Freeze all MIDI tracks. See below. |
 
 - A group track has no clips. The outputs of its tracks go into it, then
   through its device chain and its channel.
@@ -1156,16 +1156,30 @@ the pad chains of a drum machine cannot.
 buttons of a track strip put the track on a side. At the center both sides
 play at full level. Double-click the crossfader to put it at the center.
 
-**Render a track.** The render plays the arrangement of the track and writes
-the signal after its device chain (before the volume, pan and sends) to a
-WAV file in the folder `Renders` next to the project file. Without a project
-file, the folder is in the recording folder.
+**Freeze and convert.** A MIDI track with a heavy instrument and effects
+uses much CPU. Right-click the track (header, mixer strip or Session
+column) and open **Freeze and convert**. The render plays the track and
+writes the signal after its device chain (before the volume, pan and sends)
+to WAV files in the folder `Renders` next to the project file. Without a
+project file, the folder is in the recording folder. The render also makes
+an audio clip of each MIDI clip in the Session view of the track.
 
 | Item | Result |
 |------|--------|
+| Freeze | An audio track with the audio replaces the track and uses almost no CPU. It keeps the place and the number of the track, so the side-chains and audio inputs from the track stay. The automation of the volume, the pan, the mute and the sends stays on the track and you can edit it. **Unfreeze** gives back the track with its clips, instrument and devices, and the edits of that automation. The project file keeps the freeze: the track stays frozen after a load. |
+| Convert to audio | An audio track with the audio replaces the track for good. The original track is gone (Undo gives it back). |
 | Bounce to new track | A new audio track with the audio after the track. The track gets muted. |
-| Freeze | An audio track with the audio replaces the track and uses less CPU. It keeps the place and the number of the track, so the side-chains and audio inputs from the track stay. **Unfreeze** gives back the track with its clips, instrument and devices. A save writes the original track, so the file never loses it. Undo of the freeze gives back the original track. |
-| Flatten | An audio track with the audio replaces the track. The original track is gone (Undo gives it back). |
+| Freeze all MIDI tracks | Freeze each MIDI track that is not frozen, one after the other, as one undo step. Also in the Edit menu and in the command palette. |
+
+The mixer strip shows the CPU load of each track ("CPU 12.5 %", in the
+warning color above 10 %) and "Frozen · CPU low" for a frozen track. When
+the engine load stays over 70 % for 5 s while the song plays, a notice names
+the three tracks with the highest load: freeze them.
+
+Limits: a frozen track plays its render at the tempo of the freeze. After a
+tempo change, unfreeze the track and freeze it again. The render of a
+session clip plays one pass of the clip, and the tail after the clip end is
+cut.
 
 A group track can only be bounced, not frozen or flattened.
 

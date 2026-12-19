@@ -958,7 +958,7 @@ fn export_jobs(
 /// Give one export job for each clip of the Session view: the stem project of
 /// its track, with only that clip on the timeline from tick 0, for one pass.
 /// Give the timeline content for the export of a slot clip: one pass from tick 0.
-fn slot_content(clip: &SlotClip) -> TimelineContent {
+pub(crate) fn slot_content(clip: &SlotClip) -> TimelineContent {
     match clip {
         SlotClip::Audio(audio) => {
             // The warp settings stay: the export renders the clip for its tempo.

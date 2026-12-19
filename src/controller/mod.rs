@@ -421,6 +421,7 @@ impl Controller {
     /// finished imports, restart a lost output and follow the default device.
     pub fn tick(&mut self) {
         self.read_engine_status();
+        self.check_heavy(Instant::now());
         self.spectrum_tick();
         self.handle_plugins();
         self.handle_controls();
@@ -1560,6 +1561,9 @@ impl Controller {
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
+                if matches!(kind, ImportKind::Render { .. }) {
+                    self.render_import_done();
+                }
                 if matches!(
                     kind,
                     ImportKind::Open
@@ -1756,6 +1760,21 @@ impl Controller {
             ImportKind::Open => {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
+            }
+            ImportKind::Render { track, slot } => {
+                let frames = audio.frames;
+                let reload = match &slot {
+                    None => ImportKind::ReloadClips,
+                    Some((scene, ..)) => ImportKind::ReloadSlot(track, *scene),
+                };
+                self.place_rendered_audio(
+                    track,
+                    slot.map(|(scene, looped, template)| (scene, looped, *template.0)),
+                    path.clone(),
+                    clip,
+                    frames,
+                );
+                reload
             }
             ImportKind::Sample(..)
             | ImportKind::ReloadSample(..)

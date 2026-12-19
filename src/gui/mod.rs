@@ -2456,9 +2456,9 @@ impl eframe::App for SounderApp {
         let transport_rect = egui::Panel::top("transport")
             .show(ui, |ui| {
                 let mut menu_keys = Vec::new();
-                if let Some(request) =
-                    file::menu(ui, &mut self.file, |ui| menu_keys = edit_menu(ui))
-                {
+                if let Some(request) = file::menu(ui, &mut self.file, |ui| {
+                    menu_keys = edit_menu(ui, &mut actions);
+                }) {
                     file_request = Some(request);
                 }
                 self.menu_keys.extend(menu_keys);
@@ -3213,7 +3213,7 @@ impl eframe::App for SounderApp {
 /// Give the text of the computer keyboard in the status bar, for example
 /// Show the Edit menu. Give the key presses of the chosen item: the place
 /// that has the edit keys (see the status bar) handles them in the next frame.
-fn edit_menu(ui: &mut Ui) -> Vec<egui::Event> {
+fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
     const ITEMS: [(&str, &str, Key, bool); 7] = [
         ("Undo", "Ctrl+Z", Key::Z, false),
         ("Redo", "Ctrl+Shift+Z", Key::Z, true),
@@ -3233,6 +3233,15 @@ fn edit_menu(ui: &mut Ui) -> Vec<egui::Event> {
                 events = key_events(key, key != Key::Delete, shift);
                 ui.close();
             }
+        }
+        ui.separator();
+        if ui
+            .button("Freeze all MIDI tracks")
+            .hint("Render each MIDI track into audio to save CPU, as one undo step")
+            .clicked()
+        {
+            actions.push(Action::FreezeAllMidi);
+            ui.close();
         }
     })
     .response

@@ -7,10 +7,10 @@
 use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::ClipId;
 
-use super::actions::{Action, EditAction};
+use super::actions::{Action, EditAction, RoutingAction};
 use super::clip_editor::EditorCommand;
 use super::shortcuts::{self, Shortcut};
-use crate::controller::{ClipRef, Controller};
+use crate::controller::{ClipRef, Controller, RenderMode};
 
 /// What a command does when the user runs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +69,12 @@ pub fn all(controller: &Controller, selection: Selection) -> Vec<Command> {
     clip_commands(controller, selection, &mut list);
     track_commands(controller, selection.track, &mut list);
     device_commands(selection.device, &mut list);
+    list.push(Command::new(
+        "Project",
+        "Freeze all MIDI tracks",
+        "",
+        Run::Action(Action::FreezeAllMidi),
+    ));
     list.extend(global_commands());
     list.extend(console_commands());
     list
@@ -258,6 +264,35 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
             Run::Action(Action::RemoveTrack(id)),
         ),
     ]);
+    if controller.is_frozen(id) {
+        list.push(Command::new(
+            "Track",
+            "Unfreeze the track",
+            "",
+            Run::Action(Action::Routing(RoutingAction::Unfreeze(id))),
+        ));
+    } else if model.is_midi() {
+        list.extend([
+            Command::new(
+                "Track",
+                "Freeze the track",
+                "",
+                Run::Action(Action::Routing(RoutingAction::Render(
+                    id,
+                    RenderMode::Freeze,
+                ))),
+            ),
+            Command::new(
+                "Track",
+                "Convert the track to audio",
+                "",
+                Run::Action(Action::Routing(RoutingAction::Render(
+                    id,
+                    RenderMode::Flatten,
+                ))),
+            ),
+        ]);
+    }
     if model
         .instrument
         .as_ref()

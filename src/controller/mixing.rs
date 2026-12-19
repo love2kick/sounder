@@ -5,17 +5,21 @@
 //! Each change is one undo step. A change that makes a cycle in the routing
 //! gives an error and changes nothing.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, TrackId};
 use sounder_model::{
-    AudioInput, AutomationTarget, ChannelModel, Crossfade, Project, Sidechain, TrackModel,
+    AudioInput, AutomationLane, AutomationTarget, ChannelModel, Crossfade, Project, Sidechain,
+    SlotClip, SlotModel, TrackModel,
 };
 
 use super::{Controller, NoticeKind};
-use crate::importer::{ClipPlacement, ImportKind};
+use crate::importer::ImportKind;
 use crate::project_io::{self, EXPORT_RATE, ExportContent, ExportRange, ExportRequest};
 
 /// What a render of a track does with the result.
@@ -34,17 +38,36 @@ impl RenderMode {
         match self {
             Self::Bounce => "Bounce track",
             Self::Freeze => "Freeze track",
-            Self::Flatten => "Flatten track",
+            Self::Flatten => "Convert to audio",
         }
     }
 }
+
+/// The undo step label of "Freeze all MIDI tracks".
+const FREEZE_ALL: &str = "Freeze all MIDI tracks";
 
 /// A render of a track in a worker thread.
 pub(super) struct RenderJob {
     source: TrackId,
     mode: RenderMode,
-    file: PathBuf,
+    /// The file of the arrangement, or `None` if the track has no timeline clips.
+    file: Option<PathBuf>,
+    /// The files of the MIDI slot clips (scene index, file).
+    slots: Vec<(usize, PathBuf)>,
+    /// The label of the undo step, or `None` for a later track of a batch:
+    /// the first track of the batch made the step.
+    label: Option<&'static str>,
     done: Receiver<Result<(), String>>,
+}
+
+/// A render that waits for the render before it.
+struct QueuedRender {
+    source: TrackId,
+    mode: RenderMode,
+    /// The project at the start of the batch: each track renders with the
+    /// same side-chain sources as before the first freeze.
+    project: Arc<Project>,
+    label: Option<&'static str>,
 }
 
 /// The routing state of the controller.
@@ -52,7 +75,22 @@ pub(super) struct RenderJob {
 pub(super) struct MixState {
     /// The render that runs, or `None`.
     render: Option<RenderJob>,
+    /// The renders that wait, the next first.
+    queue: VecDeque<QueuedRender>,
+    /// The rendered files that wait for their import onto the audio track.
+    importing: usize,
+    /// The time since the engine load is over [`HEAVY_LOAD`], or `None`.
+    heavy_since: Option<Instant>,
+    /// The time of the last "heavy project" notice, or `None`.
+    heavy_told: Option<Instant>,
 }
+
+/// The engine load from which the project is heavy.
+const HEAVY_LOAD: f32 = 0.7;
+/// The time over [`HEAVY_LOAD`] before the notice.
+const HEAVY_TIME: Duration = Duration::from_secs(5);
+/// The shortest time between two "heavy project" notices.
+const HEAVY_REPEAT: Duration = Duration::from_secs(120);
 
 impl Controller {
     /// Put tracks into a new group track before the first of them. Give the group ID.
@@ -296,9 +334,59 @@ impl Controller {
 
     // --- Render a track into audio ---
 
-    /// Tell if a render of a track runs.
+    /// Tell if a render of a track runs or waits.
     pub fn is_rendering(&self) -> bool {
-        self.mix.render.is_some()
+        self.mix.render.is_some() || !self.mix.queue.is_empty() || self.mix.importing > 0
+    }
+
+    /// Count one rendered file as on its track (or failed).
+    pub(super) fn render_import_done(&mut self) {
+        self.mix.importing = self.mix.importing.saturating_sub(1);
+    }
+
+    /// Give a notice when the engine load stays over [`HEAVY_LOAD`] for
+    /// [`HEAVY_TIME`] while the transport plays: it names the three tracks
+    /// with the highest load and the way to freeze them.
+    pub(super) fn check_heavy(&mut self, now: Instant) {
+        let load = &self.load;
+        if !load.playing || load.average < HEAVY_LOAD {
+            self.mix.heavy_since = None;
+            return;
+        }
+        let since = *self.mix.heavy_since.get_or_insert(now);
+        let told_lately = self
+            .mix
+            .heavy_told
+            .is_some_and(|told| now.duration_since(told) < HEAVY_REPEAT);
+        if now.duration_since(since) < HEAVY_TIME || told_lately {
+            return;
+        }
+        self.mix.heavy_told = Some(now);
+        let mut tracks: Vec<(f32, &str)> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| !self.is_frozen(t.id))
+            .map(|t| (load.track(t.id), t.name.as_str()))
+            .filter(|(track_load, _)| *track_load > 0.0)
+            .collect();
+        tracks.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let names: Vec<String> = tracks
+            .iter()
+            .take(3)
+            .map(|(track_load, name)| format!("{name} {:.0} %", track_load * 100.0))
+            .collect();
+        let costly = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" The costly tracks: {}.", names.join(", "))
+        };
+        let text = format!(
+            "The project is heavy: CPU {:.0} %.{costly} Freeze them in the track menu, \
+             or use Edit → Freeze all MIDI tracks.",
+            load.average * 100.0
+        );
+        self.notice(NoticeKind::Info, text);
     }
 
     /// Tell if a track is a frozen track: an audio track with an original to unfreeze.
@@ -306,58 +394,171 @@ impl Controller {
         self.project.frozen_original(id).is_some()
     }
 
-    /// Start a render of the arrangement of a track into an audio file in a
-    /// worker thread. The result goes to a track when it is ready (see [`RenderMode`]).
+    /// Start a render of a track into audio files in a worker thread. The
+    /// result goes to a track when it is ready (see [`RenderMode`]).
     ///
     /// The render takes the signal after the device chain, before the volume,
     /// pan and sends. Its member tracks (of a group) and the side-chain
-    /// sources play too, but only the track goes into the file.
+    /// sources play too, but only the track goes into the file. A freeze or
+    /// a conversion also renders each MIDI clip of the Session view, and the
+    /// automation of the volume, the pan, the mute and the sends stays on
+    /// the audio track.
     ///
     /// # Errors
     ///
-    /// Gives a message if a render runs, the track does not exist or the
-    /// arrangement is empty.
+    /// Gives a message if a render runs, the track does not exist or has no
+    /// clips.
     pub fn render_track(&mut self, id: TrackId, mode: RenderMode) -> Result<(), String> {
-        if self.mix.render.is_some() {
-            return Err("A render runs already.".into());
+        if self.is_rendering() {
+            return Err("A render runs already. Wait for it to end.".into());
         }
+        self.check_render(id, mode)?;
+        self.store_plugin_states();
+        let project = Arc::new(self.project.clone());
+        self.start_render(id, mode, &project, Some(mode.label()))?;
+        self.notice(NoticeKind::Info, format!("{} started.", mode.label()));
+        Ok(())
+    }
+
+    /// Freeze each MIDI track that is not frozen, one after the other, as one
+    /// undo step. Give the number of tracks.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a render runs or no MIDI track has clips.
+    pub fn freeze_all_midi(&mut self) -> Result<usize, String> {
+        if self.is_rendering() {
+            return Err("A render runs already. Wait for it to end.".into());
+        }
+        let tracks: Vec<TrackId> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.is_midi())
+            .map(|t| t.id)
+            .filter(|id| self.check_render(*id, RenderMode::Freeze).is_ok())
+            .collect();
+        if tracks.is_empty() {
+            return Err("No MIDI track with clips to freeze.".into());
+        }
+        self.store_plugin_states();
+        let project = Arc::new(self.project.clone());
+        for (index, &source) in tracks.iter().enumerate() {
+            self.mix.queue.push_back(QueuedRender {
+                source,
+                mode: RenderMode::Freeze,
+                project: Arc::clone(&project),
+                label: (index == 0).then_some(FREEZE_ALL),
+            });
+        }
+        self.start_next_render();
+        self.notice(
+            NoticeKind::Info,
+            format!("Freeze of {} MIDI tracks started.", tracks.len()),
+        );
+        Ok(tracks.len())
+    }
+
+    /// Check that track `id` can render with `mode`.
+    fn check_render(&self, id: TrackId, mode: RenderMode) -> Result<(), String> {
         let track = self
             .project
             .track(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         if track.routing.group && mode != RenderMode::Bounce {
             // The members would play into the new track and double the sound.
-            return Err("A group track cannot be frozen or flattened. Bounce it instead.".into());
+            return Err("A group track cannot be frozen or converted. Bounce it instead.".into());
         }
-        if self.project.arrangement_end(self.settings.tempo) <= 0.0 {
-            return Err("The arrangement is empty: there is nothing to render.".into());
+        if mode != RenderMode::Bounce && self.is_frozen(id) {
+            return Err(format!("Track {id} is frozen already. Unfreeze it first."));
         }
+        let slots = mode != RenderMode::Bounce && track.slots.iter().flatten().next().is_some();
+        if track.clips.is_empty() && !slots {
+            return Err(format!(
+                "Track {id} has no clips: there is nothing to render. Add a clip first."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Start the next waiting render, if any. A render that cannot start
+    /// gives a notice, and the next one starts.
+    fn start_next_render(&mut self) {
+        while self.mix.render.is_none()
+            && let Some(next) = self.mix.queue.pop_front()
+        {
+            let label = next.label;
+            if let Err(message) = self.start_render(next.source, next.mode, &next.project, None) {
+                self.notice(NoticeKind::Error, message);
+                // The undo step label goes to the next track of the batch.
+                if let (Some(label), Some(after)) = (label, self.mix.queue.front_mut()) {
+                    after.label.get_or_insert(label);
+                }
+            } else if let Some(job) = &mut self.mix.render {
+                job.label = label;
+            }
+        }
+    }
+
+    /// Start the worker thread of a render of track `id` of `project`.
+    fn start_render(
+        &mut self,
+        id: TrackId,
+        mode: RenderMode,
+        project: &Project,
+        label: Option<&'static str>,
+    ) -> Result<(), String> {
+        let track = project
+            .track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         let folder = self.render_folder();
         std::fs::create_dir_all(&folder)
             .map_err(|e| format!("Cannot make {}: {e}", folder.display()))?;
-        let file = folder.join(format!("{}-{}.wav", sanitize(&track.name), chrono_stamp()));
+        // Two renders in one second must not share a file.
+        static RENDERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = format!("{}-{count}", chrono_stamp());
+        let name = sanitize(&track.name);
+        let mut jobs = Vec::new();
+        let file = (!track.clips.is_empty()).then(|| {
+            let file = folder.join(format!("{name}-{stamp}.wav"));
+            jobs.push((render_project(project, id, mode), file.clone()));
+            file
+        });
+        let mut slots = Vec::new();
+        if mode != RenderMode::Bounce {
+            for (scene, slot) in track.slots.iter().enumerate() {
+                if let Some(slot) = slot
+                    && let SlotClip::Midi(_) = slot.clip
+                {
+                    let file = folder.join(format!("{name}-S{}-{stamp}.wav", scene + 1));
+                    jobs.push((slot_render_project(project, id, slot), file.clone()));
+                    slots.push((scene, file));
+                }
+            }
+        }
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        self.store_plugin_states();
-        let project = render_project(&self.project, id);
         let plugins = self.plugins.catalog().clone();
         let settings = self.settings;
         let options = self.importer.options(rate);
-        let request = ExportRequest {
-            path: file.clone(),
-            file_type: sounder_io::export::FileType::Wav,
-            format: sounder_io::export::WavFormat::Float32,
-            dither: false,
-            range: ExportRange::Arrangement,
-            tail_seconds: 0.0,
-            content: ExportContent::Mix,
-        };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let progress = project_io::ExportProgress::default();
-            let result = project_io::export(
-                &project, &settings, &request, rate, &plugins, &options, &progress,
-            )
-            .map(|_| ());
+            let result = jobs.into_iter().try_for_each(|(project, path)| {
+                let request = ExportRequest {
+                    path,
+                    file_type: sounder_io::export::FileType::Wav,
+                    format: sounder_io::export::WavFormat::Float32,
+                    dither: false,
+                    range: ExportRange::Arrangement,
+                    tail_seconds: 0.0,
+                    content: ExportContent::Mix,
+                };
+                let progress = project_io::ExportProgress::default();
+                project_io::export(
+                    &project, &settings, &request, rate, &plugins, &options, &progress,
+                )
+                .map(|_| ())
+            });
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(result);
         });
@@ -365,9 +566,10 @@ impl Controller {
             source: id,
             mode,
             file,
+            slots,
+            label,
             done: rx,
         });
-        self.notice(NoticeKind::Info, format!("{} started.", mode.label()));
         Ok(())
     }
 
@@ -389,24 +591,32 @@ impl Controller {
         keep_mixer_settings(&mut original, frozen);
         self.checkpoint("Unfreeze track", None);
         self.project.take_frozen_original(id);
+        // An original from a project file has no sample audio yet.
+        let reloads: Vec<(usize, PathBuf)> = original
+            .instrument
+            .iter()
+            .flat_map(|i| i.samples.iter().enumerate())
+            .filter_map(|(index, sample)| {
+                let sample = sample.as_ref()?;
+                (sample.buffer.frames() == 0).then(|| Some((index, sample.file.clone()?)))?
+            })
+            .collect();
         self.project.replace_track(original);
         self.rebuild_graph();
+        for (index, file) in reloads {
+            if let Err(message) =
+                self.start_project_import(file, ImportKind::ReloadSample(id, index))
+            {
+                tracing::debug!(message, "Sample load waits for the audio output");
+            }
+        }
         Ok(())
     }
 
-    /// Give the project to save: each frozen track goes back to its original,
-    /// so the file never loses the instrument, the clips and the devices.
+    /// Give the project to save. The file keeps the frozen tracks with their
+    /// originals, so a frozen track stays frozen after a load.
     pub(super) fn project_to_save(&self) -> Project {
-        let mut project = self.project.clone();
-        let originals = project.frozen_originals().to_vec();
-        for mut original in originals {
-            project.take_frozen_original(original.id);
-            if let Some(frozen) = project.track(original.id) {
-                keep_mixer_settings(&mut original, frozen);
-                project.replace_track(original);
-            }
-        }
-        project
+        self.project.clone()
     }
 
     /// Check the render job. Call this in each tick.
@@ -426,10 +636,15 @@ impl Controller {
         };
         if let Err(message) = result.and_then(|()| self.place_render(&job)) {
             self.notice(NoticeKind::Error, message);
+            // The undo step label goes to the next track of the batch.
+            if let (Some(label), Some(next)) = (job.label, self.mix.queue.front_mut()) {
+                next.label.get_or_insert(label);
+            }
         }
+        self.start_next_render();
     }
 
-    /// Put the rendered file of `job` on a new audio track.
+    /// Put the rendered files of `job` on a new audio track.
     fn place_render(&mut self, job: &RenderJob) -> Result<(), String> {
         let source = self
             .project
@@ -440,31 +655,118 @@ impl Controller {
             .project
             .track_index(job.source)
             .ok_or("The rendered track is gone.")?;
-        self.checkpoint(job.mode.label(), None);
+        if let Some(label) = job.label {
+            self.checkpoint(label, None);
+        }
         let id = self.put_render_track(&source, index, job.mode);
         self.rebuild_graph();
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        let placement = ClipPlacement {
-            start: 0.0,
-            loop_length: None,
-            skip_seconds: 0.0,
-            max_seconds: None,
+        if let Some(file) = &job.file {
+            self.mix.importing += 1;
+            self.importer.start(
+                file.clone(),
+                ImportKind::Render {
+                    track: id,
+                    slot: None,
+                },
+                rate,
+            );
+        }
+        for (scene, file) in &job.slots {
+            let Some(template) = source.slots.get(*scene).cloned().flatten() else {
+                continue;
+            };
+            let looped = match &template.clip {
+                SlotClip::Midi(clip) => clip.looped,
+                SlotClip::Audio(audio) => audio.clip.params.looped,
+            };
+            self.mix.importing += 1;
+            self.importer.start(
+                file.clone(),
+                ImportKind::Render {
+                    track: id,
+                    slot: Some((
+                        *scene,
+                        looped,
+                        crate::importer::SlotTemplate(Box::new(template)),
+                    )),
+                },
+                rate,
+            );
+        }
+        let what = if job.slots.is_empty() {
+            String::new()
+        } else {
+            format!(" and {} session clips", job.slots.len())
         };
-        self.importer.start(
-            job.file.clone(),
-            ImportKind::Place {
-                track: id,
-                placements: vec![placement],
-                replace: false,
-                takes: false,
-            },
-            rate,
-        );
         self.notice(
             NoticeKind::Info,
-            format!("{}: {}.", job.mode.label(), job.file.display()),
+            format!("{}: {}{what}.", job.mode.label(), source.name),
         );
         Ok(())
+    }
+
+    /// Put a rendered file onto the audio track `track` with no undo step:
+    /// the render made the step. `slot` is the scene index, the loop and the
+    /// MIDI slot that the audio replaces, or `None` for the timeline.
+    pub(super) fn place_rendered_audio(
+        &mut self,
+        track: TrackId,
+        slot: Option<(usize, bool, SlotModel)>,
+        file: PathBuf,
+        clip: sounder_model::ClipModel,
+        frames: u64,
+    ) {
+        self.render_import_done();
+        if self.project.track(track).is_none_or(TrackModel::is_midi) {
+            // The user took the render back before its audio came.
+            return;
+        }
+        let name = super::file_name(&file);
+        match slot {
+            None => {
+                let params = sounder_model::ClipParams::full(frames, 0.0, clip.sample_rate as f32);
+                let clip_id = self.project.new_clip_id();
+                self.project.insert_clip(
+                    track,
+                    sounder_model::TimelineClip {
+                        id: clip_id,
+                        name,
+                        file: Some(file),
+                        content: sounder_model::TimelineContent::Audio(
+                            sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
+                                params,
+                                ..clip
+                            }),
+                        ),
+                        color: None,
+                        envelopes: Vec::new(),
+                    },
+                );
+            }
+            Some((scene, looped, template)) => {
+                let params = sounder_model::ClipParams {
+                    looped,
+                    ..sounder_model::ClipParams::full(frames, 0.0, clip.sample_rate as f32)
+                };
+                let audio = sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
+                    params,
+                    ..clip
+                });
+                let slot = SlotModel {
+                    file: Some(file),
+                    clip: SlotClip::Audio(audio),
+                    envelopes: template
+                        .envelopes
+                        .into_iter()
+                        .filter(|lane| is_channel_lane(lane.target))
+                        .collect(),
+                    ..template
+                };
+                let _ = self.project.set_slot(track, scene, Some(slot));
+            }
+        }
+        self.rebuild_graph();
     }
 
     /// Make the audio track for a render of `source` (at `index` in the track
@@ -481,6 +783,17 @@ impl Controller {
             if mode != RenderMode::Bounce {
                 track.channel = source.channel;
                 track.sends.clone_from(&source.sends);
+                // The render is before the fader: the mixer automation stays.
+                track.automation = channel_lanes(&source.automation);
+                // The audio slots stay. The MIDI slots get their renders.
+                track.slots = source
+                    .slots
+                    .iter()
+                    .map(|slot| {
+                        slot.clone()
+                            .filter(|s| matches!(s.clip, SlotClip::Audio(_)))
+                    })
+                    .collect();
             }
         }
         match mode {
@@ -522,29 +835,81 @@ fn keep_mixer_settings(original: &mut TrackModel, frozen: &TrackModel) {
     original.channel = frozen.channel;
     original.sends.clone_from(&frozen.sends);
     original.routing.output = frozen.routing.output;
+    original
+        .automation
+        .retain(|lane| !is_channel_lane(lane.target));
+    original
+        .automation
+        .extend(channel_lanes(&frozen.automation));
+}
+
+/// Tell if an automation target is a setting of the mixer channel: the
+/// volume, the pan, the mute or a send. A freeze renders before the channel.
+fn is_channel_lane(target: AutomationTarget) -> bool {
+    matches!(
+        target,
+        AutomationTarget::Volume
+            | AutomationTarget::Pan
+            | AutomationTarget::Mute
+            | AutomationTarget::Send(_)
+    )
+}
+
+/// Give the automation lanes of the mixer channel.
+fn channel_lanes(lanes: &[AutomationLane]) -> Vec<AutomationLane> {
+    lanes
+        .iter()
+        .filter(|lane| is_channel_lane(lane.target))
+        .cloned()
+        .collect()
 }
 
 /// Give the project for the render of track `id`: only the signal of the
 /// track after its device chain reaches the master.
 ///
-/// The track sends its output to the master with a neutral channel and solo.
-/// The other tracks stay, so the members of a group and the side-chain
-/// sources play, but solo silences their outputs. The return tracks are
-/// muted and the master has no effects.
-fn render_project(project: &Project, id: TrackId) -> Project {
+/// The other tracks play into a muted group track, so the side-chain taps
+/// after their mixer still work (a solo would silence them). The group
+/// members of the track still play into it. The return tracks are muted and
+/// the master has no effects.
+///
+/// All tracks stay: the offline render plays no MIDI clip that starts after
+/// bar 1 when no other track has a clip at bar 1 (D89, see the plan).
+fn render_project(project: &Project, id: TrackId, mode: RenderMode) -> Project {
     let mut render = project.clone();
-    let others: Vec<TrackId> = render.tracks().iter().map(|t| t.id).collect();
-    for other in others {
-        if let Some(channel) = render.channel_mut(ChannelTarget::Track(other)) {
-            channel.solo = other == id;
+    if mode != RenderMode::Bounce
+        && let Some(track) = render.track_mut(id)
+    {
+        // The audio track keeps these lanes and plays them.
+        track
+            .automation
+            .retain(|lane| !is_channel_lane(lane.target));
+    }
+    let others: Vec<TrackId> = render
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|t| *t != id)
+        .collect();
+    let sink = render.add_track("Render sink");
+    if let Some(track) = render.track_mut(sink) {
+        track.routing.group = true;
+        track.channel.mute = true;
+    }
+    for other in &others {
+        // A solo of the user must not silence the render.
+        if let Some(channel) = render.channel_mut(ChannelTarget::Track(*other)) {
+            channel.solo = false;
+        }
+        let member = render
+            .track(*other)
+            .is_some_and(|t| t.routing.output == Some(id));
+        if !member {
+            let _ = render.set_output(*other, Some(sink));
         }
     }
     let _ = render.set_output(id, None);
     if let Some(track) = render.track_mut(id) {
-        track.channel = ChannelModel {
-            solo: true,
-            ..ChannelModel::default()
-        };
+        track.channel = ChannelModel::default();
         track.sends.clear();
         track.routing.delay_ms = 0.0;
         track.routing.crossfade = Crossfade::None;
@@ -567,6 +932,25 @@ fn render_project(project: &Project, id: TrackId) -> Project {
     if let Some(channel) = render.channel_mut(ChannelTarget::Master) {
         *channel = ChannelModel::default();
     }
+    render.song_mut().master_automation.clear();
+    render
+}
+
+/// Give the project for the render of one MIDI slot clip of track `id`: the
+/// clip plays one pass on the timeline from tick 0, and no other clip plays.
+fn slot_render_project(project: &Project, id: TrackId, slot: &SlotModel) -> Project {
+    let mut render = render_project(project, id, RenderMode::Freeze);
+    let ids: Vec<TrackId> = render.tracks().iter().map(|t| t.id).collect();
+    for track in ids {
+        if let Some(model) = render.track_mut(track) {
+            model.clips.clear();
+            if track == id {
+                model.automation.clear();
+            }
+        }
+    }
+    let content = project_io::slot_content(&slot.clip);
+    let _ = render.add_clip(id, slot.name.clone(), None, content);
     render
 }
 
@@ -607,12 +991,17 @@ mod tests {
         let b = project.add_track("B");
         let group = project.add_group("G", 0, &[a, b]);
         project.add_return("FX");
-        let render = render_project(&project, a);
+        let render = render_project(&project, a, RenderMode::Bounce);
         let track = render.track(a).unwrap();
         assert_eq!(track.routing.output, None);
-        assert!(track.channel.solo);
-        assert!(!render.track(b).unwrap().channel.solo);
-        assert!(!render.track(group).unwrap().channel.solo);
+        assert!(!track.channel.solo && !track.channel.mute);
+        // The other tracks play into a muted group track: no solo, so their
+        // side-chain taps after the mixer keep their signal.
+        let sink = render.track(b).unwrap().routing.output.expect("the sink");
+        assert_ne!(sink, group);
+        assert_eq!(render.track(group).unwrap().routing.output, Some(sink));
+        assert!(render.track(sink).unwrap().channel.mute);
+        assert!(render.tracks().iter().all(|t| !t.channel.solo));
         assert!(render.returns()[0].channel.mute);
     }
 
@@ -636,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn unfreeze_gives_back_the_original_and_save_writes_it() {
+    fn unfreeze_gives_back_the_original_and_save_keeps_the_freeze() {
         let mut controller = crate::controller::offline_controller();
         let original = controller
             .add_track(crate::controller::NewTrack::Audio, None)
@@ -653,9 +1042,12 @@ mod tests {
             )
             .unwrap();
         let saved = controller.project_to_save();
-        assert!(saved.frozen_originals().is_empty());
-        assert_eq!(saved.track(original).unwrap().name, "Lead");
-        assert_eq!(saved.track(original).unwrap().channel.volume, 0.5);
+        assert_eq!(
+            saved.frozen_originals().len(),
+            1,
+            "the file keeps the freeze"
+        );
+        assert_eq!(saved.frozen_original(original).unwrap().name, "Lead");
         assert!(controller.is_frozen(frozen));
         controller.unfreeze(frozen).unwrap();
         assert!(controller.project().track(original).is_some());
@@ -747,6 +1139,180 @@ mod tests {
             .unwrap();
         assert_eq!(new, frozen, "the IDs start again");
         assert!(!controller.is_frozen(new));
+    }
+
+    /// Tick the controller until the renders and their imports end.
+    fn wait_render(controller: &mut Controller) {
+        let start = Instant::now();
+        while controller.is_rendering() || controller.importer.pending() > 0 {
+            controller.tick();
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the render hangs"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        controller.tick();
+    }
+
+    /// Give a controller with two MIDI tracks of the default synth. Each has
+    /// a timeline clip of one bar with a note. Track A also has a session
+    /// clip and a volume lane.
+    fn midi_setup() -> (Controller, TrackId, TrackId) {
+        use crate::controller::{ClipRef, NewTrack, offline_controller};
+        use sounder_model::{AutomationOwner, Note};
+
+        let mut c = offline_controller();
+        let a = c.add_track(NewTrack::Midi(None), None).unwrap();
+        let b = c.add_track(NewTrack::Midi(None), None).unwrap();
+        c.add_scene("Scene");
+        for track in [a, b] {
+            let clip = c.insert_timeline_midi_clip(track, 0.0, 3840.0).unwrap();
+            c.set_notes(
+                ClipRef::Timeline(clip),
+                vec![Note::new(0.0, 1920.0, 60, 100)],
+                "Notes",
+            )
+            .unwrap();
+        }
+        c.insert_midi_clip(a, 0).unwrap();
+        c.set_notes(
+            ClipRef::Slot(a, 0),
+            vec![Note::new(0.0, 960.0, 64, 100)],
+            "Notes",
+        )
+        .unwrap();
+        let owner = AutomationOwner::of_channel(ChannelTarget::Track(a));
+        c.add_automation_point(owner, AutomationTarget::Volume, 0.0, 0.5)
+            .unwrap();
+        (c, a, b)
+    }
+
+    #[test]
+    fn freeze_renders_clips_and_slots_and_keeps_the_mixer_lanes() {
+        let (mut c, a, _) = midi_setup();
+        c.render_track(a, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        assert!(c.is_frozen(a), "{:?}", c.take_notices());
+        let track = c.project().track(a).unwrap();
+        assert!(!track.is_midi());
+        assert_eq!(track.clips.len(), 1, "the timeline render");
+        let slot = track.slots[0].as_ref().expect("the slot render");
+        assert!(matches!(slot.clip, SlotClip::Audio(_)));
+        assert!(
+            track
+                .automation
+                .iter()
+                .any(|lane| lane.target == AutomationTarget::Volume),
+            "the volume lane stays on the audio track"
+        );
+        // An edit of the lane goes back with the unfreeze.
+        let owner = sounder_model::AutomationOwner::of_channel(ChannelTarget::Track(a));
+        c.add_automation_point(owner, AutomationTarget::Volume, 1920.0, 0.25)
+            .unwrap();
+        c.unfreeze(a).unwrap();
+        let original = c.project().track(a).unwrap();
+        assert!(original.is_midi());
+        assert!(matches!(
+            original.slots[0].as_ref().unwrap().clip,
+            SlotClip::Midi(_)
+        ));
+        let points = original
+            .automation
+            .iter()
+            .find(|lane| lane.target == AutomationTarget::Volume)
+            .map(|lane| lane.envelope.points().len());
+        assert_eq!(points, Some(2));
+    }
+
+    #[test]
+    fn freeze_all_is_one_undo_step() {
+        let (mut c, a, b) = midi_setup();
+        let depth = c.history_depth();
+        assert_eq!(c.freeze_all_midi().unwrap(), 2);
+        assert!(
+            c.render_track(a, RenderMode::Freeze).is_err(),
+            "one render at a time"
+        );
+        wait_render(&mut c);
+        assert!(c.is_frozen(a) && c.is_frozen(b));
+        assert_eq!(c.history_depth(), depth + 1);
+        assert_eq!(c.history.undo_label(), Some(FREEZE_ALL));
+        assert!(c.freeze_all_midi().is_err(), "nothing is left to freeze");
+        c.undo().unwrap();
+        assert!(!c.is_frozen(a) && !c.is_frozen(b));
+        assert!(c.project().track(a).unwrap().is_midi());
+        assert!(c.project().track(b).unwrap().is_midi());
+    }
+
+    #[test]
+    fn a_frozen_track_stays_frozen_after_a_save_and_a_load() {
+        let (mut c, a, _) = midi_setup();
+        c.render_track(a, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        let folder = std::env::temp_dir().join(format!("sounder-freeze-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("frozen.sounder");
+        c.save_project(Some(path.clone())).unwrap();
+        c.open_project(&path).unwrap();
+        wait_render(&mut c);
+        assert!(c.is_frozen(a), "the file keeps the freeze");
+        assert!(!c.project().track(a).unwrap().is_midi());
+        c.unfreeze(a).unwrap();
+        assert!(c.project().track(a).unwrap().is_midi());
+        // A new device does not take an ID of the original.
+        let ids: Vec<_> = c
+            .project()
+            .track(a)
+            .unwrap()
+            .devices
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        let new = c
+            .insert_device(
+                ChannelTarget::Track(a),
+                None,
+                &crate::controller::DeviceChoice::Builtin(DeviceKind::Utility),
+            )
+            .unwrap();
+        assert!(!ids.contains(&new));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_heavy_project_names_the_costly_tracks_once() {
+        let (mut c, a, b) = midi_setup();
+        c.take_notices();
+        c.load.playing = true;
+        c.load.average = 0.9;
+        c.load.tracks.insert(a, 0.3);
+        c.load.tracks.insert(b, 0.5);
+        let start = Instant::now();
+        c.check_heavy(start);
+        c.check_heavy(start + Duration::from_secs(4));
+        assert!(c.take_notices().is_empty(), "under 5 s");
+        c.check_heavy(start + Duration::from_secs(6));
+        let notices = c.take_notices();
+        assert_eq!(notices.len(), 1);
+        let name_b = &c.project().track(b).unwrap().name;
+        assert!(
+            notices[0].text.contains(&format!("{name_b} 50 %")),
+            "{}",
+            notices[0].text
+        );
+        c.check_heavy(start + Duration::from_secs(20));
+        assert!(c.take_notices().is_empty(), "one notice in two minutes");
+    }
+
+    #[test]
+    fn convert_to_audio_has_no_original() {
+        let (mut c, a, _) = midi_setup();
+        c.render_track(a, RenderMode::Flatten).unwrap();
+        wait_render(&mut c);
+        assert!(!c.is_frozen(a));
+        assert!(!c.project().track(a).unwrap().is_midi());
+        assert_eq!(c.project().track(a).unwrap().clips.len(), 1);
     }
 
     #[test]

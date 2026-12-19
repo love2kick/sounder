@@ -847,6 +847,26 @@ pub fn definitions() -> Vec<Tool> {
             "Add an audio or MIDI track. Gives the track number.",
         ),
         tool::<TrackArgs>("track_remove", "Remove a track with its clips and devices."),
+        tool::<TrackArgs>(
+            "track_freeze",
+            "Render a MIDI track (its timeline clips and its session clips) into audio to save CPU. \
+             The render runs in the background: `project_info` gives `rendering` while it runs and \
+             `frozen` for the track after it. `track_unfreeze` gives the instrument back.",
+        ),
+        tool::<TrackArgs>(
+            "track_unfreeze",
+            "Give a frozen track its instrument, effects and MIDI clips back.",
+        ),
+        tool::<TrackArgs>(
+            "track_flatten",
+            "Convert a track to audio for good: the instrument and the effects become audio clips. \
+             Runs in the background like `track_freeze`.",
+        ),
+        tool::<TrackArgs>(
+            "track_bounce",
+            "Render a track after its effects to a new audio track after it and mute the track. \
+             Runs in the background like `track_freeze`.",
+        ),
         tool::<TrackSetArgs>(
             "track_set",
             "Change the name, mute, solo, arm, volume or pan of a track.",

@@ -691,26 +691,32 @@ fn routing_items(
             }
         }
     });
-    ui.menu_button("Render", |ui| {
+    ui.menu_button("Freeze and convert", |ui| {
         let busy = controller.is_rendering();
+        let frozen = controller.is_frozen(id);
         let items = [
+            (
+                RenderMode::Freeze,
+                "Freeze",
+                "Render the track into audio to save CPU. The instrument and the effects \
+                 rest until Unfreeze gives them back. The project file keeps the freeze",
+            ),
+            (
+                RenderMode::Flatten,
+                "Convert to audio",
+                "Replace the track with its audio for good: the instrument and the effects \
+                 become audio clips, and their CPU cost goes away",
+            ),
             (
                 RenderMode::Bounce,
                 "Bounce to new track",
                 "Render the track after its effects to a new audio track and mute the track",
             ),
-            (
-                RenderMode::Freeze,
-                "Freeze",
-                "Replace the track with its audio. Unfreeze gives the track back",
-            ),
-            (
-                RenderMode::Flatten,
-                "Flatten",
-                "Replace the track with its audio for good",
-            ),
         ];
         for (mode, label, hint) in items {
+            if frozen && mode != RenderMode::Bounce {
+                continue;
+            }
             if ui
                 .add_enabled(!busy, Button::new(label))
                 .why("A render runs. Wait for it to end")
@@ -721,8 +727,23 @@ fn routing_items(
                 ui.close();
             }
         }
-        if controller.is_frozen(id) && ui.button("Unfreeze").clicked() {
+        if frozen
+            && ui
+                .button("Unfreeze")
+                .hint("Give the track its instrument, effects and MIDI clips back")
+                .clicked()
+        {
             actions.push(Action::Routing(RoutingAction::Unfreeze(id)));
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add_enabled(!busy, Button::new("Freeze all MIDI tracks"))
+            .why("A render runs. Wait for it to end")
+            .hint("Freeze each MIDI track that is not frozen, as one undo step")
+            .clicked()
+        {
+            actions.push(Action::FreezeAllMidi);
             ui.close();
         }
     });

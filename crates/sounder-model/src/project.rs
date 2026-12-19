@@ -460,19 +460,38 @@ impl Project {
     /// Each track gets one slot for each scene: missing slots are empty, extra
     /// slots are removed. The next IDs come after the highest IDs in the parts.
     pub fn from_parts(
-        mut tracks: Vec<TrackModel>,
+        tracks: Vec<TrackModel>,
         returns: Vec<ReturnModel>,
         scenes: Vec<SceneModel>,
         master: ChannelModel,
         master_devices: Vec<DeviceModel>,
     ) -> Self {
-        for track in &mut tracks {
+        Self::from_parts_with_frozen(tracks, Vec::new(), returns, scenes, master, master_devices)
+    }
+
+    /// Make a project from its parts and the originals of its frozen tracks.
+    ///
+    /// The same as [`Project::from_parts`], and the next IDs also come after
+    /// the IDs in the originals, so an unfreeze never gives two devices or
+    /// clips one ID.
+    pub fn from_parts_with_frozen(
+        mut tracks: Vec<TrackModel>,
+        mut frozen: Vec<TrackModel>,
+        returns: Vec<ReturnModel>,
+        scenes: Vec<SceneModel>,
+        master: ChannelModel,
+        master_devices: Vec<DeviceModel>,
+    ) -> Self {
+        for track in tracks.iter_mut().chain(frozen.iter_mut()) {
             track.slots.resize(scenes.len(), None);
             track.sort_clips();
         }
+        // An original without its frozen track has nothing to unfreeze.
+        frozen.retain(|original| tracks.iter().any(|t| t.id == original.id));
         let mut ids = Vec::new();
         for list in tracks
             .iter()
+            .chain(frozen.iter())
             .flat_map(|t| {
                 std::iter::once(&t.devices)
                     .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
@@ -486,6 +505,7 @@ impl Project {
         ids.extend(
             tracks
                 .iter()
+                .chain(frozen.iter())
                 .filter_map(|t| t.instrument.as_ref()?.rack.as_ref())
                 .flat_map(|rack| &rack.chains)
                 .filter_map(|chain| chain.instrument.as_ref()?.id),
@@ -501,6 +521,7 @@ impl Project {
             next_clip: next(
                 &mut tracks
                     .iter()
+                    .chain(frozen.iter())
                     .flat_map(|t| t.clips.iter().chain(t.takes.iter().flat_map(|l| &l.clips)))
                     .map(|c| c.id.0),
             ),
@@ -509,7 +530,7 @@ impl Project {
             scenes,
             master,
             master_devices,
-            frozen: Vec::new(),
+            frozen,
             transport: TransportValues::default(),
             revision: next_revision(),
         }

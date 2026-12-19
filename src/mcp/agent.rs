@@ -278,6 +278,23 @@ impl Agent {
                 Ok(json!("The track is removed."))
             }
             "track_set" => track_set(c, input(args)?),
+            "track_freeze" | "track_flatten" | "track_bounce" => {
+                let track = TrackId(input::<TrackArgs>(args)?.track);
+                let mode = match tool {
+                    "track_freeze" => crate::controller::RenderMode::Freeze,
+                    "track_flatten" => crate::controller::RenderMode::Flatten,
+                    _ => crate::controller::RenderMode::Bounce,
+                };
+                c.render_track(track, mode)?;
+                Ok(json!(
+                    "The render runs in the background. Read `rendering` in project_info: \
+                     the track is ready when it is false."
+                ))
+            }
+            "track_unfreeze" => {
+                c.unfreeze(TrackId(input::<TrackArgs>(args)?.track))?;
+                Ok(json!("The track has its instrument again."))
+            }
             "clip_create" => clip_create(c, input(args)?),
             "notes_read" => {
                 let ClipArgs { clip, track, scene } = input(args)?;
@@ -660,6 +677,7 @@ fn project_info(c: &Controller) -> Value {
                 "kind": if t.is_midi() { "midi" } else { "audio" },
                 "instrument": instrument,
                 "armed": t.armed,
+                "frozen": c.is_frozen(t.id),
                 "mute": t.channel.mute,
                 "solo": t.channel.solo,
                 "volume_db": db(t.channel.volume),
@@ -692,6 +710,8 @@ fn project_info(c: &Controller) -> Value {
         "tempo": tempo,
         "time_signature": settings.time_signature.to_string(),
         "playing": settings.playing,
+        "rendering": c.is_rendering(),
+        "loading": c.pending_imports() > 0,
         "loop": {
             "enabled": settings.loop_enabled,
             "start_beat": beats(settings.loop_range.start()),

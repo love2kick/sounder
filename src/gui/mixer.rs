@@ -312,6 +312,7 @@ fn track_strip(
             Some(name) => instrument_line(ui, view, name),
             None => audio_controls(ui, track, actions),
         }
+        cpu_line(ui, load.track(track.id), controller.is_frozen(track.id));
         // A short mixer area puts the routing, the devices and the sends into
         // a fold: the fader keeps its room.
         let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
@@ -322,8 +323,6 @@ fn track_strip(
             }
             device_list(ui, track, actions);
             ui.weak(clips_text(track, signature));
-            ui.weak(format!("CPU {}", percent(load.track(track.id))))
-                .hint("The processing time of the track as a part of the audio time");
             ui.separator();
             sends(ui, track, returns, actions);
         };
@@ -794,4 +793,27 @@ fn routing_row(
             }
         }
     });
+}
+
+/// A track load from which the CPU text of a strip has the warning color.
+const HEAVY_TRACK: f32 = 0.10;
+
+/// Show the CPU load of a track, in the warning color above [`HEAVY_TRACK`],
+/// or "Frozen" for a frozen track.
+fn cpu_line(ui: &mut Ui, load: f32, frozen: bool) {
+    if frozen {
+        ui.weak("Frozen · CPU low")
+            .hint("The track plays its audio. Unfreeze it in the track menu to edit it");
+        return;
+    }
+    let text = format!("CPU {}", percent(load));
+    let label = if load >= HEAVY_TRACK {
+        ui.colored_label(ui.visuals().warn_fg_color, text)
+    } else {
+        ui.weak(text)
+    };
+    label.hint(
+        "The processing time of the track as a part of the audio time. \
+         A heavy track: Freeze it in the track menu (right-click)",
+    );
 }

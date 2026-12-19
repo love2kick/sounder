@@ -107,7 +107,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 15;
+pub const FORMAT_VERSION: u32 = 16;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -427,6 +427,10 @@ pub struct ProjectFile {
     /// The collapsed boxes of the device panel. Older files: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collapsed: Vec<crate::song::CollapsedBox>,
+    /// The original tracks of the frozen tracks, with the IDs of their frozen
+    /// tracks. An unfreeze puts an original back. Older files: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frozen: Vec<TrackFile>,
 }
 
 fn is_zero_count(value: &u32) -> bool {
@@ -487,9 +491,10 @@ impl ProjectFile {
             sample_rate: clip.sample_rate,
             params: clip.params,
         };
-        let tracks = project
+        let mut tracks: Vec<TrackFile> = project
             .tracks()
             .iter()
+            .chain(project.frozen_originals())
             .map(|track| {
                 let clips = track
                     .clips
@@ -588,6 +593,7 @@ impl ProjectFile {
                 }
             })
             .collect();
+        let frozen = tracks.split_off(project.tracks().len());
         let file = Self {
             format: FORMAT_NAME.to_owned(),
             version: FORMAT_VERSION,
@@ -613,6 +619,7 @@ impl ProjectFile {
             last_pass_only: project.song().last_pass_only,
             captures: project.song().captures,
             collapsed: project.song().collapsed.clone(),
+            frozen,
         };
         (file, warnings)
     }
@@ -677,9 +684,11 @@ impl ProjectFile {
             };
             (file, clip)
         };
-        let tracks = self
+        let track_count = self.tracks.len();
+        let mut tracks: Vec<TrackModel> = self
             .tracks
             .into_iter()
+            .chain(self.frozen)
             .map(|track| {
                 let mut clip_model = |clip: ClipFile| {
                     let (file, content) = match clip.content {
@@ -804,8 +813,18 @@ impl ProjectFile {
                 }
             })
             .collect();
-        let mut project = Project::from_parts(
+        let frozen = tracks.split_off(track_count);
+        // The originals were mapped last. Their samples load at an unfreeze:
+        // the frozen track with the same ID has no sampler.
+        let frozen_samples: usize = frozen
+            .iter()
+            .filter_map(|t| t.instrument.as_ref())
+            .map(|i| i.samples.iter().flatten().count())
+            .sum();
+        samples.truncate(samples.len() - frozen_samples);
+        let mut project = Project::from_parts_with_frozen(
             tracks,
+            frozen,
             self.returns,
             self.scenes,
             self.master,
@@ -1429,6 +1448,47 @@ mod tests {
         assert_eq!(instrument.kind, InstrumentKind::Plugin);
         assert_eq!(instrument.plugin.as_ref(), Some(&plugin));
         assert_eq!(instrument.name(), "Verb");
+    }
+
+    #[test]
+    fn a_frozen_track_keeps_its_original_over_a_save_and_a_load() {
+        let mut project = Project::new();
+        let id = project.add_midi_track("Lead", None);
+        let device = project
+            .add_device(ChannelTarget::Track(id), DeviceKind::Eq, Vec::new())
+            .unwrap();
+        let original = project.track(id).unwrap().clone();
+        // The frozen track: an audio track with the ID of the original.
+        let mut frozen = original.clone();
+        frozen.instrument = None;
+        frozen.midi = false;
+        frozen.devices.clear();
+        frozen.clips.clear();
+        project.replace_track(frozen);
+        project.set_frozen_original(original);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        assert_eq!(file.tracks.len(), 1);
+        assert_eq!(file.frozen.len(), 1);
+        let text = file.to_text().unwrap();
+        let mut loaded = ProjectFile::from_text(&text)
+            .unwrap()
+            .into_project(None)
+            .project;
+        assert!(!loaded.track(id).unwrap().is_midi());
+        let original = loaded.frozen_original(id).expect("the original");
+        assert!(original.is_midi());
+        assert_eq!(original.devices[0].id, device);
+        // The next device ID comes after the devices of the original.
+        let new = loaded
+            .add_device(ChannelTarget::Track(id), DeviceKind::Eq, Vec::new())
+            .unwrap();
+        assert_ne!(new, device);
+        // A version 15 file has no frozen tracks.
+        let old = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 15");
+        assert_eq!(
+            ProjectFile::from_text(&old).unwrap().version,
+            FORMAT_VERSION
+        );
     }
 
     #[test]

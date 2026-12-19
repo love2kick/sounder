@@ -54,9 +54,30 @@ pub enum ImportKind {
     Preview,
     /// Keep the audio as the impulse of the convolution reverbs with this file.
     Impulse,
+    /// Put the render of a frozen or converted track onto its audio track,
+    /// with no undo step: the render made the step.
+    Render {
+        /// The audio track.
+        track: TrackId,
+        /// The scene index, the loop and the MIDI slot that the audio
+        /// replaces, or `None` for the timeline.
+        slot: Option<(usize, bool, SlotTemplate)>,
+    },
     /// Put the audio into all clips and slots of the file: a project load.
     /// The clips have placeholder audio and the settings from the project file.
     Open,
+}
+
+/// The MIDI slot that the render of a slot clip replaces: its name, launch
+/// settings and mixer envelopes go to the audio slot.
+#[derive(Debug, Clone)]
+pub struct SlotTemplate(pub Box<sounder_model::SlotModel>);
+
+impl PartialEq for SlotTemplate {
+    /// Tell if both are the same slot model in memory: a slot has no `PartialEq`.
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(&*self.0, &*other.0)
+    }
 }
 
 /// The position of a new clip on the timeline.

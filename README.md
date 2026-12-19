@@ -1351,6 +1351,10 @@ the test program `sounder-plugin-host`.
   a clip: points from the clip start). The warp render of a sample is not in
   the file: Sounder renders it again after the load. A version 14 build cannot
   open a version 15 file.
+- Version 16 (phase 86) keeps frozen tracks: the frozen audio track is in
+  `tracks`, and its original track (with the same ID) is in `frozen`. An
+  unfreeze puts the original back. The next IDs come after the IDs of the
+  originals too. A version 15 build cannot open a version 16 file.
 
 ### Offline render and export
 

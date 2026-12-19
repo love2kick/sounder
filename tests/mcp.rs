@@ -608,3 +608,41 @@ async fn scenes_set_their_tempo_and_samplers_need_a_sample_for_warp() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn an_agent_freezes_and_unfreezes_a_midi_track() {
+    let home = home("freeze");
+    let client = start(&home).await;
+
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    ok(
+        &client,
+        "notes_write",
+        json!({ "track": track, "clip": clip["clip"], "notes": notes(&[(60, 0.0, 2.0)]) }),
+    )
+    .await;
+    ok(&client, "track_freeze", json!({ "track": track })).await;
+    let mut info = ok(&client, "project_info", json!({})).await;
+    for _ in 0..600 {
+        if info["rendering"] == json!(false) && info["tracks"][0]["kind"] == json!("audio") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        info = ok(&client, "project_info", json!({})).await;
+    }
+    assert_eq!(info["tracks"][0]["frozen"], json!(true), "{info}");
+    assert_eq!(info["tracks"][0]["kind"], json!("audio"), "{info}");
+    ok(&client, "track_unfreeze", json!({ "track": track })).await;
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["tracks"][0]["frozen"], json!(false), "{info}");
+    assert_eq!(info["tracks"][0]["kind"], json!("midi"), "{info}");
+    // A track without clips has nothing to freeze.
+    let empty = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let wrong = fails(&client, "track_freeze", json!({ "track": empty["track"] })).await;
+    assert!(wrong.contains("no clips"), "{wrong}");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
