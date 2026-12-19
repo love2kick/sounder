@@ -91,6 +91,11 @@ pub fn response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
 }
 
 impl Device for FilterEffect {
+    fn at_rest(&self) -> bool {
+        // The filter decays to silence in silence.
+        true
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
         let kind = self.ramps.get(TYPE) as usize;

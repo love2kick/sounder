@@ -2244,9 +2244,10 @@ impl TrackNode {
         self.busy_nanos += started.elapsed().as_nanos() as u64;
     }
 
-    /// Tell if the track can skip the block: the transport stops, nothing
-    /// comes in, nothing moves, and the track made no sound for longer than
-    /// its delay lines are long.
+    /// Tell if the track can skip the block: the transport stops (or the play
+    /// reaches no clip of the track, see [`TrackNode::plays_nothing`]),
+    /// nothing comes in, nothing moves, and the track made no sound for longer
+    /// than its delay lines are long.
     ///
     /// The output of a sleeping track is silence, the same as when it runs.
     /// The devices keep their state: a reverb tail that ended stays ended.
@@ -2264,7 +2265,8 @@ impl TrackNode {
                 .unwrap_or(0)
             + self.devices.latency() as usize;
         self.quiet_frames > delays + MAX_BLOCK
-            && input.transports[..frames].iter().all(|t| !t.playing)
+            && (input.transports[..frames].iter().all(|t| !t.playing)
+                || self.plays_nothing(context, frames))
             && self.pad_len == 0
             && self.notes.events().is_empty()
             && self.instrument_device.is_none()
@@ -2285,6 +2287,38 @@ impl TrackNode {
                 .sends
                 .iter()
                 .any(|s| s.level.is_moving() || s.auto.as_ref().is_some_and(Automated::is_moving))
+    }
+
+    /// Tell if the playing transport reaches no clip of the track in this
+    /// block. Then a silent track can sleep while the song plays: no note
+    /// can start, and nothing reads automation or records.
+    fn plays_nothing(&self, context: &TrackContext<'_>, frames: usize) -> bool {
+        let transports = &context.input.transports[..frames];
+        let (Some(first), Some(last)) = (transports.first(), transports.last()) else {
+            return true;
+        };
+        // One frame of ticks after the last frame: the next block starts there.
+        let from = first.position + context.read_ahead;
+        let to = last.position + context.read_ahead + 1.0 / last.samples_per_tick;
+        first.generation == last.generation
+            && last.position >= first.position
+            && self.players.is_empty()
+            && self.session.is_idle()
+            && self.automation.is_empty()
+            && self.slot_automation.iter().all(Vec::is_empty)
+            && self.clip_automation.is_empty()
+            && !(self.armed && self.device_input.is_some())
+            && self.devices.at_rest()
+            && self.instrument.as_ref().is_none_or(|node| {
+                matches!(
+                    node.kind,
+                    InstrumentKind::Synth | InstrumentKind::Synth2 | InstrumentKind::Sampler
+                ) && node.instrument.can_sleep()
+            })
+            && self
+                .midi_players
+                .iter()
+                .all(|(_, player)| player.is_quiet() && !player.reaches(from, to))
     }
 
     /// Tell if a part of the block ends before frame `frame`: the frame reads

@@ -107,6 +107,12 @@ impl Compressor {
 }
 
 impl Device for Compressor {
+    fn at_rest(&self) -> bool {
+        // The gain reduction must be back at 0 (under 1e-5 dB): else the first
+        // frame after a skip would get an old reduction.
+        self.reduction.abs() < 1e-5
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         // The lookahead is fixed: a change needs a new device (the latency changes).
         if index != LOOKAHEAD && self.ramps.set(index, value) && matches!(index, ATTACK | RELEASE) {

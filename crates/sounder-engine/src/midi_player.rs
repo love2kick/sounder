@@ -225,6 +225,20 @@ impl MidiPlayer {
         self.active_len == 0
     }
 
+    /// Tell if a play from position `from` to position `to` (ticks on the
+    /// timeline) reaches the clip: the player can give notes in that range.
+    pub(crate) fn reaches(&self, from: f64, to: f64) -> bool {
+        if self.silent {
+            return false;
+        }
+        let end = if self.clip.looped {
+            self.region
+        } else {
+            (self.clip.length() - self.offset).min(self.region)
+        };
+        to - self.start >= -EPSILON && from - self.start < end
+    }
+
     /// Tell if a clip that is not looped has played to its end.
     pub(crate) fn has_ended(&self, position: f64) -> bool {
         !self.clip.looped

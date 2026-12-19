@@ -1,5 +1,15 @@
 //! A fixed stereo delay line.
 
+/// Give the next index of a ring buffer of `len` entries.
+///
+/// A compare is cheaper than the integer division of `%` in the loops of
+/// each sample.
+#[inline(always)]
+pub(crate) fn wrap_next(index: usize, len: usize) -> usize {
+    let next = index + 1;
+    if next >= len { 0 } else { next }
+}
+
 /// A stereo delay with a fixed length in frames.
 ///
 /// The constructor allocates the buffer. `process` does not allocate.
@@ -39,7 +49,7 @@ impl DelayLine {
             return (left, right);
         }
         let out = std::mem::replace(&mut self.buffer[self.position], (left, right));
-        self.position = (self.position + 1) % self.buffer.len();
+        self.position = wrap_next(self.position, self.buffer.len());
         out
     }
 }

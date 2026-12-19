@@ -227,26 +227,58 @@ impl Ladder {
     /// Filter one sample. `cutoff` is in Hz, `resonance` goes from 0 to 1
     /// (self-oscillation from about 0.95).
     pub fn process(&mut self, input: f32, cutoff: f32, resonance: f32, sample_rate: f32) -> f32 {
-        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
-        let g = approx::tan_pi(cutoff / sample_rate);
-        let big_g = g / (1.0 + g);
-        let k = resonance.clamp(0.0, 1.0) * LADDER_MAX_FEEDBACK;
+        self.process_with(
+            input,
+            &LadderCoefficients::new(cutoff, resonance, sample_rate),
+        )
+    }
+
+    /// Filter one sample with coefficients that [`LadderCoefficients::new`]
+    /// made. A voice makes them once for each control block.
+    pub fn process_with(&mut self, input: f32, c: &LadderCoefficients) -> f32 {
         // The output of the last stage is `G^4 u + s`, with `s` from the states.
         let mut s = 0.0;
         for state in self.stages {
-            s = s * big_g + state / (1.0 + g);
+            s = s * c.big_g + state / c.one_plus_g;
         }
-        let g4 = big_g * big_g * big_g * big_g;
         // The resonance takes away the bass: a part of the feedback gain comes back.
-        let u = approx::tanh((input * (1.0 + 0.5 * k) - k * s) / (1.0 + k * g4));
+        let u = approx::tanh((input * c.input_gain - c.k * s) / c.denominator);
         let mut x = u;
         for state in &mut self.stages {
-            let v = (x - *state) * big_g;
+            let v = (x - *state) * c.big_g;
             let y = v + *state;
             *state = flush(y + v);
             x = y;
         }
         x
+    }
+}
+
+/// The coefficients of a [`Ladder`] for one cutoff and one resonance.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LadderCoefficients {
+    big_g: f32,
+    one_plus_g: f32,
+    k: f32,
+    input_gain: f32,
+    denominator: f32,
+}
+
+impl LadderCoefficients {
+    /// Make the coefficients for a `cutoff` in Hz and a `resonance` from 0 to 1.
+    pub fn new(cutoff: f32, resonance: f32, sample_rate: f32) -> Self {
+        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+        let g = approx::tan_pi(cutoff / sample_rate);
+        let big_g = g / (1.0 + g);
+        let k = resonance.clamp(0.0, 1.0) * LADDER_MAX_FEEDBACK;
+        let g4 = big_g * big_g * big_g * big_g;
+        Self {
+            big_g,
+            one_plus_g: 1.0 + g,
+            k,
+            input_gain: 1.0 + 0.5 * k,
+            denominator: 1.0 + k * g4,
+        }
     }
 }
 
@@ -520,5 +552,16 @@ mod tests {
         // A: the first formant at 800 Hz. I: at 300 Hz.
         assert!(gain(800.0, 0.0) > 4.0 * gain(300.0, 0.0));
         assert!(gain(300.0, 0.5) > 4.0 * gain(800.0, 0.5));
+    }
+
+    #[test]
+    fn ladder_with_coefficients_gives_the_samples_of_process() {
+        let mut a = Ladder::default();
+        let mut b = Ladder::default();
+        let c = LadderCoefficients::new(900.0, 0.6, RATE);
+        for n in 0..4_800 {
+            let x = (2.0 * PI * 110.0 * n as f32 / RATE).sin();
+            assert_eq!(a.process(x, 900.0, 0.6, RATE), b.process_with(x, &c));
+        }
     }
 }

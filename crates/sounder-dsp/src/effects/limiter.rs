@@ -15,7 +15,7 @@
 use sounder_core::level::db_to_gain;
 
 use super::{Ramps, level_db, time_coefficient};
-use crate::delay::DelayLine;
+use crate::delay::{DelayLine, wrap_next};
 use crate::device::Device;
 use crate::loudness::{StereoTruePeak, TRUE_PEAK_DELAY};
 use crate::param::{ParamInfo, Unit};
@@ -99,7 +99,7 @@ impl WindowMin {
         self.stamps[back] = self.count;
         self.len += 1;
         while self.stamps[self.head] + self.window <= self.count {
-            self.head = (self.head + 1) % cap;
+            self.head = wrap_next(self.head, cap);
             self.len -= 1;
         }
         self.count += 1;
@@ -182,7 +182,7 @@ impl Device for LimiterEffect {
         let held = self.min.push(needed);
         self.average_sum += f64::from(held) - f64::from(self.average[self.average_pos]);
         self.average[self.average_pos] = held;
-        self.average_pos = (self.average_pos + 1) % self.average.len();
+        self.average_pos = wrap_next(self.average_pos, self.average.len());
         let smooth = (self.average_sum / self.average.len() as f64) as f32;
         self.gain = if smooth < self.gain {
             smooth

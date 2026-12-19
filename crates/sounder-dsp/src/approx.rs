@@ -62,9 +62,27 @@ pub fn tanh(x: f32) -> f32 {
     x * (27.0 + x2) / (27.0 + 9.0 * x2)
 }
 
+/// Give tanh(x) with an absolute error under 2e-6 (about -114 dB).
+///
+/// The drive effects need this precision: [`tanh`] is faster but has errors
+/// near 1 %. This form uses [`exp2`]: tanh(x) = 1 - 2 / (1 + e^(2x)).
+pub fn tanh_fine(x: f32) -> f32 {
+    let x = x.clamp(-10.0, 10.0);
+    let e = exp2(x * (2.0 * std::f32::consts::LOG2_E));
+    1.0 - 2.0 / (1.0 + e)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tanh_fine_is_close() {
+        for i in -2_000..=2_000 {
+            let x = i as f32 / 150.0;
+            assert!((tanh_fine(x) - x.tanh()).abs() < 2e-6, "{x}");
+        }
+    }
 
     #[test]
     fn exp2_is_close() {

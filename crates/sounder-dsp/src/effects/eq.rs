@@ -137,6 +137,12 @@ pub fn response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
 }
 
 impl Device for Eq {
+    fn at_rest(&self) -> bool {
+        // The filters decay to silence: the engine skips blocks only after
+        // silence longer than the latency of the device.
+        true
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         if self.ramps.set(index, value) && index == OUTPUT {
             self.output = db_to_gain(self.ramps.get(OUTPUT));

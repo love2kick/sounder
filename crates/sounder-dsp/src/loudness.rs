@@ -190,7 +190,7 @@ impl TruePeak {
     /// Add a sample and give the largest absolute value of the interpolated
     /// samples, about [`TRUE_PEAK_DELAY`] frames before it.
     fn interpolate(&mut self, sample: f32, phases: &[[f32; PHASE_TAPS]; OVERSAMPLING]) -> f32 {
-        self.position = (self.position + 1) % PHASE_TAPS;
+        self.position = crate::delay::wrap_next(self.position, PHASE_TAPS);
         self.history[self.position] = sample;
         self.history[self.position + PHASE_TAPS] = sample;
         // The newest sample is last in the window.

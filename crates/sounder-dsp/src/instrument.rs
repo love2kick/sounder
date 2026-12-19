@@ -82,6 +82,13 @@ pub trait Instrument: Device {
         let _ = (kind, value);
     }
 
+    /// Tell if the instrument can skip blocks while it makes no sound: no
+    /// free-running part (a mono LFO, a clock) changes its sound later. The
+    /// default is `true`.
+    fn can_sleep(&self) -> bool {
+        true
+    }
+
     /// The number of voices that make sound now. The default is 0: the
     /// instrument does not tell it (for example a plugin).
     fn active_voices(&self) -> usize {

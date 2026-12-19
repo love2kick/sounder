@@ -12,36 +12,75 @@ pub const TAPS: usize = 31;
 /// The delay of one up and down pass, in frames at the base rate.
 pub const LATENCY: usize = TAPS / 2;
 
-/// One FIR filter with its history.
+/// The number of taps with an even index: the only taps of a half-band filter
+/// that are not zero, besides the center tap.
+const EVEN: usize = TAPS.div_ceil(2);
+
+/// The center tap is at an odd index `2 * CENTER_DELAY + 1`: it reads the
+/// sample `CENTER_DELAY` frames back at the base rate.
+const CENTER_DELAY: usize = TAPS / 4;
+
+/// A history of the last `N` samples, newest first, without a wrap.
 ///
-/// The history holds each sample two times, [`TAPS`] apart, so the last
-/// [`TAPS`] samples are always one slice without a wrap.
+/// Each sample is stored two times, `N` apart, so the last `N` samples are
+/// always one slice.
 #[derive(Debug, Clone, Copy)]
-struct Fir {
-    history: [f32; 2 * TAPS],
+struct History<const N: usize> {
+    samples: [[f32; N]; 2],
     position: usize,
 }
 
-impl Fir {
+impl<const N: usize> History<N> {
+    const EMPTY: Self = Self {
+        samples: [[0.0; N]; 2],
+        position: 0,
+    };
+
     fn push(&mut self, sample: f32) {
-        self.position = (self.position + 1) % TAPS;
-        self.history[self.position] = sample;
-        self.history[self.position + TAPS] = sample;
+        self.position = if self.position == 0 {
+            N - 1
+        } else {
+            self.position - 1
+        };
+        let flat = self.samples.as_flattened_mut();
+        flat[self.position] = sample;
+        flat[self.position + N] = sample;
     }
 
-    fn output(&self, taps: &[f32; TAPS]) -> f32 {
-        // The slice has the oldest sample first: tap `TAPS - 1` goes with it.
-        let window = &self.history[self.position + 1..=self.position + TAPS];
-        taps.iter().rev().zip(window).map(|(tap, x)| tap * x).sum()
+    /// Give the last `N` samples: index 0 is the newest.
+    fn last(&self) -> &[f32] {
+        &self.samples.as_flattened()[self.position..self.position + N]
     }
 }
 
+/// Give the dot product of the even taps with a history, newest sample first.
+#[inline(always)]
+fn even_sum(even: &[f32; EVEN], newest_first: &[f32]) -> f32 {
+    // Four partial sums: the compiler can keep them in one vector register.
+    let mut sums = [0.0_f32; 4];
+    for (k, (tap, x)) in even.iter().zip(newest_first).enumerate() {
+        sums[k % 4] += tap * x;
+    }
+    (sums[0] + sums[1]) + (sums[2] + sums[3])
+}
+
 /// A two times oversampler for one channel.
+///
+/// The filter is a half-band filter: each second tap is zero, except the
+/// center tap. The polyphase form computes only the taps that are not zero:
+/// 33 products for each input sample instead of 93.
 #[derive(Debug, Clone, Copy)]
 pub struct Oversampler2x {
-    taps: [f32; TAPS],
-    up: Fir,
-    down: Fir,
+    /// The taps with an even index, `taps[2 * j]`.
+    even: [f32; EVEN],
+    /// The center tap.
+    center: f32,
+    /// The inputs at the base rate, times 2 for the zero stuffing.
+    input: History<EVEN>,
+    /// The results of the part for the even samples at the doubled rate.
+    first: History<{ CENTER_DELAY + 1 }>,
+    /// The results of the part for the odd samples at the doubled rate.
+    second: History<EVEN>,
 }
 
 impl Default for Oversampler2x {
@@ -68,17 +107,16 @@ impl Oversampler2x {
             *tap = sinc * window;
         }
         let sum: f32 = taps.iter().sum();
-        for tap in &mut taps {
-            *tap /= sum;
+        let mut even = [0.0; EVEN];
+        for (j, tap) in even.iter_mut().enumerate() {
+            *tap = taps[2 * j] / sum;
         }
-        let empty = Fir {
-            history: [0.0; 2 * TAPS],
-            position: 0,
-        };
         Self {
-            taps,
-            up: empty,
-            down: empty,
+            even,
+            center: taps[TAPS / 2] / sum,
+            input: History::EMPTY,
+            first: History::EMPTY,
+            second: History::EMPTY,
         }
     }
 
@@ -86,20 +124,23 @@ impl Oversampler2x {
     ///
     /// The output is [`LATENCY`] frames late.
     pub fn process(&mut self, input: f32, mut part: impl FnMut(f32) -> f32) -> f32 {
-        // Zero stuffing halves the level: the factor 2 brings it back.
-        self.up.push(2.0 * input);
-        let first = part(self.up.output(&self.taps));
-        self.up.push(0.0);
-        let second = part(self.up.output(&self.taps));
-        self.down.push(first);
-        self.down.push(second);
-        self.down.output(&self.taps)
+        // Zero stuffing halves the level: the factor 2 brings it back. The
+        // stuffed zeros meet only the odd taps, so the even sample of the
+        // doubled rate needs the even taps and the odd sample only the center tap.
+        self.input.push(2.0 * input);
+        let inputs = self.input.last();
+        let first = part(even_sum(&self.even, inputs));
+        let second = part(self.center * inputs[CENTER_DELAY]);
+        self.first.push(first);
+        self.second.push(second);
+        even_sum(&self.even, self.second.last()) + self.center * self.first.last()[CENTER_DELAY]
     }
 
     /// Clear the history.
     pub fn reset(&mut self) {
-        self.up.history = [0.0; 2 * TAPS];
-        self.down.history = [0.0; 2 * TAPS];
+        self.input = History::EMPTY;
+        self.first = History::EMPTY;
+        self.second = History::EMPTY;
     }
 }
 
@@ -126,6 +167,55 @@ mod tests {
             let gain = gain_at(frequency);
             assert!((gain - 1.0).abs() < 0.03, "{frequency} Hz: {gain}");
         }
+    }
+
+    /// The direct form of the filter with all taps: the reference for the polyphase form.
+    fn direct(input: &[f32], part: impl Fn(f32) -> f32) -> Vec<f32> {
+        let center = (TAPS / 2) as f32;
+        let mut taps = [0.0_f64; TAPS];
+        for (i, tap) in taps.iter_mut().enumerate() {
+            let x = i as f64 - center as f64;
+            let sinc = if x == 0.0 {
+                0.5
+            } else {
+                (std::f64::consts::PI * x * 0.5).sin() / (std::f64::consts::PI * x)
+            };
+            let w = 2.0 * std::f64::consts::PI * i as f64 / (TAPS - 1) as f64;
+            *tap = sinc * (0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos());
+        }
+        let sum: f64 = taps.iter().sum();
+        let fir = |history: &[f64], m: usize| -> f64 {
+            (0..TAPS)
+                .filter(|k| *k <= m)
+                .map(|k| taps[k] / sum * history[m - k])
+                .sum()
+        };
+        let up: Vec<f64> = input
+            .iter()
+            .flat_map(|x| [2.0 * f64::from(*x), 0.0])
+            .collect();
+        let shaped: Vec<f64> = (0..up.len())
+            .map(|m| f64::from(part(fir(&up, m) as f32)))
+            .collect();
+        (0..input.len())
+            .map(|n| fir(&shaped, 2 * n + 1) as f32)
+            .collect()
+    }
+
+    #[test]
+    fn polyphase_form_gives_the_direct_filter() {
+        let input: Vec<f32> = (0..2_000)
+            .map(|i| 0.8 * (2.0 * PI * 3_100.0 * i as f32 / RATE).sin())
+            .collect();
+        let clip = |x: f32| (4.0 * x).tanh();
+        let mut over = Oversampler2x::new();
+        let fast: Vec<f32> = input.iter().map(|x| over.process(*x, clip)).collect();
+        let slow = direct(&input, clip);
+        let error = fast
+            .iter()
+            .zip(&slow)
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(error < 2e-6, "{error}");
     }
 
     #[test]

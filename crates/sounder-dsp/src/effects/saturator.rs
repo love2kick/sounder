@@ -8,6 +8,7 @@
 use sounder_core::level::db_to_gain;
 
 use super::{Ramps, mix};
+use crate::approx;
 use crate::delay::DelayLine;
 use crate::device::Device;
 use crate::oversample::{self, Oversampler2x};
@@ -37,17 +38,27 @@ pub static PARAMS: [ParamInfo; 4] = [
 fn shape(curve: usize, x: f32) -> f32 {
     match curve {
         0 => x / (1.0 + x.abs()),
-        1 => x.tanh(),
+        1 => approx::tanh_fine(x),
         2 => x.clamp(-1.0, 1.0),
         // A sine fold: the peaks fold back instead of a clip.
         _ => (x * std::f32::consts::FRAC_PI_2).sin(),
     }
 }
 
+/// Give the drive and the output as gains.
+fn gains(ramps: &Ramps<4>) -> (f32, f32) {
+    (db_to_gain(ramps.get(DRIVE)), db_to_gain(ramps.get(OUTPUT)))
+}
+
 /// The saturator.
 #[derive(Debug, Clone)]
 pub struct Saturator {
     ramps: Ramps<4>,
+    /// The drive and the output as gains, made again when a parameter moves.
+    gains: (f32, f32),
+    /// Tells that each input so far had the same left and right sample: only
+    /// the left oversampler runs (see [`Overdrive`](super::overdrive::Overdrive)).
+    mono: bool,
     oversamplers: [Oversampler2x; 2],
     dry: DelayLine,
 }
@@ -55,8 +66,11 @@ pub struct Saturator {
 impl Saturator {
     /// Make a saturator for a sample rate in Hz with the parameter values `params`.
     pub fn new(rate: f32, params: &[f32]) -> Self {
+        let ramps = Ramps::new(&PARAMS, params, rate);
         Self {
-            ramps: Ramps::new(&PARAMS, params, rate),
+            gains: gains(&ramps),
+            mono: true,
+            ramps,
             oversamplers: [Oversampler2x::new(); 2],
             dry: DelayLine::new(LATENCY as usize),
         }
@@ -64,19 +78,36 @@ impl Saturator {
 }
 
 impl Device for Saturator {
+    fn at_rest(&self) -> bool {
+        // The filters decay to silence: the engine skips blocks only after
+        // silence longer than the latency of the device.
+        true
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        self.ramps.advance();
-        let drive = db_to_gain(self.ramps.get(DRIVE));
-        let output = db_to_gain(self.ramps.get(OUTPUT));
-        let curve = self.ramps.get(CURVE) as usize;
-        let mut wet = [left, right];
-        for (sample, oversampler) in wet.iter_mut().zip(&mut self.oversamplers) {
-            *sample = oversampler.process(*sample, |x| shape(curve, x * drive)) * output;
+        if self.ramps.advance() {
+            self.gains = gains(&self.ramps);
         }
+        let (drive, output) = self.gains;
+        let curve = self.ramps.get(CURVE) as usize;
+        if self.mono && left != right {
+            self.mono = false;
+            self.oversamplers[1] = self.oversamplers[0];
+        }
+        let wet = if self.mono {
+            let sample = self.oversamplers[0].process(left, |x| shape(curve, x * drive)) * output;
+            [sample, sample]
+        } else {
+            let mut wet = [left, right];
+            for (sample, oversampler) in wet.iter_mut().zip(&mut self.oversamplers) {
+                *sample = oversampler.process(*sample, |x| shape(curve, x * drive)) * output;
+            }
+            wet
+        };
         let dry = self.dry.process(left, right);
         mix(dry, (wet[0], wet[1]), self.ramps.get(MIX))
     }
@@ -87,6 +118,7 @@ impl Device for Saturator {
 
     fn reset(&mut self) {
         self.oversamplers = [Oversampler2x::new(); 2];
+        self.mono = true;
         self.dry = DelayLine::new(LATENCY as usize);
     }
 }
@@ -148,5 +180,19 @@ mod tests {
         let out = run(&[(DRIVE, 0.0), (CURVE, 1.0)], 1_000.0, 0.01);
         let level = magnitude(&out[4_800..], 1_000.0, RATE);
         assert!((level - 0.01).abs() < 0.000_5, "{level}");
+    }
+
+    /// A mono input runs one oversampler with the samples of two.
+    #[test]
+    fn a_mono_input_gives_the_samples_of_the_two_channel_path() {
+        let params = defaults(&PARAMS);
+        let mut mono = Saturator::new(RATE, &params);
+        let mut stereo = Saturator::new(RATE, &params);
+        for n in 0..4_800 {
+            let x = 0.7 * (std::f32::consts::TAU * 330.0 * n as f32 / RATE).sin();
+            let (left, right) = mono.process(x, x);
+            assert_eq!(left, right);
+            assert_eq!(left, stereo.process(x, 0.1).0, "frame {n}");
+        }
     }
 }

@@ -43,6 +43,15 @@ pub trait Device: Send {
         }
     }
 
+    /// Tell if the device is at rest: silence in gives silence out, and no
+    /// state moves on in silence (no LFO, no envelope that still recovers, no
+    /// echo that waits in a delay line). Then the engine can skip blocks of a
+    /// silent track while the song plays, with the same sound. The default is
+    /// `false`.
+    fn at_rest(&self) -> bool {
+        false
+    }
+
     /// The delay of the output in frames. The engine compensates it.
     ///
     /// The value must not change after the device is made: a change of the

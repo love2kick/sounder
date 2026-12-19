@@ -608,3 +608,41 @@ fn control_blocks_keep_the_sound() {
         assert!(ratio < 0.05, "difference {ratio}");
     }
 }
+
+#[test]
+fn the_reverb_sleeps_after_its_tail_and_wakes_for_a_note() {
+    let mut synth = synth(&[(REVERB_ON, 1.0), (AMP_ENV + RELEASE, 0.05)]);
+    synth.note_on(60, 100);
+    for _ in 0..4_800 {
+        synth.next_frame();
+    }
+    synth.note_off(60);
+    // The tail rings out: it has sound for a while after the release.
+    let tail: Vec<f32> = (0..48_000).map(|_| synth.next_frame().0).collect();
+    assert!(peak(&tail[4_800..9_600]) > 1e-4);
+    assert!(!synth.can_sleep());
+    // Long after the tail (under -140 dBFS) the effects sleep: exact silence,
+    // and the track can sleep.
+    for _ in 0..20 * 48_000 {
+        synth.next_frame();
+    }
+    assert!(synth.can_sleep());
+    assert_eq!(synth.next_frame(), (0.0, 0.0));
+    synth.note_on(64, 100);
+    assert!(!synth.can_sleep());
+    let woke: Vec<f32> = (0..2_400).map(|_| synth.next_frame().0).collect();
+    assert!(peak(&woke) > 0.05);
+}
+
+#[test]
+fn voices_after_a_steal_play_in_order_with_the_live_mask() {
+    // More notes than voices: the stolen voices start after their fast
+    // release, and each note plays.
+    let mut synth = synth(&[(POLYPHONY, 1.0)]);
+    for note in 0..6 {
+        synth.note_on(60 + note, 100);
+        let out: Vec<f32> = (0..2_400).map(|_| synth.next_frame().0).collect();
+        assert!(peak(&out[1_200..]) > 0.05, "note {note}");
+    }
+    assert!(synth.active_voices() <= 2);
+}

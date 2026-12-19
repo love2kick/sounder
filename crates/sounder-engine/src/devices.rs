@@ -463,6 +463,15 @@ impl DeviceChain {
         })
     }
 
+    /// Tell if each device of the chain is at rest (see [`Device::at_rest`]):
+    /// a skip of silent blocks while the song plays changes no sound.
+    pub(crate) fn at_rest(&self) -> bool {
+        self.nodes.iter().all(|node| match &node.device {
+            Processor::Device(device) => device.at_rest(),
+            Processor::Rack(_) => false,
+        })
+    }
+
     /// Process a block of frames in place through all devices.
     ///
     /// Each device processes all frames before the next device starts. The

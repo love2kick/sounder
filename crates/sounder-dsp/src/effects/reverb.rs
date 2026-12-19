@@ -5,6 +5,7 @@
 //! which gives the stereo width.
 
 use super::{FractionalDelay, Ramps, flush_tiny, mix};
+use crate::delay::wrap_next;
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
 
@@ -72,7 +73,7 @@ impl Comb {
         // A long tail decays into subnormal numbers, which are slow: flush them to 0.
         self.filter = flush_tiny(output * (1.0 - damping) + self.filter * damping);
         self.buffer[self.index] = flush_tiny(input + self.filter * feedback);
-        self.index = (self.index + 1) % self.buffer.len();
+        self.index = wrap_next(self.index, self.buffer.len());
         output
     }
 
@@ -101,7 +102,7 @@ impl Allpass {
         let delayed = self.buffer[self.index];
         let output = delayed - input;
         self.buffer[self.index] = flush_tiny(input + delayed * ALLPASS_FEEDBACK);
-        self.index = (self.index + 1) % self.buffer.len();
+        self.index = wrap_next(self.index, self.buffer.len());
         output
     }
 

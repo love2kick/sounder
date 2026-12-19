@@ -8,6 +8,7 @@
 use sounder_core::level::db_to_gain;
 
 use super::{OnePole, Ramps, mix};
+use crate::approx;
 use crate::delay::DelayLine;
 use crate::device::Device;
 use crate::filter::{Svf, SvfCoefficients};
@@ -64,6 +65,11 @@ pub struct Overdrive {
     channels: [Channel; 2],
     coefficients: [SvfCoefficients; 3],
     dc: f32,
+    /// The drive and the output as gains, made again when a parameter moves.
+    gains: (f32, f32),
+    /// Tells that each input so far had the same left and right sample: the
+    /// right channel state is then the left one, and only the left one runs.
+    mono: bool,
     dry: DelayLine,
 }
 
@@ -76,6 +82,8 @@ impl Overdrive {
             channels: [Channel::default(); 2],
             coefficients: [SvfCoefficients::new(1_000.0, 2.0, rate); 3],
             dc: OnePole::coefficient(DC_CUTOFF, rate),
+            gains: (1.0, 1.0),
+            mono: true,
             dry: DelayLine::new(LATENCY as usize),
         };
         device.update_filters();
@@ -90,15 +98,26 @@ impl Overdrive {
             make(self.ramps.get(HIGH)),
             make(self.ramps.get(TONE)),
         ];
+        self.gains = (
+            db_to_gain(self.ramps.get(DRIVE)),
+            db_to_gain(self.ramps.get(OUTPUT)),
+        );
     }
 }
 
 /// Give the asymmetric curve of a sample. Silence gives 0.
 fn curve(x: f32) -> f32 {
-    (x + BIAS).tanh() - BIAS.tanh()
+    // The same approximation for the offset, so silence stays exact silence.
+    approx::tanh_fine(x + BIAS) - approx::tanh_fine(BIAS)
 }
 
 impl Device for Overdrive {
+    fn at_rest(&self) -> bool {
+        // The filters decay to silence: the engine skips blocks only after
+        // silence longer than the latency of the device.
+        true
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }
@@ -107,19 +126,31 @@ impl Device for Overdrive {
         if self.ramps.advance() {
             self.update_filters();
         }
-        let drive = db_to_gain(self.ramps.get(DRIVE));
-        let output = db_to_gain(self.ramps.get(OUTPUT));
+        let (drive, output) = self.gains;
         let [low, high, tone] = self.coefficients;
-        let mut wet = [left, right];
-        for (sample, channel) in wet.iter_mut().zip(&mut self.channels) {
-            let band = channel.low_cut.process_with(*sample, &low).high;
+        let dc = self.dc;
+        let run = |channel: &mut Channel, sample: f32| {
+            let band = channel.low_cut.process_with(sample, &low).high;
             let band = channel.high_cut.process_with(band, &high).low;
             let driven = channel.oversampler.process(band, |x| curve(x * drive));
-            let driven = channel.dc.high(driven, self.dc);
-            *sample = channel.tone.process_with(driven, &tone).low * output;
+            let driven = channel.dc.high(driven, dc);
+            channel.tone.process_with(driven, &tone).low * output
+        };
+        if self.mono && left != right {
+            // The first stereo input: the right state starts as a copy of the left one.
+            self.mono = false;
+            self.channels[1] = self.channels[0];
         }
+        let wet = if self.mono {
+            // A mono input (most synth tracks): both channels give the same samples.
+            let sample = run(&mut self.channels[0], left);
+            (sample, sample)
+        } else {
+            let [first, second] = &mut self.channels;
+            (run(first, left), run(second, right))
+        };
         let dry = self.dry.process(left, right);
-        mix(dry, (wet[0], wet[1]), self.ramps.get(MIX))
+        mix(dry, wet, self.ramps.get(MIX))
     }
 
     fn latency(&self) -> u32 {
@@ -128,6 +159,7 @@ impl Device for Overdrive {
 
     fn reset(&mut self) {
         self.channels = [Channel::default(); 2];
+        self.mono = true;
         self.dry = DelayLine::new(LATENCY as usize);
     }
 }
@@ -152,6 +184,27 @@ mod tests {
                 device.process(x, x).0
             })
             .collect()
+    }
+
+    /// A mono input runs one channel: the left output must be the same as
+    /// with a different right input, where both channels run.
+    #[test]
+    fn a_mono_input_gives_the_samples_of_the_two_channel_path() {
+        let params = defaults(&PARAMS);
+        let mut mono = Overdrive::new(RATE, &params);
+        let mut stereo = Overdrive::new(RATE, &params);
+        for n in 0..9_600 {
+            let x = 0.6 * (std::f32::consts::TAU * 220.0 * n as f32 / RATE).sin();
+            let (left, right) = mono.process(x, x);
+            assert_eq!(left, right);
+            assert_eq!(left, stereo.process(x, -0.5 * x).0, "frame {n}");
+        }
+        // The first stereo input: the right channel goes on from the left state.
+        for n in 0..100 {
+            let x = 0.01 * n as f32;
+            let (left, _) = mono.process(x, -x);
+            assert_eq!(left, stereo.process(x, 0.5).0, "stereo frame {n}");
+        }
     }
 
     #[test]

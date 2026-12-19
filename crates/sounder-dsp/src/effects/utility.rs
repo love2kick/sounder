@@ -37,6 +37,12 @@ impl Utility {
 }
 
 impl Device for Utility {
+    fn at_rest(&self) -> bool {
+        // The filters decay to silence: the engine skips blocks only after
+        // silence longer than the latency of the device.
+        true
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }

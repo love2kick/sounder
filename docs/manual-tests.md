@@ -1722,6 +1722,31 @@ was not on a sample.
 
 Result: date ____ · pass / fail · note ____
 
+### A-017 Playback cost of a MIDI song
+
+Source: phase 92 (D93).
+
+Done by: automatic in part. `a_track_that_sleeps_between_clips_sounds_the_same`,
+`a_mono_input_gives_the_samples_of_the_two_channel_path`,
+`polyphase_form_gives_the_direct_filter` and
+`the_reverb_sleeps_after_its_tail_and_wakes_for_a_note` check that the sound stays the
+same. A person checks the load on a real audio device and listens.
+
+1. Open `tbm/tbm.sounder` on the normal audio device. Show the Arrangement view.
+2. Play the song from bar 1 to the end. Read the CPU of Sounder in `top` (all threads
+   together) in the intro, in a drop and in the break.
+3. Read the status bar: "CPU x % · workers n × y %".
+4. Listen to the drops and the break: the drive of the kick, the bass and the shout,
+   the reverb tails of the clap, the lead and the drone, the first note after the
+   break.
+
+Expected: in step 2 Sounder uses about half of the CPU of phase 91 (the program measured
+40 to 51 % of a core for the process with `alsa:null`, phase 91 measured 87 to 96 %),
+and the intro and the break cost less than a drop. In step 4 the sound is the same as
+before: no click when a track starts after a silence, no cut reverb tail.
+
+Result: date ____ · pass / fail · note ____
+
 ### L-023 True-peak limiter
 
 Source: phase 87.

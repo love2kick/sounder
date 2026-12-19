@@ -37,7 +37,7 @@ use crate::approx;
 use crate::device::Device;
 use crate::effects::{Ramps, chorus, echo, reverb};
 use crate::envelope::Adsr;
-use crate::filter::{Formant, Ladder, StackedSvf, SvfTap};
+use crate::filter::{Formant, Ladder, LadderCoefficients, StackedSvf, SvfTap};
 use crate::glide::Glide;
 use crate::instrument::{self, Expression, Instrument, NoteState, Voice, velocity_gain};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -49,6 +49,9 @@ use crate::{Chorus, Echo, Reverb};
 
 /// The number of voices.
 pub const VOICES: usize = 32;
+
+// The live voices are the bits of a `u32`.
+const _: () = assert!(VOICES <= 32);
 
 /// The number of oscillators of a voice.
 pub const OSCILLATORS: usize = 3;
@@ -67,6 +70,15 @@ pub const CONTROL_FRAMES: u32 = 16;
 
 /// The gain of one voice before the volume. It leaves headroom for chords.
 const VOICE_GAIN: f32 = 0.25;
+
+/// The level under which the output with no voice counts as silence (-140 dBFS).
+const QUIET_LEVEL: f32 = 1e-7;
+
+/// The quiet time after which the effects with no voice sleep, in seconds.
+const QUIET_SECONDS: f32 = 0.2;
+
+/// The quiet time with the echo on: longer than the longest echo time (4 s).
+const QUIET_SECONDS_ECHO: f32 = 4.5;
 
 /// The phase change of oscillator 2 for a full FM amount and a full oscillator 1 signal, in cycles.
 const FM_DEPTH: f32 = 2.0;
@@ -774,6 +786,9 @@ struct FilterFrame {
     /// The rate of one filter step: the sample rate, or twice it with oversampling.
     rate: f32,
     oversample: bool,
+    /// The coefficients of the ladder, made once for each control block (the
+    /// default for the other kinds).
+    ladder: LadderCoefficients,
 }
 
 impl FilterChannel {
@@ -801,7 +816,7 @@ impl FilterChannel {
     fn step(&mut self, input: f32, f: &FilterFrame) -> f32 {
         match f.kind {
             FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
-            FilterKind::Ladder => self.ladder.process(input, f.cutoff, f.resonance, f.rate),
+            FilterKind::Ladder => self.ladder.process_with(input, &f.ladder),
             FilterKind::Formant => {
                 // The cutoff on its log scale from 20 Hz to 20 kHz is the vowel.
                 let vowel = (f.cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2();
@@ -1201,6 +1216,11 @@ pub struct Synth2 {
     dirty: bool,
     /// Tells that no voice sounds and no voice waits: `next_frame` skips the voices.
     voices_idle: bool,
+    /// One bit for each voice that sounds or waits for its start: the voice
+    /// loops of `next_frame` visit only these voices, in index order.
+    live: u32,
+    /// The frames in a row with no voice and an output under [`QUIET_LEVEL`].
+    quiet_frames: u32,
     matrix: Matrix,
     /// The modulation of the current voice, for each parameter.
     mods: [f32; PARAM_COUNT],
@@ -1341,6 +1361,8 @@ impl Synth2 {
             spans,
             dirty: false,
             voices_idle: false,
+            live: 0,
+            quiet_frames: 0,
         };
         for index in DRIVE_ON..=REVERB_MIX {
             synth.update_effect(index);
@@ -1996,6 +2018,11 @@ impl SynthVoice {
                     (cutoff * approx::exp2(octaves)).clamp(20.0, 20_000.0),
                 );
             }
+            let ladder = if kind == FilterKind::Ladder {
+                LadderCoefficients::new(cache.1, resonance, frame.filter_rate)
+            } else {
+                LadderCoefficients::default()
+            };
             let f = FilterFrame {
                 kind,
                 cutoff: cache.1,
@@ -2003,6 +2030,7 @@ impl SynthVoice {
                 drive,
                 rate: frame.filter_rate,
                 oversample: frame.oversample,
+                ladder,
             };
             let key = (f.cutoff, f.resonance, f.rate);
             if self.filter_cache[filter] != key {
@@ -2166,6 +2194,22 @@ fn unison_weights(copies: usize, blend: f32) -> [f32; MAX_UNISON] {
 }
 
 impl Instrument for Synth2 {
+    fn can_sleep(&self) -> bool {
+        let effects_on = [CHORUS_ON, DELAY_ON, REVERB_ON]
+            .iter()
+            .any(|on| self.base[*on] > 0.0);
+        // The effects must sleep too (see `voices_off`): a reverb or an echo
+        // can hold sound in its delay lines while the output is quiet.
+        let quiet =
+            self.voices_idle && (!effects_on || self.quiet_frames as f32 >= self.sleep_after());
+        // A mono LFO runs on in silence: a skipped block would move its phase.
+        quiet
+            && ![LFO1, LFO2]
+                .iter()
+                .enumerate()
+                .any(|(i, lfo)| self.matrix.used[SRC_LFO1 + i] && self.base[lfo + LFO_MODE] >= 2.0)
+    }
+
     fn active_voices(&self) -> usize {
         self.voices.iter().filter(|v| !v.state.is_free()).count()
     }
@@ -2177,6 +2221,13 @@ impl Instrument for Synth2 {
         } else {
             self.poly_note_on(pitch, velocity);
         }
+        // A note start can wake any voice: find the live voices again.
+        self.live = self
+            .voices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| !v.state.amp.is_idle() || v.state.pending.is_some())
+            .fold(0, |mask, (index, _)| mask | 1 << index);
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -2265,8 +2316,12 @@ impl Instrument for Synth2 {
         if self.voices_idle {
             return self.voices_off();
         }
+        self.quiet_frames = 0;
         // Start the notes of stolen voices after their fast release.
-        for index in 0..VOICES {
+        let mut waiting = self.live;
+        while waiting != 0 {
+            let index = waiting.trailing_zeros() as usize;
+            waiting &= waiting - 1;
             let voice = &mut self.voices[index];
             let waits = voice.state.pending.is_some();
             instrument::start_pending(voice);
@@ -2306,26 +2361,56 @@ impl Instrument for Synth2 {
             control_frames: self.control_frames,
         };
         let (mut left, mut right) = (0.0, 0.0);
-        let mut sounding = false;
-        for voice in &mut self.voices {
+        let mut live = 0;
+        let mut visit = self.live;
+        while visit != 0 {
+            let index = visit.trailing_zeros() as usize;
+            visit &= visit - 1;
+            let voice = &mut self.voices[index];
             if voice.state.amp.is_idle() {
-                sounding |= voice.state.pending.is_some();
+                if voice.state.pending.is_some() {
+                    live |= 1 << index;
+                }
                 continue;
             }
-            sounding = true;
+            live |= 1 << index;
             let (l, r) = voice.render(&frame, &mut self.mods);
             left += l;
             right += r;
         }
-        self.voices_idle = !sounding;
+        self.live = live;
+        self.voices_idle = live == 0;
         self.output(left, right)
     }
 }
 
 impl Synth2 {
+    /// The number of quiet frames with no voice after which the effects sleep.
+    fn sleep_after(&self) -> f32 {
+        if self.base[DELAY_ON] > 0.0 {
+            // An echo can be quiet between two repeats: wait longer than the longest delay.
+            QUIET_SECONDS_ECHO * self.sample_rate
+        } else {
+            QUIET_SECONDS * self.sample_rate
+        }
+    }
+
     /// Finish a frame with no voice: the same steps as `next_frame` after the voices.
+    ///
+    /// When the tails of the effects are under [`QUIET_LEVEL`] for long enough, the
+    /// effects sleep: the frame is silence and costs only the transport step.
     fn voices_off(&mut self) -> (f32, f32) {
-        self.output(0.0, 0.0)
+        if self.quiet_frames as f32 >= self.sleep_after() {
+            self.transport = self.transport.advanced(1);
+            return (0.0, 0.0);
+        }
+        let (left, right) = self.output(0.0, 0.0);
+        if left.abs() < QUIET_LEVEL && right.abs() < QUIET_LEVEL {
+            self.quiet_frames += 1;
+        } else {
+            self.quiet_frames = 0;
+        }
+        (left, right)
     }
 
     /// Finish a frame from the sum of the voices: the transport step, the

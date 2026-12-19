@@ -64,7 +64,7 @@ pub use effects::utility::Utility;
 pub use effects::vocoder::Vocoder;
 pub use envelope::Adsr;
 pub use external::ExternalInstrument;
-pub use filter::{Ladder, StackedSvf, Svf, SvfCoefficients, SvfOutput, SvfTap};
+pub use filter::{Ladder, LadderCoefficients, StackedSvf, Svf, SvfCoefficients, SvfOutput, SvfTap};
 pub use instrument::Instrument;
 pub use lfo::{Lfo, LfoShape};
 pub use limiter::{DEFAULT_CEILING, Limiter};

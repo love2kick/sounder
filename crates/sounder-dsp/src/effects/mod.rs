@@ -143,7 +143,7 @@ impl FractionalDelay {
     /// Write one frame.
     pub(crate) fn write(&mut self, left: f32, right: f32) {
         self.buffer[self.write] = (left, right);
-        self.write = (self.write + 1) % self.buffer.len();
+        self.write = crate::delay::wrap_next(self.write, self.buffer.len());
     }
 
     /// Fill the line with silence.

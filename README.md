@@ -643,6 +643,33 @@ Phase 83 made big projects (64 tracks, 64 × 16 slots, 200 clips) like the demo:
   view.
 - **The undo history** drops its oldest step from a deque.
 
+Phase 92 made the playback of MIDI tracks cheaper (the TBM song with 9
+Synth version 2 tracks: about half of the audio work):
+
+- **Silent tracks sleep while the song plays.** A track that gave only
+  silence skips the block when the play reaches no clip of the track in that
+  block, no automation lane, session clip or recording input is on the track,
+  its instrument can sleep (`Instrument::can_sleep`: no mono LFO, the effects
+  of the synth are quiet) and each device is at rest (`Device::at_rest`: the
+  EQ, the filter, the drive, the saturator and the utility, and a compressor
+  with no gain reduction). A device with a free-running part (an LFO, the
+  sample clock of Redux, an echo in a delay line) keeps the track awake. The
+  sound is the same within 1e-6 (-120 dB): a sleep keeps only states under
+  -140 dBFS and a gain reduction under 1e-5 dB.
+- **Only the live voices.** Synth version 2 keeps a bit for each voice that
+  sounds or waits for its start, and the frame loop visits only these voices.
+  It visited all 32 voices two times in each frame before.
+- **The effects of the synth sleep.** With no voice, the chorus, the echo and
+  the reverb of the synth stop after 0.2 s of silence under -140 dBFS (4.5 s
+  with the echo on, longer than the longest echo).
+- **The ladder filter** makes its coefficients once for each control block
+  (`LadderCoefficients`), not for each sample.
+- **The oversampler** of the drive effects uses the polyphase form of its
+  half-band filter: 33 products for each sample instead of 93. The drive and
+  the saturator use `approx::tanh_fine` (error under 2e-6), keep their gains
+  until a value moves, and run one channel for a mono input.
+- **Ring buffers** go to the next index with a compare instead of `%`.
+
 ### Real-time priority
 
 `sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,
