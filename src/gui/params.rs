@@ -500,7 +500,15 @@ where
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
         let name = short_name(info.name, section);
-        let mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
+        let mut mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
+        if ceiling_is_true_peak(self.infos, self.values, index) {
+            // The limiter in the true-peak mode: the ceiling is a true peak.
+            mark = if mark.is_empty() {
+                "dBTP".to_owned()
+            } else {
+                format!("dBTP {mark}")
+            };
+        }
         let response = ui
             .add_enabled_ui(enabled, |ui| {
                 if info.steps.is_empty() {
@@ -921,6 +929,17 @@ fn learn_mark(controller: &Controller, target: LearnTarget) -> String {
         (Some(cc), Some(key)) => format!("{cc} · {key}"),
         (cc, key) => cc.or(key).unwrap_or_default(),
     }
+}
+
+/// Tell if the parameter `index` is the ceiling of a device with a "True
+/// peak" switch that is on (the limiter in the true-peak mode).
+fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
+    infos.get(index).is_some_and(|i| i.name == "Ceiling")
+        && infos
+            .iter()
+            .position(|i| i.name == "True peak")
+            .and_then(|t| values.get(t))
+            .is_some_and(|v| *v >= 0.5)
 }
 
 /// Tell if parameter `index` has no effect with the current `values`.

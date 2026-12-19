@@ -338,7 +338,10 @@ fn chain_strip(
                     device.name()
                 ));
             if response.drag_started() {
-                response.dnd_set_drag_payload(DeviceDrag(device.id));
+                if controller.agent_changed_device(device.id) {
+            super::agents::paint_mark(ui.painter(), response.rect.expand2(eframe::egui::vec2(10.0, 4.0)));
+        }
+        response.dnd_set_drag_payload(DeviceDrag(device.id));
             }
             if response.clicked() {
                 panel.selected = Some(Selected::Device(device.id));

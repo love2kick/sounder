@@ -149,6 +149,7 @@ impl Controller {
     /// Record an undo step before an edit. Fast edits with the same `merge` key give one step.
     pub(super) fn checkpoint(&mut self, label: &str, merge: Option<&str>) {
         self.history.record(label, merge, &self.project);
+        self.person_edit();
         // The edit after the checkpoint is a change for the unsaved mark,
         // also through a method of the model that does not count it. The
         // undo step keeps the revision before the edit.

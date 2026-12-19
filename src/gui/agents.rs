@@ -58,6 +58,18 @@ pub struct Polled {
     pub view: Option<View>,
 }
 
+/// The color of the agent mark.
+pub const MARK_COLOR: Color32 = Color32::from_rgb(170, 120, 255);
+
+/// Paint the agent mark at the top right corner of `rect`: a small violet dot
+/// on a track, a clip or a device that an agent changed since the last edit
+/// of the person.
+pub fn paint_mark(painter: &egui::Painter, rect: egui::Rect) {
+    let center = egui::pos2(rect.right() - 5.0, rect.top() + 5.0);
+    painter.circle_filled(center, 3.5, MARK_COLOR);
+    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, Color32::BLACK));
+}
+
 impl AgentsUi {
     /// Make the state for the allowed folders of the settings.
     pub fn new(settings: &Settings) -> Self {
@@ -170,6 +182,16 @@ impl AgentsUi {
             _ if self.agent.connected() => Color32::LIGHT_GREEN,
             _ => ui.visuals().weak_text_color(),
         };
+        let renders = self.agent.renders_running();
+        if renders > 0 {
+            super::status_spinner(ui);
+            ui.label(format!("Agent renders… {renders}")).hint(
+                "An agent renders a copy of the project on a thread with a low priority. \
+                 Your playback does not wait for it.",
+            );
+            // The render ends on its thread: look again soon.
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
         if ui
             .selectable_label(self.show_panel, egui::RichText::new(text).color(color))
             .hint("An AI agent uses Sounder through the MCP server. Click to see its last actions (Ctrl+Shift+G).")

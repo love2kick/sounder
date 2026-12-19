@@ -100,7 +100,7 @@ pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32
 pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     match kind {
         DeviceKind::Compressor => index == compressor::LOOKAHEAD,
-        DeviceKind::Limiter => index == limiter::LOOKAHEAD,
+        DeviceKind::Limiter => index == limiter::LOOKAHEAD || index == limiter::TRUE_PEAK,
         DeviceKind::Convolution => index == convolution::SPACE,
         _ => false,
     }

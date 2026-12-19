@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -43,8 +44,16 @@ const LOG_LINES: usize = 20;
 /// The longest tail of a render in seconds.
 const MAX_TAIL_SECONDS: f64 = 10.0;
 
-/// The folder for renders in the project folder.
+/// The folder for the files of agents in the project folder: renders,
+/// images and previews stay apart from the files of the person.
+pub const AGENT_FOLDER: &str = "Agent";
+
+/// The folder for renders in the agent folder.
 const RENDER_FOLDER: &str = "Renders";
+
+/// The answer when an agent wants the transport while the person plays.
+pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does not take the \
+    transport then. Wait for the stop, or ask the person.";
 
 /// The most render files that stay in a render folder. Before a render,
 /// Sounder removes the oldest files of earlier renders.
@@ -98,6 +107,11 @@ pub struct Agent {
     client: Option<String>,
     /// Tells if the user blocks new tool calls.
     paused: bool,
+    /// Tells if a person can play in the window: then the agent does not
+    /// take the transport while the person plays.
+    person: bool,
+    /// The number of agent renders that run now.
+    rendering: Arc<AtomicUsize>,
 }
 
 impl Agent {
@@ -112,7 +126,21 @@ impl Agent {
             renders: 0,
             client: None,
             paused: false,
+            person: true,
+            rendering: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Tell the agent that no person works in a window (`--mcp`): the agent
+    /// can take the transport at any time.
+    pub fn without_person(mut self) -> Self {
+        self.person = false;
+        self
+    }
+
+    /// The number of agent renders that run now.
+    pub fn renders_running(&self) -> usize {
+        self.rendering.load(Ordering::Relaxed)
     }
 
     /// Set the folders that the user allows.
@@ -182,6 +210,7 @@ impl Agent {
         }
         let depth = controller.history_depth();
         let mark = controller.history_mark();
+        let prints = controller.begin_agent_edit();
         let Call {
             tool,
             args,
@@ -193,9 +222,16 @@ impl Agent {
             // The render answers from its worker thread.
             match self.render(controller, args, progress) {
                 Ok(task) => {
+                    controller.end_agent_edit(&prints);
+                    let rendering = Arc::clone(&self.rendering);
+                    rendering.fetch_add(1, Ordering::Relaxed);
                     thread::spawn(move || {
+                        // An agent render must not slow the playback of the person.
+                        lower_this_thread();
+                        let answer = Answer::of(task());
+                        rendering.fetch_sub(1, Ordering::Relaxed);
                         // The agent is gone if the receiver is gone: no answer is needed.
-                        let _ = reply.send(Answer::of(task()));
+                        let _ = reply.send(answer);
                     });
                     self.add_log(&tool, Ok(()), None);
                     return Handled {
@@ -205,9 +241,13 @@ impl Agent {
                 }
                 Err(message) => Err(message),
             }
+        } else if self.person && takes_transport(&tool, &args) && controller.person_has_transport()
+        {
+            Err(PERSON_PLAYS.to_owned())
         } else {
             self.run(controller, &tool, args)
         };
+        controller.end_agent_edit(&prints);
         controller.squash_history(depth, &format!("Agent: {tool}"));
         let notices = controller.take_notices();
         let changed = (controller.history_depth() > depth).then_some(mark);
@@ -472,7 +512,7 @@ impl Agent {
         };
         check_render_length(c, range, content, tail)?;
         let dir = match c.project_path().and_then(Path::parent) {
-            Some(folder) => folder.join(RENDER_FOLDER),
+            Some(folder) => folder.join(AGENT_FOLDER).join(RENDER_FOLDER),
             None => agent_dir().join(RENDER_FOLDER),
         };
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
@@ -530,6 +570,9 @@ impl Agent {
         let Some(mut command) = console::parse(line)? else {
             return Ok(None);
         };
+        if self.person && console_takes_transport(&command) && c.person_has_transport() {
+            return Err(PERSON_PLAYS.into());
+        }
         match &command {
             ConsoleCommand::Quit => return Err("Agents cannot stop Sounder.".into()),
             ConsoleCommand::Rescan => {
@@ -543,6 +586,45 @@ impl Agent {
             *path = self.path(c, &path.to_string_lossy())?;
         }
         Ok(Some(command))
+    }
+}
+
+/// Tell if a tool call starts, stops or moves the transport.
+fn takes_transport(tool: &str, args: &Map<String, Value>) -> bool {
+    match tool {
+        "launch" | "stop_clips" => true,
+        "transport" => {
+            args.get("action").is_some_and(|v| !v.is_null())
+                || args.get("bar").is_some_and(|v| !v.is_null())
+        }
+        _ => false,
+    }
+}
+
+/// Tell if a console command starts, stops or moves the transport.
+fn console_takes_transport(command: &ConsoleCommand) -> bool {
+    matches!(
+        command,
+        ConsoleCommand::Play
+            | ConsoleCommand::Stop
+            | ConsoleCommand::Goto(_)
+            | ConsoleCommand::ArrangementRecord(_)
+            | ConsoleCommand::LaunchSlot(..)
+            | ConsoleCommand::LaunchScene(_)
+            | ConsoleCommand::StopClip(_)
+            | ConsoleCommand::BackToArrangement
+            | ConsoleCommand::RecordSlot(..)
+    )
+}
+
+/// Give the thread that runs now a lower priority than the window and the
+/// audio (a nice value of 10 on Linux). Other systems keep the priority.
+fn lower_this_thread() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `setpriority` with the ID of the calling thread changes only
+    // the nice value of this thread. A failure leaves the priority as it is.
+    unsafe {
+        let _ = libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, 10);
     }
 }
 
@@ -2330,6 +2412,124 @@ mod tests {
             0.0,
         );
         assert!(result.is_err(), "1024 bars at 120 BPM are 2048 s");
+    }
+
+    #[test]
+    fn an_agent_does_not_take_the_transport_while_the_person_plays() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        // The person starts the play in the window.
+        c.play();
+        c.set_playing_for_tests(true);
+        for (tool, args) in [
+            ("transport", json!({ "action": "stop" })),
+            ("transport", json!({ "bar": 5 })),
+            ("stop_clips", json!({})),
+            ("console", json!({ "line": "stop" })),
+            ("console", json!({ "line": "goto 3" })),
+        ] {
+            let answer = call(&mut agent, &mut c, tool, args);
+            assert!(
+                matches!(&answer, Answer::Error(e) if e == PERSON_PLAYS),
+                "{tool}: {answer:?}"
+            );
+        }
+        // A tempo change does not take the transport.
+        let answer = call(&mut agent, &mut c, "transport", json!({ "tempo": 128.0 }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        // After the stop of the person, the agent can play.
+        c.set_playing_for_tests(false);
+        let answer = call(&mut agent, &mut c, "transport", json!({ "action": "play" }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        // The agent owns its own play and can stop it.
+        c.set_playing_for_tests(true);
+        let answer = call(&mut agent, &mut c, "transport", json!({ "action": "stop" }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_agent_render_thread_has_a_low_priority() {
+        let nice = std::thread::spawn(|| {
+            lower_this_thread();
+            // SAFETY: `getpriority` reads the nice value of the calling thread.
+            unsafe { libc::getpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t) }
+        })
+        .join()
+        .unwrap();
+        assert!(nice >= 10, "nice {nice}");
+    }
+
+    #[test]
+    fn without_a_person_the_agent_takes_the_transport() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default()).without_person();
+        c.play();
+        c.set_playing_for_tests(true);
+        let answer = call(&mut agent, &mut c, "transport", json!({ "action": "stop" }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    }
+
+    #[test]
+    fn agent_calls_mark_what_they_change() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let answer = call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        let track = c.project().tracks()[0].id;
+        assert!(c.agent_changed_track(track));
+        call(
+            &mut agent,
+            &mut c,
+            "clip_create",
+            json!({ "track": track.0, "bar": 1 }),
+        );
+        let clip = c.project().tracks()[0].clips[0].id;
+        assert!(c.agent_changed_clip(clip));
+        // A read changes nothing and keeps the marks.
+        call(&mut agent, &mut c, "project_info", json!({}));
+        assert!(c.agent_changed_clip(clip));
+        // An edit of the person clears the marks.
+        c.rename_track(track, "Mine").unwrap();
+        assert!(!c.agent_changed_track(track));
+        assert!(!c.agent_changed_clip(clip));
+    }
+
+    #[test]
+    fn an_agent_render_goes_to_the_agent_folder_and_changes_nothing_in_the_window() {
+        let dir = std::env::temp_dir().join(format!("sounder-agent-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let track = c.project().tracks()[0].id;
+        c.set_channel(ChannelTarget::Track(track), ChannelParam::Solo(true))
+            .unwrap();
+        c.save_project(Some(dir.join("song.sounder"))).unwrap();
+        let depth = c.history_depth();
+        let position = c.settings().position;
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "1-1", "tail_seconds": 0 }),
+        );
+        let Answer::Json(value) = answer else {
+            panic!("{answer:?}");
+        };
+        let file = value["files"][0]["file"].as_str().unwrap().to_owned();
+        assert!(
+            Path::new(&file).starts_with(dir.join(AGENT_FOLDER).join(RENDER_FOLDER)),
+            "{file}"
+        );
+        // The render works on a copy: no undo step, the solo and the play
+        // position of the person stay.
+        assert_eq!(c.history_depth(), depth);
+        assert!(c.project().track(track).unwrap().channel.solo);
+        assert_eq!(c.settings().position, position);
+        assert_eq!(agent.renders_running(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -31,7 +31,7 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
     let (calls, receiver) = mpsc::channel();
     let server = SounderServer::new(calls, std::sync::Arc::new(|| {}));
     let server_thread = start_server(server)?;
-    let mut agent = Agent::new(roots);
+    let mut agent = Agent::new(roots).without_person();
     tracing::info!("MCP server ready on the standard input and output");
     loop {
         match receiver.recv_timeout(TICK) {

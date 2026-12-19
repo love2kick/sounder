@@ -50,7 +50,7 @@ const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["M
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
 
 const LIMITER: Layout = &[
-    ("Level", &["Gain", "Ceiling"]),
+    ("Level", &["Gain", "Ceiling", "True peak"]),
     ("Time", &["Release", "Lookahead"]),
 ];
 

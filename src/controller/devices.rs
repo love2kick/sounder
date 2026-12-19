@@ -515,6 +515,16 @@ impl Controller {
             .get(index)
             .ok_or_else(|| format!("The {} has no parameter {}.", device.name(), index + 1))?;
         let value = info.clamp(value);
+        if device.plugin.is_none() && device.params.len() <= index {
+            // A device of an older project has fewer parameters: the new ones
+            // start at their default values.
+            let all = model_params(device);
+            let missing: Vec<f32> = all[device.params.len()..]
+                .iter()
+                .map(|i| i.default)
+                .collect();
+            device.params.extend(missing);
+        }
         if let Some(stored) = device.params.get_mut(index) {
             *stored = value;
         }

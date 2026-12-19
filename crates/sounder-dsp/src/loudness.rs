@@ -198,6 +198,42 @@ impl TruePeak {
     }
 }
 
+/// The true peak of a stereo signal: 4 times oversampled peaks of both channels.
+///
+/// The limiter uses it to keep the true peak under its ceiling. The
+/// interpolated values belong to the samples [`TRUE_PEAK_DELAY`] frames
+/// before the newest sample.
+#[derive(Debug, Clone)]
+pub(crate) struct StereoTruePeak {
+    peaks: [TruePeak; 2],
+    phases: [[f32; PHASE_TAPS]; OVERSAMPLING],
+}
+
+/// The delay in frames of the peaks of [`StereoTruePeak`]: the half length
+/// of the interpolation filter.
+pub(crate) const TRUE_PEAK_DELAY: usize = PHASE_TAPS / 2;
+
+impl StereoTruePeak {
+    /// Make a detector with an empty history.
+    pub(crate) fn new() -> Self {
+        Self {
+            peaks: [TruePeak::new(); 2],
+            phases: interpolation_phases(),
+        }
+    }
+
+    /// Give the largest true peak of both channels around the newest frames.
+    pub(crate) fn process(&mut self, left: f32, right: f32) -> f32 {
+        let left = self.peaks[0].process(left, &self.phases);
+        left.max(self.peaks[1].process(right, &self.phases))
+    }
+
+    /// Forget the history.
+    pub(crate) fn reset(&mut self) {
+        self.peaks = [TruePeak::new(); 2];
+    }
+}
+
 /// Give the polyphase taps of the 4 times interpolation filter: a windowed
 /// sinc low-pass at the base Nyquist frequency, with a gain of 4.
 fn interpolation_phases() -> [[f32; PHASE_TAPS]; OVERSAMPLING] {

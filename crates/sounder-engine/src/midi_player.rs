@@ -68,6 +68,17 @@ pub(crate) struct MidiPlayer {
     seed: u64,
 }
 
+/// Tell if the timeline `offset` from the clip start (in ticks) is in the
+/// first frame of the clip: the clip start is in the step from the last frame.
+fn in_first_frame(offset: f64, samples_per_tick: f64) -> bool {
+    let ticks_per_frame = if samples_per_tick > 0.0 {
+        1.0 / samples_per_tick
+    } else {
+        0.0
+    };
+    offset < ticks_per_frame - EPSILON
+}
+
 impl MidiPlayer {
     /// Make a player for `clip` at `start` ticks on the timeline, for `region` ticks.
     pub(crate) fn new(clip: Arc<MidiClip>, start: f64, region: f64) -> Self {
@@ -240,6 +251,9 @@ impl MidiPlayer {
             self.generation = None;
             return;
         }
+        // The clip start is in the last frame when the clip starts inside
+        // the frame step: the play enters the clip, it does not jump into it.
+        let enters = in_first_frame(offset, transport.samples_per_tick);
         // The position in the content: the clip start plays the content at `self.offset`.
         let offset = offset.max(0.0) + self.offset;
         let (pass, position) = self.clip.loop_position(offset);
@@ -259,7 +273,13 @@ impl MidiPlayer {
             self.generation = Some(transport.generation);
             self.playing = true;
             self.pass = pass;
-            let first = (position - transport.read_ahead).max(pass_start);
+            // A play that enters the clip keeps the notes at its start: the
+            // clip start is rarely on a frame (D89).
+            let first = if enters {
+                self.offset.min(position)
+            } else {
+                (position - transport.read_ahead).max(pass_start)
+            };
             self.cursor = self
                 .clip
                 .notes()
@@ -518,6 +538,32 @@ mod tests {
                 (1_600, off(64))
             ]
         );
+    }
+
+    #[test]
+    fn a_clip_that_starts_between_two_frames_plays_its_first_note() {
+        // D89: at 25 samples a tick, tick 40.01 is between samples 1000 and
+        // 1001. The note at the clip start plays at the first frame after it:
+        // it must not count as a note before a jump.
+        for start in [40.01, 40.5, 40.99] {
+            let mut player =
+                MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), start, f64::INFINITY);
+            let mut t = transport();
+            t.play();
+            let events = run(&mut player, &mut t, 1_600);
+            let frame = (start * 25.0_f64).ceil() as usize;
+            assert_eq!(events.first(), Some(&(frame, on(60, 100))), "start {start}");
+        }
+    }
+
+    #[test]
+    fn a_launch_between_two_frames_plays_the_first_note() {
+        let mut player = MidiPlayer::new(clip(&[(0.0, 10.0, 60)], 960.0, false), 0.0, 0.0);
+        let mut t = transport();
+        t.play();
+        player.launch(40.3, f64::INFINITY);
+        let events = run(&mut player, &mut t, 1_600);
+        assert_eq!(events.first(), Some(&(1_008, on(60, 100))));
     }
 
     #[test]

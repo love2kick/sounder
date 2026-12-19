@@ -2532,6 +2532,9 @@ fn track_headers(
             0.0,
             menus::track_color(track, index),
         );
+        if controller.agent_changed_track(track.id) {
+            super::agents::paint_mark(ui.painter(), row.intersect(column));
+        }
         let off_arrangement = controller
             .lane_status(track.id)
             .is_some_and(|lane| !lane.arrangement);
@@ -2765,6 +2768,9 @@ fn clip_block(
         color.gamma_multiply(0.75)
     };
     painter.rect_filled(rect, 3.0, fill);
+    if controller.agent_changed_clip(clip.id) {
+        super::agents::paint_mark(&painter, rect);
+    }
     let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 15.0));
     painter.rect_filled(title, 3.0, color);
     draw_content(

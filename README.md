@@ -936,6 +936,19 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    `initialize` request with the token over plain TCP ("Test connection").
    Tokens come from `/dev/urandom` on Unix and from `getrandom` (MIT or
    Apache-2.0) on other systems.
+8. The agent stays out of the way of the person (`controller::agent_marks`):
+   - `Agent::handle` wraps each call in `begin_agent_edit` and
+     `end_agent_edit`. A fingerprint (a hash of the debug text) of each track,
+     clip and device before and after the call gives the agent marks. The
+     window paints a violet dot on them (`gui::agents::paint_mark`). The next
+     checkpoint of the person clears the marks.
+   - `Controller::play` notes the owner of the play. While the person plays
+     or records, the tools and console commands that start, stop or move the
+     transport or launch clips get the answer `PERSON_PLAYS`. `--mcp` makes
+     the agent with `Agent::without_person`: no guard there.
+   - A render goes to `Agent/Renders` in the project folder. It renders a copy
+     of the project on its own thread with the nice value 10 (Linux), and
+     `Agent::renders_running` gives the count for the status bar.
 
 ### Plugin host
 

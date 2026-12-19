@@ -346,7 +346,10 @@ const RANDOM: &[Preset] = &[
 const LIMITER: &[Preset] = &[
     ("Init", &[]),
     ("Loud", &[("Gain", 6.0), ("Ceiling", -0.3)]),
-    ("Safe master", &[("Ceiling", -1.0), ("Release", 0.1)]),
+    (
+        "Safe master",
+        &[("Ceiling", -1.0), ("Release", 0.1), ("True peak", 1.0)],
+    ),
 ];
 
 /// The presets of the glue compressor.
@@ -940,7 +943,11 @@ fn rack_presets() -> Vec<PluginPreset> {
                             ("High ratio", 1.5),
                         ],
                     ),
-                    device(4, DeviceKind::Limiter, &[("Ceiling", -1.0)]),
+                    device(
+                        4,
+                        DeviceKind::Limiter,
+                        &[("Ceiling", -1.0), ("True peak", 1.0)],
+                    ),
                     device(5, DeviceKind::Loudness, &[("Target", -14.0)]),
                 ],
                 Zone::FULL,

@@ -1674,6 +1674,42 @@ tails after the arrangement end are cut.
 
 Result: date ____ · pass / fail · note ____
 
+### A-016 Export and freeze of a late MIDI clip
+
+Source: phase 87 (D89).
+
+Done by: automatic in part. `a_late_midi_clip_plays_its_first_note_at_each_tempo` and
+the player tests `a_clip_that_starts_between_two_frames_plays_its_first_note` and
+`a_launch_between_two_frames_plays_the_first_note` check the renders. A person
+listens.
+
+1. Make a new project at 140 BPM. Add a MIDI track with Synth.
+2. Put a one-bar clip with one note at its start at bar 5. No clip at bar 1.
+3. Export the mix. Freeze the track.
+4. Play the frozen track from bar 1.
+
+Expected: the export and the frozen track have the note at bar 5. Before phase 87 the
+note was lost in an export, a freeze or a play with no read-ahead, when the clip start
+was not on a sample.
+
+Result: date ____ · pass / fail · note ____
+
+### L-023 True-peak limiter
+
+Source: phase 87.
+
+Done by: automatic in part. `the_true_peak_mode_keeps_the_true_peak_under_the_ceiling`
+checks a sine at a quarter of the sample rate and a square wave. A person listens.
+
+1. Open a copy of `tbm/tbm.sounder`. On the master limiter set **True peak** to On.
+   The ceiling shows "dBTP".
+2. Export the mix. Read the true peak of the export in the export window.
+
+Expected: the true peak of the export is at or under the ceiling. The sound has no new
+distortion. The latency of the limiter is 6 frames longer.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard
@@ -2013,6 +2049,32 @@ Done by: a person.
 Expected: the window changes like after a click, a drag and the keys of a person. The
 Arrangement view shows, the EQ goes to the end of the chain of track 1, and the palette
 shows the mixer commands. The agent log in the agent panel has one line for each tool.
+
+Result: date ____ · pass / fail · note ____
+
+### G-007 Agent rules in the window
+
+Source: phase 87.
+
+Done by: automatic in part. `an_agent_does_not_take_the_transport_while_the_person_plays`,
+`agent_calls_mark_what_they_change`,
+`an_agent_render_goes_to_the_agent_folder_and_changes_nothing_in_the_window` and
+`an_agent_render_thread_has_a_low_priority` check the rules. A person checks the
+window.
+
+1. Do steps 1 and 2 of G-002. Save the project in a folder.
+2. Ask the agent to add a track with a clip and an EQ.
+3. Look at the track header, the clip and the EQ box. Then rename any track.
+4. Press Space to play. Ask the agent to stop the transport.
+5. Ask the agent to render the song while it plays.
+
+Expected:
+- Step 3: a violet dot marks the new track, the clip and the EQ. After your rename the
+  dots go away.
+- Step 4: the agent gets the answer "The person plays or records now" and the play
+  goes on.
+- Step 5: the status bar shows "Agent renders… 1". The play does not stutter, and the
+  render goes to `Agent/Renders` in the project folder.
 
 Result: date ____ · pass / fail · note ____
 

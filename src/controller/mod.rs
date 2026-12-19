@@ -31,6 +31,7 @@ use sounder_plugin::{Catalog, PluginHost};
 use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
+mod agent_marks;
 mod automation;
 mod browser;
 mod clipboard;
@@ -229,6 +230,12 @@ pub struct Controller {
     tempo_tools: control::TempoTools,
     /// The undo and redo history of the project.
     history: History,
+    /// The tracks, clips and devices that an agent changed (see `agent_marks`).
+    agent_marks: agent_marks::AgentMarks,
+    /// Tells if a tool call of an agent runs now.
+    agent_editing: bool,
+    /// Who started the transport.
+    play_owner: agent_marks::PlayOwner,
     /// The name of the last preset that each plugin loaded or saved.
     preset_names: HashMap<sounder_plugin::Owner, String>,
     /// The automated plugin values that the VST3 controllers have, by owner and
@@ -283,6 +290,9 @@ impl Controller {
             wake: sounder_core::wake::Wake::new(),
             tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
+            agent_marks: agent_marks::AgentMarks::default(),
+            agent_editing: false,
+            play_owner: agent_marks::PlayOwner::Person,
             midi: MidiIo::new(),
             record: midi_record::RecordState::default(),
             clock: routing::ClockState::default(),
@@ -622,6 +632,7 @@ impl Controller {
 
     /// Start to play from the current position.
     pub fn play(&mut self) {
+        self.note_play_owner();
         self.send(Command::Play);
     }
 

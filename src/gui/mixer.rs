@@ -275,6 +275,10 @@ fn track_strip(
     strip(ui, |ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(STRIP_WIDTH, 4.0), Sense::hover());
         ui.painter().rect_filled(bar, 0.0, view.color);
+        if controller.agent_changed_track(track.id) {
+            let corner = bar.with_max_y(bar.top() + 10.0);
+            super::agents::paint_mark(ui.painter(), corner);
+        }
         let hover = track
             .file()
             .map_or_else(|| track.name.clone(), |f| f.display().to_string());

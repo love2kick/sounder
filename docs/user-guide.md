@@ -1915,7 +1915,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
 | Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix. Side-chain. |
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
-| Limiter    | Gain, ceiling, release, lookahead. No sample goes above the ceiling. The lookahead is the latency of the device. |
+| Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
@@ -3539,8 +3539,11 @@ check", "explain the project").
   that you allow. A path with `..` is refused. Settings → Agents lists the
   allowed folders: type a path and click "Allow", or click "Allow the browser
   folders". Click ✕ to remove a folder.
-- Renders go to `Renders` in the project folder, or to `agent/Renders` in the
-  data folder for a project without a file. Before a new render, Sounder
+- Renders go to `Agent/Renders` in the project folder, or to `agent/Renders` in
+  the data folder for a project without a file. They render a copy of the
+  project on a thread with a low priority: your play does not wait, and the
+  solo, mute, selection and play position do not change. The status bar shows
+  "Agent renders… N" while they run. Before a new render, Sounder
   removes the oldest render files (`render-….wav`) of agents, so at most 20
   stay. Other files in the folder do not change.
 - A render is at most 10 minutes long, also the sum of all session clips. A
@@ -3559,6 +3562,16 @@ check", "explain the project").
 - A render sends a progress message about 4 times each second when the agent
   asks for progress. When the agent cancels a render, the render stops and
   removes its file that is not complete.
+
+### The agent and your work
+
+- A violet dot marks each track, clip and device that an agent changed. The dots
+  go away at your next edit.
+- While you play or record, an agent cannot start, stop or move the transport,
+  and cannot launch or stop clips. It gets the answer "The person plays or
+  records now" and waits or asks you. A play that the agent started, the agent
+  can stop. With `sounder --mcp` (no window) the agent can always use the
+  transport.
 
 ### Test Sounder with Claude Code
 
