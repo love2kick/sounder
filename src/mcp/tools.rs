@@ -1244,7 +1244,7 @@ const ANSWER_FIELDS: [(&str, &str); 41] = [
     ),
     (
         "analyze_file",
-        "`file`, `analysis` (`peak_dbfs`, `rms_dbfs`, `loudness_lufs`, `bands`, `under_100hz_percent`, `tempo_bpm`, `pitch_note`), `detail`, `pictures`",
+        "`file`, `analysis` (`peak_dbfs`, `rms_dbfs`, `loudness_lufs`, `bands`, `under_100hz_percent`, `tempo_bpm`, `tempo_candidates`, `pitch_note`), `detail`, `pictures`",
     ),
     (
         "render_diff",
@@ -1272,7 +1272,7 @@ const ANSWER_FIELDS: [(&str, &str); 41] = [
     ),
     (
         "music_check",
-        "`key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`, `audio` (`key`, `compared_bars`, `differing_bars`, `differences` (list of `bar`, `midi`, `audio`, `text`), `parts` (list of `part`, `fit_percent`, `shift_semitones`, `text`), `bars` (list of `bar`, `midi`, `audio`, `agree`), `table`)",
+        "`key` (`name`, `correlation`, `best_fit`), `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`, `audio` (`key`, `compared_bars`, `differing_bars`, `differences` (list of `bar`, `midi`, `audio`, `text`), `parts` (list of `part`, `fit_percent`, `shift_semitones`, `text`), `bars` (list of `bar`, `midi`, `audio`, `agree`), `table`)",
     ),
     (
         "pattern_view",
@@ -1530,7 +1530,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RenderArgs>(
             "render",
-            "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `views` picks the pictures (`spectrogram`, `loudness`, `low_end`: 20-300 Hz with note names to tell the kick from the bass, `stem_panel`: one small spectrogram per track on one time axis, to see which track sits where in time and frequency), `stems` adds one analysis for each track and return track, `track` renders one track alone. The spectrograms have a dB color scale (0 dB is a full-scale sine). The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo (`tempo_bpm`, and `tempo_candidates`: the detected tempo and its half or double; with a project tempo that fits a candidate, `tempo_bpm` is that candidate) and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `views` picks the pictures (`spectrogram`, `loudness`, `low_end`: 20-300 Hz with note names to tell the kick from the bass, `stem_panel`: one small spectrogram per track on one time axis, to see which track sits where in time and frequency), `stems` adds one analysis for each track and return track, `track` renders one track alone. The spectrograms have a dB color scale (0 dB is a full-scale sine). The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
         ),
         tool::<AnalyzeArgs>(
             "analyze_file",
@@ -1542,7 +1542,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<VariantsArgs>(
             "render_variants",
-            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache.",
+            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant).",
         ),
         tool::<MixAuditArgs>(
             "mix_audit",
@@ -1550,7 +1550,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RhythmArgs>(
             "rhythm_check",
-            "Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms: \"the beat drags\"), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time: \"the snare has no punch\"), flams (two notes or two parts under 15 ms apart), and the side-chain depth of each ducked track in each bar. The project does not change.",
+            "Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms: \"the beat drags\"), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time: \"the snare has no punch\"), flams (two notes or two parts under 15 ms apart; parts whose notes start together are a layer, not a flam; a written 1/32 note or roll counts from its note), and the side-chain depth of each ducked track in each bar. The project does not change.",
         ),
         tool::<RepetitionArgs>(
             "repetition_check",
@@ -1562,7 +1562,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<MusicCheckArgs>(
             "music_check",
-            "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. `audio` (default true) also renders each pitched MIDI track alone and gives the chord of each bar and the key from the audio (a chroma without overtones) next to the chords of the notes, the bars where they differ (\"bar 19: the MIDI says C# major, the audio sounds like D# major\") and each part that sounds shifted from its notes (a preset with another pitch). `audio: false` reads only the notes. The project does not change.",
+            "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. `audio` (default true) also renders each pitched MIDI track alone and gives the chord of each bar and the key from the audio (a chroma without overtones) next to the chords of the notes, the bars where they differ (\"bar 19: the MIDI says C# major, the audio sounds like D# major\") and each part that sounds shifted from its notes (a preset with another pitch). A chord and its relative seventh chord with the same notes agree. The project scale is the key when it holds the notes and fits nearly as well as the best key (`best_fit`). `audio: false` reads only the notes. The project does not change.",
         ),
         tool::<PatternArgs>(
             "pattern_view",
@@ -1574,7 +1574,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<SoundCheckArgs>(
             "sound_check",
-            "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. When the harmonics fit the written note better than the detected pitch (a formant or a strong overtone), the note counts as written (`formant_notes`). A note with no single clear pitch (noise, an interval of two oscillators, an inharmonic sound) is not judged (`unclear_notes`): use `music_check` for the chords of its audio. The project does not change.",
+            "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. When the harmonics fit the written note better than the detected pitch (a formant or a strong overtone), the note counts as written (`formant_notes`). A note with no single clear pitch (noise, an interval of two oscillators, an inharmonic sound) is not judged (`unclear_notes`): use `music_check` for the chords of its audio. A detuned stack (a supersaw) with the written pitch class as its strongest counts as written (`pitch_class_notes`), without an octave check. The project does not change.",
         ),
         tool::<ReferenceArgs>(
             "reference_compare",
@@ -1650,7 +1650,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<ConsoleArgs>(
             "console",
-            "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
+            "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. `export` answers when the file is done, with progress messages. Gives the printed answer and the messages.",
         ),
     ]
 }

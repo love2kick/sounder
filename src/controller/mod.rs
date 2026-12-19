@@ -82,7 +82,7 @@ pub use mixing::{
 pub use modulation::is_bipolar;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
-pub use project::{Exporter, engine_settings, read_project, transport_file};
+pub use project::{Exporter, engine_settings, export_text, read_project, transport_file};
 pub use racks::ChainChange;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use surfaces::open_surface_index;
@@ -1292,8 +1292,10 @@ impl Controller {
         self.send(Command::SetLaunchQuantization(quantization));
     }
 
-    /// Fade out and stop the output. Thus the stop has no click.
+    /// Fade out and stop the output. Thus the stop has no click. A running
+    /// export stops first and removes its unfinished file (D104).
     pub fn shutdown(mut self) {
+        self.wait_export(true);
         // Stop the transport too: no new metronome click starts, and the last click ends.
         self.send(Command::SetVolume(0.0));
         if self.settings.playing {

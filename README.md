@@ -968,7 +968,16 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      `stem_panel` turns on the leaf stems, reduces the spectrogram of each
      stem to the columns of the panel (`hearing::Strip`, the loudest power
      of each cell) and draws them on the bar clock of the mix, with one
-     color scale for all stems.
+     color scale for all stems. The columns follow the frames of the mix: a
+     stem file that ends with its last sound does not stretch.
+   - `Analysis::tempo_candidates` holds the detected tempo and its half or
+     double. `render` and `analyze_file` set `tempo_bpm` to the candidate
+     within 4 % of the project tempo (`Analysis::fit_tempo`).
+   - A `console` call with `export` runs as a worker task: the answer comes
+     when the file is done. At the end of the session `--mcp` and the
+     console wait for a running export and for the agent renders, and
+     `Controller::shutdown` cancels an export of the window (the export
+     removes its unfinished file).
    - Stems: `Controller::stem_project` routes the other tracks into a muted
      group (their side-chain taps still work), keeps only the sends of the
      stem and removes the master effects. `Controller::stems_of(leaf)` gives
@@ -988,7 +997,12 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      of the peaks on the harmonics): when the harmonics of the written note
      fit better, the note counts as written (a formant). When the detected
      pitch does not fit the harmonics either, or the sound is noise, the
-     note has no clear pitch and is not judged. `reference_compare`
+     note has no clear pitch and is not judged. A detected pitch that is a
+     small ratio of the note (1/3, 4/3) counts as written when no strong
+     peak is a harmonic of it and not of the note or of the notes of the last
+     second (their releases). A note without a YIN pitch (a supersaw) counts
+     as written when its strongest pitch class is the written one. In the
+     three parts, a jump to a harmonic is not a pitch movement. `reference_compare`
      compares the third-octave curves with their mean from 250 Hz to 4 kHz
      at 0 dB and finds the key from a chroma (Krumhansl profiles).
    - `mcp::harmony` gives the chroma of the audio: the spectral peaks of
@@ -1000,8 +1014,12 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      render cache), finds the chord of each bar from the sum of the chromas
      (the bass from the lowest part that sounds) and compares it with the
      chord of the notes: the same root (and the same third when both have
-     one), or each tone of the audio chord is a pitch class of the notes. A
-     part sounds shifted when its chroma fits its notes moved by 1 to 6
+     one), or each tone of the audio chord is a pitch class of the notes, or
+     the chords share three tones and the notes play each tone of the audio
+     chord (A major and F# m7). The key of the notes and of the audio is the
+     project scale when that scale holds at least as much of the weight as
+     the best key and its correlation is at most 0.3 lower (`best_fit` gives
+     the best key). A part sounds shifted when its chroma fits its notes moved by 1 to 6
      semitones at 70 % or more (the mean cosine) and 15 points better than
      the notes as written.
    - `mcp::timbre` (`timbre_compare`) measures a track (its stem from the
@@ -1048,7 +1066,9 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      The offset of a hit is its time minus the nearest 1/16 step of the
      tempo map. The swing is the median offset of the odd steps against the
      even steps. A hit more than a quarter step from the median offset is off
-     the grid. The punch is the RMS level of the first 30 ms against the body
+     the grid, unless a note of the part starts there (a written 1/32 note or
+     roll). Two hits of two parts 3 to 15 ms apart are a flam, unless their
+     notes start together (a layer). The punch is the RMS level of the first 30 ms against the body
      (30 ms to 150 ms or the next hit). The side-chain depth is the level of
      a ducked track between two kicks against its level after a kick, for
      each bar. `masking` uses the same level function (`rhythm::ducks`).
@@ -1069,7 +1089,11 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      change can reach (the group, the feeders, the side-chain and input
      targets). Only these play in each try. The other tracks play from one
      render of their sum before the master (`controller::rest_project`), as
-     an audio clip in memory (`controller::live_project`).
+     an audio clip in memory (`controller::live_project`). A volume try
+     also moves the points of a volume automation lane by the same dB. The
+     note tells when a change cannot have an effect (a drum pad Decay with a
+     sustain of 100 %, a one-shot sample pad Release) and when no try sounds
+     different from the current state.
    - The render cache (`ears::render_cached`) keeps the renders of the stems
      and of the rest in `Agent/Cache` while Sounder runs. Its key is a hash of
      the project file text of the copy, the range and the tail. It keeps at

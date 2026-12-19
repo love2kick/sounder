@@ -46,6 +46,12 @@ pub fn run(mut controller: Controller) {
         controller.tick();
         print_notices(&mut controller);
     }
+    // The console input can close right after `export`: the file is done first (D104).
+    if controller.export_progress().is_some() {
+        say!("Waiting for the export to end.");
+        controller.wait_export(false);
+        print_notices(&mut controller);
+    }
     controller.shutdown();
 }
 

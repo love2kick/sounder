@@ -50,6 +50,12 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
         agent.tick(&controller);
         controller.tick();
     }
+    // The client can close the session right after an export or a render:
+    // they end first and leave no temporary file (D104).
+    controller.wait_export(false);
+    while agent.renders_running() > 0 {
+        thread::sleep(TICK);
+    }
     controller.shutdown();
     super::ears::clear_cache();
     match server_thread.join() {

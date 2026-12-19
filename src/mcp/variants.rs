@@ -17,8 +17,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::db_to_gain;
+use sounder_dsp::drums;
 use sounder_engine::{ChannelTarget, DeviceId, EngineSettings, TrackId};
-use sounder_model::{AutomationTarget, Project};
+use sounder_model::{AutomationPoint, AutomationTarget, Envelope, InstrumentKind, Project};
 use sounder_plugin::Owner;
 
 use super::agent::{
@@ -28,8 +29,8 @@ use super::agent::{
 use super::analysis::{self, Analysis};
 use super::audit::{self, Heard, band_power, heard, spread};
 use super::ears::{
-    Export, Pictures, Task, cache_folder, clock_at, diff_answer, folder, next_call, range_of,
-    rate_of, render_cached, request, run_exports, size_of, tail_of,
+    Export, NO_DIFFERENCE, Pictures, Task, cache_folder, clock_at, diff_answer, folder, next_call,
+    range_of, rate_of, render_cached, request, run_exports, size_of, tail_of,
 };
 use super::hearing::{self, Hearing};
 use super::pictures::Canvas;
@@ -38,6 +39,9 @@ use crate::controller::{
     Controller, Exporter, Stem, live_project, live_tracks, rest_project, stem_project,
 };
 use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
+
+/// The highest volume of a variant in dB.
+const MAX_VOLUME_DB: f32 = 6.0;
 
 /// The default height of each spectrogram of the variant picture.
 const PANEL_HEIGHT: u32 = 320;
@@ -87,9 +91,8 @@ pub fn render_variants(
          changed track in the mix against its loudness alone (see `mix_audit`)."
             .to_owned(),
     ];
-    if let Some(warning) = automation_warning(c, &args, track) {
-        notes.push(warning);
-    }
+    notes.extend(automation_warning(c, &args, track));
+    notes.extend(pad_warning(c, &args));
     let renders = folder(c, RENDER_FOLDER)?;
     remove_old_files(&renders, "variant-", ".wav", 2 * (variants.len() + 1));
     let job = Job {
@@ -231,13 +234,40 @@ fn variants_of(
                 .map(|value| {
                     let db = volume_db(value)?;
                     let mut project = c.project().clone();
-                    if let Some(channel) = project.channel_mut(ChannelTarget::Track(id)) {
-                        channel.volume = db_to_gain(db);
-                    }
+                    set_volume(&mut project, id, db);
                     Ok((format!("volume {db} dB"), project))
                 })
                 .collect::<Result<Variants, String>>()?;
             Ok((list, Some(id), format!("the volume of track {id}")))
+        }
+    }
+}
+
+/// Set the volume of track `id` in `project` to `db`. A volume automation
+/// lane of the track overrides the fader while the song plays: its points
+/// move by the same difference in dB (D99).
+fn set_volume(project: &mut Project, id: TrackId, db: f32) {
+    let Some(channel) = project.channel_mut(ChannelTarget::Track(id)) else {
+        return;
+    };
+    let factor = db_to_gain(db) / channel.volume.max(f32::MIN_POSITIVE);
+    channel.volume = db_to_gain(db);
+    let Some(track) = project.track_mut(id) else {
+        return;
+    };
+    let top = db_to_gain(MAX_VOLUME_DB);
+    for lane in &mut track.automation {
+        if lane.target == AutomationTarget::Volume {
+            let points = lane
+                .envelope
+                .points()
+                .iter()
+                .map(|p| AutomationPoint {
+                    value: (p.value * factor).min(top),
+                    ..*p
+                })
+                .collect();
+            lane.envelope = Envelope::new(points);
         }
     }
 }
@@ -255,7 +285,7 @@ fn volume_db(value: &Value) -> Result<f32, String> {
         _ => None,
     }
     .ok_or_else(|| format!("`{value}` is not a volume in dB."))?;
-    if (-70.0..=6.0).contains(&db) {
+    if (-70.0..=f64::from(MAX_VOLUME_DB)).contains(&db) {
         Ok(db as f32)
     } else {
         Err("The volume must be -70 to 6 dB.".into())
@@ -304,11 +334,59 @@ fn automation_warning(
         }
         _ => false,
     };
-    found.then(|| {
-        "The changed value has automation on the track: the automation sets it while the song \
-         plays, so the variants can sound the same."
-            .to_owned()
+    found.then(|| match args.change {
+        VariantChange::Volume => "The track has volume automation: each variant moves the \
+             automation points by the same difference in dB as the fader."
+            .to_owned(),
+        _ => "The changed value has automation on the track: the automation sets it while the \
+              song plays, so the variants can sound the same."
+            .to_owned(),
     })
+}
+
+/// Give a warning if the changed parameter is a drum pad parameter that has
+/// no effect in the current pad settings (D99): the decay of a sample pad
+/// with a sustain of 100 %, or the release of a one-shot sample pad.
+fn pad_warning(c: &Controller, args: &VariantsArgs) -> Option<String> {
+    if args.change != VariantChange::Param || args.device.is_some() {
+        return None;
+    }
+    let track = TrackId(args.track?);
+    let instrument = c.project().track(track)?.instrument.as_ref()?;
+    if instrument.kind != InstrumentKind::Drums {
+        return None;
+    }
+    let (infos, _) = params_of(c, ParamOwner::Instrument(track)).ok()?;
+    let index = param_index(infos, args.param.as_deref()?).ok()?;
+    let reason = pad_param_without_effect(&instrument.params, index)?;
+    Some(format!(
+        "{} has no effect: {reason} The variants sound the same.",
+        infos[index].name
+    ))
+}
+
+/// Give the reason why the drum machine parameter `index` has no effect
+/// with the values `params`, or `None` if it can have an effect.
+fn pad_param_without_effect(params: &[f32], index: usize) -> Option<&'static str> {
+    if index >= drums::VOLUME {
+        return None;
+    }
+    let base = index - index % drums::PAD_PARAMS;
+    let value = |param: usize| params.get(base + param).copied().unwrap_or_default();
+    // Voice step 0 is the sample. Mode step 0 is one-shot.
+    let sample = value(drums::VOICE).round() == 0.0;
+    let one_shot = value(drums::MODE).round() == 0.0;
+    match index - base {
+        drums::DECAY if sample && value(drums::SUSTAIN) >= 0.999 => Some(
+            "the pad plays a sample with a sustain of 100 %, so the level does not fall. \
+             Set a lower Sustain first.",
+        ),
+        drums::RELEASE if sample && one_shot => Some(
+            "the pad is one-shot and plays its sample to the end, with no release. Set the \
+             pad Mode to Gate first.",
+        ),
+        _ => None,
+    }
 }
 
 /// What the worker needs for the renders of the variants.
@@ -481,6 +559,19 @@ fn answer(rendered: &[Rendered], what: &str, range: &str, notes: &[String]) -> V
             value
         })
         .collect();
+    let mut notes = notes.to_vec();
+    let same = variants.iter().all(|v| {
+        v["vs_now"]["summary"]
+            .as_str()
+            .is_some_and(|t| t.starts_with(NO_DIFFERENCE))
+    });
+    if same {
+        notes.push(
+            "No variant differs audibly from the current state: the change has no effect in \
+             this range. Check the automation, the mode of the device and the range."
+                .to_owned(),
+        );
+    }
     json!({
         "range": range,
         "change": what,
@@ -521,4 +612,31 @@ fn summary(rendered: &[Rendered], what: &str, range: &str) -> String {
     }
     line.push_str(" The project did not change.");
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pad_decay_and_release_without_effect_are_found() {
+        let mut params = vec![0.0; drums::PARAM_COUNT];
+        let pad = 3 * drums::PAD_PARAMS;
+        // Pad 4 plays a sample, one-shot, with a sustain of 100 %.
+        params[pad + drums::SUSTAIN] = 1.0;
+        assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_some());
+        assert!(pad_param_without_effect(&params, pad + drums::RELEASE).is_some());
+        assert!(pad_param_without_effect(&params, pad + drums::CUTOFF).is_none());
+        assert!(pad_param_without_effect(&params, drums::VOLUME).is_none());
+        // A lower sustain and the gate mode give both an effect.
+        params[pad + drums::SUSTAIN] = 0.5;
+        params[pad + drums::MODE] = 1.0;
+        assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_none());
+        assert!(pad_param_without_effect(&params, pad + drums::RELEASE).is_none());
+        // A synthesized voice: the decay sets when the one-shot release starts.
+        params[pad + drums::VOICE] = 1.0;
+        params[pad + drums::SUSTAIN] = 1.0;
+        params[pad + drums::MODE] = 0.0;
+        assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_none());
+    }
 }

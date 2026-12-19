@@ -130,8 +130,9 @@ impl Controller {
     }
 
     /// Read a preset of the device of `owner` and give it with its values.
-    /// A plugin preset loads into the running plugin when `live`, else into
-    /// a temporary instance.
+    /// A plugin preset loads into the running plugin when `live` and the
+    /// plugin runs, else into a temporary instance. Without audio output no
+    /// plugin runs: the state goes into the model and the next graph loads it.
     fn preset_values(
         &mut self,
         owner: Owner,
@@ -156,7 +157,7 @@ impl Controller {
                 .builtin_params(owner)
                 .ok_or("The device does not exist.")?;
             presets::decode_values(params, state)?
-        } else if live {
+        } else if live && self.plugins.status(owner).is_some() {
             self.plugins
                 .load_preset_state(owner, state)
                 .map_err(|e| format!("Cannot load the preset: {e}."))?
@@ -440,5 +441,45 @@ mod tests {
         assert_eq!(file_safe("bank 01 E.PIANO 1"), "bank 01 E.PIANO 1");
         assert_eq!(file_safe("bank 02 A/B:C*?"), "bank 02 A-B-C--");
         assert_eq!(file_safe(" name.\u{7}"), "name");
+    }
+
+    #[test]
+    fn a_plugin_preset_loads_without_audio_output() {
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+        use sounder_plugin::catalog::{self, Scanner};
+
+        crate::controller::register_builtin_synths();
+        let empty = std::env::temp_dir().join(format!(
+            "sounder-test-preset-offline-{}",
+            std::process::id()
+        ));
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        for (id, preset) in [
+            (sounder_supernova::ID, "Acid Saw"),
+            (sounder_workstation::ID, "Bright Piano"),
+        ] {
+            let choice = InstrumentChoice::Plugin(id.into());
+            let track = controller
+                .add_track(NewTrack::Midi(Some(choice)), None)
+                .unwrap();
+            let owner = Owner::Instrument(track);
+            let before = controller.plugin_params_mut(owner).unwrap().clone();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("presets")
+                .join(id)
+                .join(format!("{preset}.sounderpreset"));
+            controller.load_preset(owner, &path).unwrap();
+            let state = presets::read(&path).unwrap().state;
+            assert_eq!(controller.plugin_ref(owner).unwrap().state, state);
+            assert_ne!(
+                controller.plugin_params_mut(owner).unwrap(),
+                &before,
+                "{preset}"
+            );
+            assert_eq!(controller.preset_name(owner), Some(preset));
+        }
     }
 }

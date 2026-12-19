@@ -965,25 +965,32 @@ fn note_names(canvas: &mut Canvas, frame: &Frame) {
 pub struct Strip(Vec<[f32; LOG_BINS]>);
 
 impl Strip {
-    /// Make the strip of a stem for a stem panel `width` pixels wide.
-    pub fn new(buffer: &AudioBuffer, width: usize) -> Self {
+    /// Make the strip of a stem for a stem panel `width` pixels wide on the
+    /// time axis of `mix` (the hearing of the mix).
+    ///
+    /// A stem file can be shorter than the mix (it ends with the sound of
+    /// its track): the columns follow the frames of the mix, not of the
+    /// stem, so the stem does not stretch over the panel (D100).
+    pub fn new(buffer: &AudioBuffer, width: usize, mix: &Hearing) -> Self {
         let (left, right) = stereo(buffer);
         let frames = spectrum_pass(left, right, f64::from(buffer.sample_rate()), &[]).frames;
         let columns = panel_columns(width).1.max(1) as usize;
+        let total = mix.frames.len().max(1);
         let count = frames.len();
         Self(
             (0..columns)
                 .map(|c| {
-                    let a = (c * count / columns).min(count.saturating_sub(1));
-                    let b = ((c + 1) * count / columns).clamp(a + 1, count.max(a + 1));
-                    frames[a..b.min(count)]
-                        .iter()
-                        .fold([0.0_f32; LOG_BINS], |mut m, f| {
+                    let a = c * total / columns;
+                    let b = ((c + 1) * total / columns).max(a + 1);
+                    frames[a.min(count)..b.min(count)].iter().fold(
+                        [0.0_f32; LOG_BINS],
+                        |mut m, f| {
                             for (m, p) in m.iter_mut().zip(f) {
                                 *m = m.max(*p);
                             }
                             m
-                        })
+                        },
+                    )
                 })
                 .collect(),
         )
@@ -1874,11 +1881,11 @@ mod tests {
         let strips = [
             (
                 "Bass".to_owned(),
-                Strip::new(&AudioBuffer::new(RATE, vec![low]), 800),
+                Strip::new(&AudioBuffer::new(RATE, vec![low]), 800, &hearing),
             ),
             (
                 "Lead".to_owned(),
-                Strip::new(&AudioBuffer::new(RATE, vec![high]), 800),
+                Strip::new(&AudioBuffer::new(RATE, vec![high]), 800, &hearing),
             ),
         ];
         let picture = hearing.stem_panel(&strips, 800, 300, "Test");
@@ -1899,5 +1906,18 @@ mod tests {
         assert!(brightness(&picture, second, y(0, 100.0)) < 100);
         assert!(brightness(&picture, second, y(1, 5_000.0)) > 450);
         assert!(brightness(&picture, first, y(1, 5_000.0)) < 100);
+
+        // D100: a stem file that ends with its sound (half of the mix) stays
+        // on the time axis of the mix.
+        let short: Vec<f32> = tone(100.0, 0.5, 2.0);
+        let strips = [(
+            "Short".to_owned(),
+            Strip::new(&AudioBuffer::new(RATE, vec![short]), 800, &hearing),
+        )];
+        let picture = hearing.stem_panel(&strips, 800, 300, "Test");
+        let strip_height = (300 - 64 - 34) - STRIP_GAP;
+        let y = 64 + strip_height - 1 - (Axis::Log.place(100.0) * strip_height as f64) as i64;
+        assert!(brightness(&picture, first, y) > 450);
+        assert!(brightness(&picture, second, y) < 100);
     }
 }

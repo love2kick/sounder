@@ -239,7 +239,10 @@ pub fn render(
             .files
             .iter()
             .map(|file| match analysis::analyze_file(file, &options) {
-                Ok(a) => json!({ "file": file, "analysis": a }),
+                Ok(mut a) => {
+                    a.fit_tempo(settings.tempo);
+                    json!({ "file": file, "analysis": a })
+                }
                 Err(e) => json!({ "file": file, "error": e }),
             })
             .collect();
@@ -276,8 +279,8 @@ pub fn render(
             mix = Some(hearing);
         }
         if !stems.is_empty() {
-            let strip_width = panel.then_some(width);
-            let strips = stems_answer(stems, &stem_groups, &options, strip_width, &mut value)?;
+            let strip_axis = mix.as_ref().filter(|_| panel).map(|mix| (width, mix));
+            let strips = stems_answer(stems, &stem_groups, &options, strip_axis, &mut value)?;
             if let Some(mix) = mix.as_ref().filter(|_| panel) {
                 let title = format!("Stem panel - {range_name}");
                 let picture = mix.stem_panel(&strips, width, panel_height, &title);
@@ -574,14 +577,15 @@ pub(super) fn stem_groups(c: &Controller, leaf: bool) -> Vec<(&'static str, Opti
 pub(super) const LOW_SOUND: &str = "low sound: LUFS reads it low";
 
 /// Render the stems and put the list of the stems with their numbers, the
-/// table and the note into `value`. With `strip_width`, give the strip of
-/// each stem for a stem panel of that width. `groups` has the kind and the
-/// group of each stem.
+/// table and the note into `value`. With `strip_axis` (a width and the
+/// hearing of the mix), give the strip of each stem for a stem panel of that
+/// width on the time axis of the mix. `groups` has the kind and the group
+/// of each stem.
 fn stems_answer(
     stems: Vec<(String, Export)>,
     groups: &[(&'static str, Option<String>)],
     options: &ImportOptions,
-    strip_width: Option<usize>,
+    strip_axis: Option<(usize, &Hearing)>,
     value: &mut Value,
 ) -> Result<Vec<(String, Strip)>, String> {
     let mut rows = Vec::new();
@@ -592,8 +596,8 @@ fn stems_answer(
             continue;
         };
         let buffer = analysis::read_file(&file, options)?;
-        if let Some(width) = strip_width {
-            strips.push((name.clone(), Strip::new(&buffer, width)));
+        if let Some((width, mix)) = strip_axis {
+            strips.push((name.clone(), Strip::new(&buffer, width, mix)));
         }
         let energy: f64 = (0..buffer.channel_count())
             .filter_map(|ch| buffer.channel(ch))
@@ -676,9 +680,12 @@ pub fn analyze(c: &Controller, path: PathBuf, args: &AnalyzeArgs) -> Result<Task
         return Err("`stem_panel` works with `render` only.".into());
     }
     let detail = args.detail;
+    let tempo = c.settings().tempo;
     Ok(Box::new(move || {
         let buffer = analysis::read_file(&path, &options)?;
-        let mut value = json!(analysis::analyze(&buffer));
+        let mut analysis = analysis::analyze(&buffer);
+        analysis.fit_tempo(tempo);
+        let mut value = json!(analysis);
         let mut pictures = Pictures::new();
         if detail || !views.is_empty() {
             let hearing = hearing::listen(&buffer, clock);
@@ -786,6 +793,9 @@ pub fn render_diff(c: &mut Controller, args: RenderDiffArgs) -> Result<Task, Str
     }))
 }
 
+/// The start of the summary of [`diff_answer`] when two renders sound the same.
+pub(super) const NO_DIFFERENCE: &str = "No audible difference";
+
 /// Give the difference of two renders: now minus the other state.
 pub(super) fn diff_answer(
     a_now: &Analysis,
@@ -830,7 +840,7 @@ pub(super) fn diff_answer(
         .map(|(hz, db)| format!("{db:+} dB at {}", hz_text(*hz)))
         .collect();
     let summary = if loudness.abs() < 0.1 && changes.is_empty() {
-        "No audible difference: the loudness and all bands are within 0.5 dB.".to_owned()
+        format!("{NO_DIFFERENCE}: the loudness and all bands are within 0.5 dB.")
     } else {
         let level = if loudness.abs() < 0.1 {
             "The same loudness.".to_owned()

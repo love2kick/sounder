@@ -2751,9 +2751,13 @@ it in a text editor.
   settings (tempo, time signature, loop, metronome, launch grid, warp).
 - The file also keeps the MIDI learn connections and the key mappings.
 - The file does not keep the audio, the undo history or the play position.
-- Each audio clip keeps the path of its file. A file in the project folder
-  (or in a folder below it) gets a relative path. Other files get an absolute
-  path.
+- Each audio clip and each drum or sampler sample keeps the path of its
+  file. A file in the project folder (or in a folder below it) gets a
+  relative path. A file next to the project folder (they share a folder under
+  the root, on Windows also the drive) gets a relative path with `..`, for
+  example `../audio/kick.wav`. Move the project folder and the folder of the
+  samples together, and the project opens on another computer. Other files
+  get an absolute path.
 - The first fields are `format: "sounder-project"` and `version: 1`. A newer
   Sounder reads older versions. An older Sounder does not open a newer version.
 - A project file with a number that is not finite (`NaN`, `inf` or `-inf`)
@@ -3372,7 +3376,7 @@ Project:
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
-| `export [16\|24\|32f] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] <PATH>` | Render to WAV or FLAC (from the extension of PATH). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. |
+| `export [16\|24\|32f] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] <PATH>` | Render to WAV or FLAC (from the extension of PATH). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |

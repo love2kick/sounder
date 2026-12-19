@@ -407,3 +407,20 @@ fn preset_changes_are_in_range_and_names_are_unique() {
 fn parameter_sections_cover_the_list() {
     sounder_synths::testing::assert_groups::<Supernova>();
 }
+
+#[test]
+fn a_held_note_plays_on_after_a_voice_mode_change() {
+    // The host sends the values in parts: the mode can come after the note.
+    for mode in [1.0, 2.0] {
+        let mut synth = engine_with::<Supernova>(RATE, &open(&SAW));
+        synth.note_on(57, 1.0);
+        render(&mut synth, 4_800);
+        synth.set_param(index::VOICE_MODE, mode);
+        let (out, _) = render(&mut synth, 24_000);
+        assert!(
+            peak(&out[19_200..]) > 0.1,
+            "mode {mode}: {}",
+            peak(&out[19_200..])
+        );
+    }
+}

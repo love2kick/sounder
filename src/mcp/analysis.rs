@@ -82,8 +82,13 @@ pub struct Analysis {
     pub onsets_seconds: Vec<f64>,
     /// The number of transients.
     pub onset_count: usize,
-    /// The tempo in BPM, or `None` if the file has no clear beat.
+    /// The tempo in BPM, or `None` if the file has no clear beat. With a
+    /// known project tempo it is the candidate nearest to that tempo (see
+    /// [`Analysis::fit_tempo`]).
     pub tempo_bpm: Option<f64>,
+    /// The detected tempo and its half or double: a beat detection often
+    /// finds half or double the tempo (D101). Empty without a clear beat.
+    pub tempo_candidates: Vec<f64>,
     /// The pitch of the loudest second in Hz, or `None` for noise, chords or silence.
     pub pitch_hz: Option<f64>,
     /// The note name of the pitch, for example `A3`.
@@ -170,6 +175,7 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
     };
     let meter = LoudnessMeter::measure(left, right, rate as f32);
     let (band_list, under_100hz_percent) = bands(&mono, rate as f32);
+    let tempo = onset::tempo(buffer);
     Analysis {
         seconds: seconds(buffer.frames()),
         sample_rate: rate,
@@ -197,7 +203,8 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
             .map(|frame| round(seconds(*frame as usize), 3))
             .collect(),
         onset_count: onsets.len(),
-        tempo_bpm: onset::tempo(buffer).map(|bpm| round(bpm, 1)),
+        tempo_bpm: tempo.map(|bpm| round(bpm, 1)),
+        tempo_candidates: tempo.map_or_else(Vec::new, tempo_candidates),
         pitch_hz,
         pitch_note: pitch_hz.map(|hz| {
             note_name(
@@ -208,6 +215,35 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
         }),
         sound_start_seconds: sound_start.map(|f| round(seconds(f), 3)),
         sound_end_seconds: sound_end.map(|f| round(seconds(f), 3)),
+    }
+}
+
+/// The largest difference in percent between a tempo candidate and the
+/// project tempo for [`Analysis::fit_tempo`].
+const TEMPO_FIT_PERCENT: f64 = 4.0;
+
+impl Analysis {
+    /// Take the tempo candidate that is nearest to `project_bpm`, the tempo
+    /// of the project, if it is within [`TEMPO_FIT_PERCENT`]. A render of the
+    /// project at 180 BPM then reads 180 BPM and not 90 BPM.
+    pub fn fit_tempo(&mut self, project_bpm: f64) {
+        let off = |bpm: f64| (bpm / project_bpm - 1.0).abs() * 100.0;
+        if let Some(bpm) = (self.tempo_candidates.iter().copied())
+            .filter(|bpm| off(*bpm) <= TEMPO_FIT_PERCENT)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+        {
+            self.tempo_bpm = Some(bpm);
+        }
+    }
+}
+
+/// Give the candidates of a detected tempo, the slower first: the tempo and
+/// its double under 120 BPM, else its half and the tempo.
+fn tempo_candidates(bpm: f64) -> Vec<f64> {
+    if bpm < 120.0 {
+        vec![round(bpm, 1), round(2.0 * bpm, 1)]
+    } else {
+        vec![round(bpm / 2.0, 1), round(bpm, 1)]
     }
 }
 
@@ -388,6 +424,27 @@ mod tests {
         assert_eq!(silent.true_peak_dbtp, SILENCE_DB);
         assert_eq!(silent.sound_start_seconds, None);
         assert_eq!(silent.pitch_hz, None);
+    }
+
+    #[test]
+    fn the_tempo_has_two_candidates_and_follows_the_project_tempo() {
+        // A click each 2/3 s: 90 BPM, or 180 BPM with a hit on each second beat.
+        let mut signal = vec![0.0; RATE as usize * 12];
+        for start in (0..signal.len() - 2_000).step_by(RATE as usize * 2 / 3) {
+            for (i, x) in signal[start..start + 2_000].iter_mut().enumerate() {
+                *x = (1.0 - i as f32 / 2_000.0) * if i % 2 == 0 { 0.8 } else { -0.8 };
+            }
+        }
+        let analysis = analyze(&AudioBuffer::new(RATE, vec![signal]));
+        assert_eq!(analysis.tempo_bpm, Some(90.0));
+        assert_eq!(analysis.tempo_candidates, vec![90.0, 180.0]);
+        let mut fitted = analysis.clone();
+        fitted.fit_tempo(180.0);
+        assert_eq!(fitted.tempo_bpm, Some(180.0));
+        // A project tempo that fits no candidate keeps the detection.
+        let mut other = analysis;
+        other.fit_tempo(140.0);
+        assert_eq!(other.tempo_bpm, Some(90.0));
     }
 
     #[test]

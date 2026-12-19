@@ -2412,6 +2412,44 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-016 The J-Core demo song with the agent tools
+
+Source: phase 100 (D96 to D104).
+
+Done by: automatic in part. The tests of phase 100 check each defect. A person checks the
+song on another computer and the answers with a real agent.
+
+1. Copy the folders `demo/audio`, `demo/drums.sounderkit` and `demo/jcore` to another
+   computer (or to another folder), with the same layout. Open
+   `jcore/neon_sakura_overdrive.sounder` there.
+2. Save the project as a new file in the `jcore` folder. Open the new file in a text
+   editor and search for `.wav`.
+3. Do steps 1 and 2 of G-002 with the copy. Ask the agent: "Add a track with the
+   Supernova preset Rave Stack, and set its voice mode to Legato. Render bars 25-28 of
+   that track."
+4. Ask the agent: "Render the song with the stem panel, then check the tempo, the key of
+   bars 25-40, the sound of Vox chop and Hook saw, and the rhythm."
+5. Ask the agent: "Compare the volume of the bass at -6 dB and 0 dB in bars 97-100, and
+   the Decay of pad 4 of Beat at 100 ms and 400 ms."
+6. Ask the agent: "Export the song to `test.wav` with the console." Close the agent
+   client at once after the answer.
+
+Expected:
+- Step 1: the Beat and the Amen play their samples. No "missing file" message.
+- Step 2: each sample path starts with `../audio/`. No path has the name of a user folder.
+- Step 3: the track plays (not silent). The agent gets no "the plugin does not run" error.
+- Step 4: the Riser row of the stem panel is at bars 17-24 and 73-80. The tempo is
+  180 BPM, with 90 and 180 as candidates. The key is A major (the project scale), with C#
+  minor as the best fit. `sound_check` of Hook saw checks most notes; Vox chop has no
+  pitch moves of 1900 to 2400 cents. `rhythm_check` gives no flams and no Amen hits off
+  the grid.
+- Step 5: the bass variants differ (the bass has volume automation). The Decay variants
+  come with the note "Pad 4 Decay has no effect".
+- Step 6: the answer comes when the file is done. The folder has `test.wav` and no
+  `.tmp` file.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

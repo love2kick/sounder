@@ -389,14 +389,27 @@ enum Heard {
     /// explain the sound better: a formant or a strong overtone led the
     /// detector. The note sounds as written.
     Formant,
+    /// No single clear pitch (a detuned stack of oscillators, noise), but
+    /// the strongest pitch class is the written one. The octave is not known.
+    Class,
     /// No single clear pitch: noise, or a detected pitch that does not
     /// explain the harmonics either (an interval of two oscillators, a
     /// formant, an inharmonic sound).
     Unclear,
 }
 
+/// The largest share of the strongest spectral peak that a peak of a
+/// related detected pitch, which is no harmonic of the written note, can
+/// have when the note sounds as written (see [`detector_slip`]).
+const FOREIGN_PEAK: f64 = 0.3;
+
+/// The time in seconds after the start of a note in which its release can
+/// still sound under the next notes.
+const TAIL_SECONDS: f64 = 1.0;
+
 /// Give what a note of `expected` Hz sounds like from `from` to `to`
-/// seconds, or `None` without a pitch. The detector (YIN) gives the pitch.
+/// seconds, or `None` without a pitch. `tails` has the pitches in Hz of the
+/// notes before it that can still sound. The detector (YIN) gives the pitch.
 /// The spectral peaks check it: a pitch that differs from the note must
 /// explain the harmonics of the sound, else it is not a clear pitch.
 fn heard_at(
@@ -404,7 +417,7 @@ fn heard_at(
     signal: &[f32],
     rate: f64,
     (from, to): (f64, f64),
-    expected: f64,
+    (expected, tails): (f64, &[f64]),
 ) -> Option<Heard> {
     let (a, b) = ((from * rate) as usize, (to * rate) as usize);
     let b = b.min(signal.len()).min(a + 8_192);
@@ -415,20 +428,87 @@ fn heard_at(
     let peaks = spectra.peaks(part, 0, rate);
     let written = harmony::harmonic_fit(&peaks, expected);
     if spectrum_shape(part, rate).1 >= NOISY && written < CLEAR_FIT {
-        return Some(Heard::Unclear);
+        return Some(class_of(&peaks, expected));
     }
-    let hz = detect_pitch(part, rate as f32).map(f64::from)?;
+    // A detuned stack (a supersaw) has no single period: the pitch class
+    // of the peaks still tells the note (D102).
+    let Some(hz) = detect_pitch(part, rate as f32).map(f64::from) else {
+        return (!peaks.is_empty()).then(|| class_of(&peaks, expected));
+    };
     if (1_200.0 * (hz / expected).log2()).abs() < 60.0 {
         return Some(Heard::Pitch(hz));
     }
     let detected = harmony::harmonic_fit(&peaks, hz);
-    if written >= CLEAR_FIT && written >= detected + 0.1 {
+    if written >= CLEAR_FIT
+        && (written >= detected + 0.1 || detector_slip(&peaks, hz, expected, tails))
+    {
         Some(Heard::Formant)
     } else if detected < CLEAR_FIT {
-        Some(Heard::Unclear)
+        Some(class_of(&peaks, expected))
     } else {
         Some(Heard::Pitch(hz))
     }
+}
+
+/// Tell [`Heard::Class`] if the strongest pitch class of `peaks` is the one
+/// of `expected` Hz, else [`Heard::Unclear`].
+fn class_of(peaks: &[harmony::Peak], expected: f64) -> Heard {
+    let classes = harmony::pitch_classes(peaks);
+    let top = classes.iter().copied().fold(0.0, f64::max);
+    let class = (69.0 + 12.0 * (expected / 440.0).log2()).round() as i64;
+    if top > 0.0 && classes[class.rem_euclid(12) as usize] >= 0.9 * top {
+        Heard::Class
+    } else {
+        Heard::Unclear
+    }
+}
+
+/// Give `p` and `q` if `hz` is `p`/`q` times `expected` (within 40 cents)
+/// with small whole numbers and `q` of 2 or more: then both are harmonics
+/// of one lower pitch, and the detector can take one for the other.
+fn small_ratio(hz: f64, expected: f64) -> Option<(u32, u32)> {
+    (2..=8_u32).find_map(|q| {
+        (1..=8_u32)
+            .filter(|p| p % q != 0)
+            .find(|&p| {
+                (1_200.0 * (hz / expected * f64::from(q) / f64::from(p)).log2()).abs() < 40.0
+            })
+            .map(|p| (p, q))
+    })
+}
+
+/// Tell if the detector took a related pitch (see [`small_ratio`]) for a
+/// note that sounds as written (a formant sweep or the tail of the last
+/// notes, D102). A sound that really plays at `hz` has strong peaks that are
+/// harmonics of `hz` and not of the note or of the `tails` (the pitches of
+/// the notes before it), for example its fundamental.
+fn detector_slip(peaks: &[harmony::Peak], hz: f64, expected: f64, tails: &[f64]) -> bool {
+    if small_ratio(hz, expected).is_none() {
+        return false;
+    }
+    let harmonic = |f: f64, f0: f64| harmony::harmonic_fit(&[(f, 1.0)], f0) > 0.0;
+    let loudest = peaks.iter().map(|p| p.1).fold(0.0, f64::max);
+    let foreign = (peaks.iter())
+        .filter(|(f, _)| {
+            harmonic(*f, hz)
+                && !harmonic(*f, expected)
+                && !tails.iter().any(|tail| harmonic(*f, *tail))
+        })
+        .map(|p| p.1)
+        .fold(0.0, f64::max);
+    foreign < FOREIGN_PEAK * loudest
+}
+
+/// Tell if `hz` is a harmonic or a subharmonic (2 to 8 times) of `expected`
+/// within 40 cents.
+fn harmonic_of(hz: f64, expected: f64) -> bool {
+    let ratio = if hz > expected {
+        hz / expected
+    } else {
+        expected / hz
+    };
+    let k = ratio.round();
+    (2.0..=8.0).contains(&k) && (1_200.0 * (ratio / k).log2()).abs() < 40.0
 }
 
 /// Give the RMS level in dB of a part of a signal.
@@ -498,7 +578,7 @@ pub fn compare_notes(
         });
     }
     let (mut checked, mut octave_off, mut off, mut moving, mut covered) = (0, 0, 0, 0, 0);
-    let (mut formant, mut unclear) = (0, 0);
+    let (mut formant, mut class, mut unclear) = (0, 0, 0);
     let mut octaves = Vec::new();
     let mut spectra = harmony::Spectra::new();
     for (i, n) in notes.iter().enumerate() {
@@ -514,12 +594,21 @@ pub fn compare_notes(
         if alone && end - start >= 0.06 && checked < 300 {
             let (from, to) = (start + 0.02, end.min(start + 0.4));
             let expected = f64::from(note_frequency(f32::from(n.pitch)));
-            let heard = heard_at(&mut spectra, signal, rate, (from, to), expected);
+            // The releases of the notes of the last second can still sound.
+            let tails: Vec<f64> = (notes[..i].iter())
+                .filter(|m| seconds(m.start) > start - TAIL_SECONDS)
+                .map(|m| f64::from(note_frequency(f32::from(m.pitch))))
+                .collect();
+            let heard = heard_at(&mut spectra, signal, rate, (from, to), (expected, &tails));
             match heard {
                 Some(Heard::Pitch(_)) => checked += 1,
                 Some(Heard::Formant) => {
                     checked += 1;
                     formant += 1;
+                }
+                Some(Heard::Class) => {
+                    checked += 1;
+                    class += 1;
                 }
                 Some(Heard::Unclear) => unclear += 1,
                 None => {}
@@ -559,9 +648,11 @@ pub fn compare_notes(
                 let parts: Vec<f64> = (0..3)
                     .filter_map(|k| {
                         let span = (from + third * f64::from(k), from + third * f64::from(k + 1));
-                        match heard_at(&mut spectra, signal, rate, span, expected)? {
+                        match heard_at(&mut spectra, signal, rate, span, (expected, &tails))? {
+                            // A jump to a harmonic is the detector, not a glide.
+                            Heard::Pitch(hz) if harmonic_of(hz, expected) => Some(expected),
                             Heard::Pitch(hz) => Some(hz),
-                            Heard::Formant => Some(expected),
+                            Heard::Formant | Heard::Class => Some(expected),
                             Heard::Unclear => None,
                         }
                     })
@@ -635,6 +726,13 @@ pub fn compare_notes(
              but the harmonics fit the written note, so they count as written."
         ));
     }
+    if class > 0 {
+        summary.push(format!(
+            "{class} notes have no single clear pitch (a detuned stack such as a supersaw, or \
+             noise), but their strongest pitch class is the written one: they count as \
+             written, and their octave is not checked."
+        ));
+    }
     if unclear > 0 {
         summary.push(format!(
             "{unclear} notes have no single clear pitch (noise, an interval of two oscillators, \
@@ -654,6 +752,7 @@ pub fn compare_notes(
         "moving_pitch": moving,
         "long_releases": covered,
         "formant_notes": formant,
+        "pitch_class_notes": class,
         "unclear_notes": unclear,
         "summary": summary.join(" "),
         "findings": findings,
@@ -1448,6 +1547,75 @@ mod tests {
         assert_eq!(v["unclear_notes"], 1, "{v}");
         assert_eq!(v["checked"], 0, "{v}");
         assert_eq!(v["off_pitch"], 0, "{v}");
+    }
+
+    /// D102: seven saws, detuned by up to 50 cents, have no single period.
+    fn supersaw(hz: f64, seconds: f64) -> Vec<f32> {
+        let rate = f64::from(RATE);
+        let detunes = [-50.0, -33.0, -17.0, 0.0, 17.0, 33.0, 50.0];
+        (0..(seconds * rate) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let sum: f64 = (detunes.iter().enumerate())
+                    .map(|(v, cents)| {
+                        let f = hz * 2f64.powf(cents / 1_200.0);
+                        (1..(18_000.0 / f) as usize)
+                            .map(|h| {
+                                let phase = std::f64::consts::TAU * f * h as f64 * t;
+                                (phase + v as f64 * 1.3 * h as f64).sin() / h as f64
+                            })
+                            .sum::<f64>()
+                    })
+                    .sum();
+                (sum * 0.05) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_supersaw_note_counts_by_its_pitch_class() {
+        let q = f64::from(TICKS_PER_QUARTER);
+        let mut signal = supersaw(440.0, 0.5);
+        signal.extend(vec![0.0; RATE as usize / 2]);
+        let notes = vec![Note::new(0.0, q, 69, 100)];
+        let seconds = |tick: f64| tick / q * 0.5;
+        let place = |_: f64| "1.1".to_owned();
+        let v = compare_notes(&notes, false, &signal, f64::from(RATE), &seconds, &place);
+        assert_eq!(v["checked"], 1, "{v}");
+        assert_eq!(v["pitch_class_notes"], 1, "{v}");
+        assert_eq!(v["off_pitch"], 0, "{v}");
+        assert_eq!(v["octave_errors"], 0, "{v}");
+    }
+
+    /// D102: the peaks of a C#6 note of a formant lead (from the J-Core demo
+    /// song) with the tails of F#5 and A5 before it. The detector hears
+    /// F#4, a subharmonic.
+    #[test]
+    fn a_subharmonic_from_the_tails_of_the_last_notes_is_a_slip() {
+        let peaks = [
+            (1108.0, 79.0),
+            (5543.0, 67.0),
+            (4435.0, 46.1),
+            (740.0, 28.7),
+            (876.0, 18.1),
+        ];
+        let c6 = f64::from(note_frequency(85.0));
+        let tails = [
+            f64::from(note_frequency(78.0)),
+            f64::from(note_frequency(81.0)),
+        ];
+        assert!(detector_slip(&peaks, 369.5, c6, &tails));
+        assert!(!detector_slip(&peaks, 369.5, c6, &[]));
+        // A saw that really plays an octave lower has its loud fundamental.
+        let lower = [
+            (554.0, 100.0),
+            (1108.0, 50.0),
+            (1662.0, 33.0),
+            (2217.0, 25.0),
+        ];
+        assert!(!detector_slip(&lower, 554.0, c6, &tails));
+        // No related ratio: no slip.
+        assert!(!detector_slip(&peaks, 1_000.0, c6, &tails));
     }
 
     #[test]

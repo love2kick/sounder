@@ -73,7 +73,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -1043,24 +1043,67 @@ fn is_default_launch(launch: &ClipLaunch) -> bool {
 
 /// Give the path of `file` for a project file in the folder `base`.
 ///
-/// A file in `base` (or in a folder below it) gets a relative path. Other
-/// files get an absolute path. Without `base`, all paths are absolute.
+/// A file in `base` (or in a folder below it) gets a relative path. A file
+/// that shares a folder under the root with `base` (on Windows: the same
+/// drive and a folder) gets a relative path with `..`: the project and its
+/// files can move together to another computer (D96). Other files get an
+/// absolute path. Without `base`, all paths are absolute.
 pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
-    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+    let file = normalize(&std::path::absolute(file).unwrap_or_else(|_| file.to_owned()));
     let Some(base) = base else {
         return file;
     };
-    let base = std::path::absolute(base).unwrap_or_else(|_| base.to_owned());
-    file.strip_prefix(&base)
-        .map_or_else(|_| file.clone(), Path::to_path_buf)
+    let base = normalize(&std::path::absolute(base).unwrap_or_else(|_| base.to_owned()));
+    let (file_parts, base_parts): (Vec<_>, Vec<_>) =
+        (file.components().collect(), base.components().collect());
+    let shared = file_parts
+        .iter()
+        .zip(&base_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    // The root alone (or a drive alone) is no shared folder.
+    let folders = file_parts[..shared]
+        .iter()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .count();
+    if folders == 0 {
+        return file;
+    }
+    let mut relative: PathBuf = base_parts[shared..]
+        .iter()
+        .map(|_| Component::ParentDir)
+        .collect();
+    relative.extend(&file_parts[shared..]);
+    relative
 }
 
-/// Give the full path of a path from a project file in the folder `base`.
+/// Give the full path of a path from a project file in the folder `base`,
+/// without `.` and `..` parts.
 pub fn resolve_path(file: &Path, base: Option<&Path>) -> PathBuf {
     match base {
-        Some(base) if file.is_relative() => base.join(file),
+        Some(base) if file.is_relative() => normalize(&base.join(file)),
         _ => file.to_owned(),
     }
+}
+
+/// Remove the `.` parts of a path and each `..` part with the folder before
+/// it, without a look at the disk. A `..` at the root stays at the root.
+fn normalize(path: &Path) -> PathBuf {
+    let mut parts: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => parts.push(part),
+            },
+            _ => parts.push(part),
+        }
+    }
+    parts.iter().collect()
 }
 
 /// Write `text` to `path` atomically: into a temporary file in the same
@@ -1313,6 +1356,29 @@ mod tests {
         project
     }
 
+    /// D96: a file in a folder next to the project folder keeps a path with
+    /// `..`: the project opens after a move of both folders.
+    #[test]
+    fn a_file_next_to_the_project_folder_has_a_relative_path() {
+        let mut project = Project::new();
+        project.add_audio_track(
+            "Drums",
+            Some(PathBuf::from("/music/audio/drums.wav")),
+            audio_clip(1_000, 0.0),
+        );
+        let (file, _) = ProjectFile::new(&project, transport(), Some(Path::new("/music/song")));
+        let text = file.to_text().unwrap();
+        assert!(text.contains("\"../audio/drums.wav\""), "{text}");
+        let moved = Path::new("/home/other/music/song");
+        let loaded = ProjectFile::from_text(&text)
+            .unwrap()
+            .into_project(Some(moved));
+        assert_eq!(
+            loaded.files,
+            [PathBuf::from("/home/other/music/audio/drums.wav")]
+        );
+    }
+
     #[test]
     fn full_project_round_trip_keeps_all_parts() {
         let base = Path::new("/projects/song");
@@ -1513,6 +1579,23 @@ mod tests {
         assert_eq!(
             relative_path(Path::new("/samples/b.wav"), None),
             PathBuf::from("/samples/b.wav")
+        );
+        // D96: a file next to the project folder gets a path with `..`.
+        assert_eq!(
+            relative_path(Path::new("/projects/audio/kick.wav"), Some(base)),
+            PathBuf::from("../audio/kick.wav")
+        );
+        assert_eq!(
+            relative_path(Path::new("/projects/song/../audio/kick.wav"), Some(base)),
+            PathBuf::from("../audio/kick.wav")
+        );
+        assert_eq!(
+            resolve_path(Path::new("../audio/kick.wav"), Some(base)),
+            PathBuf::from("/projects/audio/kick.wav")
+        );
+        assert_eq!(
+            resolve_path(Path::new("./audio/../a.wav"), Some(base)),
+            base.join("a.wav")
         );
         assert_eq!(
             resolve_path(Path::new("audio/a.wav"), Some(base)),

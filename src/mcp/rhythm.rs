@@ -40,6 +40,9 @@ const FLAM: f64 = 0.015;
 /// seconds: the hit detection has about 1 ms of error, and layers that hit
 /// together are not a flam.
 const MIN_FLAM_BETWEEN: f64 = 0.003;
+/// The largest gap in seconds between the note starts of two parts that
+/// play one layered hit.
+const LAYER: f64 = 0.001;
 /// The mean offset in ms from which a part is late or early.
 const OFF_GRID_MS: f64 = 6.0;
 /// The spread in ms from which the timing of a part is loose.
@@ -164,8 +167,10 @@ fn median(mut values: Vec<f64>) -> f64 {
 
 /// Give the timing of hits at the times `hits` in seconds. A hit more than
 /// a quarter of a 1/16 step away from the median offset is off the grid (a
-/// 1/32 note, a triplet, a roll): it does not count in the mean.
-pub(super) fn timing(hits: &[f64], clock: &BarClock) -> Timing {
+/// 1/32 note, a triplet, a roll): it does not count in the mean. A hit near
+/// a note start of `notes` (in seconds) off the 1/16 grid is on its written
+/// place: its offset is from that note (D103).
+pub(super) fn timing(hits: &[f64], clock: &BarClock, notes: &[f64]) -> Timing {
     let sixteenth = f64::from(TICKS_PER_QUARTER) / 4.0;
     // Each hit: on an odd step, its offset and the length of a 1/16 step.
     let mut steps: Vec<(bool, f64, f64)> = hits
@@ -192,8 +197,16 @@ pub(super) fn timing(hits: &[f64], clock: &BarClock) -> Timing {
     let center = median(steps.iter().map(|s| s.1).collect());
     let offsets: Vec<Option<f64>> = steps
         .iter()
-        .map(|(_, offset, length)| {
-            ((offset - center).abs() <= length / 4.0).then_some(offset * 1_000.0)
+        .zip(hits)
+        .map(|((_, offset, length), t)| {
+            if (offset - center).abs() <= length / 4.0 {
+                return Some(offset * 1_000.0);
+            }
+            let written = notes
+                .iter()
+                .map(|s| t - s)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+            ((written - center).abs() <= length / 4.0).then_some(written * 1_000.0)
         })
         .collect();
     let (mean, spread) = mean_spread(offsets.iter().flatten().copied());
@@ -365,7 +378,7 @@ impl PartCheck {
 }
 
 /// Check the hits of one part.
-fn check_part(name: String, buffer: &AudioBuffer, clock: &BarClock) -> PartCheck {
+fn check_part(name: String, buffer: &AudioBuffer, clock: &BarClock, notes: &[f64]) -> PartCheck {
     let signal = mono(buffer);
     let rate = f64::from(buffer.sample_rate());
     let hits = hits(buffer, &signal);
@@ -381,7 +394,7 @@ fn check_part(name: String, buffer: &AudioBuffer, clock: &BarClock) -> PartCheck
     });
     PartCheck {
         name,
-        timing: timing(&hits, clock),
+        timing: timing(&hits, clock, notes),
         hits,
         punch,
     }
@@ -402,17 +415,23 @@ fn note_flams(starts: &[f64]) -> Vec<(f64, f64)> {
 
 /// Give the flams between the hits of two parts: the hits of `a` with a
 /// hit of `b` from 3 ms to 15 ms away, and the gap in seconds (positive if
-/// `b` comes later).
-fn part_flams(a: &[f64], b: &[f64]) -> Vec<(f64, f64)> {
+/// `b` comes later). Two hits whose parts have notes that start together
+/// (`notes_a` and `notes_b`, in seconds) are a layer, not a flam: the
+/// samples only have attacks of other lengths (D103).
+fn part_flams(a: &[f64], b: &[f64], notes_a: &[f64], notes_b: &[f64]) -> Vec<(f64, f64)> {
+    let layered = |t: f64| {
+        notes_a
+            .iter()
+            .filter(|s| (t - **s).abs() < FLAM)
+            .any(|s| notes_b.iter().any(|u| (s - u).abs() < LAYER))
+    };
     a.iter()
         .filter_map(|t| {
             let near = b
                 .iter()
                 .map(|u| u - t)
                 .min_by(|x, y| x.abs().total_cmp(&y.abs()))?;
-            (MIN_FLAM_BETWEEN..FLAM)
-                .contains(&near.abs())
-                .then_some((*t, near))
+            ((MIN_FLAM_BETWEEN..FLAM).contains(&near.abs()) && !layered(*t)).then_some((*t, near))
         })
         .collect()
 }
@@ -552,8 +571,8 @@ pub fn rhythm_check(c: &mut Controller, args: RhythmArgs) -> Result<Task, String
         }
         let checks: Vec<PartCheck> = buffers
             .iter()
-            .take(parts.len())
-            .map(|(name, buffer)| check_part(name.clone(), buffer, &clock))
+            .zip(&notes)
+            .map(|((name, buffer), starts)| check_part(name.clone(), buffer, &clock, starts))
             .collect();
         let index = |id: TrackId| renders.iter().position(|r| *r == id);
         let sidechain: Vec<Value> = ducked
@@ -766,9 +785,11 @@ fn answer(
                  hit), the median of the hits: under 1.5 dB is \"no punch\", under 4 dB is \
                  \"soft\". The crest is the peak against the RMS level of the hit, the attack the \
                  time from 10 % to 90 % of the peak. A flam is two notes of a part, or two hits \
-                 of two parts 3 ms to 15 ms apart. A hit more than a quarter of a 1/16 step from the \
-                 median offset of its part is off the grid (a 1/32 note, a triplet, a roll): \
-                 it does not count in the mean. The side-chain depth is the level of a ducked \
+                 of two parts 3 ms to 15 ms apart whose notes do not start together (a layer is \
+                 no flam). A hit more than a quarter of a 1/16 step from the median offset of \
+                 its part is off the grid, unless a note of the part starts there (a written \
+                 1/32 note, triplet or roll counts from its note). A hit off the grid does not \
+                 count in the mean. The side-chain depth is the level of a ducked \
                  track between two kicks against its level in the 60 ms after a kick.",
     })
 }
@@ -801,8 +822,8 @@ fn flams_answer(checks: &[PartCheck], notes: &[Vec<f64>], clock: &BarClock) -> V
         }
     }
     for (i, a) in checks.iter().enumerate() {
-        for b in &checks[i + 1..] {
-            let list = part_flams(&a.hits, &b.hits);
+        for (j, b) in checks.iter().enumerate().skip(i + 1) {
+            let list = part_flams(&a.hits, &b.hits, &notes[i], &notes[j]);
             if list.is_empty() {
                 continue;
             }
@@ -867,7 +888,7 @@ mod tests {
     fn late_hits_drag_and_a_sharp_hit_is_punchy() {
         // Eighth notes 10 ms late.
         let times: Vec<f64> = (1..12).map(|k| f64::from(k) * 0.25 + 0.010).collect();
-        let check = check_part("Snare".into(), &hits_at(&times, 0.02, 0.0), &clock());
+        let check = check_part("Snare".into(), &hits_at(&times, 0.02, 0.0), &clock(), &[]);
         assert_eq!(check.hits.len(), 11, "{check:?}");
         assert!((check.timing.mean_ms - 10.0).abs() < 2.0, "{check:?}");
         assert!(check.timing.spread_ms < 2.0, "{check:?}");
@@ -882,7 +903,7 @@ mod tests {
     fn a_flat_hit_has_no_punch() {
         // A long decay over a loud floor: the head is not louder than the body.
         let times: Vec<f64> = (1..12).map(|k| f64::from(k) * 0.25).collect();
-        let check = check_part("Snare".into(), &hits_at(&times, 1.0, 0.0), &clock());
+        let check = check_part("Snare".into(), &hits_at(&times, 1.0, 0.0), &clock(), &[]);
         assert!(check.hits.len() >= 8, "{check:?}");
         assert_eq!(check.punch_mark(), Some("no punch"), "{check:?}");
         assert!(check.text().contains("no punch"), "{}", check.text());
@@ -902,7 +923,7 @@ mod tests {
                 }
             })
             .collect();
-        let check = check_part("Hats".into(), &hits_at(&times, 0.015, 0.0), &clock());
+        let check = check_part("Hats".into(), &hits_at(&times, 0.015, 0.0), &clock(), &[]);
         let swing = check.timing.swing.unwrap();
         assert!((swing - 66.7).abs() < 2.0, "{check:?}");
         // After the swing the hits are on the grid.
@@ -913,9 +934,39 @@ mod tests {
     #[test]
     fn flams_of_notes_and_of_two_parts() {
         assert_eq!(note_flams(&[1.0, 1.008, 2.0, 2.0, 3.0]).len(), 1);
-        let flams = part_flams(&[1.0, 2.0, 3.0], &[1.01, 2.0, 3.1]);
+        let flams = part_flams(&[1.0, 2.0, 3.0], &[1.01, 2.0, 3.1], &[], &[]);
         assert_eq!(flams.len(), 1, "{flams:?}");
         assert!((flams[0].1 - 0.01).abs() < 1e-9);
+        // D103: a clap layered on a kick. The notes start together, the
+        // hits are 4 ms apart.
+        let layer = part_flams(
+            &[1.0, 2.0],
+            &[1.004, 2.004],
+            &[0.999, 1.999],
+            &[0.999, 1.999],
+        );
+        assert!(layer.is_empty(), "{layer:?}");
+        // Notes 10 ms apart are a written flam.
+        let written = part_flams(&[1.0], &[1.01], &[1.0], &[1.01]);
+        assert_eq!(written.len(), 1, "{written:?}");
+    }
+
+    /// D103: a 1/32 roll is off the 1/16 grid but on its notes.
+    #[test]
+    fn a_written_roll_is_on_its_notes() {
+        // 1/16 steps of 125 ms, then a roll of 1/32 notes (62.5 ms).
+        let mut times: Vec<f64> = (2..10).map(|k| f64::from(k) * 0.125).collect();
+        times.extend((0..8).map(|k| 1.25 + f64::from(k) * 0.0625));
+        let free = check_part("Snare".into(), &hits_at(&times, 0.01, 0.0), &clock(), &[]);
+        assert!(free.timing.off_grid() >= 3, "{free:?}");
+        let written = check_part(
+            "Snare".into(),
+            &hits_at(&times, 0.01, 0.0),
+            &clock(),
+            &times,
+        );
+        assert_eq!(written.timing.off_grid(), 0, "{written:?}");
+        assert!(written.timing.mean_ms.abs() < 2.0, "{written:?}");
     }
 
     #[test]

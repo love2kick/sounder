@@ -1035,7 +1035,8 @@ impl SupernovaEngine {
         }
     }
 
-    /// Release all voices and set the voice mode, the unison and the voice limit of both layers.
+    /// Release all voices and set the voice mode, the unison and the voice
+    /// limit of both layers. The held keys start again in the new mode.
     fn configure_voices(&mut self) {
         let v = self.values;
         let mode = VoiceMode::from_step(v[index::VOICE_MODE]);
@@ -1059,6 +1060,14 @@ impl SupernovaEngine {
             allocator.release_all(&mut release);
             allocator.set_voice_limit(limit, &mut release);
             allocator.configure(mode, unison, &mut release);
+        }
+        // The host can send the start values of a plugin after the first
+        // notes (D98). A held note must not go silent at a mode change.
+        if !self.arp_on() {
+            let keys = self.keys;
+            for &(key, velocity) in keys.in_order() {
+                self.start_note(key, velocity);
+            }
         }
     }
 

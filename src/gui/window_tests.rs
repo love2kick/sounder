@@ -479,7 +479,14 @@ fn browser_search_shows_the_result_count_or_tags() {
     assert!(shows_text(&harness, "No item for"));
     press_key(&mut harness, Key::A, Modifiers::COMMAND);
     type_text(&mut harness, "kick");
-    assert!(shows_text(&harness, "2 results"));
+    // The demo folder can hold local renders of the demo songs (git-ignored), so the
+    // count is at least the two kick samples in git.
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let count = texts_in(&harness, all).into_iter().find_map(|(text, _)| {
+        text.split_once(" results")
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+    });
+    assert!(count.is_some_and(|n| n >= 2), "result count: {count:?}");
 }
 
 /// D17: a click on a browser row selects it, and the line at the bottom says what Enter does.

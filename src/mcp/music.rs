@@ -127,22 +127,109 @@ pub fn find_key(weights: &[f64; 12]) -> Option<(ProjectScale, f64)> {
     if weights.iter().sum::<f64>() <= 0.0 {
         return None;
     }
-    let mut best: Option<(f64, ProjectScale)> = None;
-    for root in 0..12u8 {
-        for (profile, scale) in [
-            (&MAJOR_PROFILE, Scale::Major),
-            (&MINOR_PROFILE, Scale::Minor),
-        ] {
-            let rotated: Vec<f64> = (0..12)
-                .map(|i| profile[(i + 12 - usize::from(root)) % 12])
-                .collect();
-            let r = pearson(weights, &rotated);
-            if best.is_none_or(|(b, _)| r > b) {
-                best = Some((r, ProjectScale { root, scale }));
+    (0..12u8)
+        .flat_map(|root| [Scale::Major, Scale::Minor].map(|scale| ProjectScale { root, scale }))
+        .filter_map(|key| Some((key, key_correlation(weights, key)?)))
+        .fold(None, |best: Option<(ProjectScale, f64)>, (key, r)| {
+            if best.is_none_or(|(_, b)| r > b) {
+                Some((key, r))
+            } else {
+                best
             }
+        })
+        .map(|(key, r)| (key, round2(r)))
+}
+
+/// The largest correlation that the project scale can lose against the best
+/// key and still be the key of the answer (see [`find_key_near`]).
+const KEY_MARGIN: f64 = 0.3;
+
+/// A key that fits the weights of the 12 pitch classes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyFit {
+    /// The key.
+    pub key: ProjectScale,
+    /// The correlation from -1 to 1.
+    pub correlation: f64,
+    /// The best key and its correlation when the project scale won against it.
+    pub best: Option<(ProjectScale, f64)>,
+}
+
+impl KeyFit {
+    /// Give the text, for example "A major (correlation 0.62, the project
+    /// scale; C# minor fits 0.86)".
+    pub fn text(&self) -> String {
+        let (name, r) = (self.key.name(), self.correlation);
+        match self.best {
+            Some((other, b)) => format!(
+                "{name} (correlation {r}, the project scale; {} fits {b})",
+                other.name()
+            ),
+            None => format!("{name} (correlation {r})"),
         }
     }
-    best.map(|(r, key)| (key, (r * 100.0).round() / 100.0))
+
+    /// Give the JSON: the name, the correlation and the best key when the
+    /// project scale won against it.
+    pub fn json(&self) -> Value {
+        let mut value = json!({ "name": self.key.name(), "correlation": self.correlation });
+        if let Some((other, b)) = self.best {
+            value["best_fit"] = json!({ "name": other.name(), "correlation": b });
+        }
+        value
+    }
+}
+
+/// Give the key like [`find_key`], but the project `scale` wins if it holds
+/// at least as much of the weight as the best key and fits nearly as well.
+/// Some bars of A major with many C# and G# fit C# minor better, but their
+/// D is not in C# minor: a person hears them in the project key (D102).
+pub fn find_key_near(weights: &[f64; 12], scale: Option<ProjectScale>) -> Option<KeyFit> {
+    let (best, r) = find_key(weights)?;
+    let fit = |key, correlation, best| KeyFit {
+        key,
+        correlation,
+        best,
+    };
+    Some(
+        match scale.and_then(|s| Some((s, round2(key_correlation(weights, s)?)))) {
+            Some((project, own))
+                if project != best
+                    && own >= r - KEY_MARGIN
+                    && weight_in(weights, project) >= weight_in(weights, best) =>
+            {
+                fit(project, own, Some((best, r)))
+            }
+            _ => fit(best, r, None),
+        },
+    )
+}
+
+/// Give the weight of the pitch classes in the scale of `key`.
+fn weight_in(weights: &[f64; 12], key: ProjectScale) -> f64 {
+    (0..12u8)
+        .filter(|pc| key.scale.contains(key.root, *pc))
+        .map(|pc| weights[usize::from(pc)])
+        .sum()
+}
+
+/// Give the correlation of the weights with the profile of `key`, or `None`
+/// for a mode that has no profile.
+fn key_correlation(weights: &[f64; 12], key: ProjectScale) -> Option<f64> {
+    let profile = match key.scale {
+        Scale::Major => &MAJOR_PROFILE,
+        Scale::Minor => &MINOR_PROFILE,
+        _ => return None,
+    };
+    let rotated: Vec<f64> = (0..12)
+        .map(|i| profile[(i + 12 - usize::from(key.root)) % 12])
+        .collect();
+    Some(pearson(weights, &rotated))
+}
+
+/// Round to two decimals.
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 /// Give the correlation of two series of the same length.
@@ -217,8 +304,8 @@ pub fn music_check(
             all[usize::from(n.pitch % 12)] += n.length;
         }
     }
-    let key = find_key(&all);
-    let used_scale = scale.or(key.map(|(k, _)| k));
+    let key = find_key_near(&all, scale);
+    let used_scale = scale.or(key.map(|k| k.key));
     // The bass part: the pitched part with the lowest mean pitch under G3.
     let bass = pitched
         .iter()
@@ -375,8 +462,8 @@ pub fn music_check(
         .collect();
 
     let mut summary = Vec::new();
-    if let Some((k, r)) = key {
-        summary.push(format!("The notes fit {} (correlation {r}).", k.name()));
+    if let Some(key) = key {
+        summary.push(format!("The notes fit {}.", key.text()));
     }
     if let Some(s) = scale {
         summary.push(format!("The project scale is {}.", s.name()));
@@ -404,7 +491,7 @@ pub fn music_check(
     }
     json!({
         "summary": summary.join(" "),
-        "key": key.map(|(k, r)| json!({ "name": k.name(), "correlation": r })),
+        "key": key.map(|k| k.json()),
         "scale": used_scale.map(ProjectScale::name),
         "bass_part": bass,
         "table": table,
@@ -801,6 +888,44 @@ mod tests {
         })
         .unwrap();
         assert_eq!(key.name(), "A minor");
+    }
+
+    /// D102: the chords D, E, C# m and F# m (bars 25-40 of the J-Core demo
+    /// song) in A major.
+    #[test]
+    fn the_project_scale_wins_a_close_key() {
+        let mut w = [0.0; 12];
+        for chord in [[2u8, 6, 9], [4, 8, 11], [1, 4, 8], [6, 9, 1]] {
+            for pc in chord {
+                w[usize::from(pc)] += 1.0;
+            }
+        }
+        // The melody stays on C# and G#.
+        w[1] += 1.5;
+        w[8] += 1.0;
+        let (best, r) = find_key(&w).unwrap();
+        let a_major = ProjectScale {
+            root: 9,
+            scale: Scale::Major,
+        };
+        assert_ne!(best, a_major);
+        let near = find_key_near(&w, Some(a_major)).unwrap();
+        let (key, own, other) = (near.key, near.correlation, near.best);
+        assert_eq!(key, a_major);
+        assert!(own >= r - KEY_MARGIN && own < r);
+        assert_eq!(other, Some((best, r)));
+        assert!(near.text().contains("the project scale"), "{}", near.text());
+        // A project scale that does not hold the notes loses.
+        let c_minor = ProjectScale {
+            root: 0,
+            scale: Scale::Minor,
+        };
+        assert_eq!(find_key_near(&w, Some(c_minor)).unwrap().key, best);
+        let g_major = ProjectScale {
+            root: 7,
+            scale: Scale::Major,
+        };
+        assert_eq!(find_key_near(&w, Some(g_major)).unwrap().key, best);
     }
 
     #[test]

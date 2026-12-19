@@ -278,7 +278,7 @@ impl Agent {
             progress,
             ..
         } = call;
-        let result = if WORKER_TOOLS.contains(&tool.as_str()) {
+        let result = if WORKER_TOOLS.contains(&tool.as_str()) || is_console_export(&tool, &args) {
             // The renders and the analyses answer from a worker thread.
             match self.worker_task(controller, &tool, args, progress) {
                 Ok(task) => {
@@ -692,6 +692,25 @@ impl Agent {
                 let path = self.preset_path(c, &args.preset)?;
                 checks::preset_preview(c, path, &args)
             }
+            "console" => {
+                let line = input::<ConsoleArgs>(args)?.line;
+                let Some(ConsoleCommand::Export(request)) = self.console_command(c, &line)? else {
+                    return Err("Only `export` of `console` runs on a worker thread.".into());
+                };
+                if let Some(parent) = request.path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("Cannot make {}: {e}", parent.display()))?;
+                }
+                // The answer comes when the file is done (D104).
+                let export = c.export_task(request, progress);
+                Ok(Box::new(move || {
+                    let summary = export()?;
+                    Ok((
+                        json!(crate::controller::export_text(&summary)),
+                        ears::Pictures::new(),
+                    ))
+                }))
+            }
             _ => Err(format!("`{tool}` does not run on a worker thread.")),
         }
     }
@@ -737,6 +756,16 @@ impl Agent {
         }
         Ok(Some(command))
     }
+}
+
+/// Tell if a tool call is a console `export`: it runs on a worker thread
+/// and answers when the file is done.
+fn is_console_export(tool: &str, args: &Map<String, Value>) -> bool {
+    tool == "console"
+        && args
+            .get("line")
+            .and_then(Value::as_str)
+            .is_some_and(|line| matches!(console::parse(line), Ok(Some(ConsoleCommand::Export(_)))))
 }
 
 /// Tell if a tool call starts, stops or moves the transport.
@@ -2628,6 +2657,49 @@ mod tests {
         assert_eq!(path, agent_dir().join("notes"));
     }
 
+    /// D104: a console `export` answers when the file is done.
+    #[test]
+    fn console_export_answers_when_the_file_is_done() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let name = format!("console-export-{}.wav", std::process::id());
+        let answer = json_of(call(
+            &mut agent,
+            &mut c,
+            "console",
+            json!({ "line": format!("export {name}") }),
+        ));
+        let file = agent_dir().join(&name);
+        assert!(answer.as_str().unwrap().starts_with("Exported"), "{answer}");
+        assert!(file.is_file(), "{}", file.display());
+        let temporary = std::fs::read_dir(agent_dir()).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .contains(&format!("{name}."))
+        });
+        assert!(!temporary);
+        std::fs::remove_file(file).unwrap();
+        assert!(c.export_progress().is_none());
+
+        // The console of a person: the export runs in the background, and
+        // Sounder waits for its end before it stops.
+        let dir = std::env::temp_dir().join(format!("sounder-wait-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.wav");
+        let Ok(Some(ConsoleCommand::Export(request))) =
+            console::parse(&format!("export {}", file.display()))
+        else {
+            panic!("export parses");
+        };
+        c.start_export(request).unwrap();
+        c.wait_export(false);
+        assert!(c.export_progress().is_none());
+        assert!(file.is_file());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn huge_and_negative_numbers_are_refused() {
         let mut c = crate::controller::offline_controller();
@@ -2945,6 +3017,75 @@ mod tests {
             json!({ "change": "volume", "track": 2, "values": [0] }),
         );
         assert!(matches!(one, Answer::Error(_)), "{one:?}");
+    }
+
+    /// D99: a volume variant moves the volume automation, and a change
+    /// without an effect gives a note.
+    #[test]
+    fn render_variants_moves_volume_automation_and_tells_about_no_effect() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        call(
+            &mut agent,
+            &mut c,
+            "automation_write",
+            json!({ "owner": "2", "target": "volume",
+                    "points": [{ "beat": 0.0, "value": 1.0 }, { "beat": 8.0, "value": 1.0 }] }),
+        );
+        let volume = json_of(call(
+            &mut agent,
+            &mut c,
+            "render_variants",
+            json!({ "range": "1-2", "change": "volume", "track": 2,
+                    "values": [-12, "0 dB"], "images": false }),
+        ));
+        let lu = |i: usize| {
+            volume["variants"][i]["vs_now"]["loudness_lu"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!(lu(0) < -1.0, "{volume}");
+        assert!(lu(1).abs() < 0.1, "{volume}");
+        assert!(
+            volume["note"]
+                .as_str()
+                .unwrap()
+                .contains("automation points"),
+            "{volume}"
+        );
+        let lane = &c.project().track(TrackId(2)).unwrap().automation[0];
+        assert_eq!(lane.envelope.points()[0].value, 1.0);
+
+        // A bypassed EQ: no gain value changes the sound.
+        let added = json_of(call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:eq", "track": 1 }),
+        ));
+        let eq = added["new_devices"][0]["device"].as_u64().unwrap();
+        call(
+            &mut agent,
+            &mut c,
+            "device_bypass",
+            json!({ "device": eq, "bypass": true }),
+        );
+        let none = json_of(call(
+            &mut agent,
+            &mut c,
+            "render_variants",
+            json!({ "range": "1-2", "change": "param", "device": eq, "param": "Low gain",
+                    "values": ["6 dB", "12 dB"], "images": false }),
+        ));
+        assert!(
+            none["note"].as_str().unwrap().contains("no effect"),
+            "{none}"
+        );
+        assert!(
+            !volume["note"].as_str().unwrap().contains("no effect"),
+            "{volume}"
+        );
     }
 
     /// Phase 95: the audit names each part, and the summary answers for one track.

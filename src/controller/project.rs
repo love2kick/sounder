@@ -1129,32 +1129,35 @@ impl Controller {
                 Err("The export stopped with an error.".into())
             }
         };
+        self.finish_export(result);
+    }
+
+    /// Wait for the end of a running export and give its result as a
+    /// notice. With `cancel`, the export stops first and removes its
+    /// unfinished file. Call it before Sounder stops: else the export thread
+    /// ends with the process and leaves its temporary file (D104).
+    pub fn wait_export(&mut self, cancel: bool) {
+        let Some(job) = &self.file.export else {
+            return;
+        };
+        if cancel {
+            job.progress.cancel();
+        }
+        let result = job
+            .done
+            .recv()
+            .unwrap_or_else(|_| Err("The export stopped with an error.".into()));
+        self.finish_export(result);
+    }
+
+    /// Forget the running export and give its result as a notice.
+    fn finish_export(&mut self, result: Result<ExportSummary, String>) {
         self.file.export = None;
         match result {
             Ok(summary) => {
-                let files: Vec<String> = summary
-                    .files
-                    .iter()
-                    .map(|f| f.display().to_string())
-                    .collect();
-                let loudness = summary.loudness.map_or_else(String::new, |l| {
-                    format!(
-                        " Loudness {} LUFS, true peak {} dBTP.",
-                        loudness_text(l.integrated),
-                        loudness_text(l.true_peak)
-                    )
-                });
                 self.file.last_export = summary.loudness;
                 self.file.last_export_file = summary.files.first().cloned();
-                self.notice(
-                    NoticeKind::Info,
-                    format!(
-                        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}",
-                        files.join(", "),
-                        summary.seconds,
-                        summary.speed()
-                    ),
-                );
+                self.notice(NoticeKind::Info, export_text(&summary));
             }
             Err(message) if message == project_io::EXPORT_CANCELLED => {
                 self.notice(NoticeKind::Info, message);
@@ -1162,6 +1165,29 @@ impl Controller {
             Err(message) => self.notice(NoticeKind::Error, message),
         }
     }
+}
+
+/// Give the text of a finished export: the files, the length, the speed and
+/// the loudness of a mix.
+pub fn export_text(summary: &ExportSummary) -> String {
+    let files: Vec<String> = summary
+        .files
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect();
+    let loudness = summary.loudness.map_or_else(String::new, |l| {
+        format!(
+            " Loudness {} LUFS, true peak {} dBTP.",
+            loudness_text(l.integrated),
+            loudness_text(l.true_peak)
+        )
+    });
+    format!(
+        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}",
+        files.join(", "),
+        summary.seconds,
+        summary.speed()
+    )
 }
 
 /// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.

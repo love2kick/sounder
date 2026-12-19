@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 use sounder_dsp::fft::{Fft, hann};
+use sounder_model::ProjectScale;
 
 use super::analysis;
 use super::checks::{level_at, mono};
@@ -133,7 +134,7 @@ impl Spectra {
 /// Give the weight of each pitch class of the peaks of one frame. A peak
 /// that is an overtone (not an octave) of a lower peak of at least half its
 /// magnitude does not count, nor a peak between two notes of the scale.
-fn pitch_classes(peaks: &[Peak]) -> [f64; 12] {
+pub(super) fn pitch_classes(peaks: &[Peak]) -> [f64; 12] {
     let mut weights = [0.0; 12];
     for &(hz, magnitude) in peaks {
         if !(CHROMA_HZ.0..=CHROMA_HZ.1).contains(&hz) {
@@ -211,7 +212,11 @@ fn clear_classes(weights: &[f64; 12]) -> Vec<u8> {
 
 /// Tell if the audio chord agrees with the MIDI chord: the same root (and
 /// the same third when both have a clear third), or each tone of the audio
-/// chord is a clear pitch class of the notes (F m7 and A flat major).
+/// chord is a clear pitch class of the notes (F m7 and A flat major), or
+/// the chords share three tones and the notes play each tone of the audio
+/// chord. A chord and its relative seventh chord (A major and F# m7, A maj7
+/// and C# m7) are one sound with another name: a loud melody note decides
+/// the name (D102).
 fn agrees(midi: Chord, audio: Chord, midi_weights: &[f64; 12], audio_weights: &[f64; 12]) -> bool {
     let (notes, sound) = (clear_classes(midi_weights), clear_classes(audio_weights));
     let third = |root: u8, clear: &[u8]| {
@@ -223,9 +228,12 @@ fn agrees(midi: Chord, audio: Chord, midi_weights: &[f64; 12], audio_weights: &[
         let (a, b) = (third(midi.root, &notes), third(audio.root, &sound));
         return a.is_none() || b.is_none() || a == b;
     }
-    (0..12u8)
-        .filter(|pc| audio.has(*pc))
-        .all(|pc| notes.contains(&pc))
+    let tones: Vec<u8> = (0..12u8).filter(|pc| audio.has(*pc)).collect();
+    if tones.iter().all(|pc| notes.contains(pc)) {
+        return true;
+    }
+    let shared = tones.iter().filter(|pc| midi.has(**pc)).count();
+    shared >= 3 && tones.iter().all(|pc| midi_weights[usize::from(*pc)] > 0.0)
 }
 
 /// Give the cosine of two pitch class vectors, the second rotated up by `shift` semitones.
@@ -300,6 +308,7 @@ pub fn audio_check(
     rate: f64,
     bars: &[Bar],
     seconds: &dyn Fn(f64) -> f64,
+    scale: Option<ProjectScale>,
 ) -> Value {
     let mut spectra = Spectra::new();
     let sample = |tick: f64| (seconds(tick).max(0.0) * rate) as usize;
@@ -385,11 +394,16 @@ pub fn audio_check(
         .zip(audio.iter().zip(&midi))
         .map(|(p, (a, m))| (p.part.name.clone(), part_fit(m, a)))
         .collect();
-    answer(&rows, &fits, &total)
+    answer(&rows, &fits, &total, scale)
 }
 
 /// Give the `audio` answer of `music_check`.
-fn answer(rows: &[BarHarmony], fits: &[(String, Option<PartFit>)], total: &[f64; 12]) -> Value {
+fn answer(
+    rows: &[BarHarmony],
+    fits: &[(String, Option<PartFit>)],
+    total: &[f64; 12],
+    scale: Option<ProjectScale>,
+) -> Value {
     let compared = rows.iter().filter(|r| r.agree.is_some()).count();
     let differ: Vec<&BarHarmony> = rows.iter().filter(|r| r.agree == Some(false)).collect();
     let mut table = String::from("bar | MIDI chord | audio chord | compare\n");
@@ -424,9 +438,9 @@ fn answer(rows: &[BarHarmony], fits: &[(String, Option<PartFit>)], total: &[f64;
         }
     };
     let mut summary = Vec::new();
-    let key = music::find_key(total);
-    if let Some((k, r)) = key {
-        summary.push(format!("The audio fits {} (correlation {r}).", k.name()));
+    let key = music::find_key_near(total, scale);
+    if let Some(key) = key {
+        summary.push(format!("The audio fits {}.", key.text()));
     }
     if compared == 0 {
         summary.push("No bar has a chord in the notes and in the audio to compare.".to_owned());
@@ -487,7 +501,7 @@ fn answer(rows: &[BarHarmony], fits: &[(String, Option<PartFit>)], total: &[f64;
     }
     json!({
         "summary": summary.join(" "),
-        "key": key.map(|(k, r)| json!({ "name": k.name(), "correlation": r })),
+        "key": key.map(|k| k.json()),
         "compared_bars": compared,
         "differing_bars": differ.len(),
         "differences": differ.iter().map(|r| json!({
@@ -546,6 +560,7 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
     }
     let clock = clock_at(c, r.start);
     let (start, bars) = (r.start, r.bars);
+    let scale = c.project().song().scale;
     let mut rate = f64::from(rate_of(c));
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
@@ -564,7 +579,7 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
         let audio = if sounds.is_empty() {
             json!({ "summary": "No pitched MIDI part plays in the range." })
         } else {
-            audio_check(&sounds, rate, &bars, &seconds)
+            audio_check(&sounds, rate, &bars, &seconds, scale)
         };
         let text = format!(
             "{} {}",
@@ -666,7 +681,7 @@ mod tests {
             part: part(&[60, 64, 67], 2),
             signal,
         }];
-        let v = audio_check(&sounds, RATE, &bars, &seconds);
+        let v = audio_check(&sounds, RATE, &bars, &seconds, None);
         assert_eq!(v["bars"][0]["audio"], "C major", "{v}");
         assert_eq!(v["bars"][0]["agree"], true, "{v}");
         assert_eq!(v["bars"][1]["audio"], "D major", "{v}");
@@ -678,6 +693,39 @@ mod tests {
                 .contains("bar 2: the MIDI says C major, the audio sounds like D major"),
             "{v}"
         );
+    }
+
+    /// D102: the notes play A major with a short F# in the melody. The
+    /// audio has a loud F# and sounds like F# m7: the same notes.
+    #[test]
+    fn a_relative_seventh_chord_of_the_same_notes_agrees() {
+        let weights = |list: &[(usize, f64)]| {
+            let mut w = [0.0; 12];
+            for (pc, x) in list {
+                w[*pc] = *x;
+            }
+            w
+        };
+        let notes = weights(&[(9, 1.0), (1, 1.0), (4, 1.0), (6, 0.1)]);
+        let sound = weights(&[(9, 1.0), (1, 1.0), (4, 1.0), (6, 1.5)]);
+        let midi = music::find_chord(&notes, Some(9)).unwrap();
+        let audio = music::find_chord(&sound, Some(6)).unwrap();
+        assert_eq!(
+            (midi.name().as_str(), audio.name().as_str()),
+            ("A major", "F# m7")
+        );
+        assert!(agrees(midi, audio, &notes, &sound));
+        // The F# is not in the notes: the audio plays another chord.
+        let without = weights(&[(9, 1.0), (1, 1.0), (4, 1.0)]);
+        assert!(!agrees(midi, audio, &without, &sound));
+        // C major notes against a D major sound: two different chords.
+        let c = weights(&[(0, 1.0), (4, 1.0), (7, 1.0), (2, 0.1)]);
+        let d = weights(&[(2, 1.0), (6, 1.0), (9, 1.0)]);
+        let (c_chord, d_chord) = (
+            music::find_chord(&c, Some(0)).unwrap(),
+            music::find_chord(&d, Some(2)).unwrap(),
+        );
+        assert!(!agrees(c_chord, d_chord, &c, &d));
     }
 
     #[test]
@@ -695,6 +743,7 @@ mod tests {
             RATE,
             &bars,
             &seconds,
+            None,
         );
         assert_eq!(as_written["parts"][0]["shift_semitones"], 0, "{as_written}");
         assert_eq!(as_written["differing_bars"], 0, "{as_written}");
@@ -706,6 +755,7 @@ mod tests {
             RATE,
             &bars,
             &seconds,
+            None,
         );
         assert_eq!(v["parts"][0]["shift_semitones"], 2, "{v}");
         assert_eq!(v["differing_bars"], 2, "{v}");
@@ -729,6 +779,7 @@ mod tests {
             RATE,
             &bars,
             &seconds,
+            None,
         );
         assert_eq!(
             v["differences"][0]["text"], "bar 1: the MIDI says C major, the audio is silent",
