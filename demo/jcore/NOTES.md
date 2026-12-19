@@ -122,3 +122,37 @@ The limiter gain is automated: intro and breakdown 4 dB lower than the drops.
 - Console `export` returns at once and runs in the background. If the MCP client closes
   the session at once, only a `.tmp` file stays. Expected: an answer when the file is done,
   or a progress message.
+
+## Master v2 (2026-12-19, after the user listened)
+
+The user heard the kick push through the mix and break the groove, most in the second
+half. The hearing tools showed two causes:
+
+- `rhythm_check` on bars 97-104: the 16th kick pickups of the gallop beat pulled beat 4
+  of each second bar 16.9 ms early, and the kick spread was 5.3 ms.
+- `render` loudness: each section had a loudness range of 0.1-0.3 LU. The limiter took
+  about 8 dB on each kick and pumped the whole mix.
+
+Changes in `build_jcore.py`:
+
+- The gallop beat has one 8th pickup at the end of each fourth bar.
+- The kick is 1.5 dB lower and its decay is 150 ms (was 200 ms).
+- The Amen is 1.5 dB lower and has a low shelf of -9 dB at 150 Hz.
+- The drum bus glue is softer: 2:1, threshold -8 dB, attack 10 ms.
+- The master has a tape saturator (3 dB) before the limiter. The limiter gain is 3 dB
+  (was 8 dB), and its release is 150 ms (was 60 ms).
+
+Result: the beat spread in drop B is 1.2 ms. The song is -8.7 LUFS with a true peak of
+-1.3 dBTP. The loudness range of the song went from 2.5 LU to 4.2 LU. The drops are
+about -7.4 LUFS.
+
+## Master v3 (2026-12-19, after the user listened again)
+
+- Drop B2 (bars 97-112) has a new bass pattern (`bass_bounce`): the offbeat root, the
+  octave on the last 16th of each beat, and a run (root, fifth, octave, next root) at the
+  end of each fourth bar. The bass is 1.5 dB louder in drop B (volume automation).
+- The 32nd pluck arp of drop B (bars 89-112) is now a "Vibrato Whistle" (Supernova)
+  counter melody two octaves over the hook, with long notes. The first try at -14 dB
+  was the loudest synth (`mix_audit`: hook and chip "low" under it, drop B -6.3 LUFS).
+  At -22 dB it is "good" (47 % heard) and drop B is -7.2 LUFS, like drop A (-7.4 LUFS).
+- The song is -8.7 LUFS, true peak -1.3 dBTP, loudness range 4.2 LU.

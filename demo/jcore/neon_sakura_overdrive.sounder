@@ -20,7 +20,7 @@
   ),
   master_devices: [
     (
-      id: 32,
+      id: 34,
       kind: Filter,
       params: [
         1.0,
@@ -31,7 +31,7 @@
       bypass: false,
     ),
     (
-      id: 33,
+      id: 35,
       kind: Eq,
       params: [
         40.0,
@@ -49,7 +49,7 @@
       bypass: false,
     ),
     (
-      id: 34,
+      id: 36,
       kind: Glue,
       params: [
         -12.0,
@@ -64,12 +64,23 @@
       bypass: false,
     ),
     (
-      id: 35,
+      id: 37,
+      kind: Saturator,
+      params: [
+        3.0,
+        1.0,
+        0.0,
+        1.0,
+      ],
+      bypass: false,
+    ),
+    (
+      id: 38,
       kind: Limiter,
       params: [
-        8.0,
+        3.0,
         -1.2,
-        0.06,
+        0.15,
         0.0015,
         1.0,
       ],
@@ -88,13 +99,13 @@
       ),
       devices: [
         (
-          id: 29,
+          id: 31,
           kind: Reverb,
           params: [0.75, 0.4, 1.0, 0.02, 1.0],
           bypass: false,
         ),
         (
-          id: 30,
+          id: 32,
           kind: Eq,
           params: [300.0, -12.0, 500.0, 0.0, 1.0, 3000.0, 0.0, 1.0, 8000.0, 0.0, 0.0],
           bypass: false,
@@ -112,7 +123,7 @@
       ),
       devices: [
         (
-          id: 31,
+          id: 33,
           kind: Delay,
           params: [3.0, 0.25, 0.4, 1.0, 400.0, 7000.0, 1.0],
           bypass: false,
@@ -123,7 +134,7 @@
   scenes: [],
   tracks: [
     (
-      id: 13,
+      id: 14,
       name: "Drum bus",
       midi: false,
       instrument: None,
@@ -137,9 +148,9 @@
       sends: [],
       devices: [
         (
-          id: 36,
+          id: 39,
           kind: Glue,
-          params: [-12.0, 1.0, 4.0, 6.0, 2.0, 60.0, 0.0, 1.0],
+          params: [-8.0, 0.0, 5.0, 6.0, 1.0, 60.0, 0.0, 1.0],
           bypass: false,
         ),
       ],
@@ -207,7 +218,7 @@
           0.0,
           0.5,
           0.001,
-          0.2,
+          0.15,
           0.0,
           0.04,
           0.0,
@@ -336,7 +347,7 @@
       )),
       armed: false,
       channel: (
-        volume: 0.63095737,
+        volume: 0.53088444,
         pan: 0.0,
         mute: false,
         solo: false,
@@ -387,7 +398,7 @@
         (
           id: 44,
           name: "kick B2",
-          content: Midi((clip: (notes: [(start: 0.0, length: 480.0, pitch: 33, velocity: 127), (start: 960.0, length: 480.0, pitch: 33, velocity: 127), (start: 1920.0, length: 480.0, pitch: 33, velocity: 127), (start: 2880.0, length: 480.0, pitch: 33, velocity: 127), (start: 3840.0, length: 480.0, pitch: 33, velocity: 127), (start: 4800.0, length: 480.0, pitch: 33, velocity: 127), (start: 5760.0, length: 480.0, pitch: 33, velocity: 127), (start: 6720.0, length: 480.0, pitch: 33, velocity: 127), (start: 7200.0, length: 192.0, pitch: 33, velocity: 112), (start: 7440.0, length: 192.0, pitch: 33, velocity: 118), (start: 7680.0, length: 480.0, pitch: 33, velocity: 127), (start: 8640.0, length: 480.0, pitch: 33, velocity: 127), (start: 9600.0, length: 480.0, pitch: 33, velocity: 127), (start: 10560.0, length: 480.0, pitch: 33, velocity: 127), (start: 11520.0, length: 480.0, pitch: 33, velocity: 127), (start: 12480.0, length: 480.0, pitch: 33, velocity: 127), (start: 13440.0, length: 480.0, pitch: 33, velocity: 127), (start: 14400.0, length: 480.0, pitch: 33, velocity: 127), (start: 14880.0, length: 192.0, pitch: 33, velocity: 112), (start: 15120.0, length: 192.0, pitch: 33, velocity: 118), (start: 15360.0, length: 480.0, pitch: 33, velocity: 127), (start: 16320.0, length: 480.0, pitch: 33, velocity: 127), (start: 17280.0, length: 480.0, pitch: 33, velocity: 127), (start: 18240.0, length: 480.0, pitch: 33, velocity: 127), (start: 19200.0, length: 480.0, pitch: 33, velocity: 127), (start: 20160.0, length: 480.0, pitch: 33, velocity: 127), (start: 21120.0, length: 480.0, pitch: 33, velocity: 127), (start: 22080.0, length: 480.0, pitch: 33, velocity: 127), (start: 22560.0, length: 192.0, pitch: 33, velocity: 112), (start: 22800.0, length: 192.0, pitch: 33, velocity: 118), (start: 23040.0, length: 480.0, pitch: 33, velocity: 127), (start: 24000.0, length: 480.0, pitch: 33, velocity: 127), (start: 24960.0, length: 480.0, pitch: 33, velocity: 127), (start: 25920.0, length: 480.0, pitch: 33, velocity: 127), (start: 26880.0, length: 480.0, pitch: 33, velocity: 127), (start: 27840.0, length: 480.0, pitch: 33, velocity: 127), (start: 28800.0, length: 480.0, pitch: 33, velocity: 127), (start: 29760.0, length: 480.0, pitch: 33, velocity: 127), (start: 30240.0, length: 192.0, pitch: 33, velocity: 112), (start: 30480.0, length: 192.0, pitch: 33, velocity: 118), (start: 30720.0, length: 480.0, pitch: 33, velocity: 127), (start: 31680.0, length: 480.0, pitch: 33, velocity: 127), (start: 32640.0, length: 480.0, pitch: 33, velocity: 127), (start: 33600.0, length: 480.0, pitch: 33, velocity: 127), (start: 34560.0, length: 480.0, pitch: 33, velocity: 127), (start: 35520.0, length: 480.0, pitch: 33, velocity: 127), (start: 36480.0, length: 480.0, pitch: 33, velocity: 127), (start: 37440.0, length: 480.0, pitch: 33, velocity: 127), (start: 37920.0, length: 192.0, pitch: 33, velocity: 112), (start: 38160.0, length: 192.0, pitch: 33, velocity: 118), (start: 38400.0, length: 480.0, pitch: 33, velocity: 127), (start: 39360.0, length: 480.0, pitch: 33, velocity: 127), (start: 40320.0, length: 480.0, pitch: 33, velocity: 127), (start: 41280.0, length: 480.0, pitch: 33, velocity: 127), (start: 42240.0, length: 480.0, pitch: 33, velocity: 127), (start: 43200.0, length: 480.0, pitch: 33, velocity: 127), (start: 44160.0, length: 480.0, pitch: 33, velocity: 127), (start: 45120.0, length: 480.0, pitch: 33, velocity: 127), (start: 45600.0, length: 192.0, pitch: 33, velocity: 112), (start: 45840.0, length: 192.0, pitch: 33, velocity: 118), (start: 46080.0, length: 480.0, pitch: 33, velocity: 127), (start: 47040.0, length: 480.0, pitch: 33, velocity: 127), (start: 48000.0, length: 480.0, pitch: 33, velocity: 127), (start: 48960.0, length: 480.0, pitch: 33, velocity: 127), (start: 49920.0, length: 480.0, pitch: 33, velocity: 127), (start: 50880.0, length: 480.0, pitch: 33, velocity: 127), (start: 51840.0, length: 480.0, pitch: 33, velocity: 127), (start: 52800.0, length: 480.0, pitch: 33, velocity: 127), (start: 53280.0, length: 192.0, pitch: 33, velocity: 112), (start: 53520.0, length: 192.0, pitch: 33, velocity: 118), (start: 53760.0, length: 480.0, pitch: 33, velocity: 127), (start: 54720.0, length: 480.0, pitch: 33, velocity: 127), (start: 55680.0, length: 480.0, pitch: 33, velocity: 127), (start: 56640.0, length: 480.0, pitch: 33, velocity: 127), (start: 57600.0, length: 480.0, pitch: 33, velocity: 127), (start: 58560.0, length: 480.0, pitch: 33, velocity: 127), (start: 59520.0, length: 480.0, pitch: 33, velocity: 127), (start: 60480.0, length: 480.0, pitch: 33, velocity: 127), (start: 60960.0, length: 192.0, pitch: 33, velocity: 112), (start: 61200.0, length: 192.0, pitch: 33, velocity: 118)], length: 61440.0, looped: false), start: 368640.0, length: 61440.0, offset: 0.0)),
+          content: Midi((clip: (notes: [(start: 0.0, length: 480.0, pitch: 33, velocity: 127), (start: 960.0, length: 480.0, pitch: 33, velocity: 127), (start: 1920.0, length: 480.0, pitch: 33, velocity: 127), (start: 2880.0, length: 480.0, pitch: 33, velocity: 127), (start: 3840.0, length: 480.0, pitch: 33, velocity: 127), (start: 4800.0, length: 480.0, pitch: 33, velocity: 127), (start: 5760.0, length: 480.0, pitch: 33, velocity: 127), (start: 6720.0, length: 480.0, pitch: 33, velocity: 127), (start: 7680.0, length: 480.0, pitch: 33, velocity: 127), (start: 8640.0, length: 480.0, pitch: 33, velocity: 127), (start: 9600.0, length: 480.0, pitch: 33, velocity: 127), (start: 10560.0, length: 480.0, pitch: 33, velocity: 127), (start: 11520.0, length: 480.0, pitch: 33, velocity: 127), (start: 12480.0, length: 480.0, pitch: 33, velocity: 127), (start: 13440.0, length: 480.0, pitch: 33, velocity: 127), (start: 14400.0, length: 480.0, pitch: 33, velocity: 127), (start: 14880.0, length: 192.0, pitch: 33, velocity: 108), (start: 15360.0, length: 480.0, pitch: 33, velocity: 127), (start: 16320.0, length: 480.0, pitch: 33, velocity: 127), (start: 17280.0, length: 480.0, pitch: 33, velocity: 127), (start: 18240.0, length: 480.0, pitch: 33, velocity: 127), (start: 19200.0, length: 480.0, pitch: 33, velocity: 127), (start: 20160.0, length: 480.0, pitch: 33, velocity: 127), (start: 21120.0, length: 480.0, pitch: 33, velocity: 127), (start: 22080.0, length: 480.0, pitch: 33, velocity: 127), (start: 23040.0, length: 480.0, pitch: 33, velocity: 127), (start: 24000.0, length: 480.0, pitch: 33, velocity: 127), (start: 24960.0, length: 480.0, pitch: 33, velocity: 127), (start: 25920.0, length: 480.0, pitch: 33, velocity: 127), (start: 26880.0, length: 480.0, pitch: 33, velocity: 127), (start: 27840.0, length: 480.0, pitch: 33, velocity: 127), (start: 28800.0, length: 480.0, pitch: 33, velocity: 127), (start: 29760.0, length: 480.0, pitch: 33, velocity: 127), (start: 30240.0, length: 192.0, pitch: 33, velocity: 108), (start: 30720.0, length: 480.0, pitch: 33, velocity: 127), (start: 31680.0, length: 480.0, pitch: 33, velocity: 127), (start: 32640.0, length: 480.0, pitch: 33, velocity: 127), (start: 33600.0, length: 480.0, pitch: 33, velocity: 127), (start: 34560.0, length: 480.0, pitch: 33, velocity: 127), (start: 35520.0, length: 480.0, pitch: 33, velocity: 127), (start: 36480.0, length: 480.0, pitch: 33, velocity: 127), (start: 37440.0, length: 480.0, pitch: 33, velocity: 127), (start: 38400.0, length: 480.0, pitch: 33, velocity: 127), (start: 39360.0, length: 480.0, pitch: 33, velocity: 127), (start: 40320.0, length: 480.0, pitch: 33, velocity: 127), (start: 41280.0, length: 480.0, pitch: 33, velocity: 127), (start: 42240.0, length: 480.0, pitch: 33, velocity: 127), (start: 43200.0, length: 480.0, pitch: 33, velocity: 127), (start: 44160.0, length: 480.0, pitch: 33, velocity: 127), (start: 45120.0, length: 480.0, pitch: 33, velocity: 127), (start: 45600.0, length: 192.0, pitch: 33, velocity: 108), (start: 46080.0, length: 480.0, pitch: 33, velocity: 127), (start: 47040.0, length: 480.0, pitch: 33, velocity: 127), (start: 48000.0, length: 480.0, pitch: 33, velocity: 127), (start: 48960.0, length: 480.0, pitch: 33, velocity: 127), (start: 49920.0, length: 480.0, pitch: 33, velocity: 127), (start: 50880.0, length: 480.0, pitch: 33, velocity: 127), (start: 51840.0, length: 480.0, pitch: 33, velocity: 127), (start: 52800.0, length: 480.0, pitch: 33, velocity: 127), (start: 53760.0, length: 480.0, pitch: 33, velocity: 127), (start: 54720.0, length: 480.0, pitch: 33, velocity: 127), (start: 55680.0, length: 480.0, pitch: 33, velocity: 127), (start: 56640.0, length: 480.0, pitch: 33, velocity: 127), (start: 57600.0, length: 480.0, pitch: 33, velocity: 127), (start: 58560.0, length: 480.0, pitch: 33, velocity: 127), (start: 59520.0, length: 480.0, pitch: 33, velocity: 127), (start: 60480.0, length: 480.0, pitch: 33, velocity: 127), (start: 60960.0, length: 192.0, pitch: 33, velocity: 108)], length: 61440.0, looped: false), start: 368640.0, length: 61440.0, offset: 0.0)),
         ),
         (
           id: 56,
@@ -397,7 +408,7 @@
       ],
       slots: [],
       routing: (
-        output: Some(13),
+        output: Some(14),
       ),
     ),
     (
@@ -863,7 +874,7 @@
       ],
       slots: [],
       routing: (
-        output: Some(13),
+        output: Some(14),
       ),
     ),
     (
@@ -1264,7 +1275,7 @@
       )),
       armed: false,
       channel: (
-        volume: 0.70794576,
+        volume: 0.5956622,
         pan: 0.0,
         mute: false,
         solo: false,
@@ -1285,12 +1296,18 @@
         ),
         (
           id: 6,
+          kind: Eq,
+          params: [150.0, -9.0, 500.0, 0.0, 1.0, 3000.0, 0.0, 1.0, 8000.0, 0.0, 0.0],
+          bypass: false,
+        ),
+        (
+          id: 7,
           kind: Glue,
           params: [-16.0, 1.0, 5.0, 6.0, 4.0, 60.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 7,
+          id: 8,
           kind: Overdrive,
           params: [60.0, 10000.0, 10.0, 5000.0, -7.0, 0.4],
           bypass: false,
@@ -1351,7 +1368,7 @@
       ],
       slots: [],
       routing: (
-        output: Some(13),
+        output: Some(14),
       ),
     ),
     (
@@ -1548,26 +1565,31 @@
       sends: [],
       devices: [
         (
-          id: 21,
+          id: 22,
           kind: Utility,
           params: [14.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 8,
+          id: 9,
           kind: Overdrive,
           params: [60.0, 6000.0, 10.0, 2000.0, -7.0, 0.6],
           bypass: false,
         ),
         (
-          id: 9,
+          id: 10,
           kind: Compressor,
           params: [-26.0, 8.0, 0.001, 0.08, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
           sidechain: Some((track: 1, tap: PostMixer)),
         ),
       ],
-      automation: [],
+      automation: [
+        (
+          target: Volume,
+          envelope: [(tick: 0.0, value: 0.70794576), (tick: 307161.6, value: 0.70794576), (tick: 307200.0, value: 0.84139514), (tick: 430041.6, value: 0.84139514), (tick: 430080.0, value: 0.70794576)],
+        ),
+      ],
       clips: [
         (
           id: 9,
@@ -1596,8 +1618,8 @@
         ),
         (
           id: 49,
-          name: "bass B2",
-          content: Midi((clip: (notes: [(start: 480.0, length: 384.0, pitch: 38, velocity: 118), (start: 1440.0, length: 384.0, pitch: 38, velocity: 118), (start: 2400.0, length: 384.0, pitch: 38, velocity: 118), (start: 3360.0, length: 384.0, pitch: 38, velocity: 118), (start: 4320.0, length: 384.0, pitch: 40, velocity: 118), (start: 5280.0, length: 384.0, pitch: 40, velocity: 118), (start: 6240.0, length: 384.0, pitch: 40, velocity: 118), (start: 7200.0, length: 384.0, pitch: 40, velocity: 118), (start: 8160.0, length: 384.0, pitch: 37, velocity: 118), (start: 9120.0, length: 384.0, pitch: 37, velocity: 118), (start: 10080.0, length: 384.0, pitch: 37, velocity: 118), (start: 11040.0, length: 384.0, pitch: 37, velocity: 118), (start: 12000.0, length: 384.0, pitch: 42, velocity: 118), (start: 12960.0, length: 384.0, pitch: 42, velocity: 118), (start: 13920.0, length: 384.0, pitch: 42, velocity: 118), (start: 14880.0, length: 384.0, pitch: 42, velocity: 118), (start: 15840.0, length: 384.0, pitch: 38, velocity: 118), (start: 16800.0, length: 384.0, pitch: 38, velocity: 118), (start: 17760.0, length: 384.0, pitch: 38, velocity: 118), (start: 18720.0, length: 384.0, pitch: 38, velocity: 118), (start: 19680.0, length: 384.0, pitch: 40, velocity: 118), (start: 20640.0, length: 384.0, pitch: 40, velocity: 118), (start: 21600.0, length: 384.0, pitch: 40, velocity: 118), (start: 22560.0, length: 384.0, pitch: 40, velocity: 118), (start: 23520.0, length: 384.0, pitch: 37, velocity: 118), (start: 24480.0, length: 384.0, pitch: 37, velocity: 118), (start: 25440.0, length: 384.0, pitch: 37, velocity: 118), (start: 26400.0, length: 384.0, pitch: 37, velocity: 118), (start: 27360.0, length: 384.0, pitch: 42, velocity: 118), (start: 28320.0, length: 384.0, pitch: 42, velocity: 118), (start: 29280.0, length: 384.0, pitch: 42, velocity: 118), (start: 30240.0, length: 384.0, pitch: 42, velocity: 118), (start: 31200.0, length: 384.0, pitch: 38, velocity: 118), (start: 32160.0, length: 384.0, pitch: 38, velocity: 118), (start: 33120.0, length: 384.0, pitch: 38, velocity: 118), (start: 34080.0, length: 384.0, pitch: 38, velocity: 118), (start: 35040.0, length: 384.0, pitch: 40, velocity: 118), (start: 36000.0, length: 384.0, pitch: 40, velocity: 118), (start: 36960.0, length: 384.0, pitch: 40, velocity: 118), (start: 37920.0, length: 384.0, pitch: 40, velocity: 118), (start: 38880.0, length: 384.0, pitch: 37, velocity: 118), (start: 39840.0, length: 384.0, pitch: 37, velocity: 118), (start: 40800.0, length: 384.0, pitch: 37, velocity: 118), (start: 41760.0, length: 384.0, pitch: 37, velocity: 118), (start: 42720.0, length: 384.0, pitch: 42, velocity: 118), (start: 43680.0, length: 384.0, pitch: 42, velocity: 118), (start: 44640.0, length: 384.0, pitch: 42, velocity: 118), (start: 45600.0, length: 384.0, pitch: 42, velocity: 118), (start: 46560.0, length: 384.0, pitch: 38, velocity: 118), (start: 47520.0, length: 384.0, pitch: 38, velocity: 118), (start: 48480.0, length: 384.0, pitch: 38, velocity: 118), (start: 49440.0, length: 384.0, pitch: 38, velocity: 118), (start: 50400.0, length: 384.0, pitch: 40, velocity: 118), (start: 51360.0, length: 384.0, pitch: 40, velocity: 118), (start: 52320.0, length: 384.0, pitch: 40, velocity: 118), (start: 53280.0, length: 384.0, pitch: 40, velocity: 118), (start: 54240.0, length: 384.0, pitch: 37, velocity: 118), (start: 55200.0, length: 384.0, pitch: 37, velocity: 118), (start: 56160.0, length: 384.0, pitch: 37, velocity: 118), (start: 57120.0, length: 384.0, pitch: 37, velocity: 118), (start: 58080.0, length: 384.0, pitch: 42, velocity: 118), (start: 59040.0, length: 384.0, pitch: 42, velocity: 118), (start: 60000.0, length: 384.0, pitch: 42, velocity: 118), (start: 60960.0, length: 384.0, pitch: 42, velocity: 118)], length: 61440.0, looped: false), start: 368640.0, length: 61440.0, offset: 0.0)),
+          name: "bass B2 bounce",
+          content: Midi((clip: (notes: [(start: 480.0, length: 211.2, pitch: 38, velocity: 120), (start: 720.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 1440.0, length: 211.2, pitch: 38, velocity: 120), (start: 1680.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 2400.0, length: 211.2, pitch: 38, velocity: 120), (start: 2640.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 3360.0, length: 211.2, pitch: 38, velocity: 120), (start: 3600.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 4320.0, length: 211.2, pitch: 40, velocity: 120), (start: 4560.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 5280.0, length: 211.2, pitch: 40, velocity: 120), (start: 5520.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 6240.0, length: 211.2, pitch: 40, velocity: 120), (start: 6480.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 7200.0, length: 211.2, pitch: 40, velocity: 120), (start: 7440.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 8160.0, length: 211.2, pitch: 37, velocity: 120), (start: 8400.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 9120.0, length: 211.2, pitch: 37, velocity: 120), (start: 9360.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 10080.0, length: 211.2, pitch: 37, velocity: 120), (start: 10320.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 11040.0, length: 211.2, pitch: 37, velocity: 120), (start: 11280.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 12000.0, length: 211.2, pitch: 42, velocity: 120), (start: 12240.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 12960.0, length: 211.2, pitch: 42, velocity: 120), (start: 13200.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 13920.0, length: 211.2, pitch: 42, velocity: 120), (start: 14160.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 14400.0, length: 192.0, pitch: 42, velocity: 116), (start: 14640.0, length: 192.0, pitch: 49, velocity: 110), (start: 14880.0, length: 192.0, pitch: 54, velocity: 114), (start: 15120.0, length: 192.0, pitch: 50, velocity: 118), (start: 15840.0, length: 211.2, pitch: 38, velocity: 120), (start: 16080.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 16800.0, length: 211.2, pitch: 38, velocity: 120), (start: 17040.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 17760.0, length: 211.2, pitch: 38, velocity: 120), (start: 18000.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 18720.0, length: 211.2, pitch: 38, velocity: 120), (start: 18960.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 19680.0, length: 211.2, pitch: 40, velocity: 120), (start: 19920.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 20640.0, length: 211.2, pitch: 40, velocity: 120), (start: 20880.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 21600.0, length: 211.2, pitch: 40, velocity: 120), (start: 21840.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 22560.0, length: 211.2, pitch: 40, velocity: 120), (start: 22800.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 23520.0, length: 211.2, pitch: 37, velocity: 120), (start: 23760.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 24480.0, length: 211.2, pitch: 37, velocity: 120), (start: 24720.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 25440.0, length: 211.2, pitch: 37, velocity: 120), (start: 25680.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 26400.0, length: 211.2, pitch: 37, velocity: 120), (start: 26640.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 27360.0, length: 211.2, pitch: 42, velocity: 120), (start: 27600.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 28320.0, length: 211.2, pitch: 42, velocity: 120), (start: 28560.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 29280.0, length: 211.2, pitch: 42, velocity: 120), (start: 29520.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 29760.0, length: 192.0, pitch: 42, velocity: 116), (start: 30000.0, length: 192.0, pitch: 49, velocity: 110), (start: 30240.0, length: 192.0, pitch: 54, velocity: 114), (start: 30480.0, length: 192.0, pitch: 50, velocity: 118), (start: 31200.0, length: 211.2, pitch: 38, velocity: 120), (start: 31440.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 32160.0, length: 211.2, pitch: 38, velocity: 120), (start: 32400.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 33120.0, length: 211.2, pitch: 38, velocity: 120), (start: 33360.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 34080.0, length: 211.2, pitch: 38, velocity: 120), (start: 34320.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 35040.0, length: 211.2, pitch: 40, velocity: 120), (start: 35280.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 36000.0, length: 211.2, pitch: 40, velocity: 120), (start: 36240.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 36960.0, length: 211.2, pitch: 40, velocity: 120), (start: 37200.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 37920.0, length: 211.2, pitch: 40, velocity: 120), (start: 38160.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 38880.0, length: 211.2, pitch: 37, velocity: 120), (start: 39120.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 39840.0, length: 211.2, pitch: 37, velocity: 120), (start: 40080.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 40800.0, length: 211.2, pitch: 37, velocity: 120), (start: 41040.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 41760.0, length: 211.2, pitch: 37, velocity: 120), (start: 42000.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 42720.0, length: 211.2, pitch: 42, velocity: 120), (start: 42960.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 43680.0, length: 211.2, pitch: 42, velocity: 120), (start: 43920.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 44640.0, length: 211.2, pitch: 42, velocity: 120), (start: 44880.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 45120.0, length: 192.0, pitch: 42, velocity: 116), (start: 45360.0, length: 192.0, pitch: 49, velocity: 110), (start: 45600.0, length: 192.0, pitch: 54, velocity: 114), (start: 45840.0, length: 192.0, pitch: 50, velocity: 118), (start: 46560.0, length: 211.2, pitch: 38, velocity: 120), (start: 46800.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 47520.0, length: 211.2, pitch: 38, velocity: 120), (start: 47760.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 48480.0, length: 211.2, pitch: 38, velocity: 120), (start: 48720.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 49440.0, length: 211.2, pitch: 38, velocity: 120), (start: 49680.0, length: 172.79999999999998, pitch: 50, velocity: 104), (start: 50400.0, length: 211.2, pitch: 40, velocity: 120), (start: 50640.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 51360.0, length: 211.2, pitch: 40, velocity: 120), (start: 51600.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 52320.0, length: 211.2, pitch: 40, velocity: 120), (start: 52560.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 53280.0, length: 211.2, pitch: 40, velocity: 120), (start: 53520.0, length: 172.79999999999998, pitch: 52, velocity: 104), (start: 54240.0, length: 211.2, pitch: 37, velocity: 120), (start: 54480.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 55200.0, length: 211.2, pitch: 37, velocity: 120), (start: 55440.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 56160.0, length: 211.2, pitch: 37, velocity: 120), (start: 56400.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 57120.0, length: 211.2, pitch: 37, velocity: 120), (start: 57360.0, length: 172.79999999999998, pitch: 49, velocity: 104), (start: 58080.0, length: 211.2, pitch: 42, velocity: 120), (start: 58320.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 59040.0, length: 211.2, pitch: 42, velocity: 120), (start: 59280.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 60000.0, length: 211.2, pitch: 42, velocity: 120), (start: 60240.0, length: 172.79999999999998, pitch: 54, velocity: 104), (start: 60480.0, length: 192.0, pitch: 42, velocity: 116), (start: 60720.0, length: 192.0, pitch: 49, velocity: 110), (start: 60960.0, length: 192.0, pitch: 54, velocity: 114), (start: 61200.0, length: 192.0, pitch: 50, velocity: 118)], length: 61440.0, looped: false), start: 368640.0, length: 61440.0, offset: 0.0)),
         ),
       ],
       slots: [],
@@ -1717,13 +1739,13 @@
       ],
       devices: [
         (
-          id: 22,
+          id: 23,
           kind: Utility,
           params: [13.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 10,
+          id: 11,
           kind: Compressor,
           params: [-24.0, 4.0, 0.001, 0.1, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -1945,19 +1967,19 @@
       ],
       devices: [
         (
-          id: 23,
+          id: 24,
           kind: Utility,
           params: [14.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 11,
+          id: 12,
           kind: Filter,
           params: [0.0, 18000.0, 0.2, 1.0],
           bypass: false,
         ),
         (
-          id: 12,
+          id: 13,
           kind: Compressor,
           params: [-24.0, 4.0, 0.001, 0.1, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -1966,7 +1988,7 @@
       ],
       automation: [
         (
-          target: Device(11, 1),
+          target: Device(12, 1),
           envelope: [(tick: 245376.0, value: 18000.0), (tick: 245760.0, value: 700.0), (tick: 276096.0, value: 7000.0), (tick: 276480.0, value: 18000.0)],
         ),
       ],
@@ -2145,19 +2167,19 @@
       ],
       devices: [
         (
-          id: 24,
+          id: 25,
           kind: Utility,
           params: [10.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 13,
+          id: 14,
           kind: Eq,
           params: [250.0, -8.0, 600.0, -4.0, 1.0, 2500.0, 4.0, 1.0, 7000.0, 6.0, 0.0],
           bypass: false,
         ),
         (
-          id: 14,
+          id: 15,
           kind: Compressor,
           params: [-22.0, 4.0, 0.001, 0.1, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -2414,19 +2436,19 @@
       ],
       devices: [
         (
-          id: 25,
+          id: 26,
           kind: Utility,
           params: [13.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 15,
+          id: 16,
           kind: Redux,
           params: [6.0, 22000.0, 0.0, 0.7],
           bypass: false,
         ),
         (
-          id: 16,
+          id: 17,
           kind: Compressor,
           params: [-24.0, 4.0, 0.001, 0.1, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -2663,13 +2685,13 @@
       ],
       devices: [
         (
-          id: 26,
+          id: 27,
           kind: Utility,
           params: [22.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 17,
+          id: 18,
           kind: Compressor,
           params: [-26.0, 4.0, 0.001, 0.08, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -2682,11 +2704,6 @@
           id: 23,
           name: "arp A",
           content: Midi((clip: (notes: [(start: 0.0, length: 192.0, pitch: 86, velocity: 118), (start: 240.0, length: 192.0, pitch: 90, velocity: 86), (start: 480.0, length: 192.0, pitch: 93, velocity: 86), (start: 720.0, length: 192.0, pitch: 98, velocity: 86), (start: 960.0, length: 192.0, pitch: 93, velocity: 118), (start: 1200.0, length: 192.0, pitch: 90, velocity: 86), (start: 1440.0, length: 192.0, pitch: 90, velocity: 86), (start: 1680.0, length: 192.0, pitch: 98, velocity: 86), (start: 1920.0, length: 192.0, pitch: 86, velocity: 118), (start: 2160.0, length: 192.0, pitch: 90, velocity: 86), (start: 2400.0, length: 192.0, pitch: 93, velocity: 86), (start: 2640.0, length: 192.0, pitch: 98, velocity: 86), (start: 2880.0, length: 192.0, pitch: 93, velocity: 118), (start: 3120.0, length: 192.0, pitch: 90, velocity: 86), (start: 3360.0, length: 192.0, pitch: 90, velocity: 86), (start: 3600.0, length: 192.0, pitch: 98, velocity: 86), (start: 3840.0, length: 192.0, pitch: 88, velocity: 118), (start: 4080.0, length: 192.0, pitch: 92, velocity: 86), (start: 4320.0, length: 192.0, pitch: 95, velocity: 86), (start: 4560.0, length: 192.0, pitch: 100, velocity: 86), (start: 4800.0, length: 192.0, pitch: 95, velocity: 118), (start: 5040.0, length: 192.0, pitch: 92, velocity: 86), (start: 5280.0, length: 192.0, pitch: 92, velocity: 86), (start: 5520.0, length: 192.0, pitch: 100, velocity: 86), (start: 5760.0, length: 192.0, pitch: 88, velocity: 118), (start: 6000.0, length: 192.0, pitch: 92, velocity: 86), (start: 6240.0, length: 192.0, pitch: 95, velocity: 86), (start: 6480.0, length: 192.0, pitch: 100, velocity: 86), (start: 6720.0, length: 192.0, pitch: 95, velocity: 118), (start: 6960.0, length: 192.0, pitch: 92, velocity: 86), (start: 7200.0, length: 192.0, pitch: 92, velocity: 86), (start: 7440.0, length: 192.0, pitch: 100, velocity: 86), (start: 7680.0, length: 192.0, pitch: 85, velocity: 118), (start: 7920.0, length: 192.0, pitch: 88, velocity: 86), (start: 8160.0, length: 192.0, pitch: 92, velocity: 86), (start: 8400.0, length: 192.0, pitch: 97, velocity: 86), (start: 8640.0, length: 192.0, pitch: 92, velocity: 118), (start: 8880.0, length: 192.0, pitch: 88, velocity: 86), (start: 9120.0, length: 192.0, pitch: 88, velocity: 86), (start: 9360.0, length: 192.0, pitch: 97, velocity: 86), (start: 9600.0, length: 192.0, pitch: 85, velocity: 118), (start: 9840.0, length: 192.0, pitch: 88, velocity: 86), (start: 10080.0, length: 192.0, pitch: 92, velocity: 86), (start: 10320.0, length: 192.0, pitch: 97, velocity: 86), (start: 10560.0, length: 192.0, pitch: 92, velocity: 118), (start: 10800.0, length: 192.0, pitch: 88, velocity: 86), (start: 11040.0, length: 192.0, pitch: 88, velocity: 86), (start: 11280.0, length: 192.0, pitch: 97, velocity: 86), (start: 11520.0, length: 192.0, pitch: 85, velocity: 118), (start: 11760.0, length: 192.0, pitch: 90, velocity: 86), (start: 12000.0, length: 192.0, pitch: 93, velocity: 86), (start: 12240.0, length: 192.0, pitch: 97, velocity: 86), (start: 12480.0, length: 192.0, pitch: 93, velocity: 118), (start: 12720.0, length: 192.0, pitch: 90, velocity: 86), (start: 12960.0, length: 192.0, pitch: 90, velocity: 86), (start: 13200.0, length: 192.0, pitch: 97, velocity: 86), (start: 13440.0, length: 192.0, pitch: 85, velocity: 118), (start: 13680.0, length: 192.0, pitch: 90, velocity: 86), (start: 13920.0, length: 192.0, pitch: 93, velocity: 86), (start: 14160.0, length: 192.0, pitch: 97, velocity: 86), (start: 14400.0, length: 192.0, pitch: 93, velocity: 118), (start: 14640.0, length: 192.0, pitch: 90, velocity: 86), (start: 14880.0, length: 192.0, pitch: 90, velocity: 86), (start: 15120.0, length: 192.0, pitch: 97, velocity: 86), (start: 15360.0, length: 192.0, pitch: 86, velocity: 118), (start: 15600.0, length: 192.0, pitch: 90, velocity: 86), (start: 15840.0, length: 192.0, pitch: 93, velocity: 86), (start: 16080.0, length: 192.0, pitch: 98, velocity: 86), (start: 16320.0, length: 192.0, pitch: 93, velocity: 118), (start: 16560.0, length: 192.0, pitch: 90, velocity: 86), (start: 16800.0, length: 192.0, pitch: 90, velocity: 86), (start: 17040.0, length: 192.0, pitch: 98, velocity: 86), (start: 17280.0, length: 192.0, pitch: 86, velocity: 118), (start: 17520.0, length: 192.0, pitch: 90, velocity: 86), (start: 17760.0, length: 192.0, pitch: 93, velocity: 86), (start: 18000.0, length: 192.0, pitch: 98, velocity: 86), (start: 18240.0, length: 192.0, pitch: 93, velocity: 118), (start: 18480.0, length: 192.0, pitch: 90, velocity: 86), (start: 18720.0, length: 192.0, pitch: 90, velocity: 86), (start: 18960.0, length: 192.0, pitch: 98, velocity: 86), (start: 19200.0, length: 192.0, pitch: 88, velocity: 118), (start: 19440.0, length: 192.0, pitch: 92, velocity: 86), (start: 19680.0, length: 192.0, pitch: 95, velocity: 86), (start: 19920.0, length: 192.0, pitch: 100, velocity: 86), (start: 20160.0, length: 192.0, pitch: 95, velocity: 118), (start: 20400.0, length: 192.0, pitch: 92, velocity: 86), (start: 20640.0, length: 192.0, pitch: 92, velocity: 86), (start: 20880.0, length: 192.0, pitch: 100, velocity: 86), (start: 21120.0, length: 192.0, pitch: 88, velocity: 118), (start: 21360.0, length: 192.0, pitch: 92, velocity: 86), (start: 21600.0, length: 192.0, pitch: 95, velocity: 86), (start: 21840.0, length: 192.0, pitch: 100, velocity: 86), (start: 22080.0, length: 192.0, pitch: 95, velocity: 118), (start: 22320.0, length: 192.0, pitch: 92, velocity: 86), (start: 22560.0, length: 192.0, pitch: 92, velocity: 86), (start: 22800.0, length: 192.0, pitch: 100, velocity: 86), (start: 23040.0, length: 192.0, pitch: 85, velocity: 118), (start: 23280.0, length: 192.0, pitch: 88, velocity: 86), (start: 23520.0, length: 192.0, pitch: 92, velocity: 86), (start: 23760.0, length: 192.0, pitch: 97, velocity: 86), (start: 24000.0, length: 192.0, pitch: 92, velocity: 118), (start: 24240.0, length: 192.0, pitch: 88, velocity: 86), (start: 24480.0, length: 192.0, pitch: 88, velocity: 86), (start: 24720.0, length: 192.0, pitch: 97, velocity: 86), (start: 24960.0, length: 192.0, pitch: 85, velocity: 118), (start: 25200.0, length: 192.0, pitch: 88, velocity: 86), (start: 25440.0, length: 192.0, pitch: 92, velocity: 86), (start: 25680.0, length: 192.0, pitch: 97, velocity: 86), (start: 25920.0, length: 192.0, pitch: 92, velocity: 118), (start: 26160.0, length: 192.0, pitch: 88, velocity: 86), (start: 26400.0, length: 192.0, pitch: 88, velocity: 86), (start: 26640.0, length: 192.0, pitch: 97, velocity: 86), (start: 26880.0, length: 192.0, pitch: 85, velocity: 118), (start: 27120.0, length: 192.0, pitch: 90, velocity: 86), (start: 27360.0, length: 192.0, pitch: 93, velocity: 86), (start: 27600.0, length: 192.0, pitch: 97, velocity: 86), (start: 27840.0, length: 192.0, pitch: 93, velocity: 118), (start: 28080.0, length: 192.0, pitch: 90, velocity: 86), (start: 28320.0, length: 192.0, pitch: 90, velocity: 86), (start: 28560.0, length: 192.0, pitch: 97, velocity: 86), (start: 28800.0, length: 192.0, pitch: 85, velocity: 118), (start: 29040.0, length: 192.0, pitch: 90, velocity: 86), (start: 29280.0, length: 192.0, pitch: 93, velocity: 86), (start: 29520.0, length: 192.0, pitch: 97, velocity: 86), (start: 29760.0, length: 192.0, pitch: 93, velocity: 118), (start: 30000.0, length: 192.0, pitch: 90, velocity: 86), (start: 30240.0, length: 192.0, pitch: 90, velocity: 86), (start: 30480.0, length: 192.0, pitch: 97, velocity: 86), (start: 30720.0, length: 192.0, pitch: 86, velocity: 118), (start: 30960.0, length: 192.0, pitch: 90, velocity: 86), (start: 31200.0, length: 192.0, pitch: 93, velocity: 86), (start: 31440.0, length: 192.0, pitch: 98, velocity: 86), (start: 31680.0, length: 192.0, pitch: 93, velocity: 118), (start: 31920.0, length: 192.0, pitch: 90, velocity: 86), (start: 32160.0, length: 192.0, pitch: 90, velocity: 86), (start: 32400.0, length: 192.0, pitch: 98, velocity: 86), (start: 32640.0, length: 192.0, pitch: 86, velocity: 118), (start: 32880.0, length: 192.0, pitch: 90, velocity: 86), (start: 33120.0, length: 192.0, pitch: 93, velocity: 86), (start: 33360.0, length: 192.0, pitch: 98, velocity: 86), (start: 33600.0, length: 192.0, pitch: 93, velocity: 118), (start: 33840.0, length: 192.0, pitch: 90, velocity: 86), (start: 34080.0, length: 192.0, pitch: 90, velocity: 86), (start: 34320.0, length: 192.0, pitch: 98, velocity: 86), (start: 34560.0, length: 192.0, pitch: 88, velocity: 118), (start: 34800.0, length: 192.0, pitch: 92, velocity: 86), (start: 35040.0, length: 192.0, pitch: 95, velocity: 86), (start: 35280.0, length: 192.0, pitch: 100, velocity: 86), (start: 35520.0, length: 192.0, pitch: 95, velocity: 118), (start: 35760.0, length: 192.0, pitch: 92, velocity: 86), (start: 36000.0, length: 192.0, pitch: 92, velocity: 86), (start: 36240.0, length: 192.0, pitch: 100, velocity: 86), (start: 36480.0, length: 192.0, pitch: 88, velocity: 118), (start: 36720.0, length: 192.0, pitch: 92, velocity: 86), (start: 36960.0, length: 192.0, pitch: 95, velocity: 86), (start: 37200.0, length: 192.0, pitch: 100, velocity: 86), (start: 37440.0, length: 192.0, pitch: 95, velocity: 118), (start: 37680.0, length: 192.0, pitch: 92, velocity: 86), (start: 37920.0, length: 192.0, pitch: 92, velocity: 86), (start: 38160.0, length: 192.0, pitch: 100, velocity: 86), (start: 38400.0, length: 192.0, pitch: 85, velocity: 118), (start: 38640.0, length: 192.0, pitch: 88, velocity: 86), (start: 38880.0, length: 192.0, pitch: 92, velocity: 86), (start: 39120.0, length: 192.0, pitch: 97, velocity: 86), (start: 39360.0, length: 192.0, pitch: 92, velocity: 118), (start: 39600.0, length: 192.0, pitch: 88, velocity: 86), (start: 39840.0, length: 192.0, pitch: 88, velocity: 86), (start: 40080.0, length: 192.0, pitch: 97, velocity: 86), (start: 40320.0, length: 192.0, pitch: 85, velocity: 118), (start: 40560.0, length: 192.0, pitch: 88, velocity: 86), (start: 40800.0, length: 192.0, pitch: 92, velocity: 86), (start: 41040.0, length: 192.0, pitch: 97, velocity: 86), (start: 41280.0, length: 192.0, pitch: 92, velocity: 118), (start: 41520.0, length: 192.0, pitch: 88, velocity: 86), (start: 41760.0, length: 192.0, pitch: 88, velocity: 86), (start: 42000.0, length: 192.0, pitch: 97, velocity: 86), (start: 42240.0, length: 192.0, pitch: 85, velocity: 118), (start: 42480.0, length: 192.0, pitch: 90, velocity: 86), (start: 42720.0, length: 192.0, pitch: 93, velocity: 86), (start: 42960.0, length: 192.0, pitch: 97, velocity: 86), (start: 43200.0, length: 192.0, pitch: 93, velocity: 118), (start: 43440.0, length: 192.0, pitch: 90, velocity: 86), (start: 43680.0, length: 192.0, pitch: 90, velocity: 86), (start: 43920.0, length: 192.0, pitch: 97, velocity: 86), (start: 44160.0, length: 192.0, pitch: 85, velocity: 118), (start: 44400.0, length: 192.0, pitch: 90, velocity: 86), (start: 44640.0, length: 192.0, pitch: 93, velocity: 86), (start: 44880.0, length: 192.0, pitch: 97, velocity: 86), (start: 45120.0, length: 192.0, pitch: 93, velocity: 118), (start: 45360.0, length: 192.0, pitch: 90, velocity: 86), (start: 45600.0, length: 192.0, pitch: 90, velocity: 86), (start: 45840.0, length: 192.0, pitch: 97, velocity: 86), (start: 46080.0, length: 192.0, pitch: 86, velocity: 118), (start: 46320.0, length: 192.0, pitch: 90, velocity: 86), (start: 46560.0, length: 192.0, pitch: 93, velocity: 86), (start: 46800.0, length: 192.0, pitch: 98, velocity: 86), (start: 47040.0, length: 192.0, pitch: 93, velocity: 118), (start: 47280.0, length: 192.0, pitch: 90, velocity: 86), (start: 47520.0, length: 192.0, pitch: 90, velocity: 86), (start: 47760.0, length: 192.0, pitch: 98, velocity: 86), (start: 48000.0, length: 192.0, pitch: 86, velocity: 118), (start: 48240.0, length: 192.0, pitch: 90, velocity: 86), (start: 48480.0, length: 192.0, pitch: 93, velocity: 86), (start: 48720.0, length: 192.0, pitch: 98, velocity: 86), (start: 48960.0, length: 192.0, pitch: 93, velocity: 118), (start: 49200.0, length: 192.0, pitch: 90, velocity: 86), (start: 49440.0, length: 192.0, pitch: 90, velocity: 86), (start: 49680.0, length: 192.0, pitch: 98, velocity: 86), (start: 49920.0, length: 192.0, pitch: 88, velocity: 118), (start: 50160.0, length: 192.0, pitch: 92, velocity: 86), (start: 50400.0, length: 192.0, pitch: 95, velocity: 86), (start: 50640.0, length: 192.0, pitch: 100, velocity: 86), (start: 50880.0, length: 192.0, pitch: 95, velocity: 118), (start: 51120.0, length: 192.0, pitch: 92, velocity: 86), (start: 51360.0, length: 192.0, pitch: 92, velocity: 86), (start: 51600.0, length: 192.0, pitch: 100, velocity: 86), (start: 51840.0, length: 192.0, pitch: 88, velocity: 118), (start: 52080.0, length: 192.0, pitch: 92, velocity: 86), (start: 52320.0, length: 192.0, pitch: 95, velocity: 86), (start: 52560.0, length: 192.0, pitch: 100, velocity: 86), (start: 52800.0, length: 192.0, pitch: 95, velocity: 118), (start: 53040.0, length: 192.0, pitch: 92, velocity: 86), (start: 53280.0, length: 192.0, pitch: 92, velocity: 86), (start: 53520.0, length: 192.0, pitch: 100, velocity: 86), (start: 53760.0, length: 192.0, pitch: 85, velocity: 118), (start: 54000.0, length: 192.0, pitch: 88, velocity: 86), (start: 54240.0, length: 192.0, pitch: 92, velocity: 86), (start: 54480.0, length: 192.0, pitch: 97, velocity: 86), (start: 54720.0, length: 192.0, pitch: 92, velocity: 118), (start: 54960.0, length: 192.0, pitch: 88, velocity: 86), (start: 55200.0, length: 192.0, pitch: 88, velocity: 86), (start: 55440.0, length: 192.0, pitch: 97, velocity: 86), (start: 55680.0, length: 192.0, pitch: 85, velocity: 118), (start: 55920.0, length: 192.0, pitch: 88, velocity: 86), (start: 56160.0, length: 192.0, pitch: 92, velocity: 86), (start: 56400.0, length: 192.0, pitch: 97, velocity: 86), (start: 56640.0, length: 192.0, pitch: 92, velocity: 118), (start: 56880.0, length: 192.0, pitch: 88, velocity: 86), (start: 57120.0, length: 192.0, pitch: 88, velocity: 86), (start: 57360.0, length: 192.0, pitch: 97, velocity: 86), (start: 57600.0, length: 192.0, pitch: 85, velocity: 118), (start: 57840.0, length: 192.0, pitch: 90, velocity: 86), (start: 58080.0, length: 192.0, pitch: 93, velocity: 86), (start: 58320.0, length: 192.0, pitch: 97, velocity: 86), (start: 58560.0, length: 192.0, pitch: 93, velocity: 118), (start: 58800.0, length: 192.0, pitch: 90, velocity: 86), (start: 59040.0, length: 192.0, pitch: 90, velocity: 86), (start: 59280.0, length: 192.0, pitch: 97, velocity: 86), (start: 59520.0, length: 192.0, pitch: 85, velocity: 118), (start: 59760.0, length: 192.0, pitch: 90, velocity: 86), (start: 60000.0, length: 192.0, pitch: 93, velocity: 86), (start: 60240.0, length: 192.0, pitch: 97, velocity: 86), (start: 60480.0, length: 192.0, pitch: 93, velocity: 118), (start: 60720.0, length: 192.0, pitch: 90, velocity: 86), (start: 60960.0, length: 192.0, pitch: 90, velocity: 86), (start: 61200.0, length: 192.0, pitch: 97, velocity: 86), (start: 61440.0, length: 192.0, pitch: 86, velocity: 118), (start: 61680.0, length: 192.0, pitch: 90, velocity: 86), (start: 61920.0, length: 192.0, pitch: 93, velocity: 86), (start: 62160.0, length: 192.0, pitch: 98, velocity: 86), (start: 62400.0, length: 192.0, pitch: 93, velocity: 118), (start: 62640.0, length: 192.0, pitch: 90, velocity: 86), (start: 62880.0, length: 192.0, pitch: 90, velocity: 86), (start: 63120.0, length: 192.0, pitch: 98, velocity: 86), (start: 63360.0, length: 192.0, pitch: 86, velocity: 118), (start: 63600.0, length: 192.0, pitch: 90, velocity: 86), (start: 63840.0, length: 192.0, pitch: 93, velocity: 86), (start: 64080.0, length: 192.0, pitch: 98, velocity: 86), (start: 64320.0, length: 192.0, pitch: 93, velocity: 118), (start: 64560.0, length: 192.0, pitch: 90, velocity: 86), (start: 64800.0, length: 192.0, pitch: 90, velocity: 86), (start: 65040.0, length: 192.0, pitch: 98, velocity: 86), (start: 65280.0, length: 192.0, pitch: 88, velocity: 118), (start: 65520.0, length: 192.0, pitch: 92, velocity: 86), (start: 65760.0, length: 192.0, pitch: 95, velocity: 86), (start: 66000.0, length: 192.0, pitch: 100, velocity: 86), (start: 66240.0, length: 192.0, pitch: 95, velocity: 118), (start: 66480.0, length: 192.0, pitch: 92, velocity: 86), (start: 66720.0, length: 192.0, pitch: 92, velocity: 86), (start: 66960.0, length: 192.0, pitch: 100, velocity: 86), (start: 67200.0, length: 192.0, pitch: 88, velocity: 118), (start: 67440.0, length: 192.0, pitch: 92, velocity: 86), (start: 67680.0, length: 192.0, pitch: 95, velocity: 86), (start: 67920.0, length: 192.0, pitch: 100, velocity: 86), (start: 68160.0, length: 192.0, pitch: 95, velocity: 118), (start: 68400.0, length: 192.0, pitch: 92, velocity: 86), (start: 68640.0, length: 192.0, pitch: 92, velocity: 86), (start: 68880.0, length: 192.0, pitch: 100, velocity: 86), (start: 69120.0, length: 192.0, pitch: 85, velocity: 118), (start: 69360.0, length: 192.0, pitch: 88, velocity: 86), (start: 69600.0, length: 192.0, pitch: 92, velocity: 86), (start: 69840.0, length: 192.0, pitch: 97, velocity: 86), (start: 70080.0, length: 192.0, pitch: 92, velocity: 118), (start: 70320.0, length: 192.0, pitch: 88, velocity: 86), (start: 70560.0, length: 192.0, pitch: 88, velocity: 86), (start: 70800.0, length: 192.0, pitch: 97, velocity: 86), (start: 71040.0, length: 192.0, pitch: 85, velocity: 118), (start: 71280.0, length: 192.0, pitch: 88, velocity: 86), (start: 71520.0, length: 192.0, pitch: 92, velocity: 86), (start: 71760.0, length: 192.0, pitch: 97, velocity: 86), (start: 72000.0, length: 192.0, pitch: 92, velocity: 118), (start: 72240.0, length: 192.0, pitch: 88, velocity: 86), (start: 72480.0, length: 192.0, pitch: 88, velocity: 86), (start: 72720.0, length: 192.0, pitch: 97, velocity: 86), (start: 72960.0, length: 192.0, pitch: 85, velocity: 118), (start: 73200.0, length: 192.0, pitch: 90, velocity: 86), (start: 73440.0, length: 192.0, pitch: 93, velocity: 86), (start: 73680.0, length: 192.0, pitch: 97, velocity: 86), (start: 73920.0, length: 192.0, pitch: 93, velocity: 118), (start: 74160.0, length: 192.0, pitch: 90, velocity: 86), (start: 74400.0, length: 192.0, pitch: 90, velocity: 86), (start: 74640.0, length: 192.0, pitch: 97, velocity: 86), (start: 74880.0, length: 192.0, pitch: 85, velocity: 118), (start: 75120.0, length: 192.0, pitch: 90, velocity: 86), (start: 75360.0, length: 192.0, pitch: 93, velocity: 86), (start: 75600.0, length: 192.0, pitch: 97, velocity: 86), (start: 75840.0, length: 192.0, pitch: 93, velocity: 118), (start: 76080.0, length: 192.0, pitch: 90, velocity: 86), (start: 76320.0, length: 192.0, pitch: 90, velocity: 86), (start: 76560.0, length: 192.0, pitch: 97, velocity: 86), (start: 76800.0, length: 192.0, pitch: 86, velocity: 118), (start: 77040.0, length: 192.0, pitch: 90, velocity: 86), (start: 77280.0, length: 192.0, pitch: 93, velocity: 86), (start: 77520.0, length: 192.0, pitch: 98, velocity: 86), (start: 77760.0, length: 192.0, pitch: 93, velocity: 118), (start: 78000.0, length: 192.0, pitch: 90, velocity: 86), (start: 78240.0, length: 192.0, pitch: 90, velocity: 86), (start: 78480.0, length: 192.0, pitch: 98, velocity: 86), (start: 78720.0, length: 192.0, pitch: 86, velocity: 118), (start: 78960.0, length: 192.0, pitch: 90, velocity: 86), (start: 79200.0, length: 192.0, pitch: 93, velocity: 86), (start: 79440.0, length: 192.0, pitch: 98, velocity: 86), (start: 79680.0, length: 192.0, pitch: 93, velocity: 118), (start: 79920.0, length: 192.0, pitch: 90, velocity: 86), (start: 80160.0, length: 192.0, pitch: 90, velocity: 86), (start: 80400.0, length: 192.0, pitch: 98, velocity: 86), (start: 80640.0, length: 192.0, pitch: 88, velocity: 118), (start: 80880.0, length: 192.0, pitch: 92, velocity: 86), (start: 81120.0, length: 192.0, pitch: 95, velocity: 86), (start: 81360.0, length: 192.0, pitch: 100, velocity: 86), (start: 81600.0, length: 192.0, pitch: 95, velocity: 118), (start: 81840.0, length: 192.0, pitch: 92, velocity: 86), (start: 82080.0, length: 192.0, pitch: 92, velocity: 86), (start: 82320.0, length: 192.0, pitch: 100, velocity: 86), (start: 82560.0, length: 192.0, pitch: 88, velocity: 118), (start: 82800.0, length: 192.0, pitch: 92, velocity: 86), (start: 83040.0, length: 192.0, pitch: 95, velocity: 86), (start: 83280.0, length: 192.0, pitch: 100, velocity: 86), (start: 83520.0, length: 192.0, pitch: 95, velocity: 118), (start: 83760.0, length: 192.0, pitch: 92, velocity: 86), (start: 84000.0, length: 192.0, pitch: 92, velocity: 86), (start: 84240.0, length: 192.0, pitch: 100, velocity: 86), (start: 84480.0, length: 192.0, pitch: 85, velocity: 118), (start: 84720.0, length: 192.0, pitch: 88, velocity: 86), (start: 84960.0, length: 192.0, pitch: 92, velocity: 86), (start: 85200.0, length: 192.0, pitch: 97, velocity: 86), (start: 85440.0, length: 192.0, pitch: 92, velocity: 118), (start: 85680.0, length: 192.0, pitch: 88, velocity: 86), (start: 85920.0, length: 192.0, pitch: 88, velocity: 86), (start: 86160.0, length: 192.0, pitch: 97, velocity: 86), (start: 86400.0, length: 192.0, pitch: 85, velocity: 118), (start: 86640.0, length: 192.0, pitch: 88, velocity: 86), (start: 86880.0, length: 192.0, pitch: 92, velocity: 86), (start: 87120.0, length: 192.0, pitch: 97, velocity: 86), (start: 87360.0, length: 192.0, pitch: 92, velocity: 118), (start: 87600.0, length: 192.0, pitch: 88, velocity: 86), (start: 87840.0, length: 192.0, pitch: 88, velocity: 86), (start: 88080.0, length: 192.0, pitch: 97, velocity: 86), (start: 88320.0, length: 192.0, pitch: 85, velocity: 118), (start: 88560.0, length: 192.0, pitch: 90, velocity: 86), (start: 88800.0, length: 192.0, pitch: 93, velocity: 86), (start: 89040.0, length: 192.0, pitch: 97, velocity: 86), (start: 89280.0, length: 192.0, pitch: 93, velocity: 118), (start: 89520.0, length: 192.0, pitch: 90, velocity: 86), (start: 89760.0, length: 192.0, pitch: 90, velocity: 86), (start: 90000.0, length: 192.0, pitch: 97, velocity: 86), (start: 90240.0, length: 192.0, pitch: 85, velocity: 118), (start: 90480.0, length: 192.0, pitch: 90, velocity: 86), (start: 90720.0, length: 192.0, pitch: 93, velocity: 86), (start: 90960.0, length: 192.0, pitch: 97, velocity: 86), (start: 91200.0, length: 192.0, pitch: 93, velocity: 118), (start: 91440.0, length: 192.0, pitch: 90, velocity: 86), (start: 91680.0, length: 192.0, pitch: 90, velocity: 86), (start: 91920.0, length: 192.0, pitch: 97, velocity: 86)], length: 92160.0, looped: false), start: 122880.0, length: 92160.0, offset: 0.0)),
-        ),
-        (
-          id: 53,
-          name: "arp B 32nds",
-          content: Midi((clip: (notes: [(start: 0.0, length: 96.0, pitch: 86, velocity: 118), (start: 120.0, length: 96.0, pitch: 90, velocity: 86), (start: 240.0, length: 96.0, pitch: 93, velocity: 86), (start: 360.0, length: 96.0, pitch: 98, velocity: 86), (start: 480.0, length: 96.0, pitch: 93, velocity: 86), (start: 600.0, length: 96.0, pitch: 90, velocity: 86), (start: 720.0, length: 96.0, pitch: 90, velocity: 86), (start: 840.0, length: 96.0, pitch: 98, velocity: 86), (start: 960.0, length: 96.0, pitch: 86, velocity: 118), (start: 1080.0, length: 96.0, pitch: 90, velocity: 86), (start: 1200.0, length: 96.0, pitch: 93, velocity: 86), (start: 1320.0, length: 96.0, pitch: 98, velocity: 86), (start: 1440.0, length: 96.0, pitch: 93, velocity: 86), (start: 1560.0, length: 96.0, pitch: 90, velocity: 86), (start: 1680.0, length: 96.0, pitch: 90, velocity: 86), (start: 1800.0, length: 96.0, pitch: 98, velocity: 86), (start: 1920.0, length: 96.0, pitch: 86, velocity: 118), (start: 2040.0, length: 96.0, pitch: 90, velocity: 86), (start: 2160.0, length: 96.0, pitch: 93, velocity: 86), (start: 2280.0, length: 96.0, pitch: 98, velocity: 86), (start: 2400.0, length: 96.0, pitch: 93, velocity: 86), (start: 2520.0, length: 96.0, pitch: 90, velocity: 86), (start: 2640.0, length: 96.0, pitch: 90, velocity: 86), (start: 2760.0, length: 96.0, pitch: 98, velocity: 86), (start: 2880.0, length: 96.0, pitch: 86, velocity: 118), (start: 3000.0, length: 96.0, pitch: 90, velocity: 86), (start: 3120.0, length: 96.0, pitch: 93, velocity: 86), (start: 3240.0, length: 96.0, pitch: 98, velocity: 86), (start: 3360.0, length: 96.0, pitch: 93, velocity: 86), (start: 3480.0, length: 96.0, pitch: 90, velocity: 86), (start: 3600.0, length: 96.0, pitch: 90, velocity: 86), (start: 3720.0, length: 96.0, pitch: 98, velocity: 86), (start: 3840.0, length: 96.0, pitch: 88, velocity: 118), (start: 3960.0, length: 96.0, pitch: 92, velocity: 86), (start: 4080.0, length: 96.0, pitch: 95, velocity: 86), (start: 4200.0, length: 96.0, pitch: 100, velocity: 86), (start: 4320.0, length: 96.0, pitch: 95, velocity: 86), (start: 4440.0, length: 96.0, pitch: 92, velocity: 86), (start: 4560.0, length: 96.0, pitch: 92, velocity: 86), (start: 4680.0, length: 96.0, pitch: 100, velocity: 86), (start: 4800.0, length: 96.0, pitch: 88, velocity: 118), (start: 4920.0, length: 96.0, pitch: 92, velocity: 86), (start: 5040.0, length: 96.0, pitch: 95, velocity: 86), (start: 5160.0, length: 96.0, pitch: 100, velocity: 86), (start: 5280.0, length: 96.0, pitch: 95, velocity: 86), (start: 5400.0, length: 96.0, pitch: 92, velocity: 86), (start: 5520.0, length: 96.0, pitch: 92, velocity: 86), (start: 5640.0, length: 96.0, pitch: 100, velocity: 86), (start: 5760.0, length: 96.0, pitch: 88, velocity: 118), (start: 5880.0, length: 96.0, pitch: 92, velocity: 86), (start: 6000.0, length: 96.0, pitch: 95, velocity: 86), (start: 6120.0, length: 96.0, pitch: 100, velocity: 86), (start: 6240.0, length: 96.0, pitch: 95, velocity: 86), (start: 6360.0, length: 96.0, pitch: 92, velocity: 86), (start: 6480.0, length: 96.0, pitch: 92, velocity: 86), (start: 6600.0, length: 96.0, pitch: 100, velocity: 86), (start: 6720.0, length: 96.0, pitch: 88, velocity: 118), (start: 6840.0, length: 96.0, pitch: 92, velocity: 86), (start: 6960.0, length: 96.0, pitch: 95, velocity: 86), (start: 7080.0, length: 96.0, pitch: 100, velocity: 86), (start: 7200.0, length: 96.0, pitch: 95, velocity: 86), (start: 7320.0, length: 96.0, pitch: 92, velocity: 86), (start: 7440.0, length: 96.0, pitch: 92, velocity: 86), (start: 7560.0, length: 96.0, pitch: 100, velocity: 86), (start: 7680.0, length: 96.0, pitch: 85, velocity: 118), (start: 7800.0, length: 96.0, pitch: 88, velocity: 86), (start: 7920.0, length: 96.0, pitch: 92, velocity: 86), (start: 8040.0, length: 96.0, pitch: 97, velocity: 86), (start: 8160.0, length: 96.0, pitch: 92, velocity: 86), (start: 8280.0, length: 96.0, pitch: 88, velocity: 86), (start: 8400.0, length: 96.0, pitch: 88, velocity: 86), (start: 8520.0, length: 96.0, pitch: 97, velocity: 86), (start: 8640.0, length: 96.0, pitch: 85, velocity: 118), (start: 8760.0, length: 96.0, pitch: 88, velocity: 86), (start: 8880.0, length: 96.0, pitch: 92, velocity: 86), (start: 9000.0, length: 96.0, pitch: 97, velocity: 86), (start: 9120.0, length: 96.0, pitch: 92, velocity: 86), (start: 9240.0, length: 96.0, pitch: 88, velocity: 86), (start: 9360.0, length: 96.0, pitch: 88, velocity: 86), (start: 9480.0, length: 96.0, pitch: 97, velocity: 86), (start: 9600.0, length: 96.0, pitch: 85, velocity: 118), (start: 9720.0, length: 96.0, pitch: 88, velocity: 86), (start: 9840.0, length: 96.0, pitch: 92, velocity: 86), (start: 9960.0, length: 96.0, pitch: 97, velocity: 86), (start: 10080.0, length: 96.0, pitch: 92, velocity: 86), (start: 10200.0, length: 96.0, pitch: 88, velocity: 86), (start: 10320.0, length: 96.0, pitch: 88, velocity: 86), (start: 10440.0, length: 96.0, pitch: 97, velocity: 86), (start: 10560.0, length: 96.0, pitch: 85, velocity: 118), (start: 10680.0, length: 96.0, pitch: 88, velocity: 86), (start: 10800.0, length: 96.0, pitch: 92, velocity: 86), (start: 10920.0, length: 96.0, pitch: 97, velocity: 86), (start: 11040.0, length: 96.0, pitch: 92, velocity: 86), (start: 11160.0, length: 96.0, pitch: 88, velocity: 86), (start: 11280.0, length: 96.0, pitch: 88, velocity: 86), (start: 11400.0, length: 96.0, pitch: 97, velocity: 86), (start: 11520.0, length: 96.0, pitch: 85, velocity: 118), (start: 11640.0, length: 96.0, pitch: 90, velocity: 86), (start: 11760.0, length: 96.0, pitch: 93, velocity: 86), (start: 11880.0, length: 96.0, pitch: 97, velocity: 86), (start: 12000.0, length: 96.0, pitch: 93, velocity: 86), (start: 12120.0, length: 96.0, pitch: 90, velocity: 86), (start: 12240.0, length: 96.0, pitch: 90, velocity: 86), (start: 12360.0, length: 96.0, pitch: 97, velocity: 86), (start: 12480.0, length: 96.0, pitch: 85, velocity: 118), (start: 12600.0, length: 96.0, pitch: 90, velocity: 86), (start: 12720.0, length: 96.0, pitch: 93, velocity: 86), (start: 12840.0, length: 96.0, pitch: 97, velocity: 86), (start: 12960.0, length: 96.0, pitch: 93, velocity: 86), (start: 13080.0, length: 96.0, pitch: 90, velocity: 86), (start: 13200.0, length: 96.0, pitch: 90, velocity: 86), (start: 13320.0, length: 96.0, pitch: 97, velocity: 86), (start: 13440.0, length: 96.0, pitch: 85, velocity: 118), (start: 13560.0, length: 96.0, pitch: 90, velocity: 86), (start: 13680.0, length: 96.0, pitch: 93, velocity: 86), (start: 13800.0, length: 96.0, pitch: 97, velocity: 86), (start: 13920.0, length: 96.0, pitch: 93, velocity: 86), (start: 14040.0, length: 96.0, pitch: 90, velocity: 86), (start: 14160.0, length: 96.0, pitch: 90, velocity: 86), (start: 14280.0, length: 96.0, pitch: 97, velocity: 86), (start: 14400.0, length: 96.0, pitch: 85, velocity: 118), (start: 14520.0, length: 96.0, pitch: 90, velocity: 86), (start: 14640.0, length: 96.0, pitch: 93, velocity: 86), (start: 14760.0, length: 96.0, pitch: 97, velocity: 86), (start: 14880.0, length: 96.0, pitch: 93, velocity: 86), (start: 15000.0, length: 96.0, pitch: 90, velocity: 86), (start: 15120.0, length: 96.0, pitch: 90, velocity: 86), (start: 15240.0, length: 96.0, pitch: 97, velocity: 86), (start: 15360.0, length: 96.0, pitch: 86, velocity: 118), (start: 15480.0, length: 96.0, pitch: 90, velocity: 86), (start: 15600.0, length: 96.0, pitch: 93, velocity: 86), (start: 15720.0, length: 96.0, pitch: 98, velocity: 86), (start: 15840.0, length: 96.0, pitch: 93, velocity: 86), (start: 15960.0, length: 96.0, pitch: 90, velocity: 86), (start: 16080.0, length: 96.0, pitch: 90, velocity: 86), (start: 16200.0, length: 96.0, pitch: 98, velocity: 86), (start: 16320.0, length: 96.0, pitch: 86, velocity: 118), (start: 16440.0, length: 96.0, pitch: 90, velocity: 86), (start: 16560.0, length: 96.0, pitch: 93, velocity: 86), (start: 16680.0, length: 96.0, pitch: 98, velocity: 86), (start: 16800.0, length: 96.0, pitch: 93, velocity: 86), (start: 16920.0, length: 96.0, pitch: 90, velocity: 86), (start: 17040.0, length: 96.0, pitch: 90, velocity: 86), (start: 17160.0, length: 96.0, pitch: 98, velocity: 86), (start: 17280.0, length: 96.0, pitch: 86, velocity: 118), (start: 17400.0, length: 96.0, pitch: 90, velocity: 86), (start: 17520.0, length: 96.0, pitch: 93, velocity: 86), (start: 17640.0, length: 96.0, pitch: 98, velocity: 86), (start: 17760.0, length: 96.0, pitch: 93, velocity: 86), (start: 17880.0, length: 96.0, pitch: 90, velocity: 86), (start: 18000.0, length: 96.0, pitch: 90, velocity: 86), (start: 18120.0, length: 96.0, pitch: 98, velocity: 86), (start: 18240.0, length: 96.0, pitch: 86, velocity: 118), (start: 18360.0, length: 96.0, pitch: 90, velocity: 86), (start: 18480.0, length: 96.0, pitch: 93, velocity: 86), (start: 18600.0, length: 96.0, pitch: 98, velocity: 86), (start: 18720.0, length: 96.0, pitch: 93, velocity: 86), (start: 18840.0, length: 96.0, pitch: 90, velocity: 86), (start: 18960.0, length: 96.0, pitch: 90, velocity: 86), (start: 19080.0, length: 96.0, pitch: 98, velocity: 86), (start: 19200.0, length: 96.0, pitch: 88, velocity: 118), (start: 19320.0, length: 96.0, pitch: 92, velocity: 86), (start: 19440.0, length: 96.0, pitch: 95, velocity: 86), (start: 19560.0, length: 96.0, pitch: 100, velocity: 86), (start: 19680.0, length: 96.0, pitch: 95, velocity: 86), (start: 19800.0, length: 96.0, pitch: 92, velocity: 86), (start: 19920.0, length: 96.0, pitch: 92, velocity: 86), (start: 20040.0, length: 96.0, pitch: 100, velocity: 86), (start: 20160.0, length: 96.0, pitch: 88, velocity: 118), (start: 20280.0, length: 96.0, pitch: 92, velocity: 86), (start: 20400.0, length: 96.0, pitch: 95, velocity: 86), (start: 20520.0, length: 96.0, pitch: 100, velocity: 86), (start: 20640.0, length: 96.0, pitch: 95, velocity: 86), (start: 20760.0, length: 96.0, pitch: 92, velocity: 86), (start: 20880.0, length: 96.0, pitch: 92, velocity: 86), (start: 21000.0, length: 96.0, pitch: 100, velocity: 86), (start: 21120.0, length: 96.0, pitch: 88, velocity: 118), (start: 21240.0, length: 96.0, pitch: 92, velocity: 86), (start: 21360.0, length: 96.0, pitch: 95, velocity: 86), (start: 21480.0, length: 96.0, pitch: 100, velocity: 86), (start: 21600.0, length: 96.0, pitch: 95, velocity: 86), (start: 21720.0, length: 96.0, pitch: 92, velocity: 86), (start: 21840.0, length: 96.0, pitch: 92, velocity: 86), (start: 21960.0, length: 96.0, pitch: 100, velocity: 86), (start: 22080.0, length: 96.0, pitch: 88, velocity: 118), (start: 22200.0, length: 96.0, pitch: 92, velocity: 86), (start: 22320.0, length: 96.0, pitch: 95, velocity: 86), (start: 22440.0, length: 96.0, pitch: 100, velocity: 86), (start: 22560.0, length: 96.0, pitch: 95, velocity: 86), (start: 22680.0, length: 96.0, pitch: 92, velocity: 86), (start: 22800.0, length: 96.0, pitch: 92, velocity: 86), (start: 22920.0, length: 96.0, pitch: 100, velocity: 86), (start: 23040.0, length: 96.0, pitch: 85, velocity: 118), (start: 23160.0, length: 96.0, pitch: 88, velocity: 86), (start: 23280.0, length: 96.0, pitch: 92, velocity: 86), (start: 23400.0, length: 96.0, pitch: 97, velocity: 86), (start: 23520.0, length: 96.0, pitch: 92, velocity: 86), (start: 23640.0, length: 96.0, pitch: 88, velocity: 86), (start: 23760.0, length: 96.0, pitch: 88, velocity: 86), (start: 23880.0, length: 96.0, pitch: 97, velocity: 86), (start: 24000.0, length: 96.0, pitch: 85, velocity: 118), (start: 24120.0, length: 96.0, pitch: 88, velocity: 86), (start: 24240.0, length: 96.0, pitch: 92, velocity: 86), (start: 24360.0, length: 96.0, pitch: 97, velocity: 86), (start: 24480.0, length: 96.0, pitch: 92, velocity: 86), (start: 24600.0, length: 96.0, pitch: 88, velocity: 86), (start: 24720.0, length: 96.0, pitch: 88, velocity: 86), (start: 24840.0, length: 96.0, pitch: 97, velocity: 86), (start: 24960.0, length: 96.0, pitch: 85, velocity: 118), (start: 25080.0, length: 96.0, pitch: 88, velocity: 86), (start: 25200.0, length: 96.0, pitch: 92, velocity: 86), (start: 25320.0, length: 96.0, pitch: 97, velocity: 86), (start: 25440.0, length: 96.0, pitch: 92, velocity: 86), (start: 25560.0, length: 96.0, pitch: 88, velocity: 86), (start: 25680.0, length: 96.0, pitch: 88, velocity: 86), (start: 25800.0, length: 96.0, pitch: 97, velocity: 86), (start: 25920.0, length: 96.0, pitch: 85, velocity: 118), (start: 26040.0, length: 96.0, pitch: 88, velocity: 86), (start: 26160.0, length: 96.0, pitch: 92, velocity: 86), (start: 26280.0, length: 96.0, pitch: 97, velocity: 86), (start: 26400.0, length: 96.0, pitch: 92, velocity: 86), (start: 26520.0, length: 96.0, pitch: 88, velocity: 86), (start: 26640.0, length: 96.0, pitch: 88, velocity: 86), (start: 26760.0, length: 96.0, pitch: 97, velocity: 86), (start: 26880.0, length: 96.0, pitch: 85, velocity: 118), (start: 27000.0, length: 96.0, pitch: 90, velocity: 86), (start: 27120.0, length: 96.0, pitch: 93, velocity: 86), (start: 27240.0, length: 96.0, pitch: 97, velocity: 86), (start: 27360.0, length: 96.0, pitch: 93, velocity: 86), (start: 27480.0, length: 96.0, pitch: 90, velocity: 86), (start: 27600.0, length: 96.0, pitch: 90, velocity: 86), (start: 27720.0, length: 96.0, pitch: 97, velocity: 86), (start: 27840.0, length: 96.0, pitch: 85, velocity: 118), (start: 27960.0, length: 96.0, pitch: 90, velocity: 86), (start: 28080.0, length: 96.0, pitch: 93, velocity: 86), (start: 28200.0, length: 96.0, pitch: 97, velocity: 86), (start: 28320.0, length: 96.0, pitch: 93, velocity: 86), (start: 28440.0, length: 96.0, pitch: 90, velocity: 86), (start: 28560.0, length: 96.0, pitch: 90, velocity: 86), (start: 28680.0, length: 96.0, pitch: 97, velocity: 86), (start: 28800.0, length: 96.0, pitch: 85, velocity: 118), (start: 28920.0, length: 96.0, pitch: 90, velocity: 86), (start: 29040.0, length: 96.0, pitch: 93, velocity: 86), (start: 29160.0, length: 96.0, pitch: 97, velocity: 86), (start: 29280.0, length: 96.0, pitch: 93, velocity: 86), (start: 29400.0, length: 96.0, pitch: 90, velocity: 86), (start: 29520.0, length: 96.0, pitch: 90, velocity: 86), (start: 29640.0, length: 96.0, pitch: 97, velocity: 86), (start: 29760.0, length: 96.0, pitch: 85, velocity: 118), (start: 29880.0, length: 96.0, pitch: 90, velocity: 86), (start: 30000.0, length: 96.0, pitch: 93, velocity: 86), (start: 30120.0, length: 96.0, pitch: 97, velocity: 86), (start: 30240.0, length: 96.0, pitch: 93, velocity: 86), (start: 30360.0, length: 96.0, pitch: 90, velocity: 86), (start: 30480.0, length: 96.0, pitch: 90, velocity: 86), (start: 30600.0, length: 96.0, pitch: 97, velocity: 86), (start: 30720.0, length: 96.0, pitch: 86, velocity: 118), (start: 30840.0, length: 96.0, pitch: 90, velocity: 86), (start: 30960.0, length: 96.0, pitch: 93, velocity: 86), (start: 31080.0, length: 96.0, pitch: 98, velocity: 86), (start: 31200.0, length: 96.0, pitch: 93, velocity: 86), (start: 31320.0, length: 96.0, pitch: 90, velocity: 86), (start: 31440.0, length: 96.0, pitch: 90, velocity: 86), (start: 31560.0, length: 96.0, pitch: 98, velocity: 86), (start: 31680.0, length: 96.0, pitch: 86, velocity: 118), (start: 31800.0, length: 96.0, pitch: 90, velocity: 86), (start: 31920.0, length: 96.0, pitch: 93, velocity: 86), (start: 32040.0, length: 96.0, pitch: 98, velocity: 86), (start: 32160.0, length: 96.0, pitch: 93, velocity: 86), (start: 32280.0, length: 96.0, pitch: 90, velocity: 86), (start: 32400.0, length: 96.0, pitch: 90, velocity: 86), (start: 32520.0, length: 96.0, pitch: 98, velocity: 86), (start: 32640.0, length: 96.0, pitch: 86, velocity: 118), (start: 32760.0, length: 96.0, pitch: 90, velocity: 86), (start: 32880.0, length: 96.0, pitch: 93, velocity: 86), (start: 33000.0, length: 96.0, pitch: 98, velocity: 86), (start: 33120.0, length: 96.0, pitch: 93, velocity: 86), (start: 33240.0, length: 96.0, pitch: 90, velocity: 86), (start: 33360.0, length: 96.0, pitch: 90, velocity: 86), (start: 33480.0, length: 96.0, pitch: 98, velocity: 86), (start: 33600.0, length: 96.0, pitch: 86, velocity: 118), (start: 33720.0, length: 96.0, pitch: 90, velocity: 86), (start: 33840.0, length: 96.0, pitch: 93, velocity: 86), (start: 33960.0, length: 96.0, pitch: 98, velocity: 86), (start: 34080.0, length: 96.0, pitch: 93, velocity: 86), (start: 34200.0, length: 96.0, pitch: 90, velocity: 86), (start: 34320.0, length: 96.0, pitch: 90, velocity: 86), (start: 34440.0, length: 96.0, pitch: 98, velocity: 86), (start: 34560.0, length: 96.0, pitch: 88, velocity: 118), (start: 34680.0, length: 96.0, pitch: 92, velocity: 86), (start: 34800.0, length: 96.0, pitch: 95, velocity: 86), (start: 34920.0, length: 96.0, pitch: 100, velocity: 86), (start: 35040.0, length: 96.0, pitch: 95, velocity: 86), (start: 35160.0, length: 96.0, pitch: 92, velocity: 86), (start: 35280.0, length: 96.0, pitch: 92, velocity: 86), (start: 35400.0, length: 96.0, pitch: 100, velocity: 86), (start: 35520.0, length: 96.0, pitch: 88, velocity: 118), (start: 35640.0, length: 96.0, pitch: 92, velocity: 86), (start: 35760.0, length: 96.0, pitch: 95, velocity: 86), (start: 35880.0, length: 96.0, pitch: 100, velocity: 86), (start: 36000.0, length: 96.0, pitch: 95, velocity: 86), (start: 36120.0, length: 96.0, pitch: 92, velocity: 86), (start: 36240.0, length: 96.0, pitch: 92, velocity: 86), (start: 36360.0, length: 96.0, pitch: 100, velocity: 86), (start: 36480.0, length: 96.0, pitch: 88, velocity: 118), (start: 36600.0, length: 96.0, pitch: 92, velocity: 86), (start: 36720.0, length: 96.0, pitch: 95, velocity: 86), (start: 36840.0, length: 96.0, pitch: 100, velocity: 86), (start: 36960.0, length: 96.0, pitch: 95, velocity: 86), (start: 37080.0, length: 96.0, pitch: 92, velocity: 86), (start: 37200.0, length: 96.0, pitch: 92, velocity: 86), (start: 37320.0, length: 96.0, pitch: 100, velocity: 86), (start: 37440.0, length: 96.0, pitch: 88, velocity: 118), (start: 37560.0, length: 96.0, pitch: 92, velocity: 86), (start: 37680.0, length: 96.0, pitch: 95, velocity: 86), (start: 37800.0, length: 96.0, pitch: 100, velocity: 86), (start: 37920.0, length: 96.0, pitch: 95, velocity: 86), (start: 38040.0, length: 96.0, pitch: 92, velocity: 86), (start: 38160.0, length: 96.0, pitch: 92, velocity: 86), (start: 38280.0, length: 96.0, pitch: 100, velocity: 86), (start: 38400.0, length: 96.0, pitch: 85, velocity: 118), (start: 38520.0, length: 96.0, pitch: 88, velocity: 86), (start: 38640.0, length: 96.0, pitch: 92, velocity: 86), (start: 38760.0, length: 96.0, pitch: 97, velocity: 86), (start: 38880.0, length: 96.0, pitch: 92, velocity: 86), (start: 39000.0, length: 96.0, pitch: 88, velocity: 86), (start: 39120.0, length: 96.0, pitch: 88, velocity: 86), (start: 39240.0, length: 96.0, pitch: 97, velocity: 86), (start: 39360.0, length: 96.0, pitch: 85, velocity: 118), (start: 39480.0, length: 96.0, pitch: 88, velocity: 86), (start: 39600.0, length: 96.0, pitch: 92, velocity: 86), (start: 39720.0, length: 96.0, pitch: 97, velocity: 86), (start: 39840.0, length: 96.0, pitch: 92, velocity: 86), (start: 39960.0, length: 96.0, pitch: 88, velocity: 86), (start: 40080.0, length: 96.0, pitch: 88, velocity: 86), (start: 40200.0, length: 96.0, pitch: 97, velocity: 86), (start: 40320.0, length: 96.0, pitch: 85, velocity: 118), (start: 40440.0, length: 96.0, pitch: 88, velocity: 86), (start: 40560.0, length: 96.0, pitch: 92, velocity: 86), (start: 40680.0, length: 96.0, pitch: 97, velocity: 86), (start: 40800.0, length: 96.0, pitch: 92, velocity: 86), (start: 40920.0, length: 96.0, pitch: 88, velocity: 86), (start: 41040.0, length: 96.0, pitch: 88, velocity: 86), (start: 41160.0, length: 96.0, pitch: 97, velocity: 86), (start: 41280.0, length: 96.0, pitch: 85, velocity: 118), (start: 41400.0, length: 96.0, pitch: 88, velocity: 86), (start: 41520.0, length: 96.0, pitch: 92, velocity: 86), (start: 41640.0, length: 96.0, pitch: 97, velocity: 86), (start: 41760.0, length: 96.0, pitch: 92, velocity: 86), (start: 41880.0, length: 96.0, pitch: 88, velocity: 86), (start: 42000.0, length: 96.0, pitch: 88, velocity: 86), (start: 42120.0, length: 96.0, pitch: 97, velocity: 86), (start: 42240.0, length: 96.0, pitch: 85, velocity: 118), (start: 42360.0, length: 96.0, pitch: 90, velocity: 86), (start: 42480.0, length: 96.0, pitch: 93, velocity: 86), (start: 42600.0, length: 96.0, pitch: 97, velocity: 86), (start: 42720.0, length: 96.0, pitch: 93, velocity: 86), (start: 42840.0, length: 96.0, pitch: 90, velocity: 86), (start: 42960.0, length: 96.0, pitch: 90, velocity: 86), (start: 43080.0, length: 96.0, pitch: 97, velocity: 86), (start: 43200.0, length: 96.0, pitch: 85, velocity: 118), (start: 43320.0, length: 96.0, pitch: 90, velocity: 86), (start: 43440.0, length: 96.0, pitch: 93, velocity: 86), (start: 43560.0, length: 96.0, pitch: 97, velocity: 86), (start: 43680.0, length: 96.0, pitch: 93, velocity: 86), (start: 43800.0, length: 96.0, pitch: 90, velocity: 86), (start: 43920.0, length: 96.0, pitch: 90, velocity: 86), (start: 44040.0, length: 96.0, pitch: 97, velocity: 86), (start: 44160.0, length: 96.0, pitch: 85, velocity: 118), (start: 44280.0, length: 96.0, pitch: 90, velocity: 86), (start: 44400.0, length: 96.0, pitch: 93, velocity: 86), (start: 44520.0, length: 96.0, pitch: 97, velocity: 86), (start: 44640.0, length: 96.0, pitch: 93, velocity: 86), (start: 44760.0, length: 96.0, pitch: 90, velocity: 86), (start: 44880.0, length: 96.0, pitch: 90, velocity: 86), (start: 45000.0, length: 96.0, pitch: 97, velocity: 86), (start: 45120.0, length: 96.0, pitch: 85, velocity: 118), (start: 45240.0, length: 96.0, pitch: 90, velocity: 86), (start: 45360.0, length: 96.0, pitch: 93, velocity: 86), (start: 45480.0, length: 96.0, pitch: 97, velocity: 86), (start: 45600.0, length: 96.0, pitch: 93, velocity: 86), (start: 45720.0, length: 96.0, pitch: 90, velocity: 86), (start: 45840.0, length: 96.0, pitch: 90, velocity: 86), (start: 45960.0, length: 96.0, pitch: 97, velocity: 86), (start: 46080.0, length: 96.0, pitch: 86, velocity: 118), (start: 46200.0, length: 96.0, pitch: 90, velocity: 86), (start: 46320.0, length: 96.0, pitch: 93, velocity: 86), (start: 46440.0, length: 96.0, pitch: 98, velocity: 86), (start: 46560.0, length: 96.0, pitch: 93, velocity: 86), (start: 46680.0, length: 96.0, pitch: 90, velocity: 86), (start: 46800.0, length: 96.0, pitch: 90, velocity: 86), (start: 46920.0, length: 96.0, pitch: 98, velocity: 86), (start: 47040.0, length: 96.0, pitch: 86, velocity: 118), (start: 47160.0, length: 96.0, pitch: 90, velocity: 86), (start: 47280.0, length: 96.0, pitch: 93, velocity: 86), (start: 47400.0, length: 96.0, pitch: 98, velocity: 86), (start: 47520.0, length: 96.0, pitch: 93, velocity: 86), (start: 47640.0, length: 96.0, pitch: 90, velocity: 86), (start: 47760.0, length: 96.0, pitch: 90, velocity: 86), (start: 47880.0, length: 96.0, pitch: 98, velocity: 86), (start: 48000.0, length: 96.0, pitch: 86, velocity: 118), (start: 48120.0, length: 96.0, pitch: 90, velocity: 86), (start: 48240.0, length: 96.0, pitch: 93, velocity: 86), (start: 48360.0, length: 96.0, pitch: 98, velocity: 86), (start: 48480.0, length: 96.0, pitch: 93, velocity: 86), (start: 48600.0, length: 96.0, pitch: 90, velocity: 86), (start: 48720.0, length: 96.0, pitch: 90, velocity: 86), (start: 48840.0, length: 96.0, pitch: 98, velocity: 86), (start: 48960.0, length: 96.0, pitch: 86, velocity: 118), (start: 49080.0, length: 96.0, pitch: 90, velocity: 86), (start: 49200.0, length: 96.0, pitch: 93, velocity: 86), (start: 49320.0, length: 96.0, pitch: 98, velocity: 86), (start: 49440.0, length: 96.0, pitch: 93, velocity: 86), (start: 49560.0, length: 96.0, pitch: 90, velocity: 86), (start: 49680.0, length: 96.0, pitch: 90, velocity: 86), (start: 49800.0, length: 96.0, pitch: 98, velocity: 86), (start: 49920.0, length: 96.0, pitch: 88, velocity: 118), (start: 50040.0, length: 96.0, pitch: 92, velocity: 86), (start: 50160.0, length: 96.0, pitch: 95, velocity: 86), (start: 50280.0, length: 96.0, pitch: 100, velocity: 86), (start: 50400.0, length: 96.0, pitch: 95, velocity: 86), (start: 50520.0, length: 96.0, pitch: 92, velocity: 86), (start: 50640.0, length: 96.0, pitch: 92, velocity: 86), (start: 50760.0, length: 96.0, pitch: 100, velocity: 86), (start: 50880.0, length: 96.0, pitch: 88, velocity: 118), (start: 51000.0, length: 96.0, pitch: 92, velocity: 86), (start: 51120.0, length: 96.0, pitch: 95, velocity: 86), (start: 51240.0, length: 96.0, pitch: 100, velocity: 86), (start: 51360.0, length: 96.0, pitch: 95, velocity: 86), (start: 51480.0, length: 96.0, pitch: 92, velocity: 86), (start: 51600.0, length: 96.0, pitch: 92, velocity: 86), (start: 51720.0, length: 96.0, pitch: 100, velocity: 86), (start: 51840.0, length: 96.0, pitch: 88, velocity: 118), (start: 51960.0, length: 96.0, pitch: 92, velocity: 86), (start: 52080.0, length: 96.0, pitch: 95, velocity: 86), (start: 52200.0, length: 96.0, pitch: 100, velocity: 86), (start: 52320.0, length: 96.0, pitch: 95, velocity: 86), (start: 52440.0, length: 96.0, pitch: 92, velocity: 86), (start: 52560.0, length: 96.0, pitch: 92, velocity: 86), (start: 52680.0, length: 96.0, pitch: 100, velocity: 86), (start: 52800.0, length: 96.0, pitch: 88, velocity: 118), (start: 52920.0, length: 96.0, pitch: 92, velocity: 86), (start: 53040.0, length: 96.0, pitch: 95, velocity: 86), (start: 53160.0, length: 96.0, pitch: 100, velocity: 86), (start: 53280.0, length: 96.0, pitch: 95, velocity: 86), (start: 53400.0, length: 96.0, pitch: 92, velocity: 86), (start: 53520.0, length: 96.0, pitch: 92, velocity: 86), (start: 53640.0, length: 96.0, pitch: 100, velocity: 86), (start: 53760.0, length: 96.0, pitch: 85, velocity: 118), (start: 53880.0, length: 96.0, pitch: 88, velocity: 86), (start: 54000.0, length: 96.0, pitch: 92, velocity: 86), (start: 54120.0, length: 96.0, pitch: 97, velocity: 86), (start: 54240.0, length: 96.0, pitch: 92, velocity: 86), (start: 54360.0, length: 96.0, pitch: 88, velocity: 86), (start: 54480.0, length: 96.0, pitch: 88, velocity: 86), (start: 54600.0, length: 96.0, pitch: 97, velocity: 86), (start: 54720.0, length: 96.0, pitch: 85, velocity: 118), (start: 54840.0, length: 96.0, pitch: 88, velocity: 86), (start: 54960.0, length: 96.0, pitch: 92, velocity: 86), (start: 55080.0, length: 96.0, pitch: 97, velocity: 86), (start: 55200.0, length: 96.0, pitch: 92, velocity: 86), (start: 55320.0, length: 96.0, pitch: 88, velocity: 86), (start: 55440.0, length: 96.0, pitch: 88, velocity: 86), (start: 55560.0, length: 96.0, pitch: 97, velocity: 86), (start: 55680.0, length: 96.0, pitch: 85, velocity: 118), (start: 55800.0, length: 96.0, pitch: 88, velocity: 86), (start: 55920.0, length: 96.0, pitch: 92, velocity: 86), (start: 56040.0, length: 96.0, pitch: 97, velocity: 86), (start: 56160.0, length: 96.0, pitch: 92, velocity: 86), (start: 56280.0, length: 96.0, pitch: 88, velocity: 86), (start: 56400.0, length: 96.0, pitch: 88, velocity: 86), (start: 56520.0, length: 96.0, pitch: 97, velocity: 86), (start: 56640.0, length: 96.0, pitch: 85, velocity: 118), (start: 56760.0, length: 96.0, pitch: 88, velocity: 86), (start: 56880.0, length: 96.0, pitch: 92, velocity: 86), (start: 57000.0, length: 96.0, pitch: 97, velocity: 86), (start: 57120.0, length: 96.0, pitch: 92, velocity: 86), (start: 57240.0, length: 96.0, pitch: 88, velocity: 86), (start: 57360.0, length: 96.0, pitch: 88, velocity: 86), (start: 57480.0, length: 96.0, pitch: 97, velocity: 86), (start: 57600.0, length: 96.0, pitch: 85, velocity: 118), (start: 57720.0, length: 96.0, pitch: 90, velocity: 86), (start: 57840.0, length: 96.0, pitch: 93, velocity: 86), (start: 57960.0, length: 96.0, pitch: 97, velocity: 86), (start: 58080.0, length: 96.0, pitch: 93, velocity: 86), (start: 58200.0, length: 96.0, pitch: 90, velocity: 86), (start: 58320.0, length: 96.0, pitch: 90, velocity: 86), (start: 58440.0, length: 96.0, pitch: 97, velocity: 86), (start: 58560.0, length: 96.0, pitch: 85, velocity: 118), (start: 58680.0, length: 96.0, pitch: 90, velocity: 86), (start: 58800.0, length: 96.0, pitch: 93, velocity: 86), (start: 58920.0, length: 96.0, pitch: 97, velocity: 86), (start: 59040.0, length: 96.0, pitch: 93, velocity: 86), (start: 59160.0, length: 96.0, pitch: 90, velocity: 86), (start: 59280.0, length: 96.0, pitch: 90, velocity: 86), (start: 59400.0, length: 96.0, pitch: 97, velocity: 86), (start: 59520.0, length: 96.0, pitch: 85, velocity: 118), (start: 59640.0, length: 96.0, pitch: 90, velocity: 86), (start: 59760.0, length: 96.0, pitch: 93, velocity: 86), (start: 59880.0, length: 96.0, pitch: 97, velocity: 86), (start: 60000.0, length: 96.0, pitch: 93, velocity: 86), (start: 60120.0, length: 96.0, pitch: 90, velocity: 86), (start: 60240.0, length: 96.0, pitch: 90, velocity: 86), (start: 60360.0, length: 96.0, pitch: 97, velocity: 86), (start: 60480.0, length: 96.0, pitch: 85, velocity: 118), (start: 60600.0, length: 96.0, pitch: 90, velocity: 86), (start: 60720.0, length: 96.0, pitch: 93, velocity: 86), (start: 60840.0, length: 96.0, pitch: 97, velocity: 86), (start: 60960.0, length: 96.0, pitch: 93, velocity: 86), (start: 61080.0, length: 96.0, pitch: 90, velocity: 86), (start: 61200.0, length: 96.0, pitch: 90, velocity: 86), (start: 61320.0, length: 96.0, pitch: 97, velocity: 86), (start: 61440.0, length: 96.0, pitch: 86, velocity: 118), (start: 61560.0, length: 96.0, pitch: 90, velocity: 86), (start: 61680.0, length: 96.0, pitch: 93, velocity: 86), (start: 61800.0, length: 96.0, pitch: 98, velocity: 86), (start: 61920.0, length: 96.0, pitch: 93, velocity: 86), (start: 62040.0, length: 96.0, pitch: 90, velocity: 86), (start: 62160.0, length: 96.0, pitch: 90, velocity: 86), (start: 62280.0, length: 96.0, pitch: 98, velocity: 86), (start: 62400.0, length: 96.0, pitch: 86, velocity: 118), (start: 62520.0, length: 96.0, pitch: 90, velocity: 86), (start: 62640.0, length: 96.0, pitch: 93, velocity: 86), (start: 62760.0, length: 96.0, pitch: 98, velocity: 86), (start: 62880.0, length: 96.0, pitch: 93, velocity: 86), (start: 63000.0, length: 96.0, pitch: 90, velocity: 86), (start: 63120.0, length: 96.0, pitch: 90, velocity: 86), (start: 63240.0, length: 96.0, pitch: 98, velocity: 86), (start: 63360.0, length: 96.0, pitch: 86, velocity: 118), (start: 63480.0, length: 96.0, pitch: 90, velocity: 86), (start: 63600.0, length: 96.0, pitch: 93, velocity: 86), (start: 63720.0, length: 96.0, pitch: 98, velocity: 86), (start: 63840.0, length: 96.0, pitch: 93, velocity: 86), (start: 63960.0, length: 96.0, pitch: 90, velocity: 86), (start: 64080.0, length: 96.0, pitch: 90, velocity: 86), (start: 64200.0, length: 96.0, pitch: 98, velocity: 86), (start: 64320.0, length: 96.0, pitch: 86, velocity: 118), (start: 64440.0, length: 96.0, pitch: 90, velocity: 86), (start: 64560.0, length: 96.0, pitch: 93, velocity: 86), (start: 64680.0, length: 96.0, pitch: 98, velocity: 86), (start: 64800.0, length: 96.0, pitch: 93, velocity: 86), (start: 64920.0, length: 96.0, pitch: 90, velocity: 86), (start: 65040.0, length: 96.0, pitch: 90, velocity: 86), (start: 65160.0, length: 96.0, pitch: 98, velocity: 86), (start: 65280.0, length: 96.0, pitch: 88, velocity: 118), (start: 65400.0, length: 96.0, pitch: 92, velocity: 86), (start: 65520.0, length: 96.0, pitch: 95, velocity: 86), (start: 65640.0, length: 96.0, pitch: 100, velocity: 86), (start: 65760.0, length: 96.0, pitch: 95, velocity: 86), (start: 65880.0, length: 96.0, pitch: 92, velocity: 86), (start: 66000.0, length: 96.0, pitch: 92, velocity: 86), (start: 66120.0, length: 96.0, pitch: 100, velocity: 86), (start: 66240.0, length: 96.0, pitch: 88, velocity: 118), (start: 66360.0, length: 96.0, pitch: 92, velocity: 86), (start: 66480.0, length: 96.0, pitch: 95, velocity: 86), (start: 66600.0, length: 96.0, pitch: 100, velocity: 86), (start: 66720.0, length: 96.0, pitch: 95, velocity: 86), (start: 66840.0, length: 96.0, pitch: 92, velocity: 86), (start: 66960.0, length: 96.0, pitch: 92, velocity: 86), (start: 67080.0, length: 96.0, pitch: 100, velocity: 86), (start: 67200.0, length: 96.0, pitch: 88, velocity: 118), (start: 67320.0, length: 96.0, pitch: 92, velocity: 86), (start: 67440.0, length: 96.0, pitch: 95, velocity: 86), (start: 67560.0, length: 96.0, pitch: 100, velocity: 86), (start: 67680.0, length: 96.0, pitch: 95, velocity: 86), (start: 67800.0, length: 96.0, pitch: 92, velocity: 86), (start: 67920.0, length: 96.0, pitch: 92, velocity: 86), (start: 68040.0, length: 96.0, pitch: 100, velocity: 86), (start: 68160.0, length: 96.0, pitch: 88, velocity: 118), (start: 68280.0, length: 96.0, pitch: 92, velocity: 86), (start: 68400.0, length: 96.0, pitch: 95, velocity: 86), (start: 68520.0, length: 96.0, pitch: 100, velocity: 86), (start: 68640.0, length: 96.0, pitch: 95, velocity: 86), (start: 68760.0, length: 96.0, pitch: 92, velocity: 86), (start: 68880.0, length: 96.0, pitch: 92, velocity: 86), (start: 69000.0, length: 96.0, pitch: 100, velocity: 86), (start: 69120.0, length: 96.0, pitch: 85, velocity: 118), (start: 69240.0, length: 96.0, pitch: 88, velocity: 86), (start: 69360.0, length: 96.0, pitch: 92, velocity: 86), (start: 69480.0, length: 96.0, pitch: 97, velocity: 86), (start: 69600.0, length: 96.0, pitch: 92, velocity: 86), (start: 69720.0, length: 96.0, pitch: 88, velocity: 86), (start: 69840.0, length: 96.0, pitch: 88, velocity: 86), (start: 69960.0, length: 96.0, pitch: 97, velocity: 86), (start: 70080.0, length: 96.0, pitch: 85, velocity: 118), (start: 70200.0, length: 96.0, pitch: 88, velocity: 86), (start: 70320.0, length: 96.0, pitch: 92, velocity: 86), (start: 70440.0, length: 96.0, pitch: 97, velocity: 86), (start: 70560.0, length: 96.0, pitch: 92, velocity: 86), (start: 70680.0, length: 96.0, pitch: 88, velocity: 86), (start: 70800.0, length: 96.0, pitch: 88, velocity: 86), (start: 70920.0, length: 96.0, pitch: 97, velocity: 86), (start: 71040.0, length: 96.0, pitch: 85, velocity: 118), (start: 71160.0, length: 96.0, pitch: 88, velocity: 86), (start: 71280.0, length: 96.0, pitch: 92, velocity: 86), (start: 71400.0, length: 96.0, pitch: 97, velocity: 86), (start: 71520.0, length: 96.0, pitch: 92, velocity: 86), (start: 71640.0, length: 96.0, pitch: 88, velocity: 86), (start: 71760.0, length: 96.0, pitch: 88, velocity: 86), (start: 71880.0, length: 96.0, pitch: 97, velocity: 86), (start: 72000.0, length: 96.0, pitch: 85, velocity: 118), (start: 72120.0, length: 96.0, pitch: 88, velocity: 86), (start: 72240.0, length: 96.0, pitch: 92, velocity: 86), (start: 72360.0, length: 96.0, pitch: 97, velocity: 86), (start: 72480.0, length: 96.0, pitch: 92, velocity: 86), (start: 72600.0, length: 96.0, pitch: 88, velocity: 86), (start: 72720.0, length: 96.0, pitch: 88, velocity: 86), (start: 72840.0, length: 96.0, pitch: 97, velocity: 86), (start: 72960.0, length: 96.0, pitch: 85, velocity: 118), (start: 73080.0, length: 96.0, pitch: 90, velocity: 86), (start: 73200.0, length: 96.0, pitch: 93, velocity: 86), (start: 73320.0, length: 96.0, pitch: 97, velocity: 86), (start: 73440.0, length: 96.0, pitch: 93, velocity: 86), (start: 73560.0, length: 96.0, pitch: 90, velocity: 86), (start: 73680.0, length: 96.0, pitch: 90, velocity: 86), (start: 73800.0, length: 96.0, pitch: 97, velocity: 86), (start: 73920.0, length: 96.0, pitch: 85, velocity: 118), (start: 74040.0, length: 96.0, pitch: 90, velocity: 86), (start: 74160.0, length: 96.0, pitch: 93, velocity: 86), (start: 74280.0, length: 96.0, pitch: 97, velocity: 86), (start: 74400.0, length: 96.0, pitch: 93, velocity: 86), (start: 74520.0, length: 96.0, pitch: 90, velocity: 86), (start: 74640.0, length: 96.0, pitch: 90, velocity: 86), (start: 74760.0, length: 96.0, pitch: 97, velocity: 86), (start: 74880.0, length: 96.0, pitch: 85, velocity: 118), (start: 75000.0, length: 96.0, pitch: 90, velocity: 86), (start: 75120.0, length: 96.0, pitch: 93, velocity: 86), (start: 75240.0, length: 96.0, pitch: 97, velocity: 86), (start: 75360.0, length: 96.0, pitch: 93, velocity: 86), (start: 75480.0, length: 96.0, pitch: 90, velocity: 86), (start: 75600.0, length: 96.0, pitch: 90, velocity: 86), (start: 75720.0, length: 96.0, pitch: 97, velocity: 86), (start: 75840.0, length: 96.0, pitch: 85, velocity: 118), (start: 75960.0, length: 96.0, pitch: 90, velocity: 86), (start: 76080.0, length: 96.0, pitch: 93, velocity: 86), (start: 76200.0, length: 96.0, pitch: 97, velocity: 86), (start: 76320.0, length: 96.0, pitch: 93, velocity: 86), (start: 76440.0, length: 96.0, pitch: 90, velocity: 86), (start: 76560.0, length: 96.0, pitch: 90, velocity: 86), (start: 76680.0, length: 96.0, pitch: 97, velocity: 86), (start: 76800.0, length: 96.0, pitch: 86, velocity: 118), (start: 76920.0, length: 96.0, pitch: 90, velocity: 86), (start: 77040.0, length: 96.0, pitch: 93, velocity: 86), (start: 77160.0, length: 96.0, pitch: 98, velocity: 86), (start: 77280.0, length: 96.0, pitch: 93, velocity: 86), (start: 77400.0, length: 96.0, pitch: 90, velocity: 86), (start: 77520.0, length: 96.0, pitch: 90, velocity: 86), (start: 77640.0, length: 96.0, pitch: 98, velocity: 86), (start: 77760.0, length: 96.0, pitch: 86, velocity: 118), (start: 77880.0, length: 96.0, pitch: 90, velocity: 86), (start: 78000.0, length: 96.0, pitch: 93, velocity: 86), (start: 78120.0, length: 96.0, pitch: 98, velocity: 86), (start: 78240.0, length: 96.0, pitch: 93, velocity: 86), (start: 78360.0, length: 96.0, pitch: 90, velocity: 86), (start: 78480.0, length: 96.0, pitch: 90, velocity: 86), (start: 78600.0, length: 96.0, pitch: 98, velocity: 86), (start: 78720.0, length: 96.0, pitch: 86, velocity: 118), (start: 78840.0, length: 96.0, pitch: 90, velocity: 86), (start: 78960.0, length: 96.0, pitch: 93, velocity: 86), (start: 79080.0, length: 96.0, pitch: 98, velocity: 86), (start: 79200.0, length: 96.0, pitch: 93, velocity: 86), (start: 79320.0, length: 96.0, pitch: 90, velocity: 86), (start: 79440.0, length: 96.0, pitch: 90, velocity: 86), (start: 79560.0, length: 96.0, pitch: 98, velocity: 86), (start: 79680.0, length: 96.0, pitch: 86, velocity: 118), (start: 79800.0, length: 96.0, pitch: 90, velocity: 86), (start: 79920.0, length: 96.0, pitch: 93, velocity: 86), (start: 80040.0, length: 96.0, pitch: 98, velocity: 86), (start: 80160.0, length: 96.0, pitch: 93, velocity: 86), (start: 80280.0, length: 96.0, pitch: 90, velocity: 86), (start: 80400.0, length: 96.0, pitch: 90, velocity: 86), (start: 80520.0, length: 96.0, pitch: 98, velocity: 86), (start: 80640.0, length: 96.0, pitch: 88, velocity: 118), (start: 80760.0, length: 96.0, pitch: 92, velocity: 86), (start: 80880.0, length: 96.0, pitch: 95, velocity: 86), (start: 81000.0, length: 96.0, pitch: 100, velocity: 86), (start: 81120.0, length: 96.0, pitch: 95, velocity: 86), (start: 81240.0, length: 96.0, pitch: 92, velocity: 86), (start: 81360.0, length: 96.0, pitch: 92, velocity: 86), (start: 81480.0, length: 96.0, pitch: 100, velocity: 86), (start: 81600.0, length: 96.0, pitch: 88, velocity: 118), (start: 81720.0, length: 96.0, pitch: 92, velocity: 86), (start: 81840.0, length: 96.0, pitch: 95, velocity: 86), (start: 81960.0, length: 96.0, pitch: 100, velocity: 86), (start: 82080.0, length: 96.0, pitch: 95, velocity: 86), (start: 82200.0, length: 96.0, pitch: 92, velocity: 86), (start: 82320.0, length: 96.0, pitch: 92, velocity: 86), (start: 82440.0, length: 96.0, pitch: 100, velocity: 86), (start: 82560.0, length: 96.0, pitch: 88, velocity: 118), (start: 82680.0, length: 96.0, pitch: 92, velocity: 86), (start: 82800.0, length: 96.0, pitch: 95, velocity: 86), (start: 82920.0, length: 96.0, pitch: 100, velocity: 86), (start: 83040.0, length: 96.0, pitch: 95, velocity: 86), (start: 83160.0, length: 96.0, pitch: 92, velocity: 86), (start: 83280.0, length: 96.0, pitch: 92, velocity: 86), (start: 83400.0, length: 96.0, pitch: 100, velocity: 86), (start: 83520.0, length: 96.0, pitch: 88, velocity: 118), (start: 83640.0, length: 96.0, pitch: 92, velocity: 86), (start: 83760.0, length: 96.0, pitch: 95, velocity: 86), (start: 83880.0, length: 96.0, pitch: 100, velocity: 86), (start: 84000.0, length: 96.0, pitch: 95, velocity: 86), (start: 84120.0, length: 96.0, pitch: 92, velocity: 86), (start: 84240.0, length: 96.0, pitch: 92, velocity: 86), (start: 84360.0, length: 96.0, pitch: 100, velocity: 86), (start: 84480.0, length: 96.0, pitch: 85, velocity: 118), (start: 84600.0, length: 96.0, pitch: 88, velocity: 86), (start: 84720.0, length: 96.0, pitch: 92, velocity: 86), (start: 84840.0, length: 96.0, pitch: 97, velocity: 86), (start: 84960.0, length: 96.0, pitch: 92, velocity: 86), (start: 85080.0, length: 96.0, pitch: 88, velocity: 86), (start: 85200.0, length: 96.0, pitch: 88, velocity: 86), (start: 85320.0, length: 96.0, pitch: 97, velocity: 86), (start: 85440.0, length: 96.0, pitch: 85, velocity: 118), (start: 85560.0, length: 96.0, pitch: 88, velocity: 86), (start: 85680.0, length: 96.0, pitch: 92, velocity: 86), (start: 85800.0, length: 96.0, pitch: 97, velocity: 86), (start: 85920.0, length: 96.0, pitch: 92, velocity: 86), (start: 86040.0, length: 96.0, pitch: 88, velocity: 86), (start: 86160.0, length: 96.0, pitch: 88, velocity: 86), (start: 86280.0, length: 96.0, pitch: 97, velocity: 86), (start: 86400.0, length: 96.0, pitch: 85, velocity: 118), (start: 86520.0, length: 96.0, pitch: 88, velocity: 86), (start: 86640.0, length: 96.0, pitch: 92, velocity: 86), (start: 86760.0, length: 96.0, pitch: 97, velocity: 86), (start: 86880.0, length: 96.0, pitch: 92, velocity: 86), (start: 87000.0, length: 96.0, pitch: 88, velocity: 86), (start: 87120.0, length: 96.0, pitch: 88, velocity: 86), (start: 87240.0, length: 96.0, pitch: 97, velocity: 86), (start: 87360.0, length: 96.0, pitch: 85, velocity: 118), (start: 87480.0, length: 96.0, pitch: 88, velocity: 86), (start: 87600.0, length: 96.0, pitch: 92, velocity: 86), (start: 87720.0, length: 96.0, pitch: 97, velocity: 86), (start: 87840.0, length: 96.0, pitch: 92, velocity: 86), (start: 87960.0, length: 96.0, pitch: 88, velocity: 86), (start: 88080.0, length: 96.0, pitch: 88, velocity: 86), (start: 88200.0, length: 96.0, pitch: 97, velocity: 86), (start: 88320.0, length: 96.0, pitch: 85, velocity: 118), (start: 88440.0, length: 96.0, pitch: 90, velocity: 86), (start: 88560.0, length: 96.0, pitch: 93, velocity: 86), (start: 88680.0, length: 96.0, pitch: 97, velocity: 86), (start: 88800.0, length: 96.0, pitch: 93, velocity: 86), (start: 88920.0, length: 96.0, pitch: 90, velocity: 86), (start: 89040.0, length: 96.0, pitch: 90, velocity: 86), (start: 89160.0, length: 96.0, pitch: 97, velocity: 86), (start: 89280.0, length: 96.0, pitch: 85, velocity: 118), (start: 89400.0, length: 96.0, pitch: 90, velocity: 86), (start: 89520.0, length: 96.0, pitch: 93, velocity: 86), (start: 89640.0, length: 96.0, pitch: 97, velocity: 86), (start: 89760.0, length: 96.0, pitch: 93, velocity: 86), (start: 89880.0, length: 96.0, pitch: 90, velocity: 86), (start: 90000.0, length: 96.0, pitch: 90, velocity: 86), (start: 90120.0, length: 96.0, pitch: 97, velocity: 86), (start: 90240.0, length: 96.0, pitch: 85, velocity: 118), (start: 90360.0, length: 96.0, pitch: 90, velocity: 86), (start: 90480.0, length: 96.0, pitch: 93, velocity: 86), (start: 90600.0, length: 96.0, pitch: 97, velocity: 86), (start: 90720.0, length: 96.0, pitch: 93, velocity: 86), (start: 90840.0, length: 96.0, pitch: 90, velocity: 86), (start: 90960.0, length: 96.0, pitch: 90, velocity: 86), (start: 91080.0, length: 96.0, pitch: 97, velocity: 86), (start: 91200.0, length: 96.0, pitch: 85, velocity: 118), (start: 91320.0, length: 96.0, pitch: 90, velocity: 86), (start: 91440.0, length: 96.0, pitch: 93, velocity: 86), (start: 91560.0, length: 96.0, pitch: 97, velocity: 86), (start: 91680.0, length: 96.0, pitch: 93, velocity: 86), (start: 91800.0, length: 96.0, pitch: 90, velocity: 86), (start: 91920.0, length: 96.0, pitch: 90, velocity: 86), (start: 92040.0, length: 96.0, pitch: 97, velocity: 86)], length: 92160.0, looped: false), start: 337920.0, length: 92160.0, offset: 0.0)),
         ),
       ],
       slots: [],
@@ -2896,7 +2913,7 @@
       ],
       devices: [
         (
-          id: 27,
+          id: 28,
           kind: Utility,
           params: [15.0, 0.0, 1.0],
           bypass: false,
@@ -3042,19 +3059,19 @@
       ],
       devices: [
         (
-          id: 28,
+          id: 29,
           kind: Utility,
           params: [13.0, 0.0, 1.0],
           bypass: false,
         ),
         (
-          id: 18,
+          id: 19,
           kind: Eq,
           params: [250.0, -12.0, 500.0, 0.0, 1.0, 3000.0, 0.0, 1.0, 8000.0, 0.0, 0.0],
           bypass: false,
         ),
         (
-          id: 19,
+          id: 20,
           kind: Compressor,
           params: [-38.0, 6.0, 0.001, 0.15, 6.0, 0.0, 0.0, 1.0],
           bypass: false,
@@ -3103,6 +3120,137 @@
     ),
     (
       id: 12,
+      name: "Whistle",
+      midi: true,
+      instrument: Some((
+        kind: Plugin,
+        params: [
+          2.0,
+          0.0,
+          0.6,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.001,
+          0.2,
+          0.0,
+          1.0,
+          4000.0,
+          0.2,
+          0.5,
+          2.0,
+          0.005,
+          0.4,
+          0.3,
+          0.3,
+          0.06,
+          0.3,
+          1.0,
+          0.3,
+          0.5,
+          0.5,
+          1.0,
+          3.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          5.5,
+          0.0,
+          0.25,
+          0.3,
+          0.0,
+          0.0,
+          0.0,
+          3.0,
+          0.0,
+          12.0,
+          0.1,
+          2.0,
+          0.0,
+          60.0,
+          0.0,
+          7.0,
+          0.0,
+          0.0,
+          0.0,
+          0.5,
+          0.0,
+          3.0,
+          0.0,
+          50.0,
+          0.5,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.6,
+          0.5,
+          0.0,
+          3.0,
+          0.3,
+          0.35,
+          0.0,
+          -12.0,
+        ],
+        plugin: Some((
+          id: "org.sounder.supernova",
+          name: "Supernova",
+          vendor: "Sounder",
+          version: "1.0.0",
+          params: [(id: 1, name: "Osc 1 wave", min: 0.0, max: 5.0, default: 0.0, stepped: true, steps: ["Supersaw", "Feedback", "Triangle mod", "Noise", "Square", "Saw"], module: "Oscillators"), (id: 2, name: "Osc 1 control 1", min: 0.0, max: 1.0, default: 0.5, stepped: false, module: "Oscillators"), (id: 3, name: "Osc 1 control 2", min: 0.0, max: 1.0, default: 0.6, stepped: false, module: "Oscillators"), (id: 4, name: "Osc 2 wave", min: 0.0, max: 3.0, default: 1.0, stepped: true, steps: ["Square", "Saw", "Triangle", "Noise"], module: "Oscillators"), (id: 5, name: "Osc 2 coarse", min: -24.0, max: 24.0, default: 0.0, stepped: false, unit: "st", module: "Oscillators"), (id: 6, name: "Osc 2 fine", min: -50.0, max: 50.0, default: 0.0, stepped: false, unit: "ct", module: "Oscillators"), (id: 7, name: "Osc 2 sync", min: 0.0, max: 1.0, default: 0.0, stepped: true, steps: ["Off", "On"], module: "Oscillators"), (id: 8, name: "Ring mod", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "Oscillators"), (id: 9, name: "Cross mod", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "Oscillators"), (id: 10, name: "Balance", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "Oscillators"), (id: 11, name: "Pitch env depth", min: -24.0, max: 24.0, default: 0.0, stepped: false, unit: "st", module: "Pitch envelope"), (id: 12, name: "Pitch env target", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Osc 1 and 2", "Osc 1", "Osc 2"], module: "Pitch envelope"), (id: 13, name: "Pitch env attack", min: 0.001, max: 5.0, default: 0.001, stepped: false, unit: "s", module: "Pitch envelope"), (id: 14, name: "Pitch env decay", min: 0.001, max: 5.0, default: 0.2, stepped: false, unit: "s", module: "Pitch envelope"), (id: 15, name: "Filter type", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Low pass", "Band pass", "High pass"], module: "Filter"), (id: 16, name: "Filter slope", min: 0.0, max: 1.0, default: 1.0, stepped: true, steps: ["12 dB", "24 dB"], module: "Filter"), (id: 17, name: "Cutoff", min: 20.0, max: 20000.0, default: 3000.0, stepped: false, unit: "Hz", module: "Filter"), (id: 18, name: "Resonance", min: 0.0, max: 1.0, default: 0.2, stepped: false, module: "Filter"), (id: 19, name: "Key track", min: 0.0, max: 1.0, default: 0.5, stepped: false, module: "Filter"), (id: 20, name: "Filter env", min: -6.0, max: 6.0, default: 2.0, stepped: false, unit: "oct", module: "Filter"), (id: 21, name: "Filter attack", min: 0.001, max: 5.0, default: 0.005, stepped: false, unit: "s", module: "Filter envelope"), (id: 22, name: "Filter decay", min: 0.001, max: 5.0, default: 0.4, stepped: false, unit: "s", module: "Filter envelope"), (id: 23, name: "Filter sustain", min: 0.0, max: 1.0, default: 0.3, stepped: false, module: "Filter envelope"), (id: 24, name: "Filter release", min: 0.001, max: 5.0, default: 0.3, stepped: false, unit: "s", module: "Filter envelope"), (id: 25, name: "Amp attack", min: 0.001, max: 5.0, default: 0.005, stepped: false, unit: "s", module: "Amp envelope"), (id: 26, name: "Amp decay", min: 0.001, max: 5.0, default: 0.3, stepped: false, unit: "s", module: "Amp envelope"), (id: 27, name: "Amp sustain", min: 0.0, max: 1.0, default: 1.0, stepped: false, module: "Amp envelope"), (id: 28, name: "Amp release", min: 0.001, max: 5.0, default: 0.3, stepped: false, unit: "s", module: "Amp envelope"), (id: 29, name: "Velocity to amp", min: 0.0, max: 1.0, default: 0.5, stepped: false, module: "Amp envelope"), (id: 30, name: "Velocity to cutoff", min: 0.0, max: 4.0, default: 0.5, stepped: false, unit: "oct", module: "Amp envelope"), (id: 31, name: "LFO 1 shape", min: 0.0, max: 6.0, default: 1.0, stepped: true, steps: ["Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Random"], module: "LFO 1"), (id: 32, name: "LFO 1 rate", min: 0.05, max: 30.0, default: 3.0, stepped: false, unit: "Hz", module: "LFO 1"), (id: 33, name: "LFO 1 sync", min: 0.0, max: 9.0, default: 0.0, stepped: true, steps: ["Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/32"], module: "LFO 1"), (id: 34, name: "LFO 1 fade", min: 0.0, max: 5.0, default: 0.0, stepped: false, unit: "s", module: "LFO 1"), (id: 35, name: "LFO 1 to pitch", min: 0.0, max: 12.0, default: 0.0, stepped: false, unit: "st", module: "LFO 1"), (id: 36, name: "LFO 1 to cutoff", min: 0.0, max: 4.0, default: 0.0, stepped: false, unit: "oct", module: "LFO 1"), (id: 37, name: "LFO 1 to amp", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "LFO 1"), (id: 38, name: "LFO 2 rate", min: 0.05, max: 30.0, default: 5.5, stepped: false, unit: "Hz", module: "LFO 2"), (id: 39, name: "LFO 2 sync", min: 0.0, max: 9.0, default: 0.0, stepped: true, steps: ["Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/32"], module: "LFO 2"), (id: 40, name: "LFO 2 to pitch", min: 0.0, max: 2.0, default: 0.0, stepped: false, unit: "st", module: "LFO 2"), (id: 41, name: "Wheel to vibrato", min: 0.0, max: 2.0, default: 0.3, stepped: false, unit: "st", module: "LFO 2"), (id: 42, name: "LFO 2 to cutoff", min: 0.0, max: 4.0, default: 0.0, stepped: false, unit: "oct", module: "LFO 2"), (id: 43, name: "LFO 2 to amp", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "LFO 2"), (id: 44, name: "Voice mode", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Poly", "Mono", "Legato"], module: "Voices"), (id: 45, name: "Voices", min: 0.0, max: 3.0, default: 3.0, stepped: true, steps: ["4", "8", "12", "16"], module: "Voices"), (id: 46, name: "Unison", min: 0.0, max: 3.0, default: 0.0, stepped: true, steps: ["1", "2", "3", "4"], module: "Voices"), (id: 47, name: "Unison detune", min: 0.0, max: 50.0, default: 12.0, stepped: false, unit: "ct", module: "Voices"), (id: 48, name: "Glide", min: 0.0, max: 2.0, default: 0.0, stepped: false, unit: "s", module: "Voices"), (id: 49, name: "Bend range", min: 0.0, max: 12.0, default: 2.0, stepped: false, unit: "st", module: "Voices"), (id: 50, name: "Tone mode", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Single", "Dual", "Split"], module: "Layers"), (id: 51, name: "Split key", min: 24.0, max: 96.0, default: 60.0, stepped: false, module: "Layers"), (id: 52, name: "B transpose", min: -24.0, max: 24.0, default: 0.0, stepped: false, unit: "st", module: "Layers"), (id: 53, name: "B detune", min: -50.0, max: 50.0, default: 7.0, stepped: false, unit: "ct", module: "Layers"), (id: 54, name: "B osc 1 wave", min: 0.0, max: 5.0, default: 0.0, stepped: true, steps: ["Supersaw", "Feedback", "Triangle mod", "Noise", "Square", "Saw"], module: "Layers"), (id: 55, name: "B cutoff", min: -4.0, max: 4.0, default: 0.0, stepped: false, unit: "oct", module: "Layers"), (id: 56, name: "B level", min: -24.0, max: 6.0, default: 0.0, stepped: false, unit: "dB", module: "Layers"), (id: 57, name: "Layer spread", min: 0.0, max: 1.0, default: 0.5, stepped: false, module: "Layers"), (id: 58, name: "Arp mode", min: 0.0, max: 5.0, default: 0.0, stepped: true, steps: ["Off", "Up", "Down", "Up and down", "Random", "Order"], module: "Arpeggiator"), (id: 59, name: "Arp rate", min: 0.0, max: 5.0, default: 3.0, stepped: true, steps: ["1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32"], module: "Arpeggiator"), (id: 60, name: "Arp octaves", min: 0.0, max: 3.0, default: 0.0, stepped: true, steps: ["1", "2", "3", "4"], module: "Arpeggiator"), (id: 61, name: "Arp swing", min: 50.0, max: 75.0, default: 50.0, stepped: false, unit: "%", module: "Arpeggiator"), (id: 62, name: "Arp gate", min: 0.1, max: 1.0, default: 0.5, stepped: false, module: "Arpeggiator"), (id: 63, name: "Motion 1 target", min: 0.0, max: 7.0, default: 0.0, stepped: true, steps: ["Cutoff", "Resonance", "Osc 1 control 1", "Osc 1 control 2", "Balance", "Filter env", "LFO 1 to cutoff", "Cross mod"], module: "Motion"), (id: 64, name: "Motion 1 mode", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Off", "Play", "Record"], module: "Motion"), (id: 65, name: "Motion 1 length", min: 0.0, max: 3.0, default: 1.0, stepped: true, steps: ["1 bar", "2 bars", "4 bars", "8 bars"], module: "Motion"), (id: 66, name: "Motion 2 target", min: 0.0, max: 7.0, default: 1.0, stepped: true, steps: ["Cutoff", "Resonance", "Osc 1 control 1", "Osc 1 control 2", "Balance", "Filter env", "LFO 1 to cutoff", "Cross mod"], module: "Motion"), (id: 67, name: "Motion 2 mode", min: 0.0, max: 2.0, default: 0.0, stepped: true, steps: ["Off", "Play", "Record"], module: "Motion"), (id: 68, name: "Motion 2 length", min: 0.0, max: 3.0, default: 1.0, stepped: true, steps: ["1 bar", "2 bars", "4 bars", "8 bars"], module: "Motion"), (id: 69, name: "Chorus type", min: 0.0, max: 1.0, default: 0.0, stepped: true, steps: ["Chorus", "Flanger"], module: "Effects"), (id: 70, name: "Chorus rate", min: 0.05, max: 8.0, default: 0.6, stepped: false, unit: "Hz", module: "Effects"), (id: 71, name: "Chorus depth", min: 0.0, max: 1.0, default: 0.5, stepped: false, module: "Effects"), (id: 72, name: "Chorus mix", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "Effects"), (id: 73, name: "Delay sync", min: 0.0, max: 7.0, default: 3.0, stepped: true, steps: ["Off", "1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "1 bar"], module: "Effects"), (id: 74, name: "Delay time", min: 0.001, max: 2.0, default: 0.3, stepped: false, unit: "s", module: "Effects"), (id: 75, name: "Delay feedback", min: 0.0, max: 0.95, default: 0.35, stepped: false, module: "Effects"), (id: 76, name: "Delay mix", min: 0.0, max: 1.0, default: 0.0, stepped: false, module: "Effects"), (id: 77, name: "Volume", min: -48.0, max: 6.0, default: -12.0, stepped: false, unit: "dB", module: "Output")],
+          state: Some("c291bmRlci1zeW50aCAxCjEgMAoyIDAuNQozIDAuNgo0IDEKNSAwCjYgMAo3IDAKOCAwCjkgMAoxMCAwCjExIDAKMTIgMAoxMyAwLjAwMQoxNCAwLjIKMTUgMAoxNiAxCjE3IDMwMDAKMTggMC4yCjE5IDAuNQoyMCAyCjIxIDAuMDA1CjIyIDAuNAoyMyAwLjMKMjQgMC4zCjI1IDAuMDA1CjI2IDAuMwoyNyAxCjI4IDAuMwoyOSAwLjUKMzAgMC41CjMxIDEKMzIgMwozMyAwCjM0IDAKMzUgMAozNiAwCjM3IDAKMzggNS41CjM5IDAKNDAgMAo0MSAwLjMKNDIgMAo0MyAwCjQ0IDAKNDUgMwo0NiAwCjQ3IDEyCjQ4IDAKNDkgMgo1MCAwCjUxIDYwCjUyIDAKNTMgNwo1NCAwCjU1IDAKNTYgMAo1NyAwLjUKNTggMAo1OSAzCjYwIDAKNjEgNTAKNjIgMC41CjYzIDAKNjQgMAo2NSAxCjY2IDEKNjcgMAo2OCAxCjY5IDAKNzAgMC42CjcxIDAuNQo3MiAwCjczIDMKNzQgMC4zCjc1IDAuMzUKNzYgMAo3NyAtMTIK"),
+        )),
+      )),
+      armed: false,
+      channel: (
+        volume: 0.07943282,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [
+        (
+          target: 1,
+          level: 0.25118864,
+          pre_fader: false,
+        ),
+        (
+          target: 2,
+          level: 0.19952624,
+          pre_fader: false,
+        ),
+      ],
+      devices: [
+        (
+          id: 30,
+          kind: Utility,
+          params: [10.0, 0.0, 1.0],
+          bypass: false,
+        ),
+      ],
+      automation: [],
+      clips: [
+        (
+          id: 53,
+          name: "whistle B",
+          content: Midi((clip: (notes: [(start: 0.0, length: 2735.9999999999995, pitch: 93, velocity: 96), (start: 2880.0, length: 912.0, pitch: 95, velocity: 96), (start: 3840.0, length: 1824.0, pitch: 95, velocity: 96), (start: 5760.0, length: 1824.0, pitch: 92, velocity: 96), (start: 7680.0, length: 2735.9999999999995, pitch: 92, velocity: 96), (start: 10560.0, length: 912.0, pitch: 88, velocity: 96), (start: 11520.0, length: 1824.0, pitch: 90, velocity: 96), (start: 13440.0, length: 1367.9999999999998, pitch: 93, velocity: 96), (start: 14880.0, length: 456.0, pitch: 95, velocity: 96), (start: 15360.0, length: 1824.0, pitch: 97, velocity: 96), (start: 17280.0, length: 1824.0, pitch: 98, velocity: 96), (start: 19200.0, length: 2735.9999999999995, pitch: 100, velocity: 96), (start: 22080.0, length: 912.0, pitch: 98, velocity: 96), (start: 23040.0, length: 1824.0, pitch: 97, velocity: 96), (start: 24960.0, length: 1824.0, pitch: 95, velocity: 96), (start: 26880.0, length: 3648.0, pitch: 93, velocity: 96), (start: 30720.0, length: 2735.9999999999995, pitch: 93, velocity: 96), (start: 33600.0, length: 912.0, pitch: 95, velocity: 96), (start: 34560.0, length: 1824.0, pitch: 95, velocity: 96), (start: 36480.0, length: 1824.0, pitch: 92, velocity: 96), (start: 38400.0, length: 2735.9999999999995, pitch: 92, velocity: 96), (start: 41280.0, length: 912.0, pitch: 88, velocity: 96), (start: 42240.0, length: 1824.0, pitch: 90, velocity: 96), (start: 44160.0, length: 1367.9999999999998, pitch: 93, velocity: 96), (start: 45600.0, length: 456.0, pitch: 95, velocity: 96), (start: 46080.0, length: 1824.0, pitch: 97, velocity: 96), (start: 48000.0, length: 1824.0, pitch: 98, velocity: 96), (start: 49920.0, length: 2735.9999999999995, pitch: 100, velocity: 96), (start: 52800.0, length: 912.0, pitch: 98, velocity: 96), (start: 53760.0, length: 1824.0, pitch: 97, velocity: 96), (start: 55680.0, length: 1824.0, pitch: 95, velocity: 96), (start: 57600.0, length: 3648.0, pitch: 93, velocity: 96), (start: 61440.0, length: 2735.9999999999995, pitch: 93, velocity: 96), (start: 64320.0, length: 912.0, pitch: 95, velocity: 96), (start: 65280.0, length: 1824.0, pitch: 95, velocity: 96), (start: 67200.0, length: 1824.0, pitch: 92, velocity: 96), (start: 69120.0, length: 2735.9999999999995, pitch: 92, velocity: 96), (start: 72000.0, length: 912.0, pitch: 88, velocity: 96), (start: 72960.0, length: 1824.0, pitch: 90, velocity: 96), (start: 74880.0, length: 1367.9999999999998, pitch: 93, velocity: 96), (start: 76320.0, length: 456.0, pitch: 95, velocity: 96), (start: 76800.0, length: 1824.0, pitch: 97, velocity: 96), (start: 78720.0, length: 1824.0, pitch: 98, velocity: 96), (start: 80640.0, length: 2735.9999999999995, pitch: 100, velocity: 96), (start: 83520.0, length: 912.0, pitch: 98, velocity: 96), (start: 84480.0, length: 1824.0, pitch: 97, velocity: 96), (start: 86400.0, length: 1824.0, pitch: 95, velocity: 96), (start: 88320.0, length: 3648.0, pitch: 93, velocity: 96)], length: 92160.0, looped: false), start: 337920.0, length: 92160.0, offset: 0.0)),
+        ),
+      ],
+      slots: [],
+    ),
+    (
+      id: 13,
       name: "Riser",
       midi: true,
       instrument: Some((
@@ -3211,7 +3359,7 @@
       ],
       devices: [
         (
-          id: 20,
+          id: 21,
           kind: Filter,
           params: [1.0, 200.0, 0.4, 1.0],
           bypass: false,
@@ -3219,7 +3367,7 @@
       ],
       automation: [
         (
-          target: Device(20, 1),
+          target: Device(21, 1),
           envelope: [(tick: 61440.0, value: 200.0), (tick: 91776.0, value: 6000.0), (tick: 92160.0, value: 200.0), (tick: 276480.0, value: 200.0), (tick: 306816.0, value: 6000.0), (tick: 307200.0, value: 200.0)],
         ),
       ],
@@ -3270,63 +3418,63 @@
   ],
   master_automation: [
     (
-      target: Device(35, 0),
+      target: Device(38, 0),
       envelope: [
         (
           tick: 0.0,
-          value: 4.0,
+          value: 0.0,
         ),
         (
           tick: 61055.99999999999,
-          value: 3.0,
+          value: 0.0,
         ),
         (
           tick: 61440.0,
-          value: 6.0,
+          value: 1.0,
         ),
         (
           tick: 91776.0,
-          value: 7.0,
+          value: 2.0,
         ),
         (
           tick: 92160.0,
-          value: 8.0,
+          value: 3.0,
         ),
         (
           tick: 214656.0,
-          value: 8.0,
+          value: 3.0,
         ),
         (
           tick: 215040.0,
-          value: 4.0,
+          value: 0.0,
         ),
         (
           tick: 276096.0,
-          value: 4.0,
+          value: 0.0,
         ),
         (
           tick: 276480.0,
-          value: 6.0,
+          value: 1.0,
         ),
         (
           tick: 306816.0,
-          value: 7.0,
+          value: 2.0,
         ),
         (
           tick: 307200.0,
-          value: 8.0,
+          value: 3.0,
         ),
         (
           tick: 429696.0,
-          value: 8.0,
+          value: 3.0,
         ),
         (
           tick: 430080.0,
-          value: 7.0,
+          value: 2.0,
         ),
         (
           tick: 460800.0,
-          value: 4.0,
+          value: 0.0,
         ),
       ],
     ),

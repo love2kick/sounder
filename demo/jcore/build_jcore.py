@@ -27,10 +27,10 @@ KIT = f"kit:{ROOT}/demo/drums.sounderkit"
 BPM = 180
 
 # Mix values that the hearing tools tuned (see NOTES.md).
-MIX = dict(kick=-4.0, beat=-7.0, amen=-3.0, bass=-3.0, hook=-5.0, saw=-9.0, piano=-5.0,
-           chip=-10.0, arp=-15.0, vox=-15.0, pad=-8.0, riser=-16.0, limiter_gain=8.0)
+MIX = dict(kick=-5.5, beat=-7.0, amen=-4.5, bass=-3.0, hook=-5.0, saw=-9.0, piano=-5.0,
+           chip=-10.0, arp=-15.0, vox=-15.0, pad=-8.0, riser=-16.0, whistle=-22.0, limiter_gain=3.0)
 # Gain (dB) before the effects of each track: round 1 showed the synths 13-20 LU under the kick.
-BOOST = dict(bass=14, hook=13, saw=14, piano=10, chip=13, arp=22, vox=15, pad=13)
+BOOST = dict(bass=14, hook=13, saw=14, piano=10, chip=13, arp=22, vox=15, pad=13, whistle=10)
 
 s = Sounder()
 s.call("project_new")
@@ -138,7 +138,7 @@ CALM_ROOT = [42, 38, 45, 40]
 # 46 open hat, 49 crash, 51 ride.
 K, RIM, SN, CL, HC, HO, CR, RD = 36, 37, 38, 39, 42, 46, 49, 51
 
-kick = track("Kick", "Kick", MIX["kick"], Amp_decay="200 ms", Amp_release="40 ms",
+kick = track("Kick", "Kick", MIX["kick"], Amp_decay="150 ms", Amp_release="40 ms",
              Mod_env_decay="35 ms", Drive="On", Drive_amount="70 %")
 fx(kick, "overdrive", Drive="20 dB", Low="35 Hz", High="7 kHz", Tone="2.5 kHz", Output="-10 dB")
 fx(kick, "saturator", Drive="8 dB", Curve="Hard")
@@ -155,6 +155,7 @@ amen = drum_track("Amen", MIX["amen"], **{"Pad 1 Drive": "8 dB", "Pad 3 Drive": 
                                           "Pad 3 Tune": "+1 st", "Pad 16 Level": "-5 dB",
                                           "Pad 7 Level": "-4 dB", "Pad 14 Level": "-6 dB"})
 amen_filter = fx(amen, "filter", Type="Low-pass", Cutoff="20 kHz", Resonance="0.3")
+fx(amen, "eq", Low_freq="150 Hz", Low_gain="-9 dB")  # the hardcore kick owns the low end
 fx(amen, "glue", Threshold="-16 dB", Ratio="4:1", Attack="10 ms", Makeup="4 dB")
 fx(amen, "overdrive", Drive="10 dB", Low="60 Hz", High="10 kHz", Tone="5 kHz", Output="-7 dB", Mix="0.4")
 
@@ -188,11 +189,14 @@ pad = plugin_track("Pad", "org.sounder.supernova/Super Pad", MIX["pad"])
 fx(pad, "eq", Low_freq="250 Hz", Low_gain="-12 dB")
 pad_comp = fx(pad, "compressor", Threshold="-38 dB", Ratio="6", Attack="1 ms", Release="150 ms")
 
+# Master v3: a vibrato whistle in drop B in place of the 32nd pluck arp.
+whistle = plugin_track("Whistle", "org.sounder.supernova/Vibrato Whistle", MIX["whistle"])
+
 riser = plugin_track("Riser", "org.sounder.supernova/Noise Sweep", MIX["riser"])
 riser_filter = fx(riser, "filter", Type="High-pass", Cutoff="200 Hz", Resonance="0.4")
 
 for name, n in [("bass", bass), ("hook", hook), ("saw", saw), ("piano", piano), ("chip", chip),
-                ("arp", arp), ("vox", vox), ("pad", pad)]:
+                ("arp", arp), ("vox", vox), ("pad", pad), ("whistle", whistle)]:
     boost(n, BOOST[name])
 
 for dev in (bass_comp, hook_comp, saw_comp, piano_comp, chip_comp, arp_comp, pad_comp):
@@ -208,7 +212,7 @@ chan_fx("r2", "delay", Sync="1/8 dotted", Feedback="0.4", Low_cut="400 Hz", High
 for n, r1, r2 in [(beat, "-18db", None), (hook, "-16db", "-18db"), (saw, "-18db", None),
                   (piano, "-14db", "-20db"), (chip, "-18db", "-14db"), (arp, "-20db", "-12db"),
                   (vox, "-12db", "-10db"), (pad, "-10db", None), (riser, "-8db", None),
-                  (amen, "-22db", None)]:
+                  (amen, "-22db", None), (whistle, "-12db", "-14db")]:
     if r1:
         s.call("console", quiet=True, line=f"send {n} r1 {r1}")
     if r2:
@@ -218,8 +222,10 @@ chan_fx("master", "filter", Type="High-pass", Cutoff="25 Hz", Resonance="0.1")  
 chan_fx("master", "eq", Low_freq="40 Hz", Low_gain="0 dB", Mid_1_freq="350 Hz", Mid_1_gain="-2 dB",
         High_freq="9 kHz", High_gain="2 dB")
 chan_fx("master", "glue", Threshold="-12 dB", Ratio="2:1", Attack="10 ms", Makeup="1 dB")
+# Master v2: a soft clip takes the kick peaks, so the limiter does not pump the mix on each kick.
+chan_fx("master", "saturator", Drive="3 dB", Curve="Tape")
 master_lim = chan_fx("master", "limiter", Gain=f"{MIX['limiter_gain']} dB", Ceiling="-1.2 dB",
-                     True_peak="On", Release="60 ms")
+                     True_peak="On", Release="150 ms")
 
 
 # --- Drum patterns (16th steps, 0-based in the bar) ------------------------
@@ -325,10 +331,11 @@ def four(bars, pitch=33, vel=127, fill_every=8):
 
 
 def gallop(bars, pitch=33):
-    """Four on the floor with 16th pickups at the end of each second bar."""
+    """Four on the floor with one 8th pickup at the end of each fourth bar. Master v2:
+    the old 16th pickups of each second bar smeared the kick and pulled beat 4 early."""
     out = four(bars, pitch, fill_every=0)
-    for b in range(1, bars, 2):
-        out += [N(pitch, b * 4 + 3.5, 0.2, 112), N(pitch, b * 4 + 3.75, 0.2, 118)]
+    for b in range(3, bars, 4):
+        out.append(N(pitch, b * 4 + 3.5, 0.2, 108))
     return out
 
 
@@ -399,6 +406,38 @@ HOOK = [
     [(0, 68, 2), (2, 73, 2), (4, 71, 2), (6, 68, 2), (8, 64, 2), (10, 68, 2), (12, 71, 2), (14, 73, 2)],
     [(0, 73, 3), (3, 76, 3), (6, 78, 2), (8, 76, 4), (12, 73, 2), (14, 71, 2)],
 ]
+
+
+def bass_bounce(bars, roots):
+    """Drop B2 bass: the offbeat root, the octave on the last 16th of each beat, and a
+    fifth-octave-next root run at the end of each fourth bar."""
+    out = []
+    for b in range(bars):
+        r = roots[b % 4]
+        for q in range(4):
+            out.append(N(r, b * 4 + q + 0.5, 0.22, 120))
+            out.append(N(r + 12, b * 4 + q + 0.75, 0.18, 104))
+        if b % 4 == 3:
+            nxt = roots[(b + 1) % 4]
+            out = [n for n in out if not (b * 4 + 3 <= n["start"] < b * 4 + 4)]
+            out += [N(r, b * 4 + 3.0, 0.2, 116), N(r + 7, b * 4 + 3.25, 0.2, 110),
+                    N(r + 12, b * 4 + 3.5, 0.2, 114), N(nxt + 12, b * 4 + 3.75, 0.2, 118)]
+    return out
+
+
+# Whistle counter melody over D E C#m F#m, two phrases of 4 bars: (beat, pitch, beats).
+WHISTLE = [
+    [(0, 93, 3), (3, 95, 1), (4, 95, 2), (6, 92, 2), (8, 92, 3), (11, 88, 1), (12, 90, 2), (14, 93, 1.5), (15.5, 95, 0.5)],
+    [(0, 97, 2), (2, 98, 2), (4, 100, 3), (7, 98, 1), (8, 97, 2), (10, 95, 2), (12, 93, 4)],
+]
+
+
+def whistle_bars(bars):
+    out = []
+    for p in range(bars // 4):
+        for beat, pitch, length in WHISTLE[p % 2]:
+            out.append(N(pitch, p * 16 + beat, length * 0.95, 96))
+    return out
 
 
 def chord_up(p, chord):
@@ -548,11 +587,11 @@ clip(amen, 97, 16, amen_chop(CHOP_A, kick=False) + shift(amen_chop(CHOP_B, kick=
      + shift(amen_chop(CHOP_A, kick=False), 32) + shift(amen_chop(CHOP_B, kick=False), 48), "amen chopped")
 clip(beat, 81, 32, beat_b(32) + crash([0, 8, 16, 24]), "beat B")
 clip(bass, 81, 16, bass_off(16, DROP_ROOT, rolling=True), "bass B")
-clip(bass, 97, 16, bass_off(16, DROP_ROOT), "bass B2")
+clip(bass, 97, 16, bass_bounce(16, DROP_ROOT), "bass B2 bounce")
 clip(hook, 81, 32, hook_bars(24) + shift(hook_bars(8, octave=1, vel=112), 96), "hook B")
 clip(chip, 81, 32, hook_bars(32, octave=1, ornament=True, vel=104), "chip B")
 clip(piano, 81, 32, piano_stabs(32, DROP, STAB_B, STAB_A), "piano B")
-clip(arp, 89, 24, arp_bars(24, DROP, div=8), "arp B 32nds")
+clip(whistle, 89, 24, whistle_bars(24), "whistle B")
 clip(vox, 97, 16, vox_chop(16, DROP, 2), "vox B")
 clip(pad, 81, 32, pad_bars(32, DROP), "pad B")
 
@@ -572,7 +611,7 @@ for bar, name in [(1, "Intro"), (17, "Build"), (25, "Drop A"), (57, "Breakdown")
 s.call("console", quiet=True, line=f"grouptracks {kick} {beat} {amen}")
 group = next(t["track"] for t in info()["tracks"] if t.get("kind") == "group" or "group" in t["name"].lower())
 s.call("track_set", quiet=True, track=group, name="Drum bus", volume_db=0.0)
-fx(group, "glue", Threshold="-12 dB", Ratio="4:1", Attack="3 ms", Makeup="2 dB")
+fx(group, "glue", Threshold="-8 dB", Ratio="2:1", Attack="10 ms", Makeup="1 dB")
 
 
 # --- Automation (beats from the song start) ----------------------------------
@@ -602,6 +641,12 @@ s.call("automation_write", quiet=True, owner="master", target=f"d{master_lim}:1"
     {"beat": beat_at(73), "value": high - 2}, {"beat": beat_at(80.9), "value": high - 1},
     {"beat": beat_at(81), "value": high}, {"beat": beat_at(112.9), "value": high},
     {"beat": beat_at(113), "value": high - 1}, {"beat": beat_at(121), "value": low}])
+# Master v3: the bass is 1.5 dB louder in drop B, where the Amen and the leads are dense.
+bass_db = MIX["bass"]
+s.call("automation_write", quiet=True, owner=str(bass), target="volume", replace=True, points=[
+    {"beat": beat_at(1), "value": f"{bass_db}db"}, {"beat": beat_at(80.99), "value": f"{bass_db}db"},
+    {"beat": beat_at(81), "value": f"{bass_db + 1.5}db"}, {"beat": beat_at(112.99), "value": f"{bass_db + 1.5}db"},
+    {"beat": beat_at(113), "value": f"{bass_db}db"}])
 s.call("automation_write", quiet=True, owner="master", target="volume", replace=True, points=[
     {"beat": beat_at(125), "value": "0db"}, {"beat": beat_at(129), "value": "-40db"}])
 
