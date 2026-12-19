@@ -998,8 +998,15 @@ fn sample_row(harness: &mut Harness<'static, SounderApp>, name: &str) -> Pos2 {
     row(harness).expect("the row shows").center()
 }
 
+/// Make the window like [`window`] with the detail area at the height "S":
+/// the grid of the demo (3 scenes and 5 free rows) and its "Stop clip" row
+/// fit into the Session view with free area under them.
+fn short_panel_window() -> Harness<'static, SounderApp> {
+    window_with(|s| s.device_panel_height = crate::settings::PANEL_HEIGHTS[0].1)
+}
+
 /// Give a point on the free area of the Session view: under the "Stop clip"
-/// row of the demo, right of the scene column.
+/// row of the demo, right of the scene column. Use [`short_panel_window`].
 fn free_session_point(harness: &Harness<'static, SounderApp>) -> Pos2 {
     let all = Rect::from_min_size(Pos2::ZERO, SIZE);
     let stop = texts_in(harness, all)
@@ -1106,7 +1113,7 @@ fn drop_sample_on_lane(mut harness: Harness<'static, SounderApp>) {
 /// clips makes a new track.
 #[test]
 fn a_sample_dropped_on_the_free_session_area_makes_a_track() {
-    let mut harness = window();
+    let mut harness = short_panel_window();
     let count = |h: &Harness<'static, SounderApp>| controller(h).project().tracks().len();
     let before = count(&harness);
     let to = free_session_point(&harness);
@@ -1120,7 +1127,7 @@ fn a_sample_dropped_on_the_free_session_area_makes_a_track() {
 #[test]
 fn agent_drag_of_the_last_visible_browser_row_starts() {
     use serde_json::json;
-    let mut harness = window();
+    let mut harness = short_panel_window();
     open_samples(&mut harness);
     for prefix in ["audio (", "audio/drums ("] {
         click_label(&mut harness, prefix);
@@ -2502,4 +2509,112 @@ fn the_edit_menu_freezes_all_midi_tracks_and_shows_the_progress() {
     wait_renders(&mut harness);
     assert!(controller(&harness).is_frozen(a) && controller(&harness).is_frozen(b));
     assert!(!shows_text(&harness, "Freezing"));
+}
+
+/// Give the rectangles of the AccessKit nodes `label` in the order of the
+/// grid rows (top to bottom), each row from the left.
+fn grid_order(harness: &Harness<'static, SounderApp>, label: &str) -> Vec<Rect> {
+    let mut rects = rects_of(harness, label);
+    rects.sort_by(|a, b| {
+        a.top()
+            .total_cmp(&b.top())
+            .then(a.left().total_cmp(&b.left()))
+    });
+    rects
+}
+
+/// Phase 101: a project with tracks and no scenes shows a grid of free rows
+/// with "+ clip" under each MIDI track. A click on "+ clip" in row 3 makes
+/// three scenes and a clip, and opens the clip. Two undo steps take back
+/// the clip and the scenes.
+#[test]
+fn a_project_without_scenes_shows_free_rows_and_plus_clip_makes_a_scene() {
+    let (mut harness, [first, second]) = midi_window();
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    let rows = super::session::MIN_ROWS;
+    assert_eq!(grid_order(&harness, "+ clip").len(), 2 * rows);
+    assert_eq!(grid_order(&harness, "■").len(), 2 * rows);
+    assert!(controller(&harness).project().scenes().is_empty());
+    for scene in 0..rows {
+        let a = harness.state().session.slot_rect((first, scene)).unwrap();
+        let b = harness.state().session.slot_rect((second, scene)).unwrap();
+        assert_eq!((a.top(), a.size()), (b.top(), b.size()), "row {scene}");
+    }
+
+    // The first "+ clip" of row 3 is the slot of the first track.
+    let add = grid_order(&harness, "+ clip")[4];
+    click_at(&mut harness, add.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let project = controller(&harness).project();
+    assert_eq!(project.scenes().len(), 3);
+    assert!(project.slot(first, 2).is_some());
+    assert!(project.slot(first, 0).is_none() && project.slot(second, 2).is_none());
+    assert_eq!(harness.state().editor.clip(), Some(ClipRef::Slot(first, 2)));
+    assert_eq!(grid_order(&harness, "+ clip").len(), 2 * rows - 1);
+
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    frames(&mut harness, 2);
+    assert!(controller(&harness).project().scenes().is_empty());
+}
+
+/// Phase 101: a full slot and an empty slot in one row have the same
+/// rectangle size and top, and the scene button lines up with them.
+#[test]
+fn full_and_empty_slots_have_one_size() {
+    let harness = window();
+    let project = controller(&harness).project();
+    let tracks = project.tracks();
+    let full = tracks
+        .iter()
+        .find(|t| t.slots.first().is_some_and(Option::is_some))
+        .expect("the demo has a clip in scene 1")
+        .id;
+    let empty = tracks
+        .iter()
+        .find(|t| t.slots.first().is_some_and(Option::is_none))
+        .expect("the demo has an empty slot in scene 1")
+        .id;
+    let session = &harness.state().session;
+    let full = session.slot_rect((full, 0)).expect("the full slot shows");
+    let empty = session.slot_rect((empty, 0)).expect("the empty slot shows");
+    assert_eq!(full.size(), empty.size());
+    assert_eq!(full.top(), empty.top());
+    // The free row under the last scene has slots of the same size.
+    let free = session
+        .slot_rect((tracks[0].id, project.scenes().len()))
+        .expect("the free row shows");
+    assert_eq!(free.size(), full.size());
+    let scene = grid_order(&harness, "1 Intro")[0];
+    assert!(
+        (scene.center().y - full.center().y).abs() < 1.0,
+        "{scene:?} {full:?}"
+    );
+}
+
+/// Phase 101: a sample from the browser dropped on an empty slot of a free
+/// row goes into that slot, and the rows down to it become scenes.
+#[test]
+fn a_sample_dropped_on_a_free_row_slot_makes_the_scene() {
+    let mut harness = window();
+    let scenes = controller(&harness).project().scenes().len();
+    let track = TrackId(2);
+    let to = harness
+        .state()
+        .session
+        .slot_rect((track, scenes + 1))
+        .expect("the second free row shows")
+        .center();
+    let from = sample_row(&mut harness, "perc_crossed_120");
+    drag(&mut harness, from, to);
+    wait_for(&mut harness, "the clip in the slot", |h| {
+        controller(h).project().slot(track, scenes + 1).is_some()
+    });
+    let project = controller(&harness).project();
+    assert_eq!(project.scenes().len(), scenes + 2);
+    assert_eq!(
+        project.slot(track, scenes + 1).unwrap().name,
+        "perc_crossed_120"
+    );
 }

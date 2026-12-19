@@ -183,14 +183,14 @@ Source: phases 37, 47.
 
 Done by: a person.
 
-1. Add a MIDI track. Double-click an empty slot.
+1. Add a MIDI track. Click "+ clip" in an empty slot (the text shows under the pointer).
 2. In the Arrangement view, double-click an empty place of the MIDI track.
 3. Turn on Draw mode and drag on an empty place of the MIDI track.
 4. Arm the track. Open "Record ⏷" and set count-in to 1 bar. Stop the transport.
-5. Click an empty slot of the armed track. Play notes with the computer keyboard.
-6. On an unarmed track that plays a clip, double-click an empty slot.
+5. Click "● rec" in an empty slot of the armed track. Play notes with the computer keyboard.
+6. On an unarmed track that plays a clip, click "+ clip" in an empty slot.
 
-Expected: each double-click makes a clip and opens it in the "Clip" tab. The slot shows
+Expected: each "+ clip" click and each double-click makes a clip and opens it in the "Clip" tab. The slot shows
 "3…" during the count-in and "● N bars" during the recording. In step 6, the playing clip
 does not stop.
 
@@ -893,6 +893,42 @@ Expected:
 - Step 1: the agent panel opens with the scope of the thing that you clicked.
 - Step 2: the template fills the text and the level. The task shows "waits", and the
   panel tells how to connect an agent. "Stop" removes the waiting task.
+
+Result: date ____ · pass / fail · note ____
+
+### W-032 Session view with free rows and one slot look
+
+Source: phase 101.
+
+Done by: automatic in part (`a_project_without_scenes_shows_free_rows_and_plus_clip_makes_a_scene`,
+`full_and_empty_slots_have_one_size`, `a_sample_dropped_on_a_free_row_slot_makes_the_scene`).
+A person checks the look.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` (no scenes). Show the Session view (Ctrl+1).
+2. Move the pointer over the empty slots of a MIDI track and of an audio track.
+3. Click "+ clip" in row 3 of a MIDI track. Press Ctrl+Z two times.
+4. Arm a MIDI track. Click "● rec" in an empty slot, then click the slot again.
+5. Drag a sample from the browser onto a slot of a free row of an audio track.
+6. Click ■ in an empty slot of a track that plays a clip.
+7. Open the demo project. Compare the full and the empty slots, the scene buttons, the
+   track headers and the "Stop clip" row.
+8. Make a new project with no tracks (Ctrl+N, then remove the tracks).
+
+Expected:
+- Step 1: a grid of 8 rows under each track. The scene buttons of the free rows show
+  only the row numbers. The project has no scenes yet: a right-click on a row number
+  opens no scene menu.
+- Step 2: "+ clip" (MIDI) or "+ file…" (audio) shows in the slot under the pointer. Each
+  empty slot shows a dim ■ on the left.
+- Step 3: rows 1 to 3 become scenes, the clip editor opens the new clip. The first
+  Ctrl+Z removes the clip, the second removes the three scenes.
+- Step 4: the slot shows the count-in or "◌ Record at grid", then "● N bars". The
+  second click ends the recording.
+- Step 5: the rows down to the slot become scenes and the slot gets the clip.
+- Step 6: the clip of the track stops at the next grid step.
+- Step 7: all slots have the same size, corner radius and launch area. The rows and the
+  columns line up. The toolbar has groups with separators.
+- Step 8: the hint with the keys shows in the middle of the grid area.
 
 Result: date ____ · pass / fail · note ____
 

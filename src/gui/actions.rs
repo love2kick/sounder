@@ -156,6 +156,9 @@ pub enum Action {
     Quantization(Quantization),
     /// Add a scene.
     AddScene,
+    /// Add scenes at the bottom until there are this many: a free row of the
+    /// Session view becomes a scene.
+    AddScenes(usize),
     /// Remove a scene (scene index).
     RemoveScene(usize),
     /// Insert an empty scene at a position (scene index).
@@ -198,6 +201,8 @@ pub enum Action {
     OpenSlotDialog(TrackId, usize),
     /// Load an audio file into a clip slot. The clip is looped.
     LoadSlot(PathBuf, TrackId, usize),
+    /// Put a copy of the timeline clip under the play head into a slot of its track.
+    CopyArrangementToSlot(TrackId, usize),
     /// Empty a clip slot (track, scene index).
     ClearSlot(TrackId, usize),
     /// Set the launch mode of a clip slot (track, scene index).
@@ -632,10 +637,54 @@ pub fn undo_text(project: &sounder_model::Project, action: &Action) -> Option<St
 
 /// Apply an action. The file dialog actions are not applied here: the window opens the dialog.
 ///
+/// An action that puts a clip into a free row of the Session view (under the
+/// last scene) first adds the scenes down to that row. If the action fails,
+/// the new scenes go away again.
+///
 /// # Errors
 ///
 /// Gives a message for the user if the controller rejects the action.
 pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> {
+    let added = add_slot_row(controller, &action);
+    let result = apply_one(controller, action);
+    if result.is_err() {
+        remove_slot_row(controller, added);
+    }
+    result
+}
+
+/// Add the scenes down to the free row of the slot that `action` fills with
+/// a clip. Give `true` if scenes were added.
+pub fn add_slot_row(controller: &mut Controller, action: &Action) -> bool {
+    new_slot_row(action).is_some_and(|scene| controller.add_scenes_until(scene + 1))
+}
+
+/// Remove the scenes of [`add_slot_row`] again after the action failed.
+pub fn remove_slot_row(controller: &mut Controller, added: bool) {
+    // The undo step of the new scenes is the last step: the action failed
+    // before its own step. A failed undo leaves empty scenes, no harm.
+    if added {
+        let _ = controller.undo();
+    }
+}
+
+/// Give the scene row of the slot that `action` fills with a clip, or `None`.
+fn new_slot_row(action: &Action) -> Option<usize> {
+    match action {
+        Action::InsertMidiClip(_, scene)
+        | Action::CaptureMidiToSlot(_, scene)
+        | Action::RecordSlot(_, scene)
+        | Action::PasteSlot(_, scene)
+        | Action::MoveSlot(_, (_, scene), _)
+        | Action::LoadSlot(_, _, scene)
+        | Action::CopyArrangementToSlot(_, scene)
+        | Action::UseItem(BrowserItem::Sample(_), Place::Slot(_, scene)) => Some(*scene),
+        _ => None,
+    }
+}
+
+/// Apply one action, see [`apply`].
+fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> {
     match action {
         Action::Play => controller.play(),
         Action::Stop => controller.stop(),
@@ -775,6 +824,9 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::AddScene => {
             controller.add_scene("");
         }
+        Action::AddScenes(count) => {
+            controller.add_scenes_until(count);
+        }
         Action::RemoveScene(scene) => controller.remove_scene(scene)?,
         Action::InsertScene(scene) => {
             controller.insert_scene(scene)?;
@@ -807,6 +859,10 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::MoveSlot(from, to, copy) => controller.move_slot(from, to, copy)?,
         Action::LoadSlot(path, track, scene) => {
             controller.load_into_slot(path, track, scene, true)?;
+        }
+        Action::CopyArrangementToSlot(track, scene) => {
+            let at = controller.settings().position;
+            controller.copy_arrangement_to_slot(track, scene, at)?;
         }
         Action::ClearSlot(track, scene) => controller.clear_slot(track, scene)?,
         Action::SlotMode(track, scene, mode) => controller.set_slot_mode(track, scene, mode)?,

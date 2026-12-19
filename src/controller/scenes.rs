@@ -4,11 +4,13 @@
 //! of the MIDI learn connections for scenes. Each scene and slot edit is an
 //! undo step.
 
+use std::sync::Arc;
+
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
-    AutomationLane, AutomationTarget, ClipLaunch, FollowAction, Project, SceneModel, SlotModel,
-    TrackModel,
+    AudioTimelineClip, AutomationLane, AutomationTarget, ClipLaunch, FollowAction, Project,
+    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel,
 };
 
 use super::Controller;
@@ -358,6 +360,61 @@ impl Controller {
         Ok(())
     }
 
+    /// Add scenes at the bottom until the project has `count` scenes, as one
+    /// undo step. The Session view shows free rows under the scenes: a free
+    /// row becomes a scene when it gets a clip. Give `true` if scenes were added.
+    pub fn add_scenes_until(&mut self, count: usize) -> bool {
+        if self.project.scenes().len() >= count {
+            return false;
+        }
+        self.checkpoint("Add scene", None);
+        while self.project.scenes().len() < count {
+            let name = format!("Scene {}", self.project.scenes().len() + 1);
+            self.project.add_scene(name);
+        }
+        self.rebuild_graph();
+        true
+    }
+
+    /// Put a copy of the timeline clip of `track` at the tick `at` into a
+    /// slot. A full slot gets the copy in place of its clip. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot does not exist or no timeline clip of the track is at `at`.
+    pub fn copy_arrangement_to_slot(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        at: f64,
+    ) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        let tempo = self.settings.tempo;
+        let clip = self
+            .project
+            .track(track)
+            .and_then(|t| {
+                t.clips
+                    .iter()
+                    .find(|c| c.start() <= at && at < c.end(tempo))
+            })
+            .ok_or_else(|| format!("Track {track} has no clip at the play head."))?;
+        let content = match &clip.content {
+            TimelineContent::Audio(audio) => SlotClip::Audio(AudioTimelineClip {
+                stretched: None,
+                ..audio.clone()
+            }),
+            TimelineContent::Midi(midi) => SlotClip::Midi(Arc::clone(&midi.clip)),
+        };
+        let mut slot = SlotModel::new(clip.name.clone(), clip.file.clone(), content);
+        slot.color = clip.color;
+        slot.envelopes = clip.envelopes.clone();
+        self.checkpoint("Copy from the arrangement", None);
+        let _ = self.project.set_slot(track, scene, Some(slot));
+        self.rebuild_graph();
+        Ok(())
+    }
+
     /// Check that a scene exists.
     fn check_scene(&self, scene: usize) -> Result<(), String> {
         if scene < self.project.scenes().len() {
@@ -520,10 +577,8 @@ fn checked_follow(follow: FollowAction) -> Result<FollowAction, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use sounder_engine::InstrumentKind;
-    use sounder_model::{FollowKind, MidiClip, Quantization, SlotClip};
+    use sounder_model::{FollowKind, MidiClip, Quantization};
 
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
@@ -638,6 +693,43 @@ mod tests {
             }),
             [Some(0), None, Some(1)]
         );
+    }
+
+    #[test]
+    fn free_rows_become_scenes_in_one_undo_step() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let steps = controller.history.len();
+        assert!(controller.add_scenes_until(3));
+        assert!(!controller.add_scenes_until(2));
+        assert_eq!(names(&controller), ["Scene 1", "Scene 2", "Scene 3"]);
+        assert_eq!(controller.history.len(), steps + 1);
+        controller.insert_midi_clip(track, 2).unwrap();
+        controller.undo().unwrap();
+        controller.undo().unwrap();
+        assert!(controller.project().scenes().is_empty());
+    }
+
+    #[test]
+    fn a_timeline_clip_at_the_play_head_goes_into_a_slot() {
+        let mut controller = setup();
+        let clip = controller
+            .insert_timeline_midi_clip(TrackId(2), 3_840.0, 3_840.0)
+            .unwrap();
+        assert!(
+            controller
+                .copy_arrangement_to_slot(TrackId(2), 1, 0.0)
+                .is_err()
+        );
+        controller
+            .copy_arrangement_to_slot(TrackId(2), 1, 5_000.0)
+            .unwrap();
+        let name = controller.project().clip(clip).unwrap().1.name.clone();
+        let slot = controller.project().slot(TrackId(2), 1).unwrap();
+        assert_eq!(slot.name, name);
+        assert!(slot.clip.midi().is_some());
+        controller.undo().unwrap();
+        assert!(controller.project().slot(TrackId(2), 1).is_none());
     }
 
     #[test]

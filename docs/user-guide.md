@@ -576,16 +576,28 @@ The Session view is a grid. The tracks are the columns, the scenes are the
 rows. Each cell is a clip slot. The first column has the scene buttons. The
 last row has a stop button (■) for each track.
 
+A project with tracks always shows at least 8 rows. The rows under the last
+scene are free rows: their scene button shows only the row number. A free
+row becomes a scene when it gets a clip (a new clip, a recording, a paste,
+a moved clip or a dropped file) or when you click its scene button. The free
+rows above it become scenes too. Thus a song from the Arrangement view (no
+scenes) has slots to fill under each track, and the project file gets no
+empty scenes that you did not ask for. A project without tracks shows the
+keys to add tracks in the middle of the grid area.
+
 ### Toolbar and grid
+
+The toolbar has groups: the launch grid with launch and stop, the record
+button, the scene buttons and the track button.
 
 | Control              | Function                                                     |
 |----------------------|--------------------------------------------------------------|
 | Launch grid          | The global grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
 | ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. |
-| Back to arrangement  | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
+| Back to the Arrangement | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
 | ● Record to the arrangement | Record the clips that you launch into the arrangement (the same as Ctrl+R). Click again to stop. |
-| + Scene              | Add a scene at the bottom. A new project (Ctrl+N) starts with one scene. |
-| Capture              | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
+| + Scene              | Add a scene at the bottom (Ctrl+Shift+I). A new project (Ctrl+N) starts with one scene. |
+| Capture scene        | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
@@ -593,23 +605,39 @@ last row has a stop button (■) for each track.
 
 ### Clip slots
 
-A full slot has two parts:
+All slots have the same size and look. Each slot has a launch area on the
+left and a body on the right. A full slot has the clip color, the clip
+name, the note or step picture of a MIDI clip and the state mark. An empty
+slot is a dim plate with a thin border.
 
-| Part                  | Mouse                                                       |
+| Part of a full slot   | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
-| Launch button (left, ▷ ◌ ▶ ■ ●) | Press: launch the clip (see the launch modes). Release: stop a gate or repeat clip. |
+| Launch area (left, ▷ ◌ ▶ ■ ●) | Press: launch the clip (see the launch modes). Release: stop a gate or repeat clip. |
 | Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
 
-An empty slot is one button. A press on it stops the track. On the armed
-MIDI track, a press on an empty slot records into it. A double-click on an
-empty slot of a MIDI track makes an empty clip of one bar (see
-[MIDI, instruments and recording](#8-midi-instruments-and-recording)). A clip that you drag
-onto a full slot replaces its clip. An audio clip can go only to an audio
-track, a MIDI clip only to a MIDI track.
+An empty slot shows its actions when the pointer is on it. The first slot of
+the selected track without clips shows them always.
+
+| Part of an empty slot | Mouse                                                       |
+|-----------------------|-------------------------------------------------------------|
+| ■ (left)              | Stop the clip of the track at the next grid step.            |
+| + clip (MIDI track)   | Make an empty MIDI clip of one bar and open it in the clip editor. |
+| + file… (audio track) | Load an audio file or a MIDI file into the slot.             |
+| ● rec (armed MIDI track) | Click: record into the slot (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). A second click ends the recording. A double-click makes an empty clip. |
+| All of the slot       | Drop target for clips, files and browser items. Right-click: the slot menu. |
+
+A clip that you drag onto a full slot replaces its clip. An audio clip can
+go only to an audio track, a MIDI clip only to a MIDI track.
 
 The slot menu: launch mode, loop, "Launch settings…", "Copy to the
 arrangement at the play head", "Put on timeline" (MIDI clips), "Copy",
-"Duplicate", "Paste", "Edit clip…", "Load file…" and "Clear slot".
+"Duplicate", "Paste", "Edit clip…", "Load file…", "Copy from the
+Arrangement" and "Clear slot". An empty slot of a MIDI track also has
+"Record here", "Insert MIDI clip" and "Capture MIDI here".
+
+"Copy from the Arrangement" puts a copy of the timeline clip under the play
+head of the track into the slot. The item is off when the track has no clip
+at the play head.
 
 "Copy to the arrangement at the play head" puts one pass of the clip on the
 timeline of its track, at the play position. The scene menu has the same item
@@ -661,8 +689,12 @@ A scene button has two parts, the same as a full slot:
 
 | Part                    | Mouse                                              |
 |-------------------------|----------------------------------------------------|
-| Launch button (left, ▷ ◌ ▶) | Click: launch the scene and select it. A track with an empty slot in the scene stops. |
+| Launch area (left, ▷ ◌ ▶) | Click: launch the scene and select it. A track with an empty slot in the scene stops. |
 | Scene name (right)      | Click: select the scene. Double-click: rename it. Drag onto another scene: move the scene with its clips. Right-click: the scene menu. |
+
+The scene button of a free row: a click on the number makes the row a
+scene and selects it. A click on ▷ makes the row a scene and launches it:
+all tracks stop. Each new set of scenes is one undo step.
 
 The scene menu: "Launch", "Select", "Insert scene above", "Insert scene
 below", "Duplicate scene" (with its clips), "Move up", "Move down",
@@ -1232,8 +1264,8 @@ envelopes of a slot clip.
 - Click the name of a clip (a slot or a timeline clip) to select it. The
   "Clip" tab shows the selected clip.
 - Double-click a clip to select it and to open the "Clip" tab.
-- To make a MIDI clip, right-click an empty slot of a MIDI track and select
-  "Insert MIDI clip", or right-click an empty place of a MIDI track row in the
+- To make a MIDI clip, click "+ clip" in an empty slot of a MIDI track, or
+  right-click the slot and select "Insert MIDI clip", or right-click an empty place of a MIDI track row in the
   Arrangement view and select "Insert MIDI clip here". The editor opens the
   new clip.
 - After a slot recording, the editor opens the new clip. The setting "Open
@@ -1573,27 +1605,28 @@ the focus, all held notes end.
 
 Make an empty MIDI clip:
 
-- Session view: double-click an empty slot of a MIDI track. The slot gets a
-  clip of one bar, and the clip editor opens it. On an armed track the first
-  click of the double-click starts a recording: the double-click cancels it.
+- Session view: click "+ clip" in an empty slot of a MIDI track (the text
+  shows when the pointer is on the slot). The slot gets a clip of one bar,
+  and the clip editor opens it. A double-click on "● rec" of an armed track
+  does the same: the first click starts a recording, the double-click
+  cancels it. A free row under the last scene becomes a scene.
 - Arrangement view: double-click an empty place of a MIDI track. The clip
   starts at the grid position and is one bar long (two bars when the snap is
   1 bar or more). In Draw mode ("✏ Draw"), drag on an empty place to draw a
   clip of the drag length. The right-click menu has "Insert MIDI clip here".
-- The first slot of the selected MIDI track without clips shows
-  "Double-click: new clip" ("○ rec · 2×: new clip" on an armed track: "2×"
-  is a double-click).
+- The first slot of the selected MIDI track without clips always shows
+  "+ clip".
 
 Recording into a clip slot:
 
 1. Arm a MIDI track.
-2. Click an empty slot of the track ("○ rec"). The recording starts at the
+2. Click "● rec" in an empty slot of the track. The recording starts at the
    next grid step ("◌ Record at grid"). With the transport stopped, the
    count-in of the "Record ⏷" menu plays first: the slot and the position
    display show the beats that are left ("3…", "2…", "1…"). Then the
    transport and the recording start. Without a count-in they start at once.
 3. Play notes. The slot shows the bar that records ("● 3 bars").
-4. Click the slot again. The recording ends at the next grid step.
+4. Click the slot body again. The recording ends at the next grid step.
 5. The new clip goes into the slot and continues to play in a loop. The clip
    length is the recording length. The clip editor opens the clip ("Open the
    clip after a slot recording" in the "Record ⏷" menu, on by default).
@@ -1849,8 +1882,8 @@ the drum machine (default −6 dB).
 ### Step view
 
 A MIDI clip on a drum track opens in the step view in the "Clip" tab. A
-double-click on an empty slot of the drum track (or "Insert MIDI clip" in the
-slot menu) makes an empty clip of one bar and opens it. "Steps" and "Piano
+click on "+ clip" in an empty slot of the drum track (or "Insert MIDI clip"
+in the slot menu) makes an empty clip of one bar and opens it. "Steps" and "Piano
 roll" above the editor change the view. Both views edit the same notes.
 
 The pads are on the left of the steps (pad 1 at the bottom left). Each pad

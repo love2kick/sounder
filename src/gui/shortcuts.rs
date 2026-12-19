@@ -430,6 +430,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Delete",
         "Delete the selected track (click a track header to select it)",
     ),
+    (
+        "Session",
+        "Click + clip, + file…, ● rec, ■",
+        "In an empty slot: make a MIDI clip, load a file, record, stop the track. A free row under the last scene becomes a scene",
+    ),
     ("Session", "Up, Down", "Select the scene above or below"),
     ("Session", "Enter", "Launch the selected scene"),
     (

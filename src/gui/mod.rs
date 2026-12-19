@@ -725,8 +725,8 @@ impl SounderApp {
                 self.add_notice(Notice {
                     kind: NoticeKind::Info,
                     text: format!(
-                        "{name} has no clip. Double-click an empty slot or a timeline row \
-                         of the track to make one."
+                        "{name} has no clip. Click \"+ clip\" in an empty slot or \
+                         double-click a timeline row of the track to make one."
                     ),
                 });
             }
@@ -3121,6 +3121,7 @@ impl eframe::App for SounderApp {
                     let key = item.key();
                     self.update_settings(move |s| s.add_recent(key.clone()));
                     let plan = controller.plan_item_drop(item, place);
+                    let added = actions::add_slot_row(&mut controller, &action);
                     match controller.use_item_owner(item, place) {
                         Ok(owner) => {
                             if let Ok(plan) = plan {
@@ -3130,10 +3131,13 @@ impl eframe::App for SounderApp {
                                 self.select_new_device(&controller, id);
                             }
                         }
-                        Err(text) => self.add_notice(Notice {
-                            kind: NoticeKind::Error,
-                            text,
-                        }),
+                        Err(text) => {
+                            actions::remove_slot_row(&mut controller, added);
+                            self.add_notice(Notice {
+                                kind: NoticeKind::Error,
+                                text,
+                            });
+                        }
                     }
                     continue;
                 }

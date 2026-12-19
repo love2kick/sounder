@@ -1,24 +1,37 @@
 //! The Session view: a grid of clip slots. Tracks are columns, scenes are rows.
 //! The first column has the scene buttons, so they are visible without a scroll.
 //!
-//! A full slot has two parts:
+//! A project with tracks always shows at least [`MIN_ROWS`] rows. The rows
+//! under the last scene are free rows: a free row becomes a scene (with the
+//! free rows above it) when it gets a clip or a click on its scene button.
+//! Thus the project file gets no empty scenes that the user did not ask for.
 //!
-//! - The launch button (the state mark on the left). A press sends a press to
-//!   the engine, the release sends a release. Thus the gate and repeat launch
-//!   modes work with the mouse.
-//! - The clip name. A click selects the slot, a double-click opens the clip
-//!   editor, a drag moves the clip to another slot (with Ctrl: copies it), a
-//!   right-click opens the slot menu.
+//! All cells (full slots, empty slots, scene buttons, stop buttons) are one
+//! rectangle of [`CELL_WIDTH`] × [`CELL_HEIGHT`] that [`paint_cell`] paints:
+//! the launch area on the left, the body on the right.
 //!
-//! A press on an empty slot stops the track. A MIDI track has an arm button
-//! (●). A click on an empty slot of the armed MIDI track records into the
-//! slot (after the count-in, if the transport stops). A second click ends the
-//! recording. The slot shows the count-in beats and the recorded bars. A
-//! double-click on an empty slot of a MIDI track makes an empty clip of one
-//! bar: the second press of the double-click does not press the slot, and
-//! the double-click cancels the recording that the first click started.
+//! A full slot:
 //!
-//! A scene has the same two parts: the launch button launches the scene, the
+//! - The launch area (the state mark). A press sends a press to the engine,
+//!   the release sends a release. Thus the gate and repeat launch modes work
+//!   with the mouse.
+//! - The body (the clip name). A click selects the slot, a double-click opens
+//!   the clip editor, a drag moves the clip to another slot (with Ctrl: copies
+//!   it), a right-click opens the slot menu.
+//!
+//! An empty slot:
+//!
+//! - The launch area (■) stops the track.
+//! - The body shows its action under the pointer: "+ clip" on a MIDI track
+//!   (an empty clip of one bar, the editor opens), "+ file…" on an audio
+//!   track. The armed MIDI track has "●" on the left of the body: a click
+//!   records into the slot (after the count-in, if the transport stops), a
+//!   second click ends the recording. The body then shows the count-in beats
+//!   and the recorded bars. A double-click on "●" makes an empty clip and
+//!   cancels the recording that the first click started.
+//! - The cell takes clips, files and browser items.
+//!
+//! A scene has the same two parts: the launch area launches the scene, the
 //! name selects it (click), renames it (double-click), moves it (drag) and
 //! opens the scene menu (right-click). The arrow keys select the scene above
 //! or below, Enter launches the selected scene.
@@ -50,11 +63,24 @@ const CELL_WIDTH: f32 = 120.0;
 /// picture under the clip name.
 const CELL_HEIGHT: f32 = 30.0;
 
-/// The width of the launch button of a full slot in points.
+/// The width of the launch area of a cell in points.
 const LAUNCH_WIDTH: f32 = 24.0;
+
+/// The width of the record mark (●) of an empty slot of the armed MIDI track.
+const RECORD_WIDTH: f32 = 34.0;
+
+/// The corner radius of a cell in points.
+const CORNER: f32 = 3.0;
+
+/// The inner margin of the texts and the picture of a cell in points.
+const MARGIN: f32 = 4.0;
 
 /// The height of the note or step picture at the bottom of a MIDI slot.
 const PICTURE_HEIGHT: f32 = 5.0;
+
+/// The least number of rows of the grid of a project with tracks, as in other
+/// DAWs: the rows under the last scene are free rows.
+pub(super) const MIN_ROWS: usize = 8;
 
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
@@ -90,10 +116,6 @@ pub struct SessionUi {
     /// The empty slot and the time of the last release on it. A press on the
     /// same slot soon after is the second click of a double-click.
     empty_release: Option<(Cell, f64)>,
-    /// The press of an empty slot of an unarmed MIDI track and its time. Its
-    /// stop of the track waits for the double-click time: a double-click
-    /// makes a clip and does not stop the track.
-    pending_stop: Option<(Cell, f64)>,
     /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
     pub keyboard_piano: bool,
     /// The height of a track header in the last frame: a header out of view
@@ -108,6 +130,16 @@ impl SessionUi {
             .iter()
             .find(|(rect, ..)| rect.contains(position))
             .map(|&(_, track, scene)| (track, scene))
+    }
+
+    /// Give the rectangle of a slot cell in the last frame, or `None` if the
+    /// grid did not show it.
+    #[cfg(test)]
+    pub fn slot_rect(&self, cell: Cell) -> Option<Rect> {
+        self.slot_rects
+            .iter()
+            .find(|&&(_, track, scene)| (track, scene) == cell)
+            .map(|&(rect, ..)| rect)
     }
 
     /// Scroll the grid so that the header of `track` is visible in the next frame.
@@ -138,10 +170,6 @@ pub fn show(
     toolbar(ui, controller, actions);
     ui.separator();
 
-    if let Some(hint) = empty_hint(controller.project()) {
-        ui.weak(hint);
-    }
-
     state.slot_rects.clear();
     let mut down_now = None;
 
@@ -156,7 +184,14 @@ pub fn show(
             let background = menus::clickable(ui, "session background", |ui| {
                 ui.set_min_size(ui.available_size());
                 grid(ui, controller, state, selected, &mut down_now, actions);
+                if let Some(hint) = no_scenes_hint(controller.project()) {
+                    ui.add_space(4.0);
+                    ui.weak(hint);
+                }
             });
+            if let Some(hint) = empty_hint(controller.project()) {
+                centered_hint(ui, view, hint);
+            }
             super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
             // The free area under the grid and right of it: the scope above
@@ -183,20 +218,6 @@ pub fn show(
             }
         });
 
-    // A single press of an empty slot of an unarmed MIDI track stops the
-    // track when no second press came in the double-click time.
-    let now = ui.input(|input| input.time);
-    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
-    if let Some(((track, scene), at)) = state.pending_stop {
-        if now - at > double_click {
-            state.pending_stop = None;
-            actions.push(Action::PressSlot(track, scene));
-        } else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(double_click));
-        }
-    }
-
     // The release of the slot that the user held: the gate and repeat modes need it.
     if state.held != down_now
         && let Some((track, scene)) = state.held
@@ -211,6 +232,32 @@ pub fn show(
     keys(ui, controller, state, actions);
     scene_window(ui.ctx(), controller, state, actions);
     launch_window(ui.ctx(), controller, state, actions);
+}
+
+/// Paint the hint of a project without tracks in the middle of `view`.
+fn centered_hint(ui: &Ui, view: Rect, hint: &str) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().weak_text_color();
+    let mut job = egui::text::LayoutJob::simple(
+        hint.to_owned(),
+        font,
+        color,
+        (view.width() - 32.0).clamp(100.0, 520.0),
+    );
+    job.halign = egui::Align::Center;
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let at = view.center() - galley.rect.center().to_vec2();
+    ui.painter().galley(at, galley, color);
+}
+
+/// Give the number of rows of the grid: the scenes, and free rows under them
+/// up to [`MIN_ROWS`] when the project has tracks.
+fn row_count(project: &Project) -> usize {
+    if project.tracks().is_empty() {
+        project.scenes().len()
+    } else {
+        project.scenes().len().max(MIN_ROWS)
+    }
 }
 
 /// Show the grid: the track headers, the scene buttons, the slots and the stop
@@ -233,6 +280,7 @@ fn grid(
         .iter()
         .filter(|t| !project.is_hidden(t.id))
         .collect();
+    let rows = row_count(project);
     egui::Grid::new("session_grid")
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
@@ -266,7 +314,7 @@ fn grid(
             }
             ui.end_row();
 
-            for (scene, scene_model) in project.scenes().iter().enumerate() {
+            for scene in 0..rows {
                 // A row out of view keeps its height with one empty cell: the
                 // grid takes the column widths from the other rows. A big
                 // grid costs only the rows that show.
@@ -277,7 +325,10 @@ fn grid(
                     ui.end_row();
                     continue;
                 }
-                scene_cell(ui, controller, scene, scene_model, time, state, actions);
+                match project.scenes().get(scene) {
+                    Some(model) => scene_cell(ui, controller, scene, model, time, state, actions),
+                    None => free_scene_cell(ui, scene, actions),
+                }
                 for &track in &shown {
                     let cell = (track.id, scene);
                     // The slots right of the view: nothing of the row shows there.
@@ -296,7 +347,9 @@ fn grid(
                     }
                     let (press, rect) =
                         slot_cell(ui, controller, track, scene, time, state, actions);
-                    if press.is_pointer_button_down_on() && primary_down {
+                    if let Some(action) = press
+                        && primary_down
+                    {
                         *down_now = Some(cell);
                         if state.held != Some(cell) {
                             let empty = project.slot(track.id, scene).is_none();
@@ -306,13 +359,8 @@ fn grid(
                                 && state.empty_release.is_some_and(|(last, at)| {
                                     last == cell && time - at <= double_click
                                 });
-                            let waits = empty && track.is_midi() && !track.armed;
-                            if second {
-                                state.pending_stop = None;
-                            } else if waits {
-                                state.pending_stop = Some((cell, time));
-                            } else {
-                                actions.push(press_action(controller, track, scene));
+                            if !second {
+                                actions.push(action);
                             }
                             state.empty_press = empty.then_some(cell);
                         }
@@ -322,17 +370,13 @@ fn grid(
                 ui.end_row();
             }
 
-            if !project.scenes().is_empty() {
+            if rows > 0 {
                 ui.label("Stop clip");
                 for &track in &shown {
                     if ui.cursor().min.x > view.right() {
                         break;
                     }
-                    if ui
-                        .add_sized([CELL_WIDTH, CELL_HEIGHT], Button::new("■"))
-                        .hint("Stop the session clip of this track at the next grid step")
-                        .clicked()
-                    {
+                    if stop_cell(ui, track.id).clicked() {
                         actions.push(Action::StopClips(Some(track.id)));
                     }
                 }
@@ -341,6 +385,31 @@ fn grid(
         });
 }
 
+/// Show the stop button of a track under the grid.
+fn stop_cell(ui: &mut Ui, track: TrackId) -> Response {
+    let rect = cell_rect(ui);
+    let response = ui
+        .interact(
+            rect,
+            egui::Id::unique(("session stop", track.0)),
+            Sense::click(),
+        )
+        .hint("Stop the session clip of this track at the next grid step");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "■ Stop clip"));
+    let plate = Plate::empty(ui, response.hovered());
+    paint_plate(ui.painter(), rect, plate);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "■",
+        egui::TextStyle::Button.resolve(ui.style()),
+        mark_color(ui, response.hovered()),
+    );
+    response
+}
+
+/// Show the toolbar in groups: the launch grid, launch and stop, record,
+/// scenes and tracks.
 fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let label = ui.label("Launch grid");
@@ -368,15 +437,16 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             actions.push(Action::StopClips(None));
         }
         let off = controller.is_off_arrangement();
-        let back = Button::new("Back to arrangement").selected(off);
+        let back = Button::new("Back to the Arrangement").selected(off);
         if ui
             .add_enabled(off, back)
-            .why("Back to arrangement: the arrangement plays already")
+            .why("Back to the Arrangement: the arrangement plays already")
             .hint("Stop all session clips and play the arrangement clips again")
             .clicked()
         {
             actions.push(Action::BackToArrangement);
         }
+        ui.separator();
         let recording = controller.is_arrangement_recording();
         if ui
             .add(Button::new("● Record to the arrangement").selected(recording))
@@ -388,7 +458,12 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         {
             actions.push(Action::ArrangementRecord(!recording));
         }
-        if ui.button("+ Scene").clicked() {
+        ui.separator();
+        if ui
+            .button("+ Scene")
+            .hint("Add a scene at the bottom (Ctrl+Shift+I)")
+            .clicked()
+        {
             actions.push(Action::AddScene);
         }
         if ui
@@ -563,32 +638,37 @@ fn scene_cell(
     if model.follow.is_some() {
         label.push_str(" ⚙");
     }
-    let mut launch = Button::new(mark);
-    let mut name = Button::new(label)
-        .truncate()
-        .selected(selected)
-        .sense(Sense::click_and_drag());
-    if let Some(fill) = fill {
-        launch = launch.fill(fill);
-        name = name.fill(fill);
+    let rect = cell_rect(ui);
+    let (launch_rect, body) = cell_parts(rect);
+    let id = egui::Id::unique(("session scene", scene));
+    let launch = ui
+        .interact(launch_rect, id.with("launch"), Sense::click())
+        .hint("Launch all clips of the scene. A track with an empty slot stops.");
+    let name = ui
+        .interact(body, id.with("name"), Sense::click_and_drag())
+        .hint_with(|| scene_hover(controller, model));
+    launch.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mark));
+    name.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label));
+    let hovered = launch.hovered() || name.hovered();
+    let visuals = ui.visuals();
+    let plate = match fill {
+        Some(fill) => Plate::full(fill, hovered),
+        None if selected => Plate {
+            fill: visuals.selection.bg_fill,
+            stroke: visuals.selection.stroke,
+        },
+        None => Plate::empty(ui, hovered),
+    };
+    let color = model
+        .color
+        .map(|color| menus::TRACK_COLORS[usize::from(color) % menus::TRACK_COLORS.len()]);
+    paint_cell(ui, rect, plate, mark, Color32::WHITE);
+    if let Some(color) = color {
+        let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+        ui.painter().rect_filled(bar, CORNER, color);
     }
-    let (launch, name) = ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let (bar, _) = ui.allocate_exact_size(vec2(4.0, CELL_HEIGHT), Sense::hover());
-            if let Some(color) = model.color {
-                let color = menus::TRACK_COLORS[usize::from(color) % menus::TRACK_COLORS.len()];
-                ui.painter().rect_filled(bar, 0.0, color);
-            }
-            let launch = ui
-                .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
-                .hint("Launch all clips of the scene. A track with an empty slot stops.");
-            let name = ui
-                .add_sized([CELL_WIDTH - LAUNCH_WIDTH - 8.0, CELL_HEIGHT], name)
-                .hint(scene_hover(controller, model));
-            (launch, name)
-        })
-        .inner;
+    let text = ui.visuals().strong_text_color();
+    paint_text(ui, text_area(body), plain_job(ui, &label, text));
     if launch.clicked() {
         actions.push(Action::LaunchScene(scene));
     }
@@ -603,14 +683,43 @@ fn scene_cell(
         actions.push(Action::MoveScene(from.0, scene));
     }
     if whole.dnd_hover_payload::<SceneDrag>().is_some() {
-        ui.painter().rect_stroke(
-            whole.rect,
-            2.0,
-            Stroke::new(2.0, Color32::LIGHT_BLUE),
-            egui::StrokeKind::Inside,
-        );
+        drop_frame(ui, rect);
     }
     whole.context_menu(|ui| scene_menu(ui, controller, scene, model, state, actions));
+}
+
+/// Show the scene button of a free row: a click on it makes the row a scene
+/// (with the free rows above it), and the launch area launches it.
+fn free_scene_cell(ui: &mut Ui, scene: usize, actions: &mut Vec<Action>) {
+    let rect = cell_rect(ui);
+    let (launch_rect, body) = cell_parts(rect);
+    let id = egui::Id::unique(("session free scene", scene));
+    let launch = ui
+        .interact(launch_rect, id.with("launch"), Sense::click())
+        .hint("Free row. A click makes it a scene and launches it: all tracks stop.");
+    let name = ui
+        .interact(body, id.with("name"), Sense::click())
+        .hint("Free row. A click makes it a scene. A clip in a slot of the row does the same.");
+    let label = format!("{}", scene + 1);
+    launch.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "▷"));
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let hovered = launch.hovered() || name.hovered();
+    paint_cell(
+        ui,
+        rect,
+        Plate::empty(ui, hovered),
+        "▷",
+        mark_color(ui, launch.hovered()),
+    );
+    let color = ui.visuals().weak_text_color();
+    paint_text(ui, text_area(body), plain_job(ui, &label, color));
+    if launch.clicked() {
+        actions.push(Action::AddScenes(scene + 1));
+        actions.push(Action::LaunchScene(scene));
+    } else if name.clicked() {
+        actions.push(Action::AddScenes(scene + 1));
+        actions.push(Action::SelectScene(scene));
+    }
 }
 
 /// Give a tempo for a scene button: no decimals for a whole number.
@@ -832,30 +941,170 @@ fn header_contents(
         .hint(hover);
 }
 
-/// Give the hint of a Session view without tracks or without scenes, or `None`.
+/// Give the hint of a project without tracks, or `None`. It shows in the
+/// middle of the grid area.
+fn empty_hint(project: &Project) -> Option<&'static str> {
+    if !project.tracks().is_empty() {
+        return None;
+    }
+    Some(if project.scenes().is_empty() {
+        "No tracks or scenes. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, \
+         Ctrl+I loads files, Ctrl+Shift+I adds a scene."
+    } else {
+        "No tracks. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, Ctrl+I loads files."
+    })
+}
+
+/// Give the hint of a project with tracks and no scenes, or `None`. It shows
+/// under the grid.
 ///
 /// Files that open at the start make tracks with clips on the timeline, but no
-/// scene: then the hint names the scene key and the Arrangement view.
-fn empty_hint(project: &Project) -> Option<&'static str> {
-    match (project.tracks().is_empty(), project.scenes().is_empty()) {
-        (true, true) => Some(
-            "No tracks or scenes. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, \
-             Ctrl+I loads files, Ctrl+Shift+I adds a scene.",
-        ),
-        (true, false) => Some(
-            "No tracks. Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track, Ctrl+I loads files.",
-        ),
-        (false, true) => Some(
-            "No scenes: the clips are on the timeline of the Arrangement view (Tab). \
-             Ctrl+Shift+I adds a scene with slots for clips.",
-        ),
-        (false, false) => None,
+/// scene: then the hint names the Arrangement view and the free rows.
+fn no_scenes_hint(project: &Project) -> Option<&'static str> {
+    (!project.tracks().is_empty() && project.scenes().is_empty()).then_some(
+        "No scenes yet: the clips are on the timeline of the Arrangement view (Tab). \
+         A clip in a row makes the row a scene. Ctrl+Shift+I adds a scene.",
+    )
+}
+
+/// The look of a cell: the fill and the border.
+#[derive(Debug, Clone, Copy)]
+struct Plate {
+    fill: Color32,
+    stroke: Stroke,
+}
+
+impl Plate {
+    /// A dim plate with a thin border: an empty slot, a free row, a stop
+    /// button. It is lighter under the pointer.
+    fn empty(ui: &Ui, hovered: bool) -> Self {
+        let visuals = ui.visuals();
+        let fill = if hovered {
+            visuals.widgets.hovered.weak_bg_fill
+        } else {
+            visuals.faint_bg_color
+        };
+        Self {
+            fill,
+            stroke: visuals.widgets.noninteractive.bg_stroke,
+        }
+    }
+
+    /// A plate in the clip or state color. It has a light border under the pointer.
+    fn full(fill: Color32, hovered: bool) -> Self {
+        let stroke = if hovered {
+            Stroke::new(1.0, Color32::from_white_alpha(120))
+        } else {
+            Stroke::NONE
+        };
+        Self { fill, stroke }
     }
 }
 
-/// Show one slot cell with its menu. Give the response that presses the slot
-/// (the launch button of a full slot, the full cell of an empty slot) and the
-/// rectangle of the cell.
+/// Allocate the rectangle of one cell: all cells have the same size.
+fn cell_rect(ui: &mut Ui) -> Rect {
+    ui.allocate_exact_size(vec2(CELL_WIDTH, CELL_HEIGHT), Sense::hover())
+        .0
+}
+
+/// Split a cell into the launch area on the left and the body.
+fn cell_parts(rect: Rect) -> (Rect, Rect) {
+    let split = rect.left() + LAUNCH_WIDTH;
+    (
+        Rect::from_min_max(rect.min, Pos2::new(split, rect.bottom())),
+        Rect::from_min_max(Pos2::new(split, rect.top()), rect.max),
+    )
+}
+
+/// Give the text area of a cell body: the inner margin on the sides, and the
+/// room of the note picture at the bottom.
+fn text_area(body: Rect) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(body.left() + MARGIN, body.top()),
+        Pos2::new(body.right() - MARGIN, body.bottom() - PICTURE_HEIGHT - 2.0),
+    )
+}
+
+/// Give the area of the note or step picture at the bottom of a cell body.
+fn picture_area(body: Rect) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(body.left() + MARGIN, body.bottom() - PICTURE_HEIGHT - 2.0),
+        Pos2::new(body.right() - MARGIN, body.bottom() - 2.0),
+    )
+}
+
+/// Paint the plate of a cell.
+fn paint_plate(painter: &egui::Painter, rect: Rect, plate: Plate) {
+    painter.rect(
+        rect,
+        CORNER,
+        plate.fill,
+        plate.stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Paint a cell: the plate, a thin line between the launch area and the
+/// body, and `mark` in the middle of the launch area. Full slots, empty
+/// slots and scene buttons use it, so they line up.
+fn paint_cell(ui: &Ui, rect: Rect, plate: Plate, mark: &str, mark_color: Color32) {
+    let painter = ui.painter();
+    paint_plate(painter, rect, plate);
+    let (launch, _) = cell_parts(rect);
+    painter.vline(
+        launch.right(),
+        launch.y_range().shrink(MARGIN),
+        Stroke::new(1.0, Color32::from_black_alpha(70)),
+    );
+    painter.text(
+        launch.center(),
+        egui::Align2::CENTER_CENTER,
+        mark,
+        egui::TextStyle::Button.resolve(ui.style()),
+        mark_color,
+    );
+}
+
+/// Give the color of the mark of an empty cell: weak, strong under the pointer.
+fn mark_color(ui: &Ui, hovered: bool) -> Color32 {
+    if hovered {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    }
+}
+
+/// Give a layout job of `text` in the button font.
+fn plain_job(ui: &Ui, text: &str, color: Color32) -> egui::text::LayoutJob {
+    egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        color,
+    )
+}
+
+/// Paint `job` at the left of `area`, in the middle of its height. A text
+/// that is too wide ends with "…".
+fn paint_text(ui: &Ui, area: Rect, mut job: egui::text::LayoutJob) {
+    job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let at = Pos2::new(area.left(), area.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, Color32::WHITE);
+}
+
+/// Paint the frame of a drop target on a cell.
+fn drop_frame(ui: &Ui, rect: Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        CORNER,
+        Stroke::new(2.0, Color32::LIGHT_BLUE),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Show one slot cell with its menu. Give the action of a press that starts
+/// in this frame (the launch area of a full slot, the stop mark or the record
+/// mark of an empty slot) and the rectangle of the cell.
 fn slot_cell(
     ui: &mut Ui,
     controller: &Controller,
@@ -864,115 +1113,30 @@ fn slot_cell(
     time: f64,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
-) -> (Response, Rect) {
+) -> (Option<Action>, Rect) {
     let track = track_model.id;
     let cell = (track, scene);
-    let slot = controller.project().slot(track, scene);
-    let slot_state = controller.slot_state(track, scene);
-    let fill = match (slot_state, slot.and_then(|s| s.color)) {
-        (SlotState::Stopped, Some(color)) => Some(super::menus::clip_fill(color)),
-        _ => slot_fill(slot_state, time),
+    let rect = cell_rect(ui);
+    let (press, whole) = match controller.project().slot(track, scene) {
+        Some(slot) => full_slot(ui, controller, rect, cell, slot, time, state, actions),
+        None => empty_slot(
+            ui,
+            controller,
+            rect,
+            track_model,
+            scene,
+            time,
+            state,
+            actions,
+        ),
     };
-    let (press, area) = ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            match slot {
-                Some(slot) => {
-                    let mut launch = Button::new(RichText::new(state_mark(slot_state)).color(Color32::WHITE));
-                    let mut name = Button::new(slot_label(slot, ui.style()))
-                        .truncate()
-                        .sense(Sense::click_and_drag());
-                    if let Some(fill) = fill {
-                        launch = launch.fill(fill);
-                        name = name.fill(fill);
-                    }
-                    if state.selected_slot == Some(cell) {
-                        name = name.stroke(Stroke::new(2.0, Color32::WHITE));
-                    }
-                    let press = ui
-                        .add_sized([LAUNCH_WIDTH, CELL_HEIGHT], launch)
-                        .hint(launch_hover(slot_state));
-                    let name = ui.add_sized([CELL_WIDTH - LAUNCH_WIDTH - 2.0, CELL_HEIGHT], name);
-                    // The render state only for the slot under the pointer.
-                    let render = slot
-                        .clip
-                        .audio()
-                        .filter(|_| name.hovered())
-                        .map(|audio| {
-                            super::audio_panel::render_state(
-                                controller,
-                                ClipRef::Slot(track, scene),
-                                audio,
-                            )
-                        })
-                        .unwrap_or_default();
-                    let name = name.hint_with(|| slot_hover(slot, slot_state, render));
-                    if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
-                        let pads = controller.pad_notes(track);
-                        let picture = Rect::from_min_max(
-                            egui::pos2(name.rect.left() + 4.0, name.rect.bottom() - PICTURE_HEIGHT - 2.0),
-                            egui::pos2(name.rect.right() - 4.0, name.rect.bottom() - 2.0),
-                        );
-                        super::drums::clip_picture(
-                            ui.painter(),
-                            picture,
-                            midi,
-                            pads.as_ref(),
-                            Color32::from_white_alpha(110),
-                        );
-                    }
-                    (press, Some(name))
-                }
-                None => {
-                    let button = empty_slot_button(controller, track_model, scene, slot_state, state, fill);
-                    let hover = if !track_model.is_midi() {
-                        "Empty slot. A click stops the track. Drag a clip here, or right-click to load a file."
-                    } else if track_model.armed {
-                        "Empty slot. A click records MIDI from the next grid step (after the count-in from stop). A second click ends the recording. A double-click makes an empty clip."
-                    } else {
-                        "Empty slot. A double-click makes an empty MIDI clip of one bar. A click stops the track. Right-click for more."
-                    };
-                    let press = ui
-                        .add_sized([CELL_WIDTH, CELL_HEIGHT], button)
-                        .hint(hover);
-                    if press.double_clicked() && track_model.is_midi() {
-                        if track_model.armed {
-                            actions.push(Action::CancelSlotRecord(track));
-                        }
-                        actions.push(Action::InsertMidiClip(track, scene));
-                        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
-                        state.selected_slot = Some(cell);
-                    }
-                    (press, None)
-                }
-            }
-        })
-        .inner;
-
-    let whole = area
-        .as_ref()
-        .map_or_else(|| press.clone(), |name| press.union(name.clone()));
-    if let Some(name) = &area {
-        if name.double_clicked() {
-            actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
-        } else if name.clicked() {
-            state.selected_slot = Some(cell);
-            actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
-        }
-        name.dnd_set_drag_payload(cell);
-    }
     if let Some(from) = super::dnd::take::<Cell>(&whole) {
         let copy = ui.input(|input| input.modifiers.command);
         actions.push(Action::MoveSlot(*from, cell, copy));
         state.selected_slot = Some(cell);
     }
     if whole.dnd_hover_payload::<Cell>().is_some() {
-        ui.painter().rect_stroke(
-            whole.rect,
-            2.0,
-            Stroke::new(2.0, Color32::LIGHT_BLUE),
-            egui::StrokeKind::Inside,
-        );
+        drop_frame(ui, rect);
     }
     super::browser::accept_drop(ui, &whole, controller, Place::Slot(track, scene), actions);
     // A device dropped on a slot goes to the end of the device chain of its track.
@@ -985,7 +1149,214 @@ fn slot_cell(
         actions,
     );
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
-    (press, whole.rect)
+    (press, rect)
+}
+
+/// Show a full slot in `rect`: the launch area with the state mark, the
+/// body with the clip name and the note or step picture. Give the action of
+/// a press on the launch area and the response of the whole cell.
+#[allow(clippy::too_many_arguments)]
+fn full_slot(
+    ui: &mut Ui,
+    controller: &Controller,
+    rect: Rect,
+    cell: Cell,
+    slot: &sounder_model::SlotModel,
+    time: f64,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) -> (Option<Action>, Response) {
+    let (track, scene) = cell;
+    let slot_state = controller.slot_state(track, scene);
+    let (launch_rect, body) = cell_parts(rect);
+    let id = egui::Id::unique(("session slot", track.0, scene));
+    let launch = ui
+        .interact(launch_rect, id.with("launch"), Sense::click())
+        .hint_with(|| launch_hover(slot_state));
+    let name = ui.interact(body, id.with("name"), Sense::click_and_drag());
+    launch.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, state_mark(slot_state))
+    });
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, slot_name(slot)));
+    // The render state only for the slot under the pointer.
+    let render = slot
+        .clip
+        .audio()
+        .filter(|_| name.hovered())
+        .map(|audio| {
+            super::audio_panel::render_state(controller, ClipRef::Slot(track, scene), audio)
+        })
+        .unwrap_or_default();
+    let name = name.hint_with(|| slot_hover(slot, slot_state, render));
+    let fill = match (slot_state, slot.color) {
+        (SlotState::Stopped, Some(color)) => menus::clip_fill(color),
+        _ => slot_fill(slot_state, time).unwrap_or(Color32::from_gray(75)),
+    };
+    let mut plate = Plate::full(fill, launch.hovered() || name.hovered());
+    if state.selected_slot == Some(cell) {
+        plate.stroke = Stroke::new(2.0, Color32::WHITE);
+    }
+    paint_cell(ui, rect, plate, state_mark(slot_state), Color32::WHITE);
+    paint_text(ui, text_area(body), slot_label(slot, ui.style()));
+    if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
+        let pads = controller.pad_notes(track);
+        super::drums::clip_picture(
+            ui.painter(),
+            picture_area(body),
+            midi,
+            pads.as_ref(),
+            Color32::from_white_alpha(110),
+        );
+    }
+    if name.double_clicked() {
+        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+    } else if name.clicked() {
+        state.selected_slot = Some(cell);
+        actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
+    }
+    name.dnd_set_drag_payload(cell);
+    let press = launch
+        .is_pointer_button_down_on()
+        .then_some(Action::PressSlot(track, scene));
+    (press, launch.union(name))
+}
+
+/// Show an empty slot in `rect`: the stop mark (■) in the launch area, and
+/// in the body the record mark of the armed MIDI track and the action of the
+/// slot ("+ clip" or "+ file…"). Give the action of a press on the stop or
+/// the record mark and the response of the whole cell.
+#[allow(clippy::too_many_arguments)]
+fn empty_slot(
+    ui: &mut Ui,
+    controller: &Controller,
+    rect: Rect,
+    track_model: &TrackModel,
+    scene: usize,
+    time: f64,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) -> (Option<Action>, Response) {
+    let track = track_model.id;
+    let cell = (track, scene);
+    let slot_state = controller.slot_state(track, scene);
+    let (launch_rect, body) = cell_parts(rect);
+    let id = egui::Id::unique(("session slot", track.0, scene));
+    let stop = ui
+        .interact(launch_rect, id.with("launch"), Sense::click())
+        .hint("Stop the clip of this track at the next grid step");
+    stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "■"));
+    let busy = record_text(controller, track, slot_state);
+    let armed = track_model.armed && track_model.is_midi();
+    // The record mark: the full body while the slot records or waits.
+    let record_rect = match &busy {
+        Some(_) => Some(body),
+        None if armed => Some(Rect::from_min_size(
+            body.min,
+            vec2(RECORD_WIDTH, body.height()),
+        )),
+        None => None,
+    };
+    let record = record_rect.map(|area| {
+        ui.interact(area, id.with("record"), Sense::click())
+            .hint("Record MIDI from the next grid step (after the count-in from stop). A second click ends the recording.")
+    });
+    let action_rect = match record_rect {
+        Some(area) if busy.is_none() => Some(Rect::from_min_max(
+            Pos2::new(area.right(), body.top()),
+            body.max,
+        )),
+        Some(_) => None,
+        None => Some(body),
+    };
+    let (action_text, action_hint) = if track_model.is_midi() {
+        (
+            "+ clip",
+            "Make an empty MIDI clip of one bar here and open it in the clip editor",
+        )
+    } else {
+        ("+ file…", "Load an audio file or a MIDI file into the slot")
+    };
+    let add = action_rect.map(|area| {
+        ui.interact(area, id.with("add"), Sense::click())
+            .hint(action_hint)
+    });
+    if let Some(add) = &add {
+        add.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, action_text));
+    }
+    if let Some(record) = &record {
+        let label = busy.as_deref().unwrap_or("● rec");
+        record.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    }
+    let hovered = stop.hovered()
+        || add.as_ref().is_some_and(Response::hovered)
+        || record.as_ref().is_some_and(Response::hovered);
+
+    let plate = match slot_fill(slot_state, time) {
+        Some(fill) => Plate::full(fill, hovered),
+        None => Plate::empty(ui, hovered),
+    };
+    paint_cell(ui, rect, plate, "■", mark_color(ui, stop.hovered()));
+    if let Some(text) = &busy {
+        paint_text(ui, text_area(body), plain_job(ui, text, Color32::WHITE));
+    } else if let Some(area) = record_rect {
+        let red = Color32::from_rgb(230, 60, 60);
+        let color = if record.as_ref().is_some_and(Response::hovered) {
+            red
+        } else {
+            red.gamma_multiply(0.6)
+        };
+        paint_text(ui, text_area(area), plain_job(ui, "● rec", color));
+    }
+    // The action shows under the pointer, and on the first slot of the
+    // selected track without clips: a person sees how to make a clip.
+    let first_hint = scene == 0
+        && state.selected_track == Some(track)
+        && track_model.slots.iter().all(Option::is_none);
+    if let (Some(add), Some(area)) = (&add, action_rect)
+        && (hovered || first_hint)
+    {
+        let color = if add.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        paint_text(ui, text_area(area), plain_job(ui, action_text, color));
+    }
+
+    if let Some(add) = &add
+        && add.clicked()
+    {
+        if track_model.is_midi() {
+            actions.push(Action::InsertMidiClip(track, scene));
+            actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+            state.selected_slot = Some(cell);
+        } else {
+            actions.push(Action::OpenSlotDialog(track, scene));
+        }
+    }
+    if let Some(record) = &record
+        && record.double_clicked()
+    {
+        actions.push(Action::CancelSlotRecord(track));
+        actions.push(Action::InsertMidiClip(track, scene));
+        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+        state.selected_slot = Some(cell);
+    }
+    let press = if stop.is_pointer_button_down_on() {
+        Some(Action::PressSlot(track, scene))
+    } else if record
+        .as_ref()
+        .is_some_and(Response::is_pointer_button_down_on)
+    {
+        Some(press_action(controller, track_model, scene))
+    } else {
+        None
+    };
+    let mut whole = stop;
+    for part in [record, add].into_iter().flatten() {
+        whole = whole.union(part);
+    }
+    (press, whole)
 }
 
 /// Give the label of a slot button: the name with its launch mode mark, and
@@ -1038,51 +1409,21 @@ pub(super) fn warp_mark(painter: &egui::Painter, corner: egui::Pos2, color: Colo
     );
 }
 
-/// Make the button of an empty slot. It shows the state of a recording: the
-/// count-in beats ("3…"), the wait for the grid, the recorded bars ("● 3
-/// bars"). An armed MIDI track shows "○ rec". The first slot of the selected
-/// MIDI track without clips shows how to make a clip ("2×" is a double-click:
-/// the full text is too long for the cell).
-fn empty_slot_button<'a>(
-    controller: &Controller,
-    track: &TrackModel,
-    scene: usize,
-    slot_state: SlotState,
-    state: &SessionUi,
-    fill: Option<Color32>,
-) -> Button<'a> {
+/// Give the text of an empty slot that records or waits for the recording:
+/// the count-in beats ("3…"), the wait for the grid, the recorded bars ("● 3
+/// bars"). Give `None` for a slot without a recording.
+fn record_text(controller: &Controller, track: TrackId, slot_state: SlotState) -> Option<String> {
     let beats = controller.count_in_beats();
-    let text = match slot_state {
+    match slot_state {
         SlotState::Recording => {
             let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
-            let length = controller.slot_record_length(track.id).unwrap_or(0.0);
-            record_bars_text(length, bar)
+            let length = controller.slot_record_length(track).unwrap_or(0.0);
+            Some(record_bars_text(length, bar))
         }
-        SlotState::Queued if beats > 0 => format!("{beats}…"),
-        SlotState::Queued => "◌ Record at grid".to_owned(),
-        _ => String::new(),
-    };
-    let first_hint = text.is_empty()
-        && scene == 0
-        && track.is_midi()
-        && state.selected_track == Some(track.id)
-        && track.slots.iter().all(Option::is_none);
-    let text = if !text.is_empty() {
-        RichText::new(text).color(Color32::WHITE)
-    } else if first_hint && track.armed {
-        RichText::new("○ rec · 2×: new clip").weak().small()
-    } else if first_hint {
-        RichText::new("Double-click: new clip").weak().small()
-    } else if track.armed && track.is_midi() {
-        RichText::new("○ rec").color(Color32::WHITE)
-    } else {
-        RichText::new("")
-    };
-    let mut button = Button::new(text).truncate();
-    if let Some(fill) = fill {
-        button = button.fill(fill);
+        SlotState::Queued if beats > 0 => Some(format!("{beats}…")),
+        SlotState::Queued => Some("◌ Record at grid".to_owned()),
+        _ => None,
     }
-    button
 }
 
 /// Give the text of a slot recording of `length` ticks: the bar that records, "● 3 bars".
@@ -1286,6 +1627,21 @@ fn slot_menu(
     }
     if ui.button("Load file…").clicked() {
         actions.push(Action::OpenSlotDialog(track, scene));
+        ui.close();
+    }
+    let at = controller.settings().position;
+    let tempo = controller.settings().tempo;
+    let under_head = track_model
+        .clips
+        .iter()
+        .any(|c| c.start() <= at && at < c.end(tempo));
+    if ui
+        .add_enabled(under_head, Button::new("Copy from the Arrangement"))
+        .why("Copy from the Arrangement: the track has no clip at the play head. Move the play head onto a clip first")
+        .hint("Put a copy of the timeline clip under the play head into this slot")
+        .clicked()
+    {
+        actions.push(Action::CopyArrangementToSlot(track, scene));
         ui.close();
     }
     if slot.is_some() && ui.button("Clear slot").clicked() {
@@ -1600,17 +1956,31 @@ mod tests {
     ];
 
     #[test]
-    fn empty_hint_names_what_is_missing() {
+    fn hints_name_what_is_missing_and_tracks_get_free_rows() {
         let mut project = Project::default();
         assert!(
             empty_hint(&project)
                 .unwrap()
                 .starts_with("No tracks or scenes")
         );
+        assert_eq!(no_scenes_hint(&project), None);
+        assert_eq!(row_count(&project), 0);
         project.add_track("Drums");
-        assert!(empty_hint(&project).unwrap().starts_with("No scenes"));
-        project.add_scene("1");
         assert_eq!(empty_hint(&project), None);
+        assert!(no_scenes_hint(&project).unwrap().starts_with("No scenes"));
+        assert_eq!(row_count(&project), MIN_ROWS);
+        project.add_scene("1");
+        assert_eq!(no_scenes_hint(&project), None);
+        assert_eq!(project.scenes().len(), 1, "free rows are no scenes");
+    }
+
+    #[test]
+    fn the_launch_area_and_the_body_fill_the_cell() {
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(CELL_WIDTH, CELL_HEIGHT));
+        let (launch, body) = cell_parts(rect);
+        assert_eq!(launch.width(), LAUNCH_WIDTH);
+        assert_eq!(launch.union(body), rect);
+        assert!(text_area(body).max.y <= picture_area(body).min.y);
     }
 
     #[test]
