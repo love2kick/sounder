@@ -434,6 +434,87 @@ pub struct MapArgs {
     pub image_width: Option<u32>,
 }
 
+/// The input of `music_check`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MusicCheckArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+}
+
+/// The input of `pattern_view`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatternArgs {
+    /// The MIDI track.
+    pub track: u32,
+    /// Bars such as `5-8`, `loop` or `all` (default: 4 bars from the first clip).
+    pub range: Option<String>,
+    /// The grid step: `1/4`, `1/8`, `1/16` (the default) or `1/32`.
+    pub step: Option<String>,
+}
+
+/// The input of `masking`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskingArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The track of the kick for the side-chain check (default: the track
+    /// with "kick" in its name).
+    pub kick_track: Option<u32>,
+}
+
+/// The input of `sound_check`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SoundCheckArgs {
+    /// The MIDI track.
+    pub track: u32,
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+}
+
+/// The input of `reference_compare`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceArgs {
+    /// The reference audio file in an allowed folder. A relative path is in
+    /// the project folder.
+    pub path: String,
+    /// The range of the project: `all`, `loop` or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// Also give a PNG picture of both tone curves (default true).
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of the picture in pixels (240 to 1400, default 520).
+    pub image_height: Option<u32>,
+}
+
+/// The input of `preset_info`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PresetArgs {
+    /// The browser key of the preset (`preset:...` from `browser_search`).
+    pub preset: String,
+}
+
+/// The input of `preset_preview`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewArgs {
+    /// The browser key of an instrument preset (`preset:...` from `browser_search`).
+    pub preset: String,
+    /// The MIDI note (default: 36 for drums and basses, 60 for the rest).
+    pub note: Option<u8>,
+    /// Play a major triad on the note instead of one note.
+    #[serde(default)]
+    pub chord: bool,
+    /// The length of the note in beats at 120 BPM (0.25 to 8, default 1).
+    pub length_beats: Option<f64>,
+}
+
 /// The input of `screenshot`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1047,6 +1128,34 @@ pub fn definitions() -> Vec<Tool> {
         tool::<MapArgs>(
             "arrangement_map",
             "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change.",
+        ),
+        tool::<MusicCheckArgs>(
+            "music_check",
+            "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes.",
+        ),
+        tool::<PatternArgs>(
+            "pattern_view",
+            "Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `|` at each bar.",
+        ),
+        tool::<MaskingArgs>(
+            "masking",
+            "Render each track alone and find the parts that sound in the same frequency band at the same time (they mask each other), with the overlap and the level difference, and check the side-chain: how much each part ducks on the kick. The project does not change.",
+        ),
+        tool::<SoundCheckArgs>(
+            "sound_check",
+            "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change.",
+        ),
+        tool::<ReferenceArgs>(
+            "reference_compare",
+            "Compare the project with a reference track (an audio file of the user in an allowed folder): loudness, loudness range, true peak, tempo, key, stereo width and the tone balance in third octaves without the loudness, with a PNG picture of both tone curves. The project does not change.",
+        ),
+        tool::<PresetArgs>(
+            "preset_info",
+            "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults.",
+        ),
+        tool::<PreviewArgs>(
+            "preset_preview",
+            "Render one note (or a chord) of an instrument preset in a project of its own and describe the sound in numbers and words: loudness, brightness (spectral centroid), tonal or noisy (flatness), attack, sustain, length of the tail, the pitch that sounds, pitch movement and stereo width. Use it to compare presets before `device_add`. The project does not change.",
         ),
         tool::<ScreenshotArgs>(
             "screenshot",

@@ -40,7 +40,7 @@ pub type Pictures = Vec<(String, Vec<u8>)>;
 pub type Task = Box<dyn FnOnce() -> Result<(Value, Pictures), String> + Send>;
 
 /// An export that runs on a worker thread.
-type Export = Box<dyn FnOnce() -> Result<ExportSummary, String> + Send>;
+pub(super) type Export = Box<dyn FnOnce() -> Result<ExportSummary, String> + Send>;
 
 /// The folder for the pictures in the agent folder.
 const PICTURE_FOLDER: &str = "Pictures";
@@ -53,7 +53,7 @@ const WIDTH: (u32, u32, u32) = (1_200, 400, 2_400);
 const HEIGHT: (u32, u32, u32) = (520, 240, 1_400);
 
 /// Give a new number for the files of one call.
-fn next_call() -> usize {
+pub(super) fn next_call() -> usize {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     CALLS.fetch_add(1, Ordering::Relaxed) + 1
 }
@@ -67,14 +67,14 @@ pub fn agent_folder(c: &Controller) -> PathBuf {
 }
 
 /// Give a folder in the agent folder, made if it is missing.
-fn folder(c: &Controller, name: &str) -> Result<PathBuf, String> {
+pub(super) fn folder(c: &Controller, name: &str) -> Result<PathBuf, String> {
     let dir = agent_folder(c).join(name);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
     Ok(dir)
 }
 
 /// Read a range text: `all`, `loop` or bars such as `5-8`.
-fn range_of(text: Option<&str>) -> Result<(ExportRange, String), String> {
+pub(super) fn range_of(text: Option<&str>) -> Result<(ExportRange, String), String> {
     let text = text.unwrap_or("all");
     let range = ExportRange::parse(text)
         .ok_or_else(|| format!("`{text}` is not a range. Use all, loop or bars such as 5-8."))?;
@@ -87,7 +87,7 @@ fn range_of(text: Option<&str>) -> Result<(ExportRange, String), String> {
 }
 
 /// Check a tail length in seconds.
-fn tail_of(tail: Option<f64>, default: f64) -> Result<f64, String> {
+pub(super) fn tail_of(tail: Option<f64>, default: f64) -> Result<f64, String> {
     let tail = tail.unwrap_or(default);
     if (0.0..=MAX_TAIL_SECONDS).contains(&tail) {
         Ok(tail)
@@ -97,19 +97,19 @@ fn tail_of(tail: Option<f64>, default: f64) -> Result<f64, String> {
 }
 
 /// Give the picture size from the input, with the defaults and the limits.
-fn size_of(width: Option<u32>, height: Option<u32>) -> (usize, usize) {
+pub(super) fn size_of(width: Option<u32>, height: Option<u32>) -> (usize, usize) {
     let w = width.unwrap_or(WIDTH.0).clamp(WIDTH.1, WIDTH.2);
     let h = height.unwrap_or(HEIGHT.0).clamp(HEIGHT.1, HEIGHT.2);
     (w as usize, h as usize)
 }
 
 /// Give the sample rate of the renders.
-fn rate_of(c: &Controller) -> u32 {
+pub(super) fn rate_of(c: &Controller) -> u32 {
     c.sample_rate().unwrap_or(EXPORT_RATE)
 }
 
 /// Give the bar grid of a render that starts at `start_tick`.
-fn clock_at(c: &Controller, start_tick: f64) -> BarClock {
+pub(super) fn clock_at(c: &Controller, start_tick: f64) -> BarClock {
     let rate = f64::from(rate_of(c));
     BarClock::new(
         c.tempo_timeline(rate),
@@ -120,7 +120,12 @@ fn clock_at(c: &Controller, start_tick: f64) -> BarClock {
 }
 
 /// Give the request of a WAV render of the mix.
-fn request(path: PathBuf, range: ExportRange, tail: f64, content: ExportContent) -> ExportRequest {
+pub(super) fn request(
+    path: PathBuf,
+    range: ExportRange,
+    tail: f64,
+    content: ExportContent,
+) -> ExportRequest {
     ExportRequest {
         path,
         file_type: FileType::Wav,
@@ -244,7 +249,7 @@ fn pictures_of(
 
 /// Give the exports of all stems of the project, in the stem folder. The
 /// stem files of the last call go away first.
-fn stem_exports(
+pub(super) fn stem_exports(
     c: &mut Controller,
     range: ExportRange,
     tail: f64,
@@ -275,7 +280,9 @@ fn stem_exports(
 
 /// Run exports on a few threads at the same time. Give the results in the
 /// order of the input.
-fn run_exports(exports: Vec<(String, Export)>) -> Vec<(String, Result<ExportSummary, String>)> {
+pub(super) fn run_exports(
+    exports: Vec<(String, Export)>,
+) -> Vec<(String, Result<ExportSummary, String>)> {
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| n.get() / 2)
         .clamp(1, 4);

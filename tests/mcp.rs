@@ -302,6 +302,35 @@ async fn agent_makes_renders_and_hears_a_song() {
     assert!(diff["difference"]["loudness_lu"].is_number(), "{diff}");
     assert!(diff["summary"].is_string(), "{diff}");
 
+    // The musical check, the text grid and the preset facts.
+    let check = ok(&client, "music_check", json!({ "range": "1-1" })).await;
+    assert!(check["summary"].is_string(), "{check}");
+    assert!(check["bars"][0]["notes"].is_array(), "{check}");
+    let view = ok(
+        &client,
+        "pattern_view",
+        json!({ "track": 1, "range": "1-1" }),
+    )
+    .await;
+    assert!(view["grid"].as_str().unwrap().contains('|'), "{view}");
+    let presets = ok(
+        &client,
+        "browser_search",
+        json!({ "query": "pluck", "category": "presets", "limit": 200 }),
+    )
+    .await;
+    let pluck = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"].as_str().unwrap().contains("builtin.synth2"))
+        .expect("a pluck preset of the synth");
+    assert!(pluck["description"].is_string(), "{pluck}");
+    let info = ok(&client, "preset_info", json!({ "preset": pluck["key"] })).await;
+    assert!(info["tags"].as_array().unwrap().len() >= 2, "{info}");
+    let preview = ok(&client, "preset_preview", json!({ "preset": pluck["key"] })).await;
+    assert!(preview["sound"]["words"].is_string(), "{preview}");
+
     // The console gives its printed answer.
     let tracks = ok(&client, "console", json!({ "line": "tracks" })).await;
     assert!(tracks.as_str().unwrap().contains("Beat"), "{tracks}");

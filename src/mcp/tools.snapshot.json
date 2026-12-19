@@ -2555,6 +2555,235 @@
     }
   },
   {
+    "name": "music_check",
+    "description": "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `music_check`.",
+      "properties": {
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "MusicCheckArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "pattern_view",
+    "description": "Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `|` at each bar.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `pattern_view`.",
+      "properties": {
+        "range": {
+          "description": "Bars such as `5-8`, `loop` or `all` (default: 4 bars from the first clip).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "description": "The grid step: `1/4`, `1/8`, `1/16` (the default) or `1/32`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The MIDI track.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "PatternArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "masking",
+    "description": "Render each track alone and find the parts that sound in the same frequency band at the same time (they mask each other), with the overlap and the level difference, and check the side-chain: how much each part ducks on the kick. The project does not change.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `masking`.",
+      "properties": {
+        "kick_track": {
+          "description": "The track of the kick for the side-chain check (default: the track\nwith \"kick\" in its name).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "MaskingArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "sound_check",
+    "description": "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `sound_check`.",
+      "properties": {
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The MIDI track.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "SoundCheckArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "reference_compare",
+    "description": "Compare the project with a reference track (an audio file of the user in an allowed folder): loudness, loudness range, true peak, tempo, key, stereo width and the tone balance in third octaves without the loudness, with a PNG picture of both tone curves. The project does not change.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `reference_compare`.",
+      "properties": {
+        "image": {
+          "description": "Also give a PNG picture of both tone curves (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "image_height": {
+          "description": "The height of the picture in pixels (240 to 1400, default 520).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The reference audio file in an allowed folder. A relative path is in\nthe project folder.",
+          "type": "string"
+        },
+        "range": {
+          "description": "The range of the project: `all`, `loop` or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "ReferenceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "preset_info",
+    "description": "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `preset_info`.",
+      "properties": {
+        "preset": {
+          "description": "The browser key of the preset (`preset:...` from `browser_search`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset"
+      ],
+      "title": "PresetArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "preset_preview",
+    "description": "Render one note (or a chord) of an instrument preset in a project of its own and describe the sound in numbers and words: loudness, brightness (spectral centroid), tonal or noisy (flatness), attack, sustain, length of the tail, the pitch that sounds, pitch movement and stereo width. Use it to compare presets before `device_add`. The project does not change.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `preset_preview`.",
+      "properties": {
+        "chord": {
+          "default": false,
+          "description": "Play a major triad on the note instead of one note.",
+          "type": "boolean"
+        },
+        "length_beats": {
+          "description": "The length of the note in beats at 120 BPM (0.25 to 8, default 1).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "The MIDI note (default: 36 for drums and basses, 60 for the rest).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "preset": {
+          "description": "The browser key of an instrument preset (`preset:...` from `browser_search`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset"
+      ],
+      "title": "PreviewArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "screenshot",
     "description": "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",
     "inputSchema": {

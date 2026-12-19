@@ -620,6 +620,8 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
                     Some(tag) => format!("{device_name} · {}", category_title(tag)),
                     None => device_name.clone(),
                 };
+                // The description file of the factory presets adds words for the search.
+                let tags = presets::all_tags(&entry.path, tags);
                 entries.push(Entry {
                     name: entry.name,
                     detail: origin.to_owned(),

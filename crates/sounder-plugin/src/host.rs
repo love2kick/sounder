@@ -525,6 +525,29 @@ impl PluginHost {
     ///
     /// Gives an error if the plugin is not in the catalog or does not load.
     pub fn describe(&mut self, plugin_id: &str) -> Result<(PluginRef, Vec<f32>), PluginError> {
+        self.describe_with(plugin_id, None)
+    }
+
+    /// Describe a plugin like [`Self::describe`] after it loads `state` (a
+    /// preset): the values and the state are the values of the preset. The
+    /// instance is temporary, so a preset can play in an offline project.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin cannot load or does not take the state.
+    pub fn describe_state(
+        &mut self,
+        plugin_id: &str,
+        state: &[u8],
+    ) -> Result<(PluginRef, Vec<f32>), PluginError> {
+        self.describe_with(plugin_id, Some(state))
+    }
+
+    fn describe_with(
+        &mut self,
+        plugin_id: &str,
+        preset: Option<&[u8]>,
+    ) -> Result<(PluginRef, Vec<f32>), PluginError> {
         let info = self
             .catalog
             .find(plugin_id)
@@ -532,11 +555,20 @@ impl PluginHost {
             .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
         let (params, values, state) = if info.format == PluginFormat::Vst3 {
             let instance = self.instantiate_vst3(&info)?;
+            if let Some(state) = preset {
+                instance.load_state(state)?;
+            }
             let params = instance.params();
             let values = instance.values(&params);
             (params, values, instance.save_state())
         } else {
             let mut instance = self.instantiate(&info)?;
+            if let Some(state) = preset {
+                if extensions(&instance).and_then(|e| e.state).is_none() {
+                    return Err(PluginError::Load("the plugin cannot load a state".into()));
+                }
+                load_state(&mut instance, state);
+            }
             let params = read_params(&mut instance);
             let values = params
                 .iter()

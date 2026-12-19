@@ -2107,6 +2107,37 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-009 Music checks and preset previews for agents
+
+Source: phase 89.
+
+Done by: automatic in part. `music_check_and_pattern_view_read_the_parts_of_the_song`,
+`sound_check_masking_and_presets_answer_without_a_change`,
+`reference_compare_gives_the_difference_and_two_curves`, `agent_makes_renders_and_hears_a_song`
+(tests/mcp.rs), the tests of `mcp::music`, `mcp::checks` and
+`every_factory_preset_has_a_description_and_tags` check the tools. A person checks
+that the answers help an agent.
+
+1. Do steps 1 and 2 of G-002 with a song that has drums, a bass, a lead and a pad.
+2. Ask the agent: "Check the harmony of bars 1 to 8 and show me the drum pattern."
+3. Ask the agent: "Which parts mask each other, and does the bass duck on the kick?"
+4. Ask the agent: "Does the bass sound the notes that it plays?"
+5. Put a reference track (a WAV file) in the project folder. Ask the agent: "Compare
+   my song with reference.wav."
+6. Ask the agent: "Find a bright pluck preset and describe three of them before you
+   add one."
+
+Expected:
+- Step 2: the agent names the chord of each bar and shows a drum grid with the hits.
+- Step 3: the agent names pairs of tracks and a band, and the side-chain result.
+- Step 4: the agent names octave errors or a long release when they are there.
+- Step 5: the agent gives the loudness difference and the bands with more or less
+  energy, and the picture of both tone curves is in `Agent/Pictures`.
+- Step 6: the agent compares the presets by their words and numbers. Nothing in the
+  window changes during steps 2 to 6.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

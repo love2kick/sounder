@@ -919,6 +919,24 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      group (their side-chain taps still work), keeps only the sends of the
      stem and removes the master effects. `render_diff` renders the state of
      `History::state_back` or a copy with one device bypassed.
+   - `mcp::checks` holds the worker tools that check the music. `masking`
+     renders the stems and compares the power of 9 bands in frames of 2048
+     samples, and the level of each stem at the kick onsets against the
+     level between them. `sound_check` renders one track and runs
+     `sounder_dsp::analysis::detect_pitch` (YIN) on each note that sounds
+     alone, in three parts for the pitch movement. `reference_compare`
+     compares the third-octave curves with their mean from 250 Hz to 4 kHz
+     at 0 dB and finds the key from a chroma (Krumhansl profiles).
+     `preset_preview` renders a project of its own from
+     `Controller::preset_project`: a plugin preset loads into a temporary
+     instance (`PluginHost::describe_state`) for its values and state.
+   - `mcp::music` reads the notes of all MIDI tracks without a render: the
+     chord of each bar from the weights of the 12 pitch classes, the key,
+     clashes, the bass against the chord, unisons, and the text grid of
+     `pattern_view` and `notes_read`.
+   - `presets/descriptions.json` has a description and tags for each factory
+     preset, from a preview of one note (`mcp::describe`, an ignored test
+     writes the file again). `presets::all_tags` adds the tags to the browser.
 4. `--mcp` moves the standard output to a new file descriptor for the MCP
    messages and puts a pipe in its place (`libc::dup`, `pipe`, `dup2`). A
    thread copies the pipe to the standard error and keeps the lines for the
@@ -1448,7 +1466,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
-| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |

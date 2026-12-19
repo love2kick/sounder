@@ -183,6 +183,65 @@ pub fn save(root: &Path, preset: &PluginPreset) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The file of the descriptions of the factory presets in the factory folder.
+pub const DESCRIPTIONS_FILE: &str = "descriptions.json";
+
+/// The description and the extra tags of one factory preset.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Described {
+    /// The sound or the effect in one or two sentences.
+    pub description: String,
+    /// Words for the search, in addition to the tags of the preset file.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// The descriptions of the factory presets: the key is `<folder>/<name>`,
+/// for example `builtin.synth2/Kick` (see [`description_key`]).
+pub type Descriptions = std::collections::BTreeMap<String, Described>;
+
+/// Give the key of a preset file in [`Descriptions`]: the folder name and the file name.
+pub fn description_key(path: &Path) -> Option<String> {
+    let name = path.file_stem()?.to_string_lossy();
+    let folder = path.parent()?.file_name()?.to_string_lossy();
+    Some(format!("{folder}/{name}"))
+}
+
+/// Give the descriptions of the factory presets, read one time from the
+/// factory folder. A missing or broken file gives no descriptions.
+pub fn descriptions() -> &'static Descriptions {
+    static DESCRIPTIONS: std::sync::OnceLock<Descriptions> = std::sync::OnceLock::new();
+    DESCRIPTIONS.get_or_init(|| {
+        factory_root()
+            .and_then(|root| fs::read_to_string(root.join(DESCRIPTIONS_FILE)).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    })
+}
+
+/// Give the description of a factory preset file, or `None`.
+pub fn description(path: &Path) -> Option<String> {
+    let key = description_key(path)?;
+    descriptions()
+        .get(&key)
+        .map(|d| d.description.clone())
+        .filter(|d| !d.is_empty())
+}
+
+/// Give the tags of a preset: the tags of the file, then the extra tags of
+/// its description that the file does not have.
+pub fn all_tags(path: &Path, file_tags: Vec<String>) -> Vec<String> {
+    let mut tags = file_tags;
+    if let Some(described) = description_key(path).and_then(|key| descriptions().get(&key)) {
+        for tag in &described.tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+    }
+    tags
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

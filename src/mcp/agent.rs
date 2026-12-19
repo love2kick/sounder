@@ -26,10 +26,10 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
-use super::ears;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
+use super::{checks, ears, music};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -59,7 +59,16 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 pub(super) const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that render or analyze on a worker thread with a low priority.
-const WORKER_TOOLS: [&str; 4] = ["render", "render_diff", "arrangement_map", "analyze_file"];
+const WORKER_TOOLS: [&str; 8] = [
+    "render",
+    "render_diff",
+    "arrangement_map",
+    "analyze_file",
+    "masking",
+    "sound_check",
+    "reference_compare",
+    "preset_preview",
+];
 
 /// The tools that only the window can answer.
 pub const WINDOW_TOOLS: [&str; 5] = ["screenshot", "ui_find", "ui_click", "ui_drag", "ui_key"];
@@ -377,6 +386,15 @@ impl Agent {
             "clip_warp" => clip_warp(c, input(args)?),
             "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
+            "music_check" => music::check_tool(c, input::<MusicCheckArgs>(args)?.range.as_deref()),
+            "pattern_view" => {
+                let PatternArgs { track, range, step } = input(args)?;
+                music::pattern_tool(c, track, range.as_deref(), step.as_deref())
+            }
+            "preset_info" => {
+                let path = self.preset_path(c, &input::<PresetArgs>(args)?.preset)?;
+                preset_info(&path)
+            }
             _ => Err(format!("Sounder has no tool `{tool}`.")),
         }
     }
@@ -384,6 +402,19 @@ impl Agent {
     /// Check a path of the input.
     fn path(&self, c: &Controller, path: &str) -> Result<PathBuf, String> {
         self.roots.check(path, c.project_path())
+    }
+
+    /// Give the file of a preset from its browser key.
+    fn preset_path(&mut self, c: &Controller, key: &str) -> Result<PathBuf, String> {
+        match self.catalog(c).find(key).map(|e| &e.item) {
+            Some(browser::BrowserItem::Preset { path, .. }) => Ok(path.clone()),
+            Some(_) => Err(format!(
+                "`{key}` is not a preset. Use browser_search with the category presets."
+            )),
+            None => Err(format!(
+                "No browser entry has the key `{key}`. Use browser_search."
+            )),
+        }
     }
 
     fn save(&self, c: &mut Controller, args: SaveArgs) -> Result<Value, String> {
@@ -419,14 +450,20 @@ impl Agent {
             .filter(|e| e.matches(&args.query))
             .take(limit)
             .map(|e| {
-                json!({
+                let mut entry = json!({
                     "key": e.item.key(),
                     "name": e.name,
                     "category": e.category.title(),
                     "group": e.group,
                     "detail": e.detail,
                     "tags": e.tags,
-                })
+                });
+                if let browser::BrowserItem::Preset { path, .. } = &e.item
+                    && let Some(description) = crate::presets::description(path)
+                {
+                    entry["description"] = json!(description);
+                }
+                entry
             })
             .collect();
         Ok(json!(entries))
@@ -502,6 +539,18 @@ impl Agent {
                 let args: AnalyzeArgs = input(args)?;
                 let path = self.path(c, &args.path)?;
                 ears::analyze(c, path, &args)
+            }
+            "masking" => checks::masking(c, input(args)?),
+            "sound_check" => checks::sound_check(c, input(args)?),
+            "reference_compare" => {
+                let args: ReferenceArgs = input(args)?;
+                let path = self.path(c, &args.path)?;
+                checks::reference_compare(c, path, &args)
+            }
+            "preset_preview" => {
+                let args: PreviewArgs = input(args)?;
+                let path = self.preset_path(c, &args.preset)?;
+                checks::preset_preview(c, path, &args)
             }
             _ => Err(format!("`{tool}` does not run on a worker thread.")),
         }
@@ -960,7 +1009,7 @@ fn clip_create(c: &mut Controller, args: ClipCreateArgs) -> Result<Value, String
 }
 
 fn notes_read(c: &Controller, clip: ClipRef) -> Result<Value, String> {
-    let (_, midi) = c
+    let (owner, midi) = c
         .midi_clip(clip)
         .ok_or("The clip does not exist or is not a MIDI clip.")?;
     let notes: Vec<Value> = midi
@@ -980,12 +1029,20 @@ fn notes_read(c: &Controller, clip: ClipRef) -> Result<Value, String> {
             })
         })
         .collect();
+    let drums = c
+        .project()
+        .track(owner)
+        .and_then(|t| t.instrument.as_ref())
+        .is_some_and(|i| i.kind == sounder_model::InstrumentKind::Drums);
+    let bar_ticks = f64::from(c.settings().time_signature.ticks_per_bar());
+    let length = midi.length().min(8.0 * bar_ticks);
     Ok(json!({
         "clip": clip_json(clip),
         "length_beats": beats(midi.length()),
         "loop_start_beat": beats(midi.loop_start()),
         "looped": midi.looped,
         "notes": notes,
+        "grid": music::grid(midi.notes(), drums, length, bar_ticks, f64::from(TICKS_PER_QUARTER) / 4.0),
     }))
 }
 
@@ -1990,6 +2047,51 @@ fn in_category(entry: &browser::Entry, category: Category) -> bool {
         || (category == Category::Plugins && entry.item.key().starts_with("plugin:"))
 }
 
+/// Give the facts of a preset file for `preset_info`.
+fn preset_info(path: &Path) -> Result<Value, String> {
+    let preset = crate::presets::read(path)?;
+    let label = crate::presets::builtin_label(&preset.plugin_id);
+    let params: Option<&[ParamInfo]> = label.and_then(|l| {
+        sounder_model::InstrumentKind::parse(l)
+            .map(sounder_engine::instrument_params)
+            .or_else(|| sounder_model::DeviceKind::parse(l).map(sounder_engine::device_params))
+    });
+    let mut answer = json!({
+        "name": preset.name,
+        "device": label.map_or_else(|| preset.plugin_id.clone(), str::to_owned),
+        "tags": crate::presets::all_tags(path, preset.tags.clone()),
+        "description": crate::presets::description(path),
+        "factory": crate::presets::factory_root().is_some_and(|root| path.starts_with(root)),
+    });
+    match (params, &preset.state) {
+        (Some(params), Some(state)) => {
+            let values = crate::presets::decode_values(params, state)?;
+            let changed: Vec<Value> = params
+                .iter()
+                .zip(&values)
+                .filter(|(info, v)| info.format(**v) != info.format(info.default))
+                .map(|(info, v)| json!({ "param": info.name, "value": info.format(*v), "default": info.format(info.default) }))
+                .collect();
+            answer["changed_count"] = json!(changed.len());
+            answer["changed"] = json!(changed);
+        }
+        _ => {
+            answer["parameters"] = json!(
+                "The preset holds the state of a plugin: read its parameters with params_read after device_add, or hear it with preset_preview."
+            );
+        }
+    }
+    if let Some(rack) = &preset.rack {
+        answer["chains"] = json!(
+            rack.chains
+                .iter()
+                .map(|chain| chain.name.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use sounder_model::InstrumentKind;
@@ -2551,6 +2653,176 @@ mod tests {
         );
         let none = call(&mut agent, &mut c, "render_diff", json!({ "range": "1-1" }));
         assert!(matches!(none, Answer::Error(_)), "{none:?}");
+    }
+
+    #[test]
+    fn music_check_and_pattern_view_read_the_parts_of_the_song() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let check = json_of(call(
+            &mut agent,
+            &mut c,
+            "music_check",
+            json!({ "range": "1-2" }),
+        ));
+        // A3 E4 A4 is an A chord without a third: the check names A as the root.
+        let chord = check["bars"][0]["chord"].as_str().unwrap();
+        assert!(chord.starts_with("A "), "{check}");
+        assert_eq!(check["clashes"]["count"], 0, "{check}");
+        let view = json_of(call(
+            &mut agent,
+            &mut c,
+            "pattern_view",
+            json!({ "track": 1 }),
+        ));
+        let grid = view["grid"].as_str().unwrap();
+        assert!(grid.contains("A4 |8"), "{grid}");
+        assert_eq!(view["first_bar"], 1);
+        let notes = json_of(call(&mut agent, &mut c, "notes_read", json!({ "clip": 1 })));
+        assert!(notes["grid"].as_str().unwrap().contains("E4 |8"), "{notes}");
+        let bad = call(
+            &mut agent,
+            &mut c,
+            "pattern_view",
+            json!({ "track": 1, "step": "1/5" }),
+        );
+        assert!(matches!(bad, Answer::Error(_)), "{bad:?}");
+    }
+
+    #[test]
+    fn sound_check_masking_and_presets_answer_without_a_change() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let depth = c.history_depth();
+        let check = json_of(call(
+            &mut agent,
+            &mut c,
+            "sound_check",
+            json!({ "track": 1, "range": "1-1" }),
+        ));
+        assert_eq!(check["drums"], false, "{check}");
+        assert_eq!(check["notes"], 3, "{check}");
+        let masking = json_of(call(
+            &mut agent,
+            &mut c,
+            "masking",
+            json!({ "range": "1-2" }),
+        ));
+        assert!(
+            masking["shares"].as_array().unwrap().len() >= 2,
+            "{masking}"
+        );
+        assert!(masking["summary"].is_string(), "{masking}");
+        // A factory preset of the built-in synth: facts, a description and a preview.
+        let key = agent
+            .catalog(&c)
+            .entries
+            .iter()
+            .find(|e| e.name == "Kick" && e.item.key().contains("builtin.synth2"))
+            .map(|e| e.item.key())
+            .unwrap();
+        let info = json_of(call(
+            &mut agent,
+            &mut c,
+            "preset_info",
+            json!({ "preset": key }),
+        ));
+        assert_eq!(info["device"], "synth2", "{info}");
+        assert!(info["changed_count"].as_u64().unwrap() > 3, "{info}");
+        assert!(
+            info["description"]
+                .as_str()
+                .unwrap()
+                .contains("sharp attack"),
+            "{info}"
+        );
+        let preview = json_of(call(
+            &mut agent,
+            &mut c,
+            "preset_preview",
+            json!({ "preset": key }),
+        ));
+        assert_eq!(preview["played"]["note"], "C2", "{preview}");
+        let sound = &preview["sound"];
+        assert!(sound["attack_ms"].as_f64().unwrap() <= 15.0, "{preview}");
+        assert!(sound["sustain_db"].as_f64().unwrap() < -24.0, "{preview}");
+        let effect = agent
+            .catalog(&c)
+            .entries
+            .iter()
+            .find(|e| e.item.key().contains("builtin.reverb"))
+            .map(|e| e.item.key())
+            .unwrap();
+        let refused = call(
+            &mut agent,
+            &mut c,
+            "preset_preview",
+            json!({ "preset": effect }),
+        );
+        assert!(
+            matches!(&refused, Answer::Error(m) if m.contains("preset_info")),
+            "{refused:?}"
+        );
+        // Nothing of this changed the project of the person.
+        assert_eq!(c.history_depth(), depth);
+    }
+
+    #[test]
+    fn reference_compare_gives_the_difference_and_two_curves() {
+        let mut c = crate::controller::offline_controller();
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-reference-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut agent = Agent::new(Roots {
+            allowed: vec![dir.clone()],
+        });
+        two_bar_song(&mut agent, &mut c);
+        // The reference: the same song, 6 dB louder.
+        let Answer::Json(first) = call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "1-2", "tail_seconds": 0 }),
+        ) else {
+            panic!("render");
+        };
+        let file = std::path::PathBuf::from(first["files"][0]["file"].as_str().unwrap());
+        let options = c.import_options(48_000);
+        let buffer = super::super::analysis::read_file(&file, &options).unwrap();
+        let reference = dir.join("reference.wav");
+        let spec = hound::WavSpec {
+            channels: buffer.channel_count() as u16,
+            sample_rate: buffer.sample_rate(),
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(&reference, spec).unwrap();
+        for i in 0..buffer.frames() {
+            for ch in 0..buffer.channel_count() {
+                writer
+                    .write_sample(buffer.channel(ch).unwrap()[i] * 2.0)
+                    .unwrap();
+            }
+        }
+        writer.finalize().unwrap();
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "reference_compare",
+            json!({ "path": reference, "range": "1-2" }),
+        );
+        let Answer::Pictures(value, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(pictures.len(), 1);
+        let loud = value["difference"]["loudness_lu"].as_f64().unwrap();
+        assert!((loud + 6.0).abs() < 0.3, "{value}");
+        for band in value["difference"]["bands_db"].as_array().unwrap() {
+            assert!(band["db"].as_f64().unwrap().abs() < 0.5, "{value}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

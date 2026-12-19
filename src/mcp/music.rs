@@ -1,0 +1,818 @@
+//! Musical checks of the MIDI parts for agents: `music_check` and the text
+//! views of `pattern_view` and `notes_read`.
+//!
+//! An agent writes notes without hearing them. These functions read the
+//! notes of all MIDI tracks and tell what a musician sees at once: the chord
+//! of each bar, the key, the notes out of the scale, the notes of two parts
+//! that clash, the bass notes outside the chord, the range of each part, the
+//! notes that two parts play at the same pitch and the note density. They
+//! read only the project: no render, no change.
+
+use serde_json::{Value, json};
+use sounder_core::midi::{NOTE_NAMES, Scale};
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_dsp::param::note_name;
+use sounder_engine::TrackId;
+use sounder_model::{InstrumentKind, Note, ProjectScale, TimelineContent};
+
+use crate::audio_edit::merge_midi;
+use crate::controller::Controller;
+use crate::project_io::{ExportRange, range_ticks};
+
+/// The shortest overlap of two notes that counts as "at the same time": a 1/32 note.
+const MIN_OVERLAP: f64 = TICKS_PER_QUARTER as f64 / 8.0;
+/// The most examples of one kind of finding in an answer.
+const MAX_EXAMPLES: usize = 24;
+/// A part with a mean pitch under this note counts as the bass (G3).
+const BASS_MEAN: f64 = 55.0;
+
+/// The notes of one MIDI track in a range.
+#[derive(Debug, Clone)]
+pub struct Part {
+    /// The track name.
+    pub name: String,
+    /// Tells if the track plays a drum machine: its notes are pads, not pitches.
+    pub drums: bool,
+    /// The notes that play, with the start in ticks from the range start.
+    pub notes: Vec<Note>,
+}
+
+/// One bar of the range: the bar number and its start and end in ticks from the range start.
+pub type Bar = (u64, f64, f64);
+
+/// The qualities of the chords that the check finds, with their intervals.
+const CHORDS: [(&str, &[u8]); 9] = [
+    ("major", &[0, 4, 7]),
+    ("minor", &[0, 3, 7]),
+    ("diminished", &[0, 3, 6]),
+    ("augmented", &[0, 4, 8]),
+    ("sus4", &[0, 5, 7]),
+    ("sus2", &[0, 2, 7]),
+    ("7", &[0, 4, 7, 10]),
+    ("maj7", &[0, 4, 7, 11]),
+    ("m7", &[0, 3, 7, 10]),
+];
+
+/// The key profiles of Krumhansl and Kessler for major and minor keys.
+const MAJOR_PROFILE: [f64; 12] = [
+    6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+];
+const MINOR_PROFILE: [f64; 12] = [
+    6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+];
+
+/// A chord: the root pitch class and the quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chord {
+    /// The root from 0 (C) to 11 (B).
+    pub root: u8,
+    /// The index in [`CHORDS`].
+    quality: usize,
+}
+
+impl Chord {
+    /// The name for people, for example "F minor" or "C# m7".
+    pub fn name(self) -> String {
+        format!(
+            "{} {}",
+            NOTE_NAMES[usize::from(self.root)],
+            CHORDS[self.quality].0
+        )
+    }
+
+    /// Tell if the pitch class `pc` is a note of the chord.
+    pub fn has(self, pc: u8) -> bool {
+        CHORDS[self.quality]
+            .1
+            .iter()
+            .any(|i| (self.root + i) % 12 == pc % 12)
+    }
+}
+
+/// Give the chord that fits the weights of the 12 pitch classes best, or
+/// `None` when less than two pitch classes sound. `bass` is the pitch class
+/// of the lowest note: a chord with that root wins a tie.
+pub fn find_chord(weights: &[f64; 12], bass: Option<u8>) -> Option<Chord> {
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 || weights.iter().filter(|w| **w > total * 0.05).count() < 2 {
+        return None;
+    }
+    let mut best: Option<(f64, Chord)> = None;
+    for root in 0..12u8 {
+        for (quality, (_, intervals)) in CHORDS.iter().enumerate() {
+            let inside: f64 = intervals
+                .iter()
+                .map(|i| weights[usize::from((root + i) % 12)])
+                .sum();
+            let mut score = (2.0 * inside - total) / total;
+            // A four-note chord must earn its fourth note.
+            score -= 0.04 * intervals.len() as f64;
+            // The lowest note is the root of most chords in pop and dance music.
+            if bass == Some(root) {
+                score += 0.15;
+            }
+            if best.is_none_or(|(s, _)| score > s + 1e-9) {
+                best = Some((score, Chord { root, quality }));
+            }
+        }
+    }
+    best.map(|(_, chord)| chord)
+}
+
+/// Give the key that fits the weights of the 12 pitch classes best (the
+/// method of Krumhansl and Schmuckler) and the correlation from -1 to 1.
+pub fn find_key(weights: &[f64; 12]) -> Option<(ProjectScale, f64)> {
+    if weights.iter().sum::<f64>() <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(f64, ProjectScale)> = None;
+    for root in 0..12u8 {
+        for (profile, scale) in [
+            (&MAJOR_PROFILE, Scale::Major),
+            (&MINOR_PROFILE, Scale::Minor),
+        ] {
+            let rotated: Vec<f64> = (0..12)
+                .map(|i| profile[(i + 12 - usize::from(root)) % 12])
+                .collect();
+            let r = pearson(weights, &rotated);
+            if best.is_none_or(|(b, _)| r > b) {
+                best = Some((r, ProjectScale { root, scale }));
+            }
+        }
+    }
+    best.map(|(r, key)| (key, (r * 100.0).round() / 100.0))
+}
+
+/// Give the correlation of two series of the same length.
+fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        ab += (x - ma) * (y - mb);
+        aa += (x - ma) * (x - ma);
+        bb += (y - mb) * (y - mb);
+    }
+    if aa <= 0.0 || bb <= 0.0 {
+        0.0
+    } else {
+        ab / (aa * bb).sqrt()
+    }
+}
+
+/// Give the overlap in ticks of two notes.
+fn overlap(a: &Note, b: &Note) -> f64 {
+    (a.start + a.length).min(b.start + b.length) - a.start.max(b.start)
+}
+
+/// Check the MIDI parts of a range. `place` gives `bar.beat` for a tick
+/// from the range start. `scale` is the project scale, or `None`: then the
+/// check uses the key that it finds.
+pub fn music_check(
+    parts: &[Part],
+    bars: &[Bar],
+    scale: Option<ProjectScale>,
+    place: &dyn Fn(f64) -> String,
+) -> Value {
+    let pitched: Vec<&Part> = parts
+        .iter()
+        .filter(|p| !p.drums && !p.notes.is_empty())
+        .collect();
+    // The weight of each pitch class of the whole range, for the key.
+    let mut all = [0.0; 12];
+    for part in &pitched {
+        for n in &part.notes {
+            all[usize::from(n.pitch % 12)] += n.length;
+        }
+    }
+    let key = find_key(&all);
+    let used_scale = scale.or(key.map(|(k, _)| k));
+    // The bass part: the pitched part with the lowest mean pitch under G3.
+    let bass = pitched
+        .iter()
+        .map(|p| {
+            let mean =
+                p.notes.iter().map(|n| f64::from(n.pitch)).sum::<f64>() / p.notes.len() as f64;
+            (p.name.as_str(), mean)
+        })
+        .filter(|(_, mean)| *mean < BASS_MEAN)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(name, _)| name.to_owned());
+
+    // The chord of each bar.
+    let mut chords: Vec<Option<Chord>> = Vec::new();
+    let mut bar_rows = Vec::new();
+    let mut table = String::from("bar | chord | notes of each part\n");
+    for (bar, from, to) in bars {
+        let mut weights = [0.0; 12];
+        let mut lowest: Option<u8> = None;
+        for part in &pitched {
+            for n in &part.notes {
+                let length = (n.start + n.length).min(*to) - n.start.max(*from);
+                if length > 0.0 {
+                    weights[usize::from(n.pitch % 12)] += length;
+                    lowest = Some(lowest.map_or(n.pitch, |l| l.min(n.pitch)));
+                }
+            }
+        }
+        let chord = find_chord(&weights, lowest.map(|p| p % 12));
+        chords.push(chord);
+        let density: Vec<String> = parts
+            .iter()
+            .map(|p| {
+                let k = p
+                    .notes
+                    .iter()
+                    .filter(|n| n.start >= *from && n.start < *to)
+                    .count();
+                format!("{} {k}", p.name)
+            })
+            .collect();
+        let name = chord.map_or_else(|| "-".to_owned(), Chord::name);
+        table.push_str(&format!("{bar} | {name} | {}\n", density.join(", ")));
+        bar_rows.push(json!({
+            "bar": bar,
+            "chord": chord.map(Chord::name),
+            "notes": parts.iter().map(|p| json!({
+                "part": p.name,
+                "notes": p.notes.iter().filter(|n| n.start >= *from && n.start < *to).count(),
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    let bar_of = |tick: f64| {
+        bars.iter()
+            .position(|(_, from, to)| tick >= *from && tick < *to)
+    };
+
+    // Notes out of the scale.
+    let mut out_of_scale = Vec::new();
+    let mut out_count = 0;
+    if let Some(s) = used_scale {
+        for part in &pitched {
+            for n in &part.notes {
+                if !s.scale.contains(s.root, n.pitch) {
+                    out_count += 1;
+                    if out_of_scale.len() < MAX_EXAMPLES {
+                        out_of_scale.push(json!({
+                            "part": part.name, "note": note_name(n.pitch), "at": place(n.start),
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    // Clashes and unisons between two parts.
+    let mut clashes = Vec::new();
+    let (mut clash_count, mut unison_count) = (0, 0);
+    let mut unisons = Vec::new();
+    for (i, a) in pitched.iter().enumerate() {
+        for b in &pitched[i + 1..] {
+            for na in &a.notes {
+                for nb in &b.notes {
+                    if overlap(na, nb) < MIN_OVERLAP {
+                        continue;
+                    }
+                    let at = na.start.max(nb.start);
+                    let distance = na.pitch.abs_diff(nb.pitch);
+                    let chord = bar_of(at).and_then(|k| chords[k]);
+                    let kind = match distance {
+                        0 => {
+                            unison_count += 1;
+                            if unisons.len() < MAX_EXAMPLES {
+                                unisons.push(json!({
+                                    "parts": [a.name, b.name], "note": note_name(na.pitch), "at": place(at),
+                                }));
+                            }
+                            None
+                        }
+                        1 => Some("minor second"),
+                        13 => Some("minor ninth"),
+                        // A tritone is part of a diminished or a seventh chord: only
+                        // a tritone outside the chord of the bar is a clash.
+                        6 | 18 if !chord.is_some_and(|c| c.has(na.pitch) && c.has(nb.pitch)) => {
+                            Some("tritone")
+                        }
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        clash_count += 1;
+                        if clashes.len() < MAX_EXAMPLES {
+                            clashes.push(json!({
+                                "kind": kind,
+                                "at": place(at),
+                                "notes": [
+                                    format!("{} {}", a.name, note_name(na.pitch)),
+                                    format!("{} {}", b.name, note_name(nb.pitch)),
+                                ],
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bass notes on a beat that are not in the chord of the bar.
+    let mut bass_outside = Vec::new();
+    let mut bass_outside_count = 0;
+    if let Some(part) = bass
+        .as_ref()
+        .and_then(|name| pitched.iter().find(|p| &p.name == name))
+    {
+        let beat = f64::from(TICKS_PER_QUARTER);
+        for n in &part.notes {
+            let on_beat = (n.start % beat) < 1.0 || beat - (n.start % beat) < 1.0;
+            if let (true, Some(Some(chord))) = (on_beat, bar_of(n.start).map(|k| chords[k]))
+                && !chord.has(n.pitch % 12)
+            {
+                bass_outside_count += 1;
+                if bass_outside.len() < MAX_EXAMPLES {
+                    bass_outside.push(json!({
+                        "note": note_name(n.pitch), "at": place(n.start), "chord": chord.name(),
+                    }));
+                }
+            }
+        }
+    }
+
+    // The range of each part.
+    let ranges: Vec<Value> = parts
+        .iter()
+        .filter(|p| !p.notes.is_empty())
+        .map(|p| {
+            let low = p.notes.iter().map(|n| n.pitch).min().unwrap_or(0);
+            let high = p.notes.iter().map(|n| n.pitch).max().unwrap_or(0);
+            json!({
+                "part": p.name,
+                "drums": p.drums,
+                "notes": p.notes.len(),
+                "lowest": note_name(low),
+                "highest": note_name(high),
+            })
+        })
+        .collect();
+
+    let mut summary = Vec::new();
+    if let Some((k, r)) = key {
+        summary.push(format!("The notes fit {} (correlation {r}).", k.name()));
+    }
+    if let Some(s) = scale {
+        summary.push(format!("The project scale is {}.", s.name()));
+    }
+    summary.push(match out_count {
+        0 => "No note is out of the scale.".to_owned(),
+        k => format!("{k} notes are out of the scale."),
+    });
+    summary.push(match clash_count {
+        0 => "No clashes between parts.".to_owned(),
+        k => format!(
+            "{k} clashes between parts (minor second, minor ninth or a tritone outside the chord)."
+        ),
+    });
+    if let Some(name) = &bass {
+        summary.push(match bass_outside_count {
+            0 => format!("Each bass note of {name} on a beat is in the chord of its bar."),
+            k => format!("{k} bass notes of {name} on a beat are not in the chord of their bar."),
+        });
+    }
+    if unison_count > 0 {
+        summary.push(format!(
+            "{unison_count} times two parts play the same pitch: they can mask each other."
+        ));
+    }
+    json!({
+        "summary": summary.join(" "),
+        "key": key.map(|(k, r)| json!({ "name": k.name(), "correlation": r })),
+        "scale": used_scale.map(ProjectScale::name),
+        "bass_part": bass,
+        "table": table,
+        "bars": bar_rows,
+        "out_of_scale": { "count": out_count, "examples": out_of_scale },
+        "clashes": { "count": clash_count, "examples": clashes },
+        "bass_outside_chord": { "count": bass_outside_count, "examples": bass_outside },
+        "unisons": { "count": unison_count, "examples": unisons },
+        "ranges": ranges,
+    })
+}
+
+/// The names of the General MIDI drum notes 35 to 59.
+const DRUM_NAMES: [&str; 25] = [
+    "kick 2",
+    "kick",
+    "stick",
+    "snare",
+    "clap",
+    "snare 2",
+    "low tom",
+    "closed hat",
+    "tom 2",
+    "pedal hat",
+    "tom 3",
+    "open hat",
+    "tom 4",
+    "tom 5",
+    "crash",
+    "tom 6",
+    "ride",
+    "china",
+    "ride bell",
+    "tambourine",
+    "splash",
+    "cowbell",
+    "crash 2",
+    "vibraslap",
+    "ride 2",
+];
+
+/// Give the row name of a note in a grid: the drum name for a drum part, else the note name.
+fn row_name(pitch: u8, drums: bool) -> String {
+    match (drums, pitch.checked_sub(35)) {
+        (true, Some(i)) if usize::from(i) < DRUM_NAMES.len() => {
+            format!("{} {}", pitch, DRUM_NAMES[usize::from(i)])
+        }
+        _ => note_name(pitch),
+    }
+}
+
+/// The most rows and columns of a text grid.
+const MAX_ROWS: usize = 48;
+const MAX_COLUMNS: usize = 256;
+
+/// Make a text grid of notes: one row for each pitch that plays (the highest
+/// first), one column for each `step` ticks, `|` at each bar line.
+///
+/// A cell is the velocity of a note start as a digit from 1 to 9, `-` where
+/// a note holds, and `.` where nothing plays. `bar_ticks` is the length of
+/// a bar, `length` the length of the range in ticks.
+pub fn grid(notes: &[Note], drums: bool, length: f64, bar_ticks: f64, step: f64) -> String {
+    let columns = ((length / step).ceil() as usize).clamp(1, MAX_COLUMNS);
+    let per_bar = (bar_ticks / step).round().max(1.0) as usize;
+    let mut pitches: Vec<u8> = notes.iter().map(|n| n.pitch).collect();
+    pitches.sort_unstable_by(|a, b| b.cmp(a));
+    pitches.dedup();
+    let cut_rows = pitches.len() > MAX_ROWS;
+    pitches.truncate(MAX_ROWS);
+    let names: Vec<String> = pitches.iter().map(|p| row_name(*p, drums)).collect();
+    let width = names.iter().map(String::len).max().unwrap_or(0);
+    let mut text = String::new();
+    // The bar numbers above the grid, from 1 at the range start.
+    let mut header = format!("{:width$} ", "");
+    for bar in 0..columns.div_ceil(per_bar) {
+        let label = format!("|{}", bar + 1);
+        header.push_str(&format!("{label:<per_bar$}"));
+        if label.len() > per_bar {
+            header.truncate(header.len() - (label.len() - per_bar));
+        }
+    }
+    text.push_str(header.trim_end());
+    text.push('\n');
+    for (pitch, name) in pitches.iter().zip(&names) {
+        let mut cells = vec![b'.'; columns];
+        for n in notes.iter().filter(|n| n.pitch == *pitch && !n.muted) {
+            let first = (n.start / step).round() as usize;
+            let last = (((n.start + n.length) / step).round() as usize).max(first + 1);
+            if first >= columns {
+                continue;
+            }
+            for cell in cells.iter_mut().take(last.min(columns)).skip(first + 1) {
+                if *cell == b'.' && !drums {
+                    *cell = b'-';
+                }
+            }
+            let digit = (u32::from(n.velocity) * 9).div_ceil(127).clamp(1, 9);
+            cells[first] = b'0' + digit as u8;
+        }
+        text.push_str(&format!("{name:>width$} "));
+        for (i, cell) in cells.iter().enumerate() {
+            if i % per_bar == 0 {
+                text.push('|');
+            }
+            text.push(char::from(*cell));
+        }
+        text.push('\n');
+    }
+    if cut_rows {
+        text.push_str(&format!("(only the highest {MAX_ROWS} pitches)\n"));
+    }
+    if notes.is_empty() {
+        text.push_str("(no notes)\n");
+    }
+    text
+}
+
+/// The notes of the MIDI tracks and the bars of a range of the project.
+pub struct Range {
+    /// The parts: one for each track with MIDI clips in the range.
+    pub parts: Vec<Part>,
+    /// The bars of the range.
+    pub bars: Vec<Bar>,
+    /// The start of the range in ticks of the project.
+    pub start: f64,
+    /// The name of the range for people.
+    pub name: String,
+}
+
+/// Read the notes of all MIDI tracks in a range: `all`, `loop` or bars such
+/// as `5-8` (default `all`). Muted notes and notes of muted tracks do not count.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect range or an empty arrangement.
+pub fn range_of(c: &Controller, text: Option<&str>) -> Result<Range, String> {
+    let text = text.unwrap_or("all");
+    let range = ExportRange::parse(text)
+        .ok_or_else(|| format!("`{text}` is not a range. Use all, loop or bars such as 5-8."))?;
+    let (start, end) = range_ticks(c.project(), c.settings(), range);
+    if end <= start {
+        return Err("The range is empty: the arrangement has no clips.".into());
+    }
+    let timeline = c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE));
+    let mut bars = Vec::new();
+    let mut bar = timeline.position(start).bar;
+    while timeline.bar_tick(bar) < end && bars.len() < 10_000 {
+        bars.push((
+            bar,
+            timeline.bar_tick(bar) - start,
+            timeline.bar_tick(bar + 1).min(end) - start,
+        ));
+        bar += 1;
+    }
+    let tempo = c.settings().tempo;
+    let parts = c
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| !t.channel.mute)
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|clip| matches!(clip.content, TimelineContent::Midi(_)))
+        })
+        .map(|t| Part {
+            name: t.name.clone(),
+            drums: t
+                .instrument
+                .as_ref()
+                .is_some_and(|i| i.kind == InstrumentKind::Drums)
+                || is_drum_name(&t.name),
+            notes: merge_midi(&t.clips, start, end, tempo)
+                .notes()
+                .iter()
+                .filter(|n| !n.muted)
+                .copied()
+                .collect(),
+        })
+        .collect();
+    Ok(Range {
+        parts,
+        bars,
+        start,
+        name: text.to_owned(),
+    })
+}
+
+/// Tell if a track name names a drum sound: a synth that plays a kick or a
+/// snare is a drum part, its notes are not part of the harmony.
+pub fn is_drum_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        "kick", "snare", "clap", "hat", "drum", "perc", "tom", "cymbal", "ride", "crash", "rim",
+        "shaker", "conga", "bongo",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
+/// Run `music_check`: the musical check of the MIDI parts of a range.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect range.
+pub fn check_tool(c: &Controller, range: Option<&str>) -> Result<Value, String> {
+    let r = range_of(c, range)?;
+    if r.parts.is_empty() {
+        return Err("No MIDI track has notes in the range.".into());
+    }
+    let timeline = c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE));
+    let start = r.start;
+    let place = move |tick: f64| {
+        let p = timeline.position(start + tick);
+        format!("{}.{}", p.bar, p.beat)
+    };
+    let mut value = music_check(&r.parts, &r.bars, c.project().song().scale, &place);
+    value["range"] = json!(r.name);
+    Ok(value)
+}
+
+/// Read a grid step: `1/4`, `1/8`, `1/16` (the default) or `1/32`.
+fn step_of(text: Option<&str>) -> Result<f64, String> {
+    let q = f64::from(TICKS_PER_QUARTER);
+    match text.unwrap_or("1/16") {
+        "1/4" => Ok(q),
+        "1/8" => Ok(q / 2.0),
+        "1/16" => Ok(q / 4.0),
+        "1/32" => Ok(q / 8.0),
+        other => Err(format!(
+            "`{other}` is not a step. Use 1/4, 1/8, 1/16 or 1/32."
+        )),
+    }
+}
+
+/// Run `pattern_view`: a text grid of the notes of one track in a range.
+/// Without a range, the grid shows 4 bars from the bar of the first note.
+///
+/// # Errors
+///
+/// Gives a message for an unknown track, a track without MIDI clips or an
+/// incorrect range or step.
+pub fn pattern_tool(
+    c: &Controller,
+    track: u32,
+    range: Option<&str>,
+    step: Option<&str>,
+) -> Result<Value, String> {
+    let step = step_of(step)?;
+    let model = c
+        .project()
+        .track(TrackId(track))
+        .ok_or_else(|| format!("Track {track} does not exist."))?;
+    let first_bar = || {
+        let timeline = c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE));
+        let first = model
+            .clips
+            .iter()
+            .filter(|clip| matches!(clip.content, TimelineContent::Midi(_)))
+            .map(|clip| clip.start())
+            .min_by(f64::total_cmp)?;
+        let bar = timeline.position(first).bar;
+        Some(format!("{bar}-{}", bar + 3))
+    };
+    let text = match range {
+        Some(text) => text.to_owned(),
+        None => first_bar().ok_or_else(|| format!("Track {track} has no MIDI clips."))?,
+    };
+    let r = range_of(c, Some(&text))?;
+    let part = r
+        .parts
+        .iter()
+        .find(|p| p.name == model.name)
+        .ok_or_else(|| format!("Track {track} has no MIDI notes in {text}."))?;
+    let length = r.bars.last().map_or(0.0, |b| b.2);
+    let bar_ticks = f64::from(c.settings().time_signature.ticks_per_bar());
+    let first = r.bars.first().map_or(1, |b| b.0);
+    Ok(json!({
+        "track": track,
+        "name": model.name,
+        "range": text,
+        "first_bar": first,
+        "step": step / f64::from(TICKS_PER_QUARTER),
+        "legend": "One row for each pitch (drum pads by name), one column for each step, `|` at \
+                   each bar (the numbers count from first_bar). A digit 1 to 9 is a note start \
+                   with its velocity, `-` a held note, `.` silence.",
+        "grid": grid(&part.notes, part.drums, length, bar_ticks, step),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Q: f64 = TICKS_PER_QUARTER as f64;
+
+    fn note(pitch: u8, start: f64, length: f64) -> Note {
+        Note::new(start * Q, length * Q, pitch, 100)
+    }
+
+    fn place(tick: f64) -> String {
+        format!(
+            "{}.{}",
+            (tick / (4.0 * Q)) as u64 + 1,
+            ((tick % (4.0 * Q)) / Q) as u64 + 1
+        )
+    }
+
+    fn check(parts: &[Part], scale: Option<ProjectScale>) -> Value {
+        music_check(parts, &[(1, 0.0, 4.0 * Q)], scale, &place)
+    }
+
+    fn part(name: &str, notes: Vec<Note>) -> Part {
+        Part {
+            name: name.into(),
+            drums: false,
+            notes,
+        }
+    }
+
+    #[test]
+    fn a_c_major_triad_is_c_major_without_clashes() {
+        let chords = part(
+            "Keys",
+            vec![note(60, 0.0, 4.0), note(64, 0.0, 4.0), note(67, 0.0, 4.0)],
+        );
+        let bass = part("Bass", vec![note(36, 0.0, 1.0), note(43, 2.0, 1.0)]);
+        let c_major = ProjectScale {
+            root: 0,
+            scale: Scale::Major,
+        };
+        let answer = check(&[chords, bass], Some(c_major));
+        assert_eq!(answer["bars"][0]["chord"], "C major");
+        assert_eq!(answer["clashes"]["count"], 0);
+        assert_eq!(answer["bass_outside_chord"]["count"], 0);
+        assert_eq!(answer["out_of_scale"]["count"], 0);
+        assert_eq!(answer["bass_part"], "Bass");
+    }
+
+    #[test]
+    fn a_minor_second_between_two_parts_is_a_clash() {
+        let keys = part(
+            "Keys",
+            vec![note(60, 0.0, 4.0), note(64, 0.0, 4.0), note(67, 0.0, 4.0)],
+        );
+        let lead = part("Lead", vec![note(73, 1.0, 1.0), note(72, 2.0, 1.0)]);
+        let answer = check(&[keys, lead], None);
+        assert!(answer["clashes"]["count"].as_u64().unwrap() >= 1);
+        let first = &answer["clashes"]["examples"][0];
+        assert_eq!(first["kind"], "minor ninth");
+        assert_eq!(first["at"], "1.2");
+    }
+
+    #[test]
+    fn a_bass_a_semitone_off_is_outside_the_chord_and_out_of_the_scale() {
+        let keys = part(
+            "Keys",
+            vec![note(65, 0.0, 4.0), note(68, 0.0, 4.0), note(72, 0.0, 4.0)],
+        );
+        // F minor chord, the bass plays E instead of F.
+        let bass = part("Bass", vec![note(40, 0.0, 1.0), note(40, 1.0, 1.0)]);
+        let f_minor = ProjectScale {
+            root: 5,
+            scale: Scale::Minor,
+        };
+        let answer = check(&[keys, bass], Some(f_minor));
+        assert_eq!(answer["bars"][0]["chord"], "F minor");
+        assert_eq!(answer["bass_outside_chord"]["count"], 2);
+        assert_eq!(answer["out_of_scale"]["count"], 2);
+        assert_eq!(answer["out_of_scale"]["examples"][0]["note"], "E2");
+    }
+
+    #[test]
+    fn the_key_of_a_minor_scale_run_is_found() {
+        let run = [57u8, 59, 60, 62, 64, 65, 67, 69, 57, 60, 64, 69];
+        let notes = run
+            .iter()
+            .enumerate()
+            .map(|(i, p)| note(*p, i as f64 * 0.5, 0.5))
+            .collect();
+        let (key, _) = find_key(&{
+            let mut w = [0.0; 12];
+            for n in &part("x", notes).notes {
+                w[usize::from(n.pitch % 12)] += n.length;
+            }
+            w
+        })
+        .unwrap();
+        assert_eq!(key.name(), "A minor");
+    }
+
+    #[test]
+    fn a_synth_kick_is_a_drum_part() {
+        assert!(is_drum_name("Kick"));
+        assert!(is_drum_name("Hi-hats 2"));
+        assert!(!is_drum_name("Bass"));
+    }
+
+    #[test]
+    fn the_same_pitch_in_two_parts_is_a_unison() {
+        let a = part("Lead", vec![note(65, 0.0, 2.0)]);
+        let b = part("Pad", vec![note(65, 1.0, 2.0)]);
+        assert_eq!(check(&[a, b], None)["unisons"]["count"], 1);
+    }
+
+    #[test]
+    fn a_drum_grid_shows_the_hits_with_their_velocity() {
+        let mut notes = Vec::new();
+        for beat in 0..4 {
+            notes.push(Note::new(f64::from(beat) * Q, Q / 4.0, 36, 127));
+        }
+        notes.push(Note::new(Q, Q / 4.0, 38, 64));
+        notes.push(Note::new(3.0 * Q, Q / 4.0, 38, 64));
+        let text = grid(&notes, true, 4.0 * Q, 4.0 * Q, Q / 4.0);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0].trim(), "|1");
+        assert!(lines[1].ends_with("|....5.......5..."), "{text}");
+        assert!(lines[1].starts_with("38 snare"), "{text}");
+        assert!(lines[2].ends_with("|9...9...9...9..."), "{text}");
+    }
+
+    #[test]
+    fn a_piano_roll_shows_held_notes() {
+        let notes = vec![
+            Note::new(0.0, Q, 60, 100),
+            Note::new(2.0 * Q, Q / 2.0, 64, 50),
+        ];
+        let text = grid(&notes, false, 4.0 * Q, 4.0 * Q, Q / 4.0);
+        assert!(text.contains("E4 |........4-......"), "{text}");
+        assert!(text.contains("C4 |8---............"), "{text}");
+    }
+}

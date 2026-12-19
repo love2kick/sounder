@@ -3520,6 +3520,13 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `analyze_file` | Analyze an audio file, with the same `detail` and `images` options. `start_bar` gives the bar of the project where the file starts. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). |
 | `arrangement_map` | Give the map of the song: for each bar the section, the loudness, the transients, the MIDI notes and the tracks that play, as a table and a picture. |
+| `music_check` | Check the MIDI parts of a range: the chord of each bar, the key, the notes out of the scale, clashes between two parts, bass notes outside the chord, two parts on the same pitch, the range of each part and the notes in each bar. No render. |
+| `pattern_view` | Give the notes of one track as a text grid (see below). `notes_read` gives the same grid for one clip. |
+| `masking` | Render each track alone and find the parts that sound in the same band at the same time, and how much each part ducks on the kick. |
+| `sound_check` | Render one MIDI track alone and compare the sound with the notes: another octave, off pitch, a pitch that moves, a release that fills the rest, drum notes without a sound. |
+| `reference_compare` | Compare the project with a reference track (an audio file in an allowed folder): loudness, loudness range, true peak, tempo, key, width and the tone balance, with a picture of both tone curves. |
+| `preset_info` | Give the facts of a preset: the device, the tags, the description, and for built-in devices the values that differ from the defaults. |
+| `preset_preview` | Play one note (or a chord) of an instrument preset in a project of its own and describe the sound: brightness, tonal or noisy, attack, sustain, tail, pitch, width. |
 | `screenshot` | Give a picture of the window (only with the window). |
 | `ui_find`, `ui_click`, `ui_drag`, `ui_key` | Find widgets by their label, click them, drag from one to another, press keys and type text, like a person (only with the window). |
 | `console` | Run any other console command (see [Console commands](#console-commands)), for example `addscene` or `follow`. |
@@ -3547,9 +3554,25 @@ An agent cannot hear, so `render` and `analyze_file` give more on request:
   return track alone, without the master effects, and gives a table: the
   loudness, the share of the mix in percent, the peak and the strongest band.
 
+The tools of the music check help an agent that writes notes and picks sounds:
+
+- `music_check` reads the notes, like a musician reads a score. A track with
+  a drum machine, or with "kick", "snare", "clap", "hat" or "perc" in its
+  name, is a drum part and is not part of the harmony.
+- The text grid of `pattern_view` has one row for each pitch (drum pads by
+  name) and one column for each step. A digit from 1 to 9 is a note start
+  with its velocity, `-` a held note, `.` silence and `|` a bar line.
+- `sound_check` finds what the notes do not show: a preset that plays an
+  octave lower than the notes, a glide or a pitch envelope, a reverb that
+  fills the rests.
+- Each factory preset has a description and words for the search, made from
+  a preview of one note (`presets/descriptions.json`). `browser_search`
+  gives the description of each preset.
+
 These renders use copies of the project: the solo, the mute and the view of
 the person do not change. The renders go to `Agent/Renders` and `Agent/Stems`,
-the pictures to `Agent/Pictures` in the project folder (at most 20 pictures).
+the pictures to `Agent/Pictures` and the preset previews to `Agent/Previews`
+in the project folder (at most 20 pictures).
 
 The server also gives three resources (the project as JSON, the console
 commands and this guide) and three prompts ("make a drum pattern", "mix
@@ -3609,7 +3632,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 42 tools.
+   `sounder` shows as connected with 55 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,
