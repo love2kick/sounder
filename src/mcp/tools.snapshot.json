@@ -255,7 +255,7 @@
   },
   {
     "name": "track_freeze",
-    "description": "Render a MIDI track (its timeline clips and its session clips) into audio to save CPU. The render runs in the background: `project_info` gives `rendering` while it runs and `frozen` for the track after it. `track_unfreeze` gives the instrument back.",
+    "description": "Freeze a MIDI track to audio: the instrument and its effects render, the track becomes an audio track, and each MIDI clip becomes an audio clip at the same start (the clip and the tail of its sound, no silence). Session MIDI clips become audio slots. The render runs in the background: `project_info` gives `rendering` while it runs and `frozen` for the track after it. `track_unfreeze` gives the instrument back.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -276,8 +276,19 @@
     }
   },
   {
+    "name": "freeze_all",
+    "description": "Freeze each MIDI track to audio like `track_freeze`, with renders at the same time, as one undo step. Read `rendering` in `project_info`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "No input.",
+      "title": "NoArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "track_unfreeze",
-    "description": "Give a frozen track its instrument, effects and MIDI clips back.",
+    "description": "Give a frozen track its instrument, effects and MIDI clips back. The edits of the audio clips after the freeze go away.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -299,7 +310,7 @@
   },
   {
     "name": "track_flatten",
-    "description": "Convert a track to audio for good: the instrument and the effects become audio clips. Runs in the background like `track_freeze`.",
+    "description": "Convert a track to audio for good, like `track_freeze` but with no way back to MIDI. Runs in the background like `track_freeze`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

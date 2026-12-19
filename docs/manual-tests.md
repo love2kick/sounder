@@ -1691,14 +1691,39 @@ checks the sound and the load on a real audio device.
 3. Play the song again. Listen: it sounds the same as in step 1. Read the CPU.
 4. Press Ctrl+Z once: all tracks are MIDI tracks again.
 5. Press Ctrl+Shift+Z. Save, close and open the project: the tracks are still frozen.
-6. Right-click one track header in the Arrangement view → Freeze and convert →
-   **Unfreeze**: the instrument is back.
-7. Right-click the header of another MIDI track in the Arrangement view → Freeze and
-   convert → **Freeze**: only that track becomes a frozen audio track.
+6. Right-click one track header in the Arrangement view → **Back to MIDI…** →
+   **Back to MIDI**: the instrument is back.
+7. Right-click the header of another MIDI track in the Arrangement view → **Freeze to
+   audio**: only that track becomes a frozen audio track.
 
 Expected: in step 3 Sounder uses much less CPU (the program measured 79 % of one core
-before and 16 % after the freeze with `alsa:null`). The sound is the same, but the
-tails after the arrangement end are cut.
+before and 16 % after the freeze with `alsa:null`). The sound is the same.
+
+Result: date ____ · pass / fail · note ____
+
+### W-032 Freeze a MIDI clip to audio in its place
+
+Source: phase 93.
+
+Done by: automatic in part. `a_freeze_puts_one_audio_clip_in_the_place_of_each_midi_clip`,
+`a_frozen_clip_can_be_cut_and_the_unfreeze_gives_the_midi_back`,
+`the_clip_menu_freezes_the_track_and_back_to_midi_restores_it` and the MCP test
+`an_agent_freezes_and_unfreezes_a_midi_track` check the steps. A person checks the
+look, the sound and the edits.
+
+1. Open a copy of `tbm/tbm.sounder`. In the Arrangement view, right-click a MIDI clip
+   of the Bass track → **Freeze track to audio**.
+2. Wait until the status bar shows no render. Look at the Bass track.
+3. Play the song. Listen to the bass.
+4. Split one bass audio clip (S), move a part, add an effect to the Bass track.
+5. Right-click the Bass track header → **Back to MIDI…**. Read the text, then click
+   **Back to MIDI**.
+
+Expected: in step 2 the Bass track is an audio track with one audio clip at the start
+of each former MIDI clip, a little longer than the MIDI clip (the tail), and no audio
+over the bars without clips. In step 3 the bass sounds the same as before. In step 4
+the audio clips act like other audio. In step 5 the MIDI clips, the synth and the
+effects are back, and the edits of step 4 are gone.
 
 Result: date ____ · pass / fail · note ____
 

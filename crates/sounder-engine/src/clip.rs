@@ -507,6 +507,10 @@ impl ClipPlayer {
         self.current.frame = target;
         match self.next_fade_in.take() {
             Some(ramp) => self.current.envelope.set_target_in(1.0, ramp),
+            // A start at the clip start or before it plays the clip from its
+            // first frame: the fade in of the clip is the ramp. A declick ramp
+            // here softened the first hit of a frozen clip (phase 93).
+            None if target <= 0 => self.current.envelope = SmoothedValue::new(1.0, self.declick),
             None => self.current.envelope.set_target(1.0),
         }
     }

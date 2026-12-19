@@ -267,31 +267,20 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
     if controller.is_frozen(id) {
         list.push(Command::new(
             "Track",
-            "Unfreeze the track",
+            "Back to MIDI (unfreeze the track, the audio edits go away)",
             "",
             Run::Action(Action::Routing(RoutingAction::Unfreeze(id))),
         ));
     } else if model.is_midi() {
-        list.extend([
-            Command::new(
-                "Track",
-                "Freeze the track",
-                "",
-                Run::Action(Action::Routing(RoutingAction::Render(
-                    id,
-                    RenderMode::Freeze,
-                ))),
-            ),
-            Command::new(
-                "Track",
-                "Convert the track to audio",
-                "",
-                Run::Action(Action::Routing(RoutingAction::Render(
-                    id,
-                    RenderMode::Flatten,
-                ))),
-            ),
-        ]);
+        list.push(Command::new(
+            "Track",
+            "Freeze the track to audio",
+            "",
+            Run::Action(Action::Routing(RoutingAction::Render(
+                id,
+                RenderMode::Freeze,
+            ))),
+        ));
     }
     if model
         .instrument

@@ -63,6 +63,32 @@ impl RenderMode {
     }
 }
 
+/// The longest release tail after a MIDI clip of a frozen or converted
+/// track, in seconds: the tail of the instrument and the effects.
+const TAIL_SECONDS: f64 = 10.0;
+
+/// The level under which the tail after a MIDI clip ends (−90 dBFS).
+const TAIL_LEVEL: f32 = 3.2e-5;
+
+/// The place of a MIDI clip on the timeline of a track that renders. The
+/// render of a freeze becomes one audio clip for each place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderRegion {
+    /// The start in ticks.
+    pub start: f64,
+    /// The name of the clip.
+    pub name: String,
+    /// The color index of the clip, or `None` for the color of the track.
+    pub color: Option<u8>,
+    /// The first frame of the clip in the render.
+    pub from: u64,
+    /// The frame after the clip end in the render.
+    pub to: u64,
+    /// The frame after the tail: the last frame over [`TAIL_LEVEL`] before
+    /// the next clip, at least `to`. The render thread finds it.
+    pub end: u64,
+}
+
 /// The progress of the renders of tracks that run or wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderProgress {
@@ -93,14 +119,17 @@ pub(super) struct RenderJob {
     mode: RenderMode,
     /// The file of the arrangement, or `None` if the track has no timeline clips.
     file: Option<PathBuf>,
+    /// The places of the timeline clips (a freeze or a conversion), or empty.
+    regions: Vec<RenderRegion>,
     /// The files of the MIDI slot clips (scene index, file).
     slots: Vec<(usize, PathBuf)>,
     /// The label of the undo step, or `None` for a later track of a batch:
     /// the first track of the batch made the step.
     label: Option<&'static str>,
-    done: Receiver<Result<(), String>>,
+    /// The regions with their tails, or the error of the render.
+    done: Receiver<Result<Vec<RenderRegion>, String>>,
     /// The result after the thread ended: the job waits for the jobs before it.
-    result: Option<Result<(), String>>,
+    result: Option<Result<Vec<RenderRegion>, String>>,
 }
 
 /// A batch of renders: one track, or all MIDI tracks of "Freeze all".
@@ -647,6 +676,21 @@ impl Controller {
         let stamp = format!("{}-{count}", chrono_stamp());
         let name = sanitize(&track.name);
         let mut jobs = Vec::new();
+        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        let regions = if mode == RenderMode::Bounce {
+            Vec::new()
+        } else {
+            clip_regions(
+                track,
+                self.settings.tempo,
+                &self.tempo_timeline(f64::from(rate)),
+            )
+        };
+        let tail_seconds = if mode == RenderMode::Bounce {
+            0.0
+        } else {
+            TAIL_SECONDS
+        };
         let file = (!track.clips.is_empty()).then(|| {
             let file = folder.join(format!("{name}-{stamp}.wav"));
             jobs.push((render_project(project, id, mode), file.clone()));
@@ -664,10 +708,10 @@ impl Controller {
                 }
             }
         }
-        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         let plugins = self.plugins.catalog().clone();
         let settings = self.settings;
         let options = self.importer.options(rate);
+        let arrangement = file.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = jobs.into_iter().try_for_each(|(project, path)| {
@@ -677,7 +721,7 @@ impl Controller {
                     format: sounder_io::export::WavFormat::Float32,
                     dither: false,
                     range: ExportRange::Arrangement,
-                    tail_seconds: 0.0,
+                    tail_seconds,
                     content: ExportContent::Mix,
                 };
                 let progress = project_io::ExportProgress::default();
@@ -686,6 +730,10 @@ impl Controller {
                 )
                 .map(|_| ())
             });
+            let result = result.and_then(|()| match &arrangement {
+                Some(path) if !regions.is_empty() => find_tails(path, regions, &options),
+                _ => Ok(regions),
+            });
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(result);
         });
@@ -693,6 +741,7 @@ impl Controller {
             source: id,
             mode,
             file,
+            regions: Vec::new(),
             slots,
             label,
             done: rx,
@@ -770,8 +819,11 @@ impl Controller {
             let Some(mut job) = self.mix.renders.pop_front() else {
                 break;
             };
-            let result = job.result.take().unwrap_or(Ok(()));
-            if let Err(message) = result.and_then(|()| self.place_render(&job)) {
+            let result = job.result.take().unwrap_or(Ok(Vec::new()));
+            if let Err(message) = result.and_then(|regions| {
+                job.regions = regions;
+                self.place_render(&job)
+            }) {
                 self.notice(NoticeKind::Error, message);
                 // The undo step label goes to the next track of the batch.
                 if let Some(label) = job.label {
@@ -817,6 +869,7 @@ impl Controller {
                 ImportKind::Render {
                     track: id,
                     slot: None,
+                    regions: job.regions.clone(),
                 },
                 rate,
             );
@@ -839,6 +892,7 @@ impl Controller {
                         looped,
                         crate::importer::SlotTemplate(Box::new(template)),
                     )),
+                    regions: Vec::new(),
                 },
                 rate,
             );
@@ -862,6 +916,7 @@ impl Controller {
         &mut self,
         track: TrackId,
         slot: Option<(usize, bool, SlotModel)>,
+        regions: &[RenderRegion],
         file: PathBuf,
         clip: sounder_model::ClipModel,
         frames: u64,
@@ -873,6 +928,9 @@ impl Controller {
         }
         let name = super::file_name(&file);
         match slot {
+            None if !regions.is_empty() => {
+                self.place_render_regions(track, regions, &file, &clip, frames);
+            }
             None => {
                 let params = sounder_model::ClipParams::full(frames, 0.0, clip.sample_rate as f32);
                 let clip_id = self.project.new_clip_id();
@@ -916,6 +974,52 @@ impl Controller {
             }
         }
         self.rebuild_graph();
+    }
+
+    /// Put one audio clip for each MIDI clip place of a render onto track
+    /// `track`: the clip from its start, then the tail of the instrument and
+    /// the effects until it falls under [`TAIL_LEVEL`] or the next place
+    /// starts. The bars without clips get no audio, so no silence plays.
+    fn place_render_regions(
+        &mut self,
+        track: TrackId,
+        regions: &[RenderRegion],
+        file: &Path,
+        clip: &sounder_model::ClipModel,
+        frames: u64,
+    ) {
+        let rate = clip.sample_rate;
+        for region in regions {
+            let start = region.from.min(frames);
+            let source_end = region.end.max(region.to).min(frames);
+            if source_end <= start {
+                continue;
+            }
+            let params = sounder_model::ClipParams {
+                source_start: start,
+                source_end,
+                fade_in: 0,
+                fade_out: 0,
+                ..sounder_model::ClipParams::full(frames, region.start, rate as f32)
+            };
+            let clip_id = self.project.new_clip_id();
+            self.project.insert_clip(
+                track,
+                sounder_model::TimelineClip {
+                    id: clip_id,
+                    name: region.name.clone(),
+                    file: Some(file.to_path_buf()),
+                    content: sounder_model::TimelineContent::Audio(
+                        sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
+                            params,
+                            ..clip.clone()
+                        }),
+                    ),
+                    color: region.color,
+                    envelopes: Vec::new(),
+                },
+            );
+        }
     }
 
     /// Make the audio track for a render of `source` (at `index` in the track
@@ -976,6 +1080,88 @@ impl Controller {
             .map_or_else(|| self.timeline.record_dir.clone(), Path::to_path_buf)
             .join("Renders")
     }
+}
+
+/// Give the places of the timeline clips of a track at `tempo` (BPM), with
+/// their frames in a render with the tempo map `timeline`: sorted, and the
+/// places that overlap joined into one.
+fn clip_regions(
+    track: &TrackModel,
+    tempo: f64,
+    timeline: &sounder_core::time::TempoTimeline,
+) -> Vec<RenderRegion> {
+    // The cast is exact for a position in frames.
+    let frame = |tick: f64| timeline.ticks_to_samples(tick).round().max(0.0) as u64;
+    let mut places: Vec<(f64, f64, &str, Option<u8>)> = track
+        .clips
+        .iter()
+        .map(|clip| {
+            (
+                clip.start(),
+                clip.end(tempo),
+                clip.name.as_str(),
+                clip.color,
+            )
+        })
+        .collect();
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut regions: Vec<RenderRegion> = Vec::new();
+    for (start, end, name, color) in places {
+        match regions.last_mut() {
+            Some(last) if frame(start) < last.to => last.to = last.to.max(frame(end)),
+            _ => regions.push(RenderRegion {
+                start,
+                name: name.to_owned(),
+                color,
+                from: frame(start),
+                to: frame(end),
+                end: frame(end),
+            }),
+        }
+    }
+    regions
+}
+
+/// Load the render `path` and give `regions` with the end of each tail: the
+/// frame after the last frame over [`TAIL_LEVEL`] after the clip end and
+/// before the next clip.
+fn find_tails(
+    path: &Path,
+    mut regions: Vec<RenderRegion>,
+    options: &sounder_io::import::ImportOptions,
+) -> Result<Vec<RenderRegion>, String> {
+    let options = sounder_io::import::ImportOptions {
+        stream_threshold: u64::MAX,
+        ..options.clone()
+    };
+    let audio = sounder_io::import::import_audio_file(path, &options)
+        .map_err(|e| format!("Cannot read the render {}: {e}", path.display()))?;
+    let sounder_io::import::ImportedSource::Memory(buffer) = audio.source else {
+        return Ok(regions);
+    };
+    let frames = buffer.frames() as u64;
+    let starts: Vec<u64> = regions.iter().map(|r| r.from).collect();
+    for (index, region) in regions.iter_mut().enumerate() {
+        let limit = starts.get(index + 1).copied().unwrap_or(frames).min(frames);
+        region.end = sound_end(&buffer, region.to, limit).max(region.to);
+    }
+    Ok(regions)
+}
+
+/// Give the frame after the last frame over [`TAIL_LEVEL`] in the frames
+/// `from..to` of `buffer`, or `from` if all are under it.
+fn sound_end(buffer: &sounder_core::buffer::AudioBuffer, from: u64, to: u64) -> u64 {
+    // The casts are exact for positions in a buffer in memory.
+    let (from, to) = (from as usize, (to as usize).min(buffer.frames()));
+    let mut end = from;
+    for channel in 0..buffer.channel_count() {
+        if let Some(samples) = buffer.channel(channel).and_then(|c| c.get(from..to))
+            && let Some(last) = samples.iter().rposition(|s| s.abs() > TAIL_LEVEL)
+        {
+            end = end.max(from + last + 1);
+        }
+    }
+    end as u64
 }
 
 /// Give `original` the mixer settings of its frozen track: the user can
@@ -1529,6 +1715,130 @@ mod tests {
             .unwrap();
         assert_eq!(new, frozen, "the IDs start again");
         assert!(!controller.is_frozen(new));
+    }
+
+    /// Give a controller with one MIDI track of the default synth and an EQ
+    /// with a cut. The track has two clips of one bar with a note: at bar 1
+    /// and at bar 5.
+    fn two_clip_setup() -> (Controller, TrackId) {
+        use crate::controller::{ClipRef, NewTrack, offline_controller};
+        use sounder_model::Note;
+
+        let mut c = offline_controller();
+        let synth =
+            crate::controller::InstrumentChoice::Builtin(sounder_model::InstrumentKind::Synth2);
+        let a = c.add_track(NewTrack::Midi(Some(synth)), None).unwrap();
+        for start in [0.0, 15_360.0] {
+            let clip = c.insert_timeline_midi_clip(a, start, 3840.0).unwrap();
+            c.set_notes(
+                ClipRef::Timeline(clip),
+                vec![Note::new(0.0, 1920.0, 60, 100)],
+                "Notes",
+            )
+            .unwrap();
+        }
+        let eq = c
+            .insert_device(
+                ChannelTarget::Track(a),
+                None,
+                &crate::controller::DeviceChoice::Builtin(DeviceKind::Eq),
+            )
+            .unwrap();
+        c.set_device_param(eq, 1, -12.0).unwrap();
+        (c, a)
+    }
+
+    /// Render the mix of the arrangement of the controller to a 32-bit float
+    /// WAV file and give its left channel.
+    fn mix_samples(c: &mut Controller, name: &str) -> Vec<f32> {
+        let path =
+            std::env::temp_dir().join(format!("sounder-freeze-{}-{name}.wav", std::process::id()));
+        let request = ExportRequest {
+            path: path.clone(),
+            file_type: sounder_io::export::FileType::Wav,
+            format: sounder_io::export::WavFormat::Float32,
+            dither: false,
+            range: ExportRange::Arrangement,
+            tail_seconds: 3.0,
+            content: ExportContent::Mix,
+        };
+        let task = c.export_task(request, Arc::new(project_io::ExportProgress::default()));
+        task().unwrap();
+        let mut reader = hound::WavReader::open(&path).unwrap();
+        let channels = usize::from(reader.spec().channels);
+        let samples: Vec<f32> = reader
+            .samples::<f32>()
+            .step_by(channels)
+            .map(Result::unwrap)
+            .collect();
+        let _ = std::fs::remove_file(&path);
+        samples
+    }
+
+    /// Phase 93: a freeze makes the track an audio track with one audio clip
+    /// in the place of each MIDI clip, the clip and its tail, with no audio
+    /// over the empty bars, and the mix sounds the same.
+    #[test]
+    fn a_freeze_puts_one_audio_clip_in_the_place_of_each_midi_clip() {
+        let (mut c, a) = two_clip_setup();
+        let before = mix_samples(&mut c, "midi");
+        c.render_track(a, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        assert!(c.is_frozen(a), "{:?}", c.take_notices());
+        let tempo = c.settings.tempo;
+        let track = c.project().track(a).unwrap();
+        assert!(!track.is_midi());
+        assert!(track.devices.is_empty(), "the effects are in the audio");
+        let places: Vec<(f64, f64)> = track
+            .clips
+            .iter()
+            .map(|clip| (clip.start(), clip.end(tempo)))
+            .collect();
+        assert_eq!(places.len(), 2, "{places:?}");
+        assert_eq!(places[0].0, 0.0);
+        assert_eq!(places[1].0, 15_360.0);
+        for (start, end) in &places {
+            // The clip and a release tail, far less than the 3 empty bars.
+            assert!(
+                end - start >= 3830.0 && end - start < 3840.0 + 1920.0,
+                "{places:?}"
+            );
+        }
+        let after = mix_samples(&mut c, "frozen");
+        let length = before.len().min(after.len());
+        assert!(length > 48_000 * 8, "both renders have the song");
+        let peak = before.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let error = before[..length]
+            .iter()
+            .zip(&after[..length])
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(peak > 0.01, "the song has sound");
+        assert!(
+            error < peak * 1e-4,
+            "the frozen track sounds the same: error {error}, peak {peak}"
+        );
+    }
+
+    /// Phase 93: a frozen audio clip is a normal audio clip: a split cuts it.
+    #[test]
+    fn a_frozen_clip_can_be_cut_and_the_unfreeze_gives_the_midi_back() {
+        let (mut c, a) = two_clip_setup();
+        c.render_track(a, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        let first = c.project().track(a).unwrap().clips[0].id;
+        c.split_clip(first, 1920.0).unwrap();
+        assert_eq!(c.project().track(a).unwrap().clips.len(), 3);
+        c.unfreeze(a).unwrap();
+        let track = c.project().track(a).unwrap();
+        assert!(track.is_midi());
+        let starts: Vec<f64> = track.clips.iter().map(|clip| clip.start()).collect();
+        assert_eq!(starts, [0.0, 15_360.0]);
+        assert!(
+            track
+                .clips
+                .iter()
+                .all(|clip| matches!(clip.content, sounder_model::TimelineContent::Midi(_)))
+        );
     }
 
     /// Tick the controller until the renders and their imports end.

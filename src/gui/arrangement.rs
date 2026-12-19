@@ -3098,6 +3098,9 @@ fn clip_block(
             let action = EditAction::Consolidate(track.id, clip.start(), clip.end(tempo));
             edit(actions, ui, action);
         }
+        if matches!(clip.content, TimelineContent::Midi(_)) {
+            super::menus::freeze_clip_item(ui, controller, track.id, actions);
+        }
         if let TimelineContent::Audio(audio) = &clip.content {
             let on = audio.warp.is_none();
             let text = if on { "Warp on" } else { "Warp off" };

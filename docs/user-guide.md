@@ -1155,23 +1155,50 @@ the pad chains of a drum machine cannot.
 buttons of a track strip put the track on a side. At the center both sides
 play at full level. Double-click the crossfader to put it at the center.
 
-**Freeze and convert.** A MIDI track with a heavy instrument and effects
-uses much CPU. Right-click the track (the track header in the Arrangement
-view, the mixer strip or the Session column) and open **Freeze and
-convert**. It is in the track menu itself, under **Instrument**. The render
-plays the track, the tracks that feed it (the members of a group, the
-side-chain sources, the audio and MIDI inputs) and no other track, and
-writes the signal after its device chain (before the volume, pan and sends)
+**Freeze to audio.** A MIDI track with a heavy instrument and effects uses
+much CPU. A freeze fixes the sound of the track as audio. Then you work
+with the audio like with a recording: cut it, warp it, add effects.
+
+To freeze a track, do one of these:
+
+- Right-click a MIDI clip (in the Arrangement view or a Session slot) and
+  choose **Freeze track to audio**. The whole track of the clip freezes.
+- Right-click the track (the track header in the Arrangement view, the mixer
+  strip or the Session column) and choose **Freeze to audio**.
+- Choose Edit → **Freeze all MIDI tracks** (also in the command palette).
+
+The render plays the track, the tracks that feed it (the members of a group,
+the side-chain sources, the audio and MIDI inputs) and no other track. It
+writes the signal after the device chain (before the volume, pan and sends)
 to WAV files in the folder `Renders` next to the project file. Without a
-project file, the folder is in the recording folder. The render also makes
-an audio clip of each MIDI clip in the Session view of the track.
+project file, the folder is in the recording folder.
+
+The result:
+
+- The track becomes an audio track with no devices: the instrument and the
+  effects are in the audio. It keeps its place and its number, so the
+  side-chains and audio inputs from the track stay.
+- Each MIDI clip becomes an audio clip at the same start. The audio clip is
+  the clip and the tail of the instrument and the effects after it. The tail
+  stops where it falls under −90 dBFS, or where the next clip starts. The bars
+  without clips get no audio, so no silence plays.
+- Each MIDI clip in the Session view becomes an audio clip in its slot.
+- The automation of the volume, the pan, the mute and the sends stays on the
+  track, and you can edit it.
+- The audio clips are normal audio clips: split, trim, warp and move them,
+  and add new effects to the track.
+
+**Back to MIDI…** in the track menu of a frozen track gives back the track
+with its MIDI clips, instrument and devices (an unfreeze). The menu asks
+first: the edits of the audio clips after the freeze go away. The mixer
+settings and the mixer automation stay. The project file keeps the freeze:
+the track stays frozen after a load.
 
 | Item | Result |
 |------|--------|
-| Freeze | An audio track with the audio replaces the track and uses almost no CPU. It keeps the place and the number of the track, so the side-chains and audio inputs from the track stay. The automation of the volume, the pan, the mute and the sends stays on the track and you can edit it. **Unfreeze** gives back the track with its clips, instrument and devices, and the edits of that automation. The project file keeps the freeze: the track stays frozen after a load. |
-| Convert to audio | An audio track with the audio replaces the track for good. The original track is gone (Undo gives it back). |
+| Freeze to audio | The track becomes a frozen audio track, as above. |
 | Bounce to new track | A new audio track with the audio after the track. The track gets muted. |
-| Freeze all MIDI tracks | Freeze each MIDI track that is not frozen, as one undo step. Up to 4 tracks render at the same time, and the tracks change in their order. Also in the Edit menu and in the command palette. |
+| Freeze all MIDI tracks | Freeze each MIDI track that is not frozen, as one undo step. Up to 4 tracks render at the same time, and the tracks change in their order. |
 
 While a render runs, the status bar shows "Freezing tracks: 3 of 9 done, 4
 at a time", and the header of each track that waits shows "Rendering…". A
@@ -1183,11 +1210,11 @@ the engine load stays over 70 % for 5 s while the song plays, a notice names
 the three tracks with the highest load: freeze them.
 
 Limits: a frozen track plays its render at the tempo of the freeze. After a
-tempo change, unfreeze the track and freeze it again. The render of a
+tempo change, go back to MIDI and freeze the track again. The render of a
 session clip plays one pass of the clip, and the tail after the clip end is
 cut.
 
-A group track can only be bounced, not frozen or flattened.
+A group track can only be bounced, not frozen.
 
 **Return tracks and the master.** Right-click a return strip or the master
 strip to add an effect, add a return track or delete a return track.
@@ -3677,7 +3704,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 62 tools.
+   `sounder` shows as connected with 63 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

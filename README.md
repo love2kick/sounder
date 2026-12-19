@@ -472,6 +472,12 @@ and these connections make a graph without loops:
   worker thread: the track is soloed, sends to the master with a neutral
   channel, and the return tracks are muted. A frozen track keeps its
   original in the controller. A save writes the original.
+- A freeze or a flatten (phase 93) puts one audio clip in the place of each
+  timeline clip of the track (`RenderRegion`): the clip from its start, then
+  the tail until it falls under −90 dBFS or the next clip starts. The render
+  has a tail of 10 s for the last clip. A clip player that starts at or
+  before its clip start has no declick ramp: the fade in of the clip is the
+  ramp, so the first hit of a frozen clip stays sharp.
 
 ### Blocks and worker threads
 

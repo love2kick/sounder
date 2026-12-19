@@ -76,7 +76,7 @@ pub use drop_plan::DropPlan;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
-pub use mixing::{RenderMode, Stem};
+pub use mixing::{RenderMode, RenderRegion, Stem};
 pub use modulation::is_bipolar;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use preview::PREVIEW_TEMPO;
@@ -1775,7 +1775,11 @@ impl Controller {
                 self.fill_opened_audio(&path, &clip, audio.frames);
                 ImportKind::Open
             }
-            ImportKind::Render { track, slot } => {
+            ImportKind::Render {
+                track,
+                slot,
+                regions,
+            } => {
                 let frames = audio.frames;
                 let reload = match &slot {
                     None => ImportKind::ReloadClips,
@@ -1784,6 +1788,7 @@ impl Controller {
                 self.place_rendered_audio(
                     track,
                     slot.map(|(scene, looped, template)| (scene, looped, *template.0)),
+                    &regions,
                     path.clone(),
                     clip,
                     frames,

@@ -1926,6 +1926,14 @@ mod tests {
 
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
         let mut project = constant_project(&[0.5]);
+        // A step from silence to 0.5 has a true peak over 0.5: a fade in of
+        // 10 ms keeps the true peak at the level.
+        let clip = project.tracks()[0].clips[0].id;
+        project.change_clip(clip, |clip| {
+            if let sounder_model::TimelineContent::Audio(audio) = &mut clip.content {
+                audio.clip.params.fade_in = 480;
+            }
+        });
         let params = sounder_dsp::param::defaults(&sounder_dsp::effects::tools::LOUDNESS_PARAMS);
         let meter = project
             .add_device(

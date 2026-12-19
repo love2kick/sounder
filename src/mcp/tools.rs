@@ -1051,17 +1051,25 @@ pub fn definitions() -> Vec<Tool> {
         tool::<TrackArgs>("track_remove", "Remove a track with its clips and devices."),
         tool::<TrackArgs>(
             "track_freeze",
-            "Render a MIDI track (its timeline clips and its session clips) into audio to save CPU. \
-             The render runs in the background: `project_info` gives `rendering` while it runs and \
+            "Freeze a MIDI track to audio: the instrument and its effects render, the track becomes \
+             an audio track, and each MIDI clip becomes an audio clip at the same start (the clip \
+             and the tail of its sound, no silence). Session MIDI clips become audio slots. The \
+             render runs in the background: `project_info` gives `rendering` while it runs and \
              `frozen` for the track after it. `track_unfreeze` gives the instrument back.",
+        ),
+        tool::<NoArgs>(
+            "freeze_all",
+            "Freeze each MIDI track to audio like `track_freeze`, with renders at the same time, \
+             as one undo step. Read `rendering` in `project_info`.",
         ),
         tool::<TrackArgs>(
             "track_unfreeze",
-            "Give a frozen track its instrument, effects and MIDI clips back.",
+            "Give a frozen track its instrument, effects and MIDI clips back. The edits of the \
+             audio clips after the freeze go away.",
         ),
         tool::<TrackArgs>(
             "track_flatten",
-            "Convert a track to audio for good: the instrument and the effects become audio clips. \
+            "Convert a track to audio for good, like `track_freeze` but with no way back to MIDI. \
              Runs in the background like `track_freeze`.",
         ),
         tool::<TrackArgs>(

@@ -416,6 +416,14 @@ impl Agent {
                      the track is ready when it is false."
                 ))
             }
+            "freeze_all" => {
+                input::<NoArgs>(args)?;
+                let count = c.freeze_all_midi()?;
+                Ok(json!(format!(
+                    "The freeze of {count} MIDI tracks runs in the background. Read `rendering` \
+                     in project_info: the tracks are ready when it is false."
+                )))
+            }
             "track_unfreeze" => {
                 c.unfreeze(TrackId(input::<TrackArgs>(args)?.track))?;
                 Ok(json!("The track has its instrument again."))

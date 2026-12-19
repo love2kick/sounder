@@ -2358,11 +2358,70 @@ fn the_arrangement_track_menu_freezes_one_midi_track() {
             1,
         ),
     );
-    click_exact(&mut harness, "Freeze and convert");
-    click_exact(&mut harness, "Freeze");
+    click_exact(&mut harness, "Freeze to audio");
     wait_renders(&mut harness);
     assert!(controller(&harness).is_frozen(a), "the track is frozen");
     assert!(!controller(&harness).is_frozen(b), "only that track");
+}
+
+/// Phase 93: the menu of a MIDI clip freezes its track: the clip becomes an
+/// audio clip in the same place. "Back to MIDI…" in the track menu asks and
+/// gives the MIDI clip back.
+#[test]
+fn the_clip_menu_freezes_the_track_and_back_to_midi_restores_it() {
+    let (mut harness, [a, _]) = midi_window();
+    let (clip_name, clip_start) = {
+        let clip = &controller(&harness).project().track(a).unwrap().clips[0];
+        (clip.name.clone(), clip.start())
+    };
+    let clip_text = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .find(|(text, _)| text.contains(&clip_name))
+        .expect("the clip shows its name");
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            clip_text.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_exact(&mut harness, "Freeze track to audio");
+    wait_renders(&mut harness);
+    frames(&mut harness, 2);
+    let track = controller(&harness).project().track(a).unwrap().clone();
+    assert!(controller(&harness).is_frozen(a));
+    assert_eq!(track.clips.len(), 1);
+    assert_eq!(track.clips[0].start(), clip_start, "the same place");
+    assert!(matches!(
+        track.clips[0].content,
+        sounder_model::TimelineContent::Audio(_)
+    ));
+    let name = format!("{} {}", track.id, track.name);
+    let header = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .find(|(text, _)| *text == name)
+        .expect("the header shows the track name");
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            header.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_exact(&mut harness, "Back to MIDI…");
+    click_exact(&mut harness, "Back to MIDI");
+    frames(&mut harness, 2);
+    assert!(!controller(&harness).is_frozen(a));
+    let track = controller(&harness).project().track(a).unwrap();
+    assert!(track.is_midi());
+    assert!(matches!(
+        track.clips[0].content,
+        sounder_model::TimelineContent::Midi(_)
+    ));
 }
 
 /// D91: Edit → "Freeze all MIDI tracks" freezes each MIDI track, and the

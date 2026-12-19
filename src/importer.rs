@@ -62,6 +62,9 @@ pub enum ImportKind {
         /// The scene index, the loop and the MIDI slot that the audio
         /// replaces, or `None` for the timeline.
         slot: Option<(usize, bool, SlotTemplate)>,
+        /// The places of the MIDI clips on the timeline: each gets one audio
+        /// clip. Empty for one clip from the start (a bounce).
+        regions: Vec<crate::controller::RenderRegion>,
     },
     /// Put the audio into all clips and slots of the file: a project load.
     /// The clips have placeholder audio and the settings from the project file.

@@ -709,7 +709,9 @@ async fn an_agent_freezes_and_unfreezes_a_midi_track() {
 
     let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
     let track = track["track"].as_u64().unwrap();
-    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    // A clip at bar 3: the frozen audio clip starts there too, with no
+    // audio over bars 1 and 2.
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 3 })).await;
     ok(
         &client,
         "notes_write",
@@ -727,10 +729,30 @@ async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     }
     assert_eq!(info["tracks"][0]["frozen"], json!(true), "{info}");
     assert_eq!(info["tracks"][0]["kind"], json!("audio"), "{info}");
+    let clips = info["tracks"][0]["clips"].as_array().unwrap();
+    assert_eq!(clips.len(), 1, "{info}");
+    assert_eq!(clips[0]["start_beat"], json!(8.0), "{info}");
+    let length = clips[0]["length_beats"].as_f64().unwrap();
+    assert!(
+        (4.0..12.0).contains(&length),
+        "the clip and its tail: {length}"
+    );
     ok(&client, "track_unfreeze", json!({ "track": track })).await;
     let info = ok(&client, "project_info", json!({})).await;
     assert_eq!(info["tracks"][0]["frozen"], json!(false), "{info}");
     assert_eq!(info["tracks"][0]["kind"], json!("midi"), "{info}");
+    // "freeze_all" freezes each MIDI track with clips.
+    ok(&client, "freeze_all", json!({})).await;
+    let mut info = ok(&client, "project_info", json!({})).await;
+    for _ in 0..600 {
+        if info["rendering"] == json!(false) && info["tracks"][0]["kind"] == json!("audio") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        info = ok(&client, "project_info", json!({})).await;
+    }
+    assert_eq!(info["tracks"][0]["frozen"], json!(true), "{info}");
+    ok(&client, "track_unfreeze", json!({ "track": track })).await;
     // A track without clips has nothing to freeze.
     let empty = ok(&client, "track_add", json!({ "kind": "midi" })).await;
     let wrong = fails(&client, "track_freeze", json!({ "track": empty["track"] })).await;

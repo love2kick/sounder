@@ -1190,6 +1190,9 @@ fn slot_menu(
             "MIDI learn: launch this slot",
             actions,
         );
+        if matches!(slot.clip, sounder_model::SlotClip::Midi(_)) {
+            super::menus::freeze_clip_item(ui, controller, track, actions);
+        }
         if let Some(audio) = slot.clip.audio() {
             let on = audio.warp.is_none();
             let text = if on { "Warp on" } else { "Warp off" };
