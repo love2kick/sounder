@@ -139,6 +139,15 @@ tokio = { workspace = true, features = ["rt", "macros", "process"] }
 [lints]
 workspace = true
 
+# Debug builds keep only file and line tables: backtraces still name the
+# place, and the test binaries are much smaller (with full debug info one
+# test binary was 860 MB). The dependencies get no debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The profile of the release packages: `cargo build --profile dist`.
 # Thin LTO and one codegen unit make a faster and smaller program; the build takes longer.
 [profile.dist]
