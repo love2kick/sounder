@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sounder_core::time::TimeSignature;
-use sounder_engine::{Command, LoopRange};
+use sounder_engine::{Command, EngineSettings, LoopRange};
 use sounder_io::import::ImportOptions;
 use sounder_model::{
     ClipModel, LoadedProject, Project, ProjectFile, SlotClip, TimelineContent, TransportFile,
@@ -724,12 +724,24 @@ impl Controller {
         request: ExportRequest,
         progress: Arc<ExportProgress>,
     ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
-        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         // The export plugins start from the current plugin states.
         self.store_plugin_states();
         let project = self.project.clone();
-        let plugins = self.plugins.catalog().clone();
         let settings = self.settings;
+        self.export_task_of(project, settings, request, progress)
+    }
+
+    /// Give an export of `project` (for example a copy with changes for an
+    /// agent) with the transport `settings` as a task for a worker thread.
+    pub fn export_task_of(
+        &self,
+        project: Project,
+        settings: EngineSettings,
+        request: ExportRequest,
+        progress: Arc<ExportProgress>,
+    ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
+        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        let plugins = self.plugins.catalog().clone();
         let options = self.importer.options(rate);
         move || {
             project_io::export(

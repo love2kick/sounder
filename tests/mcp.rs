@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine;
 use rmcp::ClientHandler;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest,
@@ -237,6 +238,69 @@ async fn agent_makes_renders_and_hears_a_song() {
     );
     let file = PathBuf::from(render["files"][0]["file"].as_str().unwrap());
     assert!(file.starts_with(home.join("data")), "{}", file.display());
+
+    // The hearing aids: numbers over time, stems and two PNG pictures.
+    let result = call(
+        &client,
+        "render",
+        json!({ "range": "1-1", "tail_seconds": 0, "detail": true, "images": true,
+                "stems": true, "image_width": 800, "image_height": 400 }),
+    )
+    .await;
+    assert_ne!(result.is_error, Some(true), "{}", text(&result));
+    let pictures: Vec<Vec<u8>> = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_image())
+        .map(|image| {
+            assert_eq!(image.mime_type, "image/png");
+            base64::engine::general_purpose::STANDARD
+                .decode(&image.data)
+                .expect("base64 data")
+        })
+        .collect();
+    assert_eq!(pictures.len(), 2);
+    for png in &pictures {
+        let reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .expect("a PNG file");
+        assert_eq!((reader.info().width, reader.info().height), (800, 400));
+    }
+    let hearing: Value = serde_json::from_str(&text(&result)).unwrap();
+    assert_eq!(hearing["detail"]["bars"][0]["bar"], json!(1), "{hearing}");
+    assert_eq!(
+        hearing["detail"]["third_octaves"].as_array().unwrap().len(),
+        31
+    );
+    assert_eq!(hearing["pictures"].as_array().unwrap().len(), 2);
+    let stems = hearing["stems"]["stems"].as_array().unwrap();
+    assert_eq!(stems.len(), 2, "{hearing}");
+    let shares: f64 = stems
+        .iter()
+        .map(|s| s["share_percent"].as_f64().unwrap())
+        .sum();
+    assert!((shares - 100.0).abs() < 0.5, "{hearing}");
+
+    // The song map and an A/B of the last edit.
+    let map = call(&client, "arrangement_map", json!({ "range": "1-1" })).await;
+    assert_ne!(map.is_error, Some(true), "{}", text(&map));
+    assert_eq!(
+        map.content
+            .iter()
+            .filter(|c| c.as_image().is_some())
+            .count(),
+        1
+    );
+    let table: Value = serde_json::from_str(&text(&map)).unwrap();
+    assert_eq!(table["bars"][0]["bar"], json!(1), "{table}");
+    let diff = ok(
+        &client,
+        "render_diff",
+        json!({ "range": "1-1", "undo_steps": 1 }),
+    )
+    .await;
+    assert!(diff["difference"]["loudness_lu"].is_number(), "{diff}");
+    assert!(diff["summary"].is_string(), "{diff}");
 
     // The console gives its printed answer.
     let tracks = ok(&client, "console", json!({ "line": "tracks" })).await;

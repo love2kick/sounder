@@ -184,12 +184,18 @@ impl TruePeak {
 
     /// Give the largest absolute value of the sample and the interpolated samples before it.
     fn process(&mut self, sample: f32, phases: &[[f32; PHASE_TAPS]; OVERSAMPLING]) -> f32 {
+        sample.abs().max(self.interpolate(sample, phases))
+    }
+
+    /// Add a sample and give the largest absolute value of the interpolated
+    /// samples, about [`TRUE_PEAK_DELAY`] frames before it.
+    fn interpolate(&mut self, sample: f32, phases: &[[f32; PHASE_TAPS]; OVERSAMPLING]) -> f32 {
         self.position = (self.position + 1) % PHASE_TAPS;
         self.history[self.position] = sample;
         self.history[self.position + PHASE_TAPS] = sample;
         // The newest sample is last in the window.
         let window = &self.history[self.position + 1..=self.position + PHASE_TAPS];
-        let mut peak = sample.abs();
+        let mut peak = 0.0_f32;
         for taps in phases {
             let value: f32 = taps.iter().rev().zip(window).map(|(t, x)| t * x).sum();
             peak = peak.max(value.abs());
@@ -228,10 +234,50 @@ impl StereoTruePeak {
         left.max(self.peaks[1].process(right, &self.phases))
     }
 
+    /// Give the largest interpolated value of both channels, about
+    /// [`TRUE_PEAK_DELAY`] frames before the newest frame. The newest samples
+    /// themselves do not count.
+    fn interpolate(&mut self, left: f32, right: f32) -> f32 {
+        let left = self.peaks[0].interpolate(left, &self.phases);
+        left.max(self.peaks[1].interpolate(right, &self.phases))
+    }
+
     /// Forget the history.
     pub(crate) fn reset(&mut self) {
         self.peaks = [TruePeak::new(); 2];
     }
+}
+
+/// Give the true peak of each part of `window` frames of a stereo signal, as
+/// a linear gain. The last part can be shorter. For the analysis of a
+/// rendered file: it allocates.
+pub fn true_peak_windows(left: &[f32], right: &[f32], window: usize) -> Vec<f32> {
+    let window = window.max(1);
+    let frames = left.len().min(right.len());
+    let mut detector = StereoTruePeak::new();
+    let mut peaks = vec![0.0_f32; frames.div_ceil(window)];
+    // The detector gives the peak of the frames TRUE_PEAK_DELAY before the
+    // newest frame: run it that far after the end.
+    for i in 0..frames + TRUE_PEAK_DELAY {
+        let (l, r) = if i < frames {
+            (left[i], right[i])
+        } else {
+            (0.0, 0.0)
+        };
+        // The samples count at their own frame, the values between them
+        // at the frame of the middle of the filter.
+        if let Some(slot) = peaks.get_mut(i / window) {
+            *slot = slot.max(l.abs().max(r.abs()));
+        }
+        let between = detector.interpolate(l, r);
+        // An impulse gives its two largest values 5 and 6 frames later.
+        if let Some(at) = i.checked_sub(TRUE_PEAK_DELAY - 1)
+            && let Some(slot) = peaks.get_mut(at / window)
+        {
+            *slot = slot.max(between);
+        }
+    }
+    peaks
 }
 
 /// Give the polyphase taps of the 4 times interpolation filter: a windowed
@@ -445,6 +491,25 @@ mod tests {
     use std::f32::consts::TAU;
 
     use super::*;
+
+    #[test]
+    fn true_peak_windows_find_the_loud_part() {
+        let rate = 48_000.0_f32;
+        // A quiet sine, then a sine at a quarter of the rate with its samples
+        // at +-0.5 and its true peak at 0.707, then silence.
+        let mut left = vec![0.0_f32; 40_000];
+        for (i, x) in left[..10_000].iter_mut().enumerate() {
+            *x = 0.1 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate).sin();
+        }
+        for (i, x) in left[12_000..18_000].iter_mut().enumerate() {
+            *x = 0.707 * (std::f32::consts::PI / 2.0 * i as f32 + std::f32::consts::PI / 4.0).sin();
+        }
+        let peaks = true_peak_windows(&left, &left, 10_000);
+        assert_eq!(peaks.len(), 4);
+        assert!((peaks[0] - 0.1).abs() < 0.01, "{peaks:?}");
+        assert!((peaks[1] - 0.707).abs() < 0.02, "{peaks:?}");
+        assert!(peaks[2] < 1e-6 && peaks[3] < 1e-6, "{peaks:?}");
+    }
     use crate::analysis::integrated_loudness;
 
     const RATE: f32 = 48_000.0;

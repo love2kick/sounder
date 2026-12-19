@@ -1,0 +1,756 @@
+//! The worker tools of the hearing aids: `render` with stems, numbers over
+//! time and pictures, `analyze_file`, `render_diff` and `arrangement_map`.
+//!
+//! Each function runs on the controller thread only to read the project and
+//! to make copies: it gives a [`Task`] for a worker thread with a low
+//! priority. The project of the person never changes: stems, A/B states and
+//! bypassed devices are offline copies. [`finish`] writes the pictures into
+//! the agent folder and makes the answer.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use sounder_engine::{DeviceId, TrackId};
+use sounder_io::export::{FileType, WavFormat};
+use sounder_io::import::ImportOptions;
+
+use super::Answer;
+use super::agent::{
+    AGENT_FOLDER, MAX_RENDER_FILES, MAX_TAIL_SECONDS, RENDER_FOLDER, check_render_length,
+    remove_old_files, unix_seconds,
+};
+use super::analysis::{self, Analysis};
+use super::hearing::{self, Activity, BarClock, Hearing};
+use super::paths::agent_dir;
+use super::tools::{AnalyzeArgs, MapArgs, RenderArgs, RenderContent, RenderDiffArgs};
+use crate::audio_edit::merge_midi;
+use crate::controller::{Controller, Stem};
+use crate::project_io::{
+    EXPORT_RATE, ExportContent, ExportProgress, ExportRange, ExportRequest, ExportSummary,
+    range_ticks,
+};
+use sounder_model::TimelineContent;
+
+/// The pictures of an answer: a short name and the PNG file data.
+pub type Pictures = Vec<(String, Vec<u8>)>;
+
+/// A tool that runs on a worker thread and gives JSON and pictures.
+pub type Task = Box<dyn FnOnce() -> Result<(Value, Pictures), String> + Send>;
+
+/// An export that runs on a worker thread.
+type Export = Box<dyn FnOnce() -> Result<ExportSummary, String> + Send>;
+
+/// The folder for the pictures in the agent folder.
+const PICTURE_FOLDER: &str = "Pictures";
+/// The folder for the stems in the agent folder.
+const STEM_FOLDER: &str = "Stems";
+/// The most pictures that stay in the picture folder.
+const MAX_PICTURES: usize = 20;
+/// The default and the limits of the picture size in pixels.
+const WIDTH: (u32, u32, u32) = (1_200, 400, 2_400);
+const HEIGHT: (u32, u32, u32) = (520, 240, 1_400);
+
+/// Give a new number for the files of one call.
+fn next_call() -> usize {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    CALLS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Give the agent folder of the project (or of Sounder for a new project).
+pub fn agent_folder(c: &Controller) -> PathBuf {
+    match c.project_path().and_then(Path::parent) {
+        Some(folder) => folder.join(AGENT_FOLDER),
+        None => agent_dir(),
+    }
+}
+
+/// Give a folder in the agent folder, made if it is missing.
+fn folder(c: &Controller, name: &str) -> Result<PathBuf, String> {
+    let dir = agent_folder(c).join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Read a range text: `all`, `loop` or bars such as `5-8`.
+fn range_of(text: Option<&str>) -> Result<(ExportRange, String), String> {
+    let text = text.unwrap_or("all");
+    let range = ExportRange::parse(text)
+        .ok_or_else(|| format!("`{text}` is not a range. Use all, loop or bars such as 5-8."))?;
+    let name = match range {
+        ExportRange::Arrangement => "all".to_owned(),
+        ExportRange::Loop => "loop".to_owned(),
+        ExportRange::Bars(a, b) => format!("bars {a}-{b}"),
+    };
+    Ok((range, name))
+}
+
+/// Check a tail length in seconds.
+fn tail_of(tail: Option<f64>, default: f64) -> Result<f64, String> {
+    let tail = tail.unwrap_or(default);
+    if (0.0..=MAX_TAIL_SECONDS).contains(&tail) {
+        Ok(tail)
+    } else {
+        Err(format!("The tail must be 0 to {MAX_TAIL_SECONDS} seconds."))
+    }
+}
+
+/// Give the picture size from the input, with the defaults and the limits.
+fn size_of(width: Option<u32>, height: Option<u32>) -> (usize, usize) {
+    let w = width.unwrap_or(WIDTH.0).clamp(WIDTH.1, WIDTH.2);
+    let h = height.unwrap_or(HEIGHT.0).clamp(HEIGHT.1, HEIGHT.2);
+    (w as usize, h as usize)
+}
+
+/// Give the sample rate of the renders.
+fn rate_of(c: &Controller) -> u32 {
+    c.sample_rate().unwrap_or(EXPORT_RATE)
+}
+
+/// Give the bar grid of a render that starts at `start_tick`.
+fn clock_at(c: &Controller, start_tick: f64) -> BarClock {
+    let rate = f64::from(rate_of(c));
+    BarClock::new(
+        c.tempo_timeline(rate),
+        rate,
+        start_tick,
+        &c.project().song().locators,
+    )
+}
+
+/// Give the request of a WAV render of the mix.
+fn request(path: PathBuf, range: ExportRange, tail: f64, content: ExportContent) -> ExportRequest {
+    ExportRequest {
+        path,
+        file_type: FileType::Wav,
+        format: WavFormat::Float32,
+        dither: false,
+        range,
+        tail_seconds: tail,
+        content,
+    }
+}
+
+/// Prepare `render`: the render of the mix or of one track, its analysis,
+/// and on request the stems, the numbers over time and the pictures.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect input or a render that is too long.
+pub fn render(
+    c: &mut Controller,
+    args: RenderArgs,
+    progress: Arc<ExportProgress>,
+) -> Result<Task, String> {
+    let (range, range_name) = range_of(args.range.as_deref())?;
+    let tail = tail_of(args.tail_seconds, 2.0)?;
+    let content = match args.content {
+        RenderContent::Mix => ExportContent::Mix,
+        RenderContent::SessionClips => ExportContent::SessionClips,
+    };
+    let extras = args.stems || args.detail || args.images || args.track.is_some();
+    if content == ExportContent::SessionClips && extras {
+        return Err("`track`, `stems`, `detail` and `images` work with the mix only.".into());
+    }
+    check_render_length(c, range, content, tail)?;
+    let renders = folder(c, RENDER_FOLDER)?;
+    remove_old_files(&renders, "render-", ".wav", MAX_RENDER_FILES - 1);
+    // The plugins of the copies start from the current plugin states.
+    c.store_plugin_states();
+    let settings = *c.settings();
+    let (project, what) = match args.track {
+        Some(n) => (
+            c.stem_project(Stem::Track(TrackId(n)))
+                .ok_or_else(|| format!("Track {n} does not exist."))?,
+            format!("track {n}"),
+        ),
+        None => (c.project().clone(), "mix".to_owned()),
+    };
+    let path = renders.join(format!("render-{}-{}.wav", unix_seconds(), next_call()));
+    let main: Export = Box::new(c.export_task_of(
+        project,
+        settings,
+        request(path, range, tail, content),
+        progress,
+    ));
+    let stems = if args.stems {
+        stem_exports(c, range, tail)?
+    } else {
+        Vec::new()
+    };
+    let options = c.import_options(rate_of(c));
+    let clock = clock_at(c, range_ticks(c.project(), c.settings(), range).0);
+    let (width, height) = size_of(args.image_width, args.image_height);
+    let (detail, images) = (args.detail, args.images);
+    Ok(Box::new(move || {
+        let summary = main()?;
+        let files: Vec<Value> = summary
+            .files
+            .iter()
+            .map(|file| match analysis::analyze_file(file, &options) {
+                Ok(a) => json!({ "file": file, "analysis": a }),
+                Err(e) => json!({ "file": file, "error": e }),
+            })
+            .collect();
+        let mut value = json!({ "seconds": summary.seconds, "files": files });
+        let mut pictures = Pictures::new();
+        if (detail || images)
+            && let Some(file) = summary.files.first()
+        {
+            let buffer = analysis::read_file(file, &options)?;
+            let hearing = hearing::listen(&buffer, clock);
+            if detail {
+                value["detail"] = json!(hearing.detail);
+            }
+            if images {
+                pictures.extend(pictures_of(&hearing, width, height, &what, &range_name)?);
+            }
+        }
+        if !stems.is_empty() {
+            value["stems"] = stems_answer(stems, &options)?;
+        }
+        Ok((value, pictures))
+    }))
+}
+
+/// Give the spectrogram and the loudness picture of a hearing.
+fn pictures_of(
+    hearing: &Hearing,
+    width: usize,
+    height: usize,
+    what: &str,
+    range: &str,
+) -> Result<Pictures, String> {
+    Ok(vec![
+        (
+            "spectrogram".to_owned(),
+            hearing
+                .spectrogram(width, height, &format!("Spectrogram - {what} - {range}"))
+                .png()?,
+        ),
+        (
+            "loudness".to_owned(),
+            hearing
+                .loudness_picture(
+                    width,
+                    height,
+                    &format!("Waveform and loudness - {what} - {range}"),
+                )
+                .png()?,
+        ),
+    ])
+}
+
+/// Give the exports of all stems of the project, in the stem folder. The
+/// stem files of the last call go away first.
+fn stem_exports(
+    c: &mut Controller,
+    range: ExportRange,
+    tail: f64,
+) -> Result<Vec<(String, Export)>, String> {
+    let dir = folder(c, STEM_FOLDER)?;
+    let stems = c.stems();
+    // The stems of the last calls go away. A call at the same time (two
+    // agents) keeps its own files: they have the number of the call.
+    remove_old_files(&dir, "stem-", ".wav", stems.len());
+    let call = next_call();
+    let settings = *c.settings();
+    let mut exports = Vec::new();
+    for (i, (name, stem)) in stems.into_iter().enumerate() {
+        let Some(project) = c.stem_project(stem) else {
+            continue;
+        };
+        let path = dir.join(format!("stem-{call}-{:02}.wav", i + 1));
+        let export: Export = Box::new(c.export_task_of(
+            project,
+            settings,
+            request(path, range, tail, ExportContent::Mix),
+            Arc::default(),
+        ));
+        exports.push((name, export));
+    }
+    Ok(exports)
+}
+
+/// Run exports on a few threads at the same time. Give the results in the
+/// order of the input.
+fn run_exports(exports: Vec<(String, Export)>) -> Vec<(String, Result<ExportSummary, String>)> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get() / 2)
+        .clamp(1, 4);
+    let queue = Mutex::new(exports.into_iter().enumerate().collect::<Vec<_>>());
+    let results = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            // The threads inherit the low priority of the agent thread.
+            scope.spawn(|| {
+                loop {
+                    let job = queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .pop();
+                    let Some((index, (name, export))) = job else {
+                        break;
+                    };
+                    let result = export();
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((index, name, result));
+                }
+            });
+        }
+    });
+    let mut results = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    results.sort_by_key(|(index, ..)| *index);
+    results
+        .into_iter()
+        .map(|(_, name, result)| (name, result))
+        .collect()
+}
+
+/// Render the stems and give their numbers and a table.
+fn stems_answer(stems: Vec<(String, Export)>, options: &ImportOptions) -> Result<Value, String> {
+    let mut rows = Vec::new();
+    for (name, summary) in run_exports(stems) {
+        let summary = summary?;
+        let Some(file) = summary.files.into_iter().next() else {
+            continue;
+        };
+        let buffer = analysis::read_file(&file, options)?;
+        let energy: f64 = (0..buffer.channel_count())
+            .filter_map(|ch| buffer.channel(ch))
+            .flat_map(|samples| samples.iter())
+            .map(|x| f64::from(*x) * f64::from(*x))
+            .sum();
+        rows.push((name, file, analysis::analyze(&buffer), energy));
+    }
+    let total: f64 = rows.iter().map(|r| r.3).sum();
+    let mut table = String::from("stem | LUFS | share of the mix | peak dBFS | strongest band\n");
+    let stems: Vec<Value> = rows
+        .iter()
+        .map(|(name, file, a, energy)| {
+            let share = if total > 0.0 {
+                (1_000.0 * energy / total).round() / 10.0
+            } else {
+                0.0
+            };
+            let strongest = a
+                .bands
+                .iter()
+                .max_by(|x, y| x.percent.total_cmp(&y.percent))
+                .map_or(String::new(), |b| format!("{} ({}%)", b.band, b.percent));
+            table.push_str(&format!(
+                "{name} | {} | {share}% | {} | {strongest}\n",
+                a.loudness_lufs, a.peak_dbfs
+            ));
+            json!({
+                "name": name,
+                "file": file,
+                "share_percent": share,
+                "loudness_lufs": a.loudness_lufs,
+                "peak_dbfs": a.peak_dbfs,
+                "true_peak_dbtp": a.true_peak_dbtp,
+                "bands": a.bands,
+                "pitch_note": a.pitch_note,
+                "stereo_correlation": a.stereo_correlation,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "note": "Each stem is one track (after its devices, volume and sends) or one return \
+                 track, without the master effects. The share is the share of the signal \
+                 energy: low sounds (kick, bass) have much energy. The shares add up to 100 %.",
+        "table": table,
+        "stems": stems,
+    }))
+}
+
+/// Prepare `analyze_file` for a file in an allowed folder.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect input.
+pub fn analyze(c: &Controller, path: PathBuf, args: &AnalyzeArgs) -> Result<Task, String> {
+    let options = c.import_options(rate_of(c));
+    let start_bar = args.start_bar.unwrap_or(1).max(1);
+    if start_bar > sounder_model::MAX_BARS {
+        return Err(format!("Bars must be {} or less.", sounder_model::MAX_BARS));
+    }
+    let timeline = c.tempo_timeline(f64::from(rate_of(c)));
+    let clock = clock_at(c, timeline.bar_tick(start_bar));
+    let (width, height) = size_of(args.image_width, args.image_height);
+    let (detail, images) = (args.detail, args.images);
+    Ok(Box::new(move || {
+        let buffer = analysis::read_file(&path, &options)?;
+        let mut value = json!(analysis::analyze(&buffer));
+        let mut pictures = Pictures::new();
+        if detail || images {
+            let hearing = hearing::listen(&buffer, clock);
+            if detail {
+                value["detail"] = json!(hearing.detail);
+            }
+            if images {
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                pictures.extend(pictures_of(&hearing, width, height, &name, "file")?);
+            }
+        }
+        Ok((value, pictures))
+    }))
+}
+
+/// Prepare `render_diff`: two renders of the same range, now and in the
+/// other state, and their difference.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect input.
+pub fn render_diff(c: &mut Controller, args: RenderDiffArgs) -> Result<Task, String> {
+    let (range, range_name) = range_of(args.range.as_deref())?;
+    let tail = tail_of(args.tail_seconds, 0.0)?;
+    check_render_length(c, range, ExportContent::Mix, tail)?;
+    c.store_plugin_states();
+    let (other, other_settings, compared) = match (args.undo_steps, args.bypass_device) {
+        (Some(steps), None) => {
+            let (project, settings, label) = c.project_back(steps as usize).ok_or_else(|| {
+                format!(
+                    "The undo history has {} steps: give `undo_steps` from 1 to that number.",
+                    c.history_depth()
+                )
+            })?;
+            (
+                project,
+                settings,
+                format!("{steps} undo steps back (before `{label}`)"),
+            )
+        }
+        (None, Some(id)) => {
+            let mut project = c.project().clone();
+            let device = project
+                .device_mut(DeviceId(id))
+                .ok_or_else(|| format!("Device {id} does not exist."))?;
+            device.bypass = !device.bypass;
+            let state = if device.bypass { "bypassed" } else { "on" };
+            (project, *c.settings(), format!("device {id} {state}"))
+        }
+        _ => return Err("Give `undo_steps` or `bypass_device` (one of them).".into()),
+    };
+    let renders = folder(c, RENDER_FOLDER)?;
+    remove_old_files(&renders, "diff-", ".wav", 4);
+    let call = next_call();
+    let now: Export = Box::new(c.export_task_of(
+        c.project().clone(),
+        *c.settings(),
+        request(
+            renders.join(format!("diff-{call}-now.wav")),
+            range,
+            tail,
+            ExportContent::Mix,
+        ),
+        Arc::default(),
+    ));
+    let before: Export = Box::new(c.export_task_of(
+        other,
+        other_settings,
+        request(
+            renders.join(format!("diff-{call}-other.wav")),
+            range,
+            tail,
+            ExportContent::Mix,
+        ),
+        Arc::default(),
+    ));
+    let options = c.import_options(rate_of(c));
+    let start = range_ticks(c.project(), c.settings(), range).0;
+    let (clock_now, clock_other) = (clock_at(c, start), clock_at(c, start));
+    Ok(Box::new(move || {
+        let listen = |export: Export, clock: BarClock| -> Result<(Analysis, Hearing), String> {
+            let summary = export()?;
+            let file = summary.files.first().ok_or("The render gave no file.")?;
+            let buffer = analysis::read_file(file, &options)?;
+            Ok((analysis::analyze(&buffer), hearing::listen(&buffer, clock)))
+        };
+        let (a_now, h_now) = listen(now, clock_now)?;
+        let (a_other, h_other) = listen(before, clock_other)?;
+        Ok((
+            diff_answer(&a_now, &h_now, &a_other, &h_other, &compared, &range_name),
+            Vec::new(),
+        ))
+    }))
+}
+
+/// Give the difference of two renders: now minus the other state.
+fn diff_answer(
+    a_now: &Analysis,
+    h_now: &Hearing,
+    a_other: &Analysis,
+    h_other: &Hearing,
+    compared: &str,
+    range: &str,
+) -> Value {
+    let d = |x: f64, y: f64| (10.0 * (x - y)).round() / 10.0;
+    let levels = |a: &Analysis| {
+        json!({
+            "loudness_lufs": a.loudness_lufs,
+            "true_peak_dbtp": a.true_peak_dbtp,
+            "peak_dbfs": a.peak_dbfs,
+            "rms_dbfs": a.rms_dbfs,
+        })
+    };
+    let bands: Vec<Value> = h_now
+        .detail
+        .bands_db
+        .iter()
+        .zip(&h_other.detail.bands_db)
+        .map(|(n, o)| json!({ "band": n.band, "db": d(n.db, o.db) }))
+        .collect();
+    let thirds: Vec<(f64, f64)> = h_now
+        .detail
+        .third_octaves
+        .iter()
+        .zip(&h_other.detail.third_octaves)
+        // Bands that are silent in both states do not count.
+        .filter(|(n, o)| n.db > -90.0 || o.db > -90.0)
+        .map(|(n, o)| (n.hz, d(n.db, o.db)))
+        .collect();
+    let loudness = d(a_now.loudness_lufs, a_other.loudness_lufs);
+    let mut largest = thirds.clone();
+    largest.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    let changes: Vec<String> = largest
+        .iter()
+        .take(3)
+        .filter(|(_, db)| db.abs() >= 0.5)
+        .map(|(hz, db)| format!("{db:+} dB at {}", hz_text(*hz)))
+        .collect();
+    let summary = if loudness.abs() < 0.1 && changes.is_empty() {
+        "No audible difference: the loudness and all bands are within 0.5 dB.".to_owned()
+    } else {
+        let level = if loudness.abs() < 0.1 {
+            "The same loudness.".to_owned()
+        } else if loudness > 0.0 {
+            format!("Louder by {loudness} LU.")
+        } else {
+            format!("Quieter by {} LU.", -loudness)
+        };
+        if changes.is_empty() {
+            level
+        } else {
+            format!("{level} The largest changes: {}.", changes.join(", "))
+        }
+    };
+    json!({
+        "compared": format!("now minus the project {compared}"),
+        "range": range,
+        "summary": summary,
+        "now": levels(a_now),
+        "other": levels(a_other),
+        "difference": {
+            "loudness_lu": loudness,
+            "true_peak_db": d(a_now.true_peak_dbtp, a_other.true_peak_dbtp),
+            "peak_db": d(a_now.peak_dbfs, a_other.peak_dbfs),
+            "rms_db": d(a_now.rms_dbfs, a_other.rms_dbfs),
+            "bands_db": bands,
+            "third_octaves_db": thirds
+                .iter()
+                .map(|(hz, db)| json!({ "hz": hz, "db": db }))
+                .collect::<Vec<_>>(),
+        },
+    })
+}
+
+/// Give a frequency for people, for example `63 Hz` or `2.5 kHz`.
+fn hz_text(hz: f64) -> String {
+    if hz >= 1_000.0 {
+        format!("{} kHz", (hz / 100.0).round() / 10.0)
+    } else {
+        format!("{hz} Hz")
+    }
+}
+
+/// Prepare `arrangement_map`: the tracks that play in each bar from the
+/// project, and the loudness and the transients of each bar from a render.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect input or a render that is too long.
+pub fn arrangement_map(
+    c: &mut Controller,
+    args: MapArgs,
+    progress: Arc<ExportProgress>,
+) -> Result<Task, String> {
+    let (range, range_name) = range_of(args.range.as_deref())?;
+    check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    let (start, end) = range_ticks(c.project(), c.settings(), range);
+    if end <= start {
+        return Err("The range is empty: the arrangement has no clips.".into());
+    }
+    let tempo = c.settings().tempo;
+    let timeline = c.tempo_timeline(f64::from(rate_of(c)));
+    // The bars of the range in ticks.
+    let mut bars = Vec::new();
+    let mut bar = timeline.position(start).bar;
+    while timeline.bar_tick(bar) < end && bars.len() < 10_000 {
+        bars.push((bar, timeline.bar_tick(bar), timeline.bar_tick(bar + 1)));
+        bar += 1;
+    }
+    let tracks: Vec<(String, Vec<Activity>)> = c
+        .project()
+        .tracks()
+        .iter()
+        .filter(|t| !t.clips.is_empty())
+        .map(|t| {
+            let name = if t.channel.mute {
+                format!("{} (muted)", t.name)
+            } else {
+                t.name.clone()
+            };
+            // All notes of the range as they play, in ticks from the range start.
+            let played = merge_midi(&t.clips, start, end, tempo);
+            let activity = bars
+                .iter()
+                .map(|(_, from, to)| {
+                    let (from_rel, to_rel) = (from - start, to - start);
+                    let notes = played
+                        .notes()
+                        .iter()
+                        .filter(|n| n.start >= from_rel && n.start < to_rel)
+                        .count();
+                    let held = played
+                        .notes()
+                        .iter()
+                        .any(|n| n.start < from_rel && n.start + n.length > from_rel);
+                    let audio = t.clips.iter().any(|clip| {
+                        matches!(clip.content, TimelineContent::Audio(_))
+                            && clip.start() < *to
+                            && clip.end(tempo) > *from
+                    });
+                    if notes > 0 {
+                        Activity::Notes(notes)
+                    } else if audio {
+                        Activity::Audio
+                    } else if held {
+                        Activity::Held
+                    } else {
+                        Activity::Rest
+                    }
+                })
+                .collect();
+            (name, activity)
+        })
+        .collect();
+    c.store_plugin_states();
+    let renders = folder(c, RENDER_FOLDER)?;
+    remove_old_files(&renders, "map-", ".wav", 2);
+    let call = next_call();
+    let export: Export = Box::new(c.export_task_of(
+        c.project().clone(),
+        *c.settings(),
+        request(
+            renders.join(format!("map-{call}.wav")),
+            range,
+            0.0,
+            ExportContent::Mix,
+        ),
+        progress,
+    ));
+    let options = c.import_options(rate_of(c));
+    let clock = clock_at(c, start);
+    let image = args.image.unwrap_or(true);
+    let (width, _) = size_of(args.image_width, None);
+    Ok(Box::new(move || {
+        let summary = export()?;
+        let file = summary.files.first().ok_or("The render gave no file.")?;
+        let buffer = analysis::read_file(file, &options)?;
+        let hearing = hearing::listen(&buffer, clock);
+        let numbers = &hearing.detail.bars;
+        let mut table = String::from("bar | section | LUFS | transients | notes | tracks\n");
+        let rows: Vec<Value> = numbers
+            .iter()
+            .map(|n| {
+                let index = bars.iter().position(|(b, ..)| *b == n.bar);
+                let playing: Vec<&str> = tracks
+                    .iter()
+                    .filter(|(_, a)| index.is_some_and(|i| a[i] != Activity::Rest))
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                let notes: usize = tracks
+                    .iter()
+                    .filter_map(|(_, a)| match index.map(|i| a[i]) {
+                        Some(Activity::Notes(k)) => Some(k),
+                        _ => None,
+                    })
+                    .sum();
+                table.push_str(&format!(
+                    "{} | {} | {} | {} | {} | {}\n",
+                    n.bar,
+                    n.section.as_deref().unwrap_or("-"),
+                    n.loudness_lufs,
+                    n.onsets,
+                    notes,
+                    playing.join(", ")
+                ));
+                json!({
+                    "bar": n.bar,
+                    "section": n.section,
+                    "loudness_lufs": n.loudness_lufs,
+                    "transients": n.onsets,
+                    "notes": notes,
+                    "tracks": playing,
+                })
+            })
+            .collect();
+        let value = json!({ "range": range_name, "table": table, "bars": rows });
+        let mut pictures = Pictures::new();
+        if image {
+            pictures.push((
+                "map".to_owned(),
+                hearing::map_picture(&tracks, numbers, width, &format!("Song map - {range_name}"))
+                    .png()?,
+            ));
+        }
+        Ok((value, pictures))
+    }))
+}
+
+/// Make the answer of a worker tool: write the pictures into the picture
+/// folder `dir`, add their files to the JSON, and attach them.
+pub fn finish(result: Result<(Value, Pictures), String>, dir: &Path) -> Answer {
+    let (mut value, pictures) = match result {
+        Ok(done) => done,
+        Err(message) => return Answer::Error(message),
+    };
+    if pictures.is_empty() {
+        return Answer::Json(value);
+    }
+    let mut files = Vec::new();
+    if std::fs::create_dir_all(dir).is_ok() {
+        remove_old_files(
+            dir,
+            "picture-",
+            ".png",
+            MAX_PICTURES.saturating_sub(pictures.len()),
+        );
+        let time = unix_seconds();
+        for (k, (name, png)) in pictures.iter().enumerate() {
+            let path = dir.join(format!("picture-{time}-{k}-{name}.png"));
+            match std::fs::write(&path, png) {
+                Ok(()) => files.push(json!({ "name": name, "file": path })),
+                Err(e) => tracing::warn!("Cannot write {}: {e}", path.display()),
+            }
+        }
+    }
+    if let Value::Object(map) = &mut value {
+        map.insert("pictures".into(), json!(files));
+    }
+    Answer::Pictures(value, pictures.into_iter().map(|(_, png)| png).collect())
+}
+
+/// Give the picture folder of the project.
+pub fn picture_folder(c: &Controller) -> PathBuf {
+    agent_folder(c).join(PICTURE_FOLDER)
+}

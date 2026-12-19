@@ -12,7 +12,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, TrackId};
+use sounder_engine::{
+    ChannelTarget, Command, DeviceId, DeviceKind, EngineSettings, LoopRange, TrackId,
+};
 use sounder_model::{
     AudioInput, AutomationLane, AutomationTarget, ChannelModel, Crossfade, Project, Sidechain,
     SlotClip, SlotModel, TrackModel,
@@ -862,6 +864,142 @@ fn channel_lanes(lanes: &[AutomationLane]) -> Vec<AutomationLane> {
         .filter(|lane| is_channel_lane(lane.target))
         .cloned()
         .collect()
+}
+
+/// One stem: a part of the mix that an agent can render alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stem {
+    /// A track: its signal after its devices, volume, pan and sends.
+    Track(TrackId),
+    /// A return track: its signal from the sends of all tracks.
+    Return(sounder_model::ReturnId),
+}
+
+impl Controller {
+    /// Give the stems of the project with their names: each track that
+    /// plays into the master (not the members of a group) and each return
+    /// track.
+    pub fn stems(&self) -> Vec<(String, Stem)> {
+        let tracks = self.project.tracks();
+        let mut stems: Vec<(String, Stem)> = tracks
+            .iter()
+            .filter(|t| t.routing.output.is_none())
+            .map(|t| (t.name.clone(), Stem::Track(t.id)))
+            .collect();
+        stems.extend(
+            self.project
+                .returns()
+                .iter()
+                .map(|r| (r.name.clone(), Stem::Return(r.id))),
+        );
+        stems
+    }
+
+    /// Give a copy of the project in which only `stem` plays, without the
+    /// master effects, or `None` for an unknown track or return track.
+    pub fn stem_project(&self, stem: Stem) -> Option<Project> {
+        match stem {
+            Stem::Track(id) => self.project.track(id)?,
+            Stem::Return(id) => {
+                self.project.returns().iter().find(|r| r.id == id)?;
+                self.project.tracks().first()?
+            }
+        };
+        Some(stem_project(&self.project, stem))
+    }
+
+    /// Give the project `steps` undo steps back, with the transport settings
+    /// of that state and the label of the oldest edit after it, or `None`
+    /// if the history is shorter.
+    pub fn project_back(&self, steps: usize) -> Option<(Project, EngineSettings, String)> {
+        let (project, label) = self.history.state_back(steps)?;
+        let mut settings = self.settings;
+        let transport = project.transport;
+        settings.tempo = transport.tempo;
+        settings.time_signature = transport.signature;
+        settings.loop_enabled = transport.loop_enabled;
+        if let Some(range) = LoopRange::new(transport.loop_range.0, transport.loop_range.1) {
+            settings.loop_range = range;
+        }
+        Some((project.clone(), settings, label.to_owned()))
+    }
+}
+
+/// Give the project in which only `stem` reaches the master.
+///
+/// The other tracks play into a muted group track (their side-chain taps
+/// still work, see [`render_project`]). Only the sends of the stem reach the
+/// return tracks. The master has no effects and no automation, so the stems
+/// add up to the mix before the master effects.
+fn stem_project(project: &Project, stem: Stem) -> Project {
+    let mut render = project.clone();
+    let others: Vec<TrackId> = render
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|t| Stem::Track(*t) != stem)
+        .collect();
+    let sink = render.add_track("Stem sink");
+    if let Some(track) = render.track_mut(sink) {
+        track.routing.group = true;
+        track.channel.mute = true;
+    }
+    for other in &others {
+        if let Some(channel) = render.channel_mut(ChannelTarget::Track(*other)) {
+            channel.solo = false;
+        }
+        let member = match stem {
+            Stem::Track(id) => render
+                .track(*other)
+                .is_some_and(|t| t.routing.output == Some(id)),
+            Stem::Return(_) => false,
+        };
+        if !member {
+            let _ = render.set_output(*other, Some(sink));
+        }
+        if let Some(track) = render.track_mut(*other) {
+            match stem {
+                Stem::Return(id) => track.sends.retain(|send| send.target == id),
+                Stem::Track(_) if !member => track.sends.clear(),
+                Stem::Track(_) => {}
+            }
+        }
+    }
+    if let Stem::Track(id) = stem {
+        let _ = render.set_output(id, None);
+        if let Some(channel) = render.channel_mut(ChannelTarget::Track(id)) {
+            channel.solo = false;
+            channel.mute = false;
+        }
+    }
+    let returns: Vec<_> = render.returns().iter().map(|r| r.id).collect();
+    for ret in returns {
+        if let Some(channel) = render.channel_mut(ChannelTarget::Return(ret)) {
+            channel.solo = false;
+            if let Stem::Return(id) = stem
+                && id != ret
+            {
+                channel.mute = true;
+            }
+            if Stem::Return(ret) == stem {
+                channel.mute = false;
+            }
+        }
+    }
+    let master: Vec<_> = render
+        .devices(ChannelTarget::Master)
+        .unwrap_or_default()
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    for device in master {
+        render.remove_device(device);
+    }
+    if let Some(channel) = render.channel_mut(ChannelTarget::Master) {
+        *channel = ChannelModel::default();
+    }
+    render.song_mut().master_automation.clear();
+    render
 }
 
 /// Give the project for the render of track `id`: only the signal of the

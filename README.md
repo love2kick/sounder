@@ -898,10 +898,27 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    console line and runs `console_app::execute`. After a call,
    `Controller::squash_history` makes one undo step "Agent: <tool>" from all
    steps of the call.
-3. `render` takes `Controller::export_task` (the same export as the window)
-   and runs it with the analysis (`mcp::analysis`) in a worker thread, so the
-   window does not wait. The loudness is `sounder_dsp::analysis::integrated_loudness`
-   (BS.1770 K-weighting and gates).
+3. `render` takes `Controller::export_task_of` (the same export as the window,
+   on a copy of the project) and runs it with the analysis (`mcp::analysis`)
+   in a worker thread, so the window does not wait. The loudness is
+   `sounder_dsp::analysis::integrated_loudness` (BS.1770 K-weighting and
+   gates). The worker tools (`render`, `render_diff`, `arrangement_map`,
+   `analyze_file`) are in `mcp::ears`: each prepares its copies on the
+   controller thread and gives a task for the worker thread.
+   - `mcp::hearing::listen` makes one pass of 4096-point spectrum frames
+     (hop 1024) over both channels: 31 third-octave levels, 7 band levels,
+     240 log-frequency rows for the spectrogram, the centroid of each bar,
+     and mid, side and cross sums in 3 bands for the width and the mono
+     check. The loudness of each bar comes from K-weighted 100 ms steps. The
+     true-peak places come from `sounder_dsp::loudness::true_peak_windows`.
+     `BarClock` turns a time of the file into bar.beat with the tempo map.
+   - `mcp::pictures` draws the spectrogram, the loudness picture and the
+     song map on an RGB canvas with a built-in 5 × 7 font, and encodes PNG
+     with the `png` crate. `Answer::Pictures` sends them as MCP image content.
+   - Stems: `Controller::stem_project` routes the other tracks into a muted
+     group (their side-chain taps still work), keeps only the sends of the
+     stem and removes the master effects. `render_diff` renders the state of
+     `History::state_back` or a copy with one device bypassed.
 4. `--mcp` moves the standard output to a new file descriptor for the MCP
    messages and puts a pipe in its place (`libc::dup`, `pipe`, `dup2`). A
    thread copies the pipe to the standard error and keeps the lines for the
@@ -1431,7 +1448,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
-| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |

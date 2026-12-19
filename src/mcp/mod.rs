@@ -18,7 +18,10 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod ears;
+pub mod hearing;
 pub mod paths;
+pub mod pictures;
 pub mod server;
 pub mod stdio;
 pub mod tools;
@@ -53,6 +56,8 @@ pub enum Answer {
     Json(Value),
     /// A PNG picture.
     Image(Vec<u8>),
+    /// A JSON result with PNG pictures after it.
+    Pictures(Value, Vec<Vec<u8>>),
     /// An error text for the agent.
     Error(String),
 }

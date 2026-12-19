@@ -103,6 +103,15 @@ impl History {
         Some(step.label)
     }
 
+    /// Give the project `steps` undo steps back (1 is the state before the
+    /// last edit) with the label of the oldest of these edits, or `None` if
+    /// the history is shorter. The history does not change.
+    pub fn state_back(&self, steps: usize) -> Option<(&Project, &str)> {
+        let index = self.undo.len().checked_sub(steps.max(1))?;
+        let step = &self.undo[index];
+        Some((&step.project, step.label.as_str()))
+    }
+
     /// The label of the edit that undo puts back, or `None`.
     pub fn undo_label(&self) -> Option<&str> {
         self.undo.back().map(|step| step.label.as_str())

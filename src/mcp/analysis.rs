@@ -6,6 +6,7 @@
 //! thread.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 use sounder_core::buffer::AudioBuffer;
@@ -100,6 +101,15 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 ///
 /// Gives a message if the file cannot be read.
 pub fn analyze_file(path: &Path, options: &ImportOptions) -> Result<Analysis, String> {
+    read_file(path, options).map(|buffer| analyze(&buffer))
+}
+
+/// Read an audio file into memory for an analysis.
+///
+/// # Errors
+///
+/// Gives a message if the file cannot be read or is too large.
+pub fn read_file(path: &Path, options: &ImportOptions) -> Result<Arc<AudioBuffer>, String> {
     // The analysis holds all samples in memory: check the size before the load.
     let bytes = std::fs::metadata(path)
         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?
@@ -119,7 +129,7 @@ pub fn analyze_file(path: &Path, options: &ImportOptions) -> Result<Analysis, St
     let imported = import_audio_file(path, &options)
         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     match imported.source {
-        ImportedSource::Memory(buffer) => Ok(analyze(&buffer)),
+        ImportedSource::Memory(buffer) => Ok(buffer),
         _ => Err(format!("{} is too long to analyze.", path.display())),
     }
 }

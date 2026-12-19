@@ -3516,8 +3516,10 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
 | `automation_read`, `automation_write` | Read and write automation points. |
 | `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
-| `render` | Render the song, a bar range or the session clips, and analyze the result. Sends progress messages, and stops when the agent cancels the call. |
-| `analyze_file` | Analyze an audio file. |
+| `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
+| `analyze_file` | Analyze an audio file, with the same `detail` and `images` options. `start_bar` gives the bar of the project where the file starts. |
+| `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). |
+| `arrangement_map` | Give the map of the song: for each bar the section, the loudness, the transients, the MIDI notes and the tracks that play, as a table and a picture. |
 | `screenshot` | Give a picture of the window (only with the window). |
 | `ui_find`, `ui_click`, `ui_drag`, `ui_key` | Find widgets by their label, click them, drag from one to another, press keys and type text, like a person (only with the window). |
 | `console` | Run any other console command (see [Console commands](#console-commands)), for example `addscene` or `follow`. |
@@ -3527,6 +3529,27 @@ the true peak in dBTP, the loudness range in LU,
 the clipped samples, the DC offset, the stereo correlation, the share of the
 energy in 7 frequency bands, the transients, the tempo, the main pitch, and
 the start and end of the sound.
+
+An agent cannot hear, so `render` and `analyze_file` give more on request:
+
+- `detail`: the spectrum in 31 third-octave bands (in dB, a full-scale sine
+  is 0 dB), and for each bar the loudness, the peak, the crest factor (small
+  for a dense, limited sound), the spectral centroid (high for a bright
+  sound) and the number of transients. Also the 10 highest true peaks with
+  their place (bar.beat), the stereo width and the correlation under 150 Hz,
+  from 150 Hz to 2 kHz and over 2 kHz, and a mono check of the low end.
+- `images`: two PNG pictures for agents that can see. The spectrogram shows
+  the time to the right and the frequency up (bright is loud). The second
+  picture shows the waveform and the momentary and short-term loudness. Both
+  have the bar numbers and the locators. `image_width` and `image_height`
+  set the size.
+- `stems`: Sounder renders each track that plays into the master and each
+  return track alone, without the master effects, and gives a table: the
+  loudness, the share of the mix in percent, the peak and the strongest band.
+
+These renders use copies of the project: the solo, the mute and the view of
+the person do not change. The renders go to `Agent/Renders` and `Agent/Stems`,
+the pictures to `Agent/Pictures` in the project folder (at most 20 pictures).
 
 The server also gives three resources (the project as JSON, the console
 commands and this guide) and three prompts ("make a drum pattern", "mix

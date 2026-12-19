@@ -2078,6 +2078,35 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-008 Hearing aids for agents
+
+Source: phase 88.
+
+Done by: automatic in part. `agent_makes_renders_and_hears_a_song` (tests/mcp.rs),
+`render_diff_of_a_bypassed_device_gives_its_change_and_keeps_the_project`,
+`the_song_map_names_the_tracks_of_each_bar_and_draws_them`,
+`stems_add_up_and_a_track_render_plays_only_that_track` and the tests of
+`mcp::hearing` check the tools. A person checks that the pictures help an agent.
+
+1. Do steps 1 and 2 of G-002 with a song of at least 16 bars and two locators.
+2. Ask the agent: "Render the song with images and detail, and tell me what you see."
+3. Open the two newest files in `Agent/Pictures` of the project folder.
+4. Ask the agent: "Render the stems and tell me which track is the loudest."
+5. Ask the agent to change the EQ of the bass, then: "Compare the sound with the
+   state before your edit."
+6. Ask the agent for the map of the song.
+
+Expected:
+- Step 3: the spectrogram shows the frequencies up and the time to the right, with the
+  bar numbers and the locator names. The second picture shows the waveform and the
+  loudness curve. The agent describes the parts of the song that the pictures show.
+- Step 4: the agent names the track with the largest share of the mix.
+- Step 5: the agent names the change in dB and the band.
+- Step 6: the agent gives the tracks of each bar and the sections. Nothing in the
+  window changes during steps 2 to 6 (solo, mute, view, play position).
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

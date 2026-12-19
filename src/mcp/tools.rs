@@ -361,6 +361,77 @@ pub struct RenderArgs {
     pub content: RenderContent,
     /// The tail after the range in seconds (0 to 10, default 2).
     pub tail_seconds: Option<f64>,
+    /// Render only this track (its signal after its devices, volume and
+    /// sends, without the master effects) instead of the mix.
+    pub track: Option<u32>,
+    /// Also render each track and each return track alone (a stem) and give
+    /// their analysis and a table: loudness, share of the mix, bands. The
+    /// project does not change (no solo).
+    #[serde(default)]
+    pub stems: bool,
+    /// Also give the fine numbers over time: the 31 third-octave bands, the
+    /// numbers of each bar (loudness, centroid, crest factor, transients),
+    /// the places of the highest true peaks, the stereo width in 3 bands
+    /// and a mono check of the low end.
+    #[serde(default)]
+    pub detail: bool,
+    /// Also give two PNG pictures (the files are in the agent folder): a
+    /// spectrogram and the waveform with the loudness curve, with the bar
+    /// numbers and the locators.
+    #[serde(default)]
+    pub images: bool,
+    /// The width of the pictures in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of the pictures in pixels (240 to 1400, default 520).
+    pub image_height: Option<u32>,
+}
+
+/// The input of `analyze_file`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyzeArgs {
+    /// The path. A relative path is in the project folder (or the agent folder of a new project).
+    pub path: String,
+    /// The bar of the project where the file starts, for the bar numbers (default 1).
+    pub start_bar: Option<u64>,
+    /// Also give the fine numbers over time (see `render`).
+    #[serde(default)]
+    pub detail: bool,
+    /// Also give the spectrogram and the loudness picture (see `render`).
+    #[serde(default)]
+    pub images: bool,
+    /// The width of the pictures in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of the pictures in pixels (240 to 1400, default 520).
+    pub image_height: Option<u32>,
+}
+
+/// The input of `render_diff`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderDiffArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The tail after the range in seconds (0 to 10, default 0).
+    pub tail_seconds: Option<f64>,
+    /// Compare with the project this many undo steps back (1 is the state
+    /// before the last edit).
+    pub undo_steps: Option<u32>,
+    /// Compare with the project with this device bypassed (or on, if it is
+    /// bypassed now).
+    pub bypass_device: Option<u32>,
+}
+
+/// The input of `arrangement_map`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// Also give the map as a PNG picture (default true).
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
 }
 
 /// The input of `screenshot`.
@@ -963,9 +1034,20 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RenderArgs>(
             "render",
-            "Render the project to WAV files in the project folder and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `stems` adds one analysis for each track and return track, `track` renders one track alone. The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
         ),
-        tool::<PathArgs>("analyze_file", "Analyze an audio file like `render` does."),
+        tool::<AnalyzeArgs>(
+            "analyze_file",
+            "Analyze an audio file like `render` does, with the same `detail` and `images` options.",
+        ),
+        tool::<RenderDiffArgs>(
+            "render_diff",
+            "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+        ),
+        tool::<MapArgs>(
+            "arrangement_map",
+            "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change.",
+        ),
         tool::<ScreenshotArgs>(
             "screenshot",
             "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",

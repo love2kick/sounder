@@ -180,6 +180,18 @@ fn tool_result(answer: Answer) -> CallToolResult {
             base64::engine::general_purpose::STANDARD.encode(png),
             "image/png",
         )]),
+        Answer::Pictures(value, pictures) => {
+            let mut content = vec![ContentBlock::text(
+                serde_json::to_string_pretty(&value).unwrap_or_default(),
+            )];
+            content.extend(pictures.into_iter().map(|png| {
+                ContentBlock::image(
+                    base64::engine::general_purpose::STANDARD.encode(png),
+                    "image/png",
+                )
+            }));
+            CallToolResult::success(content)
+        }
         Answer::Error(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
     }
 }
@@ -261,7 +273,7 @@ impl ServerHandler for SounderServer {
                 Answer::Error(message) => {
                     return Err(ErrorData::internal_error(message, None));
                 }
-                Answer::Image(_) => String::new(),
+                Answer::Image(_) | Answer::Pictures(..) => String::new(),
             },
             uri => {
                 return Err(ErrorData::resource_not_found(

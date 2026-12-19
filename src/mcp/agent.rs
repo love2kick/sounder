@@ -18,7 +18,6 @@ use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::{ParamInfo, note_name};
 use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId};
-use sounder_io::export::{FileType, WavFormat};
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{
@@ -27,7 +26,7 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
-use super::analysis::{self, Analysis};
+use super::ears;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
@@ -36,20 +35,20 @@ use crate::console::{self, ConsoleCommand};
 use crate::controller::{
     ClipRef, Controller, Generator, InstrumentChoice, NewTrack, NoteTool, Notice, NoticeKind, Place,
 };
-use crate::project_io::{ExportContent, ExportProgress, ExportRange, ExportRequest, range_ticks};
+use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
 
 /// The most lines in the agent log.
 const LOG_LINES: usize = 20;
 
 /// The longest tail of a render in seconds.
-const MAX_TAIL_SECONDS: f64 = 10.0;
+pub(super) const MAX_TAIL_SECONDS: f64 = 10.0;
 
 /// The folder for the files of agents in the project folder: renders,
 /// images and previews stay apart from the files of the person.
 pub const AGENT_FOLDER: &str = "Agent";
 
 /// The folder for renders in the agent folder.
-const RENDER_FOLDER: &str = "Renders";
+pub(super) const RENDER_FOLDER: &str = "Renders";
 
 /// The answer when an agent wants the transport while the person plays.
 pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does not take the \
@@ -57,7 +56,10 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 
 /// The most render files that stay in a render folder. Before a render,
 /// Sounder removes the oldest files of earlier renders.
-const MAX_RENDER_FILES: usize = 20;
+pub(super) const MAX_RENDER_FILES: usize = 20;
+
+/// The tools that render or analyze on a worker thread with a low priority.
+const WORKER_TOOLS: [&str; 4] = ["render", "render_diff", "arrangement_map", "analyze_file"];
 
 /// The tools that only the window can answer.
 pub const WINDOW_TOOLS: [&str; 5] = ["screenshot", "ui_find", "ui_click", "ui_drag", "ui_key"];
@@ -102,7 +104,6 @@ pub struct Agent {
     calls: usize,
     last_call: Option<Instant>,
     catalog: Option<Catalog>,
-    renders: usize,
     /// The agent program from the last call, or `None`.
     client: Option<String>,
     /// Tells if the user blocks new tool calls.
@@ -123,7 +124,6 @@ impl Agent {
             calls: 0,
             last_call: None,
             catalog: None,
-            renders: 0,
             client: None,
             paused: false,
             person: true,
@@ -218,17 +218,18 @@ impl Agent {
             progress,
             ..
         } = call;
-        let result = if tool == "render" {
-            // The render answers from its worker thread.
-            match self.render(controller, args, progress) {
+        let result = if WORKER_TOOLS.contains(&tool.as_str()) {
+            // The renders and the analyses answer from a worker thread.
+            match self.worker_task(controller, &tool, args, progress) {
                 Ok(task) => {
                     controller.end_agent_edit(&prints);
                     let rendering = Arc::clone(&self.rendering);
                     rendering.fetch_add(1, Ordering::Relaxed);
+                    let pictures = ears::picture_folder(controller);
                     thread::spawn(move || {
                         // An agent render must not slow the playback of the person.
                         lower_this_thread();
-                        let answer = Answer::of(task());
+                        let answer = ears::finish(task(), &pictures);
                         rendering.fetch_sub(1, Ordering::Relaxed);
                         // The agent is gone if the receiver is gone: no answer is needed.
                         let _ = reply.send(answer);
@@ -365,12 +366,6 @@ impl Agent {
             "modulation_set" => modulation_set(c, input(args)?),
             "automation_read" => automation_read(c, &input(args)?),
             "automation_write" => automation_write(c, input(args)?),
-            "analyze_file" => {
-                let path = self.path(c, &input::<PathArgs>(args)?.path)?;
-                let options =
-                    c.import_options(c.sample_rate().unwrap_or(crate::project_io::EXPORT_RATE));
-                analysis::analyze_file(&path, &options).map(|a| json!(a))
-            }
             "notes_transform" => notes_transform(c, input(args)?),
             "notes_generate" => notes_generate(c, input(args)?),
             "scale_set" => scale_set(c, input(args)?),
@@ -490,60 +485,26 @@ impl Agent {
         Ok(answer)
     }
 
-    /// Prepare a render: check the input and give the task for a worker thread.
-    fn render(
+    /// Prepare a tool of [`WORKER_TOOLS`]: check the input and give the task
+    /// for a worker thread.
+    fn worker_task(
         &mut self,
         c: &mut Controller,
+        tool: &str,
         args: Map<String, Value>,
         progress: Arc<ExportProgress>,
-    ) -> Result<impl FnOnce() -> Result<Value, String> + Send + 'static, String> {
-        let args: RenderArgs = input(args)?;
-        let text = args.range.as_deref().unwrap_or("all");
-        let range = ExportRange::parse(text).ok_or_else(|| {
-            format!("`{text}` is not a range. Use all, loop or bars such as 5-8.")
-        })?;
-        let tail = args.tail_seconds.unwrap_or(2.0);
-        if !(0.0..=MAX_TAIL_SECONDS).contains(&tail) {
-            return Err(format!("The tail must be 0 to {MAX_TAIL_SECONDS} seconds."));
+    ) -> Result<ears::Task, String> {
+        match tool {
+            "render" => ears::render(c, input(args)?, progress),
+            "render_diff" => ears::render_diff(c, input(args)?),
+            "arrangement_map" => ears::arrangement_map(c, input(args)?, progress),
+            "analyze_file" => {
+                let args: AnalyzeArgs = input(args)?;
+                let path = self.path(c, &args.path)?;
+                ears::analyze(c, path, &args)
+            }
+            _ => Err(format!("`{tool}` does not run on a worker thread.")),
         }
-        let content = match args.content {
-            RenderContent::Mix => ExportContent::Mix,
-            RenderContent::SessionClips => ExportContent::SessionClips,
-        };
-        check_render_length(c, range, content, tail)?;
-        let dir = match c.project_path().and_then(Path::parent) {
-            Some(folder) => folder.join(AGENT_FOLDER).join(RENDER_FOLDER),
-            None => agent_dir().join(RENDER_FOLDER),
-        };
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
-        remove_old_renders(&dir, MAX_RENDER_FILES - 1);
-        self.renders += 1;
-        let request = ExportRequest {
-            path: dir.join(format!("render-{}-{}.wav", unix_seconds(), self.renders)),
-            file_type: FileType::Wav,
-            format: WavFormat::Float32,
-            dither: false,
-            range,
-            tail_seconds: tail,
-            content,
-        };
-        let options = c.import_options(c.sample_rate().unwrap_or(crate::project_io::EXPORT_RATE));
-        let task = c.export_task(request, progress);
-        Ok(move || {
-            let summary = task()?;
-            let files: Vec<Value> = summary
-                .files
-                .iter()
-                .map(|file| {
-                    let analysis: Result<Analysis, String> = analysis::analyze_file(file, &options);
-                    match analysis {
-                        Ok(a) => json!({ "file": file, "analysis": a }),
-                        Err(e) => json!({ "file": file, "error": e }),
-                    }
-                })
-                .collect();
-            Ok(json!({ "seconds": summary.seconds, "files": files }))
-        })
     }
 
     /// Run a console line. Paths must be in the allowed folders. No plugin scan.
@@ -645,7 +606,7 @@ fn messages(notices: &[Notice]) -> Vec<String> {
 }
 
 /// Give the seconds since 1970 for file names.
-fn unix_seconds() -> u64 {
+pub(super) fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -1949,11 +1910,9 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
     automation_read(c, &args)
 }
 
-/// Remove the oldest render files in `dir` so that at most `keep` stay.
-///
-/// Only files that the render tool makes (`render-*.wav`) count. Other files
-/// in the folder do not change.
-fn remove_old_renders(dir: &Path, keep: usize) {
+/// Remove the oldest files of `dir` whose names start with `prefix` and end
+/// with `suffix`, so that at most `keep` of them stay. Other files do not change.
+pub(super) fn remove_old_files(dir: &Path, prefix: &str, suffix: &str, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1962,7 +1921,7 @@ fn remove_old_renders(dir: &Path, keep: usize) {
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            name.starts_with("render-") && name.ends_with(".wav")
+            name.starts_with(prefix) && name.ends_with(suffix)
         })
         .filter_map(|entry| {
             let meta = entry.metadata().ok()?;
@@ -1977,13 +1936,13 @@ fn remove_old_renders(dir: &Path, keep: usize) {
     renders.sort_by(|a, b| b.cmp(a));
     for (_, path) in renders.drain(keep..) {
         if let Err(e) = std::fs::remove_file(&path) {
-            tracing::warn!("Cannot remove the old render {}: {e}", path.display());
+            tracing::warn!("Cannot remove the old file {}: {e}", path.display());
         }
     }
 }
 
 /// Check that a render is at most [`tools::MAX_RENDER_SECONDS`] long.
-fn check_render_length(
+pub(super) fn check_render_length(
     c: &Controller,
     range: ExportRange,
     content: ExportContent,
@@ -2495,6 +2454,169 @@ mod tests {
         assert!(!c.agent_changed_clip(clip));
     }
 
+    /// Make a project with a synth track that plays a chord in bar 1 and a
+    /// second synth track that plays in bar 2. Give the JSON of a tool.
+    fn two_bar_song(agent: &mut Agent, c: &mut Controller) {
+        for (bar, pitches) in [(1, [57, 64, 69]), (2, [45, 52, 57])] {
+            let Answer::Json(track) = call(agent, c, "track_add", json!({ "kind": "midi" })) else {
+                panic!("track_add");
+            };
+            let Answer::Json(clip) = call(
+                agent,
+                c,
+                "clip_create",
+                json!({ "track": track["track"], "bar": bar, "bars": 1 }),
+            ) else {
+                panic!("clip_create");
+            };
+            let notes: Vec<Value> = pitches
+                .iter()
+                .map(|p| json!({ "pitch": p, "start": 0.0, "length": 3.5 }))
+                .collect();
+            call(
+                agent,
+                c,
+                "notes_write",
+                json!({ "clip": clip["clip"], "notes": notes }),
+            );
+        }
+    }
+
+    fn json_of(answer: Answer) -> Value {
+        match answer {
+            Answer::Json(value) | Answer::Pictures(value, _) => {
+                value.get("result").cloned().unwrap_or(value)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn render_diff_of_a_bypassed_device_gives_its_change_and_keeps_the_project() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let added = json_of(call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:eq", "track": 1 }),
+        ));
+        let eq = added["new_devices"][0]["device"].as_u64().unwrap();
+        for (param, value) in [("Low freq", "500 Hz"), ("Low gain", "12 dB")] {
+            call(
+                &mut agent,
+                &mut c,
+                "param_set",
+                json!({ "device": eq, "param": param, "value": value }),
+            );
+        }
+        let depth = c.history_depth();
+        let diff = json_of(call(
+            &mut agent,
+            &mut c,
+            "render_diff",
+            json!({ "range": "1-1", "bypass_device": eq }),
+        ));
+        let bands = diff["difference"]["bands_db"].as_array().unwrap();
+        let bass = bands
+            .iter()
+            .find(|b| b["band"] == "bass 60-250 Hz")
+            .unwrap();
+        // The A notes (110 Hz to 440 Hz) get the low shelf of the EQ.
+        assert!(bass["db"].as_f64().unwrap() > 3.0, "{diff}");
+        assert!(
+            diff["difference"]["loudness_lu"].as_f64().unwrap() > 0.5,
+            "{diff}"
+        );
+        assert!(
+            diff["summary"].as_str().unwrap().starts_with("Louder"),
+            "{diff}"
+        );
+        // The copy had the bypass: the project of the person did not change.
+        assert_eq!(c.history_depth(), depth);
+        assert!(!c.project().device(DeviceId(eq as u32)).unwrap().bypass);
+        let undo = json_of(call(
+            &mut agent,
+            &mut c,
+            "render_diff",
+            json!({ "range": "1-1", "undo_steps": 1 }),
+        ));
+        assert!(
+            undo["compared"]
+                .as_str()
+                .unwrap()
+                .contains("Agent: param_set"),
+            "{undo}"
+        );
+        let none = call(&mut agent, &mut c, "render_diff", json!({ "range": "1-1" }));
+        assert!(matches!(none, Answer::Error(_)), "{none:?}");
+    }
+
+    #[test]
+    fn the_song_map_names_the_tracks_of_each_bar_and_draws_them() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "arrangement_map",
+            json!({ "range": "1-2" }),
+        );
+        let Answer::Pictures(map, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(pictures.len(), 1);
+        let bars = map["bars"].as_array().unwrap();
+        assert_eq!(bars.len(), 2, "{map}");
+        let names = c
+            .project()
+            .tracks()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(bars[0]["tracks"], json!([names[0]]), "{map}");
+        assert_eq!(bars[1]["tracks"], json!([names[1]]), "{map}");
+        assert_eq!(bars[0]["notes"], json!(3));
+        assert!(bars[0]["loudness_lufs"].as_f64().unwrap() > -60.0, "{map}");
+        assert!(map["table"].as_str().unwrap().lines().count() == 3, "{map}");
+    }
+
+    #[test]
+    fn stems_add_up_and_a_track_render_plays_only_that_track() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let solo_before = c.project().tracks()[0].channel.solo;
+        let answer = json_of(call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "1-2", "tail_seconds": 0, "stems": true }),
+        ));
+        let stems = answer["stems"]["stems"].as_array().unwrap();
+        assert_eq!(stems.len(), 2, "{answer}");
+        // The first track plays in bar 1 only, the second in bar 2 only:
+        // both have about the same share.
+        for stem in stems {
+            let share = stem["share_percent"].as_f64().unwrap();
+            assert!((20.0..80.0).contains(&share), "{answer}");
+        }
+        assert_eq!(c.project().tracks()[0].channel.solo, solo_before);
+        let one = json_of(call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "2-2", "tail_seconds": 0, "track": 1 }),
+        ));
+        // Track 1 has no note in bar 2.
+        let peak = one["files"][0]["analysis"]["peak_dbfs"].as_f64().unwrap();
+        assert!(peak < -60.0, "{one}");
+        let bad = call(&mut agent, &mut c, "render", json!({ "track": 99 }));
+        assert!(matches!(bad, Answer::Error(_)), "{bad:?}");
+    }
+
     #[test]
     fn an_agent_render_goes_to_the_agent_folder_and_changes_nothing_in_the_window() {
         let dir = std::env::temp_dir().join(format!("sounder-agent-folder-{}", std::process::id()));
@@ -2541,7 +2663,7 @@ mod tests {
             std::fs::write(dir.join(format!("render-100-{n:02}.wav")), b"").unwrap();
         }
         std::fs::write(dir.join("my mix.wav"), b"").unwrap();
-        remove_old_renders(&dir, 19);
+        remove_old_files(&dir, "render-", ".wav", 19);
         let mut names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

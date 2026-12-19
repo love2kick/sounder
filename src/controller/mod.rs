@@ -74,7 +74,7 @@ pub use drop_plan::DropPlan;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
-pub use mixing::RenderMode;
+pub use mixing::{RenderMode, Stem};
 pub use modulation::is_bipolar;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use project::{engine_settings, read_project};
