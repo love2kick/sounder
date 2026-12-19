@@ -43,6 +43,45 @@ impl RenderMode {
             Self::Flatten => "Convert to audio",
         }
     }
+
+    /// The word for the end of a batch: "All 9 tracks are frozen".
+    fn past(self) -> &'static str {
+        match self {
+            Self::Bounce => "bounced",
+            Self::Freeze => "frozen",
+            Self::Flatten => "converted to audio",
+        }
+    }
+
+    /// The word for the progress text in the status bar.
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Bounce => "Bouncing",
+            Self::Freeze => "Freezing",
+            Self::Flatten => "Converting",
+        }
+    }
+}
+
+/// The progress of the renders of tracks that run or wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderProgress {
+    /// The tracks that are on their audio tracks (or failed).
+    pub done: usize,
+    /// All tracks of the batch.
+    pub total: usize,
+    /// The renders that run now.
+    pub running: usize,
+    /// What the renders do: "Freezing", "Converting" or "Bouncing".
+    pub verb: &'static str,
+}
+
+/// The most renders of tracks at the same time. Each render plays only the
+/// tracks that feed its track, on its own thread.
+fn render_threads() -> usize {
+    thread::available_parallelism()
+        .map_or(2, |n| n.get() / 2)
+        .clamp(2, 4)
 }
 
 /// The undo step label of "Freeze all MIDI tracks".
@@ -60,6 +99,17 @@ pub(super) struct RenderJob {
     /// the first track of the batch made the step.
     label: Option<&'static str>,
     done: Receiver<Result<(), String>>,
+    /// The result after the thread ended: the job waits for the jobs before it.
+    result: Option<Result<(), String>>,
+}
+
+/// A batch of renders: one track, or all MIDI tracks of "Freeze all".
+struct RenderBatch {
+    total: usize,
+    done: usize,
+    verb: &'static str,
+    past: &'static str,
+    started: Instant,
 }
 
 /// A render that waits for the render before it.
@@ -75,8 +125,12 @@ struct QueuedRender {
 /// The routing state of the controller.
 #[derive(Default)]
 pub(super) struct MixState {
-    /// The render that runs, or `None`.
-    render: Option<RenderJob>,
+    /// The renders that run, in the order of the batch. A finished render
+    /// waits for the renders before it, so the tracks change in order and
+    /// the first one makes the undo step.
+    renders: VecDeque<RenderJob>,
+    /// The batch of the renders, or `None`.
+    batch: Option<RenderBatch>,
     /// The renders that wait, the next first.
     queue: VecDeque<QueuedRender>,
     /// The rendered files that wait for their import onto the audio track.
@@ -338,12 +392,70 @@ impl Controller {
 
     /// Tell if a render of a track runs or waits.
     pub fn is_rendering(&self) -> bool {
-        self.mix.render.is_some() || !self.mix.queue.is_empty() || self.mix.importing > 0
+        !self.mix.renders.is_empty() || !self.mix.queue.is_empty() || self.mix.importing > 0
+    }
+
+    /// Count the renders of tracks that run now.
+    pub fn renders_running(&self) -> usize {
+        self.mix
+            .renders
+            .iter()
+            .filter(|job| job.result.is_none())
+            .count()
+    }
+
+    /// Give the progress of the renders of tracks, or `None` if none runs.
+    pub fn render_progress(&self) -> Option<RenderProgress> {
+        self.mix.batch.as_ref().map(|batch| RenderProgress {
+            done: batch.done,
+            total: batch.total,
+            running: self.renders_running(),
+            verb: batch.verb,
+        })
+    }
+
+    /// Tell if track `id` renders or waits for its render.
+    pub fn is_track_rendering(&self, id: TrackId) -> bool {
+        self.mix.renders.iter().any(|job| job.source == id)
+            || self.mix.queue.iter().any(|job| job.source == id)
     }
 
     /// Count one rendered file as on its track (or failed).
     pub(super) fn render_import_done(&mut self) {
         self.mix.importing = self.mix.importing.saturating_sub(1);
+        self.end_batch();
+    }
+
+    /// End the batch when no render runs or waits: tell the time it took.
+    fn end_batch(&mut self) {
+        if self.is_rendering() {
+            return;
+        }
+        let Some(batch) = self.mix.batch.take() else {
+            return;
+        };
+        if batch.total > 1 {
+            self.notice(
+                NoticeKind::Info,
+                format!(
+                    "The {} tracks are {} ({:.0} s).",
+                    batch.total,
+                    batch.past,
+                    batch.started.elapsed().as_secs_f32()
+                ),
+            );
+        }
+    }
+
+    /// Start a batch of `total` renders.
+    fn begin_batch(&mut self, total: usize, mode: RenderMode) {
+        self.mix.batch = Some(RenderBatch {
+            total,
+            done: 0,
+            verb: mode.verb(),
+            past: mode.past(),
+            started: Instant::now(),
+        });
     }
 
     /// Give a notice when the engine load stays over [`HEAVY_LOAD`] for
@@ -418,6 +530,7 @@ impl Controller {
         self.store_plugin_states();
         let project = Arc::new(self.project.clone());
         self.start_render(id, mode, &project, Some(mode.label()))?;
+        self.begin_batch(1, mode);
         self.notice(NoticeKind::Info, format!("{} started.", mode.label()));
         Ok(())
     }
@@ -453,10 +566,16 @@ impl Controller {
                 label: (index == 0).then_some(FREEZE_ALL),
             });
         }
+        self.begin_batch(tracks.len(), RenderMode::Freeze);
         self.start_next_render();
         self.notice(
             NoticeKind::Info,
-            format!("Freeze of {} MIDI tracks started.", tracks.len()),
+            format!(
+                "Freeze of {} MIDI tracks started: up to {} at a time. \
+                 The status bar shows the progress.",
+                tracks.len(),
+                render_threads()
+            ),
         );
         Ok(tracks.len())
     }
@@ -486,19 +605,25 @@ impl Controller {
     /// Start the next waiting render, if any. A render that cannot start
     /// gives a notice, and the next one starts.
     fn start_next_render(&mut self) {
-        while self.mix.render.is_none()
+        while self.mix.renders.len() < render_threads()
             && let Some(next) = self.mix.queue.pop_front()
         {
             let label = next.label;
-            if let Err(message) = self.start_render(next.source, next.mode, &next.project, None) {
+            if let Err(message) = self.start_render(next.source, next.mode, &next.project, label) {
                 self.notice(NoticeKind::Error, message);
+                self.count_render_done();
                 // The undo step label goes to the next track of the batch.
                 if let (Some(label), Some(after)) = (label, self.mix.queue.front_mut()) {
                     after.label.get_or_insert(label);
                 }
-            } else if let Some(job) = &mut self.mix.render {
-                job.label = label;
             }
+        }
+    }
+
+    /// Count one track of the batch as done.
+    fn count_render_done(&mut self) {
+        if let Some(batch) = &mut self.mix.batch {
+            batch.done = (batch.done + 1).min(batch.total);
         }
     }
 
@@ -564,13 +689,14 @@ impl Controller {
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(result);
         });
-        self.mix.render = Some(RenderJob {
+        self.mix.renders.push_back(RenderJob {
             source: id,
             mode,
             file,
             slots,
             label,
             done: rx,
+            result: None,
         });
         Ok(())
     }
@@ -623,27 +749,48 @@ impl Controller {
 
     /// Check the render job. Call this in each tick.
     pub(super) fn poll_render(&mut self) {
-        let Some(job) = &self.mix.render else {
-            return;
-        };
-        let result = match job.done.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("The render stopped with an error.".into())
-            }
-        };
-        let Some(job) = self.mix.render.take() else {
-            return;
-        };
-        if let Err(message) = result.and_then(|()| self.place_render(&job)) {
-            self.notice(NoticeKind::Error, message);
-            // The undo step label goes to the next track of the batch.
-            if let (Some(label), Some(next)) = (job.label, self.mix.queue.front_mut()) {
-                next.label.get_or_insert(label);
+        for job in &mut self.mix.renders {
+            if job.result.is_none() {
+                job.result = match job.done.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        Some(Err("The render stopped with an error.".into()))
+                    }
+                };
             }
         }
+        // The tracks change in the order of the batch.
+        while self
+            .mix
+            .renders
+            .front()
+            .is_some_and(|job| job.result.is_some())
+        {
+            let Some(mut job) = self.mix.renders.pop_front() else {
+                break;
+            };
+            let result = job.result.take().unwrap_or(Ok(()));
+            if let Err(message) = result.and_then(|()| self.place_render(&job)) {
+                self.notice(NoticeKind::Error, message);
+                // The undo step label goes to the next track of the batch.
+                if let Some(label) = job.label {
+                    match self.mix.renders.front_mut() {
+                        Some(next) => {
+                            next.label.get_or_insert(label);
+                        }
+                        None => {
+                            if let Some(next) = self.mix.queue.front_mut() {
+                                next.label.get_or_insert(label);
+                            }
+                        }
+                    }
+                }
+            }
+            self.count_render_done();
+        }
         self.start_next_render();
+        self.end_batch();
     }
 
     /// Put the rendered files of `job` on a new audio track.
@@ -1014,6 +1161,18 @@ fn stem_project(project: &Project, stem: Stem) -> Project {
 /// bar 1 when no other track has a clip at bar 1 (D89, see the plan).
 fn render_project(project: &Project, id: TrackId, mode: RenderMode) -> Project {
     let mut render = project.clone();
+    // Only the tracks that feed the track play: a render of the whole song for
+    // each track made "Freeze all" take minutes.
+    let needed = feeding_tracks(project, id);
+    let unneeded: Vec<TrackId> = render
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|t| !needed.contains(t))
+        .collect();
+    for track in unneeded {
+        render.remove_track(track);
+    }
     if mode != RenderMode::Bounce
         && let Some(track) = render.track_mut(id)
     {
@@ -1038,10 +1197,12 @@ fn render_project(project: &Project, id: TrackId, mode: RenderMode) -> Project {
         if let Some(channel) = render.channel_mut(ChannelTarget::Track(*other)) {
             channel.solo = false;
         }
-        let member = render
+        // A track that plays into another track of the render (a member of
+        // a group) keeps its output: the group sums it. The rest goes to the sink.
+        let to_master = render
             .track(*other)
-            .is_some_and(|t| t.routing.output == Some(id));
-        if !member {
+            .is_some_and(|t| t.routing.output.is_none());
+        if to_master {
             let _ = render.set_output(*other, Some(sink));
         }
     }
@@ -1092,6 +1253,36 @@ fn slot_render_project(project: &Project, id: TrackId, slot: &SlotModel) -> Proj
     render
 }
 
+/// Give track `id` and the tracks whose signal or notes reach it: the
+/// member tracks of a group, the side-chain sources of its devices, its audio
+/// input and its MIDI input, and the tracks that feed those, without end.
+fn feeding_tracks(project: &Project, id: TrackId) -> Vec<TrackId> {
+    let mut needed = vec![id];
+    let mut next = 0;
+    while let Some(&current) = needed.get(next) {
+        next += 1;
+        let Some(track) = project.track(current) else {
+            continue;
+        };
+        let members = project
+            .tracks()
+            .iter()
+            .filter(|t| t.routing.output == Some(current))
+            .map(|t| t.id);
+        let sources = sounder_model::rack::sidechains(&track.devices)
+            .into_iter()
+            .map(|sidechain| sidechain.track)
+            .chain(track.routing.audio_input.map(|input| input.track))
+            .chain(track.midi_input.track);
+        for source in members.chain(sources).collect::<Vec<_>>() {
+            if !needed.contains(&source) {
+                needed.push(source);
+            }
+        }
+    }
+    needed
+}
+
 /// Give a file name part from a track name: letters, digits, `-` and `_`.
 pub(super) fn sanitize(name: &str) -> String {
     let clean: String = name
@@ -1127,20 +1318,81 @@ mod tests {
         let mut project = Project::new();
         let a = project.add_track("A");
         let b = project.add_track("B");
-        let group = project.add_group("G", 0, &[a, b]);
+        let c = project.add_track("C");
+        let group = project.add_group("G", 0, &[b, c]);
+        let comp = project
+            .add_device(ChannelTarget::Track(a), DeviceKind::Compressor, Vec::new())
+            .unwrap();
+        project
+            .set_sidechain(
+                comp,
+                Some(Sidechain {
+                    track: group,
+                    tap: sounder_model::Tap::PostMixer,
+                }),
+            )
+            .unwrap();
         project.add_return("FX");
         let render = render_project(&project, a, RenderMode::Bounce);
         let track = render.track(a).unwrap();
         assert_eq!(track.routing.output, None);
         assert!(!track.channel.solo && !track.channel.mute);
-        // The other tracks play into a muted group track: no solo, so their
-        // side-chain taps after the mixer keep their signal.
-        let sink = render.track(b).unwrap().routing.output.expect("the sink");
-        assert_ne!(sink, group);
-        assert_eq!(render.track(group).unwrap().routing.output, Some(sink));
+        // The side-chain group and its members play into a muted group
+        // track: no solo, so their taps after the mixer keep their signal.
+        let sink = render
+            .track(group)
+            .unwrap()
+            .routing
+            .output
+            .expect("the sink");
+        assert_eq!(render.track(b).unwrap().routing.output, Some(group));
         assert!(render.track(sink).unwrap().channel.mute);
         assert!(render.tracks().iter().all(|t| !t.channel.solo));
         assert!(render.returns()[0].channel.mute);
+    }
+
+    /// D91: a render plays only the tracks that feed the track (members,
+    /// side-chain sources, audio and MIDI inputs), not the whole song.
+    #[test]
+    fn render_project_keeps_only_the_tracks_that_feed_the_track() {
+        let mut project = Project::new();
+        let a = project.add_track("A");
+        let kick = project.add_track("Kick");
+        let other = project.add_track("Other");
+        let source = project.add_track("Source");
+        let comp = project
+            .add_device(ChannelTarget::Track(a), DeviceKind::Compressor, Vec::new())
+            .unwrap();
+        project
+            .set_sidechain(
+                comp,
+                Some(Sidechain {
+                    track: kick,
+                    tap: sounder_model::Tap::PostMixer,
+                }),
+            )
+            .unwrap();
+        project.track_mut(a).unwrap().midi_input.track = Some(source);
+        let render = render_project(&project, a, RenderMode::Freeze);
+        assert!(render.track(a).is_some());
+        assert!(render.track(kick).is_some(), "the side-chain source plays");
+        assert!(render.track(source).is_some(), "the MIDI source plays");
+        assert!(render.track(other).is_none(), "an unrelated track does not");
+    }
+
+    /// D91: "Freeze all MIDI tracks" renders more than one track at a time
+    /// and tells its progress.
+    #[test]
+    fn freeze_all_renders_tracks_at_the_same_time_and_tells_the_progress() {
+        let (mut c, a, b) = midi_setup();
+        c.freeze_all_midi().unwrap();
+        assert_eq!(c.renders_running(), 2, "both tracks render at once");
+        let progress = c.render_progress().expect("a batch runs");
+        assert_eq!((progress.done, progress.total), (0, 2));
+        assert!(c.is_track_rendering(a) && c.is_track_rendering(b));
+        wait_render(&mut c);
+        assert!(c.render_progress().is_none());
+        assert!(c.is_frozen(a) && c.is_frozen(b));
     }
 
     #[test]

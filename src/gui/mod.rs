@@ -1821,6 +1821,19 @@ impl SounderApp {
             status_spinner(ui);
             ui.label(format!("Loading {pending} file(s)…"));
         }
+        if let Some(progress) = controller.render_progress() {
+            ui.separator();
+            status_spinner(ui);
+            ui.label(format!(
+                "{} tracks: {} of {} done, {} at a time",
+                progress.verb, progress.done, progress.total, progress.running
+            ))
+            .hint(
+                "Sounder renders the tracks into audio, more than one at a time. Each \
+                 render plays only the track and the tracks that feed it. You can play \
+                 and edit meanwhile.",
+            );
+        }
         let renders = controller.warp_renders_pending();
         if renders > 0 {
             ui.separator();

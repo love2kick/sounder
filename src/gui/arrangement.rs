@@ -2608,6 +2608,24 @@ fn track_headers(
                 FontId::proportional(13.0),
                 name_color,
             );
+            if controller.is_track_rendering(track.id) {
+                // The render of this track runs or waits: the header says so.
+                ui.painter().text(
+                    row.right_top() + Vec2::new(-44.0, 6.0),
+                    Align2::RIGHT_TOP,
+                    "Rendering…",
+                    FontId::proportional(11.0),
+                    ui.visuals().warn_fg_color,
+                );
+            } else if controller.is_frozen(track.id) {
+                ui.painter().text(
+                    row.right_top() + Vec2::new(-44.0, 6.0),
+                    Align2::RIGHT_TOP,
+                    "Frozen",
+                    FontId::proportional(11.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
         }
         let buttons_y = row.top() + 28.0;
         if buttons_y < column.top() || buttons_y + 20.0 > column.bottom() {

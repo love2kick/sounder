@@ -59,6 +59,65 @@ fn window_with(
     harness
 }
 
+/// Make the Sounder window for a test with an empty project and two MIDI
+/// tracks of the default synth, each with a timeline clip of one bar.
+fn midi_window() -> (Harness<'static, SounderApp>, [sounder_model::TrackId; 2]) {
+    use crate::controller::{ClipRef, NewTrack};
+    let mut controller = offline_controller();
+    controller.stop_autosave();
+    let mut tracks = Vec::new();
+    for _ in 0..2 {
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        let clip = controller
+            .insert_timeline_midi_clip(track, 0.0, 3840.0)
+            .unwrap();
+        controller
+            .set_notes(
+                ClipRef::Timeline(clip),
+                vec![sounder_model::Note::new(0.0, 1920.0, 60, 100)],
+                "Notes",
+            )
+            .unwrap();
+        tracks.push(track);
+    }
+    let mut saved = crate::settings::Settings::default();
+    whats_new_title().clone_into(&mut saved.whats_new_seen);
+    let mut harness = Harness::builder()
+        .with_size(SIZE)
+        .with_max_steps(WAIT_FRAMES as u64)
+        .allow_missing_glyphs()
+        .build_eframe(move |cc| {
+            settings::apply_theme(&cc.egui_ctx, saved.theme);
+            let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
+            app.view = View::Arrangement;
+            app
+        });
+    frames(&mut harness, 3);
+    (harness, [tracks[0], tracks[1]])
+}
+
+/// Run frames until the renders of the window end, at most one minute.
+fn wait_renders(harness: &mut Harness<'static, SounderApp>) {
+    let start = std::time::Instant::now();
+    while controller(harness).is_rendering() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the render hangs"
+        );
+        frames(harness, 1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    frames(harness, 2);
+}
+
+/// Click the AccessKit node with exactly the label `label`.
+fn click_exact(harness: &mut Harness<'static, SounderApp>, label: &str) {
+    let rect = *rects_of(harness, label)
+        .first()
+        .unwrap_or_else(|| panic!("no widget {label}"));
+    click_at(harness, rect.center(), Modifiers::NONE);
+}
+
 /// Run `count` frames. Each frame first runs the input hook of the app, as
 /// `eframe` does.
 fn frames(harness: &mut Harness<'static, SounderApp>, count: usize) {
@@ -2277,4 +2336,48 @@ fn the_proposal_bar_listens_keeps_and_throws_away() {
         assert!(harness.state().agents.companion().proposal().is_none());
         assert!(!shows_text(&harness, "Agent proposal (task"));
     }
+}
+
+/// D92: the track menu of the Arrangement view freezes one MIDI track: the
+/// item is in the menu itself, not in a submenu of the routing.
+#[test]
+fn the_arrangement_track_menu_freezes_one_midi_track() {
+    let (mut harness, [a, b]) = midi_window();
+    let track = &controller(&harness).project().tracks()[0];
+    let name = format!("{} {}", track.id, track.name);
+    let header = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .find(|(text, _)| *text == name)
+        .expect("the header shows the track name");
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            header.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_exact(&mut harness, "Freeze and convert");
+    click_exact(&mut harness, "Freeze");
+    wait_renders(&mut harness);
+    assert!(controller(&harness).is_frozen(a), "the track is frozen");
+    assert!(!controller(&harness).is_frozen(b), "only that track");
+}
+
+/// D91: Edit → "Freeze all MIDI tracks" freezes each MIDI track, and the
+/// status bar tells the progress while the renders run.
+#[test]
+fn the_edit_menu_freezes_all_midi_tracks_and_shows_the_progress() {
+    let (mut harness, [a, b]) = midi_window();
+    click_exact(&mut harness, "Edit");
+    click_exact(&mut harness, "Freeze all MIDI tracks");
+    frames(&mut harness, 1);
+    assert!(
+        shows_text(&harness, "Freezing"),
+        "the status bar tells the progress"
+    );
+    wait_renders(&mut harness);
+    assert!(controller(&harness).is_frozen(a) && controller(&harness).is_frozen(b));
+    assert!(!shows_text(&harness, "Freezing"));
 }
