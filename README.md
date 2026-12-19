@@ -951,8 +951,24 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      true-peak places come from `sounder_dsp::loudness::true_peak_windows`.
      `BarClock` turns a time of the file into bar.beat with the tempo map.
    - `mcp::pictures` draws the spectrogram, the loudness picture and the
-     song map on an RGB canvas with a built-in 5 × 7 font, and encodes PNG
-     with the `png` crate. `Answer::Pictures` sends them as MCP image content.
+     song map on an RGB canvas with a built-in 5 × 7 font (capital and small
+     letters, two more rows for the descenders), and encodes PNG with the
+     `png` crate. A picture with 256 colors or less gets a palette (one byte
+     for each pixel): `heat` and `diverging` give 96 steps for this.
+     `Answer::Pictures` sends them as MCP image content.
+   - The `views` of `render` and `analyze_file` select the pictures. Each
+     time and frequency plot (`Hearing::frequency_plot`) has a color bar
+     with the dB values at the right. 0 dB is the power of a full-scale sine
+     in the loudest bin of a Hann frame (N² / 16), so the values of a tone
+     are about its peak level in dBFS. `low_end` makes a second pass over
+     the mid signal with frames of `rate / 6` samples or more (8192 at
+     48 kHz, 5.9 Hz bins) on the centers of the spectrogram frames, and
+     draws 20–300 Hz on a linear axis with a 60 dB range and the note names
+     at the right (C first, then A, E and G, where they have room).
+     `stem_panel` turns on the leaf stems, reduces the spectrogram of each
+     stem to the columns of the panel (`hearing::Strip`, the loudest power
+     of each cell) and draws them on the bar clock of the mix, with one
+     color scale for all stems.
    - Stems: `Controller::stem_project` routes the other tracks into a muted
      group (their side-chain taps still work), keeps only the sends of the
      stem and removes the master effects. `Controller::stems_of(leaf)` gives

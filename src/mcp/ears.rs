@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{DeviceId, TrackId};
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::import::ImportOptions;
@@ -23,9 +24,13 @@ use super::agent::{
     remove_old_files, unix_seconds,
 };
 use super::analysis::{self, Analysis};
+use super::hearing::Strip;
 use super::hearing::{self, Activity, BarClock, Hearing, Row};
 use super::paths::agent_dir;
-use super::tools::{AnalyzeArgs, MapArgs, RenderArgs, RenderContent, RenderDiffArgs};
+use super::tools::{
+    AnalyzeArgs, DEFAULT_VIEWS, MapArgs, RenderArgs, RenderContent, RenderDiffArgs, StemsArg,
+    StemsMode, View,
+};
 use super::{repetition, rhythm};
 use crate::controller::{Controller, Exporter, Stem, transport_file};
 use crate::project_io::{
@@ -114,6 +119,23 @@ pub(super) fn size_of(width: Option<u32>, height: Option<u32>) -> (usize, usize)
     (w as usize, h as usize)
 }
 
+/// Give the pictures of the input `images` and `views`: the views if given,
+/// else the default views with `images`.
+fn views_of(images: bool, views: Option<&[View]>) -> Vec<View> {
+    match views {
+        Some(views) => views.to_vec(),
+        None if images => DEFAULT_VIEWS.to_vec(),
+        None => Vec::new(),
+    }
+}
+
+/// Give the height of a stem panel with `stems` stems: the input height,
+/// else 72 pixels for each stem, with the limits of the pictures.
+fn panel_height(height: Option<u32>, stems: usize) -> usize {
+    let default = (98 + 72 * stems as u32).max(HEIGHT.1);
+    height.unwrap_or(default).clamp(HEIGHT.1, HEIGHT.2) as usize
+}
+
 /// Give the sample rate of the renders.
 pub(super) fn rate_of(c: &Controller) -> u32 {
     c.sample_rate().unwrap_or(EXPORT_RATE)
@@ -165,9 +187,19 @@ pub fn render(
         RenderContent::Mix => ExportContent::Mix,
         RenderContent::SessionClips => ExportContent::SessionClips,
     };
-    let extras = args.stems.on() || args.detail || args.images || args.track.is_some();
+    let views = views_of(args.images, args.views.as_deref());
+    let panel = views.contains(&View::StemPanel);
+    // The stem panel needs the stems: each track alone if no stems are asked.
+    let stems_arg = if panel && !args.stems.on() {
+        StemsArg::Mode(StemsMode::Leaf)
+    } else {
+        args.stems
+    };
+    let extras = stems_arg.on() || args.detail || !views.is_empty() || args.track.is_some();
     if content == ExportContent::SessionClips && extras {
-        return Err("`track`, `stems`, `detail` and `images` work with the mix only.".into());
+        return Err(
+            "`track`, `stems`, `detail`, `images` and `views` work with the mix only.".into(),
+        );
     }
     check_render_length(c, range, content, tail)?;
     let renders = folder(c, RENDER_FOLDER)?;
@@ -190,8 +222,8 @@ pub fn render(
         request(path, range, tail, content),
         progress,
     ));
-    let (stem_groups, stems) = if args.stems.on() {
-        let leaf = args.stems.leaf();
+    let (stem_groups, stems) = if stems_arg.on() {
+        let leaf = stems_arg.leaf();
         (stem_groups(c, leaf), stem_exports(c, range, tail, leaf)?)
     } else {
         (Vec::new(), Vec::new())
@@ -199,7 +231,8 @@ pub fn render(
     let options = c.import_options(rate_of(c));
     let clock = clock_at(c, range_ticks(c.project(), c.settings(), range).0);
     let (width, height) = size_of(args.image_width, args.image_height);
-    let (detail, images) = (args.detail, args.images);
+    let panel_height = panel_height(args.image_height, stems.len());
+    let detail = args.detail;
     Ok(Box::new(move || {
         let summary = main()?;
         let files: Vec<Value> = summary
@@ -222,7 +255,8 @@ pub fn render(
         };
         let mut value = json!({ "summary": line, "seconds": summary.seconds, "files": files });
         let mut pictures = Pictures::new();
-        if (detail || images)
+        let mut mix = None;
+        if (detail || !views.is_empty())
             && let Some(file) = summary.files.first()
         {
             let buffer = analysis::read_file(file, &options)?;
@@ -230,46 +264,69 @@ pub fn render(
             if detail {
                 value["detail"] = json!(hearing.detail);
             }
-            if images {
-                pictures.extend(pictures_of(&hearing, width, height, &what, &range_name)?);
-            }
+            let size = (width, height);
+            pictures.extend(pictures_of(
+                &hearing,
+                &buffer,
+                &views,
+                size,
+                &what,
+                &range_name,
+            )?);
+            mix = Some(hearing);
         }
         if !stems.is_empty() {
-            let (note, table, list) = stems_answer(stems, &stem_groups, &options)?;
-            value["stems"] = list;
-            value["stems_table"] = json!(table);
-            value["stems_note"] = json!(note);
+            let strip_width = panel.then_some(width);
+            let strips = stems_answer(stems, &stem_groups, &options, strip_width, &mut value)?;
+            if let Some(mix) = mix.as_ref().filter(|_| panel) {
+                let title = format!("Stem panel - {range_name}");
+                let picture = mix.stem_panel(&strips, width, panel_height, &title);
+                pictures.push(("stem_panel".to_owned(), picture.png()?));
+            }
         }
         Ok((value, pictures))
     }))
 }
 
-/// Give the spectrogram and the loudness picture of a hearing.
+/// Give the pictures of `views` of a hearing and its `buffer`, without the
+/// stem panel (it needs the stems). `size` is the width and the height.
 fn pictures_of(
     hearing: &Hearing,
-    width: usize,
-    height: usize,
+    buffer: &AudioBuffer,
+    views: &[View],
+    (width, height): (usize, usize),
     what: &str,
     range: &str,
 ) -> Result<Pictures, String> {
-    Ok(vec![
-        (
-            "spectrogram".to_owned(),
-            hearing
-                .spectrogram(width, height, &format!("Spectrogram - {what} - {range}"))
-                .png()?,
-        ),
-        (
-            "loudness".to_owned(),
-            hearing
-                .loudness_picture(
+    let mut pictures = Pictures::new();
+    for view in views {
+        let (name, picture) = match view {
+            View::Spectrogram => (
+                "spectrogram",
+                hearing.spectrogram(width, height, &format!("Spectrogram - {what} - {range}")),
+            ),
+            View::Loudness => (
+                "loudness",
+                hearing.loudness_picture(
                     width,
                     height,
                     &format!("Waveform and loudness - {what} - {range}"),
-                )
-                .png()?,
-        ),
-    ])
+                ),
+            ),
+            View::LowEnd => (
+                "low_end",
+                hearing.low_end_picture(
+                    buffer,
+                    width,
+                    height,
+                    &format!("Low end 20-300 Hz - {what} - {range}"),
+                ),
+            ),
+            View::StemPanel => continue,
+        };
+        pictures.push((name.to_owned(), picture.png()?));
+    }
+    Ok(pictures)
 }
 
 /// Give the exports of all stems of the project. A stem whose copy did not
@@ -516,20 +573,28 @@ pub(super) fn stem_groups(c: &Controller, leaf: bool) -> Vec<(&'static str, Opti
 /// The note of a stem with most of its energy under 100 Hz.
 pub(super) const LOW_SOUND: &str = "low sound: LUFS reads it low";
 
-/// Render the stems and give the note, the table and the list of the stems
-/// with their numbers. `groups` has the kind and the group of each stem.
+/// Render the stems and put the list of the stems with their numbers, the
+/// table and the note into `value`. With `strip_width`, give the strip of
+/// each stem for a stem panel of that width. `groups` has the kind and the
+/// group of each stem.
 fn stems_answer(
     stems: Vec<(String, Export)>,
     groups: &[(&'static str, Option<String>)],
     options: &ImportOptions,
-) -> Result<(String, String, Value), String> {
+    strip_width: Option<usize>,
+    value: &mut Value,
+) -> Result<Vec<(String, Strip)>, String> {
     let mut rows = Vec::new();
+    let mut strips = Vec::new();
     for (index, (name, summary)) in run_exports(stems).into_iter().enumerate() {
         let summary = summary?;
         let Some(file) = summary.files.into_iter().next() else {
             continue;
         };
         let buffer = analysis::read_file(&file, options)?;
+        if let Some(width) = strip_width {
+            strips.push((name.clone(), Strip::new(&buffer, width)));
+        }
         let energy: f64 = (0..buffer.channel_count())
             .filter_map(|ch| buffer.channel(ch))
             .flat_map(|samples| samples.iter())
@@ -579,17 +644,17 @@ fn stems_answer(
             })
         })
         .collect();
-    Ok((
+    value["stems"] = Value::Array(stems);
+    value["stems_table"] = json!(table);
+    value["stems_note"] = json!(
         "Each stem is one track (after its devices, volume and sends) or one return \
          track, without the master effects. A track inside a group (`stems: \"leaf\"`) \
          plays without the devices of its group. The share is the share of the signal \
          energy: low sounds (kick, bass) have much energy. The shares add up to 100 %. \
          LUFS reads a sound with most energy under 100 Hz low: compare such a stem by \
          RMS and peak."
-            .to_owned(),
-        table,
-        Value::Array(stems),
-    ))
+    );
+    Ok(strips)
 }
 
 /// Prepare `analyze_file` for a file in an allowed folder.
@@ -605,23 +670,25 @@ pub fn analyze(c: &Controller, path: PathBuf, args: &AnalyzeArgs) -> Result<Task
     }
     let timeline = c.tempo_timeline(f64::from(rate_of(c)));
     let clock = clock_at(c, timeline.bar_tick(start_bar));
-    let (width, height) = size_of(args.image_width, args.image_height);
-    let (detail, images) = (args.detail, args.images);
+    let size = size_of(args.image_width, args.image_height);
+    let views = views_of(args.images, args.views.as_deref());
+    if views.contains(&View::StemPanel) {
+        return Err("`stem_panel` works with `render` only.".into());
+    }
+    let detail = args.detail;
     Ok(Box::new(move || {
         let buffer = analysis::read_file(&path, &options)?;
         let mut value = json!(analysis::analyze(&buffer));
         let mut pictures = Pictures::new();
-        if detail || images {
+        if detail || !views.is_empty() {
             let hearing = hearing::listen(&buffer, clock);
             if detail {
                 value["detail"] = json!(hearing.detail);
             }
-            if images {
-                let name = path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                pictures.extend(pictures_of(&hearing, width, height, &name, "file")?);
-            }
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            pictures.extend(pictures_of(&hearing, &buffer, &views, size, &name, "file")?);
         }
         Ok((value, pictures))
     }))
@@ -931,8 +998,8 @@ pub fn arrangement_map(
                 color,
             };
             let rows = [
-                row("PUNCH", &punch, MAP_PUNCH_DB, [240, 100, 100]),
-                row("NEW %", &novelty, 100.0, repetition::NOVELTY_COLOR),
+                row("Punch", &punch, MAP_PUNCH_DB, [240, 100, 100]),
+                row("New %", &novelty, 100.0, repetition::NOVELTY_COLOR),
             ];
             pictures.push((
                 "map".to_owned(),

@@ -12,7 +12,10 @@
 //!   the low end.
 //!
 //! [`Hearing::spectrogram`] and [`Hearing::loudness_picture`] draw the same
-//! data with the bar lines, the bar numbers and the locators. All functions
+//! data with the bar lines, the bar numbers and the locators.
+//! [`Hearing::low_end_picture`] shows 20 to 300 Hz on a linear axis, and
+//! [`Hearing::stem_panel`] puts a small spectrogram of each stem on the time
+//! axis of the mix. All functions
 //! allocate and take time: run them on a worker thread, never on the audio
 //! thread or the window thread.
 
@@ -23,6 +26,7 @@ use sounder_dsp::analysis::k_weighting_coefficients;
 use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::loudness::true_peak_windows;
 use sounder_dsp::onset;
+use sounder_dsp::param::{note_frequency, note_name};
 use sounder_model::Locator;
 
 use super::pictures::{self, Canvas, GRID, Rgb, TEXT};
@@ -48,6 +52,19 @@ const STEREO_EDGES: [f64; 2] = [150.0, 2_000.0];
 const SPECTROGRAM_RANGE_DB: f32 = 80.0;
 /// The difference in dB that has the full color in a difference picture.
 const DIFFERENCE_RANGE_DB: f32 = 12.0;
+/// The frequency range of the low-end picture in Hz, on a linear axis.
+const LOW_VIEW_HZ: (f64, f64) = (20.0, 300.0);
+/// The dB range of the colors of the low-end picture.
+const LOW_RANGE_DB: f32 = 60.0;
+/// The bin width of the low-end spectrum in Hz at most: about a semitone
+/// at 100 Hz, with frames of about 170 ms.
+const LOW_BIN_HZ: f64 = 6.0;
+/// The width of the color scale at the right of a plot in pixels.
+const LEGEND_WIDTH: i64 = 80;
+/// The width of the note names at the right of the low-end plot in pixels.
+const NOTES_WIDTH: i64 = 32;
+/// The space between two strips of the stem panel in pixels.
+const STRIP_GAP: i64 = 4;
 /// The loudness at the bottom of the loudness picture, in LUFS.
 const LOUDNESS_FLOOR: f64 = -48.0;
 /// The level of silence in dB.
@@ -274,17 +291,23 @@ pub struct Hearing {
     clock: BarClock,
 }
 
-/// Listen to a buffer: compute the fine numbers and keep the picture data.
-pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
-    let rate = f64::from(buffer.sample_rate());
+/// Give the left and the right channel of a buffer. A mono buffer gives
+/// its channel two times.
+fn stereo(buffer: &AudioBuffer) -> (&[f32], &[f32]) {
     let channels: Vec<&[f32]> = (0..buffer.channel_count().min(2))
         .filter_map(|c| buffer.channel(c))
         .collect();
-    let (left, right) = match channels.as_slice() {
+    match channels.as_slice() {
         [l, r] => (*l, *r),
         [one] => (*one, *one),
         _ => (&[][..], &[][..]),
-    };
+    }
+}
+
+/// Listen to a buffer: compute the fine numbers and keep the picture data.
+pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
+    let rate = f64::from(buffer.sample_rate());
+    let (left, right) = stereo(buffer);
     let frames = left.len().min(right.len());
     let seconds = frames as f64 / rate;
     let bars = clock.bars(seconds);
@@ -718,12 +741,277 @@ impl Frame {
     fn x(&self, seconds: f64, total: f64) -> i64 {
         self.left + (seconds / total.max(1e-9) * self.width as f64).round() as i64
     }
+
+    /// Give the x of the first pixel at the right of the plot.
+    fn right(&self) -> i64 {
+        self.left + self.width
+    }
+}
+
+/// The frequency axis of a time and frequency plot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Axis {
+    /// 20 Hz to 20 kHz on a log axis.
+    Log,
+    /// [`LOW_VIEW_HZ`] on a linear axis, with the note names at the right.
+    Low,
+}
+
+impl Axis {
+    /// Give the frequency at the place `v` of the axis, from 0 (bottom) to 1 (top).
+    fn hz(self, v: f64) -> f64 {
+        match self {
+            Self::Log => LOW_HZ * (HIGH_HZ / LOW_HZ).powf(v),
+            Self::Low => LOW_VIEW_HZ.0 + v * (LOW_VIEW_HZ.1 - LOW_VIEW_HZ.0),
+        }
+    }
+
+    /// Give the place of a frequency on the axis, from 0 (bottom) to 1 (top).
+    fn place(self, hz: f64) -> f64 {
+        match self {
+            Self::Log => (hz / LOW_HZ).ln() / (HIGH_HZ / LOW_HZ).ln(),
+            Self::Low => (hz - LOW_VIEW_HZ.0) / (LOW_VIEW_HZ.1 - LOW_VIEW_HZ.0),
+        }
+    }
+
+    /// The frequencies with a number on the axis.
+    fn marks(self) -> &'static [(f64, &'static str)] {
+        match self {
+            Self::Log => &[
+                (50.0, "50"),
+                (100.0, "100"),
+                (200.0, "200"),
+                (500.0, "500"),
+                (1_000.0, "1k"),
+                (2_000.0, "2k"),
+                (5_000.0, "5k"),
+                (10_000.0, "10k"),
+            ],
+            Self::Low => &[
+                (50.0, "50"),
+                (100.0, "100"),
+                (150.0, "150"),
+                (200.0, "200"),
+                (250.0, "250"),
+                (300.0, "300"),
+            ],
+        }
+    }
+
+    /// The width at the right of the plot in pixels.
+    fn right_margin(self) -> i64 {
+        match self {
+            Self::Log => LEGEND_WIDTH,
+            Self::Low => NOTES_WIDTH + LEGEND_WIDTH,
+        }
+    }
+}
+
+/// The color scale of a plot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Legend {
+    /// The [`pictures::heat`] colors from `top_db` (the brightest) down
+    /// `range_db`, in dB where a full-scale sine is 0 dB.
+    Level { top_db: f32, range_db: f32 },
+    /// The [`pictures::diverging`] colors of a difference of
+    /// [`DIFFERENCE_RANGE_DB`] up and down.
+    Difference,
+}
+
+impl Legend {
+    /// Draw the color scale from `top` with the height `height`, with its
+    /// left edge at `x`: a color bar with the dB values at its right.
+    fn draw(self, canvas: &mut Canvas, x: i64, top: i64, height: i64) {
+        let range = DIFFERENCE_RANGE_DB;
+        let marks: Vec<(f32, String)> = match self {
+            Self::Level { top_db, range_db } => {
+                canvas.gradient(x, top, 12, height, pictures::heat);
+                let step = if range_db > 60.0 { 20.0 } else { 10.0 };
+                let floor = top_db - range_db;
+                let first = (floor / step).ceil() as i32;
+                let last = (top_db / step).floor() as i32;
+                (first..=last)
+                    .map(|k| k as f32 * step)
+                    .map(|db| ((db - floor) / range_db, format!("{db:.0}")))
+                    .collect()
+            }
+            Self::Difference => {
+                canvas.gradient(x, top, 12, height, |v| pictures::diverging(2.0 * v - 1.0));
+                [1.0, 0.5, 0.0, -0.5, -1.0]
+                    .into_iter()
+                    .map(|k: f32| ((k + 1.0) / 2.0, format!("{:+.0}", k * range)))
+                    .map(|(v, text)| (v, text.replace("+0", "0")))
+                    .collect()
+            }
+        };
+        for (v, text) in marks {
+            let y = top + ((1.0 - v) * (height - 1) as f32).round() as i64;
+            canvas.hline(x + 12, x + 14, y, TEXT);
+            canvas.text(x + 18, y - 7, &text, SCALE, TEXT);
+        }
+        canvas.text(x, top - 22, "dB", SCALE, TEXT);
+    }
+}
+
+/// The level in dB of the power of a full-scale sine in the loudest bin of
+/// a Hann frame of `size` samples: the 0 dB of the color scales.
+fn full_scale_db(size: usize) -> f32 {
+    10.0 * ((size * size) as f32 / 16.0).log10()
+}
+
+/// The power of the mid signal in the low bins of frames of
+/// [`LOW_BIN_HZ`] or less: one frame for each frame of the spectrogram,
+/// with the same center.
+struct LowFrames {
+    /// The FFT size.
+    size: usize,
+    /// The width of one bin in Hz.
+    bin_hz: f64,
+    /// The power of the bins from 0 to above [`LOW_VIEW_HZ`] of each frame.
+    frames: Vec<Vec<f32>>,
+}
+
+impl LowFrames {
+    /// Make the low frames of a stereo signal with `count` frames.
+    fn new(left: &[f32], right: &[f32], rate: f64, count: usize) -> Self {
+        let size = ((rate / LOW_BIN_HZ).ceil() as usize).next_power_of_two();
+        let bin_hz = rate / size as f64;
+        let bins = ((LOW_VIEW_HZ.1 / bin_hz).ceil() as usize + 2).min(size / 2);
+        let (fft, window) = (Fft::new(size), hann(size));
+        let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
+        let frames = (0..count)
+            .map(|k| {
+                // The same center as frame `k` of the spectrogram.
+                let start = (k * HOP + FFT_SIZE / 2) as i64 - (size / 2) as i64;
+                for (i, (r, w)) in re.iter_mut().zip(&window).enumerate() {
+                    let at = start + i as i64;
+                    let x = usize::try_from(at)
+                        .ok()
+                        .and_then(|at| Some((left.get(at)? + right.get(at)?) / 2.0))
+                        .unwrap_or(0.0);
+                    *r = x * w;
+                }
+                im.fill(0.0);
+                fft.forward(&mut re, &mut im);
+                (0..bins).map(|b| re[b] * re[b] + im[b] * im[b]).collect()
+            })
+            .collect();
+        Self {
+            size,
+            bin_hz,
+            frames,
+        }
+    }
+
+    /// Give the highest power at `hz` in the frames from `a` to `b`, between
+    /// the two nearest bins.
+    fn power(&self, a: usize, b: usize, hz: f64) -> f32 {
+        let Some(last) = self.frames.len().checked_sub(1) else {
+            return 0.0;
+        };
+        let position = hz / self.bin_hz;
+        let k = position.floor() as usize;
+        let w = (position - k as f64) as f32;
+        self.frames[a.min(last)..b.clamp(a.min(last) + 1, last + 1)]
+            .iter()
+            .fold(0.0_f32, |m, f| {
+                let at = |i: usize| f.get(i).copied().unwrap_or(0.0);
+                m.max(at(k) * (1.0 - w) + at(k + 1) * w)
+            })
+    }
+}
+
+/// Give the plot frame of a time and frequency plot with the axis `axis`.
+fn plot_frame(width: usize, height: usize, axis: Axis) -> Frame {
+    Frame {
+        left: 64,
+        top: 64,
+        width: width as i64 - 64 - axis.right_margin(),
+        height: height as i64 - 64 - 34,
+    }
+}
+
+/// Draw the notes of the low-end plot `frame` at its right: a tick for each
+/// semitone and the names that have room, C first, then A, E and G.
+fn note_names(canvas: &mut Canvas, frame: &Frame) {
+    const ORDER: [u8; 12] = [0, 9, 4, 7, 2, 5, 11, 1, 3, 6, 8, 10];
+    let y_of = |note: u8| {
+        let hz = f64::from(note_frequency(f32::from(note)));
+        frame.top + frame.height - (Axis::Low.place(hz) * frame.height as f64).round() as i64
+    };
+    let notes: Vec<u8> = (0..=127)
+        .filter(|n| {
+            (LOW_VIEW_HZ.0..=LOW_VIEW_HZ.1).contains(&f64::from(note_frequency(f32::from(*n))))
+        })
+        .collect();
+    let mut named: Vec<i64> = Vec::new();
+    for class in ORDER {
+        for note in notes.iter().filter(|n| *n % 12 == class) {
+            let y = y_of(*note);
+            if named.iter().all(|other| (y - other).abs() >= 10) {
+                named.push(y);
+                canvas.hline(frame.right(), frame.right() + 5, y, TEXT);
+                canvas.text(frame.right() + 8, y - 3, &note_name(*note), 1, TEXT);
+            } else {
+                canvas.hline(frame.right(), frame.right() + 2, y, GRID);
+            }
+        }
+    }
+}
+
+/// A small spectrogram of one stem for [`Hearing::stem_panel`]: the
+/// highest power of each log row in each column of the panel.
+#[derive(Debug, Clone)]
+pub struct Strip(Vec<[f32; LOG_BINS]>);
+
+impl Strip {
+    /// Make the strip of a stem for a stem panel `width` pixels wide.
+    pub fn new(buffer: &AudioBuffer, width: usize) -> Self {
+        let (left, right) = stereo(buffer);
+        let frames = spectrum_pass(left, right, f64::from(buffer.sample_rate()), &[]).frames;
+        let columns = panel_columns(width).1.max(1) as usize;
+        let count = frames.len();
+        Self(
+            (0..columns)
+                .map(|c| {
+                    let a = (c * count / columns).min(count.saturating_sub(1));
+                    let b = ((c + 1) * count / columns).clamp(a + 1, count.max(a + 1));
+                    frames[a..b.min(count)]
+                        .iter()
+                        .fold([0.0_f32; LOG_BINS], |mut m, f| {
+                            for (m, p) in m.iter_mut().zip(f) {
+                                *m = m.max(*p);
+                            }
+                            m
+                        })
+                })
+                .collect(),
+        )
+    }
+
+    /// Give the power of the loudest cell.
+    fn top(&self) -> f32 {
+        self.0.iter().flatten().fold(0.0_f32, |m, p| m.max(*p))
+    }
+}
+
+/// Give the width of the names at the left of a picture `width` pixels
+/// wide: 12 characters, at most a third of the picture.
+fn names_width(width: usize) -> i64 {
+    (pictures::text_width("MMMMMMMMMMMM", SCALE) as i64 + 16).min(width as i64 / 3)
+}
+
+/// Give the left edge and the plot width of a stem panel `width` pixels
+/// wide: the names, then the small frequency numbers.
+fn panel_columns(width: usize) -> (i64, i64) {
+    let left = names_width(width) + pictures::text_width("10k", 1) as i64 + 8;
+    (left, width as i64 - left - LEGEND_WIDTH)
 }
 
 impl Hearing {
     /// Draw the spectrogram: time to the right, frequency up on a log axis,
-    /// the level as a color (bright is loud), with the bar lines, the bar
-    /// numbers and the locators.
+    /// the level as a color (bright is loud) with its dB scale, the bar
+    /// lines, the bar numbers and the locators.
     pub fn spectrogram(&self, width: usize, height: usize, title: &str) -> Canvas {
         self.spectrogram_at(width, height, title, self.top_db())
     }
@@ -743,10 +1031,51 @@ impl Hearing {
     /// top of the color range: spectrograms with one top compare by color.
     pub fn spectrogram_at(&self, width: usize, height: usize, title: &str, top_db: f32) -> Canvas {
         let floor_db = top_db - SPECTROGRAM_RANGE_DB;
-        self.frequency_plot(width, height, title, |a, b, bin| {
+        let legend = Legend::Level {
+            top_db: top_db - full_scale_db(FFT_SIZE),
+            range_db: SPECTROGRAM_RANGE_DB,
+        };
+        self.frequency_plot(width, height, title, Axis::Log, legend, |a, b, v| {
+            let bin = ((v * LOG_BINS as f64) as usize).min(LOG_BINS - 1);
             let db = 10.0 * self.power(a, b, bin).max(1e-30).log10();
             pictures::heat((db - floor_db) / SPECTROGRAM_RANGE_DB)
         })
+    }
+
+    /// Draw the low end of `buffer` (the buffer of this hearing): 20 to
+    /// 300 Hz on a linear axis with finer bins than the spectrogram, the
+    /// note names of the bass range and a dB scale. A kick is a short
+    /// vertical mark on each hit, a bass a horizontal line on its note.
+    pub fn low_end_picture(
+        &self,
+        buffer: &AudioBuffer,
+        width: usize,
+        height: usize,
+        title: &str,
+    ) -> Canvas {
+        let (left, right) = stereo(buffer);
+        let rate = f64::from(buffer.sample_rate());
+        let low = LowFrames::new(left, right, rate, self.frames.len());
+        let in_view = |k: usize| (LOW_VIEW_HZ.0..=LOW_VIEW_HZ.1).contains(&(k as f64 * low.bin_hz));
+        let top = low
+            .frames
+            .iter()
+            .flat_map(|f| f.iter().enumerate())
+            .filter(|(k, _)| in_view(*k))
+            .fold(0.0_f32, |m, (_, p)| m.max(*p));
+        let top_db = 10.0 * top.max(1e-30).log10();
+        let floor_db = top_db - LOW_RANGE_DB;
+        let legend = Legend::Level {
+            top_db: top_db - full_scale_db(low.size),
+            range_db: LOW_RANGE_DB,
+        };
+        let mut canvas = self.frequency_plot(width, height, title, Axis::Low, legend, |a, b, v| {
+            let db = 10.0 * low.power(a, b, Axis::Low.hz(v)).max(1e-30).log10();
+            pictures::heat((db - floor_db) / LOW_RANGE_DB)
+        });
+        let frame = plot_frame(width, height, Axis::Low);
+        note_names(&mut canvas, &frame);
+        canvas
     }
 
     /// Draw the difference spectrogram of two renders of the same range:
@@ -761,27 +1090,99 @@ impl Hearing {
     ) -> Canvas {
         let floor_db = self.top_db().max(other.top_db()) - SPECTROGRAM_RANGE_DB;
         let (count, other_count) = (self.frames.len().max(1), other.frames.len().max(1));
-        let mut canvas = self.frequency_plot(width, height, title, |a, b, bin| {
-            // The renders can differ by a frame in length: the columns map by place.
-            let (c, d) = (
-                a * other_count / count,
-                (b * other_count / count).max(a + 1),
-            );
-            let now = 10.0 * self.power(a, b, bin).max(1e-30).log10();
-            let then = 10.0 * other.power(c, d, bin).max(1e-30).log10();
-            if now.max(then) < floor_db {
-                return pictures::BACKGROUND;
-            }
-            pictures::diverging((now.max(floor_db) - then.max(floor_db)) / DIFFERENCE_RANGE_DB)
-        });
-        let legend = format!("ORANGE LOUDER, BLUE QUIETER, FULL COLOR {DIFFERENCE_RANGE_DB} DB");
+        let mut canvas = self.frequency_plot(
+            width,
+            height,
+            title,
+            Axis::Log,
+            Legend::Difference,
+            |a, b, v| {
+                let bin = ((v * LOG_BINS as f64) as usize).min(LOG_BINS - 1);
+                // The renders can differ by a frame in length: the columns map by place.
+                let (c, d) = (
+                    a * other_count / count,
+                    (b * other_count / count).max(a + 1),
+                );
+                let now = 10.0 * self.power(a, b, bin).max(1e-30).log10();
+                let then = 10.0 * other.power(c, d, bin).max(1e-30).log10();
+                if now.max(then) < floor_db {
+                    return pictures::BACKGROUND;
+                }
+                pictures::diverging((now.max(floor_db) - then.max(floor_db)) / DIFFERENCE_RANGE_DB)
+            },
+        );
+        let legend = "Orange: louder now. Blue: quieter now.";
         canvas.text(
-            width as i64 - 12 - pictures::text_width(&legend, 1) as i64,
+            width as i64 - 12 - pictures::text_width(legend, 1) as i64,
             10,
-            &legend,
+            legend,
             1,
             TEXT,
         );
+        canvas
+    }
+
+    /// Draw the stem panel: the strip of each stem under each other with its
+    /// name, on the time axis of this hearing (the mix) and on one color
+    /// scale, with the bar lines, the bar numbers and the locators. The
+    /// strips share `height` (at least 24 pixels each, so the picture can be
+    /// higher).
+    pub fn stem_panel(
+        &self,
+        strips: &[(String, Strip)],
+        width: usize,
+        height: usize,
+        title: &str,
+    ) -> Canvas {
+        let count = strips.len().max(1) as i64;
+        let (left, plot_width) = panel_columns(width);
+        let strip_height = ((height as i64 - 64 - 34) / count - STRIP_GAP).max(24);
+        let frame = Frame {
+            left,
+            top: 64,
+            width: plot_width,
+            height: count * (strip_height + STRIP_GAP) - STRIP_GAP,
+        };
+        let mut canvas = Canvas::new(width, (frame.height + 64 + 34) as usize);
+        canvas.text(8, 6, title, SCALE, TEXT);
+        let top = strips.iter().map(|(_, s)| s.top()).fold(0.0_f32, f32::max);
+        let top_db = 10.0 * top.max(1e-30).log10();
+        let floor_db = top_db - SPECTROGRAM_RANGE_DB;
+        for (i, (name, strip)) in strips.iter().enumerate() {
+            let y = frame.top + i as i64 * (strip_height + STRIP_GAP);
+            for (column, cells) in strip.0.iter().take(plot_width as usize).enumerate() {
+                for row in 0..strip_height {
+                    // A row of a low strip covers more than one bin: it shows the loudest.
+                    let up = (strip_height - 1 - row) as usize;
+                    let h = strip_height as usize;
+                    let lowest = (up * LOG_BINS / h).min(LOG_BINS - 1);
+                    let highest = ((up + 1) * LOG_BINS / h).clamp(lowest + 1, LOG_BINS);
+                    let power = cells[lowest..highest]
+                        .iter()
+                        .fold(0.0_f32, |m, p| m.max(*p));
+                    let db = 10.0 * power.max(1e-30).log10();
+                    let color = pictures::heat((db - floor_db) / SPECTROGRAM_RANGE_DB);
+                    canvas.set(left + column as i64, y + row, color);
+                }
+            }
+            let short: String = name.chars().take(12).collect();
+            canvas.text(8, y + strip_height / 2 - 7, &short, SCALE, TEXT);
+            if strip_height >= 40 {
+                for (hz, text) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
+                    let at = y + strip_height
+                        - (Axis::Log.place(hz) * strip_height as f64).round() as i64;
+                    canvas.hline(left - 3, left - 1, at, TEXT);
+                    let x = left - 5 - pictures::text_width(text, 1) as i64;
+                    canvas.text(x, at - 3, text, 1, TEXT);
+                }
+            }
+        }
+        self.bar_lines(&mut canvas, &frame, true);
+        let legend = Legend::Level {
+            top_db: top_db - full_scale_db(FFT_SIZE),
+            range_db: SPECTROGRAM_RANGE_DB,
+        };
+        legend.draw(&mut canvas, frame.right() + 10, frame.top, frame.height);
         canvas
     }
 
@@ -796,23 +1197,21 @@ impl Hearing {
             .fold(0.0_f32, |m, f| m.max(f[bin]))
     }
 
-    /// Draw a time and frequency plot with the frequency axis, the bar lines,
-    /// the bar numbers and the locators. `cell` gives the color of the frames
-    /// from `a` to `b` in spectrogram row `bin`.
+    /// Draw a time and frequency plot with the frequency axis, the color
+    /// scale, the bar lines, the bar numbers and the locators. `cell` gives
+    /// the color of the frames from `a` to `b` at the place `v` of the
+    /// frequency axis (0 is the bottom, 1 the top).
     fn frequency_plot(
         &self,
         width: usize,
         height: usize,
         title: &str,
-        cell: impl Fn(usize, usize, usize) -> Rgb,
+        axis: Axis,
+        legend: Legend,
+        cell: impl Fn(usize, usize, f64) -> Rgb,
     ) -> Canvas {
         let mut canvas = Canvas::new(width, height);
-        let frame = Frame {
-            left: 64,
-            top: 64,
-            width: width as i64 - 64 - 12,
-            height: height as i64 - 64 - 34,
-        };
+        let frame = plot_frame(width, height, axis);
         canvas.text(8, 6, title, SCALE, TEXT);
         let count = self.frames.len().max(1);
         for column in 0..frame.width {
@@ -820,24 +1219,12 @@ impl Hearing {
             let b = ((column as usize + 1) * count / frame.width as usize).max(a + 1);
             for row in 0..frame.height {
                 // Row 0 is the top: the highest frequency.
-                let bin = ((frame.height - 1 - row) as usize * LOG_BINS / frame.height as usize)
-                    .min(LOG_BINS - 1);
-                canvas.set(frame.left + column, frame.top + row, cell(a, b, bin));
+                let v = (frame.height - 1 - row) as f64 / frame.height as f64;
+                canvas.set(frame.left + column, frame.top + row, cell(a, b, v));
             }
         }
-        // The frequency axis.
-        for (hz, text) in [
-            (50.0, "50"),
-            (100.0, "100"),
-            (200.0, "200"),
-            (500.0, "500"),
-            (1_000.0, "1K"),
-            (2_000.0, "2K"),
-            (5_000.0, "5K"),
-            (10_000.0, "10K"),
-        ] {
-            let y = frame.top + frame.height
-                - ((f64::ln(hz / LOW_HZ) / f64::ln(HIGH_HZ / LOW_HZ)) * frame.height as f64) as i64;
+        for (hz, text) in axis.marks() {
+            let y = frame.top + frame.height - (axis.place(*hz) * frame.height as f64) as i64;
             canvas.hline(frame.left - 4, frame.left - 1, y, TEXT);
             canvas.text(
                 frame.left - 6 - pictures::text_width(text, SCALE) as i64,
@@ -847,8 +1234,10 @@ impl Hearing {
                 TEXT,
             );
         }
-        canvas.text(8, frame.top - 22, "HZ", SCALE, TEXT);
+        canvas.text(8, frame.top - 22, "Hz", SCALE, TEXT);
         self.bar_lines(&mut canvas, &frame, true);
+        let x = width as i64 - LEGEND_WIDTH + 10;
+        legend.draw(&mut canvas, x, frame.top, frame.height);
         canvas
     }
 
@@ -925,14 +1314,14 @@ impl Hearing {
         canvas.text(
             loud.left + 6,
             loud.top + 4,
-            "SHORT-TERM",
+            "Short-term",
             SCALE,
             [250, 140, 40],
         );
         canvas.text(
-            loud.left + 6 + pictures::text_width("SHORT-TERM ", SCALE) as i64,
+            loud.left + 6 + pictures::text_width("Short-term ", SCALE) as i64,
             loud.top + 4,
-            "MOMENTARY",
+            "Momentary",
             SCALE,
             [150, 150, 160],
         );
@@ -1056,8 +1445,7 @@ struct BarGrid {
 impl BarGrid {
     /// Make the columns of `count` bars in a picture `width` pixels wide.
     fn new(count: usize, width: usize) -> Self {
-        let names = pictures::text_width("MMMMMMMMMMMM", SCALE) as i64 + 16;
-        let left = names.min(width as i64 / 3);
+        let left = names_width(width);
         let plot_width = width as i64 - left - 12;
         let count = count.max(1) as i64;
         let label_width = pictures::text_width("000", SCALE) as i64 + 10;
@@ -1405,5 +1793,111 @@ mod tests {
         let loudness = hearing.loudness_picture(800, 400, "Test");
         assert_eq!((loudness.width(), loudness.height()), (800, 400));
         assert!(loudness.png().is_ok());
+    }
+
+    /// Give the sum of the color values of a pixel.
+    fn brightness(picture: &Canvas, x: i64, y: i64) -> u32 {
+        picture
+            .get(x as usize, y as usize)
+            .unwrap()
+            .iter()
+            .map(|v| u32::from(*v))
+            .sum()
+    }
+
+    #[test]
+    fn the_spectrogram_has_a_color_scale_with_db_values() {
+        // A sine on the center of an FFT bin.
+        let s = tone(20.0 * RATE as f32 / FFT_SIZE as f32, 0.5, 2.0);
+        let hearing = listen(&AudioBuffer::new(RATE, vec![s.clone(), s]), clock(&[]));
+        let picture = hearing.spectrogram(800, 400, "Test");
+        let frame = plot_frame(800, 400, Axis::Log);
+        let x = 800 - LEGEND_WIDTH + 10 + 6;
+        // The bar goes from the brightest color at the top to the darkest.
+        assert_eq!(
+            picture.get(x as usize, frame.top as usize),
+            Some(pictures::heat(1.0))
+        );
+        let bottom = (frame.top + frame.height - 1) as usize;
+        assert_eq!(picture.get(x as usize, bottom), Some(pictures::heat(0.0)));
+        // A sine with a peak of -6 dBFS is -6 dB on the scale.
+        let top_db = hearing.top_db() - full_scale_db(FFT_SIZE);
+        assert!((top_db + 6.0).abs() < 0.5, "{top_db}");
+        let difference = hearing.difference_picture(&hearing, 800, 400, "Test");
+        assert_eq!(
+            difference.get(x as usize, frame.top as usize),
+            Some(pictures::diverging(1.0))
+        );
+    }
+
+    #[test]
+    fn the_low_end_tells_a_kick_from_a_bass() {
+        // A bass on A1 (55 Hz) all the time and a kick of 4 hits at 90 Hz.
+        let mut signal = tone(55.0, 0.3, 2.0);
+        for start in [0, 24_000, 48_000, 72_000] {
+            for (i, x) in signal[start..start + 4_800].iter_mut().enumerate() {
+                let t = i as f32 / RATE as f32;
+                *x += 0.6 * (1.0 - i as f32 / 4_800.0) * (2.0 * PI * 90.0 * t).sin();
+            }
+        }
+        let buffer = AudioBuffer::new(RATE, vec![signal]);
+        let hearing = listen(&buffer, clock(&[]));
+        let picture = hearing.low_end_picture(&buffer, 800, 400, "Test");
+        let frame = plot_frame(800, 400, Axis::Low);
+        let y =
+            |hz: f64| frame.top + frame.height - (Axis::Low.place(hz) * frame.height as f64) as i64;
+        let x = |seconds: f64| frame.x(seconds, hearing.seconds);
+        // The bass line is bright between the hits, the kick only on a hit.
+        assert!(brightness(&picture, x(0.35), y(55.0)) > 450);
+        assert!(brightness(&picture, x(0.05), y(90.0)) > 450);
+        assert!(brightness(&picture, x(0.35), y(90.0)) < 250);
+        // The steps are fine enough for a darker gap between 55 and 90 Hz.
+        assert!(brightness(&picture, x(0.35), y(73.0)) < 350);
+        assert!(picture.png().is_ok());
+    }
+
+    #[test]
+    fn the_stem_panel_shows_where_each_stem_plays() {
+        let half = RATE as usize * 2;
+        let low: Vec<f32> = tone(100.0, 0.5, 4.0)
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| if i < half { x } else { 0.0 })
+            .collect();
+        let high: Vec<f32> = tone(5_000.0, 0.5, 4.0)
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| if i >= half { x } else { 0.0 })
+            .collect();
+        let mix: Vec<f32> = low.iter().zip(&high).map(|(a, b)| a + b).collect();
+        let hearing = listen(&AudioBuffer::new(RATE, vec![mix]), clock(&[]));
+        let strips = [
+            (
+                "Bass".to_owned(),
+                Strip::new(&AudioBuffer::new(RATE, vec![low]), 800),
+            ),
+            (
+                "Lead".to_owned(),
+                Strip::new(&AudioBuffer::new(RATE, vec![high]), 800),
+            ),
+        ];
+        let picture = hearing.stem_panel(&strips, 800, 300, "Test");
+        assert_eq!(picture.width(), 800);
+        let strip_height = (300 - 64 - 34) / 2 - STRIP_GAP;
+        assert_eq!(
+            picture.height() as i64,
+            64 + 2 * strip_height + STRIP_GAP + 34
+        );
+        let (left, width) = panel_columns(800);
+        let y = |strip: i64, hz: f64| {
+            64 + strip * (strip_height + STRIP_GAP) + strip_height
+                - 1
+                - (Axis::Log.place(hz) * strip_height as f64) as i64
+        };
+        let (first, second) = (left + width / 4, left + 3 * width / 4);
+        assert!(brightness(&picture, first, y(0, 100.0)) > 450);
+        assert!(brightness(&picture, second, y(0, 100.0)) < 100);
+        assert!(brightness(&picture, second, y(1, 5_000.0)) > 450);
+        assert!(brightness(&picture, first, y(1, 5_000.0)) < 100);
     }
 }

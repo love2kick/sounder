@@ -2311,6 +2311,34 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-013 Pictures that show more
+
+Source: phase 97.
+
+Done by: automatic in part. `agent_makes_renders_and_hears_a_song` (tests/mcp.rs),
+`the_spectrogram_has_a_color_scale_with_db_values`, `the_low_end_tells_a_kick_from_a_bass`,
+`the_stem_panel_shows_where_each_stem_plays` and the tests of `mcp::pictures` check the
+pictures. A person checks that the pictures help an agent.
+
+1. Do steps 1 and 2 of G-002 with a copy of `tbm/tbm_v2.sounder`.
+2. Ask the agent: "Render bars 17 to 24 with the views spectrogram, low_end and
+   stem_panel, and tell me which track sits where." The agent calls `render` with
+   `{"range": "17-24", "views": ["spectrogram", "low_end", "stem_panel"]}`.
+3. Open the three newest files in `Agent/Pictures` of the project folder.
+4. Ask the agent: "Can you tell the kick from the bass?"
+
+Expected:
+- Step 3: each spectrogram has a color bar with dB values at the right. The low-end
+  picture shows 20 to 300 Hz with a linear axis and note names (C1, A1, E2) at the right.
+  The stem panel has one strip for each track with its name, on the bar numbers of the
+  mix. The text has capital and small letters. Each file is smaller than 400 KB.
+- Step 2 and 4: the agent names the tracks that play in each range of bars and their
+  frequency range. It tells the kick (short marks on each beat) from the bass (a line
+  on its note).
+- The undo history does not change.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

@@ -3558,8 +3558,8 @@ during the call. The description of each tool names the main fields of
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
 | `automation_read`, `automation_write` | Read and write automation points. |
 | `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
-| `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
-| `analyze_file` | Analyze an audio file, with the same `detail` and `images` options. `start_bar` gives the bar of the project where the file starts. |
+| `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `views` (the pictures to give: `spectrogram`, `loudness`, `low_end`, `stem_panel`), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
+| `analyze_file` | Analyze an audio file, with the same `detail`, `images` and `views` options (no `stem_panel`). `start_bar` gives the bar of the project where the file starts. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). A difference spectrogram shows where the sound is louder now (orange) or quieter now (blue). |
 | `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), or a track volume (`"volume"`, dB in `values`). Each try renders on a copy, so the project does not change. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
 | `mix_audit` | Tell for each track (also inside a group) how much of it is heard in the mix, with a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there. `track` puts the answer for one track first. |
@@ -3592,10 +3592,22 @@ An agent cannot hear, so `render` and `analyze_file` give more on request:
   their place (bar.beat), the stereo width and the correlation under 150 Hz,
   from 150 Hz to 2 kHz and over 2 kHz, and a mono check of the low end.
 - `images`: two PNG pictures for agents that can see. The spectrogram shows
-  the time to the right and the frequency up (bright is loud). The second
+  the time to the right and the frequency up (bright is loud). A color bar at
+  the right gives the level in dB (a full-scale sine is 0 dB). The second
   picture shows the waveform and the momentary and short-term loudness. Both
   have the bar numbers and the locators. `image_width` and `image_height`
   set the size.
+- `views`: the pictures to give, in place of the two of `images`:
+  - `spectrogram` and `loudness`: the two pictures of `images`.
+  - `low_end`: 20 to 300 Hz on a linear axis, with finer frequency steps than
+    the spectrogram and the note names of the bass range at the right. A kick
+    shows as a short mark on each beat. A bass shows as a line on its note.
+  - `stem_panel` (`render` only): one small spectrogram for each track under
+    each other, with the track names, on the bar numbers and the color scale
+    of the mix. It shows which track sits where in time and frequency. It
+    renders the stems (each track alone, like `stems: "leaf"`, if `stems` is
+    not given). The default height is 72 pixels for each track, 1400 pixels
+    at most.
 - `stems`: Sounder renders each track that plays into the master and each
   return track alone, without the master effects, and gives a list and a
   table: the loudness (LUFS), the RMS and the peak in dBFS, the share of the

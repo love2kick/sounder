@@ -387,6 +387,28 @@ impl StemsArg {
     }
 }
 
+/// A picture of `render` and `analyze_file`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    /// The spectrogram: 20 Hz to 20 kHz on a log axis, with a dB color scale.
+    Spectrogram,
+    /// The waveform with the momentary and the short-term loudness.
+    Loudness,
+    /// The low end: 20 to 300 Hz on a linear axis with finer frequency
+    /// steps and the note names of the bass range. A kick shows as a short
+    /// vertical mark on each hit, a bass as a line on its note.
+    LowEnd,
+    /// One small spectrogram for each stem under each other, on the time
+    /// axis and the color scale of the mix, with the names: which track
+    /// sits where in time and frequency. `render` only. It renders the
+    /// stems (`"leaf"` when `stems` is not given).
+    StemPanel,
+}
+
+/// The pictures of `images: true` without `views`.
+pub const DEFAULT_VIEWS: [View; 2] = [View::Spectrogram, View::Loudness];
+
 /// The input of `render`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -419,9 +441,14 @@ pub struct RenderArgs {
     /// numbers and the locators.
     #[serde(default)]
     pub images: bool,
+    /// The PNG pictures to give instead of the two of `images` (no `images`
+    /// necessary): `spectrogram`, `loudness`, `low_end`, `stem_panel`. The
+    /// pictures come in this order, the stem panel last.
+    pub views: Option<Vec<View>>,
     /// The width of the pictures in pixels (400 to 2400, default 1200).
     pub image_width: Option<u32>,
-    /// The height of the pictures in pixels (240 to 1400, default 520).
+    /// The height of the pictures in pixels (240 to 1400, default 520; for
+    /// `stem_panel` default 72 for each stem, 1400 at most).
     pub image_height: Option<u32>,
 }
 
@@ -439,6 +466,9 @@ pub struct AnalyzeArgs {
     /// Also give the spectrogram and the loudness picture (see `render`).
     #[serde(default)]
     pub images: bool,
+    /// The PNG pictures to give instead of the two of `images`:
+    /// `spectrogram`, `loudness`, `low_end` (see `render`).
+    pub views: Option<Vec<View>>,
     /// The width of the pictures in pixels (400 to 2400, default 1200).
     pub image_width: Option<u32>,
     /// The height of the pictures in pixels (240 to 1400, default 520).
@@ -1150,7 +1180,7 @@ const ANSWER_FIELDS: [(&str, &str); 38] = [
     ("clip_warp", "`warp_bpm`, `quantized_hits`"),
     (
         "render",
-        "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures`",
+        "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures` (list of `name`, `file`)",
     ),
     (
         "analyze_file",
@@ -1428,19 +1458,19 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RenderArgs>(
             "render",
-            "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `stems` adds one analysis for each track and return track, `track` renders one track alone. The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `views` picks the pictures (`spectrogram`, `loudness`, `low_end`: 20-300 Hz with note names to tell the kick from the bass, `stem_panel`: one small spectrogram per track on one time axis, to see which track sits where in time and frequency), `stems` adds one analysis for each track and return track, `track` renders one track alone. The spectrograms have a dB color scale (0 dB is a full-scale sine). The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
         ),
         tool::<AnalyzeArgs>(
             "analyze_file",
-            "Analyze an audio file like `render` does, with the same `detail` and `images` options.",
+            "Analyze an audio file like `render` does, with the same `detail`, `images` and `views` options (no `stem_panel`).",
         ),
         tool::<RenderDiffArgs>(
             "render_diff",
-            "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state), with a PNG picture of the difference spectrogram (orange: louder now, blue: quieter now). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+            "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state), with a PNG picture of the difference spectrogram (orange: louder now, blue: quieter now, with a dB scale). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
         ),
         tool::<VariantsArgs>(
             "render_variants",
-            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache.",
+            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache.",
         ),
         tool::<MixAuditArgs>(
             "mix_audit",

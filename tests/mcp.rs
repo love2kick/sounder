@@ -308,6 +308,23 @@ async fn agent_makes_renders_and_hears_a_song() {
         .sum();
     assert!((shares - 100.0).abs() < 0.5, "{hearing}");
 
+    // The low end and the stem panel: the panel renders the stems by itself.
+    let views = ok(
+        &client,
+        "render",
+        json!({ "range": "1-1", "tail_seconds": 0, "views": ["low_end", "stem_panel"],
+                "image_width": 800 }),
+    )
+    .await;
+    let names: Vec<&str> = views["pictures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["low_end", "stem_panel"], "{views}");
+    assert_eq!(views["stems"].as_array().unwrap().len(), 2, "{views}");
+
     // The song map and an A/B of the last edit.
     let map = call(&client, "arrangement_map", json!({ "range": "1-1" })).await;
     assert_ne!(map.is_error, Some(true), "{}", text(&map));

@@ -2,8 +2,11 @@
 //! its PNG file.
 //!
 //! An agent with vision reads a spectrogram or a loudness curve faster than
-//! a table of numbers. The canvas has a built-in 5 × 7 pixel font, so the
-//! pictures need no font file. The text has capital letters only.
+//! a table of numbers. The canvas has a built-in 5 × 7 pixel font with
+//! capital and small letters (and two rows for the descenders), so the
+//! pictures need no font file.
+
+use std::collections::HashMap;
 
 /// A color as red, green and blue.
 pub type Rgb = [u8; 3];
@@ -111,8 +114,7 @@ impl Canvas {
         let scale = scale.max(1) as i64;
         let mut left = x;
         for c in text.chars() {
-            let rows = glyph(c);
-            for (row, bits) in rows.iter().enumerate() {
+            for (row, bits) in glyph(c).iter().chain(&descender(c)).enumerate() {
                 for col in 0..5 {
                     if bits & (0x10 >> col) != 0 {
                         self.fill(
@@ -130,10 +132,19 @@ impl Canvas {
         left - x
     }
 
+    /// Fill a box from `(x, y)` with the size `w` × `h` with the colors of
+    /// `color` from 1 at the top to 0 at the bottom.
+    pub fn gradient(&mut self, x: i64, y: i64, w: i64, h: i64, color: impl Fn(f32) -> Rgb) {
+        for row in 0..h {
+            let value = 1.0 - row as f32 / (h - 1).max(1) as f32;
+            self.fill(x, y + row, w, 1, color(value));
+        }
+    }
+
     /// Draw a text on a dark box, so it stays readable over a picture.
     pub fn label(&mut self, x: i64, y: i64, text: &str, scale: usize, color: Rgb) {
         let w = text_width(text, scale) as i64;
-        let h = (CHAR_HEIGHT * scale.max(1)) as i64;
+        let h = ((CHAR_HEIGHT + 2) * scale.max(1)) as i64;
         self.fill(x - 2, y - 2, w + 3, h + 4, BACKGROUND);
         self.text(x, y, text, scale, color);
     }
@@ -154,7 +165,8 @@ impl Canvas {
         }
     }
 
-    /// Give the picture as a PNG file.
+    /// Give the picture as a PNG file: with a palette if the picture has
+    /// 256 colors or less (a third of the size), else with RGB pixels.
     ///
     /// # Errors
     ///
@@ -162,14 +174,44 @@ impl Canvas {
     pub fn png(&self) -> Result<Vec<u8>, String> {
         let mut data = Vec::new();
         let mut encoder = png::Encoder::new(&mut data, self.width as u32, self.height as u32);
-        encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
+        let indexed = self.indexed();
+        match &indexed {
+            Some((palette, _)) => {
+                encoder.set_color(png::ColorType::Indexed);
+                encoder.set_palette(palette.as_slice());
+            }
+            None => encoder.set_color(png::ColorType::Rgb),
+        }
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&self.pixels)
-            .map_err(|e| e.to_string())?;
+        let pixels = indexed
+            .as_ref()
+            .map_or(&self.pixels, |(_, indices)| indices);
+        writer.write_image_data(pixels).map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
         Ok(data)
+    }
+
+    /// Give the palette (RGB bytes) and the palette index of each pixel, or
+    /// `None` if the picture has more than 256 colors.
+    fn indexed(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        let mut index: HashMap<Rgb, u8> = HashMap::new();
+        let mut palette = Vec::new();
+        let mut indices = Vec::with_capacity(self.width * self.height);
+        for color in self.pixels.as_chunks::<3>().0 {
+            let next = index.len();
+            let i = match index.get(color) {
+                Some(i) => *i,
+                None => {
+                    let i = u8::try_from(next).ok()?;
+                    index.insert(*color, i);
+                    palette.extend_from_slice(color);
+                    i
+                }
+            };
+            indices.push(i);
+        }
+        Some((palette, indices))
     }
 }
 
@@ -177,6 +219,11 @@ impl Canvas {
 pub fn text_width(text: &str, scale: usize) -> usize {
     text.chars().count() * CHAR_WIDTH * scale.max(1)
 }
+
+/// The number of color steps of [`heat`] and of each side of
+/// [`diverging`]: fewer colors than the eye can tell apart in a plot, so a
+/// picture fits a PNG palette.
+const COLOR_STEPS: f32 = 96.0;
 
 /// Give a color for a value from 0 (dark) to 1 (bright): black, violet, red,
 /// orange, yellow and white, like the "inferno" map of plots.
@@ -189,7 +236,7 @@ pub fn heat(value: f32) -> Rgb {
         (0.88, [250, 210, 60]),
         (1.0, [255, 255, 220]),
     ];
-    let v = value.clamp(0.0, 1.0);
+    let v = (value.clamp(0.0, 1.0) * COLOR_STEPS).round() / COLOR_STEPS;
     for pair in STOPS.windows(2) {
         let ((a, ca), (b, cb)) = (pair[0], pair[1]);
         if v <= b {
@@ -207,7 +254,7 @@ pub fn heat(value: f32) -> Rgb {
 pub fn diverging(value: f32) -> Rgb {
     const LESS: Rgb = [70, 150, 255];
     const MORE: Rgb = [255, 140, 30];
-    let v = value.clamp(-1.0, 1.0);
+    let v = (value.clamp(-1.0, 1.0) * COLOR_STEPS).round() / COLOR_STEPS;
     let (color, t) = if v < 0.0 { (LESS, -v) } else { (MORE, v) };
     let dark = BACKGROUND;
     let mix =
@@ -215,10 +262,23 @@ pub fn diverging(value: f32) -> Rgb {
     [mix(0), mix(1), mix(2)]
 }
 
+/// Give the two rows under the line of a character: the descender of g, j,
+/// p, q and y.
+fn descender(c: char) -> [u8; 2] {
+    match c {
+        'g' | 'y' => [0x01, 0x0E],
+        'j' => [0x12, 0x0C],
+        'p' => [0x10, 0x10],
+        'q' => [0x01, 0x01],
+        _ => [0; 2],
+    }
+}
+
 /// Give the rows of a character: 7 rows of 5 bits, the left pixel first.
-/// Small letters use the capital letters. Unknown characters give `?`.
+/// The descenders of small letters are in [`descender`]. Unknown
+/// characters give `?`.
 fn glyph(c: char) -> [u8; 7] {
-    match c.to_ascii_uppercase() {
+    match c {
         ' ' => [0; 7],
         '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
         '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
@@ -256,6 +316,32 @@ fn glyph(c: char) -> [u8; 7] {
         'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
         'Y' => [0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04],
         'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        'a' => [0, 0, 0x0E, 0x01, 0x0F, 0x11, 0x0F],
+        'b' => [0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E],
+        'c' => [0, 0, 0x0E, 0x10, 0x10, 0x11, 0x0E],
+        'd' => [0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F],
+        'e' => [0, 0, 0x0E, 0x11, 0x1F, 0x10, 0x0E],
+        'f' => [0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08],
+        'g' => [0, 0, 0x0F, 0x11, 0x11, 0x11, 0x0F],
+        'h' => [0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11],
+        'i' => [0x04, 0, 0x0C, 0x04, 0x04, 0x04, 0x0E],
+        'j' => [0x02, 0, 0x06, 0x02, 0x02, 0x02, 0x02],
+        'k' => [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12],
+        'l' => [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'm' => [0, 0, 0x1A, 0x15, 0x15, 0x11, 0x11],
+        'n' => [0, 0, 0x16, 0x19, 0x11, 0x11, 0x11],
+        'o' => [0, 0, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+        'p' => [0, 0, 0x1E, 0x11, 0x11, 0x11, 0x1E],
+        'q' => [0, 0, 0x0F, 0x11, 0x11, 0x11, 0x0F],
+        'r' => [0, 0, 0x16, 0x19, 0x10, 0x10, 0x10],
+        's' => [0, 0, 0x0E, 0x10, 0x0E, 0x01, 0x1E],
+        't' => [0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06],
+        'u' => [0, 0, 0x11, 0x11, 0x11, 0x13, 0x0D],
+        'v' => [0, 0, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'w' => [0, 0, 0x11, 0x11, 0x15, 0x15, 0x0A],
+        'x' => [0, 0, 0x11, 0x0A, 0x04, 0x0A, 0x11],
+        'y' => [0, 0, 0x11, 0x11, 0x11, 0x11, 0x0F],
+        'z' => [0, 0, 0x1F, 0x02, 0x04, 0x08, 0x1F],
         '.' | '·' => [0, 0, 0, 0, 0, 0x0C, 0x0C],
         ',' => [0, 0, 0, 0, 0x0C, 0x04, 0x08],
         '-' | '−' | '–' => [0, 0, 0, 0x1F, 0, 0, 0],
@@ -271,6 +357,12 @@ fn glyph(c: char) -> [u8; 7] {
         '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
         '>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
         '\'' => [0x0C, 0x04, 0x08, 0, 0, 0, 0],
+        '"' => [0x0A, 0x0A, 0, 0, 0, 0, 0],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        '*' => [0, 0x04, 0x15, 0x0E, 0x15, 0x04, 0],
+        '&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
         _ => [0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04],
     }
 }
@@ -293,6 +385,35 @@ mod tests {
         let decoder = png::Decoder::new(std::io::Cursor::new(png));
         let reader = decoder.read_info().unwrap();
         assert_eq!((reader.info().width, reader.info().height), (80, 20));
+    }
+
+    #[test]
+    fn small_letters_have_their_own_shapes() {
+        for (small, capital) in ('a'..='z').zip('A'..='Z') {
+            assert_ne!(glyph(small), glyph(capital), "{small}");
+            assert_ne!(glyph(small), glyph('?'), "{small}");
+        }
+    }
+
+    #[test]
+    fn a_picture_with_few_colors_has_a_palette() {
+        let mut canvas = Canvas::new(300, 40);
+        for x in 0..300 {
+            canvas.vline(x, 0, 30, heat(x as f32 / 299.0));
+        }
+        canvas.text(2, 31, "Low end", 1, TEXT);
+        let png = canvas.png().unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        assert_eq!(reader.info().color_type, png::ColorType::Indexed);
+        // One byte for each pixel: the palette index.
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        assert_eq!(pixels.len(), 300 * 40);
+        reader.next_frame(&mut pixels).unwrap();
+        let palette = reader.info().palette.as_ref().unwrap().to_vec();
+        let at = usize::from(pixels[0]) * 3;
+        assert_eq!(palette[at..at + 3], heat(0.0));
     }
 
     #[test]

@@ -624,7 +624,7 @@ fn picture(
     range: &str,
 ) -> super::pictures::Canvas {
     let row = Row {
-        label: "NEW %",
+        label: "New %",
         values: novelty.iter().map(|n| n.map(|n| n / 100.0)).collect(),
         color: NOVELTY_COLOR,
     };
@@ -632,7 +632,7 @@ fn picture(
         .iter()
         .map(|r| Span {
             bars: (r.first, r.last),
-            label: format!("X{} {}%", r.period, r.percent),
+            label: format!("x{} {}%", r.period, r.percent),
             color: [120, 220, 120],
         })
         .collect();
@@ -641,7 +641,7 @@ fn picture(
         .filter(|(a, b)| b - a + 1 >= LONG_STRETCH)
         .map(|(a, b)| Span {
             bars: (a, b),
-            label: format!("{} BARS", b - a + 1),
+            label: format!("{} bars", b - a + 1),
             color: [240, 110, 110],
         })
         .collect();
@@ -659,9 +659,9 @@ fn picture(
         bars,
         &[(row, 90)],
         &[
-            ("REPEATS", repeat_spans),
-            ("NO CHANGE", still),
-            ("CHANGES", marks),
+            ("Repeats", repeat_spans),
+            ("No change", still),
+            ("Changes", marks),
         ],
         width,
         &format!("Repetition and novelty - {range}"),

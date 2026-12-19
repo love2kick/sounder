@@ -703,7 +703,7 @@ fn curves_picture(
     canvas.text(
         10,
         12,
-        "TONE BALANCE - REFERENCE (GREY) AND PROJECT (ORANGE)",
+        "Tone balance - reference (grey) and project (orange)",
         2,
         TEXT,
     );
@@ -715,9 +715,9 @@ fn curves_picture(
         (50.0, "50"),
         (100.0, "100"),
         (250.0, "250"),
-        (1_000.0, "1K"),
-        (4_000.0, "4K"),
-        (10_000.0, "10K"),
+        (1_000.0, "1k"),
+        (4_000.0, "4k"),
+        (10_000.0, "10k"),
     ] {
         canvas.vline(x(hz), top, bottom, GRID);
         canvas.text(x(hz) - 8, bottom + 10, label, 2, TEXT);
