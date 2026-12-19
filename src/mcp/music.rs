@@ -13,7 +13,7 @@ use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::note_name;
 use sounder_engine::TrackId;
-use sounder_model::{InstrumentKind, Note, ProjectScale, TimelineContent};
+use sounder_model::{InstrumentKind, Note, ProjectScale, TimelineContent, TrackModel};
 
 use crate::audio_edit::merge_midi;
 use crate::controller::Controller;
@@ -551,11 +551,7 @@ pub fn range_of(c: &Controller, text: Option<&str>) -> Result<Range, String> {
         })
         .map(|t| Part {
             name: t.name.clone(),
-            drums: t
-                .instrument
-                .as_ref()
-                .is_some_and(|i| i.kind == InstrumentKind::Drums)
-                || is_drum_name(&t.name),
+            drums: is_drum_track(t),
             notes: merge_midi(&t.clips, start, end, tempo)
                 .notes()
                 .iter()
@@ -582,6 +578,15 @@ pub fn is_drum_name(name: &str) -> bool {
     ]
     .iter()
     .any(|word| name.contains(word))
+}
+
+/// Tell if a track plays drums: a drum machine, or a drum sound by its name.
+pub fn is_drum_track(track: &TrackModel) -> bool {
+    track
+        .instrument
+        .as_ref()
+        .is_some_and(|i| i.kind == InstrumentKind::Drums)
+        || is_drum_name(&track.name)
 }
 
 /// Run `music_check`: the musical check of the MIDI parts of a range.

@@ -976,6 +976,28 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      threshold 13 dB under it), and the loudness of each band with the
      exponent 0.23 over the threshold in quiet. The share is the loudness in
      the mix against the loudness alone.
+   - `mcp::rhythm` (`rhythm_check`) renders each drum part alone (a leaf stem
+     from the render cache). A hit is a transient of `sounder_dsp::onset`,
+     moved to the first sample at a quarter of the peak of the next 50 ms.
+     The offset of a hit is its time minus the nearest 1/16 step of the
+     tempo map. The swing is the median offset of the odd steps against the
+     even steps. A hit more than a quarter step from the median offset is off
+     the grid. The punch is the RMS level of the first 30 ms against the body
+     (30 ms to 150 ms or the next hit). The side-chain depth is the level of
+     a ducked track between two kicks against its level after a kick, for
+     each bar. `masking` uses the same level function (`rhythm::ducks`).
+   - `mcp::repetition` (`repetition_check`) gives each bar an audio print of
+     the mix: the level of 24 critical bands in 16 steps. Two bars are similar
+     by the mean level difference of the cells in the 50 dB under the loudest
+     cell, and by the share of the same MIDI notes on the same 1/16 steps. A
+     repeat is a run of bars at 80 % or more against the bar 1, 2, 4 or 8
+     bars before. The novelty of a bar is 100 % minus its similarity to the
+     most similar of the 8 bars before it. A change is a part that comes in,
+     stops or plays a new pattern when it did not play so in the 8 bars
+     before, an automation that moves, or a novelty of 40 % or more.
+     `arrangement_map` adds the punch of the hits of the mix and the novelty
+     of each bar as two rows (`hearing::Row`). `hearing::bar_picture` draws
+     the repetition picture with the bar columns of the song map.
    - `mcp::variants` (`render_variants`) makes a copy of the project for each
      try of a change. `controller::live_tracks` gives the tracks that the
      change can reach (the group, the feeders, the side-chain and input

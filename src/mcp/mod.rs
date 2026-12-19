@@ -28,6 +28,8 @@ pub mod hearing;
 pub mod music;
 pub mod paths;
 pub mod pictures;
+pub mod repetition;
+pub mod rhythm;
 pub mod server;
 pub mod stdio;
 pub mod tools;

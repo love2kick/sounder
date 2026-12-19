@@ -30,7 +30,7 @@ use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
-use super::{audit, checks, ears, music, variants};
+use super::{audit, checks, ears, music, repetition, rhythm, variants};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -60,11 +60,13 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 pub(super) const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that render or analyze on a worker thread with a low priority.
-const WORKER_TOOLS: [&str; 10] = [
+const WORKER_TOOLS: [&str; 12] = [
     "render",
     "render_diff",
     "render_variants",
     "mix_audit",
+    "rhythm_check",
+    "repetition_check",
     "arrangement_map",
     "analyze_file",
     "masking",
@@ -631,6 +633,8 @@ impl Agent {
             }
             "masking" => checks::masking(c, input(args)?),
             "mix_audit" => audit::mix_audit(c, input(args)?),
+            "rhythm_check" => rhythm::rhythm_check(c, input(args)?),
+            "repetition_check" => repetition::repetition_check(c, input(args)?),
             "render_variants" => {
                 let args: VariantsArgs = input(args)?;
                 let presets = match args.change {
@@ -2939,6 +2943,116 @@ mod tests {
         assert_eq!(c.history_depth(), depth);
     }
 
+    /// Phase 96: the rhythm check finds the hits of a part on the beats.
+    #[test]
+    fn rhythm_check_times_the_hits_of_a_drum_part() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let depth = c.history_depth();
+        let none = call(
+            &mut agent,
+            &mut c,
+            "rhythm_check",
+            json!({ "range": "1-2" }),
+        );
+        assert!(
+            matches!(&none, Answer::Error(m) if m.contains("`tracks`")),
+            "{none:?}"
+        );
+        let Answer::Json(track) = call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }))
+        else {
+            panic!("track_add");
+        };
+        let Answer::Json(clip) = call(
+            &mut agent,
+            &mut c,
+            "clip_create",
+            json!({ "track": track["track"], "bar": 1, "bars": 2 }),
+        ) else {
+            panic!("clip_create");
+        };
+        let notes: Vec<Value> = (0..8)
+            .map(|beat| json!({ "pitch": 48, "start": beat, "length": 0.1 }))
+            .collect();
+        call(
+            &mut agent,
+            &mut c,
+            "notes_write",
+            json!({ "clip": clip["clip"], "notes": notes }),
+        );
+        let check = json_of(call(
+            &mut agent,
+            &mut c,
+            "rhythm_check",
+            json!({ "range": "1-2", "tracks": [track["track"]] }),
+        ));
+        let part = &check["parts"][0];
+        assert!(part["hits"].as_u64().unwrap() >= 7, "{check}");
+        // The synth has an attack of a few ms: it is heard a little later.
+        assert!(part["mean_ms"].as_f64().unwrap().abs() < 6.0, "{check}");
+        assert!(part["punch_db"].is_number(), "{check}");
+        let summary = check["summary"].as_str().unwrap();
+        assert!(summary.starts_with("The beat is on the grid"), "{check}");
+        // The same notes 30 ms (0.06 beats) late drag.
+        let late: Vec<Value> = (0..8)
+            .map(|beat| json!({ "pitch": 48, "start": f64::from(beat) + 0.06, "length": 0.1 }))
+            .collect();
+        call(
+            &mut agent,
+            &mut c,
+            "notes_write",
+            json!({ "clip": clip["clip"], "notes": late }),
+        );
+        let depth_now = c.history_depth();
+        let check = json_of(call(
+            &mut agent,
+            &mut c,
+            "rhythm_check",
+            json!({ "range": "1-2", "tracks": [track["track"]] }),
+        ));
+        let mean = check["parts"][0]["mean_ms"].as_f64().unwrap();
+        assert!((28.0..40.0).contains(&mean), "{check}");
+        let summary = check["summary"].as_str().unwrap();
+        assert!(summary.starts_with("The beat drags"), "{check}");
+        assert_eq!(c.history_depth(), depth_now);
+        assert!(depth_now > depth);
+    }
+
+    /// Phase 96: the repetition check names the changes and draws a picture.
+    #[test]
+    fn repetition_check_finds_the_changes_of_the_song() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let depth = c.history_depth();
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "repetition_check",
+            json!({ "range": "1-4" }),
+        );
+        let Answer::Pictures(value, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        let value = value.get("result").cloned().unwrap_or(value);
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(value["novelty"].as_array().unwrap().len(), 4, "{value}");
+        let moments = value["moments"].as_array().unwrap();
+        let what: Vec<&str> = moments
+            .iter()
+            .flat_map(|m| m["what"].as_array().unwrap())
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(what.iter().any(|w| w.ends_with("comes in")), "{value}");
+        assert!(what.iter().any(|w| w.ends_with("stops")), "{value}");
+        assert!(
+            value["table"].as_str().unwrap().lines().count() == 5,
+            "{value}"
+        );
+        assert_eq!(c.history_depth(), depth);
+    }
+
     /// Phase 95: a stem whose tracks did not change comes from the cache.
     #[test]
     fn stems_of_unchanged_tracks_come_from_the_render_cache() {
@@ -3170,6 +3284,9 @@ mod tests {
         assert_eq!(bars[0]["notes"], json!(3));
         assert!(bars[0]["loudness_lufs"].as_f64().unwrap() > -60.0, "{map}");
         assert!(map["table"].as_str().unwrap().lines().count() == 3, "{map}");
+        // Phase 96: the second bar has other notes and another sound.
+        assert!(bars[0]["novelty_percent"].is_null(), "{map}");
+        assert!(bars[1]["novelty_percent"].as_f64().unwrap() > 40.0, "{map}");
     }
 
     #[test]

@@ -2724,8 +2724,76 @@
     }
   },
   {
+    "name": "rhythm_check",
+    "description": "Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms: \"the beat drags\"), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time: \"the snare has no punch\"), flams (two notes or two parts under 15 ms apart), and the side-chain depth of each ducked track in each bar. The project does not change. Answer `result`: `range`, `beat` (`mean_ms`, `spread_ms`, `text`), `parts` (list of `part`, `hits`, `off_grid_hits`, `mean_ms`, `spread_ms`, `swing_percent`, `timing`, `punch_db`, `crest_db`, `attack_ms`, `punch`, `worst_hits`, `text`), `flams` (list of `parts`, `count`, `gap_ms`, `at`, `text`), `sidechain` (list of `part`, `source`, `depth_db`, `bars`, `text`), `table`, `note`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `rhythm_check`.",
+      "properties": {
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tracks": {
+          "description": "The tracks to check (default: each drum track, by its drum machine\nor a name such as Kick, Snare or Hats).",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "title": "RhythmArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "repetition_check",
+    "description": "Render the mix and find the bars that repeat (audio and MIDI similarity: \"bars 41-56 repeat every 2 bars at 87 %\"), the longest stretch without a change (no part comes in or stops, no new note pattern, no automation: \"nothing changes for 16 bars\"), the moments that bring something new, and the novelty of each bar, as a table and a PNG picture with the columns of the song map. The project does not change. Answer `result`: `range`, `repeats` (list of `first_bar`, `last_bar`, `period_bars`, `similarity_percent`, `text`), `longest_stretch`, `long_stretches`, `moments` (list of `bar`, `section`, `novelty_percent`, `what`), `novelty` (list of `bar`, `percent`), `table`, `note`, `pictures`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `repetition_check`.",
+      "properties": {
+        "image": {
+          "description": "Also give a PNG picture with the columns of the song map (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "RepetitionArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "arrangement_map",
-    "description": "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change. Answer `result`: `range`, `bars` (list), `table`, `pictures`.",
+    "description": "Give the map of the song: for each bar the section (locator), the loudness, the transients, the punch of the hits, the novelty (see `rhythm_check` and `repetition_check`), the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change. Answer `result`: `range`, `bars` (list of `bar`, `section`, `loudness_lufs`, `transients`, `punch_db`, `novelty_percent`, `notes`, `tracks`), `table`, `note`, `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

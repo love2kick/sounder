@@ -273,37 +273,14 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
         if let Some((kick, kick_buffer)) = kick {
             let onsets = analysis::analyze(kick_buffer).onsets_seconds;
             for (part, _) in parts.iter().filter(|(s, _)| s.name != kick.name) {
-                let level = |from: f64, length: f64| {
-                    let (a, b) = ((from * rate) as usize, ((from + length) * rate) as usize);
-                    let samples = &part.signal[a.min(part.signal.len())..b.min(part.signal.len())];
-                    let ms = samples
-                        .iter()
-                        .map(|x| f64::from(*x) * f64::from(*x))
-                        .sum::<f64>()
-                        / samples.len().max(1) as f64;
-                    db(ms)
-                };
-                let (mut on, mut between, mut count) = (0.0, 0.0, 0);
-                for pair in onsets.windows(2) {
-                    let gap = pair[1] - pair[0];
-                    if !(0.15..1.5).contains(&gap) {
-                        continue;
-                    }
-                    let (x, y) = (
-                        level(pair[0], 0.06),
-                        level(pair[0] + gap / 2.0 - 0.03, 0.06),
-                    );
-                    if x < -90.0 && y < -90.0 {
-                        continue;
-                    }
-                    on += x;
-                    between += y;
-                    count += 1;
-                }
-                if count < 4 {
+                let ducks = super::rhythm::ducks(&part.signal, rate, &onsets);
+                if ducks.len() < 4 {
                     continue;
                 }
-                let (on, between) = (on / f64::from(count), between / f64::from(count));
+                let count = ducks.len() as f64;
+                let on: f64 = ducks.iter().map(|d| d.on_db).sum();
+                let between: f64 = ducks.iter().map(|d| d.between_db).sum();
+                let (on, between) = (on / count, between / count);
                 let duck = r1(between - on);
                 let text = if on < -60.0 {
                     format!(
@@ -397,7 +374,7 @@ fn pitch_at(signal: &[f32], rate: f64, from: f64, to: f64) -> Option<f64> {
 }
 
 /// Give the RMS level in dB of a part of a signal.
-fn level_at(signal: &[f32], rate: f64, from: f64, to: f64) -> f64 {
+pub(super) fn level_at(signal: &[f32], rate: f64, from: f64, to: f64) -> f64 {
     let (a, b) = (
         (from.max(0.0) * rate) as usize,
         (to.max(0.0) * rate) as usize,

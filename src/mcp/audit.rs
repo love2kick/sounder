@@ -33,8 +33,8 @@ const EDGES: [f64; 25] = [
 /// The number of critical bands.
 const BANDS: usize = EDGES.len() - 1;
 /// The frame size and the step of the band analysis.
-const FRAME: usize = 2_048;
-const HOP: usize = 1_024;
+pub(super) const FRAME: usize = 2_048;
+pub(super) const HOP: usize = 1_024;
 /// The exponent of the loudness of a band (Zwicker).
 const ALPHA: f64 = 0.23;
 /// The masked threshold against the spread power of the masker (-13 dB).

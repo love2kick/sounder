@@ -521,6 +521,29 @@ pub struct MixAuditArgs {
     pub track: Option<u32>,
 }
 
+/// The input of `rhythm_check`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RhythmArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The tracks to check (default: each drum track, by its drum machine
+    /// or a name such as Kick, Snare or Hats).
+    pub tracks: Option<Vec<u32>>,
+}
+
+/// The input of `repetition_check`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepetitionArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// Also give a PNG picture with the columns of the song map (default true).
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+}
+
 /// The change of `render_variants`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1082,7 +1105,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 36] = [
+const ANSWER_FIELDS: [(&str, &str); 38] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1146,8 +1169,16 @@ const ANSWER_FIELDS: [(&str, &str); 36] = [
         "`range`, `parts` (list of `part`, `group`, `audible_percent`, `mark`, `loudness_share_percent`, `drowns_in`, `masked_by`, `text`), `ranking`, `table`, `note`",
     ),
     (
+        "rhythm_check",
+        "`range`, `beat` (`mean_ms`, `spread_ms`, `text`), `parts` (list of `part`, `hits`, `off_grid_hits`, `mean_ms`, `spread_ms`, `swing_percent`, `timing`, `punch_db`, `crest_db`, `attack_ms`, `punch`, `worst_hits`, `text`), `flams` (list of `parts`, `count`, `gap_ms`, `at`, `text`), `sidechain` (list of `part`, `source`, `depth_db`, `bars`, `text`), `table`, `note`",
+    ),
+    (
+        "repetition_check",
+        "`range`, `repeats` (list of `first_bar`, `last_bar`, `period_bars`, `similarity_percent`, `text`), `longest_stretch`, `long_stretches`, `moments` (list of `bar`, `section`, `novelty_percent`, `what`), `novelty` (list of `bar`, `percent`), `table`, `note`, `pictures`",
+    ),
+    (
         "arrangement_map",
-        "`range`, `bars` (list), `table`, `pictures`",
+        "`range`, `bars` (list of `bar`, `section`, `loudness_lufs`, `transients`, `punch_db`, `novelty_percent`, `notes`, `tracks`), `table`, `note`, `pictures`",
     ),
     (
         "music_check",
@@ -1415,9 +1446,17 @@ pub fn definitions() -> Vec<Tool> {
             "mix_audit",
             "Tell for each track (also inside a group) if it is heard in the mix: its audible share (its loudness in the mix against its loudness alone, from a partial loudness model in critical bands), a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there, and a ranking of the most masked parts. `track` puts the answer for one track in the summary (\"can the arpeggio be heard?\"). The project does not change.",
         ),
+        tool::<RhythmArgs>(
+            "rhythm_check",
+            "Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms: \"the beat drags\"), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time: \"the snare has no punch\"), flams (two notes or two parts under 15 ms apart), and the side-chain depth of each ducked track in each bar. The project does not change.",
+        ),
+        tool::<RepetitionArgs>(
+            "repetition_check",
+            "Render the mix and find the bars that repeat (audio and MIDI similarity: \"bars 41-56 repeat every 2 bars at 87 %\"), the longest stretch without a change (no part comes in or stops, no new note pattern, no automation: \"nothing changes for 16 bars\"), the moments that bring something new, and the novelty of each bar, as a table and a PNG picture with the columns of the song map. The project does not change.",
+        ),
         tool::<MapArgs>(
             "arrangement_map",
-            "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change.",
+            "Give the map of the song: for each bar the section (locator), the loudness, the transients, the punch of the hits, the novelty (see `rhythm_check` and `repetition_check`), the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change.",
         ),
         tool::<MusicCheckArgs>(
             "music_check",

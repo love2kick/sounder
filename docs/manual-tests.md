@@ -2282,6 +2282,35 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-012 Rhythm and repetition for agents
+
+Source: phase 96.
+
+Done by: automatic in part. `rhythm_check_times_the_hits_of_a_drum_part`,
+`repetition_check_finds_the_changes_of_the_song`,
+`the_song_map_names_the_tracks_of_each_bar_and_draws_them` and the tests of `mcp::rhythm`
+and `mcp::repetition` check the tools. A person checks that the answers help an agent.
+
+1. Do steps 1 and 2 of G-002 with a song of at least 32 bars that has drums, a bass with a
+   side-chain on the kick, and sections with locators.
+2. Ask the agent: "Is the beat tight? Does the snare have punch?"
+3. Move the notes of the snare 30 ms late, then ask the same question again.
+4. Ask the agent: "Where does the song repeat too long without a change?"
+5. Ask the agent for the song map. Open the two newest pictures in `Agent/Pictures` of the
+   project folder.
+
+Expected:
+- Step 2: the agent answers from one `rhythm_check` call with the timing of each drum part
+  in ms, the punch of each part and the side-chain depth of the bass.
+- Step 3: the agent says that the beat drags and that the snare is late.
+- Step 4: the agent answers from one `repetition_check` call with the bars that repeat and
+  the longest stretch without a change, for example "nothing changes for 16 bars".
+- Step 5: the song map has a punch row and a novelty row under the loudness. The
+  repetition picture has the same bar columns as the song map.
+- The undo history does not change in steps 2, 4 and 5.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package
