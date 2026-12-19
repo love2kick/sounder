@@ -3159,6 +3159,86 @@
     }
   },
   {
+    "name": "profile_build",
+    "description": "Make a genre profile from 3 to 10 reference tracks of the user (audio files in allowed folders, at most 256 MB each): for each section (intro, drop, break, outro, found from the loudness of the bars) the loudness, the loudness range, the share of the length, the tone balance in third octaves and 7 bands, the stereo width in 3 bands, the punch of the hits and the events per second, and for the whole tracks the tempo, loudness, loudness range and true peak, each as the mean, the lowest and the highest value of the references. The profile is a small JSON file in the agent folder of Sounder. The audio is not copied and does not leave the computer. The project does not change. Answer `result`: `profile`, `file`, `bytes`, `references` (list of `file`, `seconds`, `tempo_bpm`, `loudness_lufs`, `sections`), `table`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `profile_build`.",
+      "properties": {
+        "folder": {
+          "description": "An allowed folder with 3 to 10 audio files: all of them are the\nreferences (give `paths` or `folder`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name of the profile: 1 to 64 letters, digits, spaces, `-` or `_`.\nA profile with the same name is replaced.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "The reference audio files (3 to 10) in allowed folders (give `paths` or `folder`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ProfileBuildArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "profile_compare",
+    "description": "Render the song and compare it with a profile of `profile_build`, section by section (intro, drop, break, outro, found in the same way from the loudness of the bars): the values outside the range of the references, the biggest difference first, each with a text (\"Drop: quieter by 2.3 LU\") and a hint, and a PNG picture of the loudness of each bar against the range of each section and of the tone curves of each section (the references: grey mean and range, the song: orange). Use it for \"make it sound more like the references\". The project does not change. Answer `result`: `profile`, `references`, `range`, `song` (`seconds`, `tempo_bpm`, `loudness_lufs`, `sections` (list of `kind`, `bars`, `from_seconds`, `to_seconds`, `locators`)), `differences` (list of `section`, `measure`, `song`, `references_mean`, `references_min`, `references_max`, `difference`, `unit`, `text`, `hint`), `table`, `note`, `pictures`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `profile_compare`.",
+      "properties": {
+        "image": {
+          "description": "Also give a PNG picture of the loudness of each bar and the tone\ncurves of each section (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "description": "The name of a profile from `profile_build`.",
+          "type": "string"
+        },
+        "range": {
+          "description": "The range of the song: `all`, `loop` or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "title": "ProfileCompareArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "preset_info",
     "description": "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults. Answer `result`: `name`, `device`, `factory`, `description`, `tags`, `changed` (list), `changed_count`.",
     "inputSchema": {

@@ -661,7 +661,7 @@ pub fn timbre_compare(
             let title = format!("Tone balance - reference (grey) and {name} (orange)");
             pictures.push((
                 "timbre".to_owned(),
-                checks::curves_picture(&title, &reference.tilt, &subject.tilt, width, height)
+                checks::curves_picture(&title, &reference.tilt, &subject.tilt, &[], width, height)
                     .png()?,
             ));
         }

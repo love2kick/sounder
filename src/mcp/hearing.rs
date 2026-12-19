@@ -293,7 +293,7 @@ pub struct Hearing {
 
 /// Give the left and the right channel of a buffer. A mono buffer gives
 /// its channel two times.
-fn stereo(buffer: &AudioBuffer) -> (&[f32], &[f32]) {
+pub(super) fn stereo(buffer: &AudioBuffer) -> (&[f32], &[f32]) {
     let channels: Vec<&[f32]> = (0..buffer.channel_count().min(2))
         .filter_map(|c| buffer.channel(c))
         .collect();

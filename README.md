@@ -1014,6 +1014,28 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      third-octave tone curve. The words and the parameter suggestions come
      from the gaps: brightness from 15 %, attack from 10 ms and a factor of
      1.5, flatness from 0.05, width from 5 points.
+   - `mcp::profile` (`profile_build`, `profile_compare`) finds the sections
+     of a file from the gated loudness of its bars: a bar at most 3 LU under
+     the 90th percentile is loud, a run of fewer than 4 bars joins the bars
+     around it, the loud runs are drops, and the quiet runs are the intro,
+     the breaks and the outro by their place. A reference has 4/4 bars at
+     its detected tempo (120 BPM without a clear beat), the song has the
+     bars of the project. The bars of one kind of section play one after
+     the other in one buffer, which gives its loudness and loudness range
+     (`LoudnessMeter`), the tone curve (`checks::tilt`) and the 7 bands
+     (`checks::broad_bands`), the width in 3 bands (`hearing::listen`), and
+     the hits and their punch (`rhythm::hits`, `rhythm::punch`). The
+     profile keeps the mean, the lowest and the highest value of the
+     references in `agent/Profiles/<name>.json` of the data folder (about
+     23 KB, format 1). It keeps the file names, not the paths or the audio.
+     The song renders from the render cache. A value differs when it is
+     outside the range of the references and at least one step from their
+     mean (1 LU, 1.5 dB of tone, 3 points of width, 0.5 hits a second, 2 dB
+     of true peak, 3 BPM). A tone band 30 dB under the middle in the song
+     and in all references does not count. The score is the distance to the
+     mean in half the range (at least one step), times the share of the
+     references with the section, and times 0.8 for the whole song. A
+     missing section comes first.
    - `mcp::audit` (`mix_audit`) gives the audible share of each part: the
      power of 24 critical bands in frames of 2048 samples, the masking of the
      other parts spread over the bands (12 dB a band up, 27 dB down, the

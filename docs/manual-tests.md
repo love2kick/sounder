@@ -2374,6 +2374,44 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-015 Genre profile from the references of the user
+
+Source: phase 99.
+
+Done by: automatic in part. `a_profile_of_references_in_an_allowed_folder_measures_the_song`
+and the tests of `mcp::profile` check the tools. A person checks that the list helps an
+agent.
+
+1. Do steps 1 and 2 of G-002 with a copy of `tbm/tbm_v2.sounder`. Put 3 to 10 tracks of
+   the style that you want (WAV, FLAC or MP3) in a folder, and allow the folder in
+   Settings → Agents.
+2. Ask the agent: "Make a profile `dead signal` from the references in <folder>." The
+   agent calls `profile_build` with `{"name": "dead signal", "folder": "<folder>"}`.
+3. Open `agent/Profiles/dead signal.json` in the Sounder data folder.
+4. Ask the agent: "Make the song sound more like the references." The agent calls
+   `profile_compare` with `{"profile": "dead signal"}`.
+5. Open the newest picture in `Agent/Pictures` of the project folder.
+6. Ask the agent to make a profile from 2 files, and from a file outside the allowed
+   folders.
+
+Expected:
+- Step 2: the agent tells the tempo range, the loudness range and the sections (intro,
+  drop, break, outro) that the references have. It takes about 10 s for each
+  5-minute file.
+- Step 3: the file is smaller than 64 KB. It has numbers and file names, no audio and no
+  full paths. The folder of the references does not change.
+- Step 4: the agent gives a list of measured differences, the biggest first, with the
+  section ("Drop: quieter by 2.3 LU than the mean of the references"), and tells what
+  it can change for each. It tries changes with `render_variants` and calls
+  `profile_compare` again: the list becomes shorter.
+- Step 5: the top panel shows the loudness of each bar of the song (orange) on a box for
+  each section with the range of the references. Each panel under it has the tone of
+  one section: the references in grey with their range, the song in orange.
+- Step 6: Sounder refuses both calls with a clear message.
+- The undo history changes only by the edits of the agent in step 4.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

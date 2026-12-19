@@ -679,6 +679,35 @@ pub struct TimbreArgs {
     pub image_height: Option<u32>,
 }
 
+/// The input of `profile_build`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileBuildArgs {
+    /// The name of the profile: 1 to 64 letters, digits, spaces, `-` or `_`.
+    /// A profile with the same name is replaced.
+    pub name: String,
+    /// The reference audio files (3 to 10) in allowed folders (give `paths` or `folder`).
+    pub paths: Option<Vec<String>>,
+    /// An allowed folder with 3 to 10 audio files: all of them are the
+    /// references (give `paths` or `folder`).
+    pub folder: Option<String>,
+}
+
+/// The input of `profile_compare`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileCompareArgs {
+    /// The name of a profile from `profile_build`.
+    pub profile: String,
+    /// The range of the song: `all`, `loop` or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// Also give a PNG picture of the loudness of each bar and the tone
+    /// curves of each section (default true).
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+}
+
 /// The input of `preset_info`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1166,7 +1195,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 39] = [
+const ANSWER_FIELDS: [(&str, &str); 41] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1264,6 +1293,14 @@ const ANSWER_FIELDS: [(&str, &str); 39] = [
     (
         "timbre_compare",
         "`subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `pictures`",
+    ),
+    (
+        "profile_build",
+        "`profile`, `file`, `bytes`, `references` (list of `file`, `seconds`, `tempo_bpm`, `loudness_lufs`, `sections`), `table`",
+    ),
+    (
+        "profile_compare",
+        "`profile`, `references`, `range`, `song` (`seconds`, `tempo_bpm`, `loudness_lufs`, `sections` (list of `kind`, `bars`, `from_seconds`, `to_seconds`, `locators`)), `differences` (list of `section`, `measure`, `song`, `references_mean`, `references_min`, `references_max`, `difference`, `unit`, `text`, `hint`), `table`, `note`, `pictures`",
     ),
     (
         "preset_info",
@@ -1546,6 +1583,14 @@ pub fn definitions() -> Vec<Tool> {
         tool::<TimbreArgs>(
             "timbre_compare",
             "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. Try the suggestions with `render_variants`. The project does not change.",
+        ),
+        tool::<ProfileBuildArgs>(
+            "profile_build",
+            "Make a genre profile from 3 to 10 reference tracks of the user (audio files in allowed folders, at most 256 MB each): for each section (intro, drop, break, outro, found from the loudness of the bars) the loudness, the loudness range, the share of the length, the tone balance in third octaves and 7 bands, the stereo width in 3 bands, the punch of the hits and the events per second, and for the whole tracks the tempo, loudness, loudness range and true peak, each as the mean, the lowest and the highest value of the references. The profile is a small JSON file in the agent folder of Sounder. The audio is not copied and does not leave the computer. The project does not change.",
+        ),
+        tool::<ProfileCompareArgs>(
+            "profile_compare",
+            "Render the song and compare it with a profile of `profile_build`, section by section (intro, drop, break, outro, found in the same way from the loudness of the bars): the values outside the range of the references, the biggest difference first, each with a text (\"Drop: quieter by 2.3 LU\") and a hint, and a PNG picture of the loudness of each bar against the range of each section and of the tone curves of each section (the references: grey mean and range, the song: orange). Use it for \"make it sound more like the references\". The project does not change.",
         ),
         tool::<PresetArgs>(
             "preset_info",

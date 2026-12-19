@@ -114,6 +114,25 @@ pub fn analyze_file(path: &Path, options: &ImportOptions) -> Result<Analysis, St
 /// Gives a message if the file cannot be read or is too large.
 pub fn read_file(path: &Path, options: &ImportOptions) -> Result<Arc<AudioBuffer>, String> {
     // The analysis holds all samples in memory: check the size before the load.
+    check_size(path)?;
+    let options = ImportOptions {
+        stream_threshold: u64::MAX,
+        ..options.clone()
+    };
+    let imported = import_audio_file(path, &options)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    match imported.source {
+        ImportedSource::Memory(buffer) => Ok(buffer),
+        _ => Err(format!("{} is too long to analyze.", path.display())),
+    }
+}
+
+/// Check that a file exists and is at most [`MAX_FILE_BYTES`] large.
+///
+/// # Errors
+///
+/// Gives a message if the file cannot be read or is too large.
+pub fn check_size(path: &Path) -> Result<(), String> {
     let bytes = std::fs::metadata(path)
         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?
         .len();
@@ -125,16 +144,7 @@ pub fn read_file(path: &Path, options: &ImportOptions) -> Result<Arc<AudioBuffer
             MAX_FILE_BYTES / (1024 * 1024)
         ));
     }
-    let options = ImportOptions {
-        stream_threshold: u64::MAX,
-        ..options.clone()
-    };
-    let imported = import_audio_file(path, &options)
-        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-    match imported.source {
-        ImportedSource::Memory(buffer) => Ok(buffer),
-        _ => Err(format!("{} is too long to analyze.", path.display())),
-    }
+    Ok(())
 }
 
 /// Analyze a buffer.

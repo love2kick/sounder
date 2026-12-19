@@ -3572,6 +3572,8 @@ during the call. The description of each tool names the main fields of
 | `sound_check` | Render one MIDI track alone and compare the sound with the notes: another octave, off pitch, a pitch that moves, a release that fills the rest, drum notes without a sound. A note with a formant or a strong overtone counts as written when its harmonics fit the note (`formant_notes`). A note with no single clear pitch (noise, two oscillators in an interval, an inharmonic sound) is not judged (`unclear_notes`). |
 | `reference_compare` | Compare the project with a reference track (an audio file in an allowed folder): loudness, loudness range, true peak, tempo, key, width and the tone balance, with a picture of both tone curves. |
 | `timbre_compare` | Compare the sound of a track (`track`, its render alone in `range`) or of one note of an instrument preset (`preset`, `note`) with a sample file in an allowed folder (`path`): brightness, attack, noise, stereo width, the spectral envelope (MFCC distance) and the tone balance, in words ("Lead sync is darker and softer than the reference sample"), with the parameters that most likely close the gap (filter cutoff, drive, attack, noise, unison) and a picture of both tone curves. Try the parameters with `render_variants`. |
+| `profile_build` | Make a genre profile from 3 to 10 reference tracks of yours (`paths`, or all audio files of `folder`, in allowed folders, at most 256 MB each). For each section (intro, drop, break, outro, found from the loudness of the bars) it keeps the loudness, the loudness range, the share of the length, the tone balance, the stereo width, the punch and the hits per second, and for the whole tracks the tempo, loudness, loudness range and true peak, each as the mean, the lowest and the highest value. The profile is a small JSON file in `agent/Profiles` of the data folder. The audio is not copied and does not leave your computer. |
+| `profile_compare` | Render the song and compare it with a profile (`profile`), section by section: the values outside the range of the references, the biggest difference first, each with a text ("Drop: quieter by 2.3 LU than the mean of the references") and a hint, and a picture of the loudness of each bar and of the tone curves of each section. Use it when you ask "make it sound more like my references". |
 | `preset_info` | Give the facts of a preset: the device, the tags, the description, and for built-in devices the values that differ from the defaults. |
 | `preset_preview` | Play one note (or a chord) of an instrument preset in a project of its own and describe the sound: brightness, tonal or noisy, attack, sustain, tail, pitch, width. |
 | `screenshot` | Give a picture of the window (only with the window). |
@@ -3632,6 +3634,25 @@ The tools of the music check help an agent that writes notes and picks sounds:
   a preview of one note (`presets/descriptions.json`). `browser_search`
   gives the description of each preset.
 
+A genre profile compares your song with the style that you want, from your own
+reference tracks:
+
+1. Put 3 to 10 tracks of the style in a folder and allow the folder in
+   Settings → Agents.
+2. Ask the agent: "Make a profile `dark techno` from my references in
+   <folder>." The agent calls `profile_build` with `{"name": "dark techno",
+   "folder": "<folder>"}`.
+3. Ask: "Make my song sound more like the references." The agent calls
+   `profile_compare` with `{"profile": "dark techno"}` and gets the list of
+   the measured differences, the biggest first.
+
+Sounder finds the sections from the loudness of the bars, in the same way for
+the references and for your song. The loud parts are the drops. The quiet part
+before the first drop is the intro, the quiet part after the last drop is the
+outro, and a quiet part between two drops is a break. Thus a break that is
+almost as loud as the drops counts as a part of the drop. The profile file
+keeps only numbers and the file names, not the audio.
+
 These renders use copies of the project: the solo, the mute and the view of
 the person do not change. The renders go to `Agent/Renders` and `Agent/Stems`,
 the pictures to `Agent/Pictures` and the preset previews to `Agent/Previews`
@@ -3657,7 +3678,8 @@ check", "explain the project").
   stay. Other files in the folder do not change.
 - A render is at most 10 minutes long, also the sum of all session clips. A
   call writes at most 1000 notes. Bar numbers and lengths are at most 10000
-  bars. The analysis reads files of at most 256 MB.
+  bars. The analysis reads files of at most 256 MB. A profile has 3 to 10
+  reference files, and each file must be in an allowed folder.
 - A relative path in a `console` command is in the project folder.
 - An agent cannot start a plugin scan, cannot stop Sounder and has no network
   access through Sounder.
@@ -3734,7 +3756,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 68 tools.
+   `sounder` shows as connected with 70 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

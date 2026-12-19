@@ -29,6 +29,7 @@ pub mod hearing;
 pub mod music;
 pub mod paths;
 pub mod pictures;
+pub mod profile;
 pub mod repetition;
 pub mod rhythm;
 pub mod server;

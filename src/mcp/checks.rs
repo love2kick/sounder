@@ -742,11 +742,46 @@ pub(super) fn tilt(hearing: &Hearing) -> Vec<(f64, f64)> {
     thirds.iter().map(|t| (t.hz, t.db - mean)).collect()
 }
 
-/// Draw two tone curves under `title`: the reference in grey, the other in orange.
+/// The broad bands of a tone curve for people: name, low edge and high edge in Hz.
+const BROAD_BANDS: [(&str, f64, f64); 7] = [
+    ("sub", 20.0, 60.0),
+    ("bass", 60.0, 250.0),
+    ("low mid", 250.0, 500.0),
+    ("mid", 500.0, 2_000.0),
+    ("high mid", 2_000.0, 4_000.0),
+    ("presence", 4_000.0, 8_000.0),
+    ("air", 8_000.0, 20_000.0),
+];
+
+/// Give the mean of a curve of `(hz, db)` points in each band of
+/// [`BROAD_BANDS`] that has a point, with the name and the range of the band.
+pub(super) fn broad_bands(curve: &[(f64, f64)]) -> Vec<(String, f64)> {
+    BROAD_BANDS
+        .iter()
+        .filter_map(|(name, low, high)| {
+            let values: Vec<f64> = curve
+                .iter()
+                .filter(|(hz, _)| hz >= low && hz < high)
+                .map(|(_, d)| *d)
+                .collect();
+            (!values.is_empty()).then(|| {
+                (
+                    format!("{name} {low}-{high} Hz"),
+                    r1(values.iter().sum::<f64>() / values.len() as f64),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Draw two tone curves under `title`: the reference in grey, the other in
+/// orange. `range` gives a band behind the curves as `(hz, low dB, high dB)`
+/// points (empty for none).
 pub(super) fn curves_picture(
     title: &str,
     reference: &[(f64, f64)],
     project: &[(f64, f64)],
+    range: &[(f64, f64, f64)],
     width: usize,
     height: usize,
 ) -> Canvas {
@@ -787,6 +822,19 @@ pub(super) fn curves_picture(
             }
         }
     };
+    for pair in range.windows(2) {
+        let ((hz0, low0, high0), (hz1, low1, high1)) = (pair[0], pair[1]);
+        if low0 <= -100.0 || low1 <= -100.0 {
+            continue;
+        }
+        let (x0, x1) = (x(hz0), x(hz1));
+        for px in x0..x1 {
+            let t = (px - x0) as f64 / (x1 - x0).max(1) as f64;
+            let low = low0 + (low1 - low0) * t;
+            let high = high0 + (high1 - high0) * t;
+            canvas.vline(px, y(low), y(high), [55, 55, 75]);
+        }
+    }
     draw(&mut canvas, reference, [150, 150, 160]);
     draw(&mut canvas, project, [255, 150, 40]);
     canvas
@@ -841,32 +889,7 @@ pub fn reference_compare(
             .filter(|(p, r)| p.1 > -100.0 && r.1 > -100.0)
             .map(|(p, r)| (p.0, r1(p.1 - r.1)))
             .collect();
-        // The broad bands of the difference, for people.
-        let broad = [
-            ("sub", 20.0, 60.0),
-            ("bass", 60.0, 250.0),
-            ("low mid", 250.0, 500.0),
-            ("mid", 500.0, 2_000.0),
-            ("high mid", 2_000.0, 4_000.0),
-            ("presence", 4_000.0, 8_000.0),
-            ("air", 8_000.0, 20_000.0),
-        ];
-        let bands: Vec<(String, f64)> = broad
-            .iter()
-            .filter_map(|(name, low, high)| {
-                let values: Vec<f64> = diff
-                    .iter()
-                    .filter(|(hz, _)| hz >= low && hz < high)
-                    .map(|(_, d)| *d)
-                    .collect();
-                (!values.is_empty()).then(|| {
-                    (
-                        format!("{name} {low}-{high} Hz"),
-                        r1(values.iter().sum::<f64>() / values.len() as f64),
-                    )
-                })
-            })
-            .collect();
+        let bands = broad_bands(&diff);
         let mut tone: Vec<String> = bands
             .iter()
             .filter(|(_, d)| d.abs() >= 2.0)
@@ -918,6 +941,7 @@ pub fn reference_compare(
                     "Tone balance - reference (grey) and project (orange)",
                     &t_ref,
                     &t_pro,
+                    &[],
                     width,
                     height,
                 )

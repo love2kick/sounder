@@ -710,6 +710,11 @@ pub fn files(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Tell if `path` has one of the extensions (case is ignored).
+/// Tell if a file name has the extension of an audio file.
+pub fn is_audio_file(path: &Path) -> bool {
+    has_extension(path, AUDIO_EXTENSIONS)
+}
+
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())

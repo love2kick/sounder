@@ -30,7 +30,7 @@ use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
-use super::{audit, checks, ears, harmony, music, repetition, rhythm, timbre, variants};
+use super::{audit, checks, ears, harmony, music, profile, repetition, rhythm, timbre, variants};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -60,7 +60,7 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 pub(super) const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that render or analyze on a worker thread with a low priority.
-const WORKER_TOOLS: [&str; 14] = [
+const WORKER_TOOLS: [&str; 16] = [
     "render",
     "render_diff",
     "render_variants",
@@ -74,6 +74,8 @@ const WORKER_TOOLS: [&str; 14] = [
     "sound_check",
     "reference_compare",
     "timbre_compare",
+    "profile_build",
+    "profile_compare",
     "preset_preview",
 ];
 
@@ -662,6 +664,24 @@ impl Agent {
                 };
                 timbre::timbre_compare(c, path, preset, &args)
             }
+            "profile_build" => {
+                let args: ProfileBuildArgs = input(args)?;
+                let files = match (&args.paths, &args.folder) {
+                    (Some(paths), None) => paths.iter().map(|p| self.path(c, p)).collect::<Result<
+                        Vec<_>,
+                        String,
+                    >>(
+                    )?,
+                    (None, Some(folder)) => profile::audio_files(&self.path(c, folder)?)?
+                        .iter()
+                        // A link in an allowed folder can point out of it.
+                        .map(|file| self.path(c, &file.to_string_lossy()))
+                        .collect::<Result<Vec<_>, String>>()?,
+                    _ => return Err("Give one of `paths` and `folder`.".into()),
+                };
+                profile::profile_build(c, &args.name, files)
+            }
+            "profile_compare" => profile::profile_compare(c, &input(args)?),
             "reference_compare" => {
                 let args: ReferenceArgs = input(args)?;
                 let path = self.path(c, &args.path)?;
@@ -3354,6 +3374,108 @@ mod tests {
         );
         assert!(matches!(both, Answer::Error(_)), "{both:?}");
         assert_eq!(c.history_depth(), depth);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profile_of_references_in_an_allowed_folder_measures_the_song() {
+        let mut c = crate::controller::offline_controller();
+        let dir = std::env::temp_dir().join(format!("sounder-test-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut agent = Agent::new(Roots {
+            allowed: vec![dir.clone()],
+        });
+        two_bar_song(&mut agent, &mut c);
+        // Three references: 4 quiet seconds, then 8 loud seconds with a hit on each beat.
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        for k in 0..3 {
+            let mut writer =
+                hound::WavWriter::create(dir.join(format!("ref{k}.wav")), spec).unwrap();
+            for i in 0..12 * 48_000 {
+                let t = f64::from(i) / 48_000.0;
+                let gain = if t < 4.0 { 0.05 } else { 0.5 };
+                let hit = (-(t % 0.5) * 30.0).exp() * (t * 7_919.0).sin().signum();
+                let pad = 0.3 * (std::f64::consts::TAU * (220.0 + f64::from(k)) * t).sin();
+                for _ in 0..2 {
+                    writer.write_sample((gain * (hit + pad)) as f32).unwrap();
+                }
+            }
+            writer.finalize().unwrap();
+        }
+        let name = format!("test-{}", std::process::id());
+        let build = |agent: &mut Agent, c: &mut Controller, args: Value| {
+            call(agent, c, "profile_build", args)
+        };
+        let two = json!({ "name": name, "paths": [dir.join("ref0.wav"), dir.join("ref1.wav")] });
+        let refused = build(&mut agent, &mut c, two);
+        assert!(
+            matches!(&refused, Answer::Error(m) if m.contains("3 to 10")),
+            "{refused:?}"
+        );
+        let outside = json!({ "name": name, "paths": ["/etc/passwd", "/etc/hosts", "/etc/group"] });
+        let refused = build(&mut agent, &mut c, outside);
+        assert!(
+            matches!(&refused, Answer::Error(m) if m.contains("does not let")),
+            "{refused:?}"
+        );
+        // A file over the size limit of the analysis is refused before the work.
+        let large = dir.join("large").join("big.wav");
+        std::fs::create_dir_all(large.parent().unwrap()).unwrap();
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(super::super::analysis::MAX_FILE_BYTES + 1)
+            .unwrap();
+        let big = json!({ "name": name,
+            "paths": [dir.join("ref0.wav"), dir.join("ref1.wav"), large] });
+        let refused = build(&mut agent, &mut c, big);
+        assert!(
+            matches!(&refused, Answer::Error(m) if m.contains("too large")),
+            "{refused:?}"
+        );
+        let built = json_of(build(
+            &mut agent,
+            &mut c,
+            json!({ "name": name, "folder": dir }),
+        ));
+        assert_eq!(built["references"].as_array().unwrap().len(), 3, "{built}");
+        let file = std::path::PathBuf::from(built["file"].as_str().unwrap());
+        assert!(std::fs::metadata(&file).unwrap().len() < 32_000);
+        assert!(built["table"].as_str().unwrap().contains("drop"), "{built}");
+        let depth = c.history_depth();
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "profile_compare",
+            json!({ "profile": name }),
+        );
+        let Answer::Pictures(compared, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        let compared = compared.get("result").cloned().unwrap_or(compared);
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(compared["references"], 3, "{compared}");
+        let differences = compared["differences"].as_array().unwrap();
+        assert!(!differences.is_empty(), "{compared}");
+        assert!(differences[0]["text"].is_string() && differences[0]["hint"].is_string());
+        assert!(!compared["song"]["sections"].as_array().unwrap().is_empty());
+        let unknown = call(
+            &mut agent,
+            &mut c,
+            "profile_compare",
+            json!({ "profile": "no such profile" }),
+        );
+        assert!(
+            matches!(&unknown, Answer::Error(m) if m.contains(&name)),
+            "{unknown:?}"
+        );
+        assert_eq!(c.history_depth(), depth);
+        let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
