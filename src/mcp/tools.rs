@@ -516,6 +516,10 @@ pub struct MapArgs {
 pub struct MusicCheckArgs {
     /// `all`, `loop`, or bars such as `5-8` (default `all`).
     pub range: Option<String>,
+    /// Also render each pitched MIDI track alone and give the chords and the
+    /// key of the audio next to the chords of the notes (default true).
+    /// `false` reads only the notes, with no render.
+    pub audio: Option<bool>,
 }
 
 /// The input of `pattern_view`.
@@ -640,6 +644,33 @@ pub struct ReferenceArgs {
     pub path: String,
     /// The range of the project: `all`, `loop` or bars such as `5-8` (default `all`).
     pub range: Option<String>,
+    /// Also give a PNG picture of both tone curves (default true).
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of the picture in pixels (240 to 1400, default 520).
+    pub image_height: Option<u32>,
+}
+
+/// The input of `timbre_compare`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimbreArgs {
+    /// The reference sample: an audio file in an allowed folder. A relative
+    /// path is in the project folder.
+    pub path: String,
+    /// The track to compare: its render alone in `range` (give `track` or `preset`).
+    pub track: Option<u32>,
+    /// An instrument preset to compare (`preset:...` from `browser_search`):
+    /// one note of it like `preset_preview` (give `track` or `preset`).
+    pub preset: Option<String>,
+    /// The range of a track: `all`, `loop` or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The MIDI note of a preset (default: 36 for basses, 60 for the rest).
+    /// Use the note of the sample for a fair compare.
+    pub note: Option<u8>,
+    /// The length of the note of a preset in beats at 120 BPM (0.25 to 8, default 1).
+    pub length_beats: Option<f64>,
     /// Also give a PNG picture of both tone curves (default true).
     pub image: Option<bool>,
     /// The width of the picture in pixels (400 to 2400, default 1200).
@@ -1135,7 +1166,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 38] = [
+const ANSWER_FIELDS: [(&str, &str); 39] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1212,7 +1243,7 @@ const ANSWER_FIELDS: [(&str, &str); 38] = [
     ),
     (
         "music_check",
-        "`key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`",
+        "`key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`, `audio` (`key`, `compared_bars`, `differing_bars`, `differences` (list of `bar`, `midi`, `audio`, `text`), `parts` (list of `part`, `fit_percent`, `shift_semitones`, `text`), `bars` (list of `bar`, `midi`, `audio`, `agree`), `table`)",
     ),
     (
         "pattern_view",
@@ -1224,11 +1255,15 @@ const ANSWER_FIELDS: [(&str, &str); 38] = [
     ),
     (
         "sound_check",
-        "`track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `drums`",
+        "`track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `formant_notes`, `unclear_notes`, `drums`",
     ),
     (
         "reference_compare",
         "`reference`, `project`, `difference` (`loudness_lu`, `bands_db`, `third_octaves_db`, `stereo`), `pictures`",
+    ),
+    (
+        "timbre_compare",
+        "`subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `pictures`",
     ),
     (
         "preset_info",
@@ -1490,7 +1525,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<MusicCheckArgs>(
             "music_check",
-            "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes.",
+            "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. `audio` (default true) also renders each pitched MIDI track alone and gives the chord of each bar and the key from the audio (a chroma without overtones) next to the chords of the notes, the bars where they differ (\"bar 19: the MIDI says C# major, the audio sounds like D# major\") and each part that sounds shifted from its notes (a preset with another pitch). `audio: false` reads only the notes. The project does not change.",
         ),
         tool::<PatternArgs>(
             "pattern_view",
@@ -1502,11 +1537,15 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<SoundCheckArgs>(
             "sound_check",
-            "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change.",
+            "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. When the harmonics fit the written note better than the detected pitch (a formant or a strong overtone), the note counts as written (`formant_notes`). A note with no single clear pitch (noise, an interval of two oscillators, an inharmonic sound) is not judged (`unclear_notes`): use `music_check` for the chords of its audio. The project does not change.",
         ),
         tool::<ReferenceArgs>(
             "reference_compare",
             "Compare the project with a reference track (an audio file of the user in an allowed folder): loudness, loudness range, true peak, tempo, key, stereo width and the tone balance in third octaves without the loudness, with a PNG picture of both tone curves. The project does not change.",
+        ),
+        tool::<TimbreArgs>(
+            "timbre_compare",
+            "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. Try the suggestions with `render_variants`. The project does not change.",
         ),
         tool::<PresetArgs>(
             "preset_info",

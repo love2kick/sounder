@@ -983,9 +983,37 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      frames of 2048 samples, and the level of each stem at the kick onsets
      against the level between them. `sound_check` renders one track and runs
      `sounder_dsp::analysis::detect_pitch` (YIN) on each note that sounds
-     alone, in three parts for the pitch movement. `reference_compare`
+     alone, in three parts for the pitch movement. The spectral peaks check
+     a pitch that differs from the note (`harmony::harmonic_fit`, the share
+     of the peaks on the harmonics): when the harmonics of the written note
+     fit better, the note counts as written (a formant). When the detected
+     pitch does not fit the harmonics either, or the sound is noise, the
+     note has no clear pitch and is not judged. `reference_compare`
      compares the third-octave curves with their mean from 250 Hz to 4 kHz
      at 0 dB and finds the key from a chroma (Krumhansl profiles).
+   - `mcp::harmony` gives the chroma of the audio: the spectral peaks of
+     Hann frames of 8192 samples (step 4096), 50 Hz to 2.1 kHz, within 0.4
+     semitones of the equal scale. A peak at the 3rd, 5th, 6th, 7th, 9th or
+     10th harmonic of a lower peak of at least half its magnitude does not
+     count, so one bright note is one pitch class. `music_check` with
+     `audio` renders each pitched MIDI track alone (leaf stems from the
+     render cache), finds the chord of each bar from the sum of the chromas
+     (the bass from the lowest part that sounds) and compares it with the
+     chord of the notes: the same root (and the same third when both have
+     one), or each tone of the audio chord is a pitch class of the notes. A
+     part sounds shifted when its chroma fits its notes moved by 1 to 6
+     semitones at 70 % or more (the mean cosine) and 15 points better than
+     the notes as written.
+   - `mcp::timbre` (`timbre_compare`) measures a track (its stem from the
+     render cache) or one note of a preset (`checks::prepare_preview`) and
+     the sample: the spectral centroid, the median rise time of the notes
+     (10 % to 90 % of the peak, in steps of 2 ms, from the transients), the
+     spectral flatness, the side energy, the mean MFCC 1 to 12 of the frames
+     in the 30 dB under the loudest frame (40 mel bands from 40 Hz to
+     16 kHz in dB, each band at most 60 dB under the loudest band) and the
+     third-octave tone curve. The words and the parameter suggestions come
+     from the gaps: brightness from 15 %, attack from 10 ms and a factor of
+     1.5, flatness from 0.05, width from 5 points.
    - `mcp::audit` (`mix_audit`) gives the audible share of each part: the
      power of 24 critical bands in frames of 2048 samples, the masking of the
      other parts spread over the bands (12 dB a band up, 27 dB down, the

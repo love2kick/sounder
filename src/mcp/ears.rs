@@ -1060,9 +1060,10 @@ pub fn finish(result: Result<(Value, Pictures), String>, dir: &Path) -> Answer {
             ".png",
             MAX_PICTURES.saturating_sub(pictures.len()),
         );
-        let time = unix_seconds();
+        // The call number keeps apart the pictures of two answers in one second.
+        let (time, call) = (unix_seconds(), next_call());
         for (k, (name, png)) in pictures.iter().enumerate() {
-            let path = dir.join(format!("picture-{time}-{k}-{name}.png"));
+            let path = dir.join(format!("picture-{time}-{call}-{k}-{name}.png"));
             match std::fs::write(&path, png) {
                 Ok(()) => files.push(json!({ "name": name, "file": path })),
                 Err(e) => tracing::warn!("Cannot write {}: {e}", path.display()),
@@ -1085,6 +1086,25 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
+
+    #[test]
+    fn two_answers_in_one_second_keep_both_pictures() {
+        let dir = std::env::temp_dir().join(format!("sounder-picture-test-{}", std::process::id()));
+        let answer = |png: u8| finish(Ok((json!({}), vec![("tone".into(), vec![png])])), &dir);
+        let files: Vec<PathBuf> = [1, 2]
+            .into_iter()
+            .map(|png| match answer(png) {
+                Answer::Pictures(value, _) => {
+                    PathBuf::from(value["pictures"][0]["file"].as_str().unwrap())
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_ne!(files[0], files[1]);
+        assert_eq!(std::fs::read(&files[0]).unwrap(), [1]);
+        assert_eq!(std::fs::read(&files[1]).unwrap(), [2]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_cache_keeps_the_newest_files_under_the_size_limit() {

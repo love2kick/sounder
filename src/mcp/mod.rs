@@ -24,6 +24,7 @@ pub mod companion;
 #[cfg(test)]
 mod describe;
 pub mod ears;
+pub mod harmony;
 pub mod hearing;
 pub mod music;
 pub mod paths;
@@ -32,6 +33,7 @@ pub mod repetition;
 pub mod rhythm;
 pub mod server;
 pub mod stdio;
+pub mod timbre;
 pub mod tools;
 pub mod variants;
 

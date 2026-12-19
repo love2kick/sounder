@@ -29,6 +29,8 @@ const BASS_MEAN: f64 = 55.0;
 /// The notes of one MIDI track in a range.
 #[derive(Debug, Clone)]
 pub struct Part {
+    /// The track.
+    pub track: TrackId,
     /// The track name.
     pub name: String,
     /// Tells if the track plays a drum machine: its notes are pads, not pitches.
@@ -160,6 +162,36 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
+/// Give the weight of each pitch class in the ticks `from` to `to` (the
+/// sounding length of the notes in ticks) and the lowest note, or `None`.
+pub fn bar_weights(notes: &[Note], from: f64, to: f64) -> ([f64; 12], Option<u8>) {
+    let mut weights = [0.0; 12];
+    let mut lowest: Option<u8> = None;
+    for n in notes {
+        let length = (n.start + n.length).min(to) - n.start.max(from);
+        if length > 0.0 {
+            weights[usize::from(n.pitch % 12)] += length;
+            lowest = Some(lowest.map_or(n.pitch, |l| l.min(n.pitch)));
+        }
+    }
+    (weights, lowest)
+}
+
+/// Give the chord of the notes of `parts` in the ticks `from` to `to`, or `None`.
+pub fn bar_chord(parts: &[&Part], from: f64, to: f64) -> Option<Chord> {
+    let mut weights = [0.0; 12];
+    let mut lowest: Option<u8> = None;
+    for part in parts {
+        let (w, low) = bar_weights(&part.notes, from, to);
+        weights.iter_mut().zip(w).for_each(|(a, b)| *a += b);
+        lowest = match (lowest, low) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    find_chord(&weights, lowest.map(|p| p % 12))
+}
+
 /// Give the overlap in ticks of two notes.
 fn overlap(a: &Note, b: &Note) -> f64 {
     (a.start + a.length).min(b.start + b.length) - a.start.max(b.start)
@@ -204,18 +236,7 @@ pub fn music_check(
     let mut bar_rows = Vec::new();
     let mut table = String::from("bar | chord | notes of each part\n");
     for (bar, from, to) in bars {
-        let mut weights = [0.0; 12];
-        let mut lowest: Option<u8> = None;
-        for part in &pitched {
-            for n in &part.notes {
-                let length = (n.start + n.length).min(*to) - n.start.max(*from);
-                if length > 0.0 {
-                    weights[usize::from(n.pitch % 12)] += length;
-                    lowest = Some(lowest.map_or(n.pitch, |l| l.min(n.pitch)));
-                }
-            }
-        }
-        let chord = find_chord(&weights, lowest.map(|p| p % 12));
+        let chord = bar_chord(&pitched, *from, *to);
         chords.push(chord);
         let density: Vec<String> = parts
             .iter()
@@ -550,6 +571,7 @@ pub fn range_of(c: &Controller, text: Option<&str>) -> Result<Range, String> {
                 .any(|clip| matches!(clip.content, TimelineContent::Midi(_)))
         })
         .map(|t| Part {
+            track: t.id,
             name: t.name.clone(),
             drums: is_drum_track(t),
             notes: merge_midi(&t.clips, start, end, tempo)
@@ -703,6 +725,7 @@ mod tests {
 
     fn part(name: &str, notes: Vec<Note>) -> Part {
         Part {
+            track: TrackId(1),
             name: name.into(),
             drums: false,
             notes,

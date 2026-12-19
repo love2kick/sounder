@@ -30,7 +30,7 @@ use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
-use super::{audit, checks, ears, music, repetition, rhythm, variants};
+use super::{audit, checks, ears, harmony, music, repetition, rhythm, timbre, variants};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -60,7 +60,7 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 pub(super) const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that render or analyze on a worker thread with a low priority.
-const WORKER_TOOLS: [&str; 12] = [
+const WORKER_TOOLS: [&str; 14] = [
     "render",
     "render_diff",
     "render_variants",
@@ -70,8 +70,10 @@ const WORKER_TOOLS: [&str; 12] = [
     "arrangement_map",
     "analyze_file",
     "masking",
+    "music_check",
     "sound_check",
     "reference_compare",
+    "timbre_compare",
     "preset_preview",
 ];
 
@@ -477,7 +479,6 @@ impl Agent {
             "clip_warp" => clip_warp(c, input(args)?),
             "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
-            "music_check" => music::check_tool(c, input::<MusicCheckArgs>(args)?.range.as_deref()),
             "pattern_view" => {
                 let PatternArgs { track, range, step } = input(args)?;
                 music::pattern_tool(c, track, range.as_deref(), step.as_deref())
@@ -650,7 +651,17 @@ impl Agent {
                 };
                 variants::render_variants(c, args, presets)
             }
+            "music_check" => harmony::music_check(c, input(args)?),
             "sound_check" => checks::sound_check(c, input(args)?),
+            "timbre_compare" => {
+                let args: TimbreArgs = input(args)?;
+                let path = self.path(c, &args.path)?;
+                let preset = match &args.preset {
+                    Some(key) => Some(self.preset_path(c, key)?),
+                    None => None,
+                };
+                timbre::timbre_compare(c, path, preset, &args)
+            }
             "reference_compare" => {
                 let args: ReferenceArgs = input(args)?;
                 let path = self.path(c, &args.path)?;
@@ -3101,6 +3112,27 @@ mod tests {
         let chord = check["bars"][0]["chord"].as_str().unwrap();
         assert!(chord.starts_with("A "), "{check}");
         assert_eq!(check["clashes"]["count"], 0, "{check}");
+        // The audio of the synth plays the notes as written.
+        let audio = &check["audio"];
+        assert_eq!(audio["compared_bars"], 2, "{check}");
+        assert_eq!(audio["differing_bars"], 0, "{check}");
+        assert!(
+            audio["bars"][0]["audio"]
+                .as_str()
+                .unwrap()
+                .starts_with("A "),
+            "{check}"
+        );
+        for part in audio["parts"].as_array().unwrap() {
+            assert_eq!(part["shift_semitones"], 0, "{check}");
+        }
+        let notes_only = json_of(call(
+            &mut agent,
+            &mut c,
+            "music_check",
+            json!({ "range": "1-2", "audio": false }),
+        ));
+        assert!(notes_only.get("audio").is_none(), "{notes_only}");
         let view = json_of(call(
             &mut agent,
             &mut c,
@@ -3253,6 +3285,75 @@ mod tests {
         for band in value["difference"]["bands_db"].as_array().unwrap() {
             assert!(band["db"].as_f64().unwrap().abs() < 0.5, "{value}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timbre_compare_measures_a_track_and_a_preset_against_a_sample() {
+        let mut c = crate::controller::offline_controller();
+        let dir = std::env::temp_dir().join(format!("sounder-test-timbre-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut agent = Agent::new(Roots {
+            allowed: vec![dir.clone()],
+        });
+        two_bar_song(&mut agent, &mut c);
+        // The sample: the render of track 1 alone.
+        let render = json_of(call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "1-1", "track": 1, "tail_seconds": 0 }),
+        ));
+        let sample = dir.join("sample.wav");
+        std::fs::copy(render["files"][0]["file"].as_str().unwrap(), &sample).unwrap();
+        let depth = c.history_depth();
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "timbre_compare",
+            json!({ "path": sample, "track": 1, "range": "1-1" }),
+        );
+        let Answer::Pictures(same, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        let same = same.get("result").cloned().unwrap_or(same);
+        assert_eq!(pictures.len(), 1);
+        assert!(
+            same["difference"]["mfcc_distance"].as_f64().unwrap() < 1.0,
+            "{same}"
+        );
+        assert!(
+            same["words"].as_str().unwrap().contains("is close to"),
+            "{same}"
+        );
+        // A kick preset against the chord of the synth: another sound.
+        let key = agent
+            .catalog(&c)
+            .entries
+            .iter()
+            .find(|e| e.name == "Kick" && e.item.key().contains("builtin.synth2"))
+            .map(|e| e.item.key())
+            .unwrap();
+        let kick = json_of(call(
+            &mut agent,
+            &mut c,
+            "timbre_compare",
+            json!({ "path": sample, "preset": key, "image": false }),
+        ));
+        assert_eq!(kick["subject"]["name"], "Kick", "{kick}");
+        assert!(kick["words"].as_str().unwrap().contains("darker"), "{kick}");
+        assert!(
+            kick["difference"]["mfcc_distance"].as_f64().unwrap() > 8.0,
+            "{kick}"
+        );
+        let both = call(
+            &mut agent,
+            &mut c,
+            "timbre_compare",
+            json!({ "path": sample, "preset": key, "track": 1 }),
+        );
+        assert!(matches!(both, Answer::Error(_)), "{both:?}");
+        assert_eq!(c.history_depth(), depth);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

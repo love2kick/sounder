@@ -5,7 +5,7 @@
 //! thread and gives a [`Task`] for a worker thread. The renders are offline
 //! copies in the agent folder: the project of the person does not change.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -16,18 +16,19 @@ use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::onset;
 use sounder_dsp::param::{note_frequency, note_name};
 use sounder_engine::TrackId;
-use sounder_model::Note;
+use sounder_model::{InstrumentModel, Note};
 
 use super::analysis::{self, Analysis};
 use super::ears::{
     Export, Pictures, Task, clock_at, folder, next_call, rate_of, request, run_exports, size_of,
     stem_exports,
 };
+use super::harmony;
 use super::hearing::{self, Hearing};
 use super::music;
 use super::pictures::{Canvas, GRID, Rgb, TEXT};
 use super::tools::{MaskingArgs, PreviewArgs, ReferenceArgs, SoundCheckArgs};
-use crate::controller::{Controller, PREVIEW_TEMPO, Stem};
+use crate::controller::{Controller, PREVIEW_TEMPO, PresetFacts, Stem};
 use crate::project_io::{ExportContent, ExportRange, range_ticks};
 
 /// The bands of the masking report with their edges in Hz.
@@ -373,6 +374,63 @@ fn pitch_at(signal: &[f32], rate: f64, from: f64, to: f64) -> Option<f64> {
     detect_pitch(&signal[a..b], rate as f32).map(f64::from)
 }
 
+/// The spectral flatness from which a note counts as noise.
+const NOISY: f64 = 0.3;
+/// The harmonic fit (see [`harmony::harmonic_fit`]) from which a pitch
+/// explains the sound.
+const CLEAR_FIT: f64 = 0.5;
+
+/// What a note sounds like.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Heard {
+    /// The pitch in Hz.
+    Pitch(f64),
+    /// The detected pitch differs, but the harmonics of the written note
+    /// explain the sound better: a formant or a strong overtone led the
+    /// detector. The note sounds as written.
+    Formant,
+    /// No single clear pitch: noise, or a detected pitch that does not
+    /// explain the harmonics either (an interval of two oscillators, a
+    /// formant, an inharmonic sound).
+    Unclear,
+}
+
+/// Give what a note of `expected` Hz sounds like from `from` to `to`
+/// seconds, or `None` without a pitch. The detector (YIN) gives the pitch.
+/// The spectral peaks check it: a pitch that differs from the note must
+/// explain the harmonics of the sound, else it is not a clear pitch.
+fn heard_at(
+    spectra: &mut harmony::Spectra,
+    signal: &[f32],
+    rate: f64,
+    (from, to): (f64, f64),
+    expected: f64,
+) -> Option<Heard> {
+    let (a, b) = ((from * rate) as usize, (to * rate) as usize);
+    let b = b.min(signal.len()).min(a + 8_192);
+    if b <= a + 1_024 {
+        return None;
+    }
+    let part = &signal[a..b];
+    let peaks = spectra.peaks(part, 0, rate);
+    let written = harmony::harmonic_fit(&peaks, expected);
+    if spectrum_shape(part, rate).1 >= NOISY && written < CLEAR_FIT {
+        return Some(Heard::Unclear);
+    }
+    let hz = detect_pitch(part, rate as f32).map(f64::from)?;
+    if (1_200.0 * (hz / expected).log2()).abs() < 60.0 {
+        return Some(Heard::Pitch(hz));
+    }
+    let detected = harmony::harmonic_fit(&peaks, hz);
+    if written >= CLEAR_FIT && written >= detected + 0.1 {
+        Some(Heard::Formant)
+    } else if detected < CLEAR_FIT {
+        Some(Heard::Unclear)
+    } else {
+        Some(Heard::Pitch(hz))
+    }
+}
+
 /// Give the RMS level in dB of a part of a signal.
 pub(super) fn level_at(signal: &[f32], rate: f64, from: f64, to: f64) -> f64 {
     let (a, b) = (
@@ -440,7 +498,9 @@ pub fn compare_notes(
         });
     }
     let (mut checked, mut octave_off, mut off, mut moving, mut covered) = (0, 0, 0, 0, 0);
+    let (mut formant, mut unclear) = (0, 0);
     let mut octaves = Vec::new();
+    let mut spectra = harmony::Spectra::new();
     for (i, n) in notes.iter().enumerate() {
         let (start, end) = (seconds(n.start), seconds(n.start + n.length));
         // Only notes that sound alone: a chord has no single pitch.
@@ -453,9 +513,18 @@ pub fn compare_notes(
             .find(|m| m.start >= n.start + n.length);
         if alone && end - start >= 0.06 && checked < 300 {
             let (from, to) = (start + 0.02, end.min(start + 0.4));
-            if let Some(hz) = pitch_at(signal, rate, from, to) {
-                checked += 1;
-                let expected = f64::from(note_frequency(f32::from(n.pitch)));
+            let expected = f64::from(note_frequency(f32::from(n.pitch)));
+            let heard = heard_at(&mut spectra, signal, rate, (from, to), expected);
+            match heard {
+                Some(Heard::Pitch(_)) => checked += 1,
+                Some(Heard::Formant) => {
+                    checked += 1;
+                    formant += 1;
+                }
+                Some(Heard::Unclear) => unclear += 1,
+                None => {}
+            }
+            if let Some(Heard::Pitch(hz)) = heard {
                 let cents = 1_200.0 * (hz / expected).log2();
                 let octave = (cents / 1_200.0).round();
                 let rest = cents - 1_200.0 * octave;
@@ -489,12 +558,12 @@ pub fn compare_notes(
                 let third = (to - from) / 3.0;
                 let parts: Vec<f64> = (0..3)
                     .filter_map(|k| {
-                        pitch_at(
-                            signal,
-                            rate,
-                            from + third * f64::from(k),
-                            from + third * f64::from(k + 1),
-                        )
+                        let span = (from + third * f64::from(k), from + third * f64::from(k + 1));
+                        match heard_at(&mut spectra, signal, rate, span, expected)? {
+                            Heard::Pitch(hz) => Some(hz),
+                            Heard::Formant => Some(expected),
+                            Heard::Unclear => None,
+                        }
                     })
                     .collect();
                 if parts.len() == 3 {
@@ -560,6 +629,19 @@ pub fn compare_notes(
             "{covered} releases fill the rest before the next note."
         ));
     }
+    if formant > 0 {
+        summary.push(format!(
+            "{formant} notes have a formant or a strong overtone: the detected pitch differs, \
+             but the harmonics fit the written note, so they count as written."
+        ));
+    }
+    if unclear > 0 {
+        summary.push(format!(
+            "{unclear} notes have no single clear pitch (noise, an interval of two oscillators, \
+             a formant or an inharmonic sound): their pitch is not judged. music_check gives \
+             the chords of the audio."
+        ));
+    }
     if summary.len() == 1 {
         summary.push("The notes sound as written.".to_owned());
     }
@@ -571,6 +653,8 @@ pub fn compare_notes(
         "off_pitch": off,
         "moving_pitch": moving,
         "long_releases": covered,
+        "formant_notes": formant,
+        "unclear_notes": unclear,
         "summary": summary.join(" "),
         "findings": findings,
     })
@@ -640,41 +724,14 @@ pub fn sound_check(c: &mut Controller, args: SoundCheckArgs) -> Result<Task, Str
     }))
 }
 
-/// Give the strength of each pitch class in a buffer: a chroma from the
-/// spectrum between 55 Hz and 2 kHz.
-fn chroma(signal: &[f32], rate: f64) -> [f64; 12] {
-    const SIZE: usize = 8_192;
-    let fft = Fft::new(SIZE);
-    let window = hann(SIZE);
-    let mut chroma = [0.0; 12];
-    let (mut re, mut im) = (vec![0.0; SIZE], vec![0.0; SIZE]);
-    let bin_hz = rate / SIZE as f64;
-    let mut start = 0;
-    while start + SIZE <= signal.len() {
-        for i in 0..SIZE {
-            re[i] = signal[start + i] * window[i];
-            im[i] = 0.0;
-        }
-        fft.forward(&mut re, &mut im);
-        for k in (55.0 / bin_hz) as usize..((2_000.0 / bin_hz) as usize).min(SIZE / 2) {
-            let hz = k as f64 * bin_hz;
-            let midi = 69.0 + 12.0 * (hz / 440.0).log2();
-            let pc = (midi.round() as i64).rem_euclid(12) as usize;
-            chroma[pc] += f64::from(re[k] * re[k] + im[k] * im[k]).sqrt();
-        }
-        start += SIZE / 2;
-    }
-    chroma
-}
-
 /// Give the key of an audio signal and the correlation, or `None`.
 pub fn audio_key(signal: &[f32], rate: f64) -> Option<(String, f64)> {
-    music::find_key(&chroma(signal, rate)).map(|(k, r)| (k.name(), r))
+    music::find_key(&harmony::chroma(signal, rate)).map(|(k, r)| (k.name(), r))
 }
 
 /// Give a third-octave curve with its mean from 250 Hz to 4 kHz at 0 dB:
 /// the tone balance without the loudness.
-fn tilt(hearing: &Hearing) -> Vec<(f64, f64)> {
+pub(super) fn tilt(hearing: &Hearing) -> Vec<(f64, f64)> {
     let thirds = &hearing.detail.third_octaves;
     let middle: Vec<f64> = thirds
         .iter()
@@ -685,8 +742,9 @@ fn tilt(hearing: &Hearing) -> Vec<(f64, f64)> {
     thirds.iter().map(|t| (t.hz, t.db - mean)).collect()
 }
 
-/// Draw two tone curves: the reference in grey, the project in orange.
-fn curves_picture(
+/// Draw two tone curves under `title`: the reference in grey, the other in orange.
+pub(super) fn curves_picture(
+    title: &str,
     reference: &[(f64, f64)],
     project: &[(f64, f64)],
     width: usize,
@@ -700,13 +758,7 @@ fn curves_picture(
         let v = (db.clamp(-RANGE_DB, RANGE_DB) + RANGE_DB) / (2.0 * RANGE_DB);
         bottom - (v * (bottom - top) as f64) as i64
     };
-    canvas.text(
-        10,
-        12,
-        "Tone balance - reference (grey) and project (orange)",
-        2,
-        TEXT,
-    );
+    canvas.text(10, 12, title, 2, TEXT);
     for db in [-24.0, -12.0, 0.0, 12.0, 24.0] {
         canvas.hline(left, right, y(db), GRID);
         canvas.text(8, y(db) - 7, &format!("{db:+}"), 2, TEXT);
@@ -862,7 +914,14 @@ pub fn reference_compare(
         if image {
             pictures.push((
                 "tone".to_owned(),
-                curves_picture(&t_ref, &t_pro, width, height).png()?,
+                curves_picture(
+                    "Tone balance - reference (grey) and project (orange)",
+                    &t_ref,
+                    &t_pro,
+                    width,
+                    height,
+                )
+                .png()?,
             ));
         }
         Ok((
@@ -1008,7 +1067,7 @@ pub fn describe(buffer: &AudioBuffer, played: u8, note_seconds: f64) -> Option<D
 }
 
 /// Give the spectral centroid (of the magnitudes) and the flatness of a signal.
-fn spectrum_shape(signal: &[f32], rate: f64) -> (f64, f64) {
+pub(super) fn spectrum_shape(signal: &[f32], rate: f64) -> (f64, f64) {
     const SIZE: usize = 4_096;
     let fft = Fft::new(SIZE);
     let window = hann(SIZE);
@@ -1062,7 +1121,7 @@ fn spectrum_shape(signal: &[f32], rate: f64) -> (f64, f64) {
 }
 
 /// Give the side energy of a stereo buffer in percent of all energy.
-fn side_percent(buffer: &AudioBuffer) -> f64 {
+pub(super) fn side_percent(buffer: &AudioBuffer) -> f64 {
     let (Some(l), Some(r)) = (buffer.channel(0), buffer.channel(1)) else {
         return 0.0;
     };
@@ -1148,33 +1207,48 @@ pub fn preview_note(name: &str, tags: &[String], drums: bool) -> u8 {
     }
 }
 
-/// Prepare `preset_preview`: render one note (or a chord) of an instrument
-/// preset in a project of its own and describe the sound.
+/// A preset preview that is ready to render.
+pub(super) struct Preview {
+    /// The render of the preview project.
+    pub(super) export: Export,
+    /// The note that plays.
+    pub(super) note: u8,
+    /// The length of the note in seconds.
+    pub(super) note_seconds: f64,
+    /// The facts of the preset.
+    pub(super) facts: PresetFacts,
+    /// The instrument with the values of the preset.
+    pub(super) instrument: Option<InstrumentModel>,
+}
+
+/// Prepare the render of one note (or a major triad with `chord`) of
+/// `beats` beats (default 1) of the instrument preset `path`. The note
+/// is `note`, else the default of the preset (see [`preview_note`]).
 ///
 /// # Errors
 ///
 /// Gives a message for a preset of an effect or an incorrect input.
-pub fn preset_preview(
+pub(super) fn prepare_preview(
     c: &mut Controller,
-    path: PathBuf,
-    args: &PreviewArgs,
-) -> Result<Task, String> {
-    let beats = args.length_beats.unwrap_or(1.0);
+    path: &Path,
+    note: Option<u8>,
+    chord: bool,
+    beats: Option<f64>,
+) -> Result<Preview, String> {
+    let beats = beats.unwrap_or(1.0);
     if !(0.25..=8.0).contains(&beats) {
         return Err("`length_beats` must be 0.25 to 8.".into());
     }
-    let preset = crate::presets::read(&path)?;
-    let note = match args.note {
+    let preset = crate::presets::read(path)?;
+    let first = match note {
         Some(n) if n <= 127 => n,
         Some(_) => return Err("`note` must be 0 to 127.".into()),
         None => preview_note(&preset.name, &preset.tags, false),
     };
-    let (notes, length) = preview_notes(note, args.chord, beats);
-    let (project, settings, facts) = c.preset_project(&path, notes, length)?;
-    let note = match args.note {
-        Some(n) => n,
-        None => preview_note(&facts.name, &facts.tags, facts.drums),
-    };
+    let (notes, length) = preview_notes(first, chord, beats);
+    let (project, settings, facts) = c.preset_project(path, notes, length)?;
+    let note = note.unwrap_or_else(|| preview_note(&facts.name, &facts.tags, facts.drums));
+    let instrument = project.tracks().first().and_then(|t| t.instrument.clone());
     let dir = folder(c, PREVIEW_FOLDER)?;
     super::agent::remove_old_files(&dir, "preview-", ".wav", 10);
     let file = dir.join(format!(
@@ -1188,10 +1262,36 @@ pub fn preset_preview(
         request(file, ExportRange::Bars(1, 2), 1.0, ExportContent::Mix),
         Arc::default(),
     ));
+    Ok(Preview {
+        export,
+        note,
+        note_seconds: beats * 60.0 / PREVIEW_TEMPO,
+        facts,
+        instrument,
+    })
+}
+
+/// Prepare `preset_preview`: render one note (or a chord) of an instrument
+/// preset in a project of its own and describe the sound.
+///
+/// # Errors
+///
+/// Gives a message for a preset of an effect or an incorrect input.
+pub fn preset_preview(
+    c: &mut Controller,
+    path: PathBuf,
+    args: &PreviewArgs,
+) -> Result<Task, String> {
+    let Preview {
+        export,
+        note,
+        note_seconds,
+        facts,
+        ..
+    } = prepare_preview(c, &path, args.note, args.chord, args.length_beats)?;
     let options = c.import_options(rate_of(c));
-    let note_seconds = beats * 60.0 / PREVIEW_TEMPO;
     let description = crate::presets::description(&path);
-    let chord = args.chord;
+    let (chord, beats) = (args.chord, args.length_beats.unwrap_or(1.0));
     Ok(Box::new(move || {
         let summary = export()?;
         let file = summary
@@ -1263,6 +1363,67 @@ mod tests {
         assert_eq!(v["checked"], 1);
         assert_eq!(v["octave_errors"], 0);
         assert_eq!(v["off_pitch"], 0);
+    }
+
+    /// A note of C#2 through a formant at 550 Hz: harmonic 8 is the loudest,
+    /// the fundamental is weak. The pitch detector hears C#5.
+    fn formant_bass(seconds: f64) -> Vec<f32> {
+        let rate = f64::from(RATE);
+        let f0 = f64::from(note_frequency(37.0));
+        (0..(seconds * rate) as usize)
+            .map(|i| {
+                let t = i as f64 / rate;
+                (1..60)
+                    .map(|h| {
+                        let hz = f0 * f64::from(h);
+                        let level = if h == 1 {
+                            0.05
+                        } else {
+                            (-((hz - 550.0) / 80.0).powi(2)).exp() + 0.02 / f64::from(h)
+                        };
+                        level * (std::f64::consts::TAU * hz * t + f64::from(h) * 0.7).sin()
+                    })
+                    .sum::<f64>() as f32
+                    * 0.2
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_formant_bass_sounds_as_written() {
+        let q = f64::from(TICKS_PER_QUARTER);
+        let mut signal = formant_bass(0.5);
+        signal.extend(vec![0.0; RATE as usize / 2]);
+        let notes = vec![Note::new(0.0, q, 37, 100)];
+        let seconds = |tick: f64| tick / q * 0.5;
+        let place = |_: f64| "1.1".to_owned();
+        let v = compare_notes(&notes, false, &signal, f64::from(RATE), &seconds, &place);
+        assert_eq!(v["checked"], 1, "{v}");
+        assert_eq!(v["formant_notes"], 1, "{v}");
+        assert_eq!(v["octave_errors"], 0, "{v}");
+        assert_eq!(v["off_pitch"], 0, "{v}");
+        assert_eq!(v["moving_pitch"], 0, "{v}");
+    }
+
+    #[test]
+    fn a_noise_note_has_no_clear_pitch_to_judge() {
+        let q = f64::from(TICKS_PER_QUARTER);
+        // White noise from a small linear congruential generator.
+        let mut state = 1_u32;
+        let mut signal: Vec<f32> = (0..RATE as usize / 2)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 8) as f32 / (1 << 24) as f32 - 0.5
+            })
+            .collect();
+        signal.extend(vec![0.0; RATE as usize / 2]);
+        let notes = vec![Note::new(0.0, q, 57, 100)];
+        let seconds = |tick: f64| tick / q * 0.5;
+        let place = |_: f64| "1.1".to_owned();
+        let v = compare_notes(&notes, false, &signal, f64::from(RATE), &seconds, &place);
+        assert_eq!(v["unclear_notes"], 1, "{v}");
+        assert_eq!(v["checked"], 0, "{v}");
+        assert_eq!(v["off_pitch"], 0, "{v}");
     }
 
     #[test]

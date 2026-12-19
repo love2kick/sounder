@@ -2339,6 +2339,41 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-014 Sound against notes, and timbre
+
+Source: phase 98.
+
+Done by: automatic in part. `music_check_and_pattern_view_read_the_parts_of_the_song`,
+`timbre_compare_measures_a_track_and_a_preset_against_a_sample`,
+`a_formant_bass_sounds_as_written` and the tests of `mcp::harmony` and `mcp::timbre`
+check the tools. A person checks that the answers help an agent.
+
+1. Do steps 1 and 2 of G-002 with a copy of `tbm/tbm_v2.sounder`. Put a short sample of a
+   lead sound (a WAV file) in an allowed folder.
+2. Ask the agent: "Do the chords of the audio match the notes in bars 17 to 24?" The agent
+   calls `music_check` with `{"range": "17-24"}`.
+3. Set `Osc 1 semi`, `Osc 2 semi` and `Osc 3 semi` of the instrument of Lead sync to +2 st.
+   Ask the same question again.
+4. Ask the agent: "Does Bass grit play the right notes?"
+5. Ask the agent: "Make Lead sync sound like this sample." The agent calls
+   `timbre_compare` with `{"path": "<the sample>", "track": 10, "range": "17-24"}`.
+6. Open the newest picture in `Agent/Pictures` of the project folder.
+
+Expected:
+- Step 2: the audio plays the chords of the notes in all 8 bars.
+- Step 3: the agent says that Lead sync sounds 2 semitones higher than its notes, and
+  names the bars where the audio chord differs.
+- Step 4: the agent does not report off-pitch notes. It says that the notes have no
+  single clear pitch (two oscillators a fifth apart).
+- Step 5: the agent says in words how the lead differs from the sample (for example
+  darker and softer), gives the MFCC distance, and names parameters to change (for
+  example "raise Filter 1 cutoff"). It tries them with `render_variants` and calls
+  `timbre_compare` again: the gaps become smaller.
+- Step 6: the picture has two tone curves: the sample in grey, the lead in orange.
+- The undo history changes only in step 3 and by the edits of the agent in step 5.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

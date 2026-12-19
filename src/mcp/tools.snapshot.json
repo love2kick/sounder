@@ -2901,12 +2901,19 @@
   },
   {
     "name": "music_check",
-    "description": "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes. Answer `result`: `key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`.",
+    "description": "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. `audio` (default true) also renders each pitched MIDI track alone and gives the chord of each bar and the key from the audio (a chroma without overtones) next to the chords of the notes, the bars where they differ (\"bar 19: the MIDI says C# major, the audio sounds like D# major\") and each part that sounds shifted from its notes (a preset with another pitch). `audio: false` reads only the notes. The project does not change. Answer `result`: `key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`, `audio` (`key`, `compared_bars`, `differing_bars`, `differences` (list of `bar`, `midi`, `audio`, `text`), `parts` (list of `part`, `fit_percent`, `shift_semitones`, `text`), `bars` (list of `bar`, `midi`, `audio`, `agree`), `table`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "The input of `music_check`.",
       "properties": {
+        "audio": {
+          "description": "Also render each pitched MIDI track alone and give the chords and the\nkey of the audio next to the chords of the notes (default true).\n`false` reads only the notes, with no render.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "range": {
           "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
           "type": [
@@ -2986,7 +2993,7 @@
   },
   {
     "name": "sound_check",
-    "description": "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change. Answer `result`: `track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `drums`.",
+    "description": "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. When the harmonics fit the written note better than the detected pitch (a formant or a strong overtone), the note counts as written (`formant_notes`). A note with no single clear pitch (noise, an interval of two oscillators, an inharmonic sound) is not judged (`unclear_notes`): use `music_check` for the chords of its audio. The project does not change. Answer `result`: `track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `formant_notes`, `unclear_notes`, `drums`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3062,6 +3069,92 @@
         "path"
       ],
       "title": "ReferenceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "timbre_compare",
+    "description": "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. Try the suggestions with `render_variants`. The project does not change. Answer `result`: `subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `pictures`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `timbre_compare`.",
+      "properties": {
+        "image": {
+          "description": "Also give a PNG picture of both tone curves (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "image_height": {
+          "description": "The height of the picture in pixels (240 to 1400, default 520).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "length_beats": {
+          "description": "The length of the note of a preset in beats at 120 BPM (0.25 to 8, default 1).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "The MIDI note of a preset (default: 36 for basses, 60 for the rest).\nUse the note of the sample for a fair compare.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The reference sample: an audio file in an allowed folder. A relative\npath is in the project folder.",
+          "type": "string"
+        },
+        "preset": {
+          "description": "An instrument preset to compare (`preset:...` from `browser_search`):\none note of it like `preset_preview` (give `track` or `preset`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "range": {
+          "description": "The range of a track: `all`, `loop` or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track to compare: its render alone in `range` (give `track` or `preset`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "TimbreArgs",
       "type": "object"
     }
   },
