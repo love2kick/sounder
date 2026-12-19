@@ -2159,3 +2159,122 @@ fn whats_new_waits_for_the_second_start_and_is_short() {
         .count();
     assert_eq!(bullets, WHATS_NEW_SHORT);
 }
+
+/// W-031: "Ask the agent…" in the track menu opens the form with the track
+/// as the scope, and "Ask" puts the task in the queue.
+#[test]
+fn ask_the_agent_from_the_track_menu_puts_a_task_in_the_queue() {
+    let mut harness = window();
+    let handle = rects_of(
+        &harness,
+        "Drag the track to a new position. Right-click for the track menu.",
+    )[0];
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            handle.right_center() + egui::vec2(40.0, 0.0),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_label(&mut harness, "Ask the agent…");
+    assert!(harness.state().agents.show_panel, "the agent panel opens");
+    assert!(shows_text(&harness, "Track 1 "), "the scope is the track");
+    // "Ask" waits for a text.
+    assert!(harness.state().agents.companion().tasks().is_empty());
+    let field = rects_of(&harness, "What to do");
+    click_at(
+        &mut harness,
+        field.last().expect("the text field").center(),
+        Modifiers::NONE,
+    );
+    type_text(&mut harness, "Make the bass darker");
+    click_label(&mut harness, "Ask");
+    let tasks = harness.state().agents.companion().tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].text, "Make the bass darker");
+    assert_eq!(
+        tasks[0].scope.tracks.as_deref(),
+        Some(&[sounder_model::TrackId(1)][..])
+    );
+    // Without a server the panel says how to start one.
+    assert!(shows_text(&harness, "The MCP server is off."));
+}
+
+/// W-031: the palette has "Ask the agent…" for the whole project.
+#[test]
+fn the_palette_asks_the_agent_about_the_project() {
+    let mut harness = window();
+    press_key(&mut harness, Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
+    type_text(&mut harness, "Ask the agent");
+    press_key(&mut harness, Key::Enter, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(harness.state().agents.show_panel);
+    assert!(shows_text(&harness, "The project"));
+}
+
+/// W-031: a proposal shows the bar with A, B, Keep and Throw away. "Keep"
+/// keeps the edit as one undo step, "Throw away" removes it.
+#[test]
+fn the_proposal_bar_listens_keeps_and_throws_away() {
+    use crate::mcp::companion::{AskTarget, Level, Side};
+    let mut harness = window();
+    let name = |h: &Harness<'static, SounderApp>| controller(h).project().tracks()[0].name.clone();
+    let before = name(&harness);
+    for keep in [true, false] {
+        {
+            let app = harness.state_mut();
+            let c = app.controller.as_mut().expect("the window runs");
+            let companion = app.agents.companion_mut_for_tests();
+            let id = companion.ask(
+                c,
+                "Rename",
+                None,
+                Level::Suggest,
+                AskTarget::Track(sounder_model::TrackId(1)),
+            );
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            companion.task_next(c, 0.0, reply);
+            assert!(matches!(answer.blocking_recv(), Ok(Answer::Json(_))));
+            let guard = companion.before_call(c, "track_set").unwrap();
+            let prints = crate::controller::Fingerprints::of(c.project());
+            let depth = c.history_depth();
+            c.rename_track(sounder_model::TrackId(1), "Agent name")
+                .unwrap();
+            c.squash_history(depth, "Agent: track_set");
+            companion
+                .after_call(c, &guard, &prints, "track_set")
+                .unwrap();
+            companion
+                .done(c, id, "Renamed", serde_json::Map::new(), &[])
+                .unwrap();
+        }
+        frames(&mut harness, 2);
+        assert!(shows_text(&harness, "Agent proposal (task"));
+        click_label(&mut harness, "A Original");
+        assert_eq!(name(&harness), before, "A plays the original");
+        assert_eq!(
+            harness
+                .state()
+                .agents
+                .companion()
+                .proposal()
+                .map(|p| p.side),
+            Some(Side::Original)
+        );
+        click_label(&mut harness, "B Proposal");
+        assert_eq!(name(&harness), "Agent name");
+        if keep {
+            click_label(&mut harness, "Keep");
+            assert_eq!(name(&harness), "Agent name");
+            press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+            assert_eq!(name(&harness), before, "the proposal is one undo step");
+        } else {
+            click_label(&mut harness, "Throw away");
+            assert_eq!(name(&harness), before);
+        }
+        assert!(harness.state().agents.companion().proposal().is_none());
+        assert!(!shows_text(&harness, "Agent proposal (task"));
+    }
+}

@@ -19,6 +19,7 @@
 pub mod agent;
 pub mod analysis;
 pub mod checks;
+pub mod companion;
 #[cfg(test)]
 mod describe;
 pub mod ears;

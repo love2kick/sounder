@@ -2621,6 +2621,7 @@ impl eframe::App for SounderApp {
                 text: error,
             });
         }
+        self.agents.proposal_bar(ui, &mut actions);
         self.agents.panel(ui, &controller, &mut actions);
         let _view = egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -3056,6 +3057,12 @@ impl eframe::App for SounderApp {
                 }
                 // The armed track gets the keys: the device panel shows it.
                 Action::Arm(track, true) | Action::ArmOnly(track) => self.select_track(track),
+                Action::Agent(step) => {
+                    if let Some(notice) = self.agents.act(step, &mut controller) {
+                        self.add_notice(notice);
+                    }
+                    continue;
+                }
                 Action::OpenRename(track) => {
                     if let Some(model) = controller.project().track(track) {
                         self.rename = Some((RenameTarget::Track(track), model.name.clone()));

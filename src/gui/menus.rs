@@ -5,6 +5,7 @@
 //! Each item gives an [`Action`]. All track, instrument and device changes are
 //! undo steps in the controller.
 
+use crate::mcp::companion::AskTarget;
 use eframe::egui::{
     AsIdSalt, Button, Color32, Response, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
 };
@@ -106,9 +107,22 @@ pub fn track_menu(
             );
         });
     }
+    ask_agent_item(ui, AskTarget::Track(track.id), actions);
     ui.separator();
     if ui.button("Delete the track").clicked() {
         actions.push(Action::RemoveTrack(track.id));
+        ui.close();
+    }
+}
+
+/// The item "Ask the agent…": open the form of the agent panel for a thing.
+pub fn ask_agent_item(ui: &mut Ui, target: AskTarget, actions: &mut Vec<Action>) {
+    if ui
+        .button("Ask the agent…")
+        .hint("Ask an AI agent for a task on this. The agent can change only this part.")
+        .clicked()
+    {
+        actions.push(Action::Agent(super::agents::AgentAction::Ask(target)));
         ui.close();
     }
 }
@@ -139,6 +153,9 @@ pub fn bus_menu(
     }
     if let Some(ret) = ret {
         super::mixer::solo_safe_item(ui, ret.id, ret.channel.solo_safe, actions);
+    }
+    if ret.is_none() {
+        ask_agent_item(ui, AskTarget::Master, actions);
     }
     if let Some(ret) = ret
         && ui.button("Delete the return track").clicked()
@@ -523,6 +540,7 @@ pub fn device_menu(
         actions.push(Action::PasteDevice(target, Some(position + 1)));
         ui.close();
     }
+    ask_agent_item(ui, AskTarget::Device(target, id), actions);
     ui.separator();
     if ui.button("Remove (Delete)").clicked() {
         actions.push(Action::RemoveDevice(id));

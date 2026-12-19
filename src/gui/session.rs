@@ -1160,6 +1160,11 @@ fn slot_menu(
     let slot = controller.project().slot(track, scene);
     if let Some(slot) = slot {
         ui.label(RichText::new(&slot.name).strong());
+        menus::ask_agent_item(
+            ui,
+            crate::mcp::companion::AskTarget::Clip(ClipRef::Slot(track, scene)),
+            actions,
+        );
         for mode in LaunchMode::ALL {
             if ui.radio(slot.mode == mode, mode.label()).clicked() {
                 actions.push(Action::SlotMode(track, scene, mode));

@@ -984,6 +984,28 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    - A render goes to `Agent/Renders` in the project folder. It renders a copy
      of the project on its own thread with the nice value 10 (Linux), and
      `Agent::renders_running` gives the count for the status bar.
+9. Companion mode (`mcp::companion`): the person asks an external agent for one
+   task in the window. Sounder keeps no API key and calls no model.
+   - "Ask the agent…" in the track, clip, slot, device, master, browser and
+     ruler menus and in the palette sends `AgentAction::Ask` with an
+     `AskTarget`. `Companion::ask` puts a task in the queue with the text,
+     the level (`ReadOnly`, `Suggest`, `Apply`), the scope (`scope_of`: the
+     tracks that the agent can change, and if it can change the returns and
+     the master) and the context (`context_of`).
+   - `task_next` keeps the reply sender of the call until a task comes or the
+     wait ends (`Companion::tick` each frame). The resource `sounder://tasks`
+     gives the list.
+   - `Companion::before_call` and `after_call` wrap each agent call of a
+     running task. A read-only task undoes each edit. An edit of a track
+     outside the scope (`Fingerprints::change_outside`) is undone. The edits
+     of a Suggest task are squashed into one undo step, the proposal. A and B
+     are undo and redo of that step. "Keep" leaves it, "Throw away" undoes it.
+     An Apply task becomes one undo step at `task_done`.
+   - "Stop" undoes the steps back to the mark of the task start and blocks
+     the agent until its next `task_next`. A task that the person edited at
+     the same time keeps its steps (the panel says so).
+   - The reports go to `Agent/tasks.jsonl` in the project folder. The panel
+     shows them with their numbers and pictures.
 
 ### Plugin host
 
@@ -1466,7 +1488,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
-| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |

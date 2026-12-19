@@ -3619,6 +3619,45 @@ check", "explain the project").
   can stop. With `sounder --mcp` (no window) the agent can always use the
   transport.
 
+### Ask the agent (companion mode)
+
+You make the music. When you want help with one job, ask an agent in the
+running Sounder. The agent is an external program, for example Claude Code,
+that is connected to the MCP server of the window. Sounder keeps no API key
+and calls no AI model itself.
+
+1. Turn on "Allow MCP connections" in Settings → Agents. Start the agent with
+   the address `http://127.0.0.1:<port>/mcp` and the header
+   `Authorization: Bearer <token>` (both are in Settings → Agents). Tell the
+   agent to call `task_next`: it then waits for your tasks.
+2. Right-click a track, a clip, a slot, a device, the master strip, a sample in
+   the browser, or the ruler with a time selection, and click "Ask the
+   agent…". The command palette (Ctrl+Shift+P) has "Ask the agent…" for the
+   whole project.
+3. The agent panel opens with the form:
+   - **Task:** a template (Master, Slice a sample, Bass line, Drum
+     variations, Fix the mix, Tidy, Quantize a recording, Loop from a
+     selection) or your own text.
+   - **Scope:** the part that the agent can change. An edit on another track
+     is undone, and the agent gets a message. A new track is always allowed.
+   - **Level:** "Read only" (a report and pictures, no change), "Suggest" (a
+     proposal) or "Apply" (the edits stay, as one undo step).
+4. Click "Ask". The task waits until the agent takes it. The panel shows its
+   state, the progress lines of the agent and a "Stop" button. "Stop" undoes
+   the edits of the agent for the task.
+5. For a "Suggest" task the proposal bar shows above the views: "A Original"
+   and "B Proposal" switch between the project before and after the proposal,
+   also while the transport plays. "Keep" keeps the proposal as one undo step.
+   "Throw away" puts the project back.
+6. At the end the agent gives a report: text, numbers before and after, and
+   pictures (spectrograms, loudness curves). The report stays in the panel,
+   and the finished tasks of a project go to `Agent/tasks.jsonl` in the
+   project folder.
+
+Keep or throw away a proposal before you edit the same project: after your
+own edit, A and B are no longer two undo states, and Undo removes the steps
+one by one.
+
 ### Test Sounder with Claude Code
 
 Do this test one time after you install Sounder. It checks the full path from
@@ -3632,7 +3671,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 55 tools.
+   `sounder` shows as connected with 62 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

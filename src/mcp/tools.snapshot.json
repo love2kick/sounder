@@ -3004,6 +3004,187 @@
     }
   },
   {
+    "name": "task_next",
+    "description": "Companion mode: take the next task that the person asks in the Sounder window (\"Ask the agent\"). Waits up to `wait_seconds` for a task. A task has a text, a level (read_only, suggest or apply), a scope (the tracks you can change) and the context. Work on it with the other tools, give progress with `task_progress` and end it with `task_done`. Call task_next again for the next task.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `task_next`.",
+      "properties": {
+        "wait_seconds": {
+          "description": "Wait at most this many seconds for a task of the person (0 to 50,\ndefault 20). Without a task the answer has `\"task\": null`: call again.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "TaskNextArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "context_read",
+    "description": "Companion mode: give the context of a task: the thing the person asked about (a track, a clip, a device, a time range, a file or the master), the scope, the tracks of the scope, and the tempo, the key and the master loudness at the ask and now.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `context_read`.",
+      "properties": {
+        "task": {
+          "description": "The task number. Leave it out for the task that you work on now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "ContextArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "task_progress",
+    "description": "Companion mode: show one progress line of a task to the person in the agent panel.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `task_progress`.",
+      "properties": {
+        "task": {
+          "description": "The task number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "One short line for the person, for example \"Rendered the mix: -12.4 LUFS\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "text"
+      ],
+      "title": "TaskProgressArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "task_done",
+    "description": "Companion mode: end a task with a report for the person (text, numbers before and after, pictures of the agent folder). An apply task becomes one undo step. A suggest task leaves a proposal that the person keeps or throws away.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `task_done`.",
+      "properties": {
+        "numbers": {
+          "additionalProperties": true,
+          "description": "Numbers before and after, for example `{\"loudness_lufs\": [-12.4, -14.0]}`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "pictures": {
+          "description": "Pictures from `render` or `analyze_file` (file names in the agent\nfolder, for example `Pictures/picture-1-0-spectrogram.png`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "report": {
+          "description": "What you did or found, for the person: a few short sentences.",
+          "type": "string"
+        },
+        "task": {
+          "description": "The task number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task",
+        "report"
+      ],
+      "title": "TaskDoneArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "proposal_begin",
+    "description": "Companion mode: open a proposal for a suggest task before the first edit. The first edit opens it too. All edits of the task are then one undo step that the person can listen to as A (original) and B (proposal).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A task of the person.",
+      "properties": {
+        "task": {
+          "description": "The task number from `task_next`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "TaskArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "proposal_commit",
+    "description": "Companion mode: a suggest task cannot commit its proposal: the person keeps or throws it away. Gives the reason.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A task of the person.",
+      "properties": {
+        "task": {
+          "description": "The task number from `task_next`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "TaskArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "proposal_drop",
+    "description": "Companion mode: throw away your own proposal of a running suggest task: the project is as before it. Use it to start again.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A task of the person.",
+      "properties": {
+        "task": {
+          "description": "The task number from `task_next`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "TaskArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "console",
     "description": "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
     "inputSchema": {

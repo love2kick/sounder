@@ -875,6 +875,27 @@ each step, so the times are the work of the window, not of a person):
 
 Result: date ____ · total time ____ · pass / fail · note ____
 
+### W-031 Ask the agent in the window
+
+Source: phase 90.
+
+Done by: automatic in part (`ask_the_agent_from_the_track_menu_puts_a_task_in_the_queue`,
+`the_palette_asks_the_agent_about_the_project`, `the_proposal_bar_listens_keeps_and_throws_away`).
+A person checks the look and the other menus.
+
+1. Right-click a track header, a clip, a slot, a device title, the master strip, a
+   sample in the browser and the ruler with a time selection. Each menu has "Ask the
+   agent…" (the ruler: "Ask the agent about the selection…").
+2. Click one of them. Choose a template, change the level, and click "Ask" with no
+   agent connected.
+
+Expected:
+- Step 1: the agent panel opens with the scope of the thing that you clicked.
+- Step 2: the template fills the text and the level. The task shows "waits", and the
+  panel tells how to connect an agent. "Stop" removes the waiting task.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### K-001 Computer keyboard piano
@@ -2135,6 +2156,43 @@ Expected:
   energy, and the picture of both tone curves is in `Agent/Pictures`.
 - Step 6: the agent compares the presets by their words and numbers. Nothing in the
   window changes during steps 2 to 6.
+
+Result: date ____ · pass / fail · note ____
+
+### G-010 Companion mode with an external agent
+
+Source: phase 90.
+
+Done by: automatic in part. `an_external_agent_takes_a_task_over_http_and_the_person_keeps_the_proposal`
+(an HTTP client plays the agent), the tests of `mcp::companion`,
+`ask_the_agent_from_the_track_menu_puts_a_task_in_the_queue`,
+`the_palette_asks_the_agent_about_the_project` and
+`the_proposal_bar_listens_keeps_and_throws_away` check the parts. A person checks the
+flow with a real agent.
+
+1. Open a song. Turn on "Allow MCP connections" in Settings → Agents.
+2. Start Claude Code (or another MCP client) with the address and the token of
+   Settings → Agents. Tell it: "Work as the Sounder companion: call task_next and do
+   the tasks that I ask."
+3. Right-click the master strip, click "Ask the agent…", choose the template
+   "Master", keep the level "Suggest", and click "Ask".
+4. Play the song while the agent works.
+5. When the proposal bar shows, click "A Original" and "B Proposal" while the song
+   plays. Then click "Keep".
+6. Ask a second task with the level "Read only" (the template "Fix the mix").
+7. Ask a third task on one track with the level "Apply", and click "Stop" while the
+   agent works.
+
+Expected:
+- Step 2: the panel says "The agent waits for your task." Before it, the panel tells
+  how to connect.
+- Step 4: the playback does not stop or jump. The status bar shows "Agent renders…"
+  while the agent renders.
+- Step 5: A and B switch at once. After "Keep", Ctrl+Z takes the whole proposal back
+  in one step.
+- Step 6: the project does not change. The report has numbers and pictures.
+- Step 7: the edits of the agent for the task are undone, and the agent gets a
+  message that you stopped it.
 
 Result: date ____ · pass / fail · note ____
 

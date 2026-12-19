@@ -53,6 +53,9 @@ const GUIDE_URI: &str = "sounder://user-guide";
 /// The URI of the resource with the project as JSON.
 const PROJECT_URI: &str = "sounder://project";
 
+/// The URI of the resource with the tasks of the person (companion mode).
+const TASKS_URI: &str = "sounder://tasks";
+
 /// The user guide, for the guide resource.
 const USER_GUIDE: &str = include_str!("../../docs/user-guide.md");
 
@@ -254,6 +257,9 @@ impl ServerHandler for SounderServer {
             Resource::new(GUIDE_URI, "user-guide")
                 .with_description("The user guide of Sounder.")
                 .with_mime_type("text/markdown"),
+            Resource::new(TASKS_URI, "tasks")
+                .with_description("The tasks that the person asked in the window (companion mode): text, level, scope, state, progress and report. Take the next one with the tool task_next.")
+                .with_mime_type("application/json"),
         ]))
     }
 
@@ -265,8 +271,16 @@ impl ServerHandler for SounderServer {
         let text = match request.uri.as_str() {
             CONSOLE_HELP_URI => crate::console::HELP.to_owned(),
             GUIDE_URI => USER_GUIDE.to_owned(),
-            PROJECT_URI => match self
-                .call("project_info", serde_json::Map::new(), None)
+            uri @ (PROJECT_URI | TASKS_URI) => match self
+                .call(
+                    if uri == TASKS_URI {
+                        "task_list"
+                    } else {
+                        "project_info"
+                    },
+                    serde_json::Map::new(),
+                    None,
+                )
                 .await
             {
                 Answer::Json(value) => serde_json::to_string_pretty(&value).unwrap_or_default(),

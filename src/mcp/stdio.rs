@@ -47,6 +47,7 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        agent.tick(&controller);
         controller.tick();
     }
     controller.shutdown();

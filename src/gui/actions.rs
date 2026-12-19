@@ -72,6 +72,9 @@ pub enum Action {
     SelectTrack(TrackId),
     /// Open the window that renames a track.
     OpenRename(TrackId),
+    /// A step of the companion mode: ask the agent, stop a task, A/B, keep
+    /// or throw away a proposal.
+    Agent(super::agents::AgentAction),
     /// Give a track a new name.
     RenameTrack(TrackId, String),
     /// Set the color of a track (palette index), or use the color of its position (`None`).
@@ -673,7 +676,8 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::ShowBrowser(_)
         | Action::BrowserWindow(_)
         | Action::HotSwap(..)
-        | Action::FavoriteItem(_) => {}
+        | Action::FavoriteItem(_)
+        | Action::Agent(_) => {}
         Action::UseItem(item, place) => controller.use_item(&item, place)?,
         Action::PreviewItem(item) => controller.preview(&item)?,
         Action::StopPreview => controller.stop_preview(),

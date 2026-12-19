@@ -2107,6 +2107,27 @@ fn ruler(
             actions.push(Action::Range(RangeEdit::DeleteTime, tracks, start, end));
             ui.close();
         }
+        if ui
+            .add_enabled(
+                state.range.is_some(),
+                Button::new("Ask the agent about the selection…"),
+            )
+            .why("Ask the agent: select a time range first (drag on an empty place of a track)")
+            .hint(
+                "Ask an AI agent for a task on the time selection. It can change only its tracks.",
+            )
+            .clicked()
+            && let Some(range) = &state.range
+        {
+            actions.push(Action::Agent(super::agents::AgentAction::Ask(
+                crate::mcp::companion::AskTarget::Range(
+                    range.tracks.clone(),
+                    range.start,
+                    range.end,
+                ),
+            )));
+            ui.close();
+        }
         ui.menu_button("Time signature from this bar", |ui| {
             for (numerator, denominator) in
                 [(4, 4), (3, 4), (2, 4), (5, 4), (6, 8), (7, 8), (12, 8)]
@@ -3000,6 +3021,11 @@ fn clip_block(
         .interact_pointer_pos()
         .map(|p| state.snapped(state.tick_of(p.x), signature));
     response.context_menu(|ui| {
+        menus::ask_agent_item(
+            ui,
+            crate::mcp::companion::AskTarget::Clip(ClipRef::Timeline(clip.id)),
+            actions,
+        );
         if is_midi && ui.button("Edit notes…").clicked() {
             actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
             ui.close();

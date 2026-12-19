@@ -1583,8 +1583,10 @@ mod tests {
         let path = first.save_project(Some(dir.join("song"))).unwrap();
         drop(first);
         // The other Sounder: a process with a "sounder" name that holds the lock.
+        // A link, not a copy: a copy is open for writing while a parallel test
+        // forks, and the spawn then fails with "text file busy".
         let other_bin = dir.join("sounder-other");
-        std::fs::copy("/bin/sleep", &other_bin).unwrap();
+        std::os::unix::fs::symlink("/bin/sleep", &other_bin).unwrap();
         let mut other = std::process::Command::new(&other_bin)
             .arg("30")
             .spawn()

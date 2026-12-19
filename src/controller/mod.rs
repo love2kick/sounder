@@ -32,6 +32,7 @@ use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod agent_marks;
+pub use agent_marks::Fingerprints;
 mod automation;
 mod browser;
 mod clipboard;

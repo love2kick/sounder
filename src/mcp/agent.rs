@@ -26,6 +26,7 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
+use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
@@ -122,6 +123,8 @@ pub struct Agent {
     person: bool,
     /// The number of agent renders that run now.
     rendering: Arc<AtomicUsize>,
+    /// The tasks of the person for the agent (companion mode).
+    companion: Companion,
 }
 
 impl Agent {
@@ -137,7 +140,23 @@ impl Agent {
             paused: false,
             person: true,
             rendering: Arc::new(AtomicUsize::new(0)),
+            companion: Companion::default(),
         }
+    }
+
+    /// The tasks of the person for the agent.
+    pub fn companion(&self) -> &Companion {
+        &self.companion
+    }
+
+    /// The tasks of the person for the agent, to change.
+    pub fn companion_mut(&mut self) -> &mut Companion {
+        &mut self.companion
+    }
+
+    /// Answer the `task_next` calls that wait. Call it often (each frame).
+    pub fn tick(&mut self, controller: &Controller) {
+        self.companion.tick(controller);
     }
 
     /// Tell the agent that no person works in a window (`--mcp`): the agent
@@ -217,6 +236,30 @@ impl Agent {
                 window_call: Some(call),
             };
         }
+        if call.tool == "task_next" {
+            let wait = input::<TaskNextArgs>(call.args)
+                .map(|a| a.wait_seconds.unwrap_or(20.0))
+                .unwrap_or(20.0);
+            self.add_log("task_next", Ok(()), None);
+            // The answer comes now or when the person asks a task.
+            self.companion.task_next(controller, wait, call.reply);
+            return Handled {
+                notices: Vec::new(),
+                window_call: None,
+            };
+        }
+        let guard = match self.companion.before_call(controller, &call.tool) {
+            Ok(guard) => guard,
+            Err(message) => {
+                self.add_log(&call.tool, Err(message.clone()), None);
+                // The agent is gone if the receiver is gone: no answer is needed.
+                let _ = call.reply.send(Answer::Error(message));
+                return Handled {
+                    notices: Vec::new(),
+                    window_call: None,
+                };
+            }
+        };
         let depth = controller.history_depth();
         let mark = controller.history_mark();
         let prints = controller.begin_agent_edit();
@@ -259,6 +302,13 @@ impl Agent {
         };
         controller.end_agent_edit(&prints);
         controller.squash_history(depth, &format!("Agent: {tool}"));
+        let result = match result {
+            Ok(value) => self
+                .companion
+                .after_call(controller, &guard, &prints, &tool)
+                .map(|()| value),
+            Err(message) => Err(message),
+        };
         let notices = controller.take_notices();
         let changed = (controller.history_depth() > depth).then_some(mark);
         self.add_log(
@@ -302,6 +352,31 @@ impl Agent {
     ) -> Result<Value, String> {
         match tool {
             "project_info" => Ok(project_info(c)),
+            "context_read" => self.companion.context(c, input::<ContextArgs>(args)?.task),
+            "task_list" => Ok(self.companion.list()),
+            "task_progress" => {
+                let args: TaskProgressArgs = input(args)?;
+                self.companion.progress(args.task, &args.text)
+            }
+            "task_done" => {
+                let args: TaskDoneArgs = input(args)?;
+                self.companion.done(
+                    c,
+                    args.task,
+                    &args.report,
+                    args.numbers.unwrap_or_default(),
+                    &args.pictures.unwrap_or_default(),
+                )
+            }
+            "proposal_begin" => self
+                .companion
+                .proposal_begin(c, input::<TaskArgs>(args)?.task),
+            "proposal_commit" => self
+                .companion
+                .proposal_commit(input::<TaskArgs>(args)?.task),
+            "proposal_drop" => self
+                .companion
+                .proposal_drop(c, input::<TaskArgs>(args)?.task),
             "project_new" => {
                 input::<NoArgs>(args)?;
                 c.new_project();
@@ -678,6 +753,11 @@ fn db(gain: f32) -> Option<f32> {
 }
 
 /// Give the project as JSON.
+/// Give the project as JSON, as the tool `project_info` gives it.
+pub(super) fn project_info_json(c: &Controller) -> Value {
+    project_info(c)
+}
+
 fn project_info(c: &Controller) -> Value {
     let project = c.project();
     let settings = c.settings();
@@ -1750,7 +1830,19 @@ fn preset_answer(
 }
 
 /// Give the parameter descriptions and the values of an owner.
+/// Give the parameter infos of an owner and its values. A device of an older
+/// project has fewer values than its kind has parameters now: the new
+/// parameters get their defaults.
 fn params_of(
+    c: &Controller,
+    owner: ParamOwner,
+) -> Result<(&'static [ParamInfo], Vec<f32>), String> {
+    let (infos, mut values) = stored_params(c, owner)?;
+    values.extend(infos.iter().skip(values.len()).map(|info| info.default));
+    Ok((infos, values))
+}
+
+fn stored_params(
     c: &Controller,
     owner: ParamOwner,
 ) -> Result<(&'static [ParamInfo], Vec<f32>), String> {
@@ -2150,6 +2242,46 @@ mod tests {
         assert!(in_category(&entry, Category::Plugins));
         assert!(in_category(&entry, Category::Instruments));
         assert!(!in_category(&entry, Category::AudioEffects));
+    }
+
+    #[test]
+    fn a_device_of_an_older_project_shows_and_sets_its_new_parameters() {
+        // The live companion run of phase 90: the limiter of a project from
+        // before phase 87 has 4 values, so `params_read` hid "True peak".
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let Answer::Json(added) = call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:limiter", "channel": "master" }),
+        ) else {
+            panic!("a limiter");
+        };
+        let added = added.get("result").unwrap_or(&added).clone();
+        let id = added["new_devices"][0]["device"].as_u64().unwrap() as u32;
+        c.truncate_device_params_for_tests(sounder_model::DeviceId(id), 4);
+        let Answer::Json(params) = call(&mut agent, &mut c, "params_read", json!({ "device": id }))
+        else {
+            panic!("the parameters");
+        };
+        let params = params.as_array().unwrap();
+        assert_eq!(params.len(), 5, "{params:?}");
+        assert_eq!(params[4]["name"], "True peak");
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "param_set",
+            json!({ "device": id, "param": "True peak", "value": "On" }),
+        );
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        assert_eq!(
+            c.project()
+                .device(sounder_model::DeviceId(id))
+                .unwrap()
+                .params[4],
+            1.0
+        );
     }
 
     /// Run one tool call and give its answer.
@@ -3203,7 +3335,9 @@ mod tests {
     #[test]
     fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
         // The tools that use files, the window or the renders have their own tests.
-        const SKIP: [&str; 11] = [
+        // `task_next` waits for a task of the person: the tests of `companion` check it.
+        const SKIP: [&str; 12] = [
+            "task_next",
             "project_open",
             "project_save",
             "render",

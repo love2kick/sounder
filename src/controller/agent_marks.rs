@@ -65,6 +65,8 @@ pub struct Fingerprints {
     tracks: HashMap<TrackId, u64>,
     clips: HashMap<ClipId, u64>,
     devices: HashMap<DeviceId, u64>,
+    /// One print of the return tracks and the master chain.
+    buses: u64,
 }
 
 impl Fingerprints {
@@ -94,7 +96,33 @@ impl Fingerprints {
                 prints.devices.insert(device.id, fingerprint(device));
             }
         }
+        prints.buses = fingerprint(&(project.returns(), project.devices(ChannelTarget::Master)));
         prints
+    }
+
+    /// Give the first change from `before` to these prints that is outside
+    /// a scope, or `None`.
+    ///
+    /// Args:
+    ///     before: The prints before the edit.
+    ///     tracks: The tracks of the scope. `None` allows every track. A new
+    ///         track is always allowed: it changes no work of the person.
+    ///     buses: Tells if the scope allows changes of the return tracks and
+    ///         the master chain.
+    pub fn change_outside(
+        &self,
+        before: &Self,
+        tracks: Option<&[TrackId]>,
+        buses: bool,
+    ) -> Option<String> {
+        if let Some(tracks) = tracks {
+            for (id, print) in &before.tracks {
+                if self.tracks.get(id) != Some(print) && !tracks.contains(id) {
+                    return Some(format!("track {id}"));
+                }
+            }
+        }
+        (!buses && self.buses != before.buses).then(|| "the return tracks or the master".into())
     }
 }
 
@@ -181,6 +209,14 @@ impl Controller {
     /// Set the play state that the engine reports, for the tests without an engine.
     pub(crate) fn set_playing_for_tests(&mut self, playing: bool) {
         self.settings.playing = playing;
+    }
+
+    /// Keep only the first `count` values of a device, like a device of an
+    /// older project.
+    pub(crate) fn truncate_device_params_for_tests(&mut self, id: DeviceId, count: usize) {
+        if let Some(device) = self.project.device_mut(id) {
+            device.params.truncate(count);
+        }
     }
 }
 

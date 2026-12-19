@@ -739,3 +739,33 @@ async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn companion_tools_answer_without_a_person() {
+    // `--mcp` has no window: no person asks tasks. The companion tools still
+    // answer, and the tasks resource is an empty list.
+    let home = home("companion");
+    let client = start(&home).await;
+
+    let next = ok(&client, "task_next", json!({ "wait_seconds": 0 })).await;
+    assert!(next["task"].is_null(), "{next}");
+    assert!(next["message"].as_str().unwrap().contains("task_next"));
+    let error = fails(&client, "task_done", json!({ "task": 1, "report": "x" })).await;
+    assert!(error.contains("No task 1"), "{error}");
+    let error = fails(&client, "proposal_begin", json!({ "task": 1 })).await;
+    assert!(error.contains("No task 1"), "{error}");
+    let error = fails(&client, "context_read", json!({})).await;
+    assert!(error.contains("task_next"), "{error}");
+    let tasks = client
+        .read_resource(ReadResourceRequestParams::new("sounder://tasks"))
+        .await
+        .unwrap();
+    let rmcp::model::ResourceContents::TextResourceContents { text, .. } = &tasks.contents[0]
+    else {
+        panic!("a text resource");
+    };
+    assert_eq!(text.trim(), "[]");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
