@@ -173,20 +173,19 @@ async fn wait(
 }
 
 /// Give the MCP result of an answer.
-fn tool_result(answer: Answer) -> CallToolResult {
-    match answer {
-        Answer::Json(value) => CallToolResult::success(vec![ContentBlock::text(match value {
-            serde_json::Value::String(text) => text,
-            value => serde_json::to_string_pretty(&value).unwrap_or_default(),
-        })]),
+/// Each answer has the envelope of all tools (see [`super::envelope`]): the
+/// answers of the window and of `task_next` get it here.
+fn tool_result(tool: &str, answer: Answer) -> CallToolResult {
+    match answer.in_envelope(tool, &[]) {
+        Answer::Json(value) => {
+            CallToolResult::success(vec![ContentBlock::text(super::envelope_text(&value))])
+        }
         Answer::Image(png) => CallToolResult::success(vec![ContentBlock::image(
             base64::engine::general_purpose::STANDARD.encode(png),
             "image/png",
         )]),
         Answer::Pictures(value, pictures) => {
-            let mut content = vec![ContentBlock::text(
-                serde_json::to_string_pretty(&value).unwrap_or_default(),
-            )];
+            let mut content = vec![ContentBlock::text(super::envelope_text(&value))];
             content.extend(pictures.into_iter().map(|png| {
                 ContentBlock::image(
                     base64::engine::general_purpose::STANDARD.encode(png),
@@ -230,6 +229,7 @@ impl ServerHandler for SounderServer {
             client.title.clone().unwrap_or_else(|| client.name.clone())
         });
         let progress = Arc::new(ExportProgress::default());
+        let tool = request.name.to_string();
         let answer = match self.send(
             &request.name,
             request.arguments.unwrap_or_default(),
@@ -239,7 +239,7 @@ impl ServerHandler for SounderServer {
             Ok(answer) => wait(answer, &progress, &context).await,
             Err(answer) => answer,
         };
-        Ok(tool_result(answer).into())
+        Ok(tool_result(&tool, answer).into())
     }
 
     async fn list_resources(
@@ -283,7 +283,15 @@ impl ServerHandler for SounderServer {
                 )
                 .await
             {
-                Answer::Json(value) => serde_json::to_string_pretty(&value).unwrap_or_default(),
+                // The resource is the result of the tool, without the envelope.
+                Answer::Json(value) => {
+                    let value = match (super::is_envelope(&value), uri) {
+                        (true, TASKS_URI) => value["result"]["tasks"].clone(),
+                        (true, _) => value["result"].clone(),
+                        (false, _) => value,
+                    };
+                    serde_json::to_string_pretty(&value).unwrap_or_default()
+                }
                 Answer::Error(message) => {
                     return Err(ErrorData::internal_error(message, None));
                 }

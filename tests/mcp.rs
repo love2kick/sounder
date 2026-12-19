@@ -107,12 +107,39 @@ async fn ok<H: ClientHandler>(
 ) -> Value {
     let result = call(client, tool, args).await;
     assert_ne!(result.is_error, Some(true), "{tool}: {}", text(&result));
-    let value: Value = serde_json::from_str(&text(&result)).unwrap_or(Value::String(text(&result)));
-    // A result with messages has the value in `result`.
-    match value.get("result") {
-        Some(inner) if value.get("messages").is_some() => inner.clone(),
-        _ => value,
+    let text = text(&result);
+    let value: Value = serde_json::from_str(&text).expect("each answer is JSON");
+    assert_envelope(tool, &text, &value);
+    // The tests read the value of the tool: the result, or the summary text
+    // of a tool without a result.
+    match &value["result"] {
+        Value::Object(map) if map.is_empty() => value["summary"].clone(),
+        Value::Object(map) if map.len() == 1 && map.contains_key("items") => map["items"].clone(),
+        Value::Object(map) => {
+            let mut map = map.clone();
+            map.entry("summary").or_insert(value["summary"].clone());
+            Value::Object(map)
+        }
+        result => result.clone(),
     }
+}
+
+/// Check the one answer shape of all tools: `summary`, `result` and
+/// `messages` in this order, with a summary text.
+fn assert_envelope(tool: &str, text: &str, value: &Value) {
+    let keys: Vec<&String> = value.as_object().expect("an object").keys().collect();
+    assert_eq!(keys.len(), 3, "{tool}: {text}");
+    assert!(
+        value["summary"].as_str().is_some_and(|s| !s.is_empty()),
+        "{tool}: {text}"
+    );
+    assert!(value["result"].is_object(), "{tool}: {text}");
+    assert!(value["messages"].is_array(), "{tool}: {text}");
+    let at = |key: &str| text.find(&format!("\"{key}\"")).unwrap_or(usize::MAX);
+    assert!(
+        at("summary") < at("result") && at("result") < at("messages"),
+        "{tool}: the keys are in order: {text}"
+    );
 }
 
 /// Call a tool that must fail and give the error text.
@@ -266,14 +293,14 @@ async fn agent_makes_renders_and_hears_a_song() {
             .expect("a PNG file");
         assert_eq!((reader.info().width, reader.info().height), (800, 400));
     }
-    let hearing: Value = serde_json::from_str(&text(&result)).unwrap();
+    let hearing: Value = serde_json::from_str::<Value>(&text(&result)).unwrap()["result"].clone();
     assert_eq!(hearing["detail"]["bars"][0]["bar"], json!(1), "{hearing}");
     assert_eq!(
         hearing["detail"]["third_octaves"].as_array().unwrap().len(),
         31
     );
     assert_eq!(hearing["pictures"].as_array().unwrap().len(), 2);
-    let stems = hearing["stems"]["stems"].as_array().unwrap();
+    let stems = hearing["stems"].as_array().unwrap();
     assert_eq!(stems.len(), 2, "{hearing}");
     let shares: f64 = stems
         .iter()
@@ -291,7 +318,7 @@ async fn agent_makes_renders_and_hears_a_song() {
             .count(),
         1
     );
-    let table: Value = serde_json::from_str(&text(&map)).unwrap();
+    let table: Value = serde_json::from_str::<Value>(&text(&map)).unwrap()["result"].clone();
     assert_eq!(table["bars"][0]["bar"], json!(1), "{table}");
     let diff = ok(
         &client,

@@ -19,6 +19,7 @@ mod kit;
 mod mcp;
 mod midi_file;
 mod midi_io;
+mod overview;
 mod presets;
 mod project_io;
 mod sample_info;

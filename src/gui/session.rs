@@ -1128,6 +1128,8 @@ fn slot_hover(
         .map(|a| {
             let stream = if streams_with_warp(a) {
                 format!(" {STREAM_WARP_HINT}")
+            } else if matches!(a.clip.source, sounder_model::ClipSource::Stream(_)) {
+                " The clip streams from disk.".to_owned()
             } else {
                 String::new()
             };

@@ -78,7 +78,9 @@ impl DiskStreamer {
     ///
     /// Gives an error if the file cannot be opened, or if the disk thread stopped.
     pub fn open(&self, file: &StreamFile) -> io::Result<Arc<StreamCache>> {
-        let cache = Arc::new(StreamCache::new(file.channels, file.frames, STREAM_SLOTS));
+        let cache = Arc::new(
+            StreamCache::new(file.channels, file.frames, STREAM_SLOTS).with_file(file.path.clone()),
+        );
         let stream = Stream {
             cache: Arc::clone(&cache),
             file: File::open(&file.path)?,

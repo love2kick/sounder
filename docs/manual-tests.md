@@ -2283,3 +2283,27 @@ Expected: the program starts and plays the demo, the plugin bundles load in anot
 and the MCP server answers on Windows.
 
 Result: date ____ · pass / fail · note ____
+
+### W-033 Frozen and long clips show their waveform
+
+Source: D94 (phase 94).
+
+Done by: automatic in part. `frozen_and_streamed_clips_draw_a_waveform`,
+`a_frozen_clip_has_its_own_file_in_memory_and_an_overview_with_its_peaks` and
+`a_streamed_file_gets_an_overview_and_a_reopen_uses_the_kept_one` check the steps. A
+person checks the look.
+
+1. Open a copy of `tbm/tbm_v2.sounder`. Choose Edit → **Freeze all MIDI tracks**.
+2. Wait until the status bar shows no render. Look at the clips in the Arrangement view.
+3. Double-click a frozen clip. Look at the clip editor.
+4. Drag an audio file of more than 60 seconds onto the Arrangement view.
+5. Move the pointer over the long clip. Read the hover text.
+6. Save, close and open the project again. Look at the long clip.
+
+Expected: in step 2 each frozen clip shows its waveform, not a plain bar. In step 3
+the clip editor shows the waveform and the warp markers. In step 4 the long clip
+shows its waveform after a short time. In step 5 the hover text says "The clip
+streams from disk". The clip shows no such text. In step 6 the waveform shows at
+once.
+
+Result: date ____ · pass / fail · note ____

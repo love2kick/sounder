@@ -72,6 +72,181 @@ impl Answer {
     pub fn of(result: Result<Value, String>) -> Self {
         result.map_or_else(Self::Error, Self::Json)
     }
+
+    /// Give the answer in the one shape of all tools (see [`envelope`]),
+    /// with `messages` added. A picture alone gets a text with its summary.
+    /// An error stays an error.
+    #[must_use]
+    pub fn in_envelope(self, tool: &str, messages: &[String]) -> Self {
+        match self {
+            Self::Json(value) => Self::Json(envelope(tool, value, messages)),
+            Self::Pictures(value, pictures) => {
+                Self::Pictures(envelope(tool, value, messages), pictures)
+            }
+            Self::Image(png) => Self::Pictures(
+                envelope(
+                    tool,
+                    Value::String("A PNG picture of the window.".into()),
+                    messages,
+                ),
+                vec![png],
+            ),
+            Self::Error(message) => Self::Error(message),
+        }
+    }
+}
+
+/// The keys of an answer envelope, in their order.
+pub const ENVELOPE_KEYS: [&str; 3] = ["summary", "result", "messages"];
+
+/// Tell if `value` is an answer envelope: an object with only a text
+/// `summary`, an object `result` and a list `messages`.
+pub fn is_envelope(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.len() == 3
+            && map.get("summary").is_some_and(Value::is_string)
+            && map.get("result").is_some_and(Value::is_object)
+            && map.get("messages").is_some_and(Value::is_array)
+    })
+}
+
+/// Give the answer of tool `tool` in the one shape of all tools:
+/// `{"summary": "<one line>", "result": {...}, "messages": [...]}`.
+///
+/// - The `summary` of an object result moves out of it. An object without
+///   one gets a summary from its first plain fields.
+/// - A text result becomes the summary, with an empty `result`.
+/// - A list result goes into `result.items`, another value into `result.value`.
+/// - An envelope gets `messages` added.
+pub fn envelope(tool: &str, value: Value, messages: &[String]) -> Value {
+    let (summary, result, mut old) = match value {
+        value if is_envelope(&value) => {
+            let Value::Object(mut map) = value else {
+                unreachable!("an envelope is an object");
+            };
+            let text = |v: Option<Value>| v.and_then(|v| v.as_str().map(str::to_owned));
+            let summary = text(map.remove("summary")).unwrap_or_default();
+            let result = map.remove("result").unwrap_or_default();
+            let old = match map.remove("messages") {
+                Some(Value::Array(list)) => list,
+                _ => Vec::new(),
+            };
+            (summary, result, old)
+        }
+        Value::Object(mut map) => {
+            let summary = match map.remove("summary") {
+                Some(Value::String(text)) if !text.is_empty() => text,
+                Some(other) if !other.is_null() => {
+                    map.insert("summary_detail".into(), other);
+                    auto_summary(tool, &map)
+                }
+                _ => auto_summary(tool, &map),
+            };
+            (summary, Value::Object(map), Vec::new())
+        }
+        Value::String(text) => (text, Value::Object(Map::new()), Vec::new()),
+        Value::Array(items) => {
+            let summary = format!("{tool}: {} items", items.len());
+            let mut map = Map::new();
+            map.insert("items".into(), Value::Array(items));
+            (summary, Value::Object(map), Vec::new())
+        }
+        other => {
+            let summary = format!("{tool}: {other}");
+            let mut map = Map::new();
+            map.insert("value".into(), other);
+            (summary, Value::Object(map), Vec::new())
+        }
+    };
+    old.extend(messages.iter().cloned().map(Value::String));
+    let summary = if summary.is_empty() {
+        format!("{tool}: done")
+    } else {
+        summary
+    };
+    let mut map = Map::new();
+    map.insert("summary".into(), Value::String(summary));
+    map.insert("result".into(), result);
+    map.insert("messages".into(), Value::Array(old));
+    Value::Object(map)
+}
+
+/// Give a one-line summary of an object result without one: its `message`
+/// or `text`, or its first plain fields.
+fn auto_summary(tool: &str, map: &Map<String, Value>) -> String {
+    for key in ["message", "text", "note"] {
+        if let Some(Value::String(text)) = map.get(key)
+            && !text.is_empty()
+        {
+            return text.clone();
+        }
+    }
+    let parts: Vec<String> = map
+        .iter()
+        .filter_map(|(key, value)| match value {
+            Value::String(text) if text.len() <= 60 => Some(format!("{key} {text}")),
+            Value::Number(number) => Some(format!("{key} {number}")),
+            Value::Bool(on) => Some(format!("{key} {on}")),
+            Value::Array(list) => Some(format!("{key}: {} items", list.len())),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    if parts.is_empty() {
+        format!("{tool}: done")
+    } else {
+        format!("{tool}: {}", parts.join(", "))
+    }
+}
+
+/// Give the text of an answer envelope with its keys in the order of
+/// [`ENVELOPE_KEYS`]: the JSON object of `serde_json` sorts its keys.
+pub fn envelope_text(value: &Value) -> String {
+    if !is_envelope(value) {
+        return serde_json::to_string_pretty(value).unwrap_or_default();
+    }
+    let parts: Vec<String> = ENVELOPE_KEYS
+        .iter()
+        .map(|key| {
+            let inner = serde_json::to_string_pretty(&value[*key]).unwrap_or_default();
+            format!("  \"{key}\": {}", inner.replace('\n', "\n  "))
+        })
+        .collect();
+    format!("{{\n{}\n}}", parts.join(",\n"))
+}
+
+/// Give the value of a tool from its envelope, as the tool gave it: the
+/// `result` with the `summary`, the list of `items`, or the summary text.
+/// The old tests read the answers in this shape.
+#[cfg(test)]
+pub fn unwrap_envelope(value: Value) -> Value {
+    if !is_envelope(&value) {
+        return value;
+    }
+    let summary = value["summary"].clone();
+    let Value::Object(mut result) = value["result"].clone() else {
+        return value;
+    };
+    if result.is_empty() {
+        return summary;
+    }
+    if result.len() == 1
+        && let Some(inner) = result.get("items").or_else(|| result.get("value"))
+    {
+        return inner.clone();
+    }
+    result.entry("summary").or_insert(summary);
+    Value::Object(result)
+}
+
+/// Give the answer of [`unwrap_envelope`].
+#[cfg(test)]
+pub fn unwrap_answer(answer: Answer) -> Answer {
+    match answer {
+        Answer::Json(value) => Answer::Json(unwrap_envelope(value)),
+        Answer::Pictures(value, pictures) => Answer::Pictures(unwrap_envelope(value), pictures),
+        other => other,
+    }
 }
 
 /// The help text for agents, also a resource of the server.
@@ -84,4 +259,52 @@ Make MIDI tracks with `track_add`, clips with `clip_create` and notes with `note
 `param_set`. You cannot hear: use `render`, which writes a WAV file and gives an analysis
 (peak, loudness, frequency bands, transients, tempo, pitch). A long render sends progress
 messages and stops when you cancel the call. Use `console` for the other
-functions (the resource sounder://console-help lists them). Each tool call is one undo step.";
+functions (the resource sounder://console-help lists them). Each tool call is one undo step.
+Each tool answers `{\"summary\": \"<one line>\", \"result\": {...}, \"messages\": [...]}`: the
+summary is always there, `result` is an object (a list is in `result.items`), `messages` are the
+notices of Sounder during the call.";
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn each_answer_shape_becomes_one_envelope() {
+        let object = envelope("t", json!({ "summary": "Loud.", "lufs": -9.0 }), &[]);
+        assert_eq!(object["summary"], "Loud.");
+        assert_eq!(object["result"], json!({ "lufs": -9.0 }));
+        assert!(is_envelope(&object));
+        let text = envelope("t", json!("Done."), &["A note.".into()]);
+        assert_eq!(text["summary"], "Done.");
+        assert_eq!(text["result"], json!({}));
+        assert_eq!(text["messages"], json!(["A note."]));
+        let list = envelope("t", json!([1, 2]), &[]);
+        assert_eq!(list["result"]["items"], json!([1, 2]));
+        let plain = envelope("track_add", json!({ "track": 3, "name": "Bass" }), &[]);
+        assert_eq!(plain["summary"], "track_add: name Bass, track 3");
+        // An envelope keeps its shape and gets the new messages.
+        let again = envelope("t", text.clone(), &["Two.".into()]);
+        assert_eq!(again["messages"], json!(["A note.", "Two."]));
+        assert_eq!(again["summary"], "Done.");
+        let picture = Answer::Image(vec![1]).in_envelope("screenshot", &[]);
+        assert!(matches!(picture, Answer::Pictures(ref v, _) if is_envelope(v)));
+        assert!(matches!(
+            Answer::Error("No.".into()).in_envelope("t", &[]),
+            Answer::Error(_)
+        ));
+    }
+
+    #[test]
+    fn the_envelope_text_has_the_keys_in_order() {
+        let value = envelope("t", json!({ "summary": "S", "a": [1] }), &[]);
+        let text = envelope_text(&value);
+        let at = |key: &str| text.find(&format!("\"{key}\"")).unwrap();
+        assert!(
+            at("summary") < at("result") && at("result") < at("messages"),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
+}

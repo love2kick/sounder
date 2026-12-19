@@ -87,6 +87,21 @@ pub struct RenderRegion {
     /// The frame after the tail: the last frame over [`TAIL_LEVEL`] before
     /// the next clip, at least `to`. The render thread finds it.
     pub end: u64,
+    /// The short file of the clip and its tail (D94), or `None` before the
+    /// render thread writes it. Its frames start at `from`.
+    pub file: Option<PathBuf>,
+}
+
+impl RenderRegion {
+    /// Give the region in its own file: its frames start at 0.
+    fn in_own_file(&self) -> Self {
+        Self {
+            from: 0,
+            to: self.to - self.from,
+            end: self.end - self.from,
+            ..self.clone()
+        }
+    }
 }
 
 /// The progress of the renders of tracks that run or wait.
@@ -862,7 +877,27 @@ impl Controller {
         let id = self.put_render_track(&source, index, job.mode);
         self.rebuild_graph();
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        if let Some(file) = &job.file {
+        // A freeze gives one short file for each clip (D94): the clips load
+        // into memory like a normal sample. A bounce gives one clip.
+        let own_files: Vec<(PathBuf, RenderRegion)> = job
+            .regions
+            .iter()
+            .filter_map(|r| Some((r.file.clone()?, r.in_own_file())))
+            .collect();
+        if !own_files.is_empty() && own_files.len() == job.regions.len() {
+            for (file, region) in own_files {
+                self.mix.importing += 1;
+                self.importer.start(
+                    file,
+                    ImportKind::Render {
+                        track: id,
+                        slot: None,
+                        regions: vec![region],
+                    },
+                    rate,
+                );
+            }
+        } else if let Some(file) = &job.file {
             self.mix.importing += 1;
             self.importer.start(
                 file.clone(),
@@ -1116,6 +1151,7 @@ fn clip_regions(
                 from: frame(start),
                 to: frame(end),
                 end: frame(end),
+                file: None,
             }),
         }
     }
@@ -1145,7 +1181,47 @@ fn find_tails(
         let limit = starts.get(index + 1).copied().unwrap_or(frames).min(frames);
         region.end = sound_end(&buffer, region.to, limit).max(region.to);
     }
+    // One short file for each clip and its tail (D94). Then the long render
+    // is not needed.
+    let stem = path.with_extension("");
+    for (index, region) in regions.iter_mut().enumerate() {
+        let file = PathBuf::from(format!("{}-{}.wav", stem.display(), index + 1));
+        write_frames(&file, &buffer, region.from, region.end.min(frames))
+            .map_err(|e| format!("Cannot write {}: {e}", file.display()))?;
+        region.file = Some(file);
+    }
+    let _ = std::fs::remove_file(path);
     Ok(regions)
+}
+
+/// Write the frames `from..to` of `buffer` to a 32-bit float WAV file.
+fn write_frames(
+    path: &Path,
+    buffer: &sounder_core::buffer::AudioBuffer,
+    from: u64,
+    to: u64,
+) -> std::io::Result<()> {
+    let channels: Vec<&[f32]> = (0..buffer.channel_count())
+        .filter_map(|c| buffer.channel(c))
+        .collect();
+    // The casts are exact for positions in a buffer in memory.
+    let (from, to) = (from as usize, (to as usize).min(buffer.frames()));
+    let mut wav = sounder_io::export::WavExport::create(
+        path,
+        sounder_io::export::WavFormat::Float32,
+        buffer.sample_rate(),
+        channels.len().max(1) as u16,
+    )?;
+    let mut interleaved = Vec::with_capacity((to.saturating_sub(from)) * channels.len());
+    for frame in from..to.max(from) {
+        interleaved.extend(channels.iter().map(|c| c[frame]));
+    }
+    // A clip of no frames still gets a valid file of one silent frame.
+    if interleaved.is_empty() {
+        interleaved.resize(channels.len().max(1), 0.0);
+    }
+    wav.write(&interleaved)?;
+    wav.finish()
 }
 
 /// Give the frame after the last frame over [`TAIL_LEVEL`] in the frames
@@ -1209,14 +1285,21 @@ pub enum Stem {
 }
 
 impl Controller {
-    /// Give the stems of the project with their names: each track that
-    /// plays into the master (not the members of a group) and each return
-    /// track.
-    pub fn stems(&self) -> Vec<(String, Stem)> {
+    /// Give the stems of the project with their names and each return
+    /// track. Without `leaf`, each track that plays into the master (not the
+    /// members of a group). With `leaf`, each track that is not a group,
+    /// also inside a group: its signal before the devices of the group.
+    pub fn stems_of(&self, leaf: bool) -> Vec<(String, Stem)> {
         let tracks = self.project.tracks();
         let mut stems: Vec<(String, Stem)> = tracks
             .iter()
-            .filter(|t| t.routing.output.is_none())
+            .filter(|t| {
+                if leaf {
+                    !t.routing.group
+                } else {
+                    t.routing.output.is_none()
+                }
+            })
             .map(|t| (t.name.clone(), Stem::Track(t.id)))
             .collect();
         stems.extend(
@@ -1817,6 +1900,52 @@ mod tests {
             error < peak * 1e-4,
             "the frozen track sounds the same: error {error}, peak {peak}"
         );
+    }
+
+    /// D94: a freeze writes one short file for each clip and its tail. The
+    /// clips load into memory, and each has a waveform overview with the
+    /// peaks of its audio: the note at the clip start, silence at the end.
+    #[test]
+    fn a_frozen_clip_has_its_own_file_in_memory_and_an_overview_with_its_peaks() {
+        let (mut c, a) = two_clip_setup();
+        c.render_track(a, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        let track = c.project().track(a).unwrap();
+        let mut files = Vec::new();
+        for clip in &track.clips {
+            let sounder_model::TimelineContent::Audio(audio) = &clip.content else {
+                panic!("an audio clip");
+            };
+            assert!(
+                matches!(audio.clip.source, sounder_model::ClipSource::Memory(_)),
+                "a frozen clip is in memory"
+            );
+            assert_eq!(audio.clip.params.source_start, 0, "its own file");
+            let file = clip.file.clone().unwrap();
+            assert!(file.exists());
+            files.push(file);
+            let peaks = crate::overview::Peaks::of_source(&audio.clip.source).unwrap();
+            assert!(peaks.max(0, 24_000) > 0.01, "the note is in the overview");
+            let frames = audio.clip.params.source_end;
+            assert!(peaks.max(frames - 256, 256) < 0.01, "the tail ends");
+        }
+        assert_eq!(files.len(), 2);
+        assert_ne!(files[0], files[1], "one file for each clip");
+        // The long render of the track is gone.
+        let renders = std::fs::read_dir(files[0].parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let stem = files[0].file_stem().unwrap().to_string_lossy().into_owned();
+                stem.strip_suffix("-1")
+                    .is_some_and(|s| name == format!("{s}.wav"))
+            })
+            .count();
+        assert_eq!(renders, 0, "no long render stays");
+        // Transpose and reverse work on a frozen clip (D78).
+        let first = track.clips[0].id;
+        c.set_clip_reverse(first, true).unwrap();
     }
 
     /// Phase 93: a frozen audio clip is a normal audio clip: a split cuts it.

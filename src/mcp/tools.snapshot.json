@@ -1,7 +1,7 @@
 [
   {
     "name": "project_info",
-    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
+    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first. Answer `result`: `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -12,7 +12,7 @@
   },
   {
     "name": "project_new",
-    "description": "Start a new empty project. The old project closes without a save.",
+    "description": "Start a new empty project. The old project closes without a save. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -23,7 +23,7 @@
   },
   {
     "name": "project_open",
-    "description": "Open a project file (`.sounder`).",
+    "description": "Open a project file (`.sounder`). Answer `result`: the fields of `project_info`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -43,7 +43,7 @@
   },
   {
     "name": "project_save",
-    "description": "Save the project. A new project without a path goes into the agent folder of Sounder.",
+    "description": "Save the project. A new project without a path goes into the agent folder of Sounder. Answer `result`: `saved` (the path).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -63,7 +63,7 @@
   },
   {
     "name": "undo",
-    "description": "Undo the last change. A tool call is one undo step.",
+    "description": "Undo the last change. A tool call is one undo step. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -74,7 +74,7 @@
   },
   {
     "name": "redo",
-    "description": "Do the last undone change again.",
+    "description": "Do the last undone change again. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -85,7 +85,7 @@
   },
   {
     "name": "transport",
-    "description": "Play or stop, and set the tempo, the time signature, the position, the loop and the metronome.",
+    "description": "Play or stop, and set the tempo, the time signature, the position, the loop and the metronome. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$defs": {
         "PlayAction": {
@@ -182,7 +182,7 @@
   },
   {
     "name": "track_add",
-    "description": "Add an audio or MIDI track. Gives the track number.",
+    "description": "Add an audio or MIDI track. Gives the track number. Answer `result`: `track` (the number).",
     "inputSchema": {
       "$defs": {
         "TrackKind": {
@@ -233,7 +233,7 @@
   },
   {
     "name": "track_remove",
-    "description": "Remove a track with its clips and devices.",
+    "description": "Remove a track with its clips and devices. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -255,7 +255,7 @@
   },
   {
     "name": "track_freeze",
-    "description": "Freeze a MIDI track to audio: the instrument and its effects render, the track becomes an audio track, and each MIDI clip becomes an audio clip at the same start (the clip and the tail of its sound, no silence). Session MIDI clips become audio slots. The render runs in the background: `project_info` gives `rendering` while it runs and `frozen` for the track after it. `track_unfreeze` gives the instrument back.",
+    "description": "Freeze a MIDI track to audio: the instrument and its effects render, the track becomes an audio track, and each MIDI clip becomes an audio clip at the same start (the clip and the tail of its sound, no silence). Session MIDI clips become audio slots. The render runs in the background: `project_info` gives `rendering` while it runs and `frozen` for the track after it. `track_unfreeze` gives the instrument back. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -277,7 +277,7 @@
   },
   {
     "name": "freeze_all",
-    "description": "Freeze each MIDI track to audio like `track_freeze`, with renders at the same time, as one undo step. Read `rendering` in `project_info`.",
+    "description": "Freeze each MIDI track to audio like `track_freeze`, with renders at the same time, as one undo step. Read `rendering` in `project_info`. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -288,7 +288,7 @@
   },
   {
     "name": "track_unfreeze",
-    "description": "Give a frozen track its instrument, effects and MIDI clips back. The edits of the audio clips after the freeze go away.",
+    "description": "Give a frozen track its instrument, effects and MIDI clips back. The edits of the audio clips after the freeze go away. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -310,7 +310,7 @@
   },
   {
     "name": "track_flatten",
-    "description": "Convert a track to audio for good, like `track_freeze` but with no way back to MIDI. Runs in the background like `track_freeze`.",
+    "description": "Convert a track to audio for good, like `track_freeze` but with no way back to MIDI. Runs in the background like `track_freeze`. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -332,7 +332,7 @@
   },
   {
     "name": "track_bounce",
-    "description": "Render a track after its effects to a new audio track after it and mute the track. Runs in the background like `track_freeze`.",
+    "description": "Render a track after its effects to a new audio track after it and mute the track. Runs in the background like `track_freeze`. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -354,7 +354,7 @@
   },
   {
     "name": "track_set",
-    "description": "Change the name, mute, solo, arm, volume or pan of a track.",
+    "description": "Change the name, mute, solo, arm, volume or pan of a track. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -420,7 +420,7 @@
   },
   {
     "name": "clip_create",
-    "description": "Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). Gives the clip.",
+    "description": "Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). Gives the clip. Answer `result`: `clip` (a timeline clip), or `track` and `scene` (a slot).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -475,7 +475,7 @@
   },
   {
     "name": "notes_read",
-    "description": "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted.",
+    "description": "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted. Answer `result`: `clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -515,7 +515,7 @@
   },
   {
     "name": "notes_write",
-    "description": "Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. At most 1000 notes.",
+    "description": "Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. At most 1000 notes. Answer `result`: `clip`, `notes` (the count).",
     "inputSchema": {
       "$defs": {
         "NoteArgs": {
@@ -654,7 +654,7 @@
   },
   {
     "name": "launch",
-    "description": "Launch a scene, or the slot of one track in a scene, in the Session view.",
+    "description": "Launch a scene, or the slot of one track in a scene, in the Session view. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -685,7 +685,7 @@
   },
   {
     "name": "stop_clips",
-    "description": "Stop the session clips of one track or of all tracks.",
+    "description": "Stop the session clips of one track or of all tracks. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -707,7 +707,7 @@
   },
   {
     "name": "browser_search",
-    "description": "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`.",
+    "description": "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`. Answer `result`: `items` (list of `key`, `name`, `category`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -741,7 +741,7 @@
   },
   {
     "name": "device_add",
-    "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20).",
+    "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20). Answer `result`: `new_devices` (list of `device`, `name`), `new_tracks`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -813,7 +813,7 @@
   },
   {
     "name": "device_remove",
-    "description": "Remove a device.",
+    "description": "Remove a device. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -842,7 +842,7 @@
   },
   {
     "name": "device_bypass",
-    "description": "Turn the bypass of a device on or off.",
+    "description": "Turn the bypass of a device on or off. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -871,7 +871,7 @@
   },
   {
     "name": "params_read",
-    "description": "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps.",
+    "description": "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. Answer `result`: `items` (list of `param`, `name`, `value`, `text`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -902,7 +902,7 @@
   },
   {
     "name": "param_set",
-    "description": "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
+    "description": "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit. Answer `result`: `param`, `name`, `value`, `text`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -944,7 +944,7 @@
   },
   {
     "name": "modulation_set",
-    "description": "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device.",
+    "description": "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -979,7 +979,7 @@
   },
   {
     "name": "automation_read",
-    "description": "Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats.",
+    "description": "Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats. Answer `result`: `target`, `value`, `value_text`, `points` (list of `beat`, `value`).",
     "inputSchema": {
       "$defs": {
         "PointArgs": {
@@ -1037,7 +1037,7 @@
   },
   {
     "name": "automation_write",
-    "description": "Add points to an automation lane, or replace its points.",
+    "description": "Add points to an automation lane, or replace its points. Answer `result`: `target`, `value`, `value_text`, `points`.",
     "inputSchema": {
       "$defs": {
         "PointArgs": {
@@ -1095,7 +1095,7 @@
   },
   {
     "name": "notes_transform",
-    "description": "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes.",
+    "description": "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes. Answer `result`: `tool`, `changed` (list of notes).",
     "inputSchema": {
       "$defs": {
         "ArpDirection": {
@@ -1503,7 +1503,7 @@
   },
   {
     "name": "notes_generate",
-    "description": "Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. Gives the new notes.",
+    "description": "Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. Gives the new notes. Answer `result`: `generator`, `new_notes` (list of notes).",
     "inputSchema": {
       "$defs": {
         "ChordType": {
@@ -1821,7 +1821,7 @@
   },
   {
     "name": "scale_set",
-    "description": "Set the project scale (root and scale) or remove it. The scale tools and generators use it.",
+    "description": "Set the project scale (root and scale) or remove it. The scale tools and generators use it. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1848,7 +1848,7 @@
   },
   {
     "name": "scene_set",
-    "description": "Change a scene: its name, and the tempo and the time signature that its launch sets.",
+    "description": "Change a scene: its name, and the tempo and the time signature that its launch sets. Answer `result`: `scene`, `name`, `tempo`, `signature`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1892,7 +1892,7 @@
   },
   {
     "name": "sampler_warp",
-    "description": "Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed.",
+    "description": "Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed. Answer `result`: `track`, `sample`, `warp` (`bpm`, `mode`).",
     "inputSchema": {
       "$defs": {
         "WarpModeArg": {
@@ -1981,7 +1981,7 @@
   },
   {
     "name": "track_input",
-    "description": "Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track.",
+    "description": "Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$defs": {
         "MonitorMode": {
@@ -2052,7 +2052,7 @@
   },
   {
     "name": "chain_instrument",
-    "description": "Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none.",
+    "description": "Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2086,7 +2086,7 @@
   },
   {
     "name": "clip_groove",
-    "description": "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change.",
+    "description": "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2151,7 +2151,7 @@
   },
   {
     "name": "clip_warp",
-    "description": "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip.",
+    "description": "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip. Answer `result`: `warp_bpm`, `quantized_hits`.",
     "inputSchema": {
       "$defs": {
         "AudioGridArg": {
@@ -2301,7 +2301,7 @@
   },
   {
     "name": "plugin_restart",
-    "description": "Start a crashed plugin process again, with the last state or with the default values.",
+    "description": "Start a crashed plugin process again, with the last state or with the default values. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2337,7 +2337,7 @@
   },
   {
     "name": "render",
-    "description": "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `stems` adds one analysis for each track and return track, `track` renders one track alone. The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+    "description": "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `stems` adds one analysis for each track and return track, `track` renders one track alone. The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled. Answer `result`: `seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures`.",
     "inputSchema": {
       "$defs": {
         "RenderContent": {
@@ -2351,6 +2351,29 @@
             {
               "const": "session_clips",
               "description": "One file for each clip of the Session view.",
+              "type": "string"
+            }
+          ]
+        },
+        "StemsArg": {
+          "anyOf": [
+            {
+              "description": "No stems, or the tracks that play into the master.",
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/StemsMode",
+              "description": "Each track that is not a group, also inside a group."
+            }
+          ],
+          "description": "Which stems a render gives: `false`, `true` (the tracks into the master\nand the return tracks) or `\"leaf\"` (each track that is not a group)."
+        },
+        "StemsMode": {
+          "description": "The text values of [`StemsArg`].",
+          "oneOf": [
+            {
+              "const": "leaf",
+              "description": "Each track that is not a group, also inside a group.",
               "type": "string"
             }
           ]
@@ -2400,9 +2423,8 @@
           ]
         },
         "stems": {
-          "default": false,
-          "description": "Also render each track and each return track alone (a stem) and give\ntheir analysis and a table: loudness, share of the mix, bands. The\nproject does not change (no solo).",
-          "type": "boolean"
+          "$ref": "#/$defs/StemsArg",
+          "description": "Also render each track and each return track alone (a stem) and give\ntheir analysis and a table: loudness, RMS, peak, share of the mix,\nbands. `true` gives the tracks that play into the master (a group is\none stem), `\"leaf\"` gives each track inside a group alone (before the\ndevices of the group). The project does not change (no solo)."
         },
         "tail_seconds": {
           "description": "The tail after the range in seconds (0 to 10, default 2).",
@@ -2428,7 +2450,7 @@
   },
   {
     "name": "analyze_file",
-    "description": "Analyze an audio file like `render` does, with the same `detail` and `images` options.",
+    "description": "Analyze an audio file like `render` does, with the same `detail` and `images` options. Answer `result`: `file`, `analysis` (`peak_dbfs`, `rms_dbfs`, `loudness_lufs`, `bands`, `under_100hz_percent`, `tempo_bpm`, `pitch_note`), `detail`, `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2485,7 +2507,7 @@
   },
   {
     "name": "render_diff",
-    "description": "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+    "description": "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change. Answer `result`: `range`, `compared`, `now`, `other`, `difference`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2531,7 +2553,7 @@
   },
   {
     "name": "arrangement_map",
-    "description": "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change.",
+    "description": "Give the map of the song: for each bar the section (locator), the loudness, the transients, the MIDI notes and the tracks that play, as a table and as a PNG picture with a row for each track. The project does not change. Answer `result`: `range`, `bars` (list), `table`, `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2567,7 +2589,7 @@
   },
   {
     "name": "music_check",
-    "description": "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes.",
+    "description": "Check the MIDI parts of a range like a musician reads a score: the chord of each bar, the key that the notes fit, the notes out of the scale, clashes between two parts (minor second, minor ninth, a tritone outside the chord), bass notes on a beat that are not in the chord, two parts on the same pitch (masking), the range of each part and the notes in each bar. No render: it reads the notes. Answer `result`: `key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2587,7 +2609,7 @@
   },
   {
     "name": "pattern_view",
-    "description": "Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `|` at each bar.",
+    "description": "Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `|` at each bar. Answer `result`: `track`, `name`, `range`, `first_bar`, `step`, `grid`, `legend`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2623,7 +2645,7 @@
   },
   {
     "name": "masking",
-    "description": "Render each track alone and find the parts that sound in the same frequency band at the same time (they mask each other), with the overlap and the level difference, and check the side-chain: how much each part ducks on the kick. The project does not change.",
+    "description": "Render each track alone and find the parts that sound in the same frequency band at the same time (they mask each other), with the overlap and the level difference, and check the side-chain: how much each part ducks on the kick. The project does not change. Answer `result`: `range`, `pairs` (list of `parts`, `band`, `overlap_percent`, `level_difference_db`, `text`), `shares`, `kick`, `ducking`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2652,7 +2674,7 @@
   },
   {
     "name": "sound_check",
-    "description": "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change.",
+    "description": "Render one MIDI track alone and compare its sound with its notes: notes that sound in another octave, notes off pitch, a pitch that moves in a note (glide, pitch envelope), releases that fill the rest before the next note, drum notes that give no sound. The project does not change. Answer `result`: `track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `drums`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2681,7 +2703,7 @@
   },
   {
     "name": "reference_compare",
-    "description": "Compare the project with a reference track (an audio file of the user in an allowed folder): loudness, loudness range, true peak, tempo, key, stereo width and the tone balance in third octaves without the loudness, with a PNG picture of both tone curves. The project does not change.",
+    "description": "Compare the project with a reference track (an audio file of the user in an allowed folder): loudness, loudness range, true peak, tempo, key, stereo width and the tone balance in third octaves without the loudness, with a PNG picture of both tone curves. The project does not change. Answer `result`: `reference`, `project`, `difference` (`loudness_lu`, `bands_db`, `third_octaves_db`, `stereo`), `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2733,7 +2755,7 @@
   },
   {
     "name": "preset_info",
-    "description": "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults.",
+    "description": "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults. Answer `result`: `name`, `device`, `factory`, `description`, `tags`, `changed` (list), `changed_count`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2753,7 +2775,7 @@
   },
   {
     "name": "preset_preview",
-    "description": "Render one note (or a chord) of an instrument preset in a project of its own and describe the sound in numbers and words: loudness, brightness (spectral centroid), tonal or noisy (flatness), attack, sustain, length of the tail, the pitch that sounds, pitch movement and stereo width. Use it to compare presets before `device_add`. The project does not change.",
+    "description": "Render one note (or a chord) of an instrument preset in a project of its own and describe the sound in numbers and words: loudness, brightness (spectral centroid), tonal or noisy (flatness), attack, sustain, length of the tail, the pitch that sounds, pitch movement and stereo width. Use it to compare presets before `device_add`. The project does not change. Answer `result`: `preset`, `device`, `description`, `tags`, `file`, `played`, `silent`, `sound`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2796,7 +2818,7 @@
   },
   {
     "name": "screenshot",
-    "description": "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",
+    "description": "Give a PNG picture of the Sounder window. Only when Sounder runs with its window. Answer `result`: empty: the picture follows the text.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2816,7 +2838,7 @@
   },
   {
     "name": "ui_find",
-    "description": "Find widgets of the Sounder window by their label: gives the label, the kind, the place (x, y, width, height in points) and if the widget is enabled. Only when Sounder runs with its window.",
+    "description": "Find widgets of the Sounder window by their label: gives the label, the kind, the place (x, y, width, height in points) and if the widget is enabled. Only when Sounder runs with its window. Answer `result`: `count`, `widgets` (list of `label`, `role`, `x`, `y`, `width`, `height`, `enabled`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2834,7 +2856,7 @@
   },
   {
     "name": "ui_click",
-    "description": "Click a widget of the window (by its label) or a point, like a person with the mouse. Use `screenshot` or `project_info` to see the result. Only when Sounder runs with its window.",
+    "description": "Click a widget of the window (by its label) or a point, like a person with the mouse. Use `screenshot` or `project_info` to see the result. Only when Sounder runs with its window. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$defs": {
         "UiPlace": {
@@ -2915,7 +2937,7 @@
   },
   {
     "name": "ui_drag",
-    "description": "Drag with the mouse from one widget or point of the window to another, for example a browser item to a track. Only when Sounder runs with its window.",
+    "description": "Drag with the mouse from one widget or point of the window to another, for example a browser item to a track. Only when Sounder runs with its window. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$defs": {
         "UiPlace": {
@@ -2989,7 +3011,7 @@
   },
   {
     "name": "ui_key",
-    "description": "Press a key with its modifiers in the window, or type a text into the focused field. Only when Sounder runs with its window.",
+    "description": "Press a key with its modifiers in the window, or type a text into the focused field. Only when Sounder runs with its window. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3016,7 +3038,7 @@
   },
   {
     "name": "task_next",
-    "description": "Companion mode: take the next task that the person asks in the Sounder window (\"Ask the agent\"). Waits up to `wait_seconds` for a task. A task has a text, a level (read_only, suggest or apply), a scope (the tracks you can change) and the context. Work on it with the other tools, give progress with `task_progress` and end it with `task_done`. Call task_next again for the next task.",
+    "description": "Companion mode: take the next task that the person asks in the Sounder window (\"Ask the agent\"). Waits up to `wait_seconds` for a task. A task has a text, a level (read_only, suggest or apply), a scope (the tracks you can change) and the context. Work on it with the other tools, give progress with `task_progress` and end it with `task_done`. Call task_next again for the next task. Answer `result`: `task`, `text`, `level`, `scope`, `template` (`task` is null without a task).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3037,7 +3059,7 @@
   },
   {
     "name": "context_read",
-    "description": "Companion mode: give the context of a task: the thing the person asked about (a track, a clip, a device, a time range, a file or the master), the scope, the tracks of the scope, and the tempo, the key and the master loudness at the ask and now.",
+    "description": "Companion mode: give the context of a task: the thing the person asked about (a track, a clip, a device, a time range, a file or the master), the scope, the tracks of the scope, and the tempo, the key and the master loudness at the ask and now. Answer `result`: `tracks` (the tracks of the scope), `now` (the live values).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3059,7 +3081,7 @@
   },
   {
     "name": "task_progress",
-    "description": "Companion mode: show one progress line of a task to the person in the agent panel.",
+    "description": "Companion mode: show one progress line of a task to the person in the agent panel. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3086,7 +3108,7 @@
   },
   {
     "name": "task_done",
-    "description": "Companion mode: end a task with a report for the person (text, numbers before and after, pictures of the agent folder). An apply task becomes one undo step. A suggest task leaves a proposal that the person keeps or throws away.",
+    "description": "Companion mode: end a task with a report for the person (text, numbers before and after, pictures of the agent folder). An apply task becomes one undo step. A suggest task leaves a proposal that the person keeps or throws away. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3131,7 +3153,7 @@
   },
   {
     "name": "proposal_begin",
-    "description": "Companion mode: open a proposal for a suggest task before the first edit. The first edit opens it too. All edits of the task are then one undo step that the person can listen to as A (original) and B (proposal).",
+    "description": "Companion mode: open a proposal for a suggest task before the first edit. The first edit opens it too. All edits of the task are then one undo step that the person can listen to as A (original) and B (proposal). Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3153,7 +3175,7 @@
   },
   {
     "name": "proposal_commit",
-    "description": "Companion mode: a suggest task cannot commit its proposal: the person keeps or throws it away. Gives the reason.",
+    "description": "Companion mode: a suggest task cannot commit its proposal: the person keeps or throws it away. Gives the reason. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3175,7 +3197,7 @@
   },
   {
     "name": "proposal_drop",
-    "description": "Companion mode: throw away your own proposal of a running suggest task: the project is as before it. Use it to start again.",
+    "description": "Companion mode: throw away your own proposal of a running suggest task: the project is as before it. Use it to start again. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3197,7 +3219,7 @@
   },
   {
     "name": "console",
-    "description": "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages.",
+    "description": "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. Gives the printed answer and the messages. Answer `result`: the text of the console in `summary`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

@@ -2424,6 +2424,62 @@ fn the_clip_menu_freezes_the_track_and_back_to_midi_restores_it() {
     ));
 }
 
+/// D94: a frozen clip draws its waveform in the Arrangement view, and so
+/// does a clip that streams from disk: no "streams from disk" on the clip.
+#[test]
+fn frozen_and_streamed_clips_draw_a_waveform() {
+    let (mut harness, [a, _]) = midi_window();
+    let track = &controller(&harness).project().tracks()[0];
+    let name = format!("{} {}", track.id, track.name);
+    let header = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
+        .into_iter()
+        .find(|(text, _)| *text == name)
+        .expect("the header shows the track name");
+    play(
+        &mut harness,
+        ui_driver::click_events(
+            header.1.center(),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+            1,
+        ),
+    );
+    click_exact(&mut harness, "Freeze to audio");
+    wait_renders(&mut harness);
+    let frozen = controller(&harness).project().track(a).unwrap().clips[0].clone();
+    wait_for(&mut harness, "the waveform of the frozen clip", |h| {
+        h.state().arrangement.has_wave(frozen.id)
+    });
+
+    // The same audio as a long file: it streams from disk.
+    let file = frozen.file.clone().expect("the frozen clip has a file");
+    controller_mut(&mut harness).set_stream_threshold(0.0);
+    controller_mut(&mut harness).load(file).unwrap();
+    wait_for(&mut harness, "the streamed clip", |h| {
+        let tracks = controller(h).project().tracks();
+        tracks.len() == 3
+            && tracks[2].clips.first().is_some_and(|c| {
+                matches!(&c.content, sounder_model::TimelineContent::Audio(audio)
+                    if matches!(audio.clip.source, sounder_model::ClipSource::Stream(_)))
+            })
+    });
+    let streamed = controller(&harness).project().tracks()[2].clips[0].id;
+    wait_for(&mut harness, "the waveform of the streamed clip", |h| {
+        h.state().arrangement.has_wave(streamed)
+    });
+    let everywhere = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert!(
+        texts_in(&harness, everywhere)
+            .iter()
+            .all(|(text, _)| text != "streams from disk"),
+        "the clip has no stream text: {:?}",
+        texts_in(&harness, everywhere)
+            .into_iter()
+            .filter(|(t, _)| t.contains("streams"))
+            .collect::<Vec<_>>()
+    );
+}
+
 /// D91: Edit → "Freeze all MIDI tracks" freezes each MIDI track, and the
 /// status bar tells the progress while the renders run.
 #[test]

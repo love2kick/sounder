@@ -154,7 +154,7 @@ pub fn render(
         RenderContent::Mix => ExportContent::Mix,
         RenderContent::SessionClips => ExportContent::SessionClips,
     };
-    let extras = args.stems || args.detail || args.images || args.track.is_some();
+    let extras = args.stems.on() || args.detail || args.images || args.track.is_some();
     if content == ExportContent::SessionClips && extras {
         return Err("`track`, `stems`, `detail` and `images` work with the mix only.".into());
     }
@@ -179,10 +179,11 @@ pub fn render(
         request(path, range, tail, content),
         progress,
     ));
-    let stems = if args.stems {
-        stem_exports(c, range, tail)?
+    let (stem_groups, stems) = if args.stems.on() {
+        let leaf = args.stems.leaf();
+        (stem_groups(c, leaf), stem_exports(c, range, tail, leaf)?)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let options = c.import_options(rate_of(c));
     let clock = clock_at(c, range_ticks(c.project(), c.settings(), range).0);
@@ -198,7 +199,17 @@ pub fn render(
                 Err(e) => json!({ "file": file, "error": e }),
             })
             .collect();
-        let mut value = json!({ "seconds": summary.seconds, "files": files });
+        let line = match files.first().map(|f| &f["analysis"]) {
+            Some(a) if a.is_object() => format!(
+                "The render of the {what} ({range_name}, {} s): {} LUFS, peak {} dBFS, RMS {} dBFS.",
+                summary.seconds, a["loudness_lufs"], a["peak_dbfs"], a["rms_dbfs"]
+            ),
+            _ => format!(
+                "The render of the {what} ({range_name}) has {} files.",
+                files.len()
+            ),
+        };
+        let mut value = json!({ "summary": line, "seconds": summary.seconds, "files": files });
         let mut pictures = Pictures::new();
         if (detail || images)
             && let Some(file) = summary.files.first()
@@ -213,7 +224,10 @@ pub fn render(
             }
         }
         if !stems.is_empty() {
-            value["stems"] = stems_answer(stems, &options)?;
+            let (note, table, list) = stems_answer(stems, &stem_groups, &options)?;
+            value["stems"] = list;
+            value["stems_table"] = json!(table);
+            value["stems_note"] = json!(note);
         }
         Ok((value, pictures))
     }))
@@ -253,9 +267,10 @@ pub(super) fn stem_exports(
     c: &mut Controller,
     range: ExportRange,
     tail: f64,
+    leaf: bool,
 ) -> Result<Vec<(String, Export)>, String> {
     let dir = folder(c, STEM_FOLDER)?;
-    let stems = c.stems();
+    let stems = c.stems_of(leaf);
     // The stems of the last calls go away. A call at the same time (two
     // agents) keeps its own files: they have the number of the call.
     remove_old_files(&dir, "stem-", ".wav", stems.len());
@@ -319,10 +334,43 @@ pub(super) fn run_exports(
         .collect()
 }
 
-/// Render the stems and give their numbers and a table.
-fn stems_answer(stems: Vec<(String, Export)>, options: &ImportOptions) -> Result<Value, String> {
+/// The kind of each stem of [`Controller::stems_of`] and the group of a
+/// track inside a group, in the order of the stems.
+pub(super) fn stem_groups(c: &Controller, leaf: bool) -> Vec<(&'static str, Option<String>)> {
+    let project = c.project();
+    c.stems_of(leaf)
+        .into_iter()
+        .map(|(_, stem)| match stem {
+            Stem::Track(id) => {
+                let track = project.track(id);
+                let kind = if track.is_some_and(|t| t.routing.group) {
+                    "group"
+                } else {
+                    "track"
+                };
+                let group = track
+                    .and_then(|t| t.routing.output)
+                    .and_then(|g| project.track(g))
+                    .map(|g| g.name.clone());
+                (kind, group)
+            }
+            Stem::Return(_) => ("return", None),
+        })
+        .collect()
+}
+
+/// The note of a stem with most of its energy under 100 Hz.
+pub(super) const LOW_SOUND: &str = "low sound: LUFS reads it low";
+
+/// Render the stems and give the note, the table and the list of the stems
+/// with their numbers. `groups` has the kind and the group of each stem.
+fn stems_answer(
+    stems: Vec<(String, Export)>,
+    groups: &[(&'static str, Option<String>)],
+    options: &ImportOptions,
+) -> Result<(String, String, Value), String> {
     let mut rows = Vec::new();
-    for (name, summary) in run_exports(stems) {
+    for (index, (name, summary)) in run_exports(stems).into_iter().enumerate() {
         let summary = summary?;
         let Some(file) = summary.files.into_iter().next() else {
             continue;
@@ -333,13 +381,16 @@ fn stems_answer(stems: Vec<(String, Export)>, options: &ImportOptions) -> Result
             .flat_map(|samples| samples.iter())
             .map(|x| f64::from(*x) * f64::from(*x))
             .sum();
-        rows.push((name, file, analysis::analyze(&buffer), energy));
+        let (kind, group) = groups.get(index).cloned().unwrap_or(("track", None));
+        rows.push((name, file, analysis::analyze(&buffer), energy, kind, group));
     }
     let total: f64 = rows.iter().map(|r| r.3).sum();
-    let mut table = String::from("stem | LUFS | share of the mix | peak dBFS | strongest band\n");
+    let mut table = String::from(
+        "stem | LUFS | RMS dBFS | peak dBFS | share of the mix | strongest band | note\n",
+    );
     let stems: Vec<Value> = rows
         .iter()
-        .map(|(name, file, a, energy)| {
+        .map(|(name, file, a, energy, kind, group)| {
             let share = if total > 0.0 {
                 (1_000.0 * energy / total).round() / 10.0
             } else {
@@ -350,16 +401,23 @@ fn stems_answer(stems: Vec<(String, Export)>, options: &ImportOptions) -> Result
                 .iter()
                 .max_by(|x, y| x.percent.total_cmp(&y.percent))
                 .map_or(String::new(), |b| format!("{} ({}%)", b.band, b.percent));
+            let low = a.under_100hz_percent > 50.0;
+            let note = if low { LOW_SOUND } else { "" };
             table.push_str(&format!(
-                "{name} | {} | {share}% | {} | {strongest}\n",
-                a.loudness_lufs, a.peak_dbfs
+                "{name} | {} | {} | {} | {share}% | {strongest} | {note}\n",
+                a.loudness_lufs, a.rms_dbfs, a.peak_dbfs
             ));
             json!({
                 "name": name,
+                "kind": kind,
+                "group": group,
                 "file": file,
                 "share_percent": share,
                 "loudness_lufs": a.loudness_lufs,
+                "rms_dbfs": a.rms_dbfs,
                 "peak_dbfs": a.peak_dbfs,
+                "under_100hz_percent": a.under_100hz_percent,
+                "note": low.then_some(LOW_SOUND),
                 "true_peak_dbtp": a.true_peak_dbtp,
                 "bands": a.bands,
                 "pitch_note": a.pitch_note,
@@ -367,13 +425,17 @@ fn stems_answer(stems: Vec<(String, Export)>, options: &ImportOptions) -> Result
             })
         })
         .collect();
-    Ok(json!({
-        "note": "Each stem is one track (after its devices, volume and sends) or one return \
-                 track, without the master effects. The share is the share of the signal \
-                 energy: low sounds (kick, bass) have much energy. The shares add up to 100 %.",
-        "table": table,
-        "stems": stems,
-    }))
+    Ok((
+        "Each stem is one track (after its devices, volume and sends) or one return \
+         track, without the master effects. A track inside a group (`stems: \"leaf\"`) \
+         plays without the devices of its group. The share is the share of the signal \
+         energy: low sounds (kick, bass) have much energy. The shares add up to 100 %. \
+         LUFS reads a sound with most energy under 100 Hz low: compare such a stem by \
+         RMS and peak."
+            .to_owned(),
+        table,
+        Value::Array(stems),
+    ))
 }
 
 /// Prepare `analyze_file` for a file in an allowed folder.

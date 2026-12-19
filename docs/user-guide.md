@@ -1182,6 +1182,9 @@ The result:
   the clip and the tail of the instrument and the effects after it. The tail
   stops where it falls under −90 dBFS, or where the next clip starts. The bars
   without clips get no audio, so no silence plays.
+- Each audio clip has its own short WAV file in `Renders`. A clip under the
+  stream length (Settings) loads into memory like a sample: transpose,
+  reverse and warp markers work. Each clip shows its waveform.
 - Each MIDI clip in the Session view becomes an audio clip in its slot.
 - The automation of the volume, the pan, the mute and the sends stays on the
   track, and you can edit it.
@@ -3526,6 +3529,12 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 
 ### What an agent can do
 
+Each tool answers in the same shape: `{"summary": "<one line>", "result":
+{...}, "messages": [...]}`. The summary is always there. `result` is an
+object: a list is in `result.items`. `messages` has the notices of Sounder
+during the call. The description of each tool names the main fields of
+`result`.
+
 | Tool | Function |
 |------|----------|
 | `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. |
@@ -3555,7 +3564,7 @@ The undo history (Ctrl+H) shows agent calls in a row as one line.
 | `arrangement_map` | Give the map of the song: for each bar the section, the loudness, the transients, the MIDI notes and the tracks that play, as a table and a picture. |
 | `music_check` | Check the MIDI parts of a range: the chord of each bar, the key, the notes out of the scale, clashes between two parts, bass notes outside the chord, two parts on the same pitch, the range of each part and the notes in each bar. No render. |
 | `pattern_view` | Give the notes of one track as a text grid (see below). `notes_read` gives the same grid for one clip. |
-| `masking` | Render each track alone and find the parts that sound in the same band at the same time, and how much each part ducks on the kick. |
+| `masking` | Render each track alone (also inside a group) and find the parts that sound in the same band at the same time, and how much each part ducks on the kick. The sound of a return track counts for the tracks that send to it, so a track never clashes with its own reverb or group. |
 | `sound_check` | Render one MIDI track alone and compare the sound with the notes: another octave, off pitch, a pitch that moves, a release that fills the rest, drum notes without a sound. |
 | `reference_compare` | Compare the project with a reference track (an audio file in an allowed folder): loudness, loudness range, true peak, tempo, key, width and the tone balance, with a picture of both tone curves. |
 | `preset_info` | Give the facts of a preset: the device, the tags, the description, and for built-in devices the values that differ from the defaults. |
@@ -3584,8 +3593,12 @@ An agent cannot hear, so `render` and `analyze_file` give more on request:
   have the bar numbers and the locators. `image_width` and `image_height`
   set the size.
 - `stems`: Sounder renders each track that plays into the master and each
-  return track alone, without the master effects, and gives a table: the
-  loudness, the share of the mix in percent, the peak and the strongest band.
+  return track alone, without the master effects, and gives a list and a
+  table: the loudness (LUFS), the RMS and the peak in dBFS, the share of the
+  mix in percent and the strongest band. With `stems: "leaf"`, each track
+  inside a group is one stem (without the devices of the group). A stem with
+  most of its energy under 100 Hz gets the note "low sound: LUFS reads it
+  low": compare a kick or a bass by its RMS and peak.
 
 The tools of the music check help an agent that writes notes and picks sounds:
 

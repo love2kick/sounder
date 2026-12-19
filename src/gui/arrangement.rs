@@ -54,6 +54,7 @@ use super::menus;
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
+use crate::overview::Peaks;
 
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
@@ -82,9 +83,6 @@ const DEFAULT_ZOOM: f32 = 24.0;
 const MIN_ZOOM: f32 = 2.0;
 const MAX_ZOOM: f32 = 400.0;
 
-/// The number of frames for one value of a waveform overview.
-const PEAK_BLOCK: usize = 256;
-
 /// The smallest distance in points between two drawn beat lines.
 const MIN_LINE_SPACING: f32 = 6.0;
 
@@ -112,10 +110,10 @@ struct ClipDrag {
     value: f64,
 }
 
-/// A finished overview of a worker thread: the buffer address, the overview
-/// and the buffer. The buffer stays alive until the view takes the overview,
-/// so no new buffer gets its address before.
-type PeaksDone = (usize, Arc<Peaks>, Arc<AudioBuffer>);
+/// A finished overview of a worker thread: the source address, the overview
+/// and the source. The source stays alive until the view takes the overview,
+/// so no new source gets its address before.
+type PeaksDone = (usize, Arc<Peaks>, ClipSource);
 
 /// The channel of the overviews that worker threads make.
 type PeaksChannel = (
@@ -123,58 +121,11 @@ type PeaksChannel = (
     std::sync::mpsc::Receiver<PeaksDone>,
 );
 
-/// A waveform overview: the highest absolute sample of each block of frames.
-///
-/// Level 0 has one value for each [`PEAK_BLOCK`] frames, each next level one
-/// value for two values of the level before. A column of a zoomed-out view
-/// reads a few values of a high level, not thousands of level 0.
-struct Peaks {
-    levels: Vec<Vec<f32>>,
-}
-
-impl Peaks {
-    fn new(buffer: &AudioBuffer) -> Self {
-        let channels: Vec<&[f32]> = (0..buffer.channel_count())
-            .filter_map(|c| buffer.channel(c))
-            .collect();
-        let values = (0..buffer.frames().div_ceil(PEAK_BLOCK))
-            .map(|block| {
-                let range = block * PEAK_BLOCK..((block + 1) * PEAK_BLOCK).min(buffer.frames());
-                channels
-                    .iter()
-                    .flat_map(|c| c[range.clone()].iter())
-                    .fold(0.0_f32, |m, s| m.max(s.abs()))
-            })
-            .collect();
-        let mut levels: Vec<Vec<f32>> = vec![values];
-        while let Some(last) = levels.last().filter(|level| level.len() > 1) {
-            let next = last
-                .chunks(2)
-                .map(|pair| pair[0].max(pair[pair.len() - 1]))
-                .collect();
-            levels.push(next);
-        }
-        Self { levels }
-    }
-
-    /// The highest value from frame `first` for `count` frames.
-    ///
-    /// The value comes from the highest level with blocks of at most half of
-    /// `count` frames: it can include up to one block of that level before and
-    /// after the range.
-    fn max(&self, first: u64, count: u64) -> f32 {
-        let count = count.max(1);
-        let mut level = 0;
-        while level + 1 < self.levels.len() && ((PEAK_BLOCK << (level + 1)) as u64) * 2 <= count {
-            level += 1;
-        }
-        let block = PEAK_BLOCK << level;
-        let values = &self.levels[level];
-        let start = (first as usize / block).min(values.len());
-        let end = ((first + count) as usize)
-            .div_ceil(block)
-            .clamp(start, values.len());
-        values[start..end].iter().fold(0.0, |m, v| m.max(*v))
+/// Give the address of the audio data of a clip source: the key of its overview.
+fn source_key(source: &ClipSource) -> usize {
+    match source {
+        ClipSource::Memory(buffer) => Arc::as_ptr(buffer) as usize,
+        ClipSource::Stream(cache) => Arc::as_ptr(cache) as usize,
     }
 }
 
@@ -721,33 +672,40 @@ impl ArrangementUi {
         )
     }
 
-    /// Give the overview of `buffer` if it is ready. Else start it on a
+    /// Give the overview of `source` if it is ready. Else start it on a
     /// worker thread that asks `ctx` for a frame when it ends, and give `None`:
-    /// the view draws a grey body until then.
-    fn peaks_or_start(
-        &mut self,
-        buffer: &Arc<AudioBuffer>,
-        ctx: &egui::Context,
-    ) -> Option<Arc<Peaks>> {
-        while let Ok((key, peaks, _buffer)) = self.peaks_done.1.try_recv() {
+    /// the view draws a grey body until then. A stream reads its cache file
+    /// once (D94), or the overview file next to it.
+    fn peaks_or_start(&mut self, source: &ClipSource, ctx: &egui::Context) -> Option<Arc<Peaks>> {
+        while let Ok((key, peaks, _source)) = self.peaks_done.1.try_recv() {
             self.peaks_pending.remove(&key);
             self.peaks.insert(key, peaks);
         }
-        let key = Arc::as_ptr(buffer) as usize;
+        let key = source_key(source);
         if let Some(peaks) = self.peaks.get(&key) {
             return Some(Arc::clone(peaks));
         }
         if self.peaks_pending.insert(key) {
-            let buffer = Arc::clone(buffer);
+            let source = source.clone();
             let done = self.peaks_done.0.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let peaks = Arc::new(Peaks::new(&buffer));
-                let _ = done.send((key, peaks, buffer));
+                // A stream without a readable file draws a flat line.
+                let peaks = Peaks::of_source(&source).unwrap_or_else(|error| {
+                    tracing::debug!(%error, "No waveform overview");
+                    Peaks::new(&AudioBuffer::new(48_000, Vec::new()))
+                });
+                let _ = done.send((key, Arc::new(peaks), source));
                 ctx.request_repaint();
             });
         }
         None
+    }
+
+    /// Tell if the view drew the waveform of clip `id` in the last frame.
+    #[cfg(test)]
+    pub(super) fn has_wave(&self, id: ClipId) -> bool {
+        self.waves.contains_key(&id)
     }
 
     /// Remove the overviews of audio that no clip plays now, and the
@@ -759,10 +717,8 @@ impl ArrangementUi {
         let mut clips = std::collections::HashSet::new();
         for clip in tracks.iter().flat_map(|t| &t.clips) {
             clips.insert(clip.id);
-            if let TimelineContent::Audio(audio) = &clip.content
-                && let ClipSource::Memory(buffer) = &audio.playback().source
-            {
-                used.insert(Arc::as_ptr(buffer) as usize);
+            if let TimelineContent::Audio(audio) = &clip.content {
+                used.insert(source_key(&audio.playback().source));
             }
         }
         self.peaks.retain(|key, _| used.contains(key));
@@ -2867,6 +2823,8 @@ fn clip_block(
         }
         _ => String::new(),
     };
+    let streams = matches!(&clip.content,
+        TimelineContent::Audio(a) if matches!(a.clip.source, ClipSource::Stream(_)));
     let response = response.hint_with(|| {
         format!(
             "{} {}: {} to {}{warp}{}",
@@ -2876,6 +2834,8 @@ fn clip_block(
             MusicalPosition::from_ticks(clip.end(tempo), signature),
             if stream_warp {
                 format!(". {}", super::session::STREAM_WARP_HINT)
+            } else if streams {
+                ". The clip streams from disk".to_owned()
             } else {
                 String::new()
             }
@@ -3295,20 +3255,12 @@ fn draw_content(
                 );
                 return;
             }
-            let ClipSource::Memory(buffer) = &played.source else {
-                painter.text(
-                    visible.left_center() + Vec2::new(4.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    "streams from disk",
-                    FontId::proportional(10.0),
-                    ink,
-                );
-                return;
-            };
+            // A clip that streams from disk draws the overview of its cache
+            // file like a clip in memory (D94).
             let params = played.params;
             let fpt = sounder_model::frames_per_tick(played.sample_rate, tempo);
             let key = WaveKey {
-                buffer: Arc::as_ptr(buffer) as usize,
+                buffer: source_key(&played.source),
                 params,
                 frames_per_tick: fpt,
                 points_per_tick: state.points_per_tick(),
@@ -3318,14 +3270,17 @@ fn draw_content(
                 (state.waves.get_mut(&clip.id)).and_then(|wave| wave.place(&key, body, visible));
             let mesh = match cached {
                 Some(mesh) => Some(mesh),
-                None => state.peaks_or_start(buffer, painter.ctx()).map(|peaks| {
-                    let width = state.timeline.width();
-                    let (entry, mesh) = ClipMesh::make(key, body, visible, width, |body, part| {
-                        wave_mesh(&peaks, &key, body, part, ink)
-                    });
-                    state.waves.insert(clip.id, entry);
-                    mesh
-                }),
+                None => state
+                    .peaks_or_start(&played.source, painter.ctx())
+                    .map(|peaks| {
+                        let width = state.timeline.width();
+                        let (entry, mesh) =
+                            ClipMesh::make(key, body, visible, width, |body, part| {
+                                wave_mesh(&peaks, &key, body, part, ink)
+                            });
+                        state.waves.insert(clip.id, entry);
+                        mesh
+                    }),
             };
             match mesh {
                 Some(mesh) => {
@@ -3844,6 +3799,7 @@ fn nudge_keys(ui: &Ui, state: &ArrangementUi, signature: TimeSignature, actions:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overview::PEAK_BLOCK;
 
     #[test]
     fn paste_goes_to_the_insert_position_and_moves_it() {
@@ -3945,20 +3901,6 @@ mod tests {
         );
         // A short drag gives one snap step.
         assert_eq!(state.drawn_clip(bar, bar, signature), (bar, bar));
-    }
-
-    #[test]
-    fn peaks_give_block_maximum() {
-        let mut samples = vec![0.0; PEAK_BLOCK * 3];
-        samples[PEAK_BLOCK + 5] = -0.75;
-        let peaks = Peaks::new(&AudioBuffer::new(48_000, vec![samples]));
-        assert_eq!(peaks.levels[0], [0.0, 0.75, 0.0]);
-        // The next levels keep the highest value of two values.
-        assert_eq!(peaks.levels[1], [0.75, 0.0]);
-        assert_eq!(peaks.levels[2], [0.75]);
-        assert_eq!(peaks.max(0, PEAK_BLOCK as u64 * 2), 0.75);
-        assert_eq!(peaks.max(PEAK_BLOCK as u64 * 2, 10), 0.0);
-        assert_eq!(peaks.max(1_000_000, 10), 0.0);
     }
 
     #[test]

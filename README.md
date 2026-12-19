@@ -930,7 +930,12 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    same controller calls as the window and the console. `console` parses a
    console line and runs `console_app::execute`. After a call,
    `Controller::squash_history` makes one undo step "Agent: <tool>" from all
-   steps of the call.
+   steps of the call. Each answer has one envelope (`mcp::envelope`):
+   `{"summary", "result", "messages"}`. The summary is always there. A list
+   goes into `result.items`, a text into the summary. The server puts the
+   envelope on the answers of the window and of `task_next` too, and writes
+   the keys in this order (`mcp::envelope_text`). The tool descriptions name
+   the main fields of `result` (`tools::ANSWER_FIELDS`).
 3. `render` takes `Controller::export_task_of` (the same export as the window,
    on a copy of the project) and runs it with the analysis (`mcp::analysis`)
    in a worker thread, so the window does not wait. The loudness is
@@ -950,12 +955,17 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      with the `png` crate. `Answer::Pictures` sends them as MCP image content.
    - Stems: `Controller::stem_project` routes the other tracks into a muted
      group (their side-chain taps still work), keeps only the sends of the
-     stem and removes the master effects. `render_diff` renders the state of
-     `History::state_back` or a copy with one device bypassed.
+     stem and removes the master effects. `Controller::stems_of(leaf)` gives
+     the stems: the tracks into the master, or with `stems: "leaf"` each
+     track that is not a group. Each stem gets the LUFS, the RMS, the peak
+     and the share of the energy under 100 Hz. `render_diff` renders the
+     state of `History::state_back` or a copy with one device bypassed.
    - `mcp::checks` holds the worker tools that check the music. `masking`
-     renders the stems and compares the power of 9 bands in frames of 2048
-     samples, and the level of each stem at the kick onsets against the
-     level between them. `sound_check` renders one track and runs
+     renders the leaf stems without the return tracks (the stem of a track
+     has the sound of its sends in the returns, so a track never counts
+     against its own return or group) and compares the power of 9 bands in
+     frames of 2048 samples, and the level of each stem at the kick onsets
+     against the level between them. `sound_check` renders one track and runs
      `sounder_dsp::analysis::detect_pitch` (YIN) on each note that sounds
      alone, in three parts for the pitch movement. `reference_compare`
      compares the third-octave curves with their mean from 250 Hz to 4 kHz
@@ -1527,6 +1537,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |
 | `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
+| `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
 | `src/project_io.rs`   | Data folder, autosave paths and their lock files, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |

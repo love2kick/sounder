@@ -1020,9 +1020,11 @@ mod tests {
 
     /// Run one tool call and give its answer.
     fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {
-        send(agent, c, tool, args)
-            .blocking_recv()
-            .expect("an answer")
+        crate::mcp::unwrap_answer(
+            send(agent, c, tool, args)
+                .blocking_recv()
+                .expect("an answer"),
+        )
     }
 
     /// A project with two audio tracks, "One" and "Two".
@@ -1274,7 +1276,7 @@ mod tests {
         let Answer::Json(list) = call(&mut agent, &mut c, "task_list", json!({})) else {
             panic!("a list");
         };
-        assert_eq!(list[0]["task"], id);
+        assert_eq!(list["tasks"][0]["task"], id);
     }
 }
 
@@ -1421,7 +1423,7 @@ mod http_tests {
                 json!({ "wait_seconds": 20 }),
             );
             assert!(!failed, "{task}");
-            let task: Value = serde_json::from_str(&task).unwrap();
+            let task = crate::mcp::unwrap_envelope(serde_json::from_str(&task).unwrap());
             let id = task["task"].as_u64().unwrap();
             assert_eq!(task["level"], "suggest");
             let (_, failed) = tool(

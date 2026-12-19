@@ -350,6 +350,43 @@ pub enum RenderContent {
     SessionClips,
 }
 
+/// Which stems a render gives: `false`, `true` (the tracks into the master
+/// and the return tracks) or `"leaf"` (each track that is not a group).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StemsArg {
+    /// No stems, or the tracks that play into the master.
+    Flag(bool),
+    /// Each track that is not a group, also inside a group.
+    Mode(StemsMode),
+}
+
+/// The text values of [`StemsArg`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StemsMode {
+    /// Each track that is not a group, also inside a group.
+    Leaf,
+}
+
+impl Default for StemsArg {
+    fn default() -> Self {
+        Self::Flag(false)
+    }
+}
+
+impl StemsArg {
+    /// Tell if the render gives stems.
+    pub fn on(self) -> bool {
+        self != Self::Flag(false)
+    }
+
+    /// Tell if the stems are the tracks inside the groups.
+    pub fn leaf(self) -> bool {
+        self == Self::Mode(StemsMode::Leaf)
+    }
+}
+
 /// The input of `render`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -365,10 +402,12 @@ pub struct RenderArgs {
     /// sends, without the master effects) instead of the mix.
     pub track: Option<u32>,
     /// Also render each track and each return track alone (a stem) and give
-    /// their analysis and a table: loudness, share of the mix, bands. The
-    /// project does not change (no solo).
+    /// their analysis and a table: loudness, RMS, peak, share of the mix,
+    /// bands. `true` gives the tracks that play into the master (a group is
+    /// one stem), `"leaf"` gives each track inside a group alone (before the
+    /// devices of the group). The project does not change (no solo).
     #[serde(default)]
-    pub stems: bool,
+    pub stems: StemsArg,
     /// Also give the fine numbers over time: the 31 third-octave bands, the
     /// numbers of each bar (loudness, centroid, crest factor, transients),
     /// the places of the highest true peaks, the stereo width in 3 bands
@@ -966,8 +1005,121 @@ pub struct PluginRestartArgs {
 
 /// Give the definition of a tool with the schema of its input type `T`.
 fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
-    Tool::new(name, description, Arc::clone(&schema_for_type::<T>()))
+    let fields = ANSWER_FIELDS.iter().find(|(tool, _)| *tool == name).map_or(
+        "a `summary` text only (`result` is empty)",
+        |(_, fields)| fields,
+    );
+    Tool::new(
+        name,
+        format!("{description} Answer `result`: {fields}."),
+        Arc::clone(&schema_for_type::<T>()),
+    )
 }
+
+/// The main fields of the `result` of each tool that gives more than a
+/// summary text. Each answer is `{"summary", "result", "messages"}`.
+const ANSWER_FIELDS: [(&str, &str); 34] = [
+    (
+        "project_info",
+        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
+    ),
+    ("project_open", "the fields of `project_info`"),
+    ("project_save", "`saved` (the path)"),
+    ("track_add", "`track` (the number)"),
+    (
+        "clip_create",
+        "`clip` (a timeline clip), or `track` and `scene` (a slot)",
+    ),
+    (
+        "notes_read",
+        "`clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`",
+    ),
+    ("notes_write", "`clip`, `notes` (the count)"),
+    (
+        "browser_search",
+        "`items` (list of `key`, `name`, `category`)",
+    ),
+    (
+        "device_add",
+        "`new_devices` (list of `device`, `name`), `new_tracks`",
+    ),
+    (
+        "params_read",
+        "`items` (list of `param`, `name`, `value`, `text`)",
+    ),
+    ("param_set", "`param`, `name`, `value`, `text`"),
+    (
+        "automation_read",
+        "`target`, `value`, `value_text`, `points` (list of `beat`, `value`)",
+    ),
+    (
+        "automation_write",
+        "`target`, `value`, `value_text`, `points`",
+    ),
+    ("notes_transform", "`tool`, `changed` (list of notes)"),
+    ("notes_generate", "`generator`, `new_notes` (list of notes)"),
+    ("scene_set", "`scene`, `name`, `tempo`, `signature`"),
+    ("sampler_warp", "`track`, `sample`, `warp` (`bpm`, `mode`)"),
+    ("clip_warp", "`warp_bpm`, `quantized_hits`"),
+    (
+        "render",
+        "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures`",
+    ),
+    (
+        "analyze_file",
+        "`file`, `analysis` (`peak_dbfs`, `rms_dbfs`, `loudness_lufs`, `bands`, `under_100hz_percent`, `tempo_bpm`, `pitch_note`), `detail`, `pictures`",
+    ),
+    (
+        "render_diff",
+        "`range`, `compared`, `now`, `other`, `difference`",
+    ),
+    (
+        "arrangement_map",
+        "`range`, `bars` (list), `table`, `pictures`",
+    ),
+    (
+        "music_check",
+        "`key`, `scale`, `clashes`, `out_of_scale`, `bass_outside_chord`, `unisons`, `ranges`, `bars`, `table`",
+    ),
+    (
+        "pattern_view",
+        "`track`, `name`, `range`, `first_bar`, `step`, `grid`, `legend`",
+    ),
+    (
+        "masking",
+        "`range`, `pairs` (list of `parts`, `band`, `overlap_percent`, `level_difference_db`, `text`), `shares`, `kick`, `ducking`",
+    ),
+    (
+        "sound_check",
+        "`track`, `range`, `checked`, `findings`, `notes`, `octave_errors`, `off_pitch`, `moving_pitch`, `long_releases`, `drums`",
+    ),
+    (
+        "reference_compare",
+        "`reference`, `project`, `difference` (`loudness_lu`, `bands_db`, `third_octaves_db`, `stereo`), `pictures`",
+    ),
+    (
+        "preset_info",
+        "`name`, `device`, `factory`, `description`, `tags`, `changed` (list), `changed_count`",
+    ),
+    (
+        "preset_preview",
+        "`preset`, `device`, `description`, `tags`, `file`, `played`, `silent`, `sound`",
+    ),
+    ("screenshot", "empty: the picture follows the text"),
+    (
+        "ui_find",
+        "`count`, `widgets` (list of `label`, `role`, `x`, `y`, `width`, `height`, `enabled`)",
+    ),
+    (
+        "task_next",
+        "`task`, `text`, `level`, `scope`, `template` (`task` is null without a task)",
+    ),
+    (
+        "context_read",
+        "`tracks` (the tracks of the scope), `now` (the live values)",
+    ),
+    ("console", "the text of the console in `summary`"),
+];
 
 /// The input of `task_next`.
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -75,6 +75,9 @@ pub struct Analysis {
     pub stereo_correlation: Option<f64>,
     /// The share of the energy in each frequency band, in percent.
     pub bands: Vec<Band>,
+    /// The share of the energy under 100 Hz in percent. Over 50 %, the
+    /// LUFS reads the sound lower than a person hears it.
+    pub under_100hz_percent: f64,
     /// The times of the first transients in seconds.
     pub onsets_seconds: Vec<f64>,
     /// The number of transients.
@@ -156,6 +159,7 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
         [] => (&[][..], &[][..]),
     };
     let meter = LoudnessMeter::measure(left, right, rate as f32);
+    let (band_list, under_100hz_percent) = bands(&mono, rate as f32);
     Analysis {
         seconds: seconds(buffer.frames()),
         sample_rate: rate,
@@ -175,7 +179,8 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
             5,
         ),
         stereo_correlation: (channels.len() == 2).then(|| correlation(channels[0], channels[1])),
-        bands: bands(&mono, rate as f32),
+        bands: band_list,
+        under_100hz_percent,
         onsets_seconds: onsets
             .iter()
             .take(MAX_ONSETS)
@@ -261,8 +266,9 @@ fn correlation(left: &[f32], right: &[f32]) -> f64 {
     round(lr / (ll * rr).sqrt(), 2)
 }
 
-/// Give the share of the energy in each band of [`BANDS`] in percent.
-fn bands(signal: &[f32], rate: f32) -> Vec<Band> {
+/// Give the share of the energy in each band of [`BANDS`] in percent, and
+/// the share of the energy under 100 Hz in percent.
+fn bands(signal: &[f32], rate: f32) -> (Vec<Band>, f64) {
     let fft = Fft::new(FFT_SIZE);
     let window = hann(FFT_SIZE);
     let mut power = vec![0.0_f64; FFT_SIZE / 2];
@@ -294,17 +300,22 @@ fn bands(signal: &[f32], rate: f32) -> Vec<Band> {
         })
         .collect();
     let total: f64 = energy.iter().sum();
-    BANDS
+    let under: f64 = power
+        .iter()
+        .enumerate()
+        .filter(|(bin, _)| (20.0..100.0).contains(&(*bin as f32 * bin_hz)))
+        .map(|(_, p)| p)
+        .sum();
+    let share = |e: f64| if total > 0.0 { 100.0 * e / total } else { 0.0 };
+    let list = BANDS
         .iter()
         .zip(energy)
-        .map(|((name, ..), e)| {
-            let percent = if total > 0.0 { 100.0 * e / total } else { 0.0 };
-            Band {
-                band: (*name).to_owned(),
-                percent: round(percent, 1),
-            }
+        .map(|((name, ..), e)| Band {
+            band: (*name).to_owned(),
+            percent: round(share(e), 1),
         })
-        .collect()
+        .collect();
+    (list, round(share(under).min(100.0), 1))
 }
 
 #[cfg(test)]

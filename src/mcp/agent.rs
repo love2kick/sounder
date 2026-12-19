@@ -278,10 +278,11 @@ impl Agent {
                     let rendering = Arc::clone(&self.rendering);
                     rendering.fetch_add(1, Ordering::Relaxed);
                     let pictures = ears::picture_folder(controller);
+                    let name = tool.clone();
                     thread::spawn(move || {
                         // An agent render must not slow the playback of the person.
                         lower_this_thread();
-                        let answer = ears::finish(task(), &pictures);
+                        let answer = ears::finish(task(), &pictures).in_envelope(&name, &[]);
                         rendering.fetch_sub(1, Ordering::Relaxed);
                         // The agent is gone if the receiver is gone: no answer is needed.
                         let _ = reply.send(answer);
@@ -317,8 +318,7 @@ impl Agent {
             changed,
         );
         let answer = match result {
-            Ok(value) if notices.is_empty() => Answer::Json(value),
-            Ok(value) => Answer::Json(json!({ "result": value, "messages": messages(&notices) })),
+            Ok(value) => Answer::Json(super::envelope(&tool, value, &messages(&notices))),
             Err(message) => Answer::Error(message),
         };
         // The agent is gone if the receiver is gone: no answer is needed.
@@ -353,7 +353,11 @@ impl Agent {
         match tool {
             "project_info" => Ok(project_info(c)),
             "context_read" => self.companion.context(c, input::<ContextArgs>(args)?.task),
-            "task_list" => Ok(self.companion.list()),
+            "task_list" => {
+                let tasks = self.companion.list();
+                let count = tasks.as_array().map_or(0, Vec::len);
+                Ok(json!({ "summary": format!("{count} tasks."), "tasks": tasks }))
+            }
             "task_progress" => {
                 let args: TaskProgressArgs = input(args)?;
                 self.companion.progress(args.task, &args.text)
@@ -2308,6 +2312,11 @@ mod tests {
                 progress: Arc::default(),
             },
         );
+        super::super::unwrap_answer(raw_answer(answer))
+    }
+
+    /// Wait for an answer in its envelope.
+    fn raw_answer(answer: tokio::sync::oneshot::Receiver<Answer>) -> Answer {
         answer.blocking_recv().expect("an answer")
     }
 
@@ -2377,8 +2386,8 @@ mod tests {
         let Answer::Json(answer) = answer else {
             panic!("clip_warp gives JSON: {answer:?}");
         };
-        assert_eq!(answer["result"]["warp_bpm"], 120.0, "{answer}");
-        assert_eq!(answer["result"]["quantized_hits"], 7);
+        assert_eq!(answer["warp_bpm"], 120.0, "{answer}");
+        assert_eq!(answer["quantized_hits"], 7);
         let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
             panic!("project_info gives JSON");
         };
@@ -2489,10 +2498,7 @@ mod tests {
         let Answer::Json(warp) = answer else {
             panic!("sampler_warp gives JSON: {answer:?}");
         };
-        assert_eq!(
-            warp["result"]["warp"]["bpm"], 90.0,
-            "the tempo of the name: {warp}"
-        );
+        assert_eq!(warp["warp"]["bpm"], 90.0, "the tempo of the name: {warp}");
         let args = json!({ "track": track.0, "bpm": 100.0, "mode": "beats" });
         let Answer::Json(warp) = call(&mut agent, &mut c, "sampler_warp", args) else {
             panic!("sampler_warp gives JSON");
@@ -3007,7 +3013,7 @@ mod tests {
             "render",
             json!({ "range": "1-2", "tail_seconds": 0, "stems": true }),
         ));
-        let stems = answer["stems"]["stems"].as_array().unwrap();
+        let stems = answer["stems"].as_array().unwrap();
         assert_eq!(stems.len(), 2, "{answer}");
         // The first track plays in bar 1 only, the second in bar 2 only:
         // both have about the same share.
@@ -3169,10 +3175,12 @@ mod tests {
             "clip_create",
             json!({ "track": track, "bar": 1, "bars": 1 }),
         );
-        let Answer::Json(clip) = answer else {
+        let Answer::Json(mut clip) = answer else {
             panic!("clip_create failed: {answer:?}");
         };
         assert!(clip["clip"].is_u64(), "{clip}");
+        // The clip reference is the input of the next tools.
+        clip.as_object_mut().map(|m| m.remove("summary"));
         (track, clip)
     }
 
@@ -3190,8 +3198,9 @@ mod tests {
         assert_eq!(answer, Answer::Json(json!("Project scale: A minor.")));
         let mut args = slot.clone();
         args["generate"] = json!({ "kind": "euclid", "steps": 16, "pulses": 5, "pitch": 36 });
-        let Answer::Json(made) = call(&mut agent, &mut c, "notes_generate", args) else {
-            panic!("notes_generate failed");
+        let made = call(&mut agent, &mut c, "notes_generate", args);
+        let Answer::Json(made) = made else {
+            panic!("notes_generate failed: {made:?}");
         };
         assert_eq!(made["new_notes"].as_array().unwrap().len(), 5);
         let mut args = slot.clone();
@@ -3474,5 +3483,204 @@ mod tests {
             }
         }
         assert!(calls > 200, "{calls}");
+    }
+
+    /// Phase 94: each tool answers in the one envelope `{"summary",
+    /// "result", "messages"}` with a summary, and the stems are a list of
+    /// objects with RMS and peak.
+    #[test]
+    fn each_tool_answers_in_one_envelope() {
+        // The window tools answer in the window (the server wraps them, see
+        // `server::tests`). `task_next` waits for a task of the person.
+        // `project_new` would clear the project of the other tools.
+        const SKIP: [&str; 11] = [
+            "task_next",
+            "track_remove",
+            "freeze_all",
+            "project_save",
+            "project_open",
+            "screenshot",
+            "ui_find",
+            "ui_click",
+            "ui_drag",
+            "ui_key",
+            "project_new",
+        ];
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let track = c.project().tracks()[0].id.0;
+        call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:eq", "track": track }),
+        );
+        let device = c.project().tracks()[0].devices.last().map_or(0, |d| d.id.0);
+        let clip = c.project().tracks()[0].clips[0].id.0;
+        c.add_scene("one");
+        let preset = agent
+            .catalog(&c)
+            .entries
+            .iter()
+            .find(|e| e.name == "Kick" && e.item.key().contains("builtin.synth2"))
+            .map(|e| e.item.key())
+            .unwrap();
+        let ids = json!({ "track": track, "device": device, "clip": clip, "chain": 0 });
+        // The inputs of the tools with no useful required fields only.
+        let inputs = json!({
+            "clip_create": { "track": track, "bar": 3, "bars": 1 },
+            "notes_read": { "clip": clip },
+            "notes_write": { "clip": clip, "notes": [{ "start": 0, "length": 1, "pitch": 60 }] },
+            "launch": { "scene": 1 },
+            "params_read": { "device": device },
+            "param_set": { "device": device, "param": "0", "value": 0.5 },
+            "notes_transform": { "clip": clip, "transform": { "kind": "invert" } },
+            "notes_generate": { "clip": clip,
+                "generate": { "kind": "euclid", "steps": 16, "pulses": 5, "pitch": 36 } },
+            "scene_set": { "scene": 1, "tempo": 120 },
+            "track_input": { "track": track, "monitor": "auto" },
+            "clip_groove": { "clip": clip },
+            "render_diff": { "undo_steps": 1 },
+            "pattern_view": { "track": track },
+            "sound_check": { "track": track },
+            "preset_info": { "preset": preset },
+            "preset_preview": { "preset": preset },
+            "clip_warp": { "clip": clip, "bars": 1 },
+        });
+        // The renders of a track run last: they change the track.
+        let mut list = tools::definitions();
+        list.sort_by_key(|t| {
+            (t.name.starts_with("track_") && t.name != "track_add") || t.name == "device_remove"
+        });
+        let mut answers = 0;
+        for tool in list {
+            if SKIP.contains(&&*tool.name) {
+                continue;
+            }
+            let mut args = match inputs.get(&*tool.name) {
+                Some(input) => input.clone(),
+                None => extreme_args(&tool, &ids, "_", &Value::Null),
+            };
+            args.as_object_mut().map(|m| m.remove("_"));
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            let Value::Object(args) = args else {
+                panic!("an object");
+            };
+            agent.handle(
+                &mut c,
+                Call {
+                    tool: tool.name.to_string(),
+                    args,
+                    client: None,
+                    reply,
+                    progress: Arc::default(),
+                },
+            );
+            let value = match raw_answer(answer) {
+                Answer::Json(value) | Answer::Pictures(value, _) => value,
+                Answer::Image(_) => panic!("{}: a picture alone", tool.name),
+                Answer::Error(e) => {
+                    if std::env::var_os("SOUNDER_PRINT_FIELDS").is_some() {
+                        println!("ERR {} | {e}", tool.name);
+                    }
+                    continue;
+                }
+            };
+            let keys: Vec<&String> = value
+                .as_object()
+                .map(|m| m.keys().collect())
+                .unwrap_or_default();
+            assert!(super::super::is_envelope(&value), "{}: {value}", tool.name);
+            assert!(
+                !value["summary"].as_str().unwrap_or_default().is_empty(),
+                "{}: {value}",
+                tool.name
+            );
+            assert_eq!(keys.len(), 3);
+            if std::env::var_os("SOUNDER_PRINT_FIELDS").is_some() {
+                let fields: Vec<&String> = value["result"].as_object().unwrap().keys().collect();
+                println!("{} | {} | {fields:?}", tool.name, value["summary"]);
+            }
+            answers += 1;
+            c.tick();
+        }
+        assert!(answers >= 36, "{answers} tools answered");
+
+        // The stems are a list of objects, also each track inside a group.
+        let group = c
+            .group_tracks(&[c.project().tracks()[0].id, c.project().tracks()[1].id])
+            .unwrap();
+        for (stems, count) in [(json!(true), 0), (json!("leaf"), 2)] {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            let Value::Object(args) = json!({ "range": "1-2", "tail_seconds": 0, "stems": stems })
+            else {
+                panic!("an object");
+            };
+            agent.handle(
+                &mut c,
+                Call {
+                    tool: "render".into(),
+                    args,
+                    client: None,
+                    reply,
+                    progress: Arc::default(),
+                },
+            );
+            let Answer::Json(value) = raw_answer(answer) else {
+                panic!("render gives JSON");
+            };
+            let list = value["result"]["stems"].as_array().expect("a list");
+            let name = json!(c.project().track(group).unwrap().name);
+            let members = list.iter().filter(|s| s["group"] == name).count();
+            let groups = list.iter().filter(|s| s["kind"] == "group").count();
+            assert_eq!(
+                (members, groups),
+                (count, usize::from(count == 0)),
+                "{stems}: {value}"
+            );
+            for stem in list {
+                assert!(stem.is_object());
+                assert!(stem["rms_dbfs"].is_number() && stem["peak_dbfs"].is_number());
+                assert!(stem["under_100hz_percent"].is_number());
+            }
+        }
+    }
+
+    /// Phase 94: `masking` never counts a track against its own group or
+    /// its own return track: the parts are the tracks inside the groups,
+    /// each with the sound of its sends in the return tracks.
+    #[test]
+    fn masking_parts_are_the_tracks_with_their_returns() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let (a, b) = (c.project().tracks()[0].id, c.project().tracks()[1].id);
+        let group = c.group_tracks(&[a, b]).unwrap();
+        let reverb = c.add_return("Verb");
+        c.set_send(a, reverb, 1.0, false).unwrap();
+        let masking = json_of(call(
+            &mut agent,
+            &mut c,
+            "masking",
+            json!({ "range": "1-2" }),
+        ));
+        let parts: Vec<&str> = masking["shares"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["part"].as_str())
+            .collect();
+        let names = |id| c.project().track(id).unwrap().name.clone();
+        assert!(parts.contains(&names(a).as_str()) && parts.contains(&names(b).as_str()));
+        assert!(!parts.contains(&names(group).as_str()), "{masking}");
+        assert!(!parts.contains(&"Verb"), "{masking}");
+        for pair in masking["pairs"].as_array().unwrap() {
+            let pair = pair["parts"].to_string();
+            assert!(
+                !pair.contains("Verb") && !pair.contains(&names(group)),
+                "{pair}"
+            );
+        }
     }
 }

@@ -177,12 +177,22 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
                 .clone(),
         ),
         None => c
-            .stems()
+            .stems_of(true)
             .into_iter()
             .map(|(name, _)| name)
             .find(|name| name.to_lowercase().contains("kick")),
     };
-    let stems = stem_exports(c, range, 0.0)?;
+    // Each track alone, also inside a group: a group never counts against
+    // its own tracks. The stem of a track has the sound of its sends in
+    // the return tracks, so a return track is not a part of its own: its
+    // energy counts for the tracks that send to it.
+    let kinds = super::ears::stem_groups(c, true);
+    let stems: Vec<_> = stem_exports(c, range, 0.0, true)?
+        .into_iter()
+        .zip(kinds)
+        .filter(|(_, (kind, _))| *kind != "return")
+        .map(|(stem, _)| stem)
+        .collect();
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
         let mut parts = Vec::new();
@@ -348,9 +358,10 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
                 "kick": kick_name,
                 "ducking": ducking,
                 "shares": shares,
-                "note": "A part counts as sounding in a band when the band is at most 20 dB \
-                         under its loudest frame. Only bands with at least 12 % of the energy \
-                         of both parts count.",
+                "note": "A part is one track (also inside a group) with the sound of its \
+                         sends in the return tracks. A part counts as sounding in a band when \
+                         the band is at most 20 dB under its loudest frame. Only bands with at \
+                         least 12 % of the energy of both parts count.",
             }),
             Pictures::new(),
         ))

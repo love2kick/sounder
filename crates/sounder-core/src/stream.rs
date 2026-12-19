@@ -14,6 +14,7 @@
 //! The samples are atomics with relaxed order, so the concurrent access is
 //! safe Rust. On x86 and ARM, these are normal loads and stores.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 /// The number of frames in one chunk.
@@ -59,6 +60,9 @@ pub struct StreamCache {
     slots: Box<[Slot]>,
     hints: [AtomicU64; HINT_COUNT],
     misses: AtomicU64,
+    /// The raw cache file that the disk thread reads, if known. The views
+    /// read it for the waveform overview. The audio thread never uses it.
+    file: Option<PathBuf>,
 }
 
 impl StreamCache {
@@ -83,7 +87,21 @@ impl StreamCache {
             slots,
             hints: std::array::from_fn(|_| AtomicU64::new(NO_HINT)),
             misses: AtomicU64::new(0),
+            file: None,
         }
+    }
+
+    /// Give the cache with the path of its raw cache file: interleaved
+    /// 32-bit float samples, little endian.
+    #[must_use]
+    pub fn with_file(mut self, file: PathBuf) -> Self {
+        self.file = Some(file);
+        self
+    }
+
+    /// The raw cache file of the stream, or `None`.
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
     }
 
     /// The number of channels.

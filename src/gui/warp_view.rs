@@ -21,6 +21,7 @@ use super::actions::{Action, EditAction};
 use super::envelope::TimeAxis;
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
+use crate::overview::Peaks;
 
 /// The height of the marker handles.
 const HANDLE_HEIGHT: f32 = 14.0;
@@ -73,29 +74,25 @@ struct WaveKey {
 
 /// Make the waveform of the source as one mesh: one rectangle of one point
 /// for each pixel column, as high as the peak of the frames under it.
+/// `peak` gives the peak of the frames `from..to`, and `frames` is the length
+/// of the source.
 fn wave_mesh(
     audio: &AudioTimelineClip,
-    buffer: &AudioBuffer,
+    peak: &dyn Fn(usize, usize) -> f32,
+    frames: usize,
     axis: &TimeAxis,
     waveform: Rect,
     key: &WaveKey,
 ) -> Mesh {
-    let samples = buffer.channel(0).unwrap_or(&[]);
     let center = waveform.center().y;
     let half = waveform.height() / 2.0;
     let mut mesh = Mesh::default();
     let mut x = key.area.left();
     while x < key.area.right() {
         let from = audio.frame_of(axis.tick_of(x), key.tempo).max(0.0) as usize;
-        let to =
-            (audio.frame_of(axis.tick_of(x + 1.0), key.tempo).max(0.0) as usize).min(samples.len());
+        let to = (audio.frame_of(axis.tick_of(x + 1.0), key.tempo).max(0.0) as usize).min(frames);
         if from < to {
-            let step = ((to - from) / 64).max(1);
-            let peak = samples[from..to]
-                .iter()
-                .step_by(step)
-                .fold(0.0_f32, |m, s| m.max(s.abs()));
-            let height = (peak.min(1.0) * half).max(0.5);
+            let height = (peak(from, to).min(1.0) * half).max(0.5);
             // The same pixels as a line of one point at `x` (see the arrangement).
             mesh.add_colored_rect(
                 Rect::from_x_y_ranges(x..=x + 1.0, center - height..=center + height),
@@ -105,6 +102,81 @@ fn wave_mesh(
         x += 1.0;
     }
     mesh
+}
+
+/// Give the peak of the frames `from..to` of the first channel of `buffer`
+/// (at most 64 samples are read).
+fn buffer_peak(buffer: &AudioBuffer, from: usize, to: usize) -> f32 {
+    let samples = buffer.channel(0).unwrap_or(&[]);
+    let to = to.min(samples.len());
+    if from >= to {
+        return 0.0;
+    }
+    let step = ((to - from) / 64).max(1);
+    samples[from..to]
+        .iter()
+        .step_by(step)
+        .fold(0.0_f32, |m, s| m.max(s.abs()))
+}
+
+/// The overview of the clip that streams from disk in the view: the source
+/// address and the overview when the worker thread is done.
+type StreamOverview = (usize, Arc<std::sync::OnceLock<Arc<Peaks>>>);
+
+/// Show the waveform of a clip that streams from disk from its overview
+/// (D94). Warp markers need a clip in memory, so the view has none.
+fn show_stream(ui: &mut Ui, audio: &AudioTimelineClip, view: &WarpView, id: ClipId, tempo: f64) {
+    ui.weak("This clip streams from disk. Warp markers need a clip in memory.");
+    let ClipSource::Stream(cache) = &audio.clip.source else {
+        return;
+    };
+    let address = Arc::as_ptr(cache) as usize;
+    let slot = Id::unique("warp view stream overview");
+    let overview = match ui.data(|d| d.get_temp::<StreamOverview>(slot)) {
+        Some((key, overview)) if key == address => overview,
+        _ => {
+            let overview = Arc::new(std::sync::OnceLock::new());
+            let (done, source, ctx) = (
+                Arc::clone(&overview),
+                audio.clip.source.clone(),
+                ui.ctx().clone(),
+            );
+            std::thread::spawn(move || {
+                let peaks = Peaks::of_source(&source)
+                    .unwrap_or_else(|_| Peaks::new(&AudioBuffer::new(48_000, Vec::new())));
+                let _ = done.set(Arc::new(peaks));
+                ctx.request_repaint();
+            });
+            ui.data_mut(|d| d.insert_temp(slot, (address, Arc::clone(&overview))));
+            overview
+        }
+    };
+    let area = ui.available_rect_before_wrap();
+    ui.allocate_rect(area, Sense::hover());
+    let painter = ui.painter_at(area);
+    painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
+    let Some(peaks) = overview.get() else {
+        return;
+    };
+    let axis = TimeAxis {
+        left: area.left(),
+        scroll: view.scroll,
+        points_per_tick: f64::from(view.zoom) / f64::from(TICKS_PER_QUARTER),
+    };
+    let key = WaveKey {
+        clip: id,
+        buffer: address,
+        render: audio.render_key(),
+        params: audio.clip.params,
+        tempo,
+        scroll: view.scroll,
+        zoom: view.zoom,
+        area,
+        ink: ui.visuals().text_color(),
+    };
+    let peak = |from: usize, to: usize| peaks.max(from as u64, (to - from) as u64);
+    let frames = cache.total_frames() as usize;
+    painter.add(wave_mesh(audio, &peak, frames, &axis, area, &key));
 }
 
 /// Show the editor of audio clip `id`.
@@ -123,7 +195,7 @@ pub fn show(
         return;
     };
     let ClipSource::Memory(buffer) = &audio.clip.source else {
-        ui.weak("This clip streams from disk. Warp markers need a clip in memory.");
+        show_stream(ui, audio, view, id, tempo);
         return;
     };
     ui.horizontal(|ui| {
@@ -219,7 +291,15 @@ pub fn show(
     let mesh = match ui.data(|d| d.get_temp::<(WaveKey, Arc<Mesh>)>(cache)) {
         Some((old, mesh)) if old == key => mesh,
         _ => {
-            let mesh = Arc::new(wave_mesh(audio, buffer, &axis, waveform, &key));
+            let peak = |from: usize, to: usize| buffer_peak(buffer, from, to);
+            let mesh = Arc::new(wave_mesh(
+                audio,
+                &peak,
+                buffer.frames(),
+                &axis,
+                waveform,
+                &key,
+            ));
             ui.data_mut(|d| d.insert_temp(cache, (key, Arc::clone(&mesh))));
             mesh
         }
