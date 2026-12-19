@@ -3227,6 +3227,7 @@ impl eframe::App for SounderApp {
         if let Some(controller) = self.controller.take() {
             controller.shutdown();
         }
+        crate::mcp::ears::clear_cache();
     }
 }
 

@@ -18,6 +18,7 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod audit;
 pub mod checks;
 pub mod companion;
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub mod pictures;
 pub mod server;
 pub mod stdio;
 pub mod tools;
+pub mod variants;
 
 use std::sync::Arc;
 

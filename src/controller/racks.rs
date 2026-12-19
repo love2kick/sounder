@@ -532,37 +532,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Set the parameters that macro `index` of a rack controls in the model,
-    /// after a change of the macro to `value`. The engine sets them itself.
-    pub(super) fn apply_macro(&mut self, owner: RackOwner, index: usize, value: f32) {
-        if index >= MACROS {
-            return;
-        }
-        let Some(changes) = self
-            .project
-            .rack(owner)
-            .map(|r| r.macro_changes(index, value))
-        else {
-            return;
-        };
-        for (target, value) in changes {
-            match target {
-                MacroTarget::Device(id, param) => {
-                    if let Some(stored) = self
-                        .project
-                        .device_mut(id)
-                        .and_then(|d| d.params.get_mut(param))
-                    {
-                        *stored = value;
-                    }
-                }
-                MacroTarget::ChainInstrument(chain, param) => {
-                    set_chain_param(&mut self.project, owner, chain, param, value);
-                }
-            }
-        }
-    }
-
     /// Give the rack of a device in a rack chain: the rack owner. `None` for a
     /// device outside racks and for a pad chain device.
     pub fn rack_of_device(&self, id: DeviceId) -> Option<RackOwner> {
@@ -570,6 +539,29 @@ impl Controller {
             ChainRef::Rack(rack, _) => Some(RackOwner::Device(rack)),
             ChainRef::InstrumentRack(track, _) => Some(RackOwner::Instrument(track)),
             ChainRef::Channel(_) | ChainRef::Pad(..) => None,
+        }
+    }
+}
+
+/// Set the parameters that macro `index` of the rack of `owner` controls in
+/// `project`, after a change of the macro to `value`. The engine sets them itself.
+pub(super) fn apply_macro_to(project: &mut Project, owner: RackOwner, index: usize, value: f32) {
+    if index >= MACROS {
+        return;
+    }
+    let Some(changes) = project.rack(owner).map(|r| r.macro_changes(index, value)) else {
+        return;
+    };
+    for (target, value) in changes {
+        match target {
+            MacroTarget::Device(id, param) => {
+                if let Some(stored) = project.device_mut(id).and_then(|d| d.params.get_mut(param)) {
+                    *stored = value;
+                }
+            }
+            MacroTarget::ChainInstrument(chain, param) => {
+                set_chain_param(project, owner, chain, param, value);
+            }
         }
     }
 }

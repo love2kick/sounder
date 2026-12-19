@@ -2253,6 +2253,35 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-011 Mix audit and variants for agents
+
+Source: phase 95.
+
+Done by: automatic in part. `render_variants_compares_values_without_a_change`,
+`mix_audit_tells_if_each_part_is_heard`, `stems_of_unchanged_tracks_come_from_the_render_cache`,
+`render_diff_of_a_bypassed_device_gives_its_change_and_keeps_the_project`,
+`live_tracks_are_the_tracks_that_a_change_can_reach` and the tests of `mcp::audit` check
+the tools. A person checks that the answers help an agent.
+
+1. Do steps 1 and 2 of G-002 with a song that has drums, a bass, an arpeggio and a pad.
+2. Ask the agent: "Can the arpeggio be heard?"
+3. Ask the agent: "Which of these three cutoff values of the bass works best: 400 Hz,
+   1 kHz, 3 kHz?"
+4. Open the newest picture in `Agent/Pictures` of the project folder.
+5. Ask the agent to change the EQ of the bass, then: "Compare the sound with the state
+   before your edit."
+
+Expected:
+- Step 2: the agent answers from one `mix_audit` call with the mark of the arpeggio, the
+  band where it drowns and the track that covers it.
+- Step 3: the agent answers from one `render_variants` call. The cutoff of the bass in
+  the window does not move, and the undo history does not change.
+- Step 4: the picture has one spectrogram for each cutoff value, on one color scale.
+- Step 5: the agent gets a difference picture: orange where the sound is louder now,
+  blue where it is quieter.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

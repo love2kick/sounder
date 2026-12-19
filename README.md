@@ -970,6 +970,26 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      alone, in three parts for the pitch movement. `reference_compare`
      compares the third-octave curves with their mean from 250 Hz to 4 kHz
      at 0 dB and finds the key from a chroma (Krumhansl profiles).
+   - `mcp::audit` (`mix_audit`) gives the audible share of each part: the
+     power of 24 critical bands in frames of 2048 samples, the masking of the
+     other parts spread over the bands (12 dB a band up, 27 dB down, the
+     threshold 13 dB under it), and the loudness of each band with the
+     exponent 0.23 over the threshold in quiet. The share is the loudness in
+     the mix against the loudness alone.
+   - `mcp::variants` (`render_variants`) makes a copy of the project for each
+     try of a change. `controller::live_tracks` gives the tracks that the
+     change can reach (the group, the feeders, the side-chain and input
+     targets). Only these play in each try. The other tracks play from one
+     render of their sum before the master (`controller::rest_project`), as
+     an audio clip in memory (`controller::live_project`).
+   - The render cache (`ears::render_cached`) keeps the renders of the stems
+     and of the rest in `Agent/Cache` while Sounder runs. Its key is a hash of
+     the project file text of the copy, the range and the tail. It keeps at
+     most 40 files and 1 GB, and Sounder removes the files when it exits and
+     at the first use in a new run. A stem copy
+     has only the tracks that feed the stem, so a stem stays in the cache
+     when another track changes. `render_diff` draws the difference
+     spectrogram (`Hearing::difference_picture`).
      `preset_preview` renders a project of its own from
      `Controller::preset_project`: a plugin preset loads into a temporary
      instance (`PluginHost::describe_state`) for its values and state.

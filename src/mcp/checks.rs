@@ -31,7 +31,7 @@ use crate::controller::{Controller, PREVIEW_TEMPO, Stem};
 use crate::project_io::{ExportContent, ExportRange, range_ticks};
 
 /// The bands of the masking report with their edges in Hz.
-const MASK_BANDS: [(&str, f64, f64); 9] = [
+pub(super) const MASK_BANDS: [(&str, f64, f64); 9] = [
     ("20-60 Hz", 20.0, 60.0),
     ("60-120 Hz", 60.0, 120.0),
     ("120-250 Hz", 120.0, 250.0),
@@ -56,7 +56,7 @@ const MIN_SHARE: f64 = 0.12;
 const PREVIEW_FOLDER: &str = "Previews";
 
 /// Give the mean of the channels of a buffer.
-fn mono(buffer: &AudioBuffer) -> Vec<f32> {
+pub(super) fn mono(buffer: &AudioBuffer) -> Vec<f32> {
     let channels: Vec<&[f32]> = (0..buffer.channel_count())
         .filter_map(|c| buffer.channel(c))
         .collect();
@@ -182,16 +182,9 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
             .map(|(name, _)| name)
             .find(|name| name.to_lowercase().contains("kick")),
     };
-    // Each track alone, also inside a group: a group never counts against
-    // its own tracks. The stem of a track has the sound of its sends in
-    // the return tracks, so a return track is not a part of its own: its
-    // energy counts for the tracks that send to it.
-    let kinds = super::ears::stem_groups(c, true);
-    let stems: Vec<_> = stem_exports(c, range, 0.0, true)?
+    let stems: Vec<_> = part_exports(c, range)?
         .into_iter()
-        .zip(kinds)
-        .filter(|(_, (kind, _))| *kind != "return")
-        .map(|(stem, _)| stem)
+        .map(|(name, _, export)| (name, export))
         .collect();
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
@@ -366,6 +359,24 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
             Pictures::new(),
         ))
     }))
+}
+
+/// Give the renders of the parts of a mix: the name, the group and the
+/// export of each track alone, also inside a group, so a group never counts
+/// against its own tracks. The stem of a track has the sound of its sends
+/// in the return tracks, so a return track is not a part of its own: its
+/// sound counts for the tracks that send to it.
+pub(super) fn part_exports(
+    c: &mut Controller,
+    range: ExportRange,
+) -> Result<Vec<(String, Option<String>, Export)>, String> {
+    let kinds = super::ears::stem_groups(c, true);
+    Ok(stem_exports(c, range, 0.0, true)?
+        .into_iter()
+        .zip(kinds)
+        .filter(|(_, (kind, _))| *kind != "return")
+        .map(|((name, export), (_, group))| (name, group, export))
+        .collect())
 }
 
 /// Give the time in a render of `rate` Hz of a tick from the render start.

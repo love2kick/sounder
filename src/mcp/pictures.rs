@@ -138,6 +138,22 @@ impl Canvas {
         self.text(x, y, text, scale, color);
     }
 
+    /// Put pictures of the same width under each other in one picture.
+    pub fn stack(pictures: &[Canvas]) -> Canvas {
+        let width = pictures.first().map_or(0, |p| p.width);
+        let height = pictures.iter().map(|p| p.height).sum();
+        let mut pixels = Vec::with_capacity(width * height * 3);
+        for picture in pictures {
+            debug_assert_eq!(picture.width, width, "the pictures have one width");
+            pixels.extend_from_slice(&picture.pixels);
+        }
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
     /// Give the picture as a PNG file.
     ///
     /// # Errors
@@ -184,6 +200,19 @@ pub fn heat(value: f32) -> Rgb {
         }
     }
     STOPS[STOPS.len() - 1].1
+}
+
+/// Give a color for a difference from -1 to 1: blue for less, dark for no
+/// difference, orange for more.
+pub fn diverging(value: f32) -> Rgb {
+    const LESS: Rgb = [70, 150, 255];
+    const MORE: Rgb = [255, 140, 30];
+    let v = value.clamp(-1.0, 1.0);
+    let (color, t) = if v < 0.0 { (LESS, -v) } else { (MORE, v) };
+    let dark = BACKGROUND;
+    let mix =
+        |i: usize| (f32::from(dark[i]) + t * (f32::from(color[i]) - f32::from(dark[i]))) as u8;
+    [mix(0), mix(1), mix(2)]
 }
 
 /// Give the rows of a character: 7 rows of 5 bits, the left pixel first.

@@ -740,13 +740,18 @@ impl Controller {
         request: ExportRequest,
         progress: Arc<ExportProgress>,
     ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
+        let exporter = self.exporter();
+        move || exporter.export(&project, &settings, &request, &progress)
+    }
+
+    /// Give what an export on a worker thread needs: the sample rate, the
+    /// plugins and the import options. The worker can make the project later.
+    pub fn exporter(&self) -> Exporter {
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        let plugins = self.plugins.catalog().clone();
-        let options = self.importer.options(rate);
-        move || {
-            project_io::export(
-                &project, &settings, &request, rate, &plugins, &options, &progress,
-            )
+        Exporter {
+            rate,
+            plugins: self.plugins.catalog().clone(),
+            options: self.importer.options(rate),
         }
     }
 
@@ -1202,6 +1207,39 @@ pub fn engine_settings(transport: &TransportFile) -> sounder_engine::EngineSetti
         metronome: transport.metronome,
         launch_quantization: transport.launch_quantization,
         ..defaults
+    }
+}
+
+/// The parts of the controller that an export on a worker thread needs.
+#[derive(Clone)]
+pub struct Exporter {
+    rate: u32,
+    plugins: sounder_plugin::Catalog,
+    options: ImportOptions,
+}
+
+impl Exporter {
+    /// Export `project` with the transport `settings` (see [`project_io::export`]).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a file cannot be written or the export is cancelled.
+    pub fn export(
+        &self,
+        project: &Project,
+        settings: &EngineSettings,
+        request: &ExportRequest,
+        progress: &ExportProgress,
+    ) -> Result<ExportSummary, String> {
+        project_io::export(
+            project,
+            settings,
+            request,
+            self.rate,
+            &self.plugins,
+            &self.options,
+            progress,
+        )
     }
 }
 

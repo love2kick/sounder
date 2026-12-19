@@ -1,0 +1,524 @@
+//! `render_variants`: render 2 to 6 variants of one change on copies of the
+//! project and compare them. The project of the person does not change.
+//!
+//! A change on a track (a parameter, a preset, a device, the volume) can
+//! reach only some tracks: the track, its group, the tracks that feed them
+//! and the tracks that they reach (see [`live_tracks`]). Only these tracks
+//! play in the render of a variant. The other tracks play from one render of
+//! their sum before the master ("the rest"), which the render cache keeps
+//! for the next call. The master effects play in each variant. The current
+//! state renders in the same way, so a variant with the current value has
+//! no difference. A change on a return track or on the master renders the
+//! full project for each variant.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use sounder_core::buffer::AudioBuffer;
+use sounder_core::level::db_to_gain;
+use sounder_engine::{ChannelTarget, DeviceId, EngineSettings, TrackId};
+use sounder_model::{AutomationTarget, Project};
+use sounder_plugin::Owner;
+
+use super::agent::{
+    ParamOwner, RENDER_FOLDER, check_render_length, param_index, param_owner, param_value,
+    params_of, remove_old_files,
+};
+use super::analysis::{self, Analysis};
+use super::audit::{self, Heard, band_power, heard, spread};
+use super::ears::{
+    Export, Pictures, Task, cache_folder, clock_at, diff_answer, folder, next_call, range_of,
+    rate_of, render_cached, request, run_exports, size_of, tail_of,
+};
+use super::hearing::{self, Hearing};
+use super::pictures::Canvas;
+use super::tools::{VariantChange, VariantsArgs};
+use crate::controller::{
+    Controller, Exporter, Stem, live_project, live_tracks, rest_project, stem_project,
+};
+use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
+
+/// The default height of each spectrogram of the variant picture.
+const PANEL_HEIGHT: u32 = 320;
+
+/// The variants of a change: a label and a copy of the project for each.
+type Variants = Vec<(String, Project)>;
+
+/// The render of one state: the mix, and the audible share of the changed
+/// track (`None` without a track).
+type Output = (Arc<AudioBuffer>, Option<Heard>);
+
+/// One rendered state: the current state or a variant.
+struct Rendered {
+    label: String,
+    analysis: Analysis,
+    hearing: Hearing,
+    /// The audible share of the changed track, or `None` without a track.
+    track: Option<Heard>,
+}
+
+/// Prepare `render_variants`: render the current state and 2 to 6 variants
+/// of one change on copies of the project and compare them.
+///
+/// `presets` holds the preset file of each variant of a `preset` change.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect input or a render that is too long.
+pub fn render_variants(
+    c: &mut Controller,
+    args: VariantsArgs,
+    presets: Vec<PathBuf>,
+) -> Result<Task, String> {
+    let (range, range_name) = range_of(args.range.as_deref())?;
+    let tail = tail_of(args.tail_seconds, 0.0)?;
+    check_render_length(c, range, ExportContent::Mix, tail)?;
+    let (start, end) = range_ticks(c.project(), c.settings(), range);
+    if end <= start {
+        return Err("The range is empty: the arrangement has no clips.".into());
+    }
+    // The plugins of the copies start from the current plugin states.
+    c.store_plugin_states();
+    let (variants, track, what) = variants_of(c, &args, presets)?;
+    let mut notes = vec![
+        "Each variant is a copy of the project: the project did not change. `vs_now` is the \
+         variant minus the current state. `track_audible_percent` is the loudness of the \
+         changed track in the mix against its loudness alone (see `mix_audit`)."
+            .to_owned(),
+    ];
+    if let Some(warning) = automation_warning(c, &args, track) {
+        notes.push(warning);
+    }
+    let renders = folder(c, RENDER_FOLDER)?;
+    remove_old_files(&renders, "variant-", ".wav", 2 * (variants.len() + 1));
+    let job = Job {
+        exporter: c.exporter(),
+        settings: *c.settings(),
+        // All copies render the range of the full project.
+        range: ExportRange::Ticks(start, end),
+        tail,
+        start,
+        cache: cache_folder(c)?,
+        renders,
+        call: next_call(),
+        options: c.import_options(rate_of(c)),
+    };
+    let clock = clock_at(c, start);
+    let plan = track.map(|t| (t, live_tracks(c.project(), t)));
+    let mut states = vec![("now".to_owned(), c.project().clone())];
+    states.extend(variants);
+    let images = args.images.unwrap_or(true);
+    let (width, _) = size_of(args.image_width, None);
+    let height = args.image_height.unwrap_or(PANEL_HEIGHT).clamp(240, 1_400) as usize;
+    Ok(Box::new(move || {
+        let outputs = match plan {
+            Some((t, live)) => job.live_renders(&states, t, &live)?,
+            None => job.full_renders(&states)?,
+        };
+        let rendered = outputs
+            .into_iter()
+            .zip(states)
+            .map(|((mix, track), (label, _))| Rendered {
+                label,
+                analysis: analysis::analyze(&mix),
+                hearing: hearing::listen(&mix, clock.clone()),
+                track,
+            })
+            .collect::<Vec<_>>();
+        let mut pictures = Pictures::new();
+        if images {
+            pictures.push((
+                "variants".to_owned(),
+                picture(&rendered[1..], width, height, &range_name).png()?,
+            ));
+        }
+        Ok((answer(&rendered, &what, &range_name, &notes), pictures))
+    }))
+}
+
+/// Give the variants of the change, the changed track (`None` for a change
+/// on a return track or the master) and the change for people.
+fn variants_of(
+    c: &mut Controller,
+    args: &VariantsArgs,
+    presets: Vec<PathBuf>,
+) -> Result<(Variants, Option<TrackId>, String), String> {
+    let count = match args.change {
+        VariantChange::Bypass => 2,
+        VariantChange::Preset => presets.len(),
+        _ => args.values.len(),
+    };
+    if !(2..=6).contains(&count) {
+        return Err("Give 2 to 6 `values`: one for each variant.".into());
+    }
+    match args.change {
+        VariantChange::Param => {
+            let owner = param_owner(args.device, args.track)?;
+            let param = args
+                .param
+                .as_deref()
+                .ok_or("Give `param`: the parameter name or number.")?;
+            let (infos, _) = params_of(c, owner)?;
+            let index = param_index(infos, param)?;
+            let info = infos[index];
+            let list = args
+                .values
+                .iter()
+                .map(|value| {
+                    let value = param_value(&info, value)?;
+                    let (project, set) = match owner {
+                        ParamOwner::Device(id) => c.project_with_device_param(id, index, value)?,
+                        ParamOwner::Instrument(t) => {
+                            c.project_with_instrument_param(t, index, value)?
+                        }
+                    };
+                    Ok((format!("{} {}", info.name, info.format(set)), project))
+                })
+                .collect::<Result<Variants, String>>()?;
+            let what = format!("{} of {}", info.name, owner_text(owner));
+            Ok((list, track_of(c, owner), what))
+        }
+        VariantChange::Preset => {
+            let owner = param_owner(args.device, args.track)?;
+            let plugin_owner = match owner {
+                ParamOwner::Device(id) => Owner::Device(id),
+                ParamOwner::Instrument(t) => Owner::Instrument(t),
+            };
+            let list = presets
+                .iter()
+                .map(|path| {
+                    let (project, name) = c.project_with_preset(plugin_owner, path)?;
+                    Ok((format!("preset {name}"), project))
+                })
+                .collect::<Result<Variants, String>>()?;
+            let what = format!("the preset of {}", owner_text(owner));
+            Ok((list, track_of(c, owner), what))
+        }
+        VariantChange::Bypass => {
+            let id = DeviceId(args.device.ok_or("Give the `device` of a bypass change.")?);
+            if !args.values.is_empty() {
+                return Err(
+                    "A bypass change has no `values`: the variants are on and bypassed.".into(),
+                );
+            }
+            let list = [("on", false), ("bypassed", true)]
+                .into_iter()
+                .map(|(label, bypass)| {
+                    let mut project = c.project().clone();
+                    let device = project
+                        .device_mut(id)
+                        .ok_or_else(|| format!("Device {id} does not exist."))?;
+                    device.bypass = bypass;
+                    Ok((format!("device {} {label}", id.0), project))
+                })
+                .collect::<Result<Variants, String>>()?;
+            let owner = ParamOwner::Device(id);
+            Ok((
+                list,
+                track_of(c, owner),
+                format!("the bypass of {}", owner_text(owner)),
+            ))
+        }
+        VariantChange::Volume => {
+            let id = TrackId(args.track.ok_or("Give the `track` of a volume change.")?);
+            c.project()
+                .track(id)
+                .ok_or_else(|| format!("Track {id} does not exist."))?;
+            let list = args
+                .values
+                .iter()
+                .map(|value| {
+                    let db = volume_db(value)?;
+                    let mut project = c.project().clone();
+                    if let Some(channel) = project.channel_mut(ChannelTarget::Track(id)) {
+                        channel.volume = db_to_gain(db);
+                    }
+                    Ok((format!("volume {db} dB"), project))
+                })
+                .collect::<Result<Variants, String>>()?;
+            Ok((list, Some(id), format!("the volume of track {id}")))
+        }
+    }
+}
+
+/// Read a volume in dB: a number or a text such as `-6 dB`.
+fn volume_db(value: &Value) -> Result<f32, String> {
+    let db = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(text) => text
+            .trim()
+            .trim_end_matches(['d', 'D', 'b', 'B'])
+            .trim()
+            .parse()
+            .ok(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("`{value}` is not a volume in dB."))?;
+    if (-70.0..=6.0).contains(&db) {
+        Ok(db as f32)
+    } else {
+        Err("The volume must be -70 to 6 dB.".into())
+    }
+}
+
+/// Give the track of a parameter owner, or `None` for a device on a return
+/// track or the master.
+fn track_of(c: &Controller, owner: ParamOwner) -> Option<TrackId> {
+    match owner {
+        ParamOwner::Instrument(t) => Some(t),
+        ParamOwner::Device(id) => match c.project().device_channel(id)? {
+            ChannelTarget::Track(t) => Some(t),
+            _ => None,
+        },
+    }
+}
+
+/// Give a parameter owner for people.
+fn owner_text(owner: ParamOwner) -> String {
+    match owner {
+        ParamOwner::Device(id) => format!("device {}", id.0),
+        ParamOwner::Instrument(t) => format!("the instrument of track {t}"),
+    }
+}
+
+/// Give a warning if automation of the track sets the changed value while
+/// the song plays: then the variants can sound the same.
+fn automation_warning(
+    c: &Controller,
+    args: &VariantsArgs,
+    track: Option<TrackId>,
+) -> Option<String> {
+    let lanes = &c.project().track(track?)?.automation;
+    let automated = |target: AutomationTarget| lanes.iter().any(|lane| lane.target == target);
+    let found = match args.change {
+        VariantChange::Volume => automated(AutomationTarget::Volume),
+        VariantChange::Param => {
+            let owner = param_owner(args.device, args.track).ok()?;
+            let (infos, _) = params_of(c, owner).ok()?;
+            let index = param_index(infos, args.param.as_deref()?).ok()?;
+            automated(match owner {
+                ParamOwner::Device(id) => AutomationTarget::Device(id, index),
+                ParamOwner::Instrument(_) => AutomationTarget::Instrument(index),
+            })
+        }
+        _ => false,
+    };
+    found.then(|| {
+        "The changed value has automation on the track: the automation sets it while the song \
+         plays, so the variants can sound the same."
+            .to_owned()
+    })
+}
+
+/// What the worker needs for the renders of the variants.
+struct Job {
+    exporter: Exporter,
+    settings: EngineSettings,
+    range: ExportRange,
+    tail: f64,
+    /// The start of the range in ticks.
+    start: f64,
+    cache: PathBuf,
+    renders: PathBuf,
+    call: usize,
+    options: sounder_io::import::ImportOptions,
+}
+
+impl Job {
+    /// Render `project` through the render cache and read it.
+    fn cached(&self, project: &Project) -> Result<Arc<AudioBuffer>, String> {
+        let summary = render_cached(
+            &self.exporter,
+            &self.cache,
+            project,
+            &self.settings,
+            self.range,
+            self.tail,
+        )?;
+        self.read(&summary.files)
+    }
+
+    /// Read the first file of a render.
+    fn read(&self, files: &[PathBuf]) -> Result<Arc<AudioBuffer>, String> {
+        let file = files.first().ok_or("The render gave no file.")?;
+        analysis::read_file(file, &self.options)
+    }
+
+    /// Give an export of `project` into the render folder, as file `name`.
+    fn export(&self, project: Project, name: &str) -> Export {
+        let (exporter, settings) = (self.exporter.clone(), self.settings);
+        let request = request(
+            self.renders.join(name),
+            self.range,
+            self.tail,
+            ExportContent::Mix,
+        );
+        Box::new(move || exporter.export(&project, &settings, &request, &ExportProgress::default()))
+    }
+
+    /// Render each state with the tracks of `live` and the rest from one
+    /// cached render. Give the mix and the audible share of track `t` of
+    /// each state.
+    fn live_renders(
+        &self,
+        states: &[(String, Project)],
+        t: TrackId,
+        live: &[TrackId],
+    ) -> Result<Vec<Output>, String> {
+        let now = &states[0].1;
+        let rest = self.rest(now, live)?;
+        // The masker of the track: all other tracks in the current state.
+        let masker = match live {
+            [only] if *only == t => rest.clone(),
+            _ => self.rest(now, &[t])?,
+        };
+        let masker = masker.map_or_else(Vec::new, |m| spread(&band_power(&m)));
+        let mut exports = Vec::new();
+        for (i, (label, project)) in states.iter().enumerate() {
+            let mix = live_project(project, live, rest.clone().map(|r| (r, self.start)));
+            let alone = stem_project(&live_project(project, live, None), Stem::Track(t));
+            let name = |part: &str| format!("variant-{}-{i}{part}.wav", self.call);
+            exports.push((label.clone(), self.export(mix, &name(""))));
+            exports.push((label.clone(), self.export(alone, &name("-track"))));
+        }
+        let buffers = run_exports(exports)
+            .into_iter()
+            .map(|(_, summary)| self.read(&summary?.files))
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(buffers
+            .chunks(2)
+            .map(|pair| {
+                let track = heard(&band_power(&pair[1]), &masker);
+                (Arc::clone(&pair[0]), Some(track))
+            })
+            .collect())
+    }
+
+    /// Give the render of the tracks outside `live` before the master, or
+    /// `None` if no track is outside.
+    fn rest(&self, now: &Project, live: &[TrackId]) -> Result<Option<Arc<AudioBuffer>>, String> {
+        let project = rest_project(now, live);
+        if project.tracks().is_empty() {
+            return Ok(None);
+        }
+        self.cached(&project).map(Some)
+    }
+
+    /// Render the full copy of each state.
+    fn full_renders(&self, states: &[(String, Project)]) -> Result<Vec<Output>, String> {
+        states
+            .iter()
+            .map(|(_, project)| Ok((self.cached(project)?, None)))
+            .collect()
+    }
+}
+
+/// Give the spectrograms of the variants under each other on one color scale.
+fn picture(variants: &[Rendered], width: usize, height: usize, range: &str) -> Canvas {
+    let top = variants
+        .iter()
+        .map(|v| v.hearing.top_db())
+        .fold(f32::MIN, f32::max);
+    let panels: Vec<Canvas> = variants
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let title = format!("Variant {} - {} - {range}", i + 1, v.label);
+            v.hearing.spectrogram_at(width, height, &title, top)
+        })
+        .collect();
+    Canvas::stack(&panels)
+}
+
+/// Give the numbers of one state.
+fn numbers(state: &Rendered) -> Value {
+    let percent = state.track.and_then(|h| h.percent());
+    json!({
+        "label": state.label,
+        "loudness_lufs": state.analysis.loudness_lufs,
+        "true_peak_dbtp": state.analysis.true_peak_dbtp,
+        "peak_dbfs": state.analysis.peak_dbfs,
+        "bands_db": state.hearing.detail.bands_db,
+        "track_audible_percent": percent,
+        "track_mark": percent.map(audit::mark),
+        "track_drowns_in": state.track.and_then(|h| h.drowns_in()).map(audit::band_name),
+    })
+}
+
+/// Give the answer of `render_variants`. `rendered` starts with the current state.
+fn answer(rendered: &[Rendered], what: &str, range: &str, notes: &[String]) -> Value {
+    let now = &rendered[0];
+    let mut table = String::from("variant | LUFS | true peak dBTP | track heard % | vs now\n");
+    let variants: Vec<Value> = rendered[1..]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let diff = diff_answer(
+                &v.analysis,
+                &v.hearing,
+                &now.analysis,
+                &now.hearing,
+                "now",
+                range,
+            );
+            let mut value = numbers(v);
+            value["variant"] = json!(i + 1);
+            value["vs_now"] = json!({
+                "summary": diff["summary"],
+                "loudness_lu": diff["difference"]["loudness_lu"],
+                "bands_db": diff["difference"]["bands_db"],
+            });
+            table.push_str(&format!(
+                "{} {} | {} | {} | {} | {}\n",
+                i + 1,
+                v.label,
+                v.analysis.loudness_lufs,
+                v.analysis.true_peak_dbtp,
+                value["track_audible_percent"],
+                diff["summary"].as_str().unwrap_or_default(),
+            ));
+            value
+        })
+        .collect();
+    json!({
+        "range": range,
+        "change": what,
+        "summary": summary(rendered, what, range),
+        "now": numbers(now),
+        "variants": variants,
+        "table": table,
+        "note": notes.join(" "),
+    })
+}
+
+/// Give the summary line: the range of the loudness and the variants where
+/// the changed track is heard most and least.
+fn summary(rendered: &[Rendered], what: &str, range: &str) -> String {
+    let variants: Vec<(usize, &Rendered)> = rendered.iter().enumerate().skip(1).collect();
+    let loudness = |r: &Rendered| r.analysis.loudness_lufs;
+    let (low, high) = variants
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), (_, r)| {
+            (l.min(loudness(r)), h.max(loudness(r)))
+        });
+    let mut line = format!(
+        "{} variants of {what} ({range}): {low} to {high} LUFS.",
+        variants.len()
+    );
+    let heard: Vec<(usize, &str, f64)> = variants
+        .iter()
+        .filter_map(|(i, r)| Some((*i, r.label.as_str(), r.track?.percent()?)))
+        .collect();
+    let most = heard.iter().max_by(|a, b| a.2.total_cmp(&b.2));
+    let least = heard.iter().min_by(|a, b| a.2.total_cmp(&b.2));
+    if let (Some(most), Some(least)) = (most, least) {
+        line.push_str(&format!(
+            " The changed track is heard most in variant {} ({}, {} %) and least in variant {} \
+             ({}, {} %).",
+            most.0, most.1, most.2, least.0, least.1, least.2
+        ));
+    }
+    line.push_str(" The project did not change.");
+    line
+}

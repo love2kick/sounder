@@ -46,6 +46,8 @@ const TOP_PEAKS: usize = 10;
 const STEREO_EDGES: [f64; 2] = [150.0, 2_000.0];
 /// The dB range of the colors of the spectrogram.
 const SPECTROGRAM_RANGE_DB: f32 = 80.0;
+/// The difference in dB that has the full color in a difference picture.
+const DIFFERENCE_RANGE_DB: f32 = 12.0;
 /// The loudness at the bottom of the loudness picture, in LUFS.
 const LOUDNESS_FLOOR: f64 = -48.0;
 /// The level of silence in dB.
@@ -706,6 +708,87 @@ impl Hearing {
     /// the level as a color (bright is loud), with the bar lines, the bar
     /// numbers and the locators.
     pub fn spectrogram(&self, width: usize, height: usize, title: &str) -> Canvas {
+        self.spectrogram_at(width, height, title, self.top_db())
+    }
+
+    /// Give the level of the loudest cell of the spectrogram in dB.
+    pub fn top_db(&self) -> f32 {
+        self.frames
+            .iter()
+            .flat_map(|f| f.iter())
+            .fold(0.0_f32, |m, p| m.max(*p))
+            .max(1e-30)
+            .log10()
+            * 10.0
+    }
+
+    /// Draw the spectrogram like [`Self::spectrogram`] with `top_db` at the
+    /// top of the color range: spectrograms with one top compare by color.
+    pub fn spectrogram_at(&self, width: usize, height: usize, title: &str, top_db: f32) -> Canvas {
+        let floor_db = top_db - SPECTROGRAM_RANGE_DB;
+        self.frequency_plot(width, height, title, |a, b, bin| {
+            let db = 10.0 * self.power(a, b, bin).max(1e-30).log10();
+            pictures::heat((db - floor_db) / SPECTROGRAM_RANGE_DB)
+        })
+    }
+
+    /// Draw the difference spectrogram of two renders of the same range:
+    /// `self` minus `other` in dB, orange where `self` is louder, blue where
+    /// it is quieter, dark where both are the same or silent.
+    pub fn difference_picture(
+        &self,
+        other: &Hearing,
+        width: usize,
+        height: usize,
+        title: &str,
+    ) -> Canvas {
+        let floor_db = self.top_db().max(other.top_db()) - SPECTROGRAM_RANGE_DB;
+        let (count, other_count) = (self.frames.len().max(1), other.frames.len().max(1));
+        let mut canvas = self.frequency_plot(width, height, title, |a, b, bin| {
+            // The renders can differ by a frame in length: the columns map by place.
+            let (c, d) = (
+                a * other_count / count,
+                (b * other_count / count).max(a + 1),
+            );
+            let now = 10.0 * self.power(a, b, bin).max(1e-30).log10();
+            let then = 10.0 * other.power(c, d, bin).max(1e-30).log10();
+            if now.max(then) < floor_db {
+                return pictures::BACKGROUND;
+            }
+            pictures::diverging((now.max(floor_db) - then.max(floor_db)) / DIFFERENCE_RANGE_DB)
+        });
+        let legend = format!("ORANGE LOUDER, BLUE QUIETER, FULL COLOR {DIFFERENCE_RANGE_DB} DB");
+        canvas.text(
+            width as i64 - 12 - pictures::text_width(&legend, 1) as i64,
+            10,
+            &legend,
+            1,
+            TEXT,
+        );
+        canvas
+    }
+
+    /// Give the highest power of row `bin` in the frames from `a` to `b`.
+    fn power(&self, a: usize, b: usize, bin: usize) -> f32 {
+        let count = self.frames.len();
+        if count == 0 {
+            return 0.0;
+        }
+        self.frames[a.min(count - 1)..b.clamp(a.min(count - 1) + 1, count)]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[bin]))
+    }
+
+    /// Draw a time and frequency plot with the frequency axis, the bar lines,
+    /// the bar numbers and the locators. `cell` gives the color of the frames
+    /// from `a` to `b` in spectrogram row `bin`.
+    fn frequency_plot(
+        &self,
+        width: usize,
+        height: usize,
+        title: &str,
+        cell: impl Fn(usize, usize, usize) -> Rgb,
+    ) -> Canvas {
         let mut canvas = Canvas::new(width, height);
         let frame = Frame {
             left: 64,
@@ -714,16 +797,6 @@ impl Hearing {
             height: height as i64 - 64 - 34,
         };
         canvas.text(8, 6, title, SCALE, TEXT);
-        // The loudest cell sets the top of the color range.
-        let top_db = self
-            .frames
-            .iter()
-            .flat_map(|f| f.iter())
-            .fold(0.0_f32, |m, p| m.max(*p))
-            .max(1e-30)
-            .log10()
-            * 10.0;
-        let floor_db = top_db - SPECTROGRAM_RANGE_DB;
         let count = self.frames.len().max(1);
         for column in 0..frame.width {
             let a = column as usize * count / frame.width as usize;
@@ -732,12 +805,7 @@ impl Hearing {
                 // Row 0 is the top: the highest frequency.
                 let bin = ((frame.height - 1 - row) as usize * LOG_BINS / frame.height as usize)
                     .min(LOG_BINS - 1);
-                let power = self.frames[a.min(count - 1)..b.min(count)]
-                    .iter()
-                    .fold(0.0_f32, |m, f| m.max(f[bin]));
-                let db = 10.0 * power.max(1e-30).log10();
-                let value = (db - floor_db) / SPECTROGRAM_RANGE_DB;
-                canvas.set(frame.left + column, frame.top + row, pictures::heat(value));
+                canvas.set(frame.left + column, frame.top + row, cell(a, b, bin));
             }
         }
         // The frequency axis.

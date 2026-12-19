@@ -1347,8 +1347,24 @@ impl Controller {
 /// still work, see [`render_project`]). Only the sends of the stem reach the
 /// return tracks. The master has no effects and no automation, so the stems
 /// add up to the mix before the master effects.
-fn stem_project(project: &Project, stem: Stem) -> Project {
+///
+/// Only the tracks that feed the stem stay (see [`feeding_tracks`]): the
+/// copy of a stem does not change when another track changes, so the render
+/// cache of the agent tools keeps it (see `mcp::ears`).
+pub fn stem_project(project: &Project, stem: Stem) -> Project {
     let mut render = project.clone();
+    let mut roots = return_sources(project);
+    match stem {
+        Stem::Track(id) => roots.push(id),
+        Stem::Return(id) => roots.extend(
+            project
+                .tracks()
+                .iter()
+                .filter(|t| t.sends.iter().any(|send| send.target == id))
+                .map(|t| t.id),
+        ),
+    }
+    keep_tracks(&mut render, &feeding_tracks(project, &roots));
     let others: Vec<TrackId> = render
         .tracks()
         .iter()
@@ -1402,6 +1418,12 @@ fn stem_project(project: &Project, stem: Stem) -> Project {
             }
         }
     }
+    strip_master(&mut render);
+    render
+}
+
+/// Remove the effects, the channel settings and the automation of the master.
+fn strip_master(render: &mut Project) {
     let master: Vec<_> = render
         .devices(ChannelTarget::Master)
         .unwrap_or_default()
@@ -1415,6 +1437,115 @@ fn stem_project(project: &Project, stem: Stem) -> Project {
         *channel = ChannelModel::default();
     }
     render.song_mut().master_automation.clear();
+}
+
+/// Remove each track that is not in `keep`.
+fn keep_tracks(render: &mut Project, keep: &[TrackId]) {
+    let unneeded: Vec<TrackId> = render
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|t| !keep.contains(t))
+        .collect();
+    for track in unneeded {
+        render.remove_track(track);
+    }
+}
+
+/// Give the side-chain sources of the devices of the return tracks: they
+/// play in each render that has the return tracks.
+fn return_sources(project: &Project) -> Vec<TrackId> {
+    project
+        .returns()
+        .iter()
+        .flat_map(|r| sounder_model::rack::sidechains(&r.devices))
+        .map(|sidechain| sidechain.track)
+        .collect()
+}
+
+/// Give the tracks that a change on track `id` can change: the outermost
+/// group of the track, the tracks that feed it, and the tracks that its
+/// signal or notes reach (side-chains, audio and MIDI inputs), each with its
+/// outermost group and its feeders, without end. The other tracks sound the
+/// same after the change. A feeder inside a group (a kick in a drum group)
+/// brings its group: the mix hears the feeder through the group.
+pub fn live_tracks(project: &Project, id: TrackId) -> Vec<TrackId> {
+    let outermost = |mut track: TrackId| {
+        while let Some(group) = project.track(track).and_then(|t| t.routing.output) {
+            track = group;
+        }
+        track
+    };
+    let mut live = vec![outermost(id)];
+    loop {
+        live = feeding_tracks(project, &live);
+        let more: Vec<TrackId> = project
+            .tracks()
+            .iter()
+            .filter(|t| live.contains(&t.id) || sources_of(t).any(|s| live.contains(&s)))
+            .map(|t| outermost(t.id))
+            .filter(|t| !live.contains(t))
+            .collect();
+        if more.is_empty() {
+            return live;
+        }
+        live.extend(more);
+    }
+}
+
+/// Give the copy of the project in which only the tracks outside `live`
+/// play, before the master: no master effects. The return tracks play the
+/// sends of these tracks.
+pub fn rest_project(project: &Project, live: &[TrackId]) -> Project {
+    let mut render = project.clone();
+    let rest: Vec<TrackId> = project
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|t| !live.contains(t))
+        .collect();
+    keep_tracks(&mut render, &rest);
+    strip_master(&mut render);
+    render
+}
+
+/// Give the copy of the project with only the tracks of `live`, and a track
+/// "Rest" that plays `rest` into the master from tick `start`: the render
+/// of [`rest_project`]. The master keeps its effects.
+pub fn live_project(
+    project: &Project,
+    live: &[TrackId],
+    rest: Option<(Arc<sounder_core::buffer::AudioBuffer>, f64)>,
+) -> Project {
+    let mut render = project.clone();
+    keep_tracks(&mut render, live);
+    if let Some((buffer, start)) = rest {
+        let track = render.add_track("Rest");
+        let rate = buffer.sample_rate();
+        let frames = buffer.frames() as u64;
+        let id = render.new_clip_id();
+        render.insert_clip(
+            track,
+            sounder_model::TimelineClip {
+                id,
+                name: "Rest".into(),
+                file: None,
+                content: sounder_model::TimelineContent::Audio(
+                    sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
+                        source: sounder_model::ClipSource::Memory(buffer),
+                        sample_rate: rate,
+                        params: sounder_model::ClipParams {
+                            fade_in: 0,
+                            fade_out: 0,
+                            ..sounder_model::ClipParams::full(frames, start, rate as f32)
+                        },
+                    }),
+                ),
+                color: None,
+                envelopes: Vec::new(),
+            },
+        );
+    }
     render
 }
 
@@ -1432,16 +1563,7 @@ fn render_project(project: &Project, id: TrackId, mode: RenderMode) -> Project {
     let mut render = project.clone();
     // Only the tracks that feed the track play: a render of the whole song for
     // each track made "Freeze all" take minutes.
-    let needed = feeding_tracks(project, id);
-    let unneeded: Vec<TrackId> = render
-        .tracks()
-        .iter()
-        .map(|t| t.id)
-        .filter(|t| !needed.contains(t))
-        .collect();
-    for track in unneeded {
-        render.remove_track(track);
-    }
+    keep_tracks(&mut render, &feeding_tracks(project, &[id]));
     if mode != RenderMode::Bounce
         && let Some(track) = render.track_mut(id)
     {
@@ -1488,19 +1610,7 @@ fn render_project(project: &Project, id: TrackId, mode: RenderMode) -> Project {
             channel.mute = true;
         }
     }
-    let master: Vec<_> = render
-        .devices(ChannelTarget::Master)
-        .unwrap_or_default()
-        .iter()
-        .map(|d| d.id)
-        .collect();
-    for device in master {
-        render.remove_device(device);
-    }
-    if let Some(channel) = render.channel_mut(ChannelTarget::Master) {
-        *channel = ChannelModel::default();
-    }
-    render.song_mut().master_automation.clear();
+    strip_master(&mut render);
     render
 }
 
@@ -1522,11 +1632,17 @@ fn slot_render_project(project: &Project, id: TrackId, slot: &SlotModel) -> Proj
     render
 }
 
-/// Give track `id` and the tracks whose signal or notes reach it: the
-/// member tracks of a group, the side-chain sources of its devices, its audio
-/// input and its MIDI input, and the tracks that feed those, without end.
-fn feeding_tracks(project: &Project, id: TrackId) -> Vec<TrackId> {
-    let mut needed = vec![id];
+/// Give the tracks of `roots` and the tracks whose signal or notes reach
+/// them: the member tracks of a group, the side-chain sources of its
+/// devices, its audio input and its MIDI input, and the tracks that feed
+/// those, without end.
+fn feeding_tracks(project: &Project, roots: &[TrackId]) -> Vec<TrackId> {
+    let mut needed: Vec<TrackId> = Vec::new();
+    for root in roots {
+        if !needed.contains(root) {
+            needed.push(*root);
+        }
+    }
     let mut next = 0;
     while let Some(&current) = needed.get(next) {
         next += 1;
@@ -1538,18 +1654,23 @@ fn feeding_tracks(project: &Project, id: TrackId) -> Vec<TrackId> {
             .iter()
             .filter(|t| t.routing.output == Some(current))
             .map(|t| t.id);
-        let sources = sounder_model::rack::sidechains(&track.devices)
-            .into_iter()
-            .map(|sidechain| sidechain.track)
-            .chain(track.routing.audio_input.map(|input| input.track))
-            .chain(track.midi_input.track);
-        for source in members.chain(sources).collect::<Vec<_>>() {
+        for source in members.chain(sources_of(track)).collect::<Vec<_>>() {
             if !needed.contains(&source) {
                 needed.push(source);
             }
         }
     }
     needed
+}
+
+/// Give the tracks whose signal or notes a track takes: the side-chain
+/// sources of its devices, its audio input and its MIDI input.
+fn sources_of(track: &TrackModel) -> impl Iterator<Item = TrackId> + use<> {
+    sounder_model::rack::sidechains(&track.devices)
+        .into_iter()
+        .map(|sidechain| sidechain.track)
+        .chain(track.routing.audio_input.map(|input| input.track))
+        .chain(track.midi_input.track)
 }
 
 /// Give a file name part from a track name: letters, digits, `-` and `_`.
@@ -1581,6 +1702,55 @@ pub(super) fn chrono_stamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_tracks_are_the_tracks_that_a_change_can_reach() {
+        let mut project = Project::new();
+        let kick = project.add_track("Kick");
+        let bass = project.add_track("Bass");
+        let lead = project.add_track("Lead");
+        let pad = project.add_track("Pad");
+        let group = project.add_group("Keys", 4, &[pad]);
+        let comp = project
+            .add_device(
+                ChannelTarget::Track(bass),
+                DeviceKind::Compressor,
+                Vec::new(),
+            )
+            .unwrap();
+        project
+            .set_sidechain(
+                comp,
+                Some(Sidechain {
+                    track: kick,
+                    tap: sounder_model::Tap::PostMixer,
+                }),
+            )
+            .unwrap();
+        let mut kick_live = live_tracks(&project, kick);
+        kick_live.sort();
+        // The bass ducks on the kick: a kick change reaches the bass.
+        assert_eq!(kick_live, vec![kick, bass]);
+        // A bass change plays the kick that it ducks on, with the drum group
+        // of the kick and the other drums of that group.
+        let snare = project.add_track("Snare");
+        let drums = project.add_group("Drums", 0, &[kick, snare]);
+        let mut bass_live = live_tracks(&project, bass);
+        bass_live.sort();
+        assert_eq!(bass_live, vec![kick, bass, snare, drums]);
+        assert_eq!(live_tracks(&project, lead), vec![lead]);
+        // A change inside a group plays with the group and its members.
+        let mut pad_live = live_tracks(&project, pad);
+        pad_live.sort();
+        assert_eq!(pad_live, vec![pad, group]);
+        let rest = rest_project(&project, &kick_live);
+        assert!(rest.track(lead).is_some() && rest.track(kick).is_none());
+        let live = live_project(&project, &[lead], None);
+        assert_eq!(live.tracks().len(), 1);
+        // A stem keeps only the tracks that feed it.
+        let stem = stem_project(&project, Stem::Track(bass));
+        assert!(stem.track(kick).is_some() && stem.track(lead).is_none());
+    }
 
     #[test]
     fn render_project_keeps_only_the_track_signal() {

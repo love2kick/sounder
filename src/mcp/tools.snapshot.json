@@ -2507,7 +2507,7 @@
   },
   {
     "name": "render_diff",
-    "description": "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change. Answer `result`: `range`, `compared`, `now`, `other`, `difference`.",
+    "description": "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state), with a PNG picture of the difference spectrogram (orange: louder now, blue: quieter now). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change. Answer `result`: `range`, `compared`, `now`, `other`, `difference`, `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2515,6 +2515,31 @@
       "properties": {
         "bypass_device": {
           "description": "Compare with the project with this device bypassed (or on, if it is\nbypassed now).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image": {
+          "description": "Also give a PNG picture of the difference spectrogram (now minus the\nother state: orange is louder now, blue is quieter now). Default true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "image_height": {
+          "description": "The height of the picture in pixels (240 to 1400, default 520).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2548,6 +2573,153 @@
         }
       },
       "title": "RenderDiffArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "render_variants",
+    "description": "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. Answer `result`: `range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`), `table`, `note`, `pictures`.",
+    "inputSchema": {
+      "$defs": {
+        "VariantChange": {
+          "description": "The change of `render_variants`.",
+          "oneOf": [
+            {
+              "const": "param",
+              "description": "A parameter of `device` or of the instrument of `track` (`param`),\nwith one value for each variant.",
+              "type": "string"
+            },
+            {
+              "const": "preset",
+              "description": "A preset of `device` or of the instrument of `track`, with one\npreset key (`preset:...`) for each variant.",
+              "type": "string"
+            },
+            {
+              "const": "bypass",
+              "description": "`device` on and bypassed: two variants, no `values`.",
+              "type": "string"
+            },
+            {
+              "const": "volume",
+              "description": "The volume of `track` in dB, with one value for each variant.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `render_variants`.",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/VariantChange",
+          "description": "What changes from variant to variant."
+        },
+        "device": {
+          "description": "The device of a `param`, `preset` or `bypass` change.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image_height": {
+          "description": "The height of each spectrogram in pixels (240 to 1400, default 320).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "image_width": {
+          "description": "The width of the picture in pixels (400 to 2400, default 1200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "images": {
+          "description": "Also give one PNG picture with a spectrogram of each variant on one\ncolor scale (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "param": {
+          "description": "The parameter name (for example `Cutoff`) or number of a `param` change.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tail_seconds": {
+          "description": "The tail after the range in seconds (0 to 10, default 0).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track: the instrument of a `param` or `preset` change, or the\ntrack of a `volume` change.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "values": {
+          "default": [],
+          "description": "2 to 6 values, one for each variant: parameter values (a number in\nthe unit of the parameter, or a text such as `800 Hz`), preset keys,\nor volumes in dB (a number or a text such as `-6 dB`).",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "title": "VariantsArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "mix_audit",
+    "description": "Tell for each track (also inside a group) if it is heard in the mix: its audible share (its loudness in the mix against its loudness alone, from a partial loudness model in critical bands), a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there, and a ranking of the most masked parts. `track` puts the answer for one track in the summary (\"can the arpeggio be heard?\"). The project does not change. Answer `result`: `range`, `parts` (list of `part`, `group`, `audible_percent`, `mark`, `loudness_share_percent`, `drowns_in`, `masked_by`, `text`), `ranking`, `table`, `note`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `mix_audit`.",
+      "properties": {
+        "range": {
+          "description": "`all`, `loop`, or bars such as `5-8` (default `all`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track to ask about: the summary gives its answer first (not a group).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "MixAuditArgs",
       "type": "object"
     }
   },

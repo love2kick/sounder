@@ -76,11 +76,13 @@ pub use drop_plan::DropPlan;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
-pub use mixing::{RenderMode, RenderRegion, Stem};
+pub use mixing::{
+    RenderMode, RenderRegion, Stem, live_project, live_tracks, rest_project, stem_project,
+};
 pub use modulation::is_bipolar;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use preview::PREVIEW_TEMPO;
-pub use project::{engine_settings, read_project};
+pub use project::{Exporter, engine_settings, read_project, transport_file};
 pub use racks::ChainChange;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use surfaces::open_surface_index;

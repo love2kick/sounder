@@ -675,7 +675,7 @@ fn load_files(
 }
 
 /// The range of an export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum ExportRange {
     /// From the start of the timeline to the end of the last clip.
     #[default]
@@ -684,6 +684,9 @@ pub enum ExportRange {
     Loop,
     /// From the start of the first bar to the end of the last bar (bars from 1).
     Bars(u64, u64),
+    /// From a start to an end in ticks. A copy of a project with fewer
+    /// tracks keeps the range of the full project with it.
+    Ticks(f64, f64),
 }
 
 impl ExportRange {
@@ -909,6 +912,7 @@ pub fn range_ticks(project: &Project, settings: &EngineSettings, range: ExportRa
             );
             (timeline.bar_tick(first), timeline.bar_tick(last + 1))
         }
+        ExportRange::Ticks(start, end) => (start, end),
     }
 }
 

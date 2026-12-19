@@ -30,7 +30,7 @@ use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
-use super::{checks, ears, music};
+use super::{audit, checks, ears, music, variants};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -60,9 +60,11 @@ pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does n
 pub(super) const MAX_RENDER_FILES: usize = 20;
 
 /// The tools that render or analyze on a worker thread with a low priority.
-const WORKER_TOOLS: [&str; 8] = [
+const WORKER_TOOLS: [&str; 10] = [
     "render",
     "render_diff",
+    "render_variants",
+    "mix_audit",
     "arrangement_map",
     "analyze_file",
     "masking",
@@ -628,6 +630,22 @@ impl Agent {
                 ears::analyze(c, path, &args)
             }
             "masking" => checks::masking(c, input(args)?),
+            "mix_audit" => audit::mix_audit(c, input(args)?),
+            "render_variants" => {
+                let args: VariantsArgs = input(args)?;
+                let presets = match args.change {
+                    VariantChange::Preset => args
+                        .values
+                        .iter()
+                        .map(|key| {
+                            let key = key.as_str().ok_or("Give the preset keys as texts.")?;
+                            self.preset_path(c, key)
+                        })
+                        .collect::<Result<Vec<_>, String>>()?,
+                    _ => Vec::new(),
+                };
+                variants::render_variants(c, args, presets)
+            }
             "sound_check" => checks::sound_check(c, input(args)?),
             "reference_compare" => {
                 let args: ReferenceArgs = input(args)?;
@@ -1777,13 +1795,17 @@ fn all_devices(c: &Controller) -> Vec<(DeviceId, String, String)> {
 }
 
 /// The owner of parameters.
+/// The owner of the parameters of `params_read` and `param_set`.
 #[derive(Debug, Clone, Copy)]
-enum ParamOwner {
+pub(super) enum ParamOwner {
+    /// A device.
     Device(DeviceId),
+    /// The instrument of a track.
     Instrument(TrackId),
 }
 
-fn param_owner(device: Option<u32>, track: Option<u32>) -> Result<ParamOwner, String> {
+/// Give the owner of the input: `device`, or `track` for its instrument.
+pub(super) fn param_owner(device: Option<u32>, track: Option<u32>) -> Result<ParamOwner, String> {
     match (device, track) {
         (Some(device), None) => Ok(ParamOwner::Device(DeviceId(device))),
         (None, Some(track)) => Ok(ParamOwner::Instrument(TrackId(track))),
@@ -1845,7 +1867,7 @@ fn preset_answer(
 /// Give the parameter infos of an owner and its values. A device of an older
 /// project has fewer values than its kind has parameters now: the new
 /// parameters get their defaults.
-fn params_of(
+pub(super) fn params_of(
     c: &Controller,
     owner: ParamOwner,
 ) -> Result<(&'static [ParamInfo], Vec<f32>), String> {
@@ -1909,11 +1931,22 @@ fn param_set(c: &mut Controller, args: ParamSetArgs) -> Result<Value, String> {
     let (infos, _) = params_of(c, owner)?;
     let index = param_index(infos, &args.param)?;
     let info = infos[index];
-    let value = match &args.value {
+    let value = param_value(&info, &args.value)?;
+    let set = match owner {
+        ParamOwner::Device(id) => c.set_device_param(id, index, value)?,
+        ParamOwner::Instrument(track) => c.set_instrument_param(track, index, value)?,
+    };
+    Ok(json!({ "param": index + 1, "name": info.name, "value": set, "text": info.format(set) }))
+}
+
+/// Read a value of parameter `info`: a number in its unit, a text with
+/// the unit (`800 Hz`) or a step name, or a bool.
+pub(super) fn param_value(info: &ParamInfo, value: &Value) -> Result<f32, String> {
+    match value {
         Value::Number(n) => n
             .as_f64()
             .map(|v| info.clamp(v as f32))
-            .ok_or("The value is not a number.")?,
+            .ok_or_else(|| "The value is not a number.".to_owned()),
         Value::String(text) => info.parse(text).ok_or_else(|| {
             if info.steps.is_empty() {
                 format!("`{text}` is not a value of {}.", info.name)
@@ -1924,19 +1957,14 @@ fn param_set(c: &mut Controller, args: ParamSetArgs) -> Result<Value, String> {
                     info.steps.join(", ")
                 )
             }
-        })?,
-        Value::Bool(on) => f32::from(u8::from(*on)),
-        _ => return Err("The value must be a number or a text.".into()),
-    };
-    let set = match owner {
-        ParamOwner::Device(id) => c.set_device_param(id, index, value)?,
-        ParamOwner::Instrument(track) => c.set_instrument_param(track, index, value)?,
-    };
-    Ok(json!({ "param": index + 1, "name": info.name, "value": set, "text": info.format(set) }))
+        }),
+        Value::Bool(on) => Ok(f32::from(u8::from(*on))),
+        _ => Err("The value must be a number or a text.".into()),
+    }
 }
 
 /// Find a parameter by number (1 is the first) or by name (case is ignored).
-fn param_index(infos: &[ParamInfo], param: &str) -> Result<usize, String> {
+pub(super) fn param_index(infos: &[ParamInfo], param: &str) -> Result<usize, String> {
     let param = param.trim();
     if let Ok(number) = param.parse::<usize>() {
         return (1..=infos.len())
@@ -2760,12 +2788,17 @@ mod tests {
             );
         }
         let depth = c.history_depth();
-        let diff = json_of(call(
+        let answer = call(
             &mut agent,
             &mut c,
             "render_diff",
             json!({ "range": "1-1", "bypass_device": eq }),
-        ));
+        );
+        assert!(
+            matches!(&answer, Answer::Pictures(_, pictures) if pictures.len() == 1),
+            "{answer:?}"
+        );
+        let diff = json_of(answer);
         let bands = diff["difference"]["bands_db"].as_array().unwrap();
         let bass = bands
             .iter()
@@ -2799,6 +2832,144 @@ mod tests {
         );
         let none = call(&mut agent, &mut c, "render_diff", json!({ "range": "1-1" }));
         assert!(matches!(none, Answer::Error(_)), "{none:?}");
+    }
+
+    /// Phase 95: three values of an EQ gain in one call, on copies.
+    #[test]
+    fn render_variants_compares_values_without_a_change() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let added = json_of(call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:eq", "track": 1 }),
+        ));
+        let eq = added["new_devices"][0]["device"].as_u64().unwrap();
+        call(
+            &mut agent,
+            &mut c,
+            "param_set",
+            json!({ "device": eq, "param": "Low freq", "value": "500 Hz" }),
+        );
+        let depth = c.history_depth();
+        let before = c
+            .project()
+            .device(DeviceId(eq as u32))
+            .unwrap()
+            .params
+            .clone();
+        let answer = call(
+            &mut agent,
+            &mut c,
+            "render_variants",
+            json!({ "range": "1-2", "change": "param", "device": eq, "param": "Low gain",
+                    "values": ["0 dB", "6 dB", "12 dB"] }),
+        );
+        let Answer::Pictures(value, pictures) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(pictures.len(), 1);
+        let variants = value["variants"].as_array().unwrap();
+        assert_eq!(variants.len(), 3, "{value}");
+        let lu = |i: usize| variants[i]["vs_now"]["loudness_lu"].as_f64().unwrap();
+        // The EQ is flat now: 0 dB is the current state.
+        assert!(lu(0).abs() < 0.1, "{value}");
+        assert!(lu(1) > 0.5 && lu(2) > lu(1), "{value}");
+        assert!(variants[0]["label"].as_str().unwrap().contains("Low gain"));
+        assert!(variants[2]["track_audible_percent"].as_f64().unwrap() > 0.0);
+        assert!(
+            value["summary"]
+                .as_str()
+                .unwrap()
+                .contains("did not change")
+        );
+        assert_eq!(c.history_depth(), depth);
+        assert_eq!(
+            c.project().device(DeviceId(eq as u32)).unwrap().params,
+            before
+        );
+        // A volume change, and an incorrect input.
+        let volume = json_of(call(
+            &mut agent,
+            &mut c,
+            "render_variants",
+            json!({ "range": "1-2", "change": "volume", "track": 2,
+                    "values": [-12, "0 dB"], "images": false }),
+        ));
+        let quieter = volume["variants"][0]["vs_now"]["loudness_lu"]
+            .as_f64()
+            .unwrap();
+        assert!(quieter < -1.0, "{volume}");
+        assert_eq!(c.project().track(TrackId(2)).unwrap().channel.volume, 1.0);
+        let one = call(
+            &mut agent,
+            &mut c,
+            "render_variants",
+            json!({ "change": "volume", "track": 2, "values": [0] }),
+        );
+        assert!(matches!(one, Answer::Error(_)), "{one:?}");
+    }
+
+    /// Phase 95: the audit names each part, and the summary answers for one track.
+    #[test]
+    fn mix_audit_tells_if_each_part_is_heard() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let depth = c.history_depth();
+        let audit = json_of(call(
+            &mut agent,
+            &mut c,
+            "mix_audit",
+            json!({ "range": "1-2", "track": 2 }),
+        ));
+        let parts = audit["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 2, "{audit}");
+        let name = c.project().track(TrackId(2)).unwrap().name.clone();
+        assert!(
+            audit["summary"].as_str().unwrap().starts_with(&name),
+            "{audit}"
+        );
+        for part in parts {
+            assert!(part["audible_percent"].as_f64().unwrap() > 0.0, "{audit}");
+            assert!(part["mark"].is_string(), "{audit}");
+        }
+        assert_eq!(c.history_depth(), depth);
+    }
+
+    /// Phase 95: a stem whose tracks did not change comes from the cache.
+    #[test]
+    fn stems_of_unchanged_tracks_come_from_the_render_cache() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        two_bar_song(&mut agent, &mut c);
+        let files = |agent: &mut Agent, c: &mut Controller| -> Vec<String> {
+            let render = json_of(call(
+                agent,
+                c,
+                "render",
+                json!({ "range": "1-2", "stems": "leaf" }),
+            ));
+            render["stems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["file"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let first = files(&mut agent, &mut c);
+        assert_eq!(first, files(&mut agent, &mut c));
+        call(
+            &mut agent,
+            &mut c,
+            "track_set",
+            json!({ "track": 2, "volume_db": -6 }),
+        );
+        let changed = files(&mut agent, &mut c);
+        assert_eq!(changed[0], first[0]);
+        assert_ne!(changed[1], first[1]);
     }
 
     #[test]
@@ -3542,6 +3713,7 @@ mod tests {
             "track_input": { "track": track, "monitor": "auto" },
             "clip_groove": { "clip": clip },
             "render_diff": { "undo_steps": 1 },
+            "render_variants": { "change": "volume", "track": track, "values": [-6, 0] },
             "pattern_view": { "track": track },
             "sound_check": { "track": track },
             "preset_info": { "preset": preset },

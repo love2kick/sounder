@@ -499,6 +499,24 @@ impl Controller {
         Ok(())
     }
 
+    /// Give a copy of the project with parameter `index` of device `id` at
+    /// `value`, as [`Self::set_device_param`] sets it, and the clamped value.
+    /// The project and the engine do not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or the parameter does not exist.
+    pub fn project_with_device_param(
+        &self,
+        id: DeviceId,
+        index: usize,
+        value: f32,
+    ) -> Result<(sounder_model::Project, f32), String> {
+        let mut project = self.project.clone();
+        let value = store_device_param(&mut project, id, index, value)?;
+        Ok((project, value))
+    }
+
     /// Change a device parameter without an undo step. Give the clamped value.
     fn apply_device_param(
         &mut self,
@@ -506,33 +524,13 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        let device = self
-            .project
-            .device_mut(id)
-            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        let value = store_device_param(&mut self.project, id, index, value)?;
+        let Some(device) = self.project.device(id) else {
+            return Err(format!("Device {id} is gone. Select another device."));
+        };
         let kind = device.kind;
-        let info = model_params(device)
-            .get(index)
-            .ok_or_else(|| format!("The {} has no parameter {}.", device.name(), index + 1))?;
-        let value = info.clamp(value);
-        if device.plugin.is_none() && device.params.len() <= index {
-            // A device of an older project has fewer parameters: the new ones
-            // start at their default values.
-            let all = model_params(device);
-            let missing: Vec<f32> = all[device.params.len()..]
-                .iter()
-                .map(|i| i.default)
-                .collect();
-            device.params.extend(missing);
-        }
-        if let Some(stored) = device.params.get_mut(index) {
-            *stored = value;
-        }
         if device.plugin.is_some() {
             self.plugins.sync_param(Owner::Device(id), index, value);
-        }
-        if kind.is_rack() {
-            self.apply_macro(sounder_model::RackOwner::Device(id), index, value);
         }
         if param_changes_latency(kind, index) {
             // A new latency needs a new delay compensation: a new render graph.
@@ -545,6 +543,41 @@ impl Controller {
         }
         Ok(value)
     }
+}
+
+/// Set parameter `index` of device `id` in `project`, and the parameters
+/// that it controls as a rack macro. Give the clamped value.
+fn store_device_param(
+    project: &mut sounder_model::Project,
+    id: DeviceId,
+    index: usize,
+    value: f32,
+) -> Result<f32, String> {
+    let device = project
+        .device_mut(id)
+        .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+    let kind = device.kind;
+    let info = model_params(device)
+        .get(index)
+        .ok_or_else(|| format!("The {} has no parameter {}.", device.name(), index + 1))?;
+    let value = info.clamp(value);
+    if device.plugin.is_none() && device.params.len() <= index {
+        // A device of an older project has fewer parameters: the new ones
+        // start at their default values.
+        let all = model_params(device);
+        let missing: Vec<f32> = all[device.params.len()..]
+            .iter()
+            .map(|i| i.default)
+            .collect();
+        device.params.extend(missing);
+    }
+    if let Some(stored) = device.params.get_mut(index) {
+        *stored = value;
+    }
+    if kind.is_rack() {
+        super::racks::apply_macro_to(project, sounder_model::RackOwner::Device(id), index, value);
+    }
+    Ok(value)
 }
 
 /// Tell if a new device is the same as an old one: the same built-in kind, or

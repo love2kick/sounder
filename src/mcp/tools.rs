@@ -459,6 +459,13 @@ pub struct RenderDiffArgs {
     /// Compare with the project with this device bypassed (or on, if it is
     /// bypassed now).
     pub bypass_device: Option<u32>,
+    /// Also give a PNG picture of the difference spectrogram (now minus the
+    /// other state: orange is louder now, blue is quieter now). Default true.
+    pub image: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of the picture in pixels (240 to 1400, default 520).
+    pub image_height: Option<u32>,
 }
 
 /// The input of `arrangement_map`.
@@ -502,6 +509,63 @@ pub struct MaskingArgs {
     /// The track of the kick for the side-chain check (default: the track
     /// with "kick" in its name).
     pub kick_track: Option<u32>,
+}
+
+/// The input of `mix_audit`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MixAuditArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The track to ask about: the summary gives its answer first (not a group).
+    pub track: Option<u32>,
+}
+
+/// The change of `render_variants`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VariantChange {
+    /// A parameter of `device` or of the instrument of `track` (`param`),
+    /// with one value for each variant.
+    Param,
+    /// A preset of `device` or of the instrument of `track`, with one
+    /// preset key (`preset:...`) for each variant.
+    Preset,
+    /// `device` on and bypassed: two variants, no `values`.
+    Bypass,
+    /// The volume of `track` in dB, with one value for each variant.
+    Volume,
+}
+
+/// The input of `render_variants`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariantsArgs {
+    /// `all`, `loop`, or bars such as `5-8` (default `all`).
+    pub range: Option<String>,
+    /// The tail after the range in seconds (0 to 10, default 0).
+    pub tail_seconds: Option<f64>,
+    /// What changes from variant to variant.
+    pub change: VariantChange,
+    /// The device of a `param`, `preset` or `bypass` change.
+    pub device: Option<u32>,
+    /// The track: the instrument of a `param` or `preset` change, or the
+    /// track of a `volume` change.
+    pub track: Option<u32>,
+    /// The parameter name (for example `Cutoff`) or number of a `param` change.
+    pub param: Option<String>,
+    /// 2 to 6 values, one for each variant: parameter values (a number in
+    /// the unit of the parameter, or a text such as `800 Hz`), preset keys,
+    /// or volumes in dB (a number or a text such as `-6 dB`).
+    #[serde(default)]
+    pub values: Vec<serde_json::Value>,
+    /// Also give one PNG picture with a spectrogram of each variant on one
+    /// color scale (default true).
+    pub images: Option<bool>,
+    /// The width of the picture in pixels (400 to 2400, default 1200).
+    pub image_width: Option<u32>,
+    /// The height of each spectrogram in pixels (240 to 1400, default 320).
+    pub image_height: Option<u32>,
 }
 
 /// The input of `sound_check`.
@@ -1018,7 +1082,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 34] = [
+const ANSWER_FIELDS: [(&str, &str); 36] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1071,7 +1135,15 @@ const ANSWER_FIELDS: [(&str, &str); 34] = [
     ),
     (
         "render_diff",
-        "`range`, `compared`, `now`, `other`, `difference`",
+        "`range`, `compared`, `now`, `other`, `difference`, `pictures`",
+    ),
+    (
+        "render_variants",
+        "`range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`), `table`, `note`, `pictures`",
+    ),
+    (
+        "mix_audit",
+        "`range`, `parts` (list of `part`, `group`, `audible_percent`, `mark`, `loudness_share_percent`, `drowns_in`, `masked_by`, `text`), `ranking`, `table`, `note`",
     ),
     (
         "arrangement_map",
@@ -1333,7 +1405,15 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<RenderDiffArgs>(
             "render_diff",
-            "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+            "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state), with a PNG picture of the difference spectrogram (orange: louder now, blue: quieter now). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+        ),
+        tool::<VariantsArgs>(
+            "render_variants",
+            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache.",
+        ),
+        tool::<MixAuditArgs>(
+            "mix_audit",
+            "Tell for each track (also inside a group) if it is heard in the mix: its audible share (its loudness in the mix against its loudness alone, from a partial loudness model in critical bands), a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there, and a ranking of the most masked parts. `track` puts the answer for one track in the summary (\"can the arpeggio be heard?\"). The project does not change.",
         ),
         tool::<MapArgs>(
             "arrangement_map",

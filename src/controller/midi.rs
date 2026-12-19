@@ -163,6 +163,24 @@ impl Controller {
         Ok(())
     }
 
+    /// Give a copy of the project with parameter `index` of the instrument
+    /// of `track` at `value`, as [`Self::set_instrument_param`] sets it, and
+    /// the clamped value. The project and the engine do not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no instrument or the parameter does not exist.
+    pub fn project_with_instrument_param(
+        &self,
+        track: TrackId,
+        index: usize,
+        value: f32,
+    ) -> Result<(sounder_model::Project, f32), String> {
+        let mut project = self.project.clone();
+        let value = store_instrument_param(&mut project, track, index, value)?;
+        Ok((project, value))
+    }
+
     /// Change an instrument parameter without an undo step. Give the clamped value.
     pub(super) fn apply_instrument_param(
         &mut self,
@@ -170,18 +188,14 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        let instrument = self
+        let value = store_instrument_param(&mut self.project, track, index, value)?;
+        let Some(instrument) = self
             .project
-            .track_mut(track)
-            .and_then(|t| t.instrument.as_mut())
-            .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
-        let info = instrument_model_params(instrument)
-            .get(index)
-            .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
-        let value = info.clamp(value);
-        if let Some(stored) = instrument.params.get_mut(index) {
-            *stored = value;
-        }
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+        else {
+            return Err(format!("Track {track} is not a MIDI track."));
+        };
         if instrument.plugin.is_some() {
             self.plugins
                 .sync_param(sounder_plugin::Owner::Instrument(track), index, value);
@@ -194,9 +208,6 @@ impl Controller {
                     | sounder_dsp::external::STEREO
                     | sounder_dsp::external::LATENCY
             );
-        if instrument.kind == InstrumentKind::Rack {
-            self.apply_macro(sounder_model::RackOwner::Instrument(track), index, value);
-        }
         if rebuild {
             self.rebuild_graph();
         }
@@ -598,6 +609,36 @@ fn sample_voice(instrument: &mut InstrumentModel, index: usize) {
             }
         }
     }
+}
+
+/// Set parameter `index` of the instrument of `track` in `project`, and the
+/// parameters that it controls as a rack macro. Give the clamped value.
+fn store_instrument_param(
+    project: &mut sounder_model::Project,
+    track: TrackId,
+    index: usize,
+    value: f32,
+) -> Result<f32, String> {
+    let instrument = project
+        .track_mut(track)
+        .and_then(|t| t.instrument.as_mut())
+        .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+    let info = instrument_model_params(instrument)
+        .get(index)
+        .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
+    let value = info.clamp(value);
+    if let Some(stored) = instrument.params.get_mut(index) {
+        *stored = value;
+    }
+    if instrument.kind == InstrumentKind::Rack {
+        super::racks::apply_macro_to(
+            project,
+            sounder_model::RackOwner::Instrument(track),
+            index,
+            value,
+        );
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
