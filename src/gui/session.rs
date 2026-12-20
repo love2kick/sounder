@@ -874,25 +874,40 @@ fn track_header(
             egui::Frame::new()
         };
         frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Two lines: the color, the handle and the name on the full
+            // width, then the instrument, its badge, the arm button and the
+            // MIDI activity under the name.
+            ui.vertical(|ui| {
                 ui.set_width(CELL_WIDTH - 2.0);
-                let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
-                ui.painter().rect_filled(bar, 0.0, color);
-                super::mixer::drag_handle(ui, controller, track, actions);
-                if track.routing.group {
-                    let fold = if track.routing.folded { "▸" } else { "▾" };
-                    if ui
-                        .small_button(fold)
-                        .hint("Fold or unfold the tracks of the group")
-                        .clicked()
-                    {
-                        actions.push(Action::Routing(super::actions::RoutingAction::Fold(
-                            track.id,
-                            !track.routing.folded,
-                        )));
-                    }
-                }
-                header_contents(ui, controller, track, text, hover, actions);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let name_left = ui
+                    .horizontal(|ui| {
+                        let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
+                        ui.painter().rect_filled(bar, 0.0, color);
+                        super::mixer::drag_handle(ui, controller, track, actions);
+                        if track.routing.group {
+                            let fold = if track.routing.folded { "▸" } else { "▾" };
+                            if ui
+                                .small_button(fold)
+                                .hint("Fold or unfold the tracks of the group")
+                                .clicked()
+                            {
+                                actions.push(Action::Routing(super::actions::RoutingAction::Fold(
+                                    track.id,
+                                    !track.routing.folded,
+                                )));
+                            }
+                        }
+                        let left = ui.cursor().left();
+                        ui.add(Label::new(text).truncate().selectable(false))
+                            .hint(hover);
+                        left
+                    })
+                    .inner;
+                ui.horizontal(|ui| {
+                    ui.add_space((name_left - ui.cursor().left()).max(0.0));
+                    header_contents(ui, controller, track, actions);
+                });
             });
         });
     });
@@ -911,17 +926,39 @@ fn track_header(
     response
 }
 
-/// Show the arm button of a MIDI track and the name of a track.
+/// Show the instrument of a track with its badge, then the arm button and
+/// the MIDI activity of a MIDI track at the right end.
 fn header_contents(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
-    text: RichText,
-    hover: &str,
     actions: &mut Vec<Action>,
 ) {
+    // The arm button and the activity dot take this width at the right end.
+    let tail = if track.is_midi() { 26.0 } else { 0.0 };
+    let badge = super::synth_skin::badge_size(ui, track).x + 4.0;
+    // A selectable label takes the clicks: the header background must get them.
+    let label = ui
+        .scope(|ui| {
+            ui.set_max_width((ui.available_width() - badge - tail).max(0.0));
+            ui.add(
+                Label::new(RichText::new(menus::instrument_label(track)).small().weak())
+                    .truncate()
+                    .selectable(false),
+            )
+        })
+        .inner
+        .hint_with(|| menus::instrument_hover(controller, track));
+    let (badge_rect, _) = ui.allocate_exact_size(vec2(badge, label.rect.height()), Sense::hover());
+    super::synth_skin::paint_badge(
+        ui,
+        badge_rect.left_center() + vec2(2.0, 0.0),
+        track,
+        super::synth_skin::BADGE_FONT,
+    );
     if track.is_midi() {
-        let arm = RichText::new("●").color(if track.armed {
+        ui.spacing_mut().button_padding = vec2(1.0, 0.0);
+        let arm = RichText::new("●").small().color(if track.armed {
             Color32::from_rgb(230, 60, 60)
         } else {
             Color32::GRAY
@@ -936,33 +973,6 @@ fn header_contents(
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .hint("MIDI activity: lights up when a note starts");
     }
-    // The name and, under it, the instrument. A selectable label takes the
-    // clicks: the header background must get them.
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add(Label::new(text).truncate().selectable(false))
-            .hint(hover);
-        // The instrument name and its badge after it: the badge stays
-        // readable when the name gets `…`.
-        let badge = super::synth_skin::badge_size(ui, track).x + 4.0;
-        let label = ui
-            .scope(|ui| {
-                ui.set_max_width((ui.available_width() - badge).max(0.0));
-                ui.add(
-                    Label::new(RichText::new(menus::instrument_label(track)).small().weak())
-                        .truncate()
-                        .selectable(false),
-                )
-            })
-            .inner
-            .hint_with(|| menus::instrument_hover(controller, track));
-        super::synth_skin::paint_badge(
-            ui,
-            label.rect.right_center() + eframe::egui::vec2(4.0, 0.0),
-            track,
-            super::synth_skin::BADGE_FONT,
-        );
-    });
 }
 
 /// Give the hint of a project without tracks, or `None`. It shows in the

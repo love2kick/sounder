@@ -27,8 +27,11 @@ use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, DropPlan};
 use crate::gui::info::Hint;
 
-/// The width of one key on the map in points.
+/// The widest key on the map in points.
 const KEY_WIDTH: f32 = 8.0;
+
+/// The narrowest key of the map in points (a narrow page makes the keys narrower).
+const MIN_KEY_WIDTH: f32 = 4.0;
 
 /// The height of the map in points.
 const MAP_HEIGHT: f32 = 96.0;
@@ -71,6 +74,8 @@ struct DropZone {
     track: TrackId,
     /// The first key of the map.
     first: u8,
+    /// The width of one key in points.
+    key_width: f32,
 }
 
 fn drop_id() -> Id {
@@ -83,12 +88,23 @@ pub fn zones_at(ctx: &egui::Context, position: Pos2) -> Option<(TrackId, u8)> {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<DropZone>(drop_id()))
         .filter(|zone| zone.pass + 1 >= pass && zone.rect.contains(position))
-        .map(|zone| (zone.track, key_at(zone.rect, zone.first, position.x)))
+        .map(|zone| {
+            let key = key_at(zone.rect, zone.first, zone.key_width, position.x);
+            (zone.track, key)
+        })
 }
 
-/// Give the key at `x` on a map in `rect` that starts at key `first`.
-fn key_at(rect: Rect, first: u8, x: f32) -> u8 {
-    (f32::from(first) + (x - rect.left()) / KEY_WIDTH).clamp(0.0, 127.0) as u8
+/// Give the width of one key of the zone map in the last frame in points.
+#[cfg(test)]
+pub fn key_width(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<DropZone>(drop_id()))
+        .map(|zone| zone.key_width)
+}
+
+/// Give the key at `x` on a map in `rect` that starts at key `first` with
+/// keys of `width` points.
+fn key_at(rect: Rect, first: u8, width: f32, x: f32) -> u8 {
+    (f32::from(first) + (x - rect.left()) / width).clamp(0.0, 127.0) as u8
 }
 
 /// Give the color of round robin group `group`.
@@ -180,10 +196,9 @@ fn zone_map(
     // The piano keys and the keys of all zones.
     let first = map.zones.iter().map(|z| z.keys.0).fold(PIANO.0, u8::min);
     let last = map.zones.iter().map(|z| z.keys.1).fold(PIANO.1, u8::max);
-    let size = vec2(
-        f32::from(last - first + 1) * KEY_WIDTH,
-        MAP_HEIGHT + KEYS_HEIGHT,
-    );
+    let keys = f32::from(last - first + 1);
+    let key_width = (ui.available_width() / keys).clamp(MIN_KEY_WIDTH, KEY_WIDTH);
+    let size = vec2(keys * key_width, MAP_HEIGHT + KEYS_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let map_rect = Rect::from_min_size(rect.min, vec2(size.x, MAP_HEIGHT));
     let pass = ui.ctx().cumulative_pass_nr();
@@ -195,11 +210,12 @@ fn zone_map(
                 rect: map_rect,
                 track,
                 first,
+                key_width,
             },
         );
     });
-    let x_of = |key: f32| map_rect.left() + (key - f32::from(first)) * KEY_WIDTH;
-    let key_at = |x: f32| key_at(map_rect, first, x);
+    let x_of = |key: f32| map_rect.left() + (key - f32::from(first)) * key_width;
+    let key_at = |x: f32| key_at(map_rect, first, key_width, x);
     let y_of = |velocity: f32| map_rect.bottom() - velocity / 127.0 * MAP_HEIGHT;
     let zone_rect = |z: &ZoneDef| {
         Rect::from_min_max(
@@ -217,7 +233,7 @@ fn zone_map(
     for key in first..=last {
         let x = x_of(f32::from(key));
         let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
-        let strip = Rect::from_min_size(pos2(x, map_rect.bottom()), vec2(KEY_WIDTH, KEYS_HEIGHT));
+        let strip = Rect::from_min_size(pos2(x, map_rect.bottom()), vec2(key_width, KEYS_HEIGHT));
         painter.rect_filled(
             strip.shrink2(vec2(0.3, 0.0)),
             0.0,

@@ -3563,7 +3563,7 @@ fn the_fm6_matrix_and_the_supernova_wave_page_work() {
 
     let mut harness = window();
     let track = plugin_track(&mut harness, sounder_fm6::ID);
-    for tab in ["Routing", "Global", "Op 7", "Op 8", "Mod"] {
+    for tab in ["Routing", "Ops", "Global", "LFO", "Pitch", "Mod"] {
         assert!(!rects_of(&harness, tab).is_empty(), "no tab {tab}");
     }
     click_label(&mut harness, "Edit as matrix");
@@ -3591,9 +3591,18 @@ fn the_fm6_matrix_and_the_supernova_wave_page_work() {
     );
     frames(&mut harness, 2);
     assert_eq!(instrument_values(&harness, track)[index::fm(2, 1)], 0.0);
-    let op8 = nearest_rect(&harness, "Op 8", out);
+    let op8 = nearest_rect(&harness, "8", out);
     click_at(&mut harness, op8.center(), Modifiers::NONE);
     frames(&mut harness, 2);
+    // The page "Ops" shows the wave of the selected operator.
+    let ops = *rects_of(&harness, "Ops").last().unwrap();
+    click_at(&mut harness, ops.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(
+        texts_in(&harness, panel)
+            .iter()
+            .any(|(text, _)| text == "Op 8 wave")
+    );
     assert!(!rects_of(&harness, "Shape").is_empty());
     assert_eq!(overlaps(&texts_in(&harness, panel)), []);
 
@@ -3617,9 +3626,9 @@ fn the_fm6_matrix_and_the_supernova_wave_page_work() {
     );
 }
 
-/// W-045: the page "Seq" of Mono adds a note lane and switches a slide, the
-/// page "Filter 2" shows the second filter, and the page "Zones" of
-/// Workstation shows the zones of dropped files and moves an edge.
+/// W-045: the sequencer of Mono (`SEQ ▸` opens it) adds a note lane and
+/// switches a slide, the one page shows the second filter, and the home
+/// page of Workstation shows the zones of dropped files and moves an edge.
 #[test]
 fn the_mono_sequencer_and_the_workstation_zones_work() {
     use crate::controller::mods::ModOwner;
@@ -3627,11 +3636,14 @@ fn the_mono_sequencer_and_the_workstation_zones_work() {
 
     let mut harness = window();
     let mono = plugin_track(&mut harness, sounder_mono::ID);
-    for tab in ["Seq", "Filter 2", "Mod"] {
-        assert!(!rects_of(&harness, tab).is_empty(), "no tab {tab}");
-    }
-    let tab = *rects_of(&harness, "Seq").last().unwrap();
-    click_at(&mut harness, tab.center(), Modifiers::NONE);
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert!(
+        texts_in(&harness, all)
+            .iter()
+            .any(|(text, _)| text == "FILTER 2"),
+        "the second filter on the one page"
+    );
+    click_label(&mut harness, "SEQ ▸");
     frames(&mut harness, 2);
     click_label(&mut harness, "Add a note lane");
     frames(&mut harness, 3);
@@ -3650,7 +3662,6 @@ fn the_mono_sequencer_and_the_workstation_zones_work() {
         instrument_values(&harness, mono)[sounder_mono::index::SEQUENCER],
         1.0
     );
-    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
     let painted = |harness: &Harness<'static, SounderApp>, text: &str| -> Vec<Rect> {
         texts_in(harness, all)
             .into_iter()
@@ -3673,9 +3684,6 @@ fn the_mono_sequencer_and_the_workstation_zones_work() {
     assert!(lanes(&harness)[0].steps[1].glide);
 
     let ws = plugin_track(&mut harness, sounder_workstation::ID);
-    let tab = *rects_of(&harness, "Zones").last().unwrap();
-    click_at(&mut harness, tab.center(), Modifiers::NONE);
-    frames(&mut harness, 2);
     let clap = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums/clap.wav");
     controller_mut(&mut harness)
         .add_zone_files(ModOwner::Track(ws), &[clap], 60)
@@ -3685,8 +3693,9 @@ fn the_mono_sequencer_and_the_workstation_zones_work() {
     click_at(&mut harness, name.center(), Modifiers::NONE);
     frames(&mut harness, 2);
     assert!(!rects_of(&harness, "Root").is_empty(), "the zone fields");
-    // The right edge of the zone (keys 48 to 72, 8 points a key).
-    let edge = egui::pos2(name.left() - 2.0 + 25.0 * 8.0 - 1.0, name.center().y + 10.0);
+    // The right edge of the zone (keys 48 to 72).
+    let key = super::zones_page::key_width(&harness.ctx).expect("the zone map");
+    let edge = egui::pos2(name.left() - 2.0 + 25.0 * key - 1.0, name.center().y + 10.0);
     drag(&mut harness, edge, edge + egui::vec2(20.0, 0.0));
     frames(&mut harness, 3);
     let zones = controller(&harness).zones(ModOwner::Track(ws)).unwrap();
@@ -3761,6 +3770,11 @@ fn each_synth(
 fn a_click_opens_the_step_menus_of_each_synth() {
     let mut harness = window();
     each_synth(&mut harness, |harness, track, synth| {
+        if step_menus(harness, track).is_empty() {
+            // The home page of Workstation has no knobs: the next page.
+            synth_ui::set_plugin_page(&harness.ctx, track, 1);
+            frames(harness, 2);
+        }
         let (index, rect) = *step_menus(harness, track)
             .first()
             .unwrap_or_else(|| panic!("{synth}: no step menu"));
@@ -4163,9 +4177,18 @@ fn each_synth_has_its_skin_and_a_cap_knob_turns() {
             });
             assert!(filled, "{synth} ({theme:?}): the panel fill of the skin");
             let cell = sounder_ui::knob::KNOB_CELL * skin.density;
+            // The hero knobs of Supernova are larger, the level strip of FM6 smaller.
+            let sizes = [
+                skin.density,
+                synth_skin::HERO_DENSITY,
+                synth_skin::LEVEL_DENSITY,
+            ]
+            .map(|density| sounder_ui::knob::KNOB_CELL * density);
             for rect in &panel_knobs(harness) {
                 assert!(
-                    (rect.size() - cell).length() < 0.5,
+                    sizes
+                        .iter()
+                        .any(|size| (rect.size() - *size).length() < 0.5),
                     "{synth}: a knob of {:?}, not {cell:?}",
                     rect.size()
                 );
@@ -4260,4 +4283,289 @@ fn the_track_headers_show_the_instrument_badge() {
         .expect("the demo has Supernova");
     let (code, skin) = super::synth_skin::badge(model);
     assert_eq!((code, skin.map(|s| s.name)), ("SN", Some("Supernova")));
+}
+
+/// Give the index of the parameter `name` of the instrument of `track`.
+fn param_index(harness: &Harness<'static, SounderApp>, track: TrackId, name: &str) -> usize {
+    let project = controller(harness).project();
+    let instrument = project.track(track).and_then(|t| t.instrument.as_ref());
+    sounder_engine::instrument_model_params(instrument.unwrap())
+        .iter()
+        .position(|info| info.name == name)
+        .unwrap_or_else(|| panic!("no parameter {name}"))
+}
+
+/// Give the rectangle of the node with the label `label` and `role` in the device panel.
+fn panel_node(
+    harness: &Harness<'static, SounderApp>,
+    label: &str,
+    role: egui::accesskit::Role,
+) -> Option<Rect> {
+    let panel = harness.state().layout_rects.1;
+    harness
+        .query_all_by(|node| node.role() == role && node.label().as_deref() == Some(label))
+        .map(|node| node.rect())
+        .find(|rect| panel.contains_rect(*rect))
+}
+
+/// Check that the preset header of the synth of `track` still shows
+/// (`Init` resets a changed value) and that the tab `Mod` (or the button
+/// `Mod ▸`) opens the Mod page.
+fn check_header_and_mod(harness: &mut Harness<'static, SounderApp>, track: TrackId, synth: &str) {
+    let init = panel_node(harness, "Init", egui::accesskit::Role::Button)
+        .unwrap_or_else(|| panic!("{synth}: the preset header has Init"));
+    let mod_tab = panel_node(harness, "Mod", egui::accesskit::Role::Tab)
+        .unwrap_or_else(|| panic!("{synth}: the Mod page has a tab or a button"));
+    click_at(harness, mod_tab.center(), Modifiers::NONE);
+    frames(harness, 2);
+    assert!(
+        panel_node(harness, "+ Route", egui::accesskit::Role::Button).is_some(),
+        "{synth}: the Mod page shows"
+    );
+    let changed = instrument_values(harness, track);
+    click_at(harness, init.center(), Modifiers::NONE);
+    frames(harness, 2);
+    let project = controller(harness).project();
+    let instrument = project.track(track).and_then(|t| t.instrument.as_ref());
+    let defaults =
+        sounder_dsp::param::defaults(sounder_engine::instrument_model_params(instrument.unwrap()));
+    let values = instrument_values(harness, track);
+    assert!(
+        values == defaults || values != changed,
+        "{synth}: Init sets the default values"
+    );
+    synth_ui::set_plugin_page(&harness.ctx, track, 0);
+    frames(harness, 2);
+}
+
+/// W-051: Supernova opens on its unison spread with the hero knobs and
+/// the tabs in capitals (the names for the tools stay). A click in the
+/// spread sets the detune and the mix of the side saws.
+#[test]
+fn supernova_opens_on_the_unison_spread() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_supernova::ID);
+    let spread = panel_node(&harness, "Unison spread", egui::accesskit::Role::Image)
+        .expect("the unison spread on the first page");
+    assert!(panel_node(&harness, "Osc", egui::accesskit::Role::Tab).is_some());
+    let panel = harness.state().layout_rects.1;
+    assert!(
+        texts_in(&harness, panel)
+            .iter()
+            .any(|(text, _)| text == "INSERT")
+    );
+    // The hero knobs are larger than the other knobs.
+    let hero = sounder_ui::knob::KNOB_CELL * super::synth_skin::HERO_DENSITY;
+    let large = panel_knobs(&harness)
+        .iter()
+        .filter(|rect| (rect.size() - hero).length() < 0.5)
+        .count();
+    assert_eq!(large, 3, "the three continuous hero knobs");
+    let (detune, mix) = (
+        param_index(&harness, track, "Osc 1 control 1"),
+        param_index(&harness, track, "Osc 1 control 2"),
+    );
+    click_at(
+        &mut harness,
+        spread.right_top() + egui::vec2(-20.0, 30.0),
+        Modifiers::NONE,
+    );
+    frames(&mut harness, 2);
+    let values = instrument_values(&harness, track);
+    assert!(
+        values[detune] > 0.9,
+        "the detune follows the click: {}",
+        values[detune]
+    );
+    assert!(
+        values[mix] > 0.6,
+        "the mix follows the click: {}",
+        values[mix]
+    );
+    check_header_and_mod(&mut harness, track, "Supernova");
+}
+
+/// W-052: Mono opens on one page without tabs: the module frames, the
+/// switches of the short step parameters and the note sequencer in one
+/// row. A switch and a step box change values.
+#[test]
+fn mono_opens_on_one_page_with_switches_and_the_sequencer() {
+    use crate::controller::mods::ModOwner;
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_mono::ID);
+    let panel = harness.state().layout_rects.1;
+    let tabs = harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+        .filter(|node| panel.contains_rect(node.rect()))
+        .count();
+    assert_eq!(tabs, 1, "Mono has the button Mod ▸ only");
+    // The switch "Sine" of "Sub wave" (Square, Sine).
+    let wave = param_index(&harness, track, "Sub wave");
+    let sine = harness
+        .query_all_by(|node| node.label().as_deref() == Some("Sine"))
+        .map(|node| node.rect())
+        .find(|rect| panel.contains_rect(*rect))
+        .expect("a switch Sine");
+    assert_eq!(instrument_values(&harness, track)[wave], 0.0);
+    click_at(&mut harness, sine.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(
+        instrument_values(&harness, track)[wave],
+        1.0,
+        "the switch selects Sine"
+    );
+    // The step boxes of the sequencer (the demo lane of Mono or a new one).
+    let lanes = |h: &Harness<'static, SounderApp>| {
+        controller(h)
+            .mods(ModOwner::Track(track))
+            .unwrap()
+            .mods
+            .into_owned()
+            .lanes
+    };
+    if let Some(step) = panel_node(&harness, "Step 1", egui::accesskit::Role::Button) {
+        let before = lanes(&harness);
+        click_at(&mut harness, step.center(), Modifiers::NONE);
+        frames(&mut harness, 2);
+        assert_ne!(
+            lanes(&harness),
+            before,
+            "a click on a step box changes the lane"
+        );
+    } else {
+        assert!(
+            shows_text(&harness, "No note lane"),
+            "the sequencer row shows"
+        );
+    }
+    assert!(
+        panel_node(&harness, "SEQ ▸", egui::accesskit::Role::Button).is_some()
+            || shows_text(&harness, "SEQ"),
+        "the sequencer button"
+    );
+    check_header_and_mod(&mut harness, track, "Mono");
+}
+
+/// W-053: FM6 opens on the routing with the knobs of the selected
+/// operator. A click on an operator number selects it, and the knobs of
+/// the page change that operator. The output levels are `Bar` knobs.
+#[test]
+fn fm6_opens_on_the_routing_with_the_selected_operator() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_fm6::ID);
+    let three =
+        panel_node(&harness, "3", egui::accesskit::Role::Button).expect("the operator buttons");
+    click_at(&mut harness, three.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(super::synth_hero::operator(&harness.ctx, track), 3);
+    let panel = harness.state().layout_rects.1;
+    assert!(
+        texts_in(&harness, panel)
+            .iter()
+            .any(|(text, _)| text.starts_with("OP 3")),
+        "the readout of operator 3"
+    );
+    // The knob "Coarse" of the page is the knob of operator 3.
+    let coarse =
+        panel_node(&harness, "Coarse", egui::accesskit::Role::Slider).expect("the knob Coarse");
+    let index = param_index(&harness, track, "Op 3 coarse");
+    let before = instrument_values(&harness, track)[index];
+    drag(
+        &mut harness,
+        coarse.center(),
+        coarse.center() - egui::vec2(0.0, 40.0),
+    );
+    frames(&mut harness, 2);
+    assert_ne!(
+        instrument_values(&harness, track)[index],
+        before,
+        "Op 3 coarse turns"
+    );
+    // The level bar of operator 5.
+    let bar = panel_node(&harness, "Op 5", egui::accesskit::Role::Slider).expect("the level bars");
+    let index = param_index(&harness, track, "Op 5 output level");
+    let before = instrument_values(&harness, track)[index];
+    drag(
+        &mut harness,
+        bar.center(),
+        bar.center() - egui::vec2(0.0, 30.0),
+    );
+    frames(&mut harness, 2);
+    assert_ne!(
+        instrument_values(&harness, track)[index],
+        before,
+        "Op 5 level moves"
+    );
+    check_header_and_mod(&mut harness, track, "FM6");
+}
+
+/// W-054: Workstation opens on the rompler: the LCD strip, the program
+/// list, the zone map and the part strips. A click on a part strip sets
+/// its level.
+#[test]
+fn workstation_opens_on_the_rompler() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_workstation::ID);
+    let panel = harness.state().layout_rects.1;
+    let texts = texts_in(&harness, panel);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("ZONES") && text.contains("VOICES")),
+        "the LCD strip"
+    );
+    assert!(
+        harness
+            .query_all_by(|node| node.label().is_some_and(|l| l.starts_with("A01 ")))
+            .count()
+            >= 1,
+        "the program list"
+    );
+    assert!(
+        panel_node(&harness, "Import…", egui::accesskit::Role::Button).is_some(),
+        "the zone map"
+    );
+    let t2 = texts
+        .iter()
+        .find(|(text, _)| text == "T2")
+        .map(|(_, rect)| *rect)
+        .expect("the part strips");
+    let index = param_index(&harness, track, "T2 level");
+    let before = instrument_values(&harness, track)[index];
+    click_at(
+        &mut harness,
+        t2.center_bottom() + egui::vec2(0.0, 12.0),
+        Modifiers::NONE,
+    );
+    frames(&mut harness, 2);
+    assert_ne!(
+        instrument_values(&harness, track)[index],
+        before,
+        "T2 level follows the click"
+    );
+    check_header_and_mod(&mut harness, track, "Workstation");
+}
+
+/// W-055: the Session header shows the full track name on its own line:
+/// the instrument, its badge and the arm button are on the line under it.
+#[test]
+fn the_session_header_shows_the_full_track_name() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_supernova::ID);
+    controller_mut(&mut harness)
+        .rename_track(track, "Supernova")
+        .unwrap();
+    frames(&mut harness, 4);
+    let name = format!("{track} Supernova");
+    let texts = texts_in(&harness, harness.state().layout_rects.0);
+    let header = texts
+        .iter()
+        .find(|(text, _)| *text == name)
+        .map(|(_, rect)| *rect)
+        .unwrap_or_else(|| panic!("the full name {name}"));
+    let badge = texts
+        .iter()
+        .find(|(text, rect)| text == "SN" && rect.top() >= header.bottom() - 1.0)
+        .expect("the badge under the name");
+    assert!(badge.1.left() > header.left());
 }

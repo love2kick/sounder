@@ -1,5 +1,6 @@
-//! The page "Seq" of Mono: the steps of the note lane of the Mod kit
-//! (phase 110).
+//! The note sequencer of Mono: the steps of the note lane of the Mod kit
+//! (phase 110), under the modules of its one page (phase 114). A low panel
+//! folds it into one row of step boxes ([`strip`]).
 //!
 //! Each step is a column: the note (semitones from the played key, a
 //! vertical drag), the gate length (a click is a note or a rest, a
@@ -68,6 +69,116 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut 
     };
     settings(ui, owner, &mods, index, actions);
     steps(ui, owner, &mods, index, actions);
+}
+
+/// The size of a step box of the folded sequencer in points.
+const BOX: [f32; 2] = [22.0, 16.0];
+
+/// Show the note sequencer of the Mono of `track` folded into one row: the
+/// button `SEQ` and a box for each step. A click on a box switches the step
+/// between a note and a rest. Give `true` when the user clicks `SEQ` (the
+/// full sequencer opens or closes, `open` tells which one shows).
+pub fn strip(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: TrackId,
+    open: bool,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let owner = ModOwner::Track(track);
+    let Ok(place) = controller.mods(owner) else {
+        return false;
+    };
+    let mods = place.mods.into_owned();
+    let lane = mods
+        .lanes
+        .iter()
+        .position(|l| l.settings.mode == LaneMode::Notes);
+    ui.horizontal(|ui| {
+        let text = RichText::new(if open { "SEQ ▾" } else { "SEQ ▸" })
+            .monospace()
+            .strong();
+        let toggle = ui
+            .selectable_label(open, text)
+            .hint(if open {
+                "Fold the note sequencer into one row"
+            } else {
+                "Open the note sequencer: the note, the length, the velocity, slide and accent of each step"
+            })
+            .clicked();
+        let Some(index) = lane else {
+            ui.label(RichText::new("No note lane: SEQ ▸ adds one").small().weak());
+            return toggle;
+        };
+        let lane = &mods.lanes[index];
+        let color = source_color(sounder_modkit::Source::Lane(index as u8));
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let length = usize::from(lane.settings.length).min(ROW);
+        let mut clicked = None;
+        for i in 0..length {
+            let step = lane.steps.get(i).copied().unwrap_or_default();
+            let (rect, response) = ui.allocate_exact_size(vec2(BOX[0], BOX[1]), Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::accesskit::Role::Button,
+                    true,
+                    step.gate > 0.0,
+                    format!("Step {}", i + 1),
+                )
+            });
+            let response = response.hint("Click: a note or a rest. Open the sequencer (SEQ) for the note and the length.");
+            let visuals = ui.visuals();
+            let rest = step.gate <= 0.0;
+            let painter = ui.painter();
+            painter.rect_filled(rect, 2.0, visuals.extreme_bg_color);
+            if !rest {
+                let height = (rect.height() - 2.0) * step.velocity.clamp(0.2, 1.0);
+                let bar = Rect::from_min_max(
+                    pos2(rect.left() + 1.0, rect.bottom() - 1.0 - height),
+                    pos2(rect.right() - 1.0, rect.bottom() - 1.0),
+                );
+                painter.rect_filled(bar, 1.0, color.gamma_multiply(0.8));
+            }
+            let beat = i.is_multiple_of(4);
+            painter.rect_stroke(
+                rect,
+                2.0,
+                Stroke::new(if beat { 1.0 } else { 0.5 }, visuals.weak_text_color()),
+                StrokeKind::Inside,
+            );
+            if !rest && step.note != 0 {
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{:+}", step.note),
+                    FontId::monospace(8.0),
+                    visuals.strong_text_color(),
+                );
+            }
+            if response.clicked() {
+                let mut new = step;
+                new.gate = if rest { 0.5 } else { 0.0 };
+                clicked = Some((i, new));
+            }
+        }
+        ui.label(
+            RichText::new(format!("{} · {} steps", name_of(lane.settings.sync), length))
+                .monospace()
+                .small()
+                .weak(),
+        );
+        if let Some((i, step)) = clicked {
+            let mut new = mods.clone();
+            let steps = &mut new.lanes[index].steps;
+            if steps.len() <= i {
+                steps.resize(i + 1, Step::default());
+            }
+            steps[i] = step;
+            actions.push(Action::SetMods(owner, new));
+        }
+        toggle
+    })
+    .inner
 }
 
 /// Show the button that adds a note lane.

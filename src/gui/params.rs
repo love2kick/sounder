@@ -380,6 +380,8 @@ struct Look {
     monospace: bool,
     /// Each step menu takes one column (a short form of a long step name).
     narrow_steps: bool,
+    /// A step parameter with 4 or fewer steps shows its steps as switches.
+    switches: bool,
 }
 
 impl Default for Look {
@@ -389,6 +391,7 @@ impl Default for Look {
             scale: 1.0,
             monospace: false,
             narrow_steps: false,
+            switches: false,
         }
     }
 }
@@ -428,9 +431,30 @@ where
                 scale: skin.density,
                 monospace: skin.monospace,
                 narrow_steps: skin.tabs == super::synth_skin::Tabs::None,
+                switches: skin.home == Some(super::synth_skin::Hero::OnePage),
             };
         }
         self
+    }
+
+    /// Give the same knobs in the knob `style` with knob cells of `scale`
+    /// (the hero knobs of a synth page).
+    pub fn styled(&self, style: KnobStyle, scale: f32) -> Self {
+        Self {
+            controller: self.controller,
+            id_salt: self.id_salt,
+            infos: self.infos,
+            values: self.values,
+            target: self.target,
+            extra_menu: self.extra_menu,
+            kit: self.kit,
+            names: self.names,
+            look: Look {
+                style,
+                scale,
+                ..self.look
+            },
+        }
     }
 
     /// Give the scale of the knob cells (1.0: [`KNOB_CELL`]).
@@ -605,6 +629,31 @@ where
         section: &str,
         actions: &mut Vec<Action>,
     ) -> Option<Response> {
+        self.control_as(ui, index, section, None, actions)
+    }
+
+    /// Show the control of parameter `index` with the knob label `label`
+    /// (see [`Self::control`]).
+    pub fn control_labeled(
+        &self,
+        ui: &mut Ui,
+        index: usize,
+        label: &str,
+        actions: &mut Vec<Action>,
+    ) -> Option<Response> {
+        self.control_as(ui, index, "", Some(label), actions)
+    }
+
+    /// Show the control of parameter `index` with the label `label`, or
+    /// its name without `section`.
+    fn control_as(
+        &self,
+        ui: &mut Ui,
+        index: usize,
+        section: &str,
+        label: Option<&str>,
+        actions: &mut Vec<Action>,
+    ) -> Option<Response> {
         let info = self.infos.get(index)?;
         let value = self.values[index];
         let id = self.id_salt.with(index);
@@ -627,9 +676,10 @@ where
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
-        let name = match self.names.and_then(|names| names.get(index)) {
-            Some(name) => std::borrow::Cow::Borrowed(name.as_str()),
-            None => short_name(info.name, section),
+        let name = match (label, self.names.and_then(|names| names.get(index))) {
+            (Some(label), _) => std::borrow::Cow::Borrowed(label),
+            (None, Some(name)) => std::borrow::Cow::Borrowed(name.as_str()),
+            (None, None) => short_name(info.name, section),
         };
         let mut mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
         if ceiling_is_true_peak(self.infos, self.values, index) {
@@ -653,6 +703,8 @@ where
                         &action,
                         actions,
                     )
+                } else if self.look.switches && switches_fit(ui, info, size) {
+                    switches(ui, info, &name, size, value, &action, actions)
                 } else {
                     stepped(ui, id, info, &name, &mark, size, value, &action, actions)
                 }
@@ -888,6 +940,78 @@ fn stepped(
             // The hover text is also the name of the menu for screen readers
             // and the window tools: it must be there in each frame.
             .hint(format!("{}: {}", info.name, info.format(value)))
+    })
+}
+
+/// The height of a switch in points.
+const SWITCH_HEIGHT: f32 = 14.0;
+
+/// The most steps that a skin with switches shows as switches.
+const MAX_SWITCHES: usize = 4;
+
+/// Give the width of one switch of `info` in a cell of `size`: two steps
+/// one above the other, three or four in two columns.
+fn switch_width(info: &ParamInfo, size: egui::Vec2) -> (usize, f32) {
+    let columns = if info.steps.len() <= 2 { 1 } else { 2 };
+    (columns, (size.x - 6.0) / columns as f32 - 1.0)
+}
+
+/// Tell if the steps of `info` show as switches in a cell of `size`: 4 or
+/// fewer steps whose names fit their switch at the smallest font size.
+fn switches_fit(ui: &Ui, info: &ParamInfo, size: egui::Vec2) -> bool {
+    let (_, width) = switch_width(info, size);
+    let font = egui::FontId::proportional(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1]);
+    info.steps.len() <= MAX_SWITCHES
+        && info.steps.iter().all(|step| {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap((*step).to_owned(), font.clone(), egui::Color32::WHITE);
+            galley.size().x <= width - 4.0
+        })
+}
+
+/// Show a step parameter as switches (see [`switch_width`]). A click
+/// selects a step.
+fn switches(
+    ui: &mut Ui,
+    info: &ParamInfo,
+    name: &str,
+    size: egui::Vec2,
+    value: f32,
+    action: &impl Fn(f32) -> Action,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let step = value.max(0.0).round() as usize;
+    let (columns, width) = switch_width(info, size);
+    cell(ui, size, name, |ui| {
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing = egui::vec2(2.0, 1.0);
+        spacing.button_padding = egui::vec2(1.0, 0.0);
+        spacing.interact_size.y = SWITCH_HEIGHT;
+        let mut all: Option<Response> = None;
+        for (row, names) in info.steps.chunks(columns).enumerate() {
+            ui.horizontal(|ui| {
+                ui.add_space(2.0);
+                for (column, step_name) in names.iter().enumerate() {
+                    let n = row * columns + column;
+                    let text = fit_step_text(ui, step_name, width - 2.0);
+                    let response = ui
+                        .add_sized(
+                            [width, SWITCH_HEIGHT],
+                            egui::Button::selectable(n == step, text),
+                        )
+                        .hint(format!("{}: {step_name}", info.name));
+                    if response.clicked() && n != step {
+                        actions.push(action(n as f32));
+                    }
+                    all = Some(match all.take() {
+                        Some(all) => all | response,
+                        None => response,
+                    });
+                }
+            });
+        }
+        all.expect("a step parameter has steps")
     })
 }
 

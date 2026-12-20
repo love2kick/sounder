@@ -542,6 +542,47 @@ fn browser(
     ui.data_mut(|d| d.insert_temp(id, filter));
 }
 
+/// Show the presets of the device of `owner` as a bank list of `height`
+/// points: `A01 Name`, 16 presets in each bank, in the monospace font. With
+/// `combis` the list has the presets whose name starts with `Combi`, else
+/// the others. A click loads a preset.
+pub fn bank_list(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: Owner,
+    combis: bool,
+    height: f32,
+    actions: &mut Vec<Action>,
+) {
+    let items: Vec<Item> = catalog(ui, controller, owner)
+        .into_iter()
+        .filter(|item| item.entry.name.starts_with("Combi") == combis)
+        .collect();
+    let playing = controller.preset_name(owner);
+    ScrollArea::vertical()
+        .id_salt(("bank list", owner, combis))
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (n, item) in items.iter().enumerate() {
+                let bank = char::from(b'A' + (n / 16).min(25) as u8);
+                let text = RichText::new(format!("{bank}{:02} {}", n % 16 + 1, item.entry.name))
+                    .monospace()
+                    .size(11.0);
+                let response = ui
+                    .add(
+                        egui::Button::selectable(playing == Some(item.entry.name.as_str()), text)
+                            .truncate(),
+                    )
+                    .hint(format!("Load the preset {}", item.entry.name));
+                if response.clicked() {
+                    actions.push(Action::LoadPreset(owner, item.entry.path.clone()));
+                }
+            }
+        });
+}
+
 /// Show a small chip with a tag. The `strong` chip is the category.
 fn chip(ui: &mut Ui, text: &str, strong: bool) {
     let visuals = ui.visuals();

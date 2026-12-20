@@ -59,6 +59,7 @@ mod shortcuts;
 mod source_rail;
 mod step_sequencer;
 mod synth_header;
+mod synth_hero;
 mod synth_layouts;
 mod synth_panel;
 mod synth_skin;

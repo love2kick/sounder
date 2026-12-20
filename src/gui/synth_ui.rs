@@ -33,7 +33,7 @@ use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::Knobs;
 use super::source_rail;
-use super::synth_skin::{SynthSkin, Tabs};
+use super::synth_skin::{Hero, SynthSkin, Tabs};
 use crate::controller::{Controller, LearnTarget, VoiceTime};
 use crate::gui::info::Hint;
 
@@ -70,10 +70,26 @@ const MIN_STAGE: f32 = 0.001;
 /// Show the page tabs: one tab for each (page, name) of `pages` in their
 /// order. A click selects the page in `page`.
 pub fn tabs(ui: &mut Ui, page: &mut usize, pages: &[(usize, &str)]) {
+    tabs_in(ui, page, pages, false);
+}
+
+/// Show the page tabs (see [`tabs`]), with `capitals` in bold capitals. The
+/// names for screen readers and the window tools stay as in `pages`.
+pub fn tabs_in(ui: &mut Ui, page: &mut usize, pages: &[(usize, &str)], capitals: bool) {
     for &(index, name) in pages {
-        let text = RichText::new(name).strong();
-        if ui
-            .selectable_label(*page == index, text)
+        let text = if capitals {
+            RichText::new(name.to_uppercase())
+                .strong()
+                .extra_letter_spacing(0.6)
+        } else {
+            RichText::new(name).strong()
+        };
+        let selected = *page == index;
+        let response = ui.selectable_label(selected, text);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::accesskit::Role::Tab, true, selected, name)
+        });
+        if response
             .hint_with(|| format!("Show the page {name}"))
             .clicked()
         {
@@ -177,6 +193,11 @@ impl Voices {
             playing: controller.settings().playing,
             tempo: controller.settings().tempo,
         }
+    }
+
+    /// Give the number of notes that are held down.
+    pub fn held(&self) -> usize {
+        self.notes.iter().filter(|note| note.off.is_none()).count()
     }
 
     /// Give the newest note, or `None` while no note sounds.
@@ -486,14 +507,29 @@ pub enum Display {
         position: &'static str,
     },
     /// The routing page of FM6 (see [`super::fm_routing`]): the operator
-    /// graph and the matrix. It shows the parameters of [`Display::params`].
+    /// graph, the matrix and the output levels of the operators as `Bar`
+    /// knobs. It shows the parameters of [`Display::params`].
     FmRouting,
     /// The note sequencer of Mono (see [`super::step_sequencer`]): the steps
     /// of its note lane in the Mod kit.
     Sequencer,
-    /// The sample zones of Workstation (see [`super::zones_page`]): the key
-    /// and velocity map and the settings of the selected zone.
-    Zones,
+    /// The unison spread of Supernova (see [`super::synth_hero::unison`]),
+    /// the hero of its first page: the wave, the detune and the mix of the
+    /// side saws, the unison voices and their detune. The knobs of the
+    /// block are the hero knobs: larger and at the right of the display.
+    Unison {
+        wave: &'static str,
+        detune: &'static str,
+        mix: &'static str,
+        unison: &'static str,
+        spread: &'static str,
+    },
+    /// The operator buttons of FM6 and the ratio and level of the selected
+    /// operator (see [`super::synth_hero::operator_header`]).
+    FmOperator,
+    /// The home page of Workstation: the program list, the zone map and
+    /// the part strips (see [`super::synth_hero::rompler`]).
+    Rompler,
 }
 
 #[cfg(test)]
@@ -503,12 +539,41 @@ impl Display {
     pub fn params(&self) -> &'static [&'static str] {
         match self {
             Self::FmRouting => &[
-                "FM *", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8",
+                "FM *",
+                "Out 1",
+                "Out 2",
+                "Out 3",
+                "Out 4",
+                "Out 5",
+                "Out 6",
+                "Out 7",
+                "Out 8",
+                "Op 1 output level",
+                "Op 2 output level",
+                "Op 3 output level",
+                "Op 4 output level",
+                "Op 5 output level",
+                "Op 6 output level",
+                "Op 7 output level",
+                "Op 8 output level",
             ],
             _ => &[],
         }
     }
 }
+
+/// The output levels of the FM6 operators that [`Display::FmRouting`] shows
+/// as `Bar` knobs under the graph.
+const FM_LEVELS: [&str; 8] = [
+    "Op 1 output level",
+    "Op 2 output level",
+    "Op 3 output level",
+    "Op 4 output level",
+    "Op 5 output level",
+    "Op 6 output level",
+    "Op 7 output level",
+    "Op 8 output level",
+];
 
 /// The page that shows the Mod kit routes and modulators in a plugin panel.
 pub const MOD_PAGE_NAME: &str = "Mod";
@@ -551,11 +616,29 @@ pub fn plugin_panel<L, A>(
     }
     let voices = Voices::of(ui, controller, track);
     let one_page = skin.is_some_and(|skin| skin.tabs == Tabs::None);
+    let hero = skin.and_then(|skin| skin.home);
+    let capitals = skin.is_some_and(SynthSkin::capital_tabs);
+    if hero == Some(Hero::Rompler) {
+        super::synth_hero::lcd(
+            ui,
+            controller,
+            track,
+            infos,
+            &|index| knobs.value(index),
+            voices.held(),
+        );
+    }
+    let mod_index = kit.map(|_| layout.pages.len());
     source_rail::with_rail(ui, kit, Some(&voices), actions, |ui, actions, narrow| {
-        // A one-page synth has no tab row (the narrow rail keeps its button).
-        if !one_page || names.len() > 1 || (narrow && kit.is_some()) {
+        // A one-page synth has no tab row: the button "Mod ▸" opens the
+        // Mod page (the narrow rail keeps its button in the row).
+        if !one_page || (narrow && kit.is_some()) {
             ui.horizontal(|ui| {
-                tabs(ui, &mut page, &names);
+                if one_page {
+                    one_page_button(ui, &mut page, mod_index);
+                } else {
+                    tabs_in(ui, &mut page, &names, capitals);
+                }
                 if let Some(kit) = kit.filter(|_| narrow) {
                     ui.separator();
                     source_rail::sources_button(ui, kit, Some(&voices), actions);
@@ -572,17 +655,47 @@ pub fn plugin_panel<L, A>(
                     voices: &voices,
                     frames: skin.is_some_and(|skin| skin.panel.frames),
                     one_page,
+                    hero: hero.filter(|_| page == 0),
                 };
-                view.show(ui, shown, actions);
+                let more = one_page && !narrow && mod_index.is_some();
+                if view.show(ui, shown, more, actions) {
+                    page = mod_index.unwrap_or(page);
+                }
             }
             None => {
                 if let Some(kit) = kit {
+                    if one_page && !narrow {
+                        ui.horizontal(|ui| one_page_button(ui, &mut page, mod_index));
+                    }
                     mod_page(ui, kit, actions);
                 }
             }
         }
     });
     keep_page(ui, id, page);
+}
+
+/// Show the button of a one-page synth that opens its Mod page (`Mod ▸`)
+/// or goes back to the panel (`◂ Panel`).
+fn one_page_button(ui: &mut Ui, page: &mut usize, mod_page: Option<usize>) {
+    let Some(mod_page) = mod_page else { return };
+    let on_mod = *page == mod_page;
+    let (text, to, hint) = if on_mod {
+        ("◂ Panel", 0, "Go back to the panel")
+    } else {
+        (
+            "Mod ▸",
+            mod_page,
+            "Show the Mod page: the routes and the modulators",
+        )
+    };
+    let response = ui.selectable_label(on_mod, RichText::new(text).strong());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Tab, true, on_mod, MOD_PAGE_NAME)
+    });
+    if response.hint(hint).clicked() {
+        *page = to;
+    }
 }
 
 /// The parts of a synth plugin panel that its pages need.
@@ -596,51 +709,123 @@ struct PageView<'a, 'k, L, A> {
     frames: bool,
     /// The one-page form: the display of a block goes into a free knob cell.
     one_page: bool,
+    /// The hero view of the page (the first page of a synth with a hero).
+    hero: Option<Hero>,
 }
+
+/// The knob rows of a block on the one page of Mono.
+const ONE_PAGE_ROWS: usize = 3;
+
+/// The height in points that the open sequencer of Mono needs under the knobs.
+const SEQUENCER_HEIGHT: f32 = 175.0;
 
 impl<L, A> PageView<'_, '_, L, A>
 where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
-    /// Show the blocks of page `shown`.
-    fn show(&self, ui: &mut Ui, shown: &Page, actions: &mut Vec<Action>) {
+    /// Show the blocks of page `shown`. With `more`, a one-page synth shows
+    /// the button `Mod ▸` after its blocks: give `true` when the user clicks it.
+    fn show(&self, ui: &mut Ui, shown: &Page, more: bool, actions: &mut Vec<Action>) -> bool {
+        if self.hero == Some(Hero::OnePage) {
+            return self.hardware(ui, shown, more, actions);
+        }
+        let mut open = false;
         ui.horizontal_top(|ui| {
-            if self.one_page {
-                // One page keeps the blocks close and the step menus narrow.
-                let spacing = ui.spacing_mut();
-                spacing.item_spacing.x = 4.0;
-                spacing.button_padding.x = 2.0;
-                spacing.icon_width = 8.0;
-                spacing.icon_spacing = 2.0;
-            }
-            for (n, block) in shown.blocks.iter().enumerate() {
-                if self.frames {
-                    egui::Frame::new()
-                        .stroke(egui::Stroke::new(1.0, ui.visuals().selection.bg_fill))
-                        .corner_radius(3)
-                        .inner_margin(3)
-                        .show(ui, |ui| self.block(ui, block, actions));
-                } else {
-                    if n > 0 {
-                        let gap = if self.one_page { 2.0 } else { 6.0 };
-                        ui.add(egui::Separator::default().spacing(gap));
-                    }
-                    self.block(ui, block, actions);
-                }
+            self.blocks(ui, shown, actions);
+            if more {
+                let mut page = 0;
+                one_page_button(ui, &mut page, Some(1));
+                open = page == 1;
             }
         });
+        open
+    }
+
+    /// Show the blocks of page `shown` side by side.
+    fn blocks(&self, ui: &mut Ui, shown: &Page, actions: &mut Vec<Action>) {
+        if self.one_page {
+            // One page keeps the blocks close and the step menus narrow.
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing.x = 4.0;
+            spacing.button_padding.x = 2.0;
+            spacing.icon_width = 8.0;
+            spacing.icon_spacing = 2.0;
+        }
+        for (n, block) in shown.blocks.iter().enumerate() {
+            if self.frames {
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, ui.visuals().selection.bg_fill))
+                    .corner_radius(3)
+                    .inner_margin(3)
+                    .show(ui, |ui| self.block(ui, block, actions));
+            } else {
+                if n > 0 {
+                    let gap = if self.one_page { 2.0 } else { 6.0 };
+                    ui.add(egui::Separator::default().spacing(gap));
+                }
+                self.block(ui, block, actions);
+            }
+        }
+    }
+
+    /// Show the one page of Mono: the module frames in the signal order (a
+    /// row that scrolls sideways when the panel is narrow) and the note
+    /// sequencer under them. A panel that is too low for the open
+    /// sequencer folds it into one row; a click on `SEQ` opens it in place
+    /// of the modules. Give `true` when the user clicks `Mod ▸`.
+    fn hardware(&self, ui: &mut Ui, shown: &Page, more: bool, actions: &mut Vec<Action>) -> bool {
+        let id = Id::unique(("mono sequencer open", self.track.0));
+        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let rows_height = (KNOB_CELL.y * self.knobs.scale() + 2.0) * ONE_PAGE_ROWS as f32 + 24.0;
+        let room = ui.available_height() >= rows_height + SEQUENCER_HEIGHT;
+        let mut mod_page = false;
+        if room || !open {
+            egui::ScrollArea::horizontal()
+                .id_salt(("mono modules", self.track.0))
+                .max_width(super::synth_hero::visible_width(ui))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    // A row that starts low: `horizontal_top` would take
+                    // the full height of the scroll area.
+                    let row = egui::Layout::left_to_right(egui::Align::Min);
+                    ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.0), row, |ui| {
+                        self.blocks(ui, shown, actions);
+                    });
+                });
+        }
+        ui.horizontal(|ui| {
+            if super::step_sequencer::strip(ui, self.controller, self.track, open || room, actions)
+            {
+                open = !open;
+            }
+            if more {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut page = 0;
+                    one_page_button(ui, &mut page, Some(1));
+                    mod_page = page == 1;
+                });
+            }
+        });
+        if room || open {
+            super::step_sequencer::show(ui, self.controller, self.track, actions);
+        }
+        ui.data_mut(|d| d.insert_temp(id, open));
+        mod_page
     }
 
     /// Show one block: its title, its display and its knobs.
     fn block(&self, ui: &mut Ui, block: &Block, actions: &mut Vec<Action>) {
         let (infos, knobs) = (self.infos, self.knobs);
-        let params = block_params(block, infos);
-        // The table view is tall: its knobs go in one row.
-        let rows = if matches!(block.display, Display::Table { .. }) {
-            1
-        } else {
-            2
+        let op = super::synth_hero::operator(ui.ctx(), self.track);
+        let params = block_params_of(block, infos, op);
+        let title = block.title.replace('#', &op.to_string());
+        // The table view is tall: its knobs go in one row. The one page of
+        // Mono has three rows.
+        let rows = match block.display {
+            Display::Table { .. } => 1,
+            _ if self.hero == Some(Hero::OnePage) => ONE_PAGE_ROWS,
+            _ => 2,
         };
         // A wide step menu takes two columns (see `params::step_span`).
         let spans: usize = params.iter().map(|&i| knobs.span(ui, i)).sum();
@@ -648,16 +833,32 @@ where
         let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();
         let prefix = common_words(&names);
         let section = if prefix.is_empty() {
-            block.title
+            title.as_str()
         } else {
             prefix.as_str()
         };
+        if let Display::Unison { .. } = block.display {
+            self.unison_block(ui, block, &title, &params, section, actions);
+            return;
+        }
         let cell = KNOB_CELL * knobs.scale();
         ui.vertical(|ui| {
-            ui.label(RichText::new(block.title).small().strong());
+            let text = if self.hero == Some(Hero::OnePage) {
+                RichText::new(title.to_uppercase())
+                    .small()
+                    .strong()
+                    .monospace()
+            } else {
+                RichText::new(&title).small().strong()
+            };
+            // No wrap: a block right of the view has no width left.
+            ui.add(egui::Label::new(text).extend());
             // One page: a small display in the free cell after the knobs.
             let small = self.one_page
-                && matches!(block.display, Display::Wave { .. } | Display::Lfo { .. })
+                && matches!(
+                    block.display,
+                    Display::Wave { .. } | Display::Mix { .. } | Display::Lfo { .. }
+                )
                 && spans < rows * columns;
             if !self.one_page {
                 let width = (cell.x + 4.0) * columns.max(2) as f32;
@@ -680,6 +881,39 @@ where
         });
     }
 
+    /// Show the hero block of Supernova: its title, the unison display and
+    /// the hero knobs at the right of it.
+    fn unison_block(
+        &self,
+        ui: &mut Ui,
+        block: &Block,
+        title: &str,
+        params: &[usize],
+        section: &str,
+        actions: &mut Vec<Action>,
+    ) {
+        let hero = self.knobs.styled(
+            sounder_ui::knob::KnobStyle::Ring,
+            super::synth_skin::HERO_DENSITY,
+        );
+        let cell = KNOB_CELL * super::synth_skin::HERO_DENSITY;
+        let columns = params.len().div_ceil(2).max(1);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(format!("{} · UNISON", title.to_uppercase()))
+                    .small()
+                    .strong(),
+            );
+            ui.horizontal_top(|ui| {
+                let size = vec2(UNISON_WIDTH, cell.y * 2.0 + 2.0);
+                self.display(ui, block, size, actions);
+                hero.rows(ui, params, columns, 2.0, |ui, index| {
+                    hero.control(ui, index, section, actions);
+                });
+            });
+        });
+    }
+
     /// Show the display of `block` in `size`.
     fn display(&self, ui: &mut Ui, block: &Block, size: egui::Vec2, actions: &mut Vec<Action>) {
         display(
@@ -695,6 +929,9 @@ where
         );
     }
 }
+
+/// The width of the unison display of Supernova in points.
+const UNISON_WIDTH: f32 = 250.0;
 
 /// The parameter index that stands for the small display of a one-page
 /// block in [`Knobs::rows`] (no parameter has it).
@@ -723,12 +960,18 @@ fn common_words(names: &[&str]) -> String {
     words.join(" ")
 }
 
-/// Give the parameter indices of the knobs of `block` (see [`Block::params`]).
-pub fn block_params(block: &Block, infos: &[ParamInfo]) -> Vec<usize> {
+/// Give the parameter indices of the knobs of `block` (see
+/// [`Block::params`]) with the selected FM6 operator `op` in place of `#`.
+fn block_params_of(block: &Block, infos: &[ParamInfo], op: usize) -> Vec<usize> {
     block
         .params
         .iter()
-        .flat_map(|pattern| (0..infos.len()).filter(|&i| matches(pattern, infos[i].name)))
+        .map(|pattern| pattern.replace('#', &op.to_string()))
+        .flat_map(|pattern| {
+            (0..infos.len())
+                .filter(|&i| matches(&pattern, infos[i].name))
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -904,10 +1147,75 @@ fn display<L, A>(
         }
         Display::FmRouting => {
             super::fm_routing::show(ui, track, &|index| knobs.value(index), actions);
+            fm_levels(ui, infos, knobs, actions);
         }
         Display::Sequencer => super::step_sequencer::show(ui, controller, track, actions),
-        Display::Zones => super::zones_page::show(ui, controller, track, actions),
+        Display::Unison {
+            wave,
+            detune,
+            mix,
+            unison,
+            spread,
+        } => {
+            let (Some(wave), Some(detune), Some(mix), Some(unison), Some(spread)) = (
+                find(wave),
+                find(detune),
+                find(mix),
+                find(unison),
+                find(spread),
+            ) else {
+                return;
+            };
+            let params = super::synth_hero::UnisonParams {
+                wave,
+                detune,
+                mix,
+                unison,
+                spread,
+            };
+            let value = |index: usize| knobs.value(index);
+            let sounding = voices.newest().is_some();
+            super::synth_hero::unison(ui, track, size, &params, infos, &value, sounding, actions);
+        }
+        Display::FmOperator => {
+            super::synth_hero::operator_header(ui, track, infos, &|index| knobs.value(index));
+        }
+        Display::Rompler => {
+            super::synth_hero::rompler(
+                ui,
+                controller,
+                track,
+                infos,
+                &|index| knobs.value(index),
+                actions,
+            );
+        }
     }
+}
+
+/// Show the output levels of the 8 FM6 operators as `Bar` knobs in one row.
+fn fm_levels<L, A>(
+    ui: &mut Ui,
+    infos: &[ParamInfo],
+    knobs: &Knobs<'_, L, A>,
+    actions: &mut Vec<Action>,
+) where
+    L: Fn(usize) -> Option<LearnTarget>,
+    A: Fn(usize, f32) -> Action,
+{
+    let bars = knobs.styled(
+        sounder_ui::knob::KnobStyle::Bar,
+        super::synth_skin::LEVEL_DENSITY,
+    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (n, name) in FM_LEVELS.iter().enumerate() {
+            let Some(index) = infos.iter().position(|info| info.name == *name) else {
+                continue;
+            };
+            bars.control_labeled(ui, index, &format!("Op {}", n + 1), actions);
+        }
+    });
 }
 
 /// The number of frames that the 3D view of a plugin table shows.

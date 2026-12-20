@@ -11,7 +11,7 @@
 //! moves the accent to a luminance that keeps a contrast of 3:1 between the
 //! panel, the knob arcs and the lines (see the tests).
 
-use eframe::egui::{self, Color32, Rgba, Stroke, Ui, Visuals};
+use eframe::egui::{self, Color32, Rgba, Ui, Visuals};
 use sounder_model::{InstrumentKind, InstrumentModel, TrackModel};
 pub use sounder_ui::knob::KnobStyle;
 
@@ -36,7 +36,7 @@ pub enum Header {
     Compact,
 }
 
-/// The hero view of the first page of a synth (phase 114 shows them).
+/// The hero view of the first page of a synth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hero {
     /// The unison spread of Supernova.
@@ -84,6 +84,19 @@ pub struct SynthSkin {
     pub header: Header,
     /// The hero view of the first page, or `None`.
     pub home: Option<Hero>,
+}
+
+/// The knob density of the hero knobs of a synth (the unison knobs of Supernova).
+pub const HERO_DENSITY: f32 = 1.15;
+
+/// The knob density of the `Bar` level strip of FM6 (the output levels of the operators).
+pub const LEVEL_DENSITY: f32 = 0.55;
+
+impl SynthSkin {
+    /// Tell if the tabs show their names in bold capitals (the synths with a hero view).
+    pub fn capital_tabs(&self) -> bool {
+        self.home.is_some()
+    }
 }
 
 /// Give a color from its hex code `0xRRGGBB`.
@@ -140,9 +153,9 @@ pub const MONO: SynthSkin = SynthSkin {
         top_line: false,
     },
     knob: KnobStyle::Cap,
-    density: 0.9,
+    density: 0.85,
     monospace: true,
-    tabs: Tabs::Row,
+    tabs: Tabs::None,
     header: Header::Full,
     home: Some(Hero::OnePage),
 };
@@ -431,9 +444,22 @@ pub fn apply<R>(ui: &mut Ui, skin: Option<&SynthSkin>, add: impl FnOnce(&mut Ui)
             add(ui)
         });
     if skin.panel.top_line {
+        // A gradient from the accent line at the left to the panel at the right.
         let rect = shown.response.rect;
-        ui.painter()
-            .hline(rect.x_range(), rect.top(), Stroke::new(2.0, colors.line));
+        let line = egui::Rect::from_x_y_ranges(rect.x_range(), rect.top() - 1.0..=rect.top() + 1.0);
+        let mut mesh = egui::Mesh::default();
+        let end = colors.line.lerp_to_gamma(colors.panel, 0.85);
+        for (pos, color) in [
+            (line.left_top(), colors.line),
+            (line.right_top(), end),
+            (line.right_bottom(), end),
+            (line.left_bottom(), colors.line),
+        ] {
+            mesh.colored_vertex(pos, color);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(mesh);
     }
     shown.inner
 }

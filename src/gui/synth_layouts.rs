@@ -28,11 +28,20 @@ const SUPERNOVA: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "Osc 1",
-                    display: Display::Wave {
+                    display: Display::Unison {
                         wave: "Osc 1 wave",
-                        width: None,
+                        detune: "Osc 1 control 1",
+                        mix: "Osc 1 control 2",
+                        unison: "Unison",
+                        spread: "Unison detune",
                     },
-                    params: &["Osc 1 wave", "Osc 1 control 1", "Osc 1 control 2"],
+                    params: &[
+                        "Osc 1 wave",
+                        "Osc 1 control 1",
+                        "Osc 1 control 2",
+                        "Unison",
+                        "Unison detune",
+                    ],
                 },
                 Block {
                     title: "Osc 2",
@@ -46,16 +55,6 @@ const SUPERNOVA: SynthLayout = SynthLayout {
                     title: "Mix",
                     display: Display::None,
                     params: &["Balance", "Ring mod", "Cross mod"],
-                },
-                Block {
-                    title: "Pitch env",
-                    display: Display::None,
-                    params: &[
-                        "Pitch env depth",
-                        "Pitch env target",
-                        "Pitch env attack",
-                        "Pitch env decay",
-                    ],
                 },
             ],
         },
@@ -115,18 +114,30 @@ const SUPERNOVA: SynthLayout = SynthLayout {
         },
         Page {
             name: "Env",
-            blocks: &[Block {
-                title: "Amp",
-                display: Display::Envelope(AMP),
-                params: &[
-                    "Amp attack",
-                    "Amp decay",
-                    "Amp sustain",
-                    "Amp release",
-                    "Velocity to amp",
-                    "Volume",
-                ],
-            }],
+            blocks: &[
+                Block {
+                    title: "Amp",
+                    display: Display::Envelope(AMP),
+                    params: &[
+                        "Amp attack",
+                        "Amp decay",
+                        "Amp sustain",
+                        "Amp release",
+                        "Velocity to amp",
+                        "Volume",
+                    ],
+                },
+                Block {
+                    title: "Pitch env",
+                    display: Display::None,
+                    params: &[
+                        "Pitch env depth",
+                        "Pitch env target",
+                        "Pitch env attack",
+                        "Pitch env decay",
+                    ],
+                },
+            ],
         },
         Page {
             name: "LFO",
@@ -172,14 +183,7 @@ const SUPERNOVA: SynthLayout = SynthLayout {
                 Block {
                     title: "Voice",
                     display: Display::None,
-                    params: &[
-                        "Voice mode",
-                        "Voices",
-                        "Unison",
-                        "Unison detune",
-                        "Glide",
-                        "Bend range",
-                    ],
+                    params: &["Voice mode", "Voices", "Glide", "Bend range"],
                 },
                 Block {
                     title: "Layers",
@@ -258,96 +262,71 @@ const SUPERNOVA: SynthLayout = SynthLayout {
     ],
 };
 
-/// The layout of Mono.
+/// The layout of Mono: one page (its skin has no tabs) with the modules in
+/// the signal order. The note sequencer shows under the modules (see
+/// [`Display::Sequencer`]).
 const MONO: SynthLayout = SynthLayout {
-    pages: &[
-        Page {
-            name: "Osc",
-            blocks: &[
-                Block {
-                    title: "Oscillators",
-                    display: Display::Mix {
-                        levels: &[
-                            ("Saw", "saw"),
-                            ("Ultrasaw", "saw"),
-                            ("Pulse", "pulse"),
-                            ("Triangle", "triangle"),
-                            ("Noise", "noise"),
-                        ],
-                        width: Some("Pulse width"),
-                    },
-                    params: &[
-                        "Saw",
-                        "Ultrasaw",
-                        "Ultrasaw rate",
-                        "Pulse",
-                        "Pulse width",
-                        "Triangle",
-                        "Metalizer",
-                        "Noise",
+    pages: &[Page {
+        name: "Mono",
+        blocks: &[
+            Block {
+                title: "Osc",
+                display: Display::Mix {
+                    levels: &[
+                        ("Saw", "saw"),
+                        ("Ultrasaw", "saw"),
+                        ("Pulse", "pulse"),
+                        ("Triangle", "triangle"),
+                        ("Noise", "noise"),
                     ],
+                    width: Some("Pulse width"),
                 },
-                Block {
-                    title: "Sub",
-                    display: Display::None,
-                    params: &["Sub", "Sub octave", "Sub wave"],
-                },
-                Block {
-                    title: "Env mod",
-                    display: Display::None,
-                    params: &["Env to width", "Env to metal"],
-                },
-            ],
-        },
-        Page {
-            name: "Filter",
-            blocks: &[
-                Block {
-                    title: "Filter",
-                    display: Display::Filter {
-                        kind: "Filter mode",
-                        slope: None,
-                        cutoff: "Cutoff",
-                        resonance: "Resonance",
-                        envelope: Some(("Env amount", FILTER_ENV)),
-                    },
-                    params: &[
-                        "Filter mode",
-                        "Cutoff",
-                        "Resonance",
-                        "Drive",
-                        "Brute factor",
-                        "Key track",
-                        "Env amount",
-                        "Velocity to cutoff",
-                    ],
-                },
-                Block {
-                    title: "Filter env",
-                    display: Display::Envelope(FILTER_ENV),
-                    params: &FILTER_ENV,
-                },
-            ],
-        },
-        Page {
-            name: "Filter 2",
-            blocks: &[Block {
+                params: &[
+                    "Saw",
+                    "Ultrasaw",
+                    "Ultrasaw rate",
+                    "Pulse",
+                    "Pulse width",
+                    "Triangle",
+                    "Metalizer",
+                    "Noise",
+                    "Env to width",
+                    "Env to metal",
+                ],
+            },
+            Block {
+                title: "Sub",
+                display: Display::None,
+                params: &["Sub", "Sub octave", "Sub wave"],
+            },
+            Block {
+                title: "Filter 1",
+                display: Display::None,
+                params: &[
+                    "Filter mode",
+                    "Cutoff",
+                    "Resonance",
+                    "Drive",
+                    "Brute factor",
+                    "Key track",
+                    "Env amount",
+                    "Velocity to cutoff",
+                    "Pressure to cutoff",
+                ],
+            },
+            Block {
                 title: "Filter 2",
-                display: Display::Filter {
-                    kind: "Filter 2 type",
-                    slope: None,
-                    cutoff: "Filter 2 cutoff",
-                    resonance: "Filter 2 resonance",
-                    envelope: Some(("Filter 2 env", FILTER_ENV)),
-                },
+                display: Display::None,
                 params: &["Filter 2 *", "Filter routing", "Filter balance"],
-            }],
-        },
-        Page {
-            name: "Env",
-            blocks: &[Block {
+            },
+            Block {
+                title: "Filter env",
+                display: Display::None,
+                params: &FILTER_ENV,
+            },
+            Block {
                 title: "Amp",
-                display: Display::Envelope(AMP),
+                display: Display::None,
                 params: &[
                     "Amp attack",
                     "Amp decay",
@@ -356,82 +335,63 @@ const MONO: SynthLayout = SynthLayout {
                     "Velocity to amp",
                     "Volume",
                 ],
-            }],
-        },
-        Page {
-            name: "LFO",
-            blocks: &[
-                Block {
-                    title: "LFO 1",
-                    display: Display::Lfo {
-                        shape: Some("LFO 1 shape"),
-                        rate: "LFO 1 rate",
-                        sync: Some("LFO 1 sync"),
-                    },
-                    params: &[
-                        "LFO 1 shape",
-                        "LFO 1 rate",
-                        "LFO 1 sync",
-                        "LFO 1 to pitch",
-                        "LFO 1 to width",
-                        "LFO 1 to metal",
-                        "LFO 1 to cutoff",
-                        "LFO 1 to amp",
-                    ],
+            },
+            Block {
+                title: "LFO 1",
+                display: Display::Lfo {
+                    shape: Some("LFO 1 shape"),
+                    rate: "LFO 1 rate",
+                    sync: Some("LFO 1 sync"),
                 },
-                Block {
-                    title: "LFO 2",
-                    display: Display::Lfo {
-                        shape: Some("LFO 2 shape"),
-                        rate: "LFO 2 rate",
-                        sync: Some("LFO 2 sync"),
-                    },
-                    params: &[
-                        "LFO 2 shape",
-                        "LFO 2 rate",
-                        "LFO 2 sync",
-                        "Vibrato",
-                        "Wheel to vibrato",
-                    ],
+                params: &[
+                    "LFO 1 shape",
+                    "LFO 1 rate",
+                    "LFO 1 sync",
+                    "LFO 1 to pitch",
+                    "LFO 1 to width",
+                    "LFO 1 to metal",
+                    "LFO 1 to cutoff",
+                    "LFO 1 to amp",
+                ],
+            },
+            Block {
+                title: "LFO 2",
+                display: Display::Lfo {
+                    shape: Some("LFO 2 shape"),
+                    rate: "LFO 2 rate",
+                    sync: Some("LFO 2 sync"),
                 },
-            ],
-        },
-        Page {
-            name: "Voice",
-            blocks: &[
-                Block {
-                    title: "Voice",
-                    display: Display::None,
-                    params: &[
-                        "Note priority",
-                        "Legato",
-                        "Glide",
-                        "Bend range",
-                        "Pressure to cutoff",
-                    ],
-                },
-                Block {
-                    title: "Arp",
-                    display: Display::None,
-                    params: &[
-                        "Arp mode",
-                        "Arp rate",
-                        "Arp octaves",
-                        "Arp swing",
-                        "Arp gate",
-                    ],
-                },
-            ],
-        },
-        Page {
-            name: "Seq",
-            blocks: &[Block {
-                title: "Note sequencer",
+                params: &[
+                    "LFO 2 shape",
+                    "LFO 2 rate",
+                    "LFO 2 sync",
+                    "Vibrato",
+                    "Wheel to vibrato",
+                ],
+            },
+            Block {
+                title: "Voice",
+                display: Display::None,
+                params: &["Note priority", "Legato", "Glide", "Bend range"],
+            },
+            Block {
+                title: "Arp",
+                display: Display::None,
+                params: &[
+                    "Arp mode",
+                    "Arp rate",
+                    "Arp octaves",
+                    "Arp swing",
+                    "Arp gate",
+                ],
+            },
+            Block {
+                title: "Seq",
                 display: Display::Sequencer,
                 params: &["Sequencer", "Seq hold", "Seq accent", "Seq slide"],
-            }],
-        },
-    ],
+            },
+        ],
+    }],
 };
 
 /// The layout of Sketch: one page (its skin has no tabs) with all blocks in one row.
@@ -487,43 +447,9 @@ const SKETCH: SynthLayout = SynthLayout {
     }],
 };
 
-/// The page of FM6 operator `$n`: its envelope, scaling, level and
-/// frequency, then its wave. The block title is the start of the parameter
-/// names, so the knobs show the rest (`Rate 1` for `Op 1 rate 1`).
-macro_rules! fm6_operator {
-    ($n:literal) => {
-        Page {
-            name: concat!("Op ", $n),
-            blocks: &[
-                Block {
-                    title: concat!("Op ", $n),
-                    display: Display::None,
-                    params: &[
-                        concat!("Op ", $n, " rate *"),
-                        concat!("Op ", $n, " level *"),
-                        concat!("Op ", $n, " break point"),
-                        concat!("Op ", $n, " left *"),
-                        concat!("Op ", $n, " right *"),
-                        concat!("Op ", $n, " amp mod sens"),
-                        concat!("Op ", $n, " velocity sens"),
-                        concat!("Op ", $n, " output level"),
-                        concat!("Op ", $n, " mode"),
-                        concat!("Op ", $n, " coarse"),
-                        concat!("Op ", $n, " fine"),
-                        concat!("Op ", $n, " detune"),
-                    ],
-                },
-                Block {
-                    title: "Wave",
-                    display: Display::None,
-                    params: &[concat!("Op ", $n, " wave"), concat!("Op ", $n, " shape")],
-                },
-            ],
-        }
-    };
-}
-
-/// The layout of FM6: a page for each operator and the global page.
+/// The layout of FM6. The home page is the routing with the knobs of the
+/// selected operator: `#` in a name is the number of the selected operator
+/// (see [`super::synth_hero::operator`]).
 const FM6: SynthLayout = SynthLayout {
     pages: &[
         Page {
@@ -539,67 +465,100 @@ const FM6: SynthLayout = SynthLayout {
                     display: Display::None,
                     params: &["Routing", "Algorithm", "Feedback"],
                 },
+                Block {
+                    title: "Op #",
+                    display: Display::FmOperator,
+                    params: &[
+                        "Op # mode",
+                        "Op # coarse",
+                        "Op # fine",
+                        "Op # detune",
+                        "Op # velocity sens",
+                        "Op # amp mod sens",
+                    ],
+                },
+            ],
+        },
+        Page {
+            name: "Ops",
+            blocks: &[
+                Block {
+                    title: "Op # envelope",
+                    display: Display::FmOperator,
+                    params: &["Op # rate *", "Op # level *"],
+                },
+                Block {
+                    title: "Op # keyboard scaling",
+                    display: Display::None,
+                    params: &["Op # break point", "Op # left *", "Op # right *"],
+                },
+                Block {
+                    title: "Op # wave",
+                    display: Display::None,
+                    params: &["Op # wave", "Op # shape"],
+                },
             ],
         },
         Page {
             name: "Global",
-            blocks: &[
-                Block {
-                    title: "LFO",
-                    display: Display::Lfo {
-                        shape: Some("LFO wave"),
-                        rate: "LFO speed",
-                        sync: None,
-                    },
-                    params: &[
-                        "LFO wave",
-                        "LFO speed",
-                        "LFO delay",
-                        "LFO pitch depth",
-                        "LFO amp depth",
-                        "LFO key sync",
-                        "Pitch mod sens",
-                    ],
-                },
-                Block {
-                    title: "Voice",
-                    display: Display::None,
-                    params: &[
-                        "Voice mode",
-                        "Osc key sync",
-                        "Transpose",
-                        "Glide",
-                        "Bend range",
-                        "Wheel to pitch",
-                        "Wheel to amp",
-                        "Output",
-                        "Volume",
-                    ],
-                },
-            ],
+            blocks: &[Block {
+                title: "Voice",
+                display: Display::None,
+                params: &[
+                    "Voice mode",
+                    "Osc key sync",
+                    "Transpose",
+                    "Glide",
+                    "Bend range",
+                    "Wheel to pitch",
+                    "Wheel to amp",
+                    "Output",
+                    "Volume",
+                ],
+            }],
         },
         Page {
-            name: "Pitch env",
+            name: "LFO",
+            blocks: &[Block {
+                title: "LFO",
+                display: Display::Lfo {
+                    shape: Some("LFO wave"),
+                    rate: "LFO speed",
+                    sync: None,
+                },
+                params: &[
+                    "LFO wave",
+                    "LFO speed",
+                    "LFO delay",
+                    "LFO pitch depth",
+                    "LFO amp depth",
+                    "LFO key sync",
+                    "Pitch mod sens",
+                ],
+            }],
+        },
+        Page {
+            name: "Pitch",
             blocks: &[Block {
                 title: "Pitch envelope",
                 display: Display::None,
                 params: &["Pitch rate *", "Pitch level *"],
             }],
         },
-        fm6_operator!(1),
-        fm6_operator!(2),
-        fm6_operator!(3),
-        fm6_operator!(4),
-        fm6_operator!(5),
-        fm6_operator!(6),
-        fm6_operator!(7),
-        fm6_operator!(8),
     ],
 };
 
 /// The layout of Workstation.
 const WORKSTATION: SynthLayout = SynthLayout {
     pages: &[
+        Page {
+            name: "Program",
+            blocks: &[Block {
+                title: "Programs, zones and parts",
+                display: Display::Rompler,
+                params: &[],
+            }],
+        },
         Page {
             name: "Osc",
             blocks: &[
@@ -636,14 +595,6 @@ const WORKSTATION: SynthLayout = SynthLayout {
                     ],
                 },
             ],
-        },
-        Page {
-            name: "Zones",
-            blocks: &[Block {
-                title: "Sample zones",
-                display: Display::Zones,
-                params: &[],
-            }],
         },
         Page {
             name: "Filter",
@@ -819,11 +770,18 @@ mod tests {
     /// Check that `layout` names each parameter of `params` one time and
     /// that each name matches a parameter (see [`matches`]).
     fn assert_complete(layout: &SynthLayout, params: &[ParamSpec], synth: &str) {
-        let names: Vec<&str> = layout
+        // `#` stands for each FM6 operator.
+        let names: Vec<String> = layout
             .pages
             .iter()
             .flat_map(|page| page.blocks)
-            .flat_map(|block| block.params.iter().chain(block.display.params()).copied())
+            .flat_map(|block| block.params.iter().chain(block.display.params()))
+            .flat_map(|name| match name.contains('#') {
+                true => (1..=8)
+                    .map(|op| name.replace('#', &op.to_string()))
+                    .collect(),
+                false => vec![(*name).to_owned()],
+            })
             .collect();
         for spec in params {
             let count = names.iter().filter(|n| matches(n, spec.name)).count();
@@ -831,7 +789,7 @@ mod tests {
         }
         for name in names {
             assert!(
-                params.iter().any(|spec| matches(name, spec.name)),
+                params.iter().any(|spec| matches(&name, spec.name)),
                 "{synth}: no parameter {name}"
             );
         }

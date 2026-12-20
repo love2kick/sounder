@@ -1053,6 +1053,55 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### W-051 to W-054 The home views of the synths
+
+Source: phase 114.
+
+Done by: automatic in part. The window tests `supernova_opens_on_the_unison_spread`
+(W-051), `mono_opens_on_one_page_with_switches_and_the_sequencer` (W-052),
+`fm6_opens_on_the_routing_with_the_selected_operator` (W-053) and
+`workstation_opens_on_the_rompler` (W-054) check that each home view shows, that a
+click in it changes a value, and that the Mod page and the preset header work. A
+person checks the look and the use.
+
+1. Open a 1400 × 860 window. Add a MIDI track with Supernova, one with Mono, one with
+   FM6 and one with Workstation. Open the Devices tab of each.
+2. Supernova: drag in the unison spread.
+3. Mono: click a switch (for example "On" of Legato). Click a step box of the
+   sequencer row. Click "SEQ ▸".
+4. FM6: click an operator box in the graph, then the number 5.
+5. Workstation: click a preset in the program list. Drag the level bar of T2.
+6. Do steps 2 to 5 again in the light theme.
+
+Expected:
+- Step 2: the lines spread and grow with the pointer. The knobs "Control 1" and
+  "Control 2" turn.
+- Step 3: the switch lights. The box changes between a note and a rest. The full
+  sequencer opens, "SEQ ▾" folds it again.
+- Step 4: the box has a frame, the readout shows "OP n", the knobs of the page change
+  that operator.
+- Step 5: the LCD shows the preset name. The bar of T2 follows the pointer.
+- Step 6: all texts and lines are easy to read.
+
+Result: date ____ · pass / fail · note ____
+
+### W-055 The full track name in the Session header
+
+Source: phase 113 note (the names got "…").
+
+Done by: automatic in part (`the_session_header_shows_the_full_track_name`). A person
+checks the look.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` in a 1400 × 860 window.
+2. Look at the Session track headers.
+
+Expected:
+- Step 2: the first line shows the track number and the name without "…" for a name
+  of about 10 letters. The second line shows the instrument, the badge, and on a
+  MIDI track the arm button and the activity mark.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### W-034 View tabs like a web browser

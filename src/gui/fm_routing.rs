@@ -25,7 +25,7 @@ use crate::gui::info::Hint;
 const CELL: f32 = 15.0;
 
 /// The size of the graph picture in points.
-const GRAPH: [f32; 2] = [170.0, 150.0];
+const GRAPH: [f32; 2] = [140.0, 150.0];
 
 /// The size of an operator box of the graph in points.
 const BOX: f32 = 16.0;
@@ -68,7 +68,7 @@ fn shown(value: &dyn Fn(usize) -> f32) -> Shown {
 pub fn show(ui: &mut Ui, track: TrackId, value: &dyn Fn(usize) -> f32, actions: &mut Vec<Action>) {
     let shown = shown(value);
     ui.horizontal_top(|ui| {
-        graph(ui, &shown);
+        graph(ui, track, &shown);
         ui.vertical(|ui| {
             if !shown.matrix
                 && ui
@@ -112,10 +112,12 @@ fn rows(shown: &Shown) -> [Option<usize>; OPERATORS] {
     rows
 }
 
-/// Draw the graph of the operators.
-fn graph(ui: &mut Ui, shown: &Shown) {
-    let (rect, response) = ui.allocate_exact_size(vec2(GRAPH[0], GRAPH[1]), Sense::hover());
-    response.hint("The operators: the carriers in the bottom row, each modulator above the operators it modulates. A loop is the feedback. The line width follows the level.");
+/// Draw the graph of the operators. A click on an operator selects it (see
+/// [`super::synth_hero::operator`]): its box has a frame.
+fn graph(ui: &mut Ui, track: TrackId, shown: &Shown) {
+    let (rect, response) = ui.allocate_exact_size(vec2(GRAPH[0], GRAPH[1]), Sense::click());
+    let response = response.hint("The operators: the carriers in the bottom row, each modulator above the operators it modulates. A loop is the feedback. The line width follows the level. Click an operator to show its knobs.");
+    let selected = super::synth_hero::operator(ui.ctx(), track) - 1;
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
     painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
@@ -166,13 +168,33 @@ fn graph(ui: &mut Ui, shown: &Shown) {
         };
         let square = Rect::from_center_size(at, vec2(BOX, BOX));
         painter.rect_filled(square, 2.0, fill);
+        if op == selected {
+            painter.rect_stroke(
+                square.expand(2.0),
+                3.0,
+                Stroke::new(1.5, visuals.strong_text_color()),
+                egui::StrokeKind::Outside,
+            );
+        }
         painter.text(
             at,
             Align2::CENTER_CENTER,
             (op + 1).to_string(),
-            FontId::proportional(10.0),
+            FontId::monospace(10.0),
             visuals.strong_text_color(),
         );
+    }
+    if let Some(pointer) = response
+        .interact_pointer_pos()
+        .filter(|_| response.clicked())
+    {
+        let hit = places
+            .iter()
+            .enumerate()
+            .find_map(|(op, place)| place.filter(|at| at.distance(pointer) <= BOX).map(|_| op));
+        if let Some(op) = hit {
+            super::synth_hero::set_operator(ui.ctx(), track, op + 1);
+        }
     }
 }
 

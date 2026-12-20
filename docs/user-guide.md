@@ -1857,8 +1857,8 @@ change. The skin has a color for the dark theme and one for the light theme.
 | Synth | Accent | Knobs | Other |
 |-------|--------|-------|-------|
 | Synth | Steel blue | Ring (an arc around the dial) | Tabs in module groups, the signal path |
-| Supernova | Violet | Ring | A line in the accent color along the top of the panel |
-| Mono | Amber on a warm panel | Cap (a filled dial with a pointer, the name under it) | Values in monospace, smaller knobs, a frame around each block |
+| Supernova | Violet | Ring, larger hero knobs | A gradient line along the top of the panel, tabs in capitals |
+| Mono | Amber on a warm panel | Cap (a filled dial with a pointer, the name under it) | One page, values in monospace, smaller knobs, a frame around each block, switches |
 | FM6 | Teal on a navy panel | Slim (a thin arc and a large value) | Values in monospace |
 | Workstation | Cyan | Ring, smaller | |
 | Sketch | Lime | Slim, smaller | One page, a compact header |
@@ -1873,6 +1873,47 @@ and no "Mutate".
 The displays draw again only while a voice sounds or the transport plays.
 The voice dots come from the notes of the track: they are exact to about 30
 ms.
+
+#### The home view of each synth
+
+Four synths open on a home view of their own. All parameters stay on a page
+or on the home view.
+
+- **Supernova**: the Osc page shows the unison spread. Each line is one saw
+  of one unison voice. The distance from the middle is the detune, the
+  height of the side lines is the mix of the side saws. Click or drag in the
+  spread to set the detune and the mix. The knobs at the right of the spread
+  are larger: the wave, "Control 1", "Control 2", "Unison" and "Unison
+  detune". The tabs show their names in capitals, and a gradient line runs
+  along the top of the panel.
+- **Mono**: one page without tabs, like a hardware synth. The modules are in
+  the order of the signal: Osc, Sub, Filter 1, Filter 2, Filter env, Amp,
+  LFO 1, LFO 2, Voice, Arp and Seq. In a narrow panel the module row
+  scrolls sideways. A step parameter with 4 or fewer steps (for example
+  "Legato" or "Sub wave") shows its steps as switches: click a switch. The
+  row under the modules is the note sequencer: a box for each step. Click a
+  box to change the step between a note and a rest. Click "SEQ ▸" to open
+  the full sequencer (the note, the length, the velocity, slide and
+  accent). A high panel shows the full sequencer under the modules. "Mod ▸"
+  at the right end opens the Mod page, "◂ Panel" goes back.
+- **FM6**: the Routing page is the home page: the operator graph, the
+  matrix, the knobs of the selected operator and the output levels of the 8
+  operators as bars. Click an operator in the graph or its number (1 to 8)
+  to select it. The line under the numbers shows the frequency ratio and the
+  level of the selected operator. The page "Ops" shows the envelope and the
+  keyboard scaling of the selected operator. The other pages are "Global",
+  "LFO", "Pitch" and "Mod".
+- **Workstation**: an LCD strip under the header shows the preset, the mode
+  (program or combi with the parts that play), the number of sample zones
+  and the voices that sound. The home page "Program" shows the program list
+  at the left (click "PROG" or "COMBI", then click a preset to load it), the
+  zone map in the middle and the part strips T1 to T8 at the right. Click or
+  drag a part strip to set the level of the part, or its lower bar to set the
+  pan. The bar at the bottom shows the key range of the part. The "Combi"
+  pages change all part settings.
+
+Sketch shows one page with a compact header and the "Mod ▸" button. Synth,
+Synth (classic) and Sounder Patch keep their pages.
 
 #### The Mod kit (routes without slots)
 
@@ -3015,7 +3056,9 @@ also when the name is too long for the header:
 | AU | An audio track |
 | GR | A group track |
 
-In the Session view the badge is at the end of the instrument line.
+In the Session view the track name has the full width of the header. The
+line under it has the instrument, the badge, and on a MIDI track the arm
+button (●) and the MIDI activity mark.
 
 Point at the instrument (or at the Arrangement header) to see the full
 instrument name and the preset.
