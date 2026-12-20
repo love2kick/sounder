@@ -17,13 +17,29 @@ use crate::library::{
 /// The version of the patch format that this build writes.
 ///
 /// 1. The first version.
-pub const FORMAT_VERSION: u32 = 1;
+/// 2. The panel ([`Patch::panel`]).
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The largest number of voices of an instrument patch.
 pub const MAX_VOICES: u8 = 32;
 
 /// The largest number of modules in one graph.
 pub const MAX_MODULES: usize = 4_096;
+
+/// The width of a module box in the graph editor in points.
+pub const BOX_WIDTH: f32 = 136.0;
+
+/// The height of the title row of a module box in points.
+pub const BOX_TITLE: f32 = 18.0;
+
+/// The height of one port row of a module box in points.
+pub const PORT_ROW: f32 = 14.0;
+
+/// The space between two columns of [`Graph::arrange`] in points.
+const COLUMN_GAP: f32 = 56.0;
+
+/// The space between two boxes in a column of [`Graph::arrange`] in points.
+const ROW_GAP: f32 = 14.0;
 
 /// The ID of a module. IDs start at 1 and are unique in their graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -358,6 +374,13 @@ impl Module {
         (value.round().max(1.0) as usize - 1).min(KNOBS - 1)
     }
 
+    /// The height of the box of the module in the graph editor in points:
+    /// the title and one row for each port of the longer side.
+    pub fn box_height(&self) -> f32 {
+        let ports = self.inputs().len().max(self.outputs().len()).max(1);
+        BOX_TITLE + PORT_ROW * ports as f32 + 4.0
+    }
+
     /// Give the index of a parameter by its name (any case) or number (from 1).
     pub fn param_index(&self, name: &str) -> Option<usize> {
         let specs = self.param_specs();
@@ -380,6 +403,44 @@ impl Module {
         let value = specs[index].clamp(value);
         self.params[index] = value;
         Ok(value)
+    }
+
+    /// Set a parameter by its name or number to a number, or to a step by
+    /// its name (any case) for a stepped parameter, for example `Wave` to `square`.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the module has no such parameter, or the text is
+    /// not a number or a step of the parameter.
+    pub fn set_param_text(&mut self, path: &str, name: &str, text: &str) -> Result<f32, EditError> {
+        let text = text.trim();
+        let value = match text.parse::<f32>() {
+            Ok(value) => value,
+            Err(_) => {
+                let specs = self.param_specs();
+                let spec = self
+                    .param_index(name)
+                    .and_then(|index| specs.get(index))
+                    .ok_or_else(|| EditError::NoPort {
+                        module: path.to_owned(),
+                        what: "parameter",
+                        name: name.to_owned(),
+                    })?;
+                let step = spec.steps.iter().position(|s| s.eq_ignore_ascii_case(text));
+                step.ok_or_else(|| {
+                    let steps = if spec.steps.is_empty() {
+                        "a number".to_owned()
+                    } else {
+                        format!("a number or one of: {}", spec.steps.join(", "))
+                    };
+                    EditError::Invalid(format!(
+                        "`{text}` is not a value of {}. Type {steps}.",
+                        spec.name
+                    ))
+                })? as f32
+            }
+        };
+        self.set_param(path, name, value)
     }
 
     /// Give the parameter list the length of `specs`: missing values get their defaults.
@@ -420,6 +481,29 @@ impl Module {
         self.params = values;
         Ok(())
     }
+}
+
+/// Give the column of module `index` for [`Graph::arrange`]: one after its
+/// furthest source. A source on the path of the search (a loop) does not count.
+fn longest_path(
+    index: usize,
+    sources: &[Vec<usize>],
+    depth: &mut [Option<usize>],
+    visiting: &mut [bool],
+) -> usize {
+    if let Some(known) = depth[index] {
+        return known;
+    }
+    visiting[index] = true;
+    let mut column = 0;
+    for &source in &sources[index] {
+        if !visiting[source] {
+            column = column.max(longest_path(source, sources, depth, visiting) + 1);
+        }
+    }
+    visiting[index] = false;
+    depth[index] = Some(column);
+    column
 }
 
 /// Find an item by its name (any case) or by its number from 1.
@@ -625,6 +709,119 @@ impl Graph {
         }
     }
 
+    /// Give a graph with the modules `ids` and the cables between them: a
+    /// copy for the clipboard.
+    pub fn extract(&self, ids: &[ModuleId]) -> Graph {
+        Graph {
+            modules: self
+                .modules
+                .iter()
+                .filter(|m| ids.contains(&m.id))
+                .cloned()
+                .collect(),
+            cables: self
+                .cables
+                .iter()
+                .filter(|c| ids.contains(&c.from) && ids.contains(&c.to))
+                .copied()
+                .collect(),
+        }
+    }
+
+    /// Add the modules and the cables of `part` with new IDs, moved by
+    /// `offset` points in the editor, and give the new IDs.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the graph has no room for the modules. Then nothing changes.
+    pub fn paste(&mut self, part: &Graph, offset: (f32, f32)) -> Result<Vec<ModuleId>, EditError> {
+        if self.modules.len() + part.modules.len() > MAX_MODULES {
+            return Err(EditError::Invalid(format!(
+                "A graph has at most {MAX_MODULES} modules."
+            )));
+        }
+        let first = self.next_id().0;
+        let new_id = |old: ModuleId| {
+            part.modules
+                .iter()
+                .position(|m| m.id == old)
+                .map(|index| ModuleId(first + index as u32))
+        };
+        let mut ids = Vec::with_capacity(part.modules.len());
+        for (index, module) in part.modules.iter().enumerate() {
+            let id = ModuleId(first + index as u32);
+            let mut module = module.clone();
+            module.id = id;
+            module.position = (module.position.0 + offset.0, module.position.1 + offset.1);
+            self.modules.push(module);
+            ids.push(id);
+        }
+        for cable in &part.cables {
+            if let (Some(from), Some(to)) = (new_id(cable.from), new_id(cable.to)) {
+                self.cables.push(Cable { from, to, ..*cable });
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Place the modules in columns from left to right in the order of the
+    /// signal: each module goes one column after its furthest source (a
+    /// loop does not count), a module without sources one column before its
+    /// first target. In a column, a module goes near the middle of its sources.
+    pub fn arrange(&mut self) {
+        let count = self.modules.len();
+        let index_of = |id: ModuleId| self.modules.iter().position(|m| m.id == id);
+        let mut sources: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut targets: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for cable in &self.cables {
+            if let (Some(from), Some(to)) = (index_of(cable.from), index_of(cable.to))
+                && from != to
+            {
+                sources[to].push(from);
+                targets[from].push(to);
+            }
+        }
+        let mut depth: Vec<Option<usize>> = vec![None; count];
+        let mut visiting = vec![false; count];
+        for index in 0..count {
+            longest_path(index, &sources, &mut depth, &mut visiting);
+        }
+        let mut depth: Vec<usize> = depth.into_iter().map(Option::unwrap_or_default).collect();
+        for index in 0..count {
+            if sources[index].is_empty()
+                && let Some(first) = targets[index].iter().map(|t| depth[*t]).min()
+            {
+                depth[index] = first.saturating_sub(1);
+            }
+        }
+        let columns = depth.iter().max().map_or(0, |d| d + 1);
+        let mut rows: Vec<f32> = vec![0.0; count];
+        for column in 0..columns {
+            let mut members: Vec<usize> = (0..count).filter(|i| depth[*i] == column).collect();
+            let center = |index: &usize| {
+                let placed: Vec<f32> = sources[*index]
+                    .iter()
+                    .filter(|s| depth[**s] < column)
+                    .map(|s| rows[*s])
+                    .collect();
+                if placed.is_empty() {
+                    f32::MAX
+                } else {
+                    placed.iter().sum::<f32>() / placed.len() as f32
+                }
+            };
+            members.sort_by(|a, b| center(a).total_cmp(&center(b)).then(a.cmp(b)));
+            let mut y = 40.0;
+            for index in members {
+                let module = &mut self.modules[index];
+                let x = 40.0 + column as f32 * (BOX_WIDTH + COLUMN_GAP);
+                module.position = (x, y);
+                rows[index] = y;
+                y += module.box_height() + ROW_GAP;
+            }
+        }
+    }
+
     /// The number of modules in the graph and in all sub-patches.
     pub fn module_count(&self) -> usize {
         self.modules
@@ -655,6 +852,10 @@ pub struct Patch {
     pub knobs: Vec<String>,
     /// The modules and the cables.
     pub graph: Graph,
+    /// The items of the panel (version 2 and later). Empty: the window
+    /// shows a knob for each knob module (see [`crate::panel::auto_panel`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panel: Vec<crate::panel::PanelItem>,
 }
 
 fn default_voices() -> u8 {
@@ -675,6 +876,7 @@ impl Patch {
             },
             knobs: Vec::new(),
             graph: Graph::default(),
+            panel: Vec::new(),
         }
     }
 
@@ -750,6 +952,10 @@ mod tests {
         let module = graph.module_mut(osc).unwrap();
         assert_eq!(module.set_param("1", "tune", 99.0), Ok(48.0));
         assert_eq!(module.set_param("1", "Wave", 2.4), Ok(2.0));
+        assert_eq!(module.set_param_text("1", "wave", "SINE"), Ok(3.0));
+        assert_eq!(module.set_param_text("1", "Tune", " -3 "), Ok(-3.0));
+        assert!(module.set_param_text("1", "Wave", "noise").is_err());
+        assert!(module.set_param_text("1", "Tune", "high").is_err());
         assert!(module.set_param("1", "Cutoff", 1.0).is_err());
         assert_eq!(graph.disconnect(out, 0, None), 1);
         graph.remove(osc).unwrap();
@@ -778,6 +984,30 @@ mod tests {
         assert_eq!(graph.module_count(), 3);
         assert_eq!(parse_path("1/2").unwrap(), [ModuleId(1), ModuleId(2)]);
         assert!(parse_path("x").is_err());
+    }
+
+    #[test]
+    fn a_copy_pastes_with_new_ids_and_its_inner_cables() {
+        let mut graph = Graph::default();
+        let osc = graph.add(ModuleKind::Osc).unwrap();
+        let filter = graph.add(ModuleKind::Filter).unwrap();
+        let out = graph.add(ModuleKind::AudioOut).unwrap();
+        graph.connect_named(osc, "Out", filter, "In").unwrap();
+        graph.connect_named(filter, "Out", out, "L").unwrap();
+        let part = graph.extract(&[osc, filter]);
+        assert_eq!((part.modules.len(), part.cables.len()), (2, 1));
+        let ids = graph.paste(&part, (10.0, 20.0)).unwrap();
+        assert_eq!(ids, [ModuleId(4), ModuleId(5)]);
+        assert_eq!(graph.cables.len(), 3);
+        assert!(graph.cables.contains(&Cable {
+            from: ids[0],
+            output: 0,
+            to: ids[1],
+            input: 0,
+        }));
+        let moved = graph.module(ids[0]).unwrap().position;
+        let original = graph.module(osc).unwrap().position;
+        assert_eq!(moved, (original.0 + 10.0, original.1 + 20.0));
     }
 
     #[test]

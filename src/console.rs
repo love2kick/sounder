@@ -354,7 +354,8 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
                       for example `patch 2 connect 1.Pitch 3.Pitch`. More cables into one
                       input add up. A cable loop gets one block of delay.
   patch <OWNER> disconnect <PATH>.<IN> [<PATH>.<OUT>]  Remove the cables into an input.
-  patch <OWNER> set <PATH> <PARAM> <VALUE>  Set a parameter (name or number).
+  patch <OWNER> set <PATH> <PARAM> <VALUE>  Set a parameter (name or number) to a number
+                      or a step name, for example `patch 2 set 3 Wave square`.
   patch <OWNER> code <PATH> \"<CODE>\"  Set the code of a Core module, for example
                       \"in x; out y; state s; s = s + (x - s) * 0.1; y = s;\".
   patch <OWNER> name <PATH> <NAME>  Name a module (a sub-patch port takes the name).
@@ -366,6 +367,17 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
                       (\"factory:Classic subtractive\", \"factory:Dub delay\").
   patch <OWNER> save <FILE>  Save the patch as a .sounderpatch file.
   patch <OWNER> clear  Put an empty patch.
+  patch <OWNER> arrange  Put the modules in columns in the order of the signal.
+  patch <OWNER> panel  Show the items of the panel (the face of the device).
+  patch <OWNER> panel add knob|slider|button <KNOB> [at C,R]  Add a control of panel
+                      knob KNOB (1 to 16) at column C and row R, or at the first free place.
+  patch <OWNER> panel add value|scope <PATH>.<OUT> [at C,R]  Add a display of a module
+                      output, for example `panel add scope 5.1`.
+  patch <OWNER> panel add label \"<TEXT>\" [at C,R]  Add a text.
+  patch <OWNER> panel move <N> <C>,<R> [<W>x<H>]  Move panel item N, and size it.
+  patch <OWNER> panel remove <N>|clear  Remove panel item N, or all items.
+  patch <TRACK> sample <N> <FILE>|clip <CLIP>|clear  Load an audio file or the file of
+                      an audio clip into sample N (1 to 8) for the granular modules.
   synthfx <TRACK>     Show the effect chain of the Synth v2 of a track: the order, the
                       effects that are on and the numbers of their knobs for `param`.
   synthfx <TRACK> order <FX>...  Put these effects first in this order (hyper, distortion,
@@ -2528,8 +2540,8 @@ pub enum PatchCommand {
     Connect(ModulePath, String, ModulePath, String),
     /// Remove the cables into an input port, or only the one from an output port.
     Disconnect(ModulePath, String, Option<(ModulePath, String)>),
-    /// Set a parameter (name or number) of a module.
-    Set(ModulePath, String, f32),
+    /// Set a parameter (name or number) of a module to a number or a step name.
+    Set(ModulePath, String, String),
     /// Set the code of a Core module.
     Code(ModulePath, String),
     /// Set the name of a module.
@@ -2546,6 +2558,85 @@ pub enum PatchCommand {
     Save(PathBuf),
     /// Put an empty patch.
     Clear,
+    /// Put the modules of the top graph in columns in the order of the signal.
+    Arrange,
+    /// Show the items of the panel.
+    PanelShow,
+    /// Add a panel item, at a cell (column, row) or at the first free place.
+    PanelAdd(sounder_patch::panel::PanelItem, Option<(u8, u8)>),
+    /// Move panel item N (from 0) to a cell, with a new size or the same.
+    PanelMove(usize, (u8, u8), Option<(u8, u8)>),
+    /// Remove panel item N (from 0).
+    PanelRemove(usize),
+    /// Remove all panel items: the panel shows a knob for each knob module.
+    PanelClear,
+    /// Load an audio file into sample N (from 0) of an instrument.
+    Sample(usize, PathBuf),
+    /// Load the audio file of a clip into sample N (from 0) of an instrument.
+    SampleClip(usize, sounder_model::ClipId),
+    /// Remove sample N (from 0) of an instrument.
+    SampleClear(usize),
+}
+
+/// Read two numbers with a separator, for example `3,1` or `6x3`.
+fn parse_pair(word: &str, separator: char) -> Result<(u8, u8), String> {
+    let (a, b) = word
+        .split_once(separator)
+        .ok_or_else(|| format!("`{word}` is not two numbers with `{separator}` between them."))?;
+    Ok((parse_number(a)?, parse_number(b)?))
+}
+
+/// Read the words after `patch <OWNER> panel`.
+fn parse_panel(words: &[String]) -> Result<PatchCommand, String> {
+    use sounder_patch::panel::{Control, PanelItem, Source};
+    let message = "Type `panel`, `panel add <CONTROL> <KNOB>|<PATH>.<OUT>|\"<TEXT>\" [at C,R]`, \
+                   `panel move <N> <C>,<R> [<W>x<H>]`, `panel remove <N>` or `panel clear`.";
+    let item_number = |word: &str| -> Result<usize, String> {
+        let number: usize = parse_number(word)?;
+        number
+            .checked_sub(1)
+            .ok_or_else(|| "Panel items start at 1.".to_owned())
+    };
+    Ok(match words {
+        [] => PatchCommand::PanelShow,
+        [add, control, what, rest @ ..] if add == "add" => {
+            let control = Control::parse(control).ok_or_else(|| {
+                format!("`{control}` is not a control. Type knob, slider, button, value, scope or label.")
+            })?;
+            let mut item = PanelItem::new(control);
+            if control.is_parameter() {
+                let knob: usize = parse_number(what)?;
+                if !(1..=sounder_patch::library::KNOBS).contains(&knob) {
+                    return Err(format!("Knobs are 1 to {}.", sounder_patch::library::KNOBS));
+                }
+                item.knob = (knob - 1) as u8;
+            } else if control.is_display() {
+                let (module, output) = what.rsplit_once('.').ok_or_else(|| {
+                    format!("`{what}` is not a module output. Type for example `3.1`.")
+                })?;
+                let output: u8 = parse_number(output)?;
+                item.source = Some(Source {
+                    module: module.to_owned(),
+                    output: output.checked_sub(1).ok_or("Outputs start at 1.")?,
+                });
+            } else {
+                item.text.clone_from(what);
+            }
+            let cell = match rest {
+                [] => None,
+                [at, cell] if at == "at" => Some(parse_pair(cell, ',')?),
+                _ => return Err(message.into()),
+            };
+            PatchCommand::PanelAdd(item, cell)
+        }
+        [move_, number, cell, size @ ..] if move_ == "move" && size.len() <= 1 => {
+            let size = size.first().map(|s| parse_pair(s, 'x')).transpose()?;
+            PatchCommand::PanelMove(item_number(number)?, parse_pair(cell, ',')?, size)
+        }
+        [remove, number] if remove == "remove" => PatchCommand::PanelRemove(item_number(number)?),
+        [clear] if clear == "clear" => PatchCommand::PanelClear,
+        _ => return Err(message.into()),
+    })
 }
 
 /// Read a module path: `5` or `5/2` (module 2 in the sub-patch module 5).
@@ -2570,8 +2661,8 @@ fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
     use crate::controller::PatchOwner;
     use sounder_patch::{ModuleKind, Voicing};
     let message = "Type `patch <TRACK>|<DEVICE>` and a command: show, kinds, add, remove, \
-                   connect, disconnect, set, code, name, voicing, voices, knob, load, save \
-                   or clear. `help` shows them.";
+                   connect, disconnect, set, code, name, voicing, voices, knob, load, save, \
+                   clear, arrange, panel or sample. `help` shows them.";
     let words = quoted_words(rest)?;
     let Some((owner, words)) = words.split_first() else {
         return Err(message.into());
@@ -2621,11 +2712,9 @@ fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
             let from = from.first().map(|f| parse_patch_port(f)).transpose()?;
             PatchCommand::Disconnect(to, input, from)
         }
-        [set, module, param, value] if set == "set" => PatchCommand::Set(
-            parse_module_path(module)?,
-            param.clone(),
-            parse_number(value)?,
-        ),
+        [set, module, param, value] if set == "set" => {
+            PatchCommand::Set(parse_module_path(module)?, param.clone(), value.clone())
+        }
         [code, module, text] if code == "code" => {
             PatchCommand::Code(parse_module_path(module)?, text.clone())
         }
@@ -2656,6 +2745,21 @@ fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
         [load, source] if load == "load" => PatchCommand::Load(source.clone()),
         [save, path] if save == "save" => PatchCommand::Save(PathBuf::from(path)),
         [clear] if clear == "clear" => PatchCommand::Clear,
+        [arrange] if arrange == "arrange" => PatchCommand::Arrange,
+        [panel, rest @ ..] if panel == "panel" => parse_panel(rest)?,
+        [sample, number, rest @ ..] if sample == "sample" => {
+            let number: usize = parse_number(number)?;
+            let index = number
+                .checked_sub(1)
+                .filter(|i| *i < sounder_patch::library::SAMPLES)
+                .ok_or_else(|| format!("Samples are 1 to {}.", sounder_patch::library::SAMPLES))?;
+            match rest {
+                [clear] if clear == "clear" => PatchCommand::SampleClear(index),
+                [clip, id] if clip == "clip" => PatchCommand::SampleClip(index, parse_clip(id)?),
+                [path] => PatchCommand::Sample(index, PathBuf::from(path)),
+                _ => return Err(message.into()),
+            }
+        }
         _ => return Err(message.into()),
     };
     Ok(ConsoleCommand::Patch(owner, command))

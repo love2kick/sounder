@@ -603,6 +603,12 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, tab: ViewTab, color: Color32)
         ViewTab::Agent => {
             painter.circle_filled(rect.center(), rect.width() * 0.4, super::agents::MARK_COLOR);
         }
+        ViewTab::Patch(_) => {
+            // Two modules and a cable between them.
+            block(0.0, 1.0, 4.5, 5.0);
+            block(7.5, 7.0, 12.0, 11.0);
+            painter.line_segment([at(4.5, 3.0), at(7.5, 9.0)], stroke);
+        }
     }
 }
 
@@ -623,6 +629,7 @@ pub fn fallback_label(tab: ViewTab) -> &'static str {
         ViewTab::TimelineClip(_) | ViewTab::SlotClip(..) => "✎ Clip",
         ViewTab::Devices(_) => "Devices",
         ViewTab::Agent => "Agent",
+        ViewTab::Patch(_) => "Patch",
     }
 }
 

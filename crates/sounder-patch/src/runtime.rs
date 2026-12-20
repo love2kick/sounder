@@ -21,7 +21,8 @@ mod modules;
 #[cfg(test)]
 mod tests;
 
-pub use device::{PatchEffect, PatchSynth};
+pub use device::{Extras, PatchEffect, PatchSynth};
+pub use modules::Samples;
 
 use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MPE_BEND_RANGE};
 use sounder_core::transport::TransportInfo;
@@ -29,9 +30,12 @@ use sounder_core::transport::TransportInfo;
 use crate::BLOCK;
 use crate::compile::{InputSpec, NodeSpec, Program};
 use crate::core::CoreVm;
-use crate::library::{KNOBS, ModuleKind};
+use crate::library::{KNOBS, ModuleKind, Rate};
 use crate::model::MAX_VOICES;
+use crate::panel::Source;
+use crate::probe::{AUDIO_EVERY, CONTROL_EVERY, MAX_PROBES, Probes};
 use modules::{Dsp, Io};
+use std::sync::Arc;
 
 /// The largest number of inputs of a module.
 const MAX_INPUTS: usize = 8;
@@ -150,7 +154,7 @@ struct Node {
 }
 
 impl Node {
-    fn new(spec: &NodeSpec, voices: usize, rate: f32) -> Self {
+    fn new(spec: &NodeSpec, voices: usize, rate: f32, samples: &Samples) -> Self {
         let instances = if spec.poly { voices } else { 1 };
         // The audio output keeps its two inputs as outputs, for the engine.
         let outputs = if spec.kind == ModuleKind::AudioOut {
@@ -181,7 +185,7 @@ impl Node {
             scratch,
             params: spec.params.clone().into_boxed_slice(),
             dsp: (0..instances)
-                .map(|voice| modules::make(spec, rate, voice))
+                .map(|voice| modules::make(spec, rate, voice, samples))
                 .collect(),
             vm: spec.core.as_ref().map(|p| CoreVm::new(p, rate)),
         }
@@ -227,16 +231,46 @@ pub struct Engine {
     /// The age of the next note.
     next_age: u64,
     quiet_frames: usize,
+    /// The probes of the panel displays, or `None`.
+    probes: Option<Arc<Probes>>,
+    /// The module output of each probe slot.
+    taps: [Option<EngineTap>; MAX_PROBES],
+}
+
+/// A module output that the engine writes into a probe slot.
+#[derive(Debug, Clone, Copy)]
+struct EngineTap {
+    node: usize,
+    port: usize,
+    every: usize,
+    /// The frames to the next point.
+    phase: usize,
+}
+
+/// Give the structure key of an engine: the key of the program, and the
+/// samples if a granular module plays them (a new sample needs a new engine).
+fn engine_key(program: &Program, samples: &Samples) -> u64 {
+    if !program.nodes.iter().any(|n| n.kind == ModuleKind::Grain) {
+        return program.key;
+    }
+    samples
+        .iter()
+        .flatten()
+        .fold(program.key, |key, sample| {
+            (key ^ Arc::as_ptr(sample) as u64).wrapping_mul(0x0100_0000_01b3)
+        })
+        .max(1)
 }
 
 impl Engine {
-    /// Make the engine of `program` at `rate` Hz. Call this on the UI thread.
-    pub fn new(program: &Program, rate: f32) -> Self {
+    /// Make the engine of `program` at `rate` Hz with the samples of the
+    /// instrument. Call this on the UI thread.
+    pub fn new(program: &Program, rate: f32, samples: &Samples) -> Self {
         let voices = program.voices.clamp(1, usize::from(MAX_VOICES));
         let nodes: Box<[Node]> = program
             .nodes
             .iter()
-            .map(|spec| Node::new(spec, voices, rate))
+            .map(|spec| Node::new(spec, voices, rate, samples))
             .collect();
         Self {
             out_nodes: nodes
@@ -254,10 +288,55 @@ impl Engine {
                 input: Box::new([[0.0; BLOCK]; 2]),
             },
             output: Box::new([[0.0; BLOCK]; 2]),
-            key: program.key,
+            key: engine_key(program, samples),
             free_running: program.free_running,
             next_age: 0,
             quiet_frames: (QUIET_SECONDS * rate) as usize,
+            probes: None,
+            taps: [None; MAX_PROBES],
+        }
+    }
+
+    /// Write the module outputs `sources` (in the order of the probe slots)
+    /// of `program`, the program of this engine, into `probes` after each
+    /// block. A source that is not a node (a sub-patch module) stays empty.
+    pub fn set_probes(&mut self, program: &Program, probes: Arc<Probes>, sources: &[Source]) {
+        for (slot, source) in self.taps.iter_mut().zip(sources) {
+            let port = usize::from(source.output);
+            *slot = program
+                .nodes
+                .iter()
+                .position(|n| n.path == source.module)
+                .filter(|node| port < self.nodes[*node].outputs)
+                .map(|node| EngineTap {
+                    node,
+                    port,
+                    every: match program.nodes[node].out_rates.get(port) {
+                        Some(Rate::Audio) => AUDIO_EVERY,
+                        _ => CONTROL_EVERY,
+                    },
+                    phase: 0,
+                });
+        }
+        self.probes = Some(probes);
+    }
+
+    /// Write the outputs of the taps into the probes. A per-voice output
+    /// shows the newest voice that sounds.
+    fn write_probes(&mut self, frames: usize) {
+        let Some(probes) = &self.probes else {
+            return;
+        };
+        let newest = (0..self.ctx.voices.len())
+            .filter(|v| self.ctx.voices[*v].active)
+            .max_by_key(|v| self.ctx.voices[*v].age)
+            .unwrap_or(0);
+        for (slot, tap) in self.taps.iter_mut().enumerate() {
+            let Some(tap) = tap else { continue };
+            let node = &self.nodes[tap.node];
+            let signal = node.out(newest, tap.port);
+            let signal = &signal[..frames.min(signal.len())];
+            probes.write(slot, signal, tap.every, &mut tap.phase);
         }
     }
 
@@ -271,13 +350,17 @@ impl Engine {
         self.free_running
     }
 
-    /// Take the parameter values of `other`, an engine of the same structure. Does not allocate.
-    pub fn take_values(&mut self, other: &Engine) {
+    /// Take the parameter values and the probe taps of `other`, an engine
+    /// of the same structure. Does not allocate: the probes change places,
+    /// so the UI thread frees the old ones with `other`.
+    pub fn take_values(&mut self, other: &mut Engine) {
         for (node, new) in self.nodes.iter_mut().zip(other.nodes.iter()) {
             if node.params.len() == new.params.len() {
                 node.params.copy_from_slice(&new.params);
             }
         }
+        self.taps = other.taps;
+        std::mem::swap(&mut self.probes, &mut other.probes);
     }
 
     /// Take the held notes, the controllers and the knobs of `other`, an
@@ -441,6 +524,7 @@ impl Engine {
             run_node(node, &others, &self.ctx, active, frames, &mut peaks);
         }
         self.mix_output(frames);
+        self.write_probes(frames);
         self.end_block(frames, &peaks);
         let transport = &mut self.ctx.transport;
         if transport.playing {

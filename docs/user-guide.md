@@ -270,6 +270,8 @@ The hover text of a tab shows its keys.
     click "Open the devices as a tab". Or click "Open as a tab" in the title
     row of the detail area while it shows the devices.
   - "Agent": the agent panel. Click "Open as a tab" in the agent panel.
+  - "◇ <track name> patch": the editor of a Sounder Patch. Click "Open as a
+    tab" above the device (see "Sounder Patch").
 - While a clip tab is active, the detail area shows the devices. While a
   device tab is active, the detail area shows the clip editor.
 - A clip tab follows the clip editor: open another clip and the tab shows
@@ -509,6 +511,7 @@ While no row is selected, the line is one line, so the list gets the room.
 | Audio effects | EQ, Compressor, Delay, Reverb, Filter, Utility.                    |
 | Plugins       | The CLAP instruments and effects, with the vendor.                 |
 | Presets       | The factory presets and your presets, in one group for each device. Presets with tags are in one group for each category (the first tag), for example "Synth · Bass". |
+| Patches       | The Sounder Patch instruments and effects (the presets of the two Sounder Patch devices), in groups of the kind and the first tag, for example "Instruments · Keys". The search finds `instrument`, `effect` and the tags. See "Sounder Patch". |
 | Drum kits     | The kit files of Sounder and of your folders.                      |
 | Samples       | The audio and MIDI files of Sounder (the demo).                    |
 | Wavetables    | The factory wavetables of Synth v2, in groups. Double-click or drag one onto a track with Synth v2: oscillator 1 plays it. |
@@ -2331,9 +2334,19 @@ with `addfx <CHANNEL> patchfx` (or the effect menu). A new instrument plays
 the "Init" patch: a saw through a low pass with an envelope. A new effect
 lets its input through.
 
-In this version you edit a patch with the console (or the MCP `console`
-tool). The window shows the 16 knobs of the device. The graph editor and the
-panel editor come in a later version.
+The device panel shows a Sounder Patch with three views. Click the buttons
+above the device:
+
+- **Panel**: the face of the device. It shows the knobs, sliders, buttons
+  and displays of the patch (see "The panel").
+- **Edit panel**: the panel with its grid, to place the controls.
+- **Graph**: the modules and the cables (see "The graph editor").
+
+"Open as a tab" shows the patch in its own tab of the view tab bar (see
+"View tabs"): the editor gets the room of the window. "Save patch…" saves
+the patch with its knob values as a preset with a name and tags (see
+"Patches in the browser"). You can also edit a patch with the console or
+the MCP `console` tool (see "Build a patch in the console").
 
 A patch has:
 
@@ -2352,13 +2365,14 @@ The module kinds:
 | Group | Kinds |
 |-------|-------|
 | In/out | `voice` (pitch, gate, velocity, trigger of a note), `mpe` (pressure, slide, bend of a note), `midi` (pitch bend, mod wheel, pressure, one CC), `in` (the audio input of an effect), `out` (the audio output), `knob`, `const` |
-| Sources | `osc` (saw, square, triangle, sine), `wavetable` (a factory table), `noise` (white, pink and the noise loops of Synth v2) |
+| Sources | `osc` (saw, square, triangle, sine), `operator` (a sine for FM with a pitch ratio, phase modulation and feedback), `wavetable` (a factory table), `noise` (white, pink and the noise loops of Synth v2), `grain` (grains of a sample or of the input) |
 | Filters | `filter` (low pass, band pass, high pass, notch, ladder, diode, Sallen-Key) |
 | Envelopes | `adsr`, `decay` (attack and decay for hits) |
 | Modulation | `lfo`, `clock` (gates at a rate or on the tempo grid), `seq` (16 steps) |
 | Math | `add`, `sub`, `mul`, `scale`, `mix`, `clip`, `curve`, `compare`, `select`, `slew`, `hold` (sample and hold), `tocontrol` |
 | Logic | `gate`, `trigger`, `counter`, `divider`, `logic` (AND, OR, XOR, NOT) |
 | Delays | `delay` (with feedback and a time input) |
+| Spectral | `spectral` (blur, shift, freeze and whisper of the spectrum) |
 | Effects | `reverb`, `echo`, `chorus`, `phaser`, `compressor`, `eq`, `saturator`, `redux` (the Sounder effects, in stereo) |
 | Sub-patches | `subpatch`, `subin`, `subout` |
 | Core | `core` (your own DSP code) |
@@ -2366,6 +2380,27 @@ The module kinds:
 Pitch signals are in semitones (MIDI note numbers: 60 is middle C). The
 cutoff input of a filter adds semitones to the cutoff. Gates and triggers
 are on above 0.
+
+Some modules have inputs that add to a parameter once for each block, so a
+knob module can move them: the feedback of an `operator`, the spray, size
+and density of a `grain`, the blur, shift, whisper and mix of a `spectral`.
+
+- `operator`: the frequency is the pitch times the "Ratio" plus the
+  "Detune" in Hz. The "PM" input moves the phase (in radians): put the
+  output of another operator into it for FM. "Amp" sets the level (an
+  envelope, or the modulation index of a modulator).
+- `grain`: "Source" is "Input" or a sample of the instrument (1 to 8). The
+  grains of a sample play at the note pitch: the sample sounds at its pitch
+  on the "Root" note (60 is C4). An empty sample uses the input: the grains
+  then read the last second of the "In" input, so a patch can make a cloud
+  of an oscillator or, in an effect, of the audio input. The parameters:
+  position in the source, spray (a random offset of the start), size
+  (grain length), density (grains per second), pitch spread, width (the
+  random pan) and scan (the position moves after each trigger).
+- `spectral`: a short-time Fourier transform of 1,024 samples (21 ms at 48
+  kHz of latency). "Blur" smears the spectrum in time, "Shift" moves it in
+  semitones, "Freeze" (or a high "Freeze" input) holds it, "Whisper" gives
+  random phases. "Mix" is the part of the processed signal.
 
 #### Rates and voices
 
@@ -2433,6 +2468,82 @@ Sounder compiles the code to a bytecode. An interpreter runs each
 instruction for a block of frames. The parts with state cells run frame by
 frame.
 
+#### The graph editor
+
+The Graph view shows the modules of the patch as boxes. The inputs of a
+module are on the left edge of its box, the outputs on the right edge.
+
+- **Cables**: drag from an output to an input. A drag from an input takes
+  its last cable off: drop it on another input to move it. Click a cable to
+  select it, Delete removes it. Right-click a cable or an input for more.
+- **Rates and voices**: the color of a cable is its rate (orange: audio,
+  blue: control). A solid line is a signal for each voice, a dashed line one
+  signal for all voices. "≡" on a box tells that the module runs for each
+  voice. The side panel shows the legend.
+- **Errors**: a module or a cable with a compile error is red. Put the
+  pointer on it to read the error. The line above the graph tells "✔ Plays"
+  or the number of errors.
+- **Add modules**: "+ Module" or a right-click on the empty graph gives the
+  module menu by group, with a search field (type, then click, or press
+  Enter for the first match).
+- **Move and select**: drag a box to move it (with the other selected
+  boxes). Drag on the empty graph to select the boxes in a rectangle. Shift
+  adds to the selection. The mouse wheel moves the view. "Arrange" puts the
+  modules in columns in the order of the signal.
+- **Keys** (with the pointer on the graph): Delete removes the selection,
+  Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes at the pointer (also into
+  another patch), Ctrl+D duplicates, Ctrl+A selects all.
+- **Sub-patches**: double-click a sub-patch box (▣) to open it. "↑" and the
+  path above the graph go back up.
+- **Side panel**: a click on a box shows its name, how it runs for the
+  voices ("Auto", "One for all", "Each voice"), its errors and its
+  parameters as knobs (a drag is one undo step). A Core module shows its
+  code in a text box: the error of the text shows while you type, "Apply
+  code" (or Ctrl+Enter) sets it. Without a selection the side panel shows
+  the voices of the instrument, all errors and the legend.
+
+Each change is one undo step.
+
+#### The panel
+
+The panel is the face of the device, like the panel of a hardware synth. It
+is a grid of 24 × 8 cells. The items:
+
+- **Knob**, **slider** and **button**: one of the 16 device parameters ("Knob
+  1" to "Knob 16"). A `knob` module in the graph reads the parameter. MIDI
+  learn, automation and presets work as on any knob. A button is 0 or 1.
+- **Value**: the value of a module output, as a number.
+- **Scope**: the wave of a module output (of the newest voice). The height
+  fits the largest value. An audio signal shows 21 ms, a control signal 1.4
+  s at 48 kHz.
+- **Text**: a label.
+
+A patch without items shows a knob for each `knob` module. In "Edit panel",
+the buttons above the grid add items ("+ Knob", "+ Slider", "+ Button": pick
+the parameter; "+ Value display", "+ Scope": pick the module output). Drag
+an item to move it, drag its corner to size it. Right-click an item to
+change its parameter, its source, its text, the name of its knob, or to
+remove it. Each change is one undo step. A panel has at most 8 displays.
+
+#### Samples of a patch instrument
+
+A `grain` module with the source "Sample N" plays sample N of the
+instrument. The device shows a row for each sample that a grain module
+reads: "Load…" (or drop an audio file on the row of sample 1), "From clip"
+(the audio file of an audio clip of the project) and "✕". The project keeps
+the samples like the samples of the sampler.
+
+#### Patches in the browser
+
+The browser category "Patches" shows the factory and user patches: the
+presets of the Sounder Patch instrument and effect. A group has the kind and
+the first tag ("Instruments · Keys", "Effects · Delay"). The search finds a
+patch by its name and its tags, and by `instrument`, `effect` or `patch`.
+Double-click a patch, or drag it to a track or a device, to load it: on a
+Sounder Patch of the same kind it replaces the patch, else it adds a new
+Sounder Patch. "Save patch…" (or "Save…" in the title of the device) saves
+the patch with a name and tags. The patch keeps the name and the tags.
+
 #### Build a patch in the console
 
 ```
@@ -2449,7 +2560,7 @@ patch 3 connect 2.Out 4.A
 patch 3 connect 3.Out 4.B
 patch 3 connect 4.Out 5.L
 patch 3 connect 4.Out 5.R
-patch 3 set 2 Wave 1             (a square)
+patch 3 set 2 Wave square        (a number or the name of a step)
 patch 3                          (show the modules, the cables and the errors)
 patch 3 save mysynth.sounderpatch
 ```
@@ -2462,24 +2573,52 @@ not compile is silent, and the console shows the errors (for example a cable
 into a control input).
 
 Other commands: `remove`, `disconnect`, `code`, `name`, `voices`, `knob`
-(the name of a knob), `load <FILE>` or `load factory:<NAME>`. See `help`.
+(the name of a knob), `load <FILE>` or `load factory:<NAME>`, `arrange`. See
+`help`. The panel and the samples:
+
+```
+patch 3 panel                      (show the panel items)
+patch 3 panel add knob 1 at 0,0    (a knob of Knob 1 at column 0, row 0)
+patch 3 panel add scope 2.1        (a scope of output 1 of module 2)
+patch 3 panel add label "Bass"     (a text at the first free place)
+patch 3 panel move 2 6,0 6x3       (move item 2 and size it)
+patch 3 panel remove 2             (or `panel clear`)
+patch 3 sample 1 loop.wav          (or `sample 1 clip 4`, `sample 1 clear`)
+```
 
 #### Files, presets and factory patches
 
 - A patch file has the extension `.sounderpatch` (RON text with a format
-  version). A newer version gives an error. An older version loads.
+  version). A newer version gives an error. An older version loads. Version
+  2 adds the panel.
 - The project keeps the patch of each Sounder Patch device (project format
   21). Older projects load as before.
 - A preset of a Sounder Patch keeps the knob values and the patch.
-- Factory patches (also as factory presets): "Classic subtractive" (two
-  detuned saws, a ladder filter with its envelope and key tracking, vibrato
-  on the mod wheel, knobs Cutoff, Resonance, Env amount and Level) and "Dub
-  delay" (an effect: two delay lines in ping-pong with a tone filter and a
-  soft clip in Core code in the feedback loop, knobs Time, Feedback, Tone and
-  Wet).
+- Factory patches (also as factory presets, each with a panel):
+  - "Classic subtractive": two detuned saws, a ladder filter with its
+    envelope and key tracking, vibrato on the mod wheel. Knobs Cutoff,
+    Resonance, Env amount and Level.
+  - "FM keys": an FM electric piano of four operators in two stacks (a body
+    and a tine of ratio 14). Velocity makes it brighter, a chorus widens it.
+    Knobs Brightness, Tine, Feedback and Level.
+  - "Granular cloud": grains of sample 1 at the pitch of each note. Without a
+    sample, the grains read a slow wavetable at C4: the patch plays a pad as
+    it is. A reverb for all voices. Knobs Position, Spray, Size, Density and
+    Level.
+  - "Step drums": hold a key and three 16-step patterns play on the 1/16
+    grid of the song (a free 8 Hz clock while the transport stops): a sine
+    kick with a pitch drop, a snare of noise and a tone, and a hat with
+    accents. Knobs Kick tune, Snare tone, Hat tone and Level.
+  - "Dub delay" (an effect): two delay lines in ping-pong with a tone filter
+    and a soft clip in Core code in the feedback loop. Knobs Time, Feedback,
+    Tone and Wet.
+  - "Spectral smear" (an effect): each side goes through a `spectral`
+    module, then a reverb. Knobs Blur, Shift, Freeze (a button), Whisper and
+    Mix.
 
-Limits of this version: a Sounder Patch instrument cannot be in a chain of
-an instrument rack. The device meter of the instrument shows no level.
+The device meter of a Sounder Patch instrument (and of a rack or a drum
+machine) shows the level of its sound. Limit of this version: a Sounder
+Patch instrument cannot be in a chain of an instrument rack.
 
 ### External instrument
 
@@ -4013,7 +4152,7 @@ MIDI:
 |----------------------------------|-----------------------------------------------------------|
 | `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none) and arm it. `classic` is the classic synth, `patch` a Sounder Patch. |
 | `instrument <TRACK> synth\|classic\|patch\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
-| `patch <TRACK>\|<DEVICE> [COMMAND]` | Show or change the patch of a Sounder Patch instrument or effect: `kinds`, `add`, `remove`, `connect`, `disconnect`, `set`, `code`, `name`, `voicing`, `voices`, `knob`, `load`, `save`, `clear` (see "Sounder Patch"). |
+| `patch <TRACK>\|<DEVICE> [COMMAND]` | Show or change the patch of a Sounder Patch instrument or effect: `kinds`, `add`, `remove`, `connect`, `disconnect`, `set`, `code`, `name`, `voicing`, `voices`, `knob`, `load`, `save`, `clear`, `arrange`, `panel`, `sample` (see "Sounder Patch"). |
 | `convertsynth <TRACK>` | Change the classic synth of a track into the synth with the same settings. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |

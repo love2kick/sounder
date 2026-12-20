@@ -4506,6 +4506,7 @@ dependencies = [
  "assert_no_alloc",
  "criterion",
  "ron",
+ "rustfft",
  "serde",
  "sounder-core",
  "sounder-dsp",

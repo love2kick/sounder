@@ -12,8 +12,10 @@ use std::fmt;
 use std::path::Path;
 
 use sounder_engine::{DeviceId, DeviceKind, InstrumentKind, TrackId};
+use sounder_model::{ClipId, TimelineContent};
 use sounder_patch::Patch;
 use sounder_patch::model::EditError;
+use sounder_plugin::Owner;
 
 use super::Controller;
 
@@ -36,6 +38,72 @@ impl fmt::Display for PatchOwner {
 }
 
 impl Controller {
+    /// Give the patch of `owner`, or `None` if it has none (a new device
+    /// has the default patch of its kind, see [`Self::patch`]). It does not copy.
+    pub fn patch_ref(&self, owner: PatchOwner) -> Option<&Patch> {
+        match owner {
+            PatchOwner::Track(track) => self
+                .project
+                .track(track)?
+                .instrument
+                .as_ref()
+                .filter(|i| i.kind == InstrumentKind::Patch)?
+                .patch
+                .as_deref(),
+            PatchOwner::Device(id) => self
+                .project
+                .device(id)
+                .filter(|d| d.kind == DeviceKind::Patch)?
+                .patch
+                .as_deref(),
+        }
+    }
+
+    /// Give the patch owner of the device of `owner`, or `None` if it is not a Sounder Patch.
+    pub fn patch_owner(&self, owner: Owner) -> Option<PatchOwner> {
+        match owner {
+            Owner::Instrument(track) => self
+                .project
+                .track(track)?
+                .instrument
+                .as_ref()
+                .filter(|i| i.kind == InstrumentKind::Patch)
+                .map(|_| PatchOwner::Track(track)),
+            Owner::Device(id) => self
+                .project
+                .device(id)
+                .filter(|d| d.kind == DeviceKind::Patch)
+                .map(|_| PatchOwner::Device(id)),
+            Owner::Chain(_) => None,
+        }
+    }
+
+    /// Start the load of the audio of clip `clip` (its file) into sample
+    /// `index` (from 0) of the Sounder Patch of `track`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip has no audio file or the track has no Sounder Patch.
+    pub fn load_sample_from_clip(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        clip: ClipId,
+    ) -> Result<(), String> {
+        let (_, timeline) = self
+            .project
+            .clip(clip)
+            .ok_or_else(|| format!("No clip {clip}."))?;
+        if !matches!(timeline.content, TimelineContent::Audio(_)) {
+            return Err(format!("Clip {clip} is not an audio clip."));
+        }
+        let file = timeline
+            .file
+            .clone()
+            .ok_or_else(|| format!("Clip {clip} has no audio file. Save the project first."))?;
+        self.load_sample(track, index, file)
+    }
+
     /// Give the patch of `owner`. A Sounder Patch without a patch gives the
     /// default patch of its kind.
     ///
@@ -103,6 +171,23 @@ impl Controller {
         patch: Patch,
         label: &str,
     ) -> Result<(), String> {
+        self.set_patch_merged(owner, patch, label, None)
+    }
+
+    /// Replace the patch of `owner` like [`Self::set_patch`]. A change with
+    /// the same `merge` key as the last change, soon after it, goes into the
+    /// same undo step (a knob drag in the editor).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the owner has no patch, or the patch is of the other kind.
+    pub fn set_patch_merged(
+        &mut self,
+        owner: PatchOwner,
+        patch: Patch,
+        label: &str,
+        merge: Option<&str>,
+    ) -> Result<(), String> {
         let old = self.patch(owner)?;
         if old.kind != patch.kind {
             return Err(format!(
@@ -115,7 +200,7 @@ impl Controller {
         if old == patch {
             return Ok(());
         }
-        self.checkpoint(label, None);
+        self.checkpoint(label, merge);
         let slot = match owner {
             PatchOwner::Track(track) => self
                 .project

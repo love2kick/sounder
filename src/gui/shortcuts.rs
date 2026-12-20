@@ -474,6 +474,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Put the selected device into a new rack",
     ),
     (
+        "Device panel",
+        "Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D (pointer on a patch graph)",
+        "Remove, select all, copy, cut, paste at the pointer and duplicate the modules of a Sounder Patch",
+    ),
+    (
         "Session, Mixer",
         "Delete",
         "Delete the selected track (click a track header to select it)",

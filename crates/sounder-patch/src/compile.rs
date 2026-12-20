@@ -33,6 +33,77 @@ pub struct CompileError {
     pub lines: Vec<String>,
 }
 
+/// A problem that the compiler finds, with the module and the cable it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The text for people.
+    pub text: String,
+    /// The path of the module, for example `5/2`, or `None` for the patch.
+    pub module: Option<String>,
+    /// The cable, or `None`.
+    pub cable: Option<CablePath>,
+}
+
+impl Problem {
+    /// Make a problem of the patch, not of a module.
+    fn patch(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            module: None,
+            cable: None,
+        }
+    }
+
+    /// Make a problem of the module at `path`.
+    fn module(path: &str, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            module: Some(path.to_owned()),
+            cable: None,
+        }
+    }
+
+    /// Give the problem on `cable` too.
+    fn on(self, cable: CablePath) -> Self {
+        Self {
+            cable: Some(cable),
+            ..self
+        }
+    }
+}
+
+/// A cable by the paths of its modules.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CablePath {
+    /// The path of the source module.
+    pub from: String,
+    /// The output port of the source.
+    pub output: u8,
+    /// The path of the target module.
+    pub to: String,
+    /// The input port of the target.
+    pub input: u8,
+}
+
+/// The signals of the outputs of one module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signals {
+    /// Tells if the module runs once for each voice.
+    pub poly: bool,
+    /// The rate of each output.
+    pub rates: Vec<Rate>,
+}
+
+/// What the compiler knows of a patch, also with errors: for the editor.
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    /// The problems: empty if the patch compiles.
+    pub problems: Vec<Problem>,
+    /// The signals of each module by its path, also of the sub-patch ports.
+    /// A sub-patch module has none: its outputs are the ports inside.
+    pub signals: HashMap<String, Signals>,
+}
+
 /// One signal into an input: an output of an earlier (or, with a delay, a later) node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Source {
@@ -145,7 +216,10 @@ struct SubPorts {
 #[derive(Default)]
 struct Flat {
     nodes: Vec<FlatNode>,
-    errors: Vec<String>,
+    errors: Vec<Problem>,
+    /// The paths of the removed pass-through nodes with their sources (in
+    /// the indices after the removal).
+    throughs: Vec<(String, Vec<(usize, usize)>)>,
 }
 
 impl Flat {
@@ -182,9 +256,12 @@ impl Flat {
                         ports.outputs.resize(port + 1, None);
                     }
                     if ports.outputs[port].is_some() {
-                        self.errors.push(format!(
-                            "Module {prefix}{}: a sub-patch has one output module for each port.",
-                            module.id
+                        let path = format!("{prefix}{}", module.id);
+                        self.errors.push(Problem::module(
+                            &path,
+                            format!(
+                                "Module {path}: a sub-patch has one output module for each port."
+                            ),
                         ));
                     }
                     ports.outputs[port] = Some(index);
@@ -194,6 +271,12 @@ impl Flat {
         }
         for cable in &graph.cables {
             let name = |id: u32| format!("{prefix}{id}");
+            let path = CablePath {
+                from: name(cable.from.0),
+                output: cable.output,
+                to: name(cable.to.0),
+                input: cable.input,
+            };
             let source = if let Some(sub) = subs.get(&cable.from.0) {
                 match sub
                     .outputs
@@ -203,29 +286,33 @@ impl Flat {
                 {
                     Some(node) => (node, 0),
                     None => {
-                        self.errors.push(format!(
-                            "Module {}: the sub-patch has no output {}.",
-                            name(cable.from.0),
-                            cable.output + 1
-                        ));
+                        self.errors.push(
+                            Problem::module(
+                                &path.from,
+                                format!(
+                                    "Module {}: the sub-patch has no output {}.",
+                                    path.from,
+                                    cable.output + 1
+                                ),
+                            )
+                            .on(path),
+                        );
                         continue;
                     }
                 }
             } else if let Some(&node) = places.get(&cable.from.0) {
                 if usize::from(cable.output) >= self.nodes[node].out_rates.len() {
-                    self.errors.push(format!(
-                        "Module {} has no output {}.",
-                        name(cable.from.0),
-                        cable.output + 1
-                    ));
+                    let text = format!("Module {} has no output {}.", path.from, cable.output + 1);
+                    self.errors.push(Problem::module(&path.from, text).on(path));
                     continue;
                 }
                 (node, usize::from(cable.output))
             } else {
-                self.errors.push(format!(
+                let text = format!(
                     "A cable comes from module {}, which does not exist or has errors.",
-                    name(cable.from.0)
-                ));
+                    path.from
+                );
+                self.errors.push(Problem::module(&path.to, text).on(path));
                 continue;
             };
             let targets: Vec<(usize, usize)> = if let Some(sub) = subs.get(&cable.to.0) {
@@ -233,19 +320,17 @@ impl Flat {
                 inputs.map_or_else(Vec::new, |nodes| nodes.iter().map(|n| (*n, 0)).collect())
             } else if let Some(&node) = places.get(&cable.to.0) {
                 if usize::from(cable.input) >= self.nodes[node].inputs.len() {
-                    self.errors.push(format!(
-                        "Module {} has no input {}.",
-                        name(cable.to.0),
-                        cable.input + 1
-                    ));
+                    let text = format!("Module {} has no input {}.", path.to, cable.input + 1);
+                    self.errors.push(Problem::module(&path.to, text).on(path));
                     continue;
                 }
                 vec![(node, usize::from(cable.input))]
             } else {
-                self.errors.push(format!(
+                let text = format!(
                     "A cable goes to module {}, which does not exist or has errors.",
-                    name(cable.to.0)
-                ));
+                    path.to
+                );
+                self.errors.push(Problem::module(&path.from, text).on(path));
                 continue;
             };
             for (node, input) in targets {
@@ -261,8 +346,8 @@ impl Flat {
         let core = match module.core() {
             Ok(program) => program.map(Arc::new),
             Err(error) => {
-                self.errors
-                    .push(format!("Module {path} ({}): {error}", module.title()));
+                let text = format!("Module {path} ({}): {error}", module.title());
+                self.errors.push(Problem::module(&path, text));
                 return None;
             }
         };
@@ -320,8 +405,9 @@ impl Flat {
             }
         }
         if loops {
-            self.errors
-                .push("Sub-patch ports form a loop without a module.".into());
+            self.errors.push(Problem::patch(
+                "Sub-patch ports form a loop without a module.",
+            ));
         }
         let mut new_index = vec![usize::MAX; self.nodes.len()];
         let mut next = 0;
@@ -331,6 +417,22 @@ impl Flat {
                 next += 1;
             }
         }
+        self.throughs = self
+            .nodes
+            .iter()
+            .zip(&throughs)
+            .filter_map(|(node, through)| {
+                let mut sources = Vec::new();
+                for source in through.iter().flatten() {
+                    resolve(*source, &throughs, 0, &mut sources);
+                }
+                let sources = sources
+                    .into_iter()
+                    .map(|(node, port)| (new_index[node], port))
+                    .collect();
+                node.through.then(|| (node.path.clone(), sources))
+            })
+            .collect();
         self.nodes.retain(|n| !n.through);
         for node in &mut self.nodes {
             for input in &mut node.inputs {
@@ -370,15 +472,11 @@ fn resolve(
 /// exist, an audio signal into a control input, per-voice modules in an
 /// effect, a patch without an audio output.
 pub fn compile(patch: &Patch) -> Result<Program, CompileError> {
-    let mut flat = Flat::default();
-    flat.add_graph(&patch.graph, "");
-    flat.remove_throughs();
-    check_kinds(patch.kind, &flat.nodes, &mut flat.errors);
-    let poly = find_voices(patch.kind, &flat.nodes, &mut flat.errors);
-    let rates = find_rates(&flat.nodes);
-    check_rates(&flat.nodes, &rates, &mut flat.errors);
+    let Checked { flat, poly, rates } = check(patch);
     if !flat.errors.is_empty() {
-        return Err(CompileError { lines: flat.errors });
+        return Err(CompileError {
+            lines: flat.errors.into_iter().map(|p| p.text).collect(),
+        });
     }
     let order = run_order(&flat.nodes);
     let mut place = vec![0; order.len()];
@@ -440,44 +538,96 @@ pub fn compile(patch: &Patch) -> Result<Program, CompileError> {
     })
 }
 
+/// The flat graph with its voices and rates.
+struct Checked {
+    flat: Flat,
+    poly: Vec<bool>,
+    rates: Vec<Vec<Rate>>,
+}
+
+/// Flatten the patch and find its voices, its rates and its problems.
+fn check(patch: &Patch) -> Checked {
+    let mut flat = Flat::default();
+    flat.add_graph(&patch.graph, "");
+    flat.remove_throughs();
+    check_kinds(patch.kind, &flat.nodes, &mut flat.errors);
+    let poly = find_voices(patch.kind, &flat.nodes, &mut flat.errors);
+    let rates = find_rates(&flat.nodes);
+    check_rates(&flat.nodes, &rates, &mut flat.errors);
+    Checked { flat, poly, rates }
+}
+
+/// Give what the compiler knows of `patch` for the editor: the problems
+/// with their modules and cables, and the voices and rates of the outputs.
+pub fn analyze(patch: &Patch) -> Analysis {
+    let Checked { flat, poly, rates } = check(patch);
+    let mut signals: HashMap<String, Signals> = flat
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let signals = Signals {
+                poly: poly[index],
+                rates: rates[index].clone(),
+            };
+            (node.path.clone(), signals)
+        })
+        .collect();
+    for (path, sources) in &flat.throughs {
+        let audio = sources
+            .iter()
+            .any(|(node, port)| rates[*node].get(*port) == Some(&Rate::Audio));
+        let signal = Signals {
+            poly: sources.iter().any(|(node, _)| poly[*node]),
+            rates: vec![if audio { Rate::Audio } else { Rate::Control }],
+        };
+        signals.insert(path.clone(), signal);
+    }
+    Analysis {
+        problems: flat.errors,
+        signals,
+    }
+}
+
 /// Check the kinds against the patch kind.
-fn check_kinds(kind: PatchKind, nodes: &[FlatNode], errors: &mut Vec<String>) {
+fn check_kinds(kind: PatchKind, nodes: &[FlatNode], errors: &mut Vec<Problem>) {
     if !nodes.iter().any(|n| n.kind == ModuleKind::AudioOut) {
-        errors.push("The patch has no audio output module (`out`).".into());
+        errors.push(Problem::patch(
+            "The patch has no audio output module (`out`).",
+        ));
     }
     if kind == PatchKind::Effect {
         for node in nodes
             .iter()
             .filter(|n| n.kind.voice_mode() == VoiceMode::Poly)
         {
-            errors.push(format!(
+            let text = format!(
                 "Module {} ({}): an effect patch has no voices.",
                 node.path,
                 node.kind.name()
-            ));
+            );
+            errors.push(Problem::module(&node.path, text));
         }
     }
 }
 
 /// Find the nodes that run once for each voice.
-fn find_voices(kind: PatchKind, nodes: &[FlatNode], errors: &mut Vec<String>) -> Vec<bool> {
+fn find_voices(kind: PatchKind, nodes: &[FlatNode], errors: &mut Vec<Problem>) -> Vec<bool> {
     let mut poly: Vec<bool> = nodes
         .iter()
         .map(|n| match (n.kind.voice_mode(), n.voicing) {
             (VoiceMode::Mono, Voicing::Poly) => {
-                errors.push(format!(
+                let text = format!(
                     "Module {} ({}) runs once for all voices.",
                     n.path,
                     n.kind.name()
-                ));
+                );
+                errors.push(Problem::module(&n.path, text));
                 false
             }
             (VoiceMode::Poly, Voicing::Mono) => {
-                errors.push(format!(
-                    "Module {} ({}) runs for each voice.",
-                    n.path,
-                    n.kind.name()
-                ));
+                let text = format!("Module {} ({}) runs for each voice.", n.path, n.kind.name());
+                errors.push(Problem::module(&n.path, text));
                 true
             }
             (VoiceMode::Poly, _) | (VoiceMode::Auto, Voicing::Poly) => true,
@@ -545,7 +695,7 @@ fn find_rates(nodes: &[FlatNode]) -> Vec<Vec<Rate>> {
 }
 
 /// Check that no audio signal goes into a control input.
-fn check_rates(nodes: &[FlatNode], rates: &[Vec<Rate>], errors: &mut Vec<String>) {
+fn check_rates(nodes: &[FlatNode], rates: &[Vec<Rate>], errors: &mut Vec<Problem>) {
     for node in nodes {
         for (input, sources) in node.inputs.iter().enumerate() {
             if node.in_rates[input] != Rate::Control {
@@ -553,7 +703,7 @@ fn check_rates(nodes: &[FlatNode], rates: &[Vec<Rate>], errors: &mut Vec<String>
             }
             for (from, port) in sources {
                 if rates[*from].get(*port) == Some(&Rate::Audio) {
-                    errors.push(format!(
+                    let text = format!(
                         "Module {} ({}): the audio output {} of module {} goes into the control \
                          input {}. Put a `tocontrol` module between them.",
                         node.path,
@@ -561,7 +711,14 @@ fn check_rates(nodes: &[FlatNode], rates: &[Vec<Rate>], errors: &mut Vec<String>
                         port + 1,
                         nodes[*from].path,
                         input + 1
-                    ));
+                    );
+                    let cable = CablePath {
+                        from: nodes[*from].path.clone(),
+                        output: *port as u8,
+                        to: node.path.clone(),
+                        input: input as u8,
+                    };
+                    errors.push(Problem::module(&node.path, text).on(cable));
                 }
             }
         }

@@ -363,6 +363,8 @@ pub struct Knobs<'a, L, A> {
     target: &'a ParamTarget<L, A>,
     extra_menu: Option<ExtraMenu<'a>>,
     kit: Option<&'a super::mod_kit::KitView<'a>>,
+    /// The names that replace the parameter names (a Sounder Patch names its knobs).
+    names: Option<&'a [String]>,
 }
 
 impl<'a, L, A> Knobs<'a, L, A>
@@ -386,7 +388,14 @@ where
             target,
             extra_menu: None,
             kit: None,
+            names: None,
         }
+    }
+
+    /// Show `names` (one for each parameter, from the first) instead of the parameter names.
+    pub fn with_names(mut self, names: &'a [String]) -> Self {
+        self.names = Some(names);
+        self
     }
 
     /// Show the rings of the Mod kit routes on the knobs, take dropped
@@ -510,7 +519,10 @@ where
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
-        let name = short_name(info.name, section);
+        let name = match self.names.and_then(|names| names.get(index)) {
+            Some(name) => std::borrow::Cow::Borrowed(name.as_str()),
+            None => short_name(info.name, section),
+        };
         let mut mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
         if ceiling_is_true_peak(self.infos, self.values, index) {
             // The limiter in the true-peak mode: the ceiling is a true peak.

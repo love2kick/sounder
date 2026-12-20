@@ -84,3 +84,42 @@ fn the_patch_engine_and_the_swap_run_without_allocation() {
     });
     assert!(out.iter().all(|f| f.0.is_finite()));
 }
+
+#[test]
+fn the_new_factory_patches_and_the_probes_run_without_allocation() {
+    use sounder_patch::runtime::Extras;
+    use sounder_patch::{PatchEffect, PatchSynth, factory, library::KNOBS};
+    use std::sync::Arc;
+    let tone: Vec<f32> = (0..24_000).map(|i| (i as f32 * 0.03).sin()).collect();
+    let mut extras = Extras {
+        probes: Some(Arc::new(sounder_patch::probe::Probes::default())),
+        ..Extras::default()
+    };
+    extras.samples[0] = Some(Arc::new(sounder_core::buffer::AudioBuffer::new(
+        48_000,
+        vec![tone],
+    )));
+    let mut synths: Vec<PatchSynth> = [
+        factory::fm_keys(),
+        factory::granular(),
+        factory::step_drums(),
+    ]
+    .iter()
+    .map(|patch| PatchSynth::with_extras(patch, 48_000.0, &[0.5; KNOBS], &extras))
+    .collect();
+    let mut effect =
+        PatchEffect::with_extras(&factory::spectral(), 48_000.0, &[0.5; KNOBS], &extras);
+    let mut out = vec![(0.0, 0.0); 512];
+    let mut frames: Vec<(f32, f32)> = (0..512).map(|i| ((i as f32 * 0.1).sin(), 0.0)).collect();
+    assert_no_alloc(|| {
+        for _ in 0..12 {
+            for synth in &mut synths {
+                play(synth, &mut out);
+            }
+            effect.process_frames(&mut frames);
+        }
+    });
+    assert!(out.iter().all(|f| f.0.is_finite()));
+    assert!(frames.iter().all(|f| f.0.is_finite()));
+    assert!(extras.probes.unwrap().value(0).is_some());
+}

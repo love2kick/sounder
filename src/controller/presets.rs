@@ -193,10 +193,16 @@ impl Controller {
 
     /// Give the tags of the current preset of the device of `owner`: the
     /// tags of the preset file with the name of [`Controller::preset_name`].
-    /// Reads the preset files: call it for a user action, not in each frame.
+    /// A Sounder Patch without a preset gives the tags of its patch. Reads
+    /// the preset files: call it for a user action, not in each frame.
     pub fn preset_tags(&self, owner: Owner) -> Vec<String> {
         let Some(name) = self.preset_name(owner) else {
-            return Vec::new();
+            // A patch has its own tags.
+            return self
+                .patch_owner(owner)
+                .and_then(|patch| self.patch(patch).ok())
+                .map(|patch| patch.tags)
+                .unwrap_or_default();
         };
         self.presets(owner)
             .into_iter()
@@ -318,6 +324,13 @@ impl Controller {
         tags: Vec<String>,
     ) -> Result<PathBuf, String> {
         let plugin_id = self.preset_id(owner).ok_or("The device does not exist.")?;
+        // A patch keeps the name and the tags of its preset.
+        if let Some(patch_owner) = self.patch_owner(owner) {
+            let mut patch = self.patch(patch_owner)?;
+            patch.name = name.trim().to_owned();
+            patch.tags.clone_from(&tags);
+            self.set_patch(patch_owner, patch, "Save patch")?;
+        }
         let state = self.preset_state(owner)?;
         let root = presets::user_root().ok_or("The data folder is unknown.")?;
         let rack = self

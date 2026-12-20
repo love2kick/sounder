@@ -110,6 +110,28 @@ pub fn of_sound(device: &str, name: &str, sound: &Descriptors) -> Described {
     }
 }
 
+/// Give the description of a Sounder Patch preset without a sound preview
+/// (an effect): the kind, the name, the size and the knobs of its patch.
+/// The tags are the tags of the patch and the device label.
+pub fn of_patch(label: &str, patch: &sounder_patch::Patch) -> Described {
+    let knobs: Vec<String> = (0..patch.knobs.len())
+        .map(|index| patch.knob_name(index))
+        .collect();
+    let mut description = format!(
+        "Sounder Patch {} \"{}\": {} modules",
+        patch.kind.label(),
+        patch.name,
+        patch.graph.module_count()
+    );
+    if !knobs.is_empty() {
+        description.push_str(&format!(", knobs {}", knobs.join(", ")));
+    }
+    description.push('.');
+    let mut tags = patch.tags.clone();
+    tags.push(label.to_owned());
+    Described { description, tags }
+}
+
 /// Give the description of a rack preset: its chains with their devices.
 pub fn of_rack(device: &str, rack: &sounder_model::RackModel) -> Described {
     let chains: Vec<String> = rack
@@ -226,6 +248,16 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_effect_preset_names_its_knobs() {
+        let d = of_patch("patchfx", &sounder_patch::factory::dub_delay());
+        assert_eq!(
+            d.description,
+            "Sounder Patch effect \"Dub delay\": 14 modules, knobs Time, Feedback, Tone, Wet."
+        );
+        assert_eq!(d.tags, ["delay", "dub", "echo", "patchfx"]);
+    }
+
+    #[test]
     fn an_effect_preset_names_its_changed_values() {
         let params = sounder_dsp::effects::reverb::PARAMS;
         let mut values: Vec<f32> = params.iter().map(|p| p.default).collect();
@@ -289,10 +321,18 @@ mod tests {
                     checks::describe(&buffer, note, 60.0 / PREVIEW_TEMPO)
                 },
             );
-            let described = match (sound, &preset.rack) {
-                (Some(sound), _) => of_sound(&device, &preset.name, &sound),
-                (None, Some(rack)) => of_rack(&device, rack),
-                (None, None) => {
+            let patch = preset
+                .state
+                .as_deref()
+                .and_then(|state| presets::decode_patch(&String::from_utf8_lossy(state)));
+            let described = match (sound, &preset.rack, patch) {
+                (Some(sound), _, _) => of_sound(&device, &preset.name, &sound),
+                (None, Some(rack), _) => of_rack(&device, rack),
+                (None, None, Some(patch)) => {
+                    let label = presets::builtin_label(&preset.plugin_id).unwrap_or_default();
+                    of_patch(label, &patch)
+                }
+                (None, None, None) => {
                     let label = presets::builtin_label(&preset.plugin_id).unwrap_or_default();
                     let params = sounder_model::InstrumentKind::parse(label)
                         .map(sounder_engine::instrument_params)

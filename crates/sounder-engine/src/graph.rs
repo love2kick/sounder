@@ -324,6 +324,9 @@ struct TrackNode {
     direct: DelayLine,
     /// The input of the device chain for each frame of the block, then its output.
     chain: Box<[(f32, f32)]>,
+    /// The chain before the instrument of a part adds its block, for the
+    /// meter and the scope of an instrument that renders in blocks.
+    before_block: Box<[(f32, f32)]>,
     /// The direct output (to the master) of each frame of the block.
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
@@ -708,6 +711,7 @@ pub fn compile_with(
                     0
                 }),
                 chain: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+                before_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
@@ -929,14 +933,23 @@ fn instrument_node(
             Box::new(Sampler::with_zones(rate, &model.params, zones))
         }
         InstrumentKind::External => Box::new(ExternalInstrument::new(rate, &model.params)),
-        InstrumentKind::Patch => Box::new(match &model.patch {
-            Some(patch) => PatchSynth::new(patch, rate, &model.params),
-            None => PatchSynth::new(
-                &sounder_patch::factory::init_instrument(),
-                rate,
-                &model.params,
-            ),
-        }),
+        InstrumentKind::Patch => {
+            let extras = sounder_patch::runtime::Extras {
+                samples: std::array::from_fn(sample),
+                probes: Some(sounder_patch::probe::probes(
+                    sounder_patch::probe::ProbeKey::Track(track.0),
+                )),
+            };
+            Box::new(match model.patch.as_deref() {
+                Some(patch) => PatchSynth::with_extras(patch, rate, &model.params, &extras),
+                None => PatchSynth::with_extras(
+                    &sounder_patch::factory::init_instrument(),
+                    rate,
+                    &model.params,
+                    &extras,
+                ),
+            })
+        }
         InstrumentKind::Drums => Box::new(Rack::drums(
             DrumMachine::new(rate, &model.params, std::array::from_fn(sample)),
             &model.pad_chains,
@@ -982,6 +995,15 @@ fn external_channels(params: &[f32]) -> ExternalInput {
 /// The rack of an instrument node: an instrument rack or a drum machine.
 fn rack_of(node: &mut InstrumentNode) -> Option<&mut Rack> {
     node.instrument.as_any_mut()?.downcast_mut::<Rack>()
+}
+
+/// Tell if an instrument of `kind` gives its sound in [`Instrument::render_block`]
+/// (its frames give silence): a rack, a drum machine or a Sounder Patch.
+fn renders_blocks(kind: InstrumentKind) -> bool {
+    matches!(
+        kind,
+        InstrumentKind::Rack | InstrumentKind::Drums | InstrumentKind::Patch
+    )
 }
 
 /// The patch of an instrument: a Sounder Patch instrument.
@@ -2249,8 +2271,25 @@ impl TrackNode {
                 }
             }
             if let Some(node) = &mut self.instrument {
-                // A rack processes its chains over the part.
-                node.instrument.render_block(&mut self.chain[start..end]);
+                // A rack or a patch processes its chains over the part.
+                let part = &mut self.chain[start..end];
+                let blocks = renders_blocks(node.kind);
+                if blocks {
+                    self.before_block[..part.len()].copy_from_slice(part);
+                }
+                node.instrument.render_block(part);
+                if blocks {
+                    // Its frames gave silence: the meter and the scope take the block.
+                    let meter = &mut self.instrument_meter;
+                    for (after, before) in part.iter().zip(self.before_block.iter()) {
+                        let (left, right) = (after.0 - before.0, after.1 - before.1);
+                        meter.peak = meter.peak.max(left.abs()).max(right.abs());
+                        if let Some(scope) = &mut self.instrument_scope {
+                            // A full queue drops the sample: the scope shows the newest samples.
+                            let _ = scope.push(0.5 * (left + right));
+                        }
+                    }
+                }
                 // The time of the clips and the instrument: the instrument uses most of it.
                 if let Some(sources) = sources {
                     self.instrument_meter.nanos += sources.elapsed().as_nanos() as u64;
@@ -2561,7 +2600,11 @@ impl TrackNode {
         self.notes.clear();
         let meter = &mut self.instrument_meter;
         meter.peak = meter.peak.max(inst_left.abs()).max(inst_right.abs());
-        if let Some(scope) = &mut self.instrument_scope {
+        let blocks = self
+            .instrument
+            .as_ref()
+            .is_some_and(|n| renders_blocks(n.kind));
+        if let Some(scope) = self.instrument_scope.as_mut().filter(|_| !blocks) {
             // A full queue drops the sample: the scope shows the newest samples.
             let _ = scope.push(0.5 * (inst_left + inst_right));
         }

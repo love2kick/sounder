@@ -98,6 +98,8 @@ pub enum Category {
     Logic,
     /// Delays.
     Delay,
+    /// Spectral processors.
+    Spectral,
     /// The Sounder effects.
     Effect,
     /// Sub-patches.
@@ -118,6 +120,7 @@ impl Category {
             Self::Math => "Math",
             Self::Logic => "Logic",
             Self::Delay => "Delays",
+            Self::Spectral => "Spectral",
             Self::Effect => "Effects",
             Self::Structure => "Sub-patches",
             Self::Core => "Core",
@@ -167,10 +170,14 @@ pub enum ModuleKind {
     Constant,
     /// A band-limited oscillator: saw, square, triangle, sine.
     Osc,
+    /// A sine operator for FM: a pitch ratio, phase modulation and feedback.
+    Operator,
     /// A wavetable oscillator with a factory table.
     Wavetable,
     /// Noise: white, pink and the noise loops of Synth v2.
     Noise,
+    /// A granular player: grains of a sample of the instrument or of its input.
+    Grain,
     /// A filter: state variable, ladder, diode, Sallen-Key.
     Filter,
     /// An ADSR envelope.
@@ -219,6 +226,8 @@ pub enum ModuleKind {
     Logic,
     /// A delay line with feedback and a modulated time.
     Delay,
+    /// A spectral processor: blur, shift, freeze and whisper of the spectrum.
+    Spectral,
     /// The Sounder reverb.
     Reverb,
     /// The Sounder echo (delay effect).
@@ -305,6 +314,48 @@ pub const LOGIC_MODES: [&str; 4] = ["AND", "OR", "XOR", "NOT A"];
 
 /// The number of steps of a step sequencer.
 pub const SEQ_STEPS: usize = 16;
+
+const OPERATOR_PARAMS: [ParamInfo; 4] = [
+    ParamInfo::log("Ratio", 0.125, 32.0, 1.0, Unit::None),
+    ParamInfo::linear("Detune", -50.0, 50.0, 0.0, Unit::Hertz),
+    ParamInfo::linear("Feedback", 0.0, 1.0, 0.0, Unit::Percent),
+    ParamInfo::linear("Level", 0.0, 1.0, 1.0, Unit::Percent),
+];
+
+/// The number of samples that a patch instrument keeps for its [`ModuleKind::Grain`] modules.
+pub const SAMPLES: usize = 8;
+
+/// The names of the sources of a [`ModuleKind::Grain`]: its input or a sample.
+pub const GRAIN_SOURCES: [&str; SAMPLES + 1] = [
+    "Input", "Sample 1", "Sample 2", "Sample 3", "Sample 4", "Sample 5", "Sample 6", "Sample 7",
+    "Sample 8",
+];
+
+/// The index of the source parameter of a [`ModuleKind::Grain`].
+pub const GRAIN_SOURCE: usize = 0;
+
+const GRAIN_PARAMS: [ParamInfo; 9] = [
+    ParamInfo::stepped("Source", &GRAIN_SOURCES, 0),
+    ParamInfo::linear("Position", 0.0, 1.0, 0.3, Unit::Percent),
+    ParamInfo::linear("Spray", 0.0, 1.0, 0.1, Unit::Percent),
+    ParamInfo::log("Size", 0.005, 1.0, 0.08, Unit::Seconds),
+    ParamInfo::log("Density", 1.0, 200.0, 30.0, Unit::Hertz),
+    ParamInfo::linear("Pitch spread", 0.0, 24.0, 0.0, Unit::Semitones),
+    ParamInfo::linear("Root", 0.0, 127.0, 60.0, Unit::Integer),
+    ParamInfo::linear("Width", 0.0, 1.0, 0.5, Unit::Percent),
+    ParamInfo::linear("Scan", -2.0, 2.0, 0.0, Unit::None),
+];
+
+/// The names of the freeze switch of a [`ModuleKind::Spectral`].
+pub const OFF_ON: [&str; 2] = ["Off", "On"];
+
+const SPECTRAL_PARAMS: [ParamInfo; 5] = [
+    ParamInfo::linear("Blur", 0.0, 0.99, 0.5, Unit::Percent),
+    ParamInfo::linear("Shift", -24.0, 24.0, 0.0, Unit::Semitones),
+    ParamInfo::stepped("Freeze", &OFF_ON, 0),
+    ParamInfo::linear("Whisper", 0.0, 1.0, 0.0, Unit::Percent),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
+];
 
 const OSC_PARAMS: [ParamInfo; 3] = [
     ParamInfo::stepped("Wave", &OSC_WAVES, 0),
@@ -464,7 +515,7 @@ const SUB_PARAMS: [ParamInfo; 1] = [ParamInfo::linear(
 
 impl ModuleKind {
     /// All kinds, in the order of the menus.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 49] = [
         Self::VoiceIn,
         Self::MpeIn,
         Self::MidiIn,
@@ -473,8 +524,10 @@ impl ModuleKind {
         Self::Knob,
         Self::Constant,
         Self::Osc,
+        Self::Operator,
         Self::Wavetable,
         Self::Noise,
+        Self::Grain,
         Self::Filter,
         Self::Adsr,
         Self::Decay,
@@ -499,6 +552,7 @@ impl ModuleKind {
         Self::ClockDivider,
         Self::Logic,
         Self::Delay,
+        Self::Spectral,
         Self::Reverb,
         Self::Echo,
         Self::Chorus,
@@ -524,8 +578,10 @@ impl ModuleKind {
             Self::Knob => "knob",
             Self::Constant => "const",
             Self::Osc => "osc",
+            Self::Operator => "operator",
             Self::Wavetable => "wavetable",
             Self::Noise => "noise",
+            Self::Grain => "grain",
             Self::Filter => "filter",
             Self::Adsr => "adsr",
             Self::Decay => "decay",
@@ -550,6 +606,7 @@ impl ModuleKind {
             Self::ClockDivider => "divider",
             Self::Logic => "logic",
             Self::Delay => "delay",
+            Self::Spectral => "spectral",
             Self::Reverb => "reverb",
             Self::Echo => "echo",
             Self::Chorus => "chorus",
@@ -582,8 +639,10 @@ impl ModuleKind {
             Self::Knob => "Knob",
             Self::Constant => "Constant",
             Self::Osc => "Oscillator",
+            Self::Operator => "FM operator",
             Self::Wavetable => "Wavetable",
             Self::Noise => "Noise",
+            Self::Grain => "Granular",
             Self::Filter => "Filter",
             Self::Adsr => "ADSR",
             Self::Decay => "Decay envelope",
@@ -608,6 +667,7 @@ impl ModuleKind {
             Self::ClockDivider => "Clock divider",
             Self::Logic => "Logic",
             Self::Delay => "Delay",
+            Self::Spectral => "Spectral",
             Self::Reverb => "Reverb",
             Self::Echo => "Echo",
             Self::Chorus => "Chorus-ensemble",
@@ -633,7 +693,9 @@ impl ModuleKind {
             | Self::AudioOut
             | Self::Knob
             | Self::Constant => Category::Io,
-            Self::Osc | Self::Wavetable | Self::Noise => Category::Source,
+            Self::Osc | Self::Operator | Self::Wavetable | Self::Noise | Self::Grain => {
+                Category::Source
+            }
             Self::Filter => Category::Filter,
             Self::Adsr | Self::Decay => Category::Envelope,
             Self::Lfo | Self::Clock | Self::StepSeq => Category::Modulation,
@@ -653,6 +715,7 @@ impl ModuleKind {
                 Category::Logic
             }
             Self::Delay => Category::Delay,
+            Self::Spectral => Category::Spectral,
             Self::Reverb
             | Self::Echo
             | Self::Chorus
@@ -706,6 +769,29 @@ impl ModuleKind {
         const DELAY: [InPort; 2] = [audio("In", 0.0), audio("Time", 0.0)];
         const DECAY: [InPort; 1] = [audio("Trigger", 0.0)];
         const DIVIDER: [InPort; 2] = [audio("Clock", 0.0), audio("Reset", 0.0)];
+        const OPERATOR: [InPort; 4] = [
+            audio("Pitch", 60.0),
+            audio("PM", 0.0),
+            audio("Amp", 1.0),
+            audio("Feedback", 0.0),
+        ];
+        const GRAIN: [InPort; 7] = [
+            audio("Pitch", 60.0),
+            audio("Position", 0.0),
+            audio("In", 0.0),
+            audio("Trigger", 0.0),
+            audio("Spray", 0.0),
+            audio("Size", 0.0),
+            audio("Density", 0.0),
+        ];
+        const SPECTRAL: [InPort; 6] = [
+            audio("In", 0.0),
+            audio("Freeze", 0.0),
+            audio("Blur", 0.0),
+            audio("Shift", 0.0),
+            audio("Whisper", 0.0),
+            audio("Mix", 0.0),
+        ];
         match self {
             Self::VoiceIn
             | Self::MpeIn
@@ -720,6 +806,9 @@ impl ModuleKind {
             | Self::Core => &[],
             Self::AudioOut => &STEREO_IN,
             Self::Osc => &OSC,
+            Self::Operator => &OPERATOR,
+            Self::Grain => &GRAIN,
+            Self::Spectral => &SPECTRAL,
             Self::Wavetable => &WAVETABLE,
             Self::Filter => &FILTER,
             Self::Adsr => &ADSR,
@@ -776,6 +865,8 @@ impl ModuleKind {
             Self::AudioOut | Self::SubOut | Self::SubPatch | Self::Core => &[],
             Self::Knob | Self::Constant | Self::Lfo | Self::ToControl => &CONTROL_OUT,
             Self::Osc
+            | Self::Operator
+            | Self::Spectral
             | Self::Wavetable
             | Self::Noise
             | Self::Filter
@@ -784,6 +875,7 @@ impl ModuleKind {
             | Self::Clock
             | Self::Delay => &AUDIO_OUT,
             Self::StepSeq => &SEQ,
+            Self::Grain => &STEREO_OUT,
             Self::SubIn => &SAME_OUT,
             kind if kind.is_effect() => &STEREO_OUT,
             _ => &SAME_OUT,
@@ -797,6 +889,9 @@ impl ModuleKind {
             Self::Knob => &KNOB_PARAMS,
             Self::Constant => &CONSTANT_PARAMS,
             Self::Osc => &OSC_PARAMS,
+            Self::Operator => &OPERATOR_PARAMS,
+            Self::Grain => &GRAIN_PARAMS,
+            Self::Spectral => &SPECTRAL_PARAMS,
             Self::Wavetable => &WAVETABLE_PARAMS,
             Self::Noise => &NOISE_PARAMS,
             Self::Filter => &FILTER_PARAMS,

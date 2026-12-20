@@ -17,11 +17,14 @@ use sounder_core::midi::ControlKind;
 use sounder_core::transport::TransportInfo;
 use sounder_dsp::{Device, Instrument};
 
-use super::Engine;
+use std::sync::Arc;
+
+use super::{Engine, Samples};
 use crate::BLOCK;
 use crate::compile::{Program, compile};
 use crate::library::KNOBS;
 use crate::model::{Patch, PatchKind};
+use crate::probe::Probes;
 
 /// The length of the crossfade of a new structure in seconds.
 const SWAP_SECONDS: f32 = 0.01;
@@ -43,11 +46,23 @@ pub(super) struct Slot {
     output: Box<[[f32; BLOCK]; 2]>,
 }
 
+/// The parts of a patch device that do not come from the patch.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    /// The samples of the granular modules of an instrument.
+    pub samples: Samples,
+    /// The probes of the panel displays, or `None`.
+    pub probes: Option<Arc<Probes>>,
+}
+
 impl Slot {
-    fn new(program: &Program, rate: f32, knobs: &[f32]) -> Self {
-        let mut engine = Engine::new(program, rate);
+    fn new(patch: &Patch, program: &Program, rate: f32, knobs: &[f32], extras: &Extras) -> Self {
+        let mut engine = Engine::new(program, rate, &extras.samples);
         for (index, value) in knobs.iter().enumerate() {
             engine.set_knob(index, *value);
+        }
+        if let Some(probes) = &extras.probes {
+            engine.set_probes(program, Arc::clone(probes), &patch.display_sources());
         }
         Self {
             current: Some(Box::new(engine)),
@@ -61,7 +76,7 @@ impl Slot {
 
     /// Take the engine of `fresh` (see the module documentation). Does not allocate.
     fn take_from(&mut self, fresh: &mut Slot) {
-        let Some(new) = fresh.current.as_deref() else {
+        let Some(new) = fresh.current.as_deref_mut() else {
             return;
         };
         let latest = if self.fading {
@@ -183,9 +198,14 @@ impl PatchSynth {
     /// `params` (the device parameters). An effect patch or a patch with
     /// errors is silent. Call this on the UI thread.
     pub fn new(patch: &Patch, rate: f32, params: &[f32]) -> Self {
+        Self::with_extras(patch, rate, params, &Extras::default())
+    }
+
+    /// Make the instrument like [`Self::new`], with the samples and the probes of `extras`.
+    pub fn with_extras(patch: &Patch, rate: f32, params: &[f32], extras: &Extras) -> Self {
         let program = program_of(patch, PatchKind::Instrument);
         Self {
-            slot: Slot::new(&program, rate, params),
+            slot: Slot::new(patch, &program, rate, params, extras),
             events: Box::new([(0, Event::ReleaseAll); MAX_EVENTS]),
             event_count: 0,
             pending: 0,
@@ -329,9 +349,14 @@ impl PatchEffect {
     /// (the device parameters). An instrument patch or a patch with errors
     /// gives silence. Call this on the UI thread.
     pub fn new(patch: &Patch, rate: f32, params: &[f32]) -> Self {
+        Self::with_extras(patch, rate, params, &Extras::default())
+    }
+
+    /// Make the effect like [`Self::new`], with the probes of `extras`.
+    pub fn with_extras(patch: &Patch, rate: f32, params: &[f32], extras: &Extras) -> Self {
         let program = program_of(patch, PatchKind::Effect);
         Self {
-            slot: Slot::new(&program, rate, params),
+            slot: Slot::new(patch, &program, rate, params, extras),
         }
     }
 

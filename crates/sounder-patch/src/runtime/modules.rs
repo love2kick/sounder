@@ -10,8 +10,12 @@
 //! envelope and the LFO of `sounder_dsp`, the wave banks of the wavetables,
 //! the noise loops of Synth v2 and the effect devices.
 
+mod grain;
+mod spectral;
+
 use std::sync::Arc;
 
+pub use grain::Samples;
 use sounder_dsp::filter::{
     Diode, DiodeCoefficients, LadderCoefficients, SallenKey, SallenKeyCoefficients, Svf,
     SvfCoefficients, damping,
@@ -19,6 +23,8 @@ use sounder_dsp::filter::{
 use sounder_dsp::lfo::{Lfo, LfoShape, sync_beats};
 use sounder_dsp::wavebank::WaveBank;
 use sounder_dsp::{Adsr, Device, Ladder, WaveOscillator, Waveform, approx};
+#[cfg(test)]
+pub(crate) use spectral::SIZE as SPECTRAL_SIZE;
 
 use super::Ctx;
 use crate::BLOCK;
@@ -126,9 +132,9 @@ impl Edge {
     }
 }
 
-/// Make the DSP of one instance of node `spec` for voice `voice`. Call
-/// this on the UI thread: it allocates.
-pub(crate) fn make(spec: &NodeSpec, rate: f32, voice: usize) -> Box<dyn Dsp> {
+/// Make the DSP of one instance of node `spec` for voice `voice`, with the
+/// samples of the instrument. Call this on the UI thread: it allocates.
+pub(crate) fn make(spec: &NodeSpec, rate: f32, voice: usize, samples: &Samples) -> Box<dyn Dsp> {
     let seed = 0x9E37_79B9_u32.wrapping_mul(voice as u32 + 1);
     let param = |index: usize| spec.params.get(index).copied().unwrap_or(0.0);
     match spec.kind {
@@ -144,6 +150,13 @@ pub(crate) fn make(spec: &NodeSpec, rate: f32, voice: usize) -> Box<dyn Dsp> {
             sync: Edge::default(),
             rate,
         }),
+        ModuleKind::Operator => Box::new(Operator {
+            phase: 0.0,
+            last: [0.0; 2],
+            rate,
+        }),
+        ModuleKind::Grain => Box::new(grain::Grain::new(samples, seed, rate)),
+        ModuleKind::Spectral => Box::new(spectral::Spectral::new(seed)),
         ModuleKind::Wavetable => Box::new(Wavetable::new(param(WAVETABLE_TABLE), rate)),
         ModuleKind::Noise => Box::new(Noise::new(seed, rate)),
         ModuleKind::Filter => Box::new(Filter {
@@ -326,6 +339,37 @@ impl Dsp for Osc {
             }
             let increment = (hz(pitch[i] + offset) * scale * (1.0 + fm[i])).clamp(0.0, 0.49);
             *sample = self.osc.next_sample(wave, increment);
+        }
+    }
+}
+
+/// A sine operator for FM: the frequency of the pitch times the ratio plus
+/// the detune, a phase modulation input in radians and a feedback of its
+/// own output (the mean of the last two samples, as in the classic FM
+/// synths). The feedback input adds to the parameter once for each block.
+struct Operator {
+    /// The phase in cycles.
+    phase: f32,
+    last: [f32; 2],
+    rate: f32,
+}
+
+impl Dsp for Operator {
+    fn process(&mut self, io: &mut Io<'_>) {
+        let (ratio, detune) = (io.param(0), io.param(1));
+        let feedback = (io.param(2) + io.input(3)[0]).clamp(0.0, 1.0) * std::f32::consts::PI;
+        let level = io.param(3);
+        let (pitch, pm, amp) = (io.input(0), io.input(1), io.input(2));
+        let scale = 1.0 / self.rate;
+        let cycles = 1.0 / std::f32::consts::TAU;
+        let out = io.out(0);
+        for (i, sample) in out.iter_mut().enumerate() {
+            let increment = ((hz(pitch[i]) * ratio + detune) * scale).clamp(-0.49, 0.49);
+            let modulation = pm[i] + feedback * 0.5 * (self.last[0] + self.last[1]);
+            let value = approx::sin_cycles(self.phase + modulation * cycles);
+            self.last = [self.last[1], value];
+            self.phase = approx::wrap(self.phase + increment);
+            *sample = value * level * amp[i];
         }
     }
 }

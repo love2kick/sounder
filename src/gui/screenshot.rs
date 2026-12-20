@@ -24,6 +24,10 @@
 //! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
 //!   and selects the first result, as Enter in the search field does.
 //! - `SOUNDER_VIEW=clip` opens the `SOUNDER_CLIP` clip as a tab of the view tab bar.
+//! - `SOUNDER_PATCH=<track>:<view>` opens the devices of the track as a tab
+//!   and shows the view `panel`, `edit` (the panel editor) or `graph` of its
+//!   Sounder Patch instrument and effects. `<track>:<view>:tab` opens the
+//!   patch of the instrument as a tab instead.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -125,6 +129,20 @@ impl Screenshot {
     }
 }
 
+/// Read `<track>:<view>[:tab]` of `SOUNDER_PATCH`, for example `1:graph:tab`.
+fn parse_patch(text: &str) -> Option<(TrackId, super::patch_editor::View, bool)> {
+    use super::patch_editor::View;
+    let mut parts = text.split(':').map(str::trim);
+    let track = TrackId(parts.next()?.parse().ok()?);
+    let view = match parts.next()? {
+        "panel" => View::Panel,
+        "edit" => View::EditPanel,
+        "graph" => View::Graph,
+        _ => return None,
+    };
+    Some((track, view, parts.next() == Some("tab")))
+}
+
 /// What the window does at the start for a screenshot: open a clip and play.
 pub struct Startup {
     /// The clip choice of `SOUNDER_CLIP`, or `None`.
@@ -139,6 +157,8 @@ pub struct Startup {
     pub wave_editor: Option<usize>,
     /// Tells if `SOUNDER_VIEW=clip` asks for the clip of `SOUNDER_CLIP` as a tab.
     pub clip_tab: bool,
+    /// The track, the patch view and the patch tab choice of `SOUNDER_PATCH`, or `None`.
+    pub patch: Option<(TrackId, super::patch_editor::View, bool)>,
 }
 
 impl Startup {
@@ -154,13 +174,18 @@ impl Startup {
             .ok()
             .and_then(|osc| osc.parse::<usize>().ok()?.checked_sub(1));
         let clip_tab = std::env::var("SOUNDER_VIEW").is_ok_and(|view| view == "clip");
-        (clip.is_some() || play || synth_page.is_some() || browse.is_some()).then_some(Self {
+        let patch = std::env::var("SOUNDER_PATCH")
+            .ok()
+            .and_then(|text| parse_patch(&text));
+        let any = clip.is_some() || play || synth_page.is_some() || browse.is_some();
+        (any || patch.is_some()).then_some(Self {
             clip,
             play,
             synth_page,
             browse,
             wave_editor,
             clip_tab,
+            patch,
         })
     }
 

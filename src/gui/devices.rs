@@ -417,7 +417,8 @@ fn selection_keys(
     let Some(selected) = panel.selected else {
         return;
     };
-    if ui.ctx().egui_wants_keyboard_input() {
+    // The keys of a patch graph under the pointer belong to the graph.
+    if ui.ctx().egui_wants_keyboard_input() || super::patch_editor::has_keys(ui.ctx()) {
         return;
     }
     let (delete, duplicate, copy, cut, paste, group) = ui.input_mut(|input| {
@@ -901,6 +902,18 @@ pub(crate) fn device_box(
     }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
+    }
+    if device.kind == sounder_engine::DeviceKind::Patch {
+        super::patch_editor::device(
+            ui,
+            controller,
+            crate::controller::PatchOwner::Device(id),
+            &device.params,
+            &target,
+            false,
+            actions,
+        );
+        return;
     }
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
         params::show_device(

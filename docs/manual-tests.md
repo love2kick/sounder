@@ -2247,6 +2247,74 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-032 Sounder Patch: graph editor, panel, browser and factory patches
+
+Source: phase 107 (part 2).
+
+Done by: automatic in part. `the_patch_graph_edits_with_the_mouse_and_undoes` and
+`the_patch_panel_and_the_browser_category_work` (window tests W-040 and W-041), the
+tests of `sounder-patch` (the operator, the grains, the spectral module, the factory
+patches, the analysis, the panel, the probes, real-time safety) and the console test
+`patch_lines_build_an_instrument_and_an_effect` check the edits and the data. A person
+listens and looks.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with "Sounder Patch". In the device, click "Graph". Click "Open as
+   a tab".
+3. Build the stop condition in the graph: right-click the empty graph and add "Voice
+   in", "FM operator" twice, "ADSR", "Multiply", "Knob" and "Audio out" (type in the
+   search field). Drag cables: Voice Pitch into the Pitch of both operators, Voice Gate
+   into ADSR Gate, operator 1 Out into PM of operator 2, operator 2 Out into Multiply A,
+   ADSR Out into Multiply B, Multiply Out into Audio out L and R, Knob Out into Amp of
+   operator 1. Select the knob module and set "Max" to 5.
+4. Before the last cable, look at the line above the graph and the red boxes. Drag the
+   ADSR output into the "Rate" input of an LFO (add one), then remove that cable.
+5. Select two boxes with a drag on the empty graph. Press Ctrl+C, move the pointer and
+   press Ctrl+V. Press Delete. Click "Arrange".
+6. Add a "Sub-patch", double-click it, add a "Sub-patch input" and a "Sub-patch
+   output" inside, click "↑".
+7. Add a "Core code" module and type `in x; out y; y = tanh(x * 3);` into its code box
+   with a typo first. Click "Apply code".
+8. Click "Edit panel". Add "+ Knob" → Knob 1, "+ Scope" → the output of operator 2,
+   "+ Text". Drag the items, size the scope with its corner. Right-click the knob and
+   name it "Index". Click "Panel" and play notes while you turn "Index".
+9. Click "Save patch…", type the name "My FM" and the tags "keys, fm". Search "my fm"
+   in the browser. Open the category "Patches". Drag "My FM" onto an empty part of the
+   track list, then double-click "Spectral smear" with the new track selected.
+10. Load each factory patch from the "Patches" category on new tracks: "FM keys",
+    "Granular cloud" (load an audio file into sample 1, then "From clip" with an audio
+    clip), "Step drums" (hold one key with the transport playing and stopped),
+    "Spectral smear" (on a track with a synth: turn "Freeze" on and off, turn "Shift").
+11. Press Ctrl+Z several times. Save the project, close it and open it again.
+
+Expected:
+- Step 1: the songs sound as before phase 107.
+- Step 2: the graph opens in its own tab with the room of the window.
+- Step 3: orange solid cables carry audio of each voice, blue dashed cables one control
+  signal for all voices. The patch says "✔ Plays" and sounds like a bell or an
+  electric piano. The knob makes it brighter.
+- Step 4: the boxes and the cable of an error are red, the hover text tells the error
+  with the hint `tocontrol`. The error goes with the cable.
+- Step 5: the copies come at the pointer with their cable. Delete removes them.
+  "Arrange" puts the modules in columns from left to right.
+- Step 6: the path shows "Patch › Sub-patch N" and "↑" goes back. The sub-patch box gets
+  its ports.
+- Step 7: the error of the typo shows below the code box with its line and column. After
+  "Apply code" the box gets the ports x and y.
+- Step 8: the panel shows the items where you put them. The scope moves with the notes.
+  The knob is the device parameter "Knob 1": MIDI learn and automation work on it.
+- Step 9: the patch is in the group "Instruments · Keys". The drag adds a new track with
+  the patch, the double-click puts the effect on the selected track.
+- Step 10: FM keys: a bright electric piano. Granular cloud: a slow, wide pad, then the
+  sample in grains at the pitch of the notes. Step drums: a four-on-the-floor beat in
+  time with the song while the key is down. Spectral smear: a smeared, shimmering echo of
+  the synth. Freeze holds the sound.
+- Step 11: each change undoes alone. The patches, the panels and the samples come back
+  after the load.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

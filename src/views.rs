@@ -728,6 +728,37 @@ pub fn describe_patch(patch: &sounder_patch::Patch) -> Vec<String> {
         }
     )];
     describe_graph(&patch.graph, "", &mut lines);
+    lines.extend(describe_panel(patch));
+    lines
+}
+
+/// Give one line for each item of the panel of a patch: its number (from
+/// 1), its control, its parameter or source, its cell and its size.
+pub fn describe_panel(patch: &sounder_patch::Patch) -> Vec<String> {
+    if patch.panel.is_empty() {
+        return vec!["Panel: a knob for each knob module (no items).".into()];
+    }
+    let mut lines = vec!["Panel:".to_owned()];
+    for (index, item) in patch.panel.iter().enumerate() {
+        let what = match (&item.source, item.control.is_parameter()) {
+            (_, true) => format!(
+                "knob {} \"{}\"",
+                item.knob + 1,
+                patch.knob_name(usize::from(item.knob))
+            ),
+            (Some(source), _) => format!("{}.{}", source.module, source.output + 1),
+            (None, _) => format!("\"{}\"", item.text),
+        };
+        lines.push(format!(
+            "  {} {} {what} at {},{} size {}x{}",
+            index + 1,
+            item.control.label(),
+            item.cell.0,
+            item.cell.1,
+            item.size.0,
+            item.size.1
+        ));
+    }
     lines
 }
 

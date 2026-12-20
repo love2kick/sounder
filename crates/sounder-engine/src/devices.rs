@@ -230,10 +230,23 @@ fn create_device(
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
         DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
         DeviceKind::RandomModulator => Box::new(RandomModulator::new(rate, params)),
-        DeviceKind::Patch => Box::new(match &model.patch {
-            Some(patch) => PatchEffect::new(patch, rate, params),
-            None => PatchEffect::new(&sounder_patch::factory::init_effect(), rate, params),
-        }),
+        DeviceKind::Patch => {
+            let extras = sounder_patch::runtime::Extras {
+                probes: Some(sounder_patch::probe::probes(
+                    sounder_patch::probe::ProbeKey::Device(model.id.0),
+                )),
+                ..Default::default()
+            };
+            Box::new(match &model.patch {
+                Some(patch) => PatchEffect::with_extras(patch, rate, params, &extras),
+                None => PatchEffect::with_extras(
+                    &sounder_patch::factory::init_effect(),
+                    rate,
+                    params,
+                    &extras,
+                ),
+            })
+        }
         // `DeviceChain::new` leaves the MIDI effects out: `MidiChain` has them.
         kind => unreachable!("{kind:?} is a MIDI effect"),
     }

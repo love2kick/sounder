@@ -62,6 +62,17 @@ pub enum ViewTab {
     Devices(sounder_model::ChannelTarget),
     /// The agent panel.
     Agent,
+    /// The editor of a Sounder Patch.
+    Patch(PatchTab),
+}
+
+/// The Sounder Patch of a patch tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PatchTab {
+    /// The Sounder Patch instrument of a track.
+    Track(sounder_model::TrackId),
+    /// A Sounder Patch effect device.
+    Device(sounder_model::DeviceId),
 }
 
 impl ViewTab {

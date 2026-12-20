@@ -13,6 +13,8 @@
 //! - [`core`]: the "Core" block language for DSP code, with an interpreter.
 //! - [`runtime`]: the engine that runs a program, and the instrument and
 //!   effect devices. The audio thread does not allocate or lock.
+//! - [`panel`]: the panel of a patch (knobs, sliders, buttons, displays).
+//! - [`probe`]: the module outputs that the engine sends to the displays.
 //! - [`file`]: the `.sounderpatch` files (RON with a version).
 //! - [`factory`]: the factory patches, built through the edit API.
 
@@ -22,9 +24,11 @@ pub mod factory;
 pub mod file;
 pub mod library;
 pub mod model;
+pub mod panel;
+pub mod probe;
 pub mod runtime;
 
-pub use compile::{CompileError, Program, compile};
+pub use compile::{Analysis, CompileError, Program, analyze, compile};
 pub use library::ModuleKind;
 pub use model::{Cable, Graph, Module, ModuleId, Patch, PatchKind, Voicing};
 pub use runtime::{PatchEffect, PatchSynth};

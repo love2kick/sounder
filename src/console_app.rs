@@ -1959,6 +1959,17 @@ fn run_route(
     Ok(())
 }
 
+/// Give the track of an instrument patch, or an error for an effect: only
+/// an instrument has samples.
+fn patch_track(owner: controller::PatchOwner) -> Result<sounder_engine::TrackId, String> {
+    match owner {
+        controller::PatchOwner::Track(track) => Ok(track),
+        controller::PatchOwner::Device(_) => {
+            Err("Only a Sounder Patch instrument (a track) has samples.".into())
+        }
+    }
+}
+
 /// Run a `patch` command, then show the patch (for `show`) or its compile state.
 fn run_patch(
     controller: &mut Controller,
@@ -2049,7 +2060,7 @@ fn run_patch(
         PatchCommand::Set(place, param, value) => {
             let value = controller.edit_patch(owner, "Module value", |patch| {
                 let path = place.1.to_string();
-                module(patch, &place)?.set_param(&path, &param, value)
+                module(patch, &place)?.set_param_text(&path, &param, &value)
             })?;
             say!("{param} = {value}");
         }
@@ -2105,6 +2116,66 @@ fn run_patch(
                 "Clear patch",
             )?;
         }
+        PatchCommand::Arrange => {
+            controller.edit_patch(owner, "Arrange modules", |patch| {
+                patch.graph.arrange();
+                Ok(())
+            })?;
+            return Ok(());
+        }
+        PatchCommand::PanelShow => {
+            for line in views::describe_panel(&controller.patch(owner)?) {
+                say!("{line}");
+            }
+            return Ok(());
+        }
+        PatchCommand::PanelAdd(item, cell) => {
+            let index = controller.edit_patch(owner, "Add panel item", |patch| {
+                if patch.panel.is_empty() {
+                    patch.panel = sounder_patch::panel::auto_panel(patch);
+                }
+                patch.add_panel_item(item, cell)
+            })?;
+            say!("Panel item {}.", index + 1);
+            return Ok(());
+        }
+        PatchCommand::PanelMove(index, cell, size) => {
+            controller.edit_patch(owner, "Move panel item", |patch| {
+                let size = match size {
+                    Some(size) => size,
+                    None => patch.panel.get(index).map_or((1, 1), |item| item.size),
+                };
+                patch.place_panel_item(index, cell, size)
+            })?;
+            return Ok(());
+        }
+        PatchCommand::PanelRemove(index) => {
+            controller.edit_patch(owner, "Remove panel item", |patch| {
+                patch.remove_panel_item(index)
+            })?;
+            return Ok(());
+        }
+        PatchCommand::PanelClear => {
+            controller.edit_patch(owner, "Clear panel", |patch| {
+                patch.panel.clear();
+                Ok(())
+            })?;
+            return Ok(());
+        }
+        PatchCommand::Sample(index, path) => {
+            controller.load_sample(patch_track(owner)?, index, path)?;
+            say!("The import of sample {} started.", index + 1);
+            return Ok(());
+        }
+        PatchCommand::SampleClip(index, clip) => {
+            controller.load_sample_from_clip(patch_track(owner)?, index, clip)?;
+            say!("The import of sample {} started.", index + 1);
+            return Ok(());
+        }
+        PatchCommand::SampleClear(index) => {
+            controller.clear_sample(patch_track(owner)?, index)?;
+            return Ok(());
+        }
     }
     let errors = controller.patch_errors(owner)?;
     if errors.is_empty() {
@@ -2150,11 +2221,11 @@ mod tests {
             "patch T connect 3.Out 4.B",
             "patch T set 2 Wave Square",
         ];
-        for line in lines.iter().take(10) {
+        for line in lines {
             run(&mut controller, &line.replace('T', &t)).unwrap();
         }
-        // A value is a number: a step has its index.
-        assert!(run(&mut controller, &lines[10].replace('T', &t)).is_err());
+        // A value is a number or the name of a step.
+        assert!(run(&mut controller, &format!("patch {t} set 2 Wave Noise")).is_err());
         let answer = run(&mut controller, &format!("patch {t} connect 4.Out 5.L")).unwrap();
         assert!(
             answer.contains("The patch compiles: 5 modules, 8 voice(s)"),
@@ -2179,7 +2250,7 @@ mod tests {
         assert!(answer.unwrap_err().contains("line 1, column 12"));
         let shown = run(&mut controller, &format!("patch {t}")).unwrap();
         assert!(
-            shown.contains("2 osc \"Oscillator 2\"  Wave=Saw"),
+            shown.contains("2 osc \"Oscillator 2\"  Wave=Square"),
             "{shown}"
         );
         assert!(shown.contains("1.Pitch -> 2.Pitch"), "{shown}");
@@ -2201,6 +2272,43 @@ mod tests {
             "{answer}"
         );
         assert!(run(&mut controller, &format!("patch {device} voices 4")).is_err());
+        // The panel: a knob, a scope of a module output, a move, a removal.
+        assert!(
+            run(
+                &mut controller,
+                &format!("patch {device} panel add knob 2 at 0,0")
+            )
+            .is_err()
+        );
+        let answer = run(
+            &mut controller,
+            &format!("patch {device} panel add knob 2 at 18,0"),
+        );
+        assert!(answer.unwrap().contains("Panel item 8."));
+        run(
+            &mut controller,
+            &format!("patch {device} panel add scope 9.1"),
+        )
+        .unwrap();
+        assert!(
+            run(
+                &mut controller,
+                &format!("patch {device} panel add scope 99.1")
+            )
+            .is_err()
+        );
+        run(
+            &mut controller,
+            &format!("patch {device} panel move 8 18,4 2x2"),
+        )
+        .unwrap();
+        let panel = run(&mut controller, &format!("patch {device} panel")).unwrap();
+        assert!(panel.contains("scope 9.1"), "{panel}");
+        assert!(panel.contains("at 18,4 size 2x2"), "{panel}");
+        run(&mut controller, &format!("patch {device} panel remove 8")).unwrap();
+        run(&mut controller, &format!("patch {device} arrange")).unwrap();
+        assert!(run(&mut controller, &format!("patch {device} sample 1 x.wav")).is_err());
+        assert!(run(&mut controller, &format!("patch {t} sample 9 x.wav")).is_err());
         controller.shutdown();
     }
 

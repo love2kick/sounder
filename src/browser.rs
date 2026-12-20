@@ -43,6 +43,9 @@ pub enum Category {
     Plugins,
     /// The presets of all devices.
     Presets,
+    /// The Sounder Patch instruments and effects: the presets of the two
+    /// Sounder Patch devices, with the kind as a tag.
+    Patches,
     /// The drum kit files.
     Kits,
     /// The audio and MIDI files of Sounder (the demo).
@@ -55,12 +58,13 @@ pub enum Category {
 
 impl Category {
     /// The categories that do not depend on the user folders, in the order of the browser.
-    pub const FIXED: [Self; 8] = [
+    pub const FIXED: [Self; 9] = [
         Self::Instruments,
         Self::MidiEffects,
         Self::AudioEffects,
         Self::Plugins,
         Self::Presets,
+        Self::Patches,
         Self::Kits,
         Self::Samples,
         Self::Wavetables,
@@ -74,6 +78,7 @@ impl Category {
             Self::AudioEffects => "Audio effects",
             Self::Plugins => "Plugins",
             Self::Presets => "Presets",
+            Self::Patches => "Patches",
             Self::Kits => "Drum kits",
             Self::Samples => "Samples",
             Self::Wavetables => "Wavetables",
@@ -668,7 +673,38 @@ fn preset_entries(input: &ScanInput) -> Vec<Entry> {
         (a.group.to_lowercase(), a.detail != "factory")
             .cmp(&(b.group.to_lowercase(), b.detail != "factory"))
     });
+    let mut patches: Vec<Entry> = entries.iter().filter_map(patch_entry).collect();
+    patches.sort_by_key(|e| (e.group.to_lowercase(), e.detail != "factory"));
+    entries.extend(patches);
     entries
+}
+
+/// Give the entry of the Patches category for a preset of a Sounder Patch
+/// device, or `None` for other presets. The group is the kind and the first
+/// tag ("Instruments · Keys"). The kind is a tag too, so a search for
+/// "instrument" or "effect" finds the patches of the kind.
+fn patch_entry(preset: &Entry) -> Option<Entry> {
+    let BrowserItem::Preset { device, .. } = &preset.item else {
+        return None;
+    };
+    let (kind, tag) = match presets::builtin_label(device)? {
+        label if label == InstrumentKind::Patch.label() => ("Instruments", "instrument"),
+        label if label == DeviceKind::Patch.label() => ("Effects", "effect"),
+        _ => return None,
+    };
+    // The group of the preset names the category of its first file tag.
+    let group = match preset.group.split_once(" · ") {
+        Some((_, category)) => format!("{kind} · {category}"),
+        None => kind.to_owned(),
+    };
+    let mut tags = vec![tag.to_owned(), "patch".to_owned()];
+    tags.extend(preset.tags.iter().cloned());
+    Some(Entry {
+        group,
+        category: Category::Patches,
+        tags,
+        ..preset.clone()
+    })
 }
 
 /// Make the entry of a file in a folder, or `None` if the browser does not show the file kind.

@@ -12,6 +12,7 @@ sounder-core.workspace = true
 sounder-dsp.workspace = true
 
 ron.workspace = true
+rustfft.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

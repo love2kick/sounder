@@ -281,6 +281,11 @@ impl Controller {
             .map_or(0, |i| i.samples.len());
         match kind {
             Some(InstrumentKind::Sampler) if index == 0 || index < samples => Ok(()),
+            Some(InstrumentKind::Patch) if index < sounder_patch::library::SAMPLES => Ok(()),
+            Some(InstrumentKind::Patch) => Err(format!(
+                "A Sounder Patch has samples 1 to {}.",
+                sounder_patch::library::SAMPLES
+            )),
             Some(InstrumentKind::Drums) if index < sounder_dsp::drums::PADS => Ok(()),
             Some(InstrumentKind::Drums) => Err(format!("Pad {} does not exist.", index + 1)),
             // The samples of an instrument rack belong to its chain samplers.
@@ -298,7 +303,9 @@ impl Controller {
             {
                 Ok(())
             }
-            _ => Err(format!("Track {track} has no sampler or drum machine.")),
+            _ => Err(format!(
+                "Track {track} has no sampler, drum machine or Sounder Patch."
+            )),
         }
     }
 

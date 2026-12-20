@@ -44,6 +44,8 @@ mod mod_kit;
 mod modulators;
 mod palette;
 mod params;
+mod patch_editor;
+mod patch_panel;
 mod plugin_params;
 mod point_editor;
 mod racks;
@@ -621,6 +623,9 @@ impl SounderApp {
         self.tabs.retain(|tab| match tab {
             ViewTab::Devices(target) => project.has_channel(target),
             ViewTab::Agent => true,
+            ViewTab::Patch(patch) => controller
+                .patch_owner(patch_editor::tab_owner(patch))
+                .is_some(),
             tab => tabs::tab_clip(tab).is_some_and(|clip| controller.clip_name(clip).is_some()),
         });
         if self.agents.show_panel && self.tabs.contains(ViewTab::Agent) {
@@ -664,6 +669,7 @@ impl SounderApp {
                         devices::channel_label(controller.project(), target)
                     )
                 }
+                ViewTab::Patch(patch) => patch_editor::tab_label(controller, patch),
                 tab => tabs::tab_clip(tab)
                     .and_then(|clip| clip_editor::clip_label(controller, clip))
                     .map_or_else(
@@ -694,7 +700,7 @@ impl SounderApp {
                     ui.set_height(tabs::TAB_HEIGHT);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let place = match active {
-                            ViewTab::Devices(_) => "Device panel",
+                            ViewTab::Devices(_) | ViewTab::Patch(_) => "Device panel",
                             ViewTab::Agent => "Global",
                             tab => View::of(tab).map_or("Clip editor", view_name),
                         };
@@ -753,6 +759,7 @@ impl SounderApp {
                 );
             }
             ViewTab::Agent => self.agents.body(ui, controller, actions),
+            ViewTab::Patch(patch) => patch_editor::tab_content(ui, controller, patch, actions),
             _ => {
                 if let Some((track, name)) = clip_editor::title(controller, &self.editor) {
                     ui.horizontal(|ui| devices::clip_title(ui, controller, track, &name));
@@ -802,7 +809,7 @@ impl SounderApp {
     ) -> Option<egui::Rect> {
         let held = match self.tabs.extra() {
             Some(ViewTab::Devices(_)) => Some(DetailTab::Devices),
-            Some(ViewTab::Agent) | None => None,
+            Some(ViewTab::Agent | ViewTab::Patch(_)) | None => None,
             Some(_) => Some(DetailTab::Clip),
         };
         let (tab, side_by_side) = match held {
@@ -2819,6 +2826,20 @@ impl eframe::App for SounderApp {
                     self.activate_tab(&controller, tabs::clip_tab(clip));
                 }
             }
+            if let Some((track, view, tab)) = startup.patch {
+                let channel = sounder_engine::ChannelTarget::Track(track);
+                patch_editor::set_view(&ctx, crate::controller::PatchOwner::Track(track), view);
+                for device in controller.project().devices(channel).unwrap_or_default() {
+                    let owner = crate::controller::PatchOwner::Device(device.id);
+                    patch_editor::set_view(&ctx, owner, view);
+                }
+                let tab = if tab {
+                    ViewTab::Patch(crate::settings::PatchTab::Track(track))
+                } else {
+                    ViewTab::Devices(channel)
+                };
+                self.activate_tab(&controller, tab);
+            }
             if startup.play {
                 actions.push(match clip {
                     Some(ClipRef::Slot(_, scene)) => Action::LaunchScene(scene),
@@ -3087,7 +3108,7 @@ impl eframe::App for SounderApp {
                     ViewTab::Session => info::Area::Session,
                     ViewTab::Arrangement => info::Area::Arrangement,
                     ViewTab::Mixer => info::Area::Mixer,
-                    ViewTab::Devices(_) => info::Area::Devices,
+                    ViewTab::Devices(_) | ViewTab::Patch(_) => info::Area::Devices,
                     ViewTab::TimelineClip(_) | ViewTab::SlotClip(..) => info::Area::Clip,
                     // The agent panel explains itself.
                     ViewTab::Agent => return None,

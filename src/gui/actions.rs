@@ -220,6 +220,16 @@ pub enum Action {
     AddModRoute(crate::controller::mods::ModOwner, sounder_modkit::Route),
     /// Replace the Mod kit patch of an instrument: routes, LFOs, envelopes and lanes.
     SetMods(crate::controller::mods::ModOwner, sounder_modkit::ModPatch),
+    /// Replace the patch of a Sounder Patch in one undo step (the label),
+    /// which merges with the steps of the same merge key that come fast.
+    SetPatch(
+        crate::controller::PatchOwner,
+        Box<sounder_patch::Patch>,
+        String,
+        Option<String>,
+    ),
+    /// Load the audio file of a clip into a sample (from 0) of the Sounder Patch of a track.
+    PatchSampleFromClip(TrackId, usize, ClipId),
     /// Link two nodes of the voice route of a Synth v2 with a level (or set the level of the link).
     LinkNodes(
         crate::controller::mods::ModOwner,
@@ -930,6 +940,12 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_mod_route(owner, route)?;
         }
         Action::SetMods(owner, mods) => controller.set_mods(owner, mods)?,
+        Action::SetPatch(owner, patch, label, merge) => {
+            controller.set_patch_merged(owner, *patch, &label, merge.as_deref())?;
+        }
+        Action::PatchSampleFromClip(track, index, clip) => {
+            controller.load_sample_from_clip(track, index, clip)?;
+        }
         Action::LinkNodes(owner, from, to, level) => {
             controller.link_nodes(owner, from, to, level)?;
         }

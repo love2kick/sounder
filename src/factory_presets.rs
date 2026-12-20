@@ -793,11 +793,9 @@ fn all() -> Vec<PluginPreset> {
 /// factory patches with the default knob values.
 fn patch_presets() -> Vec<PluginPreset> {
     use sounder_patch::{PatchKind, factory};
-    let instrument = [factory::init_instrument(), factory::subtractive()];
-    let effect = [factory::init_effect(), factory::dub_delay()];
-    instrument
+    [factory::init_instrument(), factory::init_effect()]
         .into_iter()
-        .chain(effect)
+        .chain(factory::all())
         .map(|patch| {
             let label = match patch.kind {
                 PatchKind::Instrument => InstrumentKind::Patch.label(),

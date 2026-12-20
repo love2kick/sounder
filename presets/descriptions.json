@@ -686,6 +686,25 @@
       "patch"
     ]
   },
+  "builtin.patch/FM keys": {
+    "description": "Patch. A dark, tonal sound with a sharp attack that fades while the key is down, a short tail of 200 ms, narrow stereo.",
+    "tags": [
+      "keys",
+      "dark",
+      "tonal",
+      "patch"
+    ]
+  },
+  "builtin.patch/Granular cloud": {
+    "description": "Patch. A warm, tonal sound with a slow fade-in that holds while the key is down, a long tail of 2.5 s, wide stereo.",
+    "tags": [
+      "warm",
+      "tonal",
+      "sustained",
+      "wide",
+      "patch"
+    ]
+  },
   "builtin.patch/Init": {
     "description": "Patch. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
     "tags": [
@@ -695,15 +714,36 @@
       "patch"
     ]
   },
-  "builtin.patchfx/Dub delay": {
-    "description": "Patchfx with the default values.",
+  "builtin.patch/Step drums": {
+    "description": "Patch. A very bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "bright",
+      "tonal",
+      "short",
+      "patch"
+    ]
+  },
+  "builtin.patchfx/Dub delay": {
+    "description": "Sounder Patch effect \"Dub delay\": 14 modules, knobs Time, Feedback, Tone, Wet.",
+    "tags": [
+      "delay",
+      "dub",
+      "echo",
       "patchfx"
     ]
   },
   "builtin.patchfx/Init": {
-    "description": "Patchfx with the default values.",
+    "description": "Sounder Patch effect \"Init\": 2 modules.",
     "tags": [
+      "patchfx"
+    ]
+  },
+  "builtin.patchfx/Spectral smear": {
+    "description": "Sounder Patch effect \"Spectral smear\": 10 modules, knobs Blur, Shift, Freeze, Whisper, Mix.",
+    "tags": [
+      "spectral",
+      "fx",
+      "ambient",
       "patchfx"
     ]
   },

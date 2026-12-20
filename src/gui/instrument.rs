@@ -192,6 +192,25 @@ pub fn show(
     }
 
     let id = track.id;
+    if instrument.kind == InstrumentKind::Patch {
+        let target = ParamTarget {
+            learn: |index| Some(LearnTarget::Instrument(id, index)),
+            action: |index, value| Action::InstrumentParam(id, index, value),
+            favorites_of: None,
+            favorites: Vec::new(),
+            mapping: None,
+        };
+        super::patch_editor::device(
+            ui,
+            controller,
+            crate::controller::PatchOwner::Track(id),
+            &instrument.params,
+            &target,
+            false,
+            actions,
+        );
+        return;
+    }
     if instrument.kind == InstrumentKind::Synth2 {
         let infos = instrument_model_params(instrument);
         let values: Vec<f32> = (0..infos.len())
@@ -442,23 +461,20 @@ fn sample_zone(
         egui::FontId::proportional(13.0),
         visuals.text_color(),
     );
-    let pass = ui.ctx().cumulative_pass_nr();
-    ui.data_mut(|d| {
-        d.insert_temp(
-            zone_id(),
-            SamplerZone {
-                pass,
-                rect,
-                track: track.id,
-            },
-        );
-    });
+    register_sample_zone(ui, rect, track.id);
     if response
         .hint("Click to load a sample, or drop an audio file here")
         .clicked()
     {
         actions.push(Action::OpenSampleDialog(track.id, 0));
     }
+}
+
+/// Take files that the user drops on `rect` in this frame as the first
+/// sample of the instrument of `track` (see [`sampler_at`]).
+pub fn register_sample_zone(ui: &Ui, rect: Rect, track: TrackId) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
 }
 
 /// Show "Loop follows the tempo" for the first sample of a sampler: the

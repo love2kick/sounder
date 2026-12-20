@@ -264,3 +264,71 @@ fn a_patch_of_500_modules_compiles_fast() {
     let limit = if cfg!(debug_assertions) { 500 } else { 50 };
     assert!(elapsed.as_millis() < limit, "the compile took {elapsed:?}");
 }
+
+#[test]
+fn the_analysis_gives_rates_voices_and_problems_on_cables() {
+    let (mut patch, ids) = patch_with(&[ModuleKind::Osc, ModuleKind::Lfo, ModuleKind::AudioOut]);
+    patch
+        .graph
+        .connect_named(ids[0], "Out", ids[1], "Rate")
+        .unwrap();
+    let analysis = analyze(&patch);
+    assert_eq!(analysis.problems.len(), 1);
+    let problem = &analysis.problems[0];
+    assert_eq!(problem.module.as_deref(), Some("2"));
+    assert_eq!(
+        problem.cable,
+        Some(CablePath {
+            from: "1".into(),
+            output: 0,
+            to: "2".into(),
+            input: 0,
+        })
+    );
+    assert_eq!(analysis.signals["1"].rates, [Rate::Audio]);
+    assert_eq!(analysis.signals["2"].rates, [Rate::Control]);
+    // The sub-patch ports have the signals that pass through them.
+    let patch = factory::subtractive();
+    let analysis = analyze(&patch);
+    assert!(analysis.problems.is_empty());
+    let osc = patch
+        .graph
+        .modules
+        .iter()
+        .find(|m| m.name == "Saw A")
+        .unwrap();
+    assert!(analysis.signals[&osc.id.to_string()].poly);
+    let (mut patch, ids) = patch_with(&[ModuleKind::VoiceIn, ModuleKind::SubPatch]);
+    let inner = patch.graph.graph_at_mut(&[ids[1]]).unwrap();
+    let input = inner.add(ModuleKind::SubIn).unwrap();
+    patch
+        .graph
+        .connect_named(ids[0], "Pitch", ids[1], "In 1")
+        .unwrap();
+    let analysis = analyze(&patch);
+    let port = &analysis.signals[&format!("{}/{input}", ids[1])];
+    assert!(port.poly);
+    assert_eq!(port.rates, [Rate::Control]);
+}
+
+#[test]
+fn arrange_puts_each_module_right_of_its_sources() {
+    let mut patch = factory::subtractive();
+    patch.graph.arrange();
+    let x = |id: ModuleId| patch.graph.module(id).unwrap().position.0;
+    for cable in &patch.graph.cables {
+        assert!(x(cable.from) < x(cable.to), "{cable:?}");
+    }
+    let mut boxes: Vec<(f32, f32, f32)> = patch
+        .graph
+        .modules
+        .iter()
+        .map(|m| (m.position.0, m.position.1, m.box_height()))
+        .collect();
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    for pair in boxes.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            assert!(pair[0].1 + pair[0].2 <= pair[1].1, "{pair:?}");
+        }
+    }
+}

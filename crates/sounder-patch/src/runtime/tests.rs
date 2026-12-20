@@ -672,11 +672,165 @@ fn compile_time() {
         let start = std::time::Instant::now();
         let program = crate::compile(&patch).unwrap();
         let compiled = start.elapsed();
-        let engine = Engine::new(&program, RATE);
+        let engine = Engine::new(&program, RATE, &Samples::default());
         println!(
             "500 modules: compile {compiled:?}, engine {:?}, {} nodes",
             start.elapsed() - compiled,
             engine.nodes.len()
         );
     }
+}
+
+/// Give the peak of a signal.
+fn peak(signal: &[f32]) -> f32 {
+    signal.iter().fold(0.0_f32, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn an_operator_is_a_sine_with_phase_modulation() {
+    let mut patch = Patch::new(PatchKind::Instrument, "Operator");
+    let op = add(&mut patch.graph, ModuleKind::Operator, &[("Ratio", 2.0)]);
+    let out = patch.graph.add(ModuleKind::AudioOut).unwrap();
+    patch.graph.connect_named(op, "Out", out, "L").unwrap();
+    let mut synth = PatchSynth::new(&patch, RATE, &[0.5; KNOBS]);
+    let wave = render(&mut synth, 480);
+    // Pitch 60 at ratio 2: 523.25 Hz.
+    let hz = 2.0 * 440.0 * 2.0_f32.powf(-9.0 / 12.0);
+    let expected: Vec<f32> = (1..=480)
+        .map(|i| (std::f32::consts::TAU * hz * (i - 1) as f32 / RATE).sin())
+        .collect();
+    assert_close(&wave, &expected, 2e-3);
+    // A modulator makes more harmonics: the wave is no more a sine.
+    let modulator = add(&mut patch.graph, ModuleKind::Operator, &[]);
+    patch
+        .graph
+        .connect_named(modulator, "Out", op, "PM")
+        .unwrap();
+    let mut synth = PatchSynth::new(&patch, RATE, &[0.5; KNOBS]);
+    let modulated = render(&mut synth, 480);
+    assert!(
+        modulated
+            .iter()
+            .zip(&expected)
+            .any(|(a, b)| (a - b).abs() > 0.3)
+    );
+    assert!(peak(&modulated) <= 1.0 + 1e-3);
+}
+
+#[test]
+fn the_spectral_processor_gives_back_its_input_and_shifts_it() {
+    let input = signal(8_192);
+    let plain = run(
+        &effect(|graph, input| {
+            let spectral = add(graph, ModuleKind::Spectral, &[("Blur", 0.0)]);
+            graph.connect_named(input, "L", spectral, "In").unwrap();
+            (spectral, "Out")
+        }),
+        &input,
+    );
+    // The output is the input after one frame of latency.
+    let latency = super::modules::SPECTRAL_SIZE;
+    assert_close(
+        &plain[latency + 2_048..],
+        &input[2_048..input.len() - latency],
+        2e-3,
+    );
+    let sine: Vec<f32> = (0..16_384)
+        .map(|i| 0.5 * (std::f32::consts::TAU * 440.0 * i as f32 / RATE).sin())
+        .collect();
+    let shifted = run(
+        &effect(|graph, input| {
+            let spectral = add(
+                graph,
+                ModuleKind::Spectral,
+                &[("Blur", 0.0), ("Shift", 12.0)],
+            );
+            graph.connect_named(input, "L", spectral, "In").unwrap();
+            (spectral, "Out")
+        }),
+        &sine,
+    );
+    // An octave up: twice as many zero crossings.
+    let crossings = |s: &[f32]| s.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    let tail = &shifted[8_192..];
+    let ratio = crossings(tail) as f32 / crossings(&sine[8_192..]) as f32;
+    assert!((ratio - 2.0).abs() < 0.1, "{ratio}");
+}
+
+#[test]
+fn grains_play_a_sample_or_the_input() {
+    let mut patch = Patch::new(PatchKind::Instrument, "Grains");
+    let voice = patch.graph.add(ModuleKind::VoiceIn).unwrap();
+    let grain = add(
+        &mut patch.graph,
+        ModuleKind::Grain,
+        &[("Source", 1.0), ("Size", 0.05), ("Density", 40.0)],
+    );
+    let out = patch.graph.add(ModuleKind::AudioOut).unwrap();
+    patch
+        .graph
+        .connect_named(voice, "Pitch", grain, "Pitch")
+        .unwrap();
+    patch.graph.connect_named(grain, "L", out, "L").unwrap();
+    // Without a sample and without an input: silence.
+    let mut synth = PatchSynth::new(&patch, RATE, &[0.5; KNOBS]);
+    synth.note_on(60, 100);
+    assert_eq!(peak(&render(&mut synth, 4_800)), 0.0);
+    let tone: Vec<f32> = (0..48_000)
+        .map(|i| (std::f32::consts::TAU * 220.0 * i as f32 / RATE).sin())
+        .collect();
+    let sample = std::sync::Arc::new(sounder_core::buffer::AudioBuffer::new(48_000, vec![tone]));
+    let mut extras = Extras::default();
+    extras.samples[0] = Some(sample);
+    let mut synth = PatchSynth::with_extras(&patch, RATE, &[0.5; KNOBS], &extras);
+    synth.note_on(72, 100);
+    let played = render(&mut synth, 9_600);
+    let level = peak(&played[4_800..]);
+    assert!(level > 0.2 && level < 2.0, "{level}");
+    // An octave up: 440 Hz, about twice as many crossings as the sample.
+    let crossings = played[4_800..]
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count();
+    assert!((30..=60).contains(&crossings), "{crossings}");
+}
+
+#[test]
+fn the_factory_patches_compile_and_make_sound() {
+    for patch in factory::all() {
+        crate::compile(&patch).unwrap_or_else(|e| panic!("{}: {e}", patch.name));
+        assert!(!patch.panel.is_empty(), "{}", patch.name);
+        let level = match patch.kind {
+            PatchKind::Instrument => {
+                let mut synth = PatchSynth::new(&patch, RATE, &[0.5; KNOBS]);
+                synth.note_on(60, 100);
+                peak(&render(&mut synth, 48_000))
+            }
+            PatchKind::Effect => peak(&run(&patch, &signal(48_000))),
+        };
+        assert!(level > 0.05 && level < 2.0, "{}: {level}", patch.name);
+    }
+}
+
+#[test]
+fn a_display_probe_gets_the_module_output() {
+    let mut patch = sine_patch(0.0);
+    let osc = patch.graph.modules[1].id;
+    patch.panel.push(crate::panel::PanelItem {
+        source: Some(crate::panel::Source {
+            module: osc.to_string(),
+            output: 0,
+        }),
+        ..crate::panel::PanelItem::new(crate::panel::Control::Scope)
+    });
+    let probes = std::sync::Arc::new(crate::probe::Probes::default());
+    let extras = Extras {
+        probes: Some(std::sync::Arc::clone(&probes)),
+        ..Extras::default()
+    };
+    let mut synth = PatchSynth::with_extras(&patch, RATE, &[0.5; KNOBS], &extras);
+    synth.note_on(69, 100);
+    render(&mut synth, 4_800);
+    assert!(probes.value(0).is_some());
+    assert!(peak(&probes.points(0)) > 0.5);
 }
