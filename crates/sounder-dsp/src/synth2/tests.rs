@@ -58,7 +58,12 @@ fn parameter_names_are_unique_and_targets_match() {
         assert_eq!(PARAMS[*target].name, *name);
         assert!(PARAMS[*target].steps.is_empty(), "{name} is continuous");
     }
-    assert_eq!(SOURCE_NAMES.len(), SOURCES);
+    // Each step of a slot source but "Off" is a source of the kit.
+    for (step, name) in SOURCE_NAMES.iter().enumerate().skip(1) {
+        let source = kit_source(step);
+        assert_ne!(source, Source::Off, "{name}");
+        assert_eq!(source_name(source), *name);
+    }
     assert_eq!(PARAMS[VOLUME].name, "Volume");
     assert_eq!(PARAMS[MACRO1 + 7].name, "Macro 8");
     assert_eq!(PARAMS[slot_param(15, AMOUNT)].name, "Mod 16 amount");
@@ -553,7 +558,7 @@ fn output_stays_finite_with_extreme_settings() {
         }
     }
     for slot in 0..SLOTS {
-        values[slot_param(slot, SOURCE)] = (1 + slot % (SOURCES - 1)) as f32;
+        values[slot_param(slot, SOURCE)] = (1 + slot % (SOURCE_NAMES.len() - 1)) as f32;
         values[slot_param(slot, TARGET)] = (1 + slot * 3 % TARGETS.len()) as f32;
         values[slot_param(slot, AMOUNT)] = 1.0;
     }
@@ -645,4 +650,191 @@ fn voices_after_a_steal_play_in_order_with_the_live_mask() {
         assert!(peak(&out[1_200..]) > 0.05, "note {note}");
     }
     assert!(synth.active_voices() <= 2);
+}
+
+/// Give the pitches in Hz of the chunks of `out`, for chunks of `size` frames.
+fn chunk_pitches(out: &[f32], size: usize) -> Vec<f32> {
+    out.chunks(size)
+        .filter_map(|chunk| zero_crossing_pitch(chunk, RATE))
+        .collect()
+}
+
+#[test]
+fn a_slot_and_the_same_route_of_the_kit_sound_the_same() {
+    let vibrato = [
+        (osc_param(0, WAVE), 3.0),
+        (LFO1 + LFO_RATE, 3.0),
+        (FILTER1 + FILTER_TYPE, 1.0),
+        (FILTER1 + CUTOFF, 800.0),
+    ];
+    let mut with_slot = vibrato.to_vec();
+    with_slot.extend([
+        (slot_param(0, SOURCE), SRC_LFO1 as f32),
+        (slot_param(0, TARGET), 23.0),
+        (slot_param(0, AMOUNT), 0.3),
+    ]);
+    let mut slot = synth(&with_slot);
+    let route = Route::new(Source::Lfo(0), (FILTER1 + CUTOFF) as u16, 0.3);
+    let mods = ModPatch {
+        routes: vec![route],
+        ..ModPatch::default()
+    };
+    let mut kit = Synth2::with_mods(RATE, &plain(&vibrato), &mods);
+    for s in [&mut slot, &mut kit] {
+        s.note_on(57, 100);
+    }
+    assert_eq!(left(&mut slot, 24_000), left(&mut kit, 24_000));
+}
+
+#[test]
+fn a_drawn_lfo_of_the_kit_moves_the_pitch() {
+    use sounder_modkit::{LfoDef, LfoSettings};
+    // LFO 3: a square at 4 Hz on the fine tune (200 cents: 50 % is 100 cents).
+    let mods = ModPatch {
+        routes: vec![Route::new(Source::Lfo(2), osc_param(0, FINE) as u16, 0.5)],
+        lfos: vec![LfoDef {
+            settings: LfoSettings {
+                rate: 4.0,
+                ..LfoSettings::default()
+            },
+            points: LfoDef::square(),
+        }],
+        ..ModPatch::default()
+    };
+    let mut synth = Synth2::with_mods(RATE, &plain(&[(osc_param(0, WAVE), 3.0)]), &mods);
+    synth.note_on(69, 100);
+    let pitches = chunk_pitches(&left(&mut synth, 24_000), 1_000);
+    // Half a cycle is 6000 frames: the first chunks are up, the next ones down.
+    assert!((pitches[1] - 466.2).abs() < 4.0, "{pitches:?}");
+    assert!((pitches[8] - 415.3).abs() < 4.0, "{pitches:?}");
+}
+
+#[test]
+fn an_envelope_and_a_lane_of_the_kit_play() {
+    use sounder_modkit::{EnvDef, LaneDef, LaneSettings, Step};
+    // A lane of 4 steps on the semitones (24: 50 % is 12 semitones), 8 steps a second.
+    let lane = LaneDef {
+        settings: LaneSettings {
+            length: 4,
+            sync: 0.0,
+            rate: 8.0,
+            retrigger: true,
+        },
+        steps: vec![
+            Step::new(0.0),
+            Step::new(1.0),
+            Step::new(0.0),
+            Step::new(-1.0),
+        ],
+    };
+    // Env 4 with a long delay on the level: the note starts at the base level.
+    let envelope = EnvDef {
+        delay: 0.2,
+        attack: 0.0,
+        decay: 0.0,
+        sustain: 1.0,
+        ..EnvDef::default()
+    };
+    let mods = ModPatch {
+        routes: vec![
+            Route::new(Source::Lane(0), osc_param(0, SEMI) as u16, 0.5),
+            Route::new(Source::Env(3), osc_param(0, LEVEL) as u16, -1.0),
+        ],
+        envelopes: vec![envelope],
+        lanes: vec![lane],
+        ..ModPatch::default()
+    };
+    let mut synth = Synth2::with_mods(RATE, &plain(&[(osc_param(0, WAVE), 3.0)]), &mods);
+    synth.note_on(69, 100);
+    let out = left(&mut synth, 14_400);
+    let steps = chunk_pitches(&out[..9_600], 6_000);
+    assert!((steps[0] - 440.0).abs() < 3.0, "{steps:?}");
+    assert!((steps[1] - 880.0).abs() < 6.0, "{steps:?}");
+    // After the delay of Env 4 the level is 0.
+    assert!(rms(&out[..4_800]) > 0.05);
+    assert!(rms(&out[10_000..]) < 1e-3);
+}
+
+#[test]
+fn an_audio_rate_route_makes_a_smooth_tremolo() {
+    use sounder_modkit::{LfoDef, LfoSettings};
+    let mods = ModPatch {
+        routes: vec![Route::new(Source::Lfo(2), AMP_LEVEL as u16, -0.5)],
+        lfos: vec![LfoDef {
+            settings: LfoSettings {
+                rate: 8.0,
+                ..LfoSettings::default()
+            },
+            points: LfoDef::square(),
+        }],
+        ..ModPatch::default()
+    };
+    // A constant input: a sine at a low pitch shows the gain of each frame.
+    let mut synth = Synth2::with_mods(RATE, &plain(&[(osc_param(0, WAVE), 3.0)]), &mods);
+    synth.note_on(69, 100);
+    let out = left(&mut synth, 12_000);
+    let levels: Vec<f32> = out.chunks(600).map(rms).collect();
+    let (low, high) = levels[1..]
+        .iter()
+        .fold((f32::MAX, 0.0_f32), |(l, h), v| (l.min(*v), h.max(*v)));
+    assert!(high > 1.8 * low, "{levels:?}");
+    // The gain moves in a line inside a control block: no step of a whole block.
+    let largest_step = out
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(largest_step < 0.05, "{largest_step}");
+}
+
+#[test]
+fn edits_change_the_routes_while_a_note_plays() {
+    let base = plain(&[(osc_param(0, WAVE), 3.0)]);
+    let mut synth = Synth2::new(RATE, &base);
+    synth.note_on(69, 100);
+    left(&mut synth, 4_800);
+    let mods = ModPatch {
+        routes: vec![Route::new(Source::Velocity, osc_param(0, FINE) as u16, 0.5)],
+        ..ModPatch::default()
+    };
+    for edit in mods.diff(&ModPatch::default()) {
+        synth.edit_mods(&edit);
+    }
+    // Velocity 100 is 0.82 of the range: 0.82 × 100 cents up.
+    let pitch = pitch_of(&mut synth);
+    assert!(
+        (pitch - 440.0 * 2.0_f32.powf(0.82 * 100.0 / 1_200.0)).abs() < 3.0,
+        "{pitch}"
+    );
+}
+
+#[test]
+fn release_velocity_moves_the_release() {
+    // Release velocity on the level: a soft release plays on, a hard release is silent.
+    let mods = ModPatch {
+        routes: vec![Route::new(
+            Source::ReleaseVelocity,
+            osc_param(0, LEVEL) as u16,
+            -1.0,
+        )],
+        ..ModPatch::default()
+    };
+    let values = plain(&[(osc_param(0, WAVE), 3.0), (AMP_ENV + RELEASE, 1.0)]);
+    let tail = |velocity: u8| {
+        let mut synth = Synth2::with_mods(RATE, &values, &mods);
+        synth.note_on(69, 100);
+        left(&mut synth, 4_800);
+        synth.note_off_velocity(69, velocity);
+        rms(&left(&mut synth, 4_800)[2_400..])
+    };
+    let (soft, hard) = (tail(10), tail(127));
+    assert!(soft > 0.02, "{soft}");
+    assert!(hard < 1e-3, "{hard}");
+}
+
+#[test]
+fn the_kit_sources_have_their_synth_names() {
+    assert_eq!(source_name(Source::Env(0)), "Amp env");
+    assert_eq!(source_name(Source::Env(3)), "Env 4");
+    assert_eq!(kit_source(SRC_MACRO1 + 7), Source::Macro(7));
+    assert_eq!(kit_source(99), Source::Off);
 }

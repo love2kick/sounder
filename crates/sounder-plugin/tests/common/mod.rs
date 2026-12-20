@@ -57,5 +57,6 @@ pub fn instrument(host: &mut PluginHost, plugin_id: &str) -> InstrumentModel {
         rack: None,
         pad_chains: Vec::new(),
         zones: Vec::new(),
+        mods: Default::default(),
     }
 }

@@ -70,6 +70,11 @@
 //! 15. The loop user: sampler samples can follow the tempo (`sample_warps`:
 //!     the original tempo and the warp mode of each sample), and timeline
 //!     clips have clip envelopes (`envelopes`). All new fields have defaults.
+//! 16. Frozen tracks: the file keeps the original tracks of the frozen
+//!     tracks (`frozen`). The new field has a default.
+//! 17. The Mod kit: instruments have the routes and the modulators of the
+//!     Mod kit (`mods`). An instrument of an older file has none. The new
+//!     field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -107,7 +112,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 16;
+pub const FORMAT_VERSION: u32 = 17;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -305,6 +310,9 @@ pub struct InstrumentFile {
     /// later). An entry is `None` for a sample without warp.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sample_warps: Vec<Option<SampleWarp>>,
+    /// The routes and the modulators of the Mod kit (version 17 and later).
+    #[serde(default, skip_serializing_if = "sounder_modkit::ModPatch::is_empty")]
+    pub mods: sounder_modkit::ModPatch,
 }
 
 /// A track in a project file.
@@ -576,6 +584,7 @@ impl ProjectFile {
                         } else {
                             Vec::new()
                         },
+                        mods: instrument.mods.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -790,6 +799,7 @@ impl ProjectFile {
                         rack: instrument.rack,
                         pad_chains: instrument.pad_chains,
                         zones: instrument.zones,
+                        mods: instrument.mods.normalized(),
                     }
                 });
                 TrackModel {
@@ -1325,6 +1335,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         let id = project.new_clip_id();
@@ -1492,6 +1503,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         let device = project
@@ -1778,6 +1790,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         let clip = project
@@ -1850,6 +1863,7 @@ mod tests {
                     velocities: (1, 100),
                     group: 2,
                 }],
+                mods: Default::default(),
             }),
         );
         project.set_midi_input_track(sampler, Some(source)).unwrap();
@@ -2314,6 +2328,7 @@ mod tests {
             plugin: None,
             id: Some(DeviceId(77)),
             sample: Some(3),
+            mods: Default::default(),
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(
@@ -2329,6 +2344,7 @@ mod tests {
                 })),
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

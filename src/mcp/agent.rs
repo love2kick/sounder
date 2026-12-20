@@ -2388,6 +2388,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_agent_adds_and_reads_mod_kit_routes_with_the_console() {
+        let mut c = crate::controller::offline_controller();
+        let track = c
+            .add_track(
+                crate::controller::NewTrack::Midi(Some(
+                    crate::controller::InstrumentChoice::Builtin(InstrumentKind::Synth2),
+                )),
+                None,
+            )
+            .unwrap();
+        let mut agent = Agent::new(Roots::default());
+        let line = format!(r#"mod {track} add "LFO 1" "Filter 1 cutoff" 0.4 bipolar"#);
+        let answer = call(&mut agent, &mut c, "console", json!({ "line": line }));
+        let Answer::Json(Value::String(text)) = answer else {
+            panic!("a text: {answer:?}");
+        };
+        assert_eq!(text, "1: LFO 1 → Filter 1 cutoff +40 %, bipolar");
+        let routes = &c.instrument_mods(track).unwrap().0.routes;
+        assert_eq!(routes.len(), 1);
+        assert!(routes[0].bipolar);
+    }
+
     /// Run one tool call and give its answer.
     fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {
         let (reply, answer) = tokio::sync::oneshot::channel();

@@ -1776,6 +1776,70 @@ envelopes, the LFO rates and the transpose. The slots 1 to 3 start with the
 note slide, the note pressure and the aftertouch on the cutoff of filter 1: an
 MPE controller or the aftertouch of a keyboard opens the filter at once.
 
+#### The Mod kit (routes without slots)
+
+Synth v2 has the Mod kit: one modulation system that the Sounder synths
+share. The 16 slots of the matrix stay. In addition, the synth keeps a list
+of routes. The list has no slots: it holds up to 256 routes.
+
+A route has:
+
+- A source: LFO 1 to 8, Env 1 to 6, Macro 1 to 8, velocity, release
+  velocity, key, aftertouch, note pressure, note slide, note bend, pitch
+  bend, mod wheel, random, voice (the voice number), note on and note off
+  (1 in the first 0.33 ms of the note or of its release), follower (the level
+  of the synth output) and lane 1 to 4 (the performer).
+- A target: a continuous parameter of the synth (the targets of the slots and
+  the key tracking of the filters), or the amount of another route (the
+  modulation of a modulation).
+- An amount from -100 % to 100 % of the target range. For a parameter on a
+  log scale (the cutoff, the times) it is a part of the octaves of the range.
+- Bipolar (on or off): a source from 0 to 1 moves the target to both sides of
+  its knob value.
+- A curve from -1 to 1: a positive curve moves fast at the start, a negative
+  curve moves slow at the start.
+- An aux source: the amount times the aux value.
+- On or off.
+
+In Synth v2, LFO 1 and 2 are the LFOs of the panel. Env 1 to 3 are the amp,
+filter and mod envelopes. The Mod kit adds:
+
+| Modulator | Settings |
+|-----------|----------|
+| LFO 3 to 8 | A drawn shape of up to 32 points. Each point has a value, a curve to the next point, or a step. Rate in Hz or a note value (sync), start phase, delay, rise (a fade-in), mode: "Retrigger", "Free" (with sync it follows the song position), "One-shot" (one cycle, then the end value) and "Envelope" (one cycle that waits at the sustain phase while the note is held). |
+| Env 4 to 6 | DAHDSR: delay, attack, hold, decay, sustain, release, with a curve for the attack, the decay and the release. |
+| Lane 1 to 4 | The performer: up to 64 steps, each with a value from -1 to 1, and a glide with a curve to the next step. The step length is a note value or a rate. A lane starts again with each note, or follows the song position. |
+| Follower | The level of the synth output with a gain, an attack and a release. |
+
+The routes to the amp level, the FM and the ring mod move sample by sample:
+a fast LFO on the level gives a tremolo without steps.
+
+Edit the routes with the console (or the MCP `console` tool for agents):
+
+```
+mod 3                                        (show the routes of track 3)
+mod 3 add "LFO 1" "Filter 1 cutoff" 0.4     (add a route)
+mod 3 set 1 amount=-0.5 curve=0.6 bipolar    (change route 1)
+mod 3 set 1 aux="Mod wheel"                  (scale route 1 by the mod wheel)
+mod 3 set 1 off                              (keep route 1, but stop it)
+mod 3 remove 1                               (remove route 1)
+mod 3 lfo 3 rate=4 shape=square mode=oneshot (LFO 3: rate, shape and mode)
+mod 3 lfo 4 sync=0.5 points=0:1,0.5:-1:step  (LFO 4: an 8th note, drawn points)
+mod 3 env 4 attack=0.2 decay_curve=0.8       (Env 4)
+mod 3 lane 1 steps=1,0,-1,0.5 sync=0.25      (lane 1: four 16th steps)
+```
+
+A route from a kit modulator that does not exist yet (for example LFO 5)
+adds the kit modulators up to it with the default settings: a triangle at
+2 Hz, an envelope with a short attack, and a lane of 16 steps at 0. Type
+`help` in the console for all settings.
+
+Each change is one undo step. The synth plays on during the change. The
+project file keeps the routes and the modulators (format version 17). An older
+project opens with the same sound: the slots of the matrix play as before.
+The window does not show the routes and the LFO, envelope and lane editors
+yet (phase 104, part 2).
+
 - The wavetables (Basic, Harmonics, Vocal, Pulse, Organ) are made by the
   program from harmonic spectra. Each table has 16 waves.
 - In "Mono" each new key starts the envelopes again. In "Legato" a key that

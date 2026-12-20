@@ -191,6 +191,46 @@ fn synth2_voices(c: &mut Criterion) {
     values[slot_param(3, AMOUNT)] = 0.2;
     values[OVERSAMPLE] = 1.0;
     bench_device(c, "synth2 32 voices unison 4 full", start(&values));
+
+    // The full sound with the Mod kit: two drawn LFOs, a DAHDSR envelope, a
+    // lane, a route on an audio-rate target and a route on a route amount.
+    let mods = synth2_mods();
+    let mut synth = Synth2::with_mods(RATE, &values, &mods);
+    for pitch in 40..72 {
+        synth.note_on(pitch, 100);
+    }
+    bench_device(c, "synth2 32 voices unison 4 full kit", Box::new(synth));
+}
+
+/// The Mod kit patch of the synth benchmark.
+fn synth2_mods() -> sounder_modkit::ModPatch {
+    use sounder_modkit::{EnvDef, LaneDef, LfoDef, ModPatch, Route, Source, Target};
+    use synth2::{AMP_LEVEL, CUTOFF, FILTER1, FINE, SHAPE, osc_param};
+    let param = |index: usize| index as u16;
+    ModPatch {
+        routes: vec![
+            Route::new(Source::Lfo(2), param(FILTER1 + CUTOFF), 0.3),
+            Route {
+                target: Target::Route(0),
+                ..Route::new(Source::Env(3), 0, 0.2)
+            },
+            Route {
+                bipolar: true,
+                curve: 0.4,
+                aux: Source::ModWheel,
+                ..Route::new(Source::Lane(0), param(osc_param(0, SHAPE)), 0.5)
+            },
+            Route::new(Source::Lfo(3), param(AMP_LEVEL), -0.3),
+            Route::new(Source::Lfo(3), param(osc_param(1, FINE)), 0.1),
+            Route::new(Source::Velocity, param(osc_param(2, FINE)), 0.1),
+            Route::new(Source::Key, param(FILTER1 + CUTOFF), 0.1),
+            Route::new(Source::Random, param(osc_param(0, FINE)), 0.05),
+        ],
+        lfos: vec![LfoDef::default(), LfoDef::default()],
+        envelopes: vec![EnvDef::default()],
+        lanes: vec![LaneDef::default()],
+        ..ModPatch::default()
+    }
 }
 
 /// The drum machine with all 16 pads: each block starts all pads again, so

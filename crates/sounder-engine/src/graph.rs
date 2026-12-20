@@ -901,7 +901,7 @@ fn instrument_node(
     };
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
-        InstrumentKind::Synth2 => Box::new(Synth2::new(rate, &model.params)),
+        InstrumentKind::Synth2 => Box::new(Synth2::with_mods(rate, &model.params, &model.mods)),
         InstrumentKind::Sampler if model.zones.is_empty() => {
             Box::new(Sampler::new(rate, &model.params, sample(0)))
         }
@@ -1378,6 +1378,13 @@ impl RenderGraph {
                 *stored = value;
             }
             node.instrument.set_param(index, value);
+        }
+    }
+
+    /// Apply one change of the Mod kit patch of the instrument of a track.
+    pub(crate) fn edit_instrument_mods(&mut self, track: TrackId, edit: &sounder_modkit::ModEdit) {
+        if let Some(node) = self.track_mut(track).and_then(|t| t.instrument.as_mut()) {
+            node.instrument.edit_mods(edit);
         }
     }
 
@@ -3107,6 +3114,7 @@ mod tests {
                     rack: None,
                     pad_chains: Vec::new(),
                     zones: Vec::new(),
+                    mods: Default::default(),
                 }),
             );
             let mut graph = compile(&project, RATE);
@@ -3408,6 +3416,7 @@ mod tests {
             rack: Some(Box::new(rack)),
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -3764,6 +3773,7 @@ mod tests {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -3811,6 +3821,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             };
             let mut project = Project::new();
             let track = project.add_midi_track("sampler", Some(instrument));
@@ -3862,6 +3873,7 @@ mod tests {
                 impulse: None,
             }]],
             zones: Vec::new(),
+            mods: Default::default(),
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

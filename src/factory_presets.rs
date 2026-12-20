@@ -830,6 +830,7 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
         plugin: None,
         id: None,
         sample: None,
+        mods: Default::default(),
     });
     chain
 }

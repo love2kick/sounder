@@ -160,6 +160,8 @@ pub enum Command {
     SetLaunchQuantization(Quantization),
     /// Change a parameter of the instrument of a track (track, parameter index, value).
     SetInstrumentParam(TrackId, usize, f32),
+    /// Apply one change of the Mod kit patch of the instrument of a track.
+    EditInstrumentMods(TrackId, sounder_modkit::ModEdit),
     /// Arm a track for the MIDI recording, or disarm it.
     SetArmed(TrackId, bool),
     /// Change when a track plays its MIDI input.
@@ -1188,6 +1190,9 @@ impl Engine {
                 Command::SetInstrumentParam(track, index, value) => {
                     self.graph.set_instrument_param(track, index, value);
                 }
+                Command::EditInstrumentMods(track, edit) => {
+                    self.graph.edit_instrument_mods(track, &edit);
+                }
                 Command::SetArmed(track, armed) => self.graph.set_armed(track, armed),
                 Command::SetMonitor(track, monitor) => self.graph.set_monitor(track, monitor),
                 Command::SetRecordMidi(on) => self.graph.set_record_midi(on),
@@ -1995,6 +2000,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -2178,6 +2184,7 @@ mod tests {
                 rack: None,
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
+                mods: Default::default(),
             }),
         );
         project.track_mut(track).unwrap().armed = true;

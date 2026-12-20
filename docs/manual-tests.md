@@ -1901,6 +1901,44 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-025 Mod kit routes of Synth v2
+
+Source: phase 104 (part 1).
+
+Done by: automatic in part. `a_slot_and_the_same_route_of_the_kit_sound_the_same`,
+`a_drawn_lfo_of_the_kit_moves_the_pitch`, `an_envelope_and_a_lane_of_the_kit_play`,
+`an_audio_rate_route_makes_a_smooth_tremolo`, `routes_change_with_undo_steps_and_edits`
+and the preset null test (`presets_null_against_reference`) check the sound. A person
+listens and checks the old projects.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2 (`miditrack synth` in the console). Note its track
+   number N. Play a held chord on the computer keyboard.
+3. Type `mod N add "LFO 1" "Filter 1 cutoff" 0.5`. Play the chord again.
+4. Type `mod N set 1 amount=-0.5 curve=0.6`, then `mod N set 1 off`, then
+   `mod N set 1 on`. Play the chord after each line.
+5. Type `mod N add "Mod wheel" "Amp level" -0.8`. Move the mod wheel (or type
+   `cc 1 127` and `cc 1 0`) while the chord plays. Then type
+   `mod N add "Mod wheel" "Osc 1 wave" 0.5`.
+6. Press Ctrl+Z three times. Type `mod N`.
+7. Save the project, close it and open it again. Type `mod N`.
+8. Ask an agent (MCP `console`) for `mod N add Velocity "Osc 2 fine" 0.3`.
+
+Expected:
+- Step 1: the songs sound as before phase 104.
+- Step 3: the filter opens and closes at the rate of LFO 1. The answer lists
+  `1: LFO 1 → Filter 1 cutoff +50 %`.
+- Step 4: the movement goes the other way and has a curve. "off" stops the movement
+  and keeps the route in the list. No click at each change.
+- Step 5: the level follows the mod wheel smoothly, without steps or clicks. The
+  route on "Osc 1 wave" gives a message: the wave has steps and no modulation.
+- Step 6: each undo removes one change. The list shows the routes before the changes.
+- Step 7: the routes are the same after the load.
+- Step 8: the agent gets the route list. Velocity changes the tune of oscillator 2.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

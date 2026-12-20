@@ -110,6 +110,9 @@ pub struct ChainInstrument {
     /// instrument, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<usize>,
+    /// The routes and the modulators of the Mod kit (Synth v2).
+    #[serde(default, skip_serializing_if = "sounder_modkit::ModPatch::is_empty")]
+    pub mods: sounder_modkit::ModPatch,
 }
 
 impl ChainInstrument {
@@ -123,6 +126,7 @@ impl ChainInstrument {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: self.mods.clone(),
         }
     }
 

@@ -817,6 +817,9 @@ pub struct InstrumentModel {
     pub pad_chains: Vec<Vec<DeviceModel>>,
     /// The zones of a sampler (see [`SampleZone`]). Empty: sample 0 on all keys.
     pub zones: Vec<SampleZone>,
+    /// The routes and the modulators of the Mod kit (Synth v2). Empty for
+    /// the other kinds.
+    pub mods: sounder_modkit::ModPatch,
 }
 
 impl InstrumentModel {

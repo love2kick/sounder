@@ -360,6 +360,7 @@ fn midi_project() -> Project {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: synth2_mods(),
         }),
     );
     let sampler = project.add_midi_track(
@@ -387,6 +388,7 @@ fn midi_project() -> Project {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -411,6 +413,7 @@ fn midi_project() -> Project {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         }),
     );
     // A sampler with zones: two velocity layers and a round-robin pair.
@@ -443,6 +446,7 @@ fn midi_project() -> Project {
                 zone(1, (64, 127), 1),
                 zone(2, (64, 127), 1),
             ],
+            mods: Default::default(),
         }),
     );
     // A layer track that plays the MIDI of the synth, and an external instrument.
@@ -456,6 +460,7 @@ fn midi_project() -> Project {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         }),
     );
     project
@@ -471,6 +476,7 @@ fn midi_project() -> Project {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         }),
     );
     project.add_return("pads");
@@ -578,6 +584,23 @@ fn midi_instruments_and_recording_need_no_allocation() {
                     400.0,
                 ))
                 .unwrap(),
+            70 => {
+                // Mod kit edits: a new route, a new shape point, a lane step.
+                let mut new = synth2_mods();
+                new.routes[0].amount = -0.4;
+                new.routes.push(sounder_modkit::Route::new(
+                    sounder_modkit::Source::Follower,
+                    sounder_dsp::synth2::FM as u16,
+                    0.2,
+                ));
+                new.lfos[0].points[1].y = 0.5;
+                new.lanes[0].steps[3].value = -1.0;
+                for edit in new.diff(&synth2_mods()) {
+                    handle
+                        .send(Command::EditInstrumentMods(synth, edit))
+                        .unwrap();
+                }
+            }
             80 => handle.send(Command::PressSlot(sampler, 1)).unwrap(),
             100 => {
                 // A structural change while notes play: the instruments move to the new graph.
@@ -1103,6 +1126,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         plugin: None,
                         id: None,
                         sample: None,
+                        mods: Default::default(),
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,
@@ -1157,6 +1181,7 @@ fn racks_need_no_allocation() {
         rack: Some(Box::new(rack_chains(2, 200, true))),
         pad_chains: Vec::new(),
         zones: Vec::new(),
+        mods: Default::default(),
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1175,6 +1200,7 @@ fn racks_need_no_allocation() {
             .map(|d| vec![d])
             .collect(),
         zones: Vec::new(),
+        mods: Default::default(),
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));
@@ -1356,4 +1382,33 @@ fn the_stretch_and_the_swap_to_a_new_render_need_no_allocation() {
     }
     assert_eq!(std::iter::from_fn(|| handle.pop_returned()).count(), 1);
     assert!(block.iter().any(|s| *s != 0.0));
+}
+
+/// The Mod kit of the synth version 2 of the real-time test: a drawn LFO,
+/// a DAHDSR envelope, a performer lane, the follower, an audio-rate target
+/// and a route on the amount of a route.
+fn synth2_mods() -> sounder_modkit::ModPatch {
+    use sounder_dsp::synth2::{AMP_LEVEL, CUTOFF, FILTER1, SHAPE, osc_param};
+    use sounder_modkit::{EnvDef, LaneDef, LfoDef, ModPatch, Route, Source, Target};
+    ModPatch {
+        routes: vec![
+            Route::new(Source::Lfo(2), (FILTER1 + CUTOFF) as u16, 0.3),
+            Route {
+                target: Target::Route(0),
+                ..Route::new(Source::Env(3), 0, 0.2)
+            },
+            Route {
+                bipolar: true,
+                curve: 0.4,
+                aux: Source::ModWheel,
+                ..Route::new(Source::Lane(0), osc_param(0, SHAPE) as u16, 0.5)
+            },
+            Route::new(Source::Lfo(2), AMP_LEVEL as u16, -0.3),
+            Route::new(Source::Follower, (FILTER1 + CUTOFF) as u16, 0.1),
+        ],
+        lfos: vec![LfoDef::default()],
+        envelopes: vec![EnvDef::default()],
+        lanes: vec![LaneDef::default()],
+        ..ModPatch::default()
+    }
 }

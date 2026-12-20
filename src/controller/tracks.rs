@@ -288,6 +288,7 @@ impl Controller {
                     rack: None,
                     pad_chains: Vec::new(),
                     zones: Vec::new(),
+                    mods: Default::default(),
                 })
             }
         }

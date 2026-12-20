@@ -4369,6 +4369,7 @@ dependencies = [
  "sounder-fm6",
  "sounder-io",
  "sounder-model",
+ "sounder-modkit",
  "sounder-mono",
  "sounder-plugin",
  "sounder-sketch",
@@ -4397,6 +4398,7 @@ dependencies = [
  "criterion",
  "rustfft",
  "sounder-core",
+ "sounder-modkit",
 ]
 
 [[package]]
@@ -4410,6 +4412,7 @@ dependencies = [
  "sounder-dsp",
  "sounder-io",
  "sounder-model",
+ "sounder-modkit",
 ]
 
 [[package]]
@@ -4458,7 +4461,17 @@ dependencies = [
  "ron",
  "serde",
  "sounder-core",
+ "sounder-modkit",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sounder-modkit"
+version = "0.5.0"
+dependencies = [
+ "ron",
+ "serde",
+ "sounder-core",
 ]
 
 [[package]]

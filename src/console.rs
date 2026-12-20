@@ -294,6 +294,22 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
   params <TRACK>      Show the instrument parameters of a MIDI track.
   param <TRACK> <N> <VALUE>  Set instrument parameter N, for example `param 3 4 800`.
+  mod <TRACK>         Show the Mod kit routes of the Synth v2 of a track.
+  mod <TRACK> add <SOURCE> <PARAM> <AMOUNT> [OPTIONS]
+                      Add a route, for example `mod 3 add \"LFO 1\" \"Filter 1 cutoff\" 0.4`.
+                      Options: bipolar, unipolar, curve=C, aux=SOURCE, aux=off, on, off.
+  mod <TRACK> set <N> [amount=A] [OPTIONS]  Change route N.
+  mod <TRACK> remove <N>  Remove route N and the routes on its amount.
+  mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
+                      lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
+                      LFO: rate (Hz), sync (quarter notes, 0 is free), mode
+                      (retrigger, free, oneshot, envelope), phase, delay, rise,
+                      sustain, shape (sine, triangle, saw, ramp, square), points
+                      (x:y, x:y:curve or x:y:step, with commas).
+                      Env: delay, attack, hold, decay, sustain, release,
+                      attack_curve, decay_curve, release_curve.
+                      Lane: steps (values with commas), length, sync, rate,
+                      retrigger (on, off), glide (on, off).
   sample <TRACK>[:<PAD>] <PATH>  Load a sample into the sampler of a track, or into
                            a drum machine pad (1 to 16).
   totimeline <TRACK> <SCENE> <BAR> [TIMES]  Copy a MIDI slot clip to the timeline.
@@ -756,6 +772,8 @@ pub enum ConsoleCommand {
     Params(TrackId),
     /// Set an instrument parameter (track, parameter index, value).
     Param(TrackId, usize, f32),
+    /// Show or change the Mod kit routes of the instrument of a track.
+    Mod(TrackId, ModCommand),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
@@ -1104,6 +1122,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             parse_bar_position(position)?,
             PathBuf::from(path),
         )));
+    }
+    if let Some(rest) = line.trim_start().strip_prefix("mod ") {
+        return parse_mod(rest).map(Some);
     }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
@@ -2284,6 +2305,156 @@ fn parse_tap(value: Option<&str>) -> Result<sounder_model::Tap, String> {
         sounder_model::Tap::parse(text)
             .ok_or_else(|| format!("Use pre, post or mixer, not \"{text}\"."))
     })
+}
+
+/// A change of the Mod kit routes of an instrument (console `mod`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModCommand {
+    /// Show the routes.
+    List,
+    /// Add a route: the source name, the target parameter (name or number) and the options.
+    Add(String, String, Vec<RouteOption>),
+    /// Change route N (from 0).
+    Set(usize, Vec<RouteOption>),
+    /// Remove route N (from 0).
+    Remove(usize),
+    /// Change the settings of a modulator: the kind, the number in the synth
+    /// (from 1) and `key=value` pairs.
+    Modulator(
+        crate::controller::mods::Modulator,
+        usize,
+        Vec<(String, String)>,
+    ),
+}
+
+/// One setting of a route in a console `mod` line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteOption {
+    /// The amount from -1 to 1.
+    Amount(f32),
+    /// The curve from -1 to 1.
+    Curve(f32),
+    /// The polarity: `true` for bipolar.
+    Bipolar(bool),
+    /// The aux source by name, or `None` for no aux source.
+    Aux(Option<String>),
+    /// The route plays or not.
+    On(bool),
+}
+
+/// Split a line into words. A text in double quotes is one word, also after `name=`.
+fn quoted_words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return Err("A quote is not closed.".into());
+    }
+    if started {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+/// Read the words after `mod`.
+fn parse_mod(rest: &str) -> Result<ConsoleCommand, String> {
+    let message = "Type `mod <TRACK>`, `mod <TRACK> add <SOURCE> <PARAM> <AMOUNT>`, \
+                   `mod <TRACK> set <N> ...` or `mod <TRACK> remove <N>`.";
+    let words = quoted_words(rest)?;
+    let route_number = |text: &str| {
+        text.parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or_else(|| "Route numbers start at 1. Type `mod <TRACK>` to see them.".to_owned())
+    };
+    let command = match words.as_slice() {
+        [track] => (track, ModCommand::List),
+        [track, list] if list == "list" => (track, ModCommand::List),
+        [track, add, source, param, amount, options @ ..] if add == "add" => {
+            let mut options = parse_route_options(options)?;
+            options.insert(0, RouteOption::Amount(parse_number(amount)?));
+            (
+                track,
+                ModCommand::Add(source.clone(), param.clone(), options),
+            )
+        }
+        [track, set, number, options @ ..] if set == "set" && !options.is_empty() => (
+            track,
+            ModCommand::Set(route_number(number)?, parse_route_options(options)?),
+        ),
+        [track, remove, number] if remove == "remove" => {
+            (track, ModCommand::Remove(route_number(number)?))
+        }
+        [track, kind, number, settings @ ..]
+            if matches!(kind.as_str(), "lfo" | "env" | "lane") && !settings.is_empty() =>
+        {
+            use crate::controller::mods::Modulator;
+            let modulator = match kind.as_str() {
+                "lfo" => Modulator::Lfo,
+                "env" => Modulator::Env,
+                _ => Modulator::Lane,
+            };
+            let pairs = settings
+                .iter()
+                .map(|word| {
+                    word.split_once('=')
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .ok_or_else(|| format!("`{word}` is not a setting. Type `name=value`."))
+                })
+                .collect::<Result<_, _>>()?;
+            (
+                track,
+                ModCommand::Modulator(modulator, parse_number(number)?, pairs),
+            )
+        }
+        _ => return Err(message.into()),
+    };
+    Ok(ConsoleCommand::Mod(parse_track(command.0)?, command.1))
+}
+
+/// Read the options of a route: `amount=A`, `curve=C`, `bipolar`, `unipolar`,
+/// `aux=SOURCE`, `aux=off`, `on` and `off`.
+fn parse_route_options(words: &[String]) -> Result<Vec<RouteOption>, String> {
+    words
+        .iter()
+        .map(|word| {
+            Ok(match word.split_once('=') {
+                Some(("amount", value)) => RouteOption::Amount(parse_number(value)?),
+                Some(("curve", value)) => RouteOption::Curve(parse_number(value)?),
+                Some(("aux", "off")) => RouteOption::Aux(None),
+                Some(("aux", source)) => RouteOption::Aux(Some(source.to_owned())),
+                None if word == "bipolar" => RouteOption::Bipolar(true),
+                None if word == "unipolar" => RouteOption::Bipolar(false),
+                None if word == "on" => RouteOption::On(true),
+                None if word == "off" => RouteOption::On(false),
+                _ => {
+                    return Err(format!(
+                        "`{word}` is not a route option. Use amount=A, curve=C, bipolar, \
+                         unipolar, aux=SOURCE, aux=off, on or off."
+                    ));
+                }
+            })
+        })
+        .collect()
 }
 
 fn parse_track(value: &str) -> Result<TrackId, String> {
@@ -3981,5 +4152,66 @@ mod tests {
         assert_eq!(request.file_type, FileType::Mp3);
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
+    }
+
+    #[test]
+    fn reads_mod_routes() {
+        use super::{ModCommand, RouteOption};
+        assert_eq!(
+            parse("mod 3"),
+            Ok(Some(ConsoleCommand::Mod(TrackId(3), ModCommand::List)))
+        );
+        assert_eq!(
+            parse(r#"mod 3 add "LFO 1" "Filter 1 cutoff" 0.4 bipolar aux="Mod wheel""#),
+            Ok(Some(ConsoleCommand::Mod(
+                TrackId(3),
+                ModCommand::Add(
+                    "LFO 1".into(),
+                    "Filter 1 cutoff".into(),
+                    vec![
+                        RouteOption::Amount(0.4),
+                        RouteOption::Bipolar(true),
+                        RouteOption::Aux(Some("Mod wheel".into())),
+                    ]
+                )
+            )))
+        );
+        assert_eq!(
+            parse("mod 2 set 1 amount=-0.5 curve=0.3 aux=off off"),
+            Ok(Some(ConsoleCommand::Mod(
+                TrackId(2),
+                ModCommand::Set(
+                    0,
+                    vec![
+                        RouteOption::Amount(-0.5),
+                        RouteOption::Curve(0.3),
+                        RouteOption::Aux(None),
+                        RouteOption::On(false),
+                    ]
+                )
+            )))
+        );
+        assert_eq!(
+            parse("mod 2 remove 4"),
+            Ok(Some(ConsoleCommand::Mod(TrackId(2), ModCommand::Remove(3))))
+        );
+        assert_eq!(
+            parse("mod 2 lfo 3 rate=4 shape=square"),
+            Ok(Some(ConsoleCommand::Mod(
+                TrackId(2),
+                ModCommand::Modulator(
+                    crate::controller::mods::Modulator::Lfo,
+                    3,
+                    vec![
+                        ("rate".into(), "4".into()),
+                        ("shape".into(), "square".into())
+                    ]
+                )
+            )))
+        );
+        assert!(parse("mod 2 env 4 attack").is_err());
+        assert!(parse("mod 2 remove 0").is_err());
+        assert!(parse("mod 2 set 1 loud").is_err());
+        assert!(parse(r#"mod 2 add "LFO 1 cutoff 0.4"#).is_err());
     }
 }

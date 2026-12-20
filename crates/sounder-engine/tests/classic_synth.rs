@@ -73,6 +73,7 @@ fn write_fixture() {
             rack: None,
             pad_chains: Vec::new(),
             zones: Vec::new(),
+            mods: Default::default(),
         }),
     );
     let note = |start: f64, pitch: u8, velocity: u8| Note {

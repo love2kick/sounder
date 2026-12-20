@@ -14,7 +14,10 @@
 //! - Three ADSR envelopes (amp, filter, mod) with a curve and a velocity amount.
 //! - Two LFOs with a free or a synced rate, a delay and a fade, per voice or
 //!   one for all voices.
-//! - A modulation matrix with 16 slots (see [`SOURCE_NAMES`] and [`TARGET_NAMES`]).
+//! - The modulation of the Mod kit ([`sounder_modkit`]): the 16 slots of the
+//!   older matrix (see [`SOURCE_NAMES`] and [`TARGET_NAMES`]) and the routes,
+//!   LFOs 3 to 8, envelopes 4 to 6, performer lanes and the audio follower of
+//!   a [`ModPatch`] (see [`Synth2::with_mods`]).
 //!
 //! After the voices: drive, chorus, delay and reverb (the Sounder effects).
 //! Voice modes: poly (up to 32 voices), mono and legato, with glide.
@@ -22,13 +25,17 @@
 //! Each voice runs the matrix, the LFOs, the filter and mod envelopes, the
 //! pitch and the filter settings once for each control block of
 //! [`CONTROL_FRAMES`] frames. The oscillators, the filters and the amp
-//! envelope run for each frame.
+//! envelope run for each frame. The routes of the patch to the audio-rate
+//! targets ([`AMP_LEVEL`], [`FM`] and [`RING`]) move sample by sample in a
+//! line from block to block.
 //! The "Oversample" option runs the filters two steps for each sample, with
 //! the input interpolated: this keeps a high resonance and the drive clean
 //! and adds no latency.
 //!
 //! Parameter indices never change: the project files and the automation
-//! keep them.
+//! keep them. The 16 slots stay parameters, so older projects and presets
+//! keep their sound: each slot is a route of the kit with its amount
+//! parameter, and the slots add up before the routes of the patch.
 
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::{ControlKind, MPE_BEND_RANGE};
@@ -46,6 +53,10 @@ use crate::param::{ParamInfo, Unit};
 use crate::transport::TransportInfo;
 use crate::wavetable::{self, Wavetable};
 use crate::{Chorus, Echo, Reverb};
+use sounder_modkit::{
+    Follower, Kit, Matrix, ModEdit, ModPatch, Ramp, Route, SOURCE_COUNT, Source, SourceValues,
+    VoiceContext, VoiceMods,
+};
 
 /// The number of voices.
 pub const VOICES: usize = 32;
@@ -61,6 +72,13 @@ pub const MAX_UNISON: usize = 8;
 
 /// The number of slots of the modulation matrix.
 pub const SLOTS: usize = 16;
+
+/// The number of LFO 3, the first LFO of the [`ModPatch`] (from 0): LFOs 1 and 2 are parameters.
+pub const FIRST_KIT_LFO: usize = 2;
+
+/// The number of envelope 4, the first envelope of the [`ModPatch`] (from 0):
+/// the amp, filter and mod envelopes are envelopes 1 to 3.
+pub const FIRST_KIT_ENVELOPE: usize = 3;
 
 /// The number of macros.
 pub const MACROS: usize = 8;
@@ -324,9 +342,6 @@ pub const SOURCE_NAMES: &[&str] = &[
     "Note bend",
 ];
 
-/// The number of sources, with "Off".
-const SOURCES: usize = 23;
-
 /// Source step: the amp envelope.
 pub const SRC_AMP_ENV: usize = 1;
 /// Source step: the filter envelope.
@@ -356,6 +371,70 @@ pub const SRC_MACRO1: usize = 14;
 /// Source step: the pitch bend of the note (MPE), from -1 to 1 over the MPE range.
 /// It is after the macros, so the steps of saved projects stay the same.
 pub const SRC_NOTE_BEND: usize = 22;
+
+/// Give the kit source of a step of [`SOURCE_NAMES`] (`Off` for step 0 or a step out of range).
+pub fn kit_source(step: usize) -> Source {
+    match step {
+        SRC_AMP_ENV => Source::Env(0),
+        SRC_FILTER_ENV => Source::Env(1),
+        SRC_MOD_ENV => Source::Env(2),
+        SRC_LFO1 => Source::Lfo(0),
+        5 => Source::Lfo(1),
+        SRC_VELOCITY => Source::Velocity,
+        SRC_KEY => Source::Key,
+        SRC_MOD_WHEEL => Source::ModWheel,
+        SRC_PITCH_BEND => Source::PitchBend,
+        SRC_AFTERTOUCH => Source::Aftertouch,
+        SRC_NOTE_PRESSURE => Source::NotePressure,
+        SRC_NOTE_SLIDE => Source::NoteSlide,
+        SRC_RANDOM => Source::Random,
+        SRC_NOTE_BEND => Source::NoteBend,
+        step if (SRC_MACRO1..SRC_MACRO1 + MACROS).contains(&step) => {
+            Source::Macro((step - SRC_MACRO1) as u8)
+        }
+        _ => Source::Off,
+    }
+}
+
+/// Give the name of a kit source in this synth: envelopes 1 to 3 are the
+/// amp, filter and mod envelopes.
+pub fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Env(0) => "Amp env",
+        Source::Env(1) => "Filter env",
+        Source::Env(2) => "Mod env",
+        other => other.name(),
+    }
+}
+
+/// Tell if a route can modulate parameter `index`: the targets of the slots
+/// ([`TARGETS`]) and the key tracking of the filters.
+pub fn is_mod_target(index: usize) -> bool {
+    TARGETS.contains(&index) || index == FILTER1 + KEY_TRACK || index == FILTER2 + KEY_TRACK
+}
+
+/// The parameters that the routes of the patch modulate sample by sample.
+pub const AUDIO_TARGETS: [usize; 3] = [AMP_LEVEL, FM, RING];
+
+/// Tell if parameter `index` is an audio-rate target (see [`AUDIO_TARGETS`]).
+fn audio_target(index: u16) -> bool {
+    AUDIO_TARGETS.contains(&usize::from(index))
+}
+
+/// Give the slots of the matrix with a source and a target as routes of the
+/// kit, each with the index of its amount parameter.
+fn slot_routes(values: &[f32; PARAM_COUNT]) -> impl Iterator<Item = (Route, u16)> + '_ {
+    (0..SLOTS).filter_map(move |slot| {
+        let source = kit_source(values[slot_param(slot, SOURCE)] as usize);
+        let target = values[slot_param(slot, TARGET)] as usize;
+        let on = values[SLOT_ON1 + slot] >= 0.5;
+        if !on || source == Source::Off || target == 0 || target > TARGETS.len() {
+            return None;
+        }
+        let route = Route::new(source, TARGETS[target - 1] as u16, 0.0);
+        Some((route, slot_param(slot, AMOUNT) as u16))
+    })
+}
 
 /// The parameters that the matrix can modulate, in the order of the target steps after "Off".
 pub const TARGETS: [usize; 47] = [
@@ -909,6 +988,23 @@ struct SynthVoice {
     filter_cache: [(f32, f32, f32); 2],
     /// The last base cutoff and octave change of each filter, and the cutoff.
     cutoff_cache: [((f32, f32), f32); 2],
+    /// The index of the voice, for the voice source.
+    index: u8,
+    /// The LFOs, envelopes and lanes of the kit.
+    kit: VoiceMods,
+    /// The modulation of each of the [`AUDIO_TARGETS`], sample by sample.
+    ramps: [Ramp; AUDIO_TARGETS.len()],
+    /// Tells if the next control block is the first one of the note: the ramps jump.
+    fresh: bool,
+}
+
+impl SynthVoice {
+    /// End the note for the filter, mod and kit envelopes and the kit LFOs.
+    fn release_mods(&mut self) {
+        self.filter_env.gate_off();
+        self.mod_env.gate_off();
+        self.kit.release();
+    }
 }
 
 impl Voice for SynthVoice {
@@ -939,80 +1035,14 @@ impl Voice for SynthVoice {
     const RETRIGGER_IN_PLACE: bool = true;
 }
 
-/// A compiled slot of the matrix: source step, target parameter, amount parameter.
-#[derive(Debug, Clone, Copy, Default)]
-struct Slot {
-    source: usize,
-    target: usize,
-    amount: usize,
-}
+/// A matrix without routes.
+static QUIET: Matrix = Matrix::new();
 
-/// The modulation matrix: the slots with a source and a target.
-#[derive(Debug, Clone, Copy)]
-struct Matrix {
-    slots: [Slot; SLOTS],
-    count: usize,
-    /// Tells for each parameter if a slot modulates it.
-    modulated: [bool; PARAM_COUNT],
-    /// Tells for each source if a slot uses it.
-    used: [bool; SOURCES],
-    /// Tells if a slot modulates an envelope time or level.
-    envelopes: bool,
-}
-
-/// A matrix without slots.
-static QUIET: Matrix = Matrix {
-    slots: [Slot {
-        source: 0,
-        target: 0,
-        amount: 0,
-    }; SLOTS],
-    count: 0,
-    modulated: [false; PARAM_COUNT],
-    used: [false; SOURCES],
-    envelopes: false,
-};
-
-impl Matrix {
-    fn new(values: &[f32; PARAM_COUNT]) -> Self {
-        let mut matrix = Self {
-            slots: [Slot::default(); SLOTS],
-            count: 0,
-            modulated: [false; PARAM_COUNT],
-            used: [false; SOURCES],
-            envelopes: false,
-        };
-        for slot in 0..SLOTS {
-            let source = values[slot_param(slot, SOURCE)] as usize;
-            let target = values[slot_param(slot, TARGET)] as usize;
-            if values[SLOT_ON1 + slot] < 0.5
-                || source == 0
-                || target == 0
-                || source >= SOURCES
-                || target > TARGETS.len()
-            {
-                continue;
-            }
-            let target = TARGETS[target - 1];
-            matrix.slots[matrix.count] = Slot {
-                source,
-                target,
-                amount: slot_param(slot, AMOUNT),
-            };
-            matrix.count += 1;
-            matrix.modulated[target] = true;
-            matrix.used[source] = true;
-            matrix.envelopes |= [AMP_ENV, FILTER_ENV, MOD_ENV]
-                .iter()
-                .any(|first| (*first..=*first + RELEASE).contains(&target));
-        }
-        matrix
-    }
-
-    /// The compiled slots.
-    fn slots(&self) -> &[Slot] {
-        &self.slots[..self.count]
-    }
+/// Tell if `matrix` modulates a time or the sustain of the amp, filter or mod envelope.
+fn modulates_envelopes(matrix: &Matrix) -> bool {
+    [AMP_ENV, FILTER_ENV, MOD_ENV]
+        .iter()
+        .any(|first| matrix.modulates_any(*first..*first + RELEASE + 1))
 }
 
 /// The parameter values of one frame with the modulation of one voice.
@@ -1027,7 +1057,7 @@ impl Values<'_> {
     /// Give the value of parameter `index` with its modulation.
     fn get(&self, index: usize) -> f32 {
         let base = self.base[index];
-        if !self.matrix.modulated[index] || self.mods[index] == 0.0 {
+        if self.mods[index] == 0.0 || !self.matrix.modulates(index) {
             return base;
         }
         let info = &PARAMS[index];
@@ -1089,7 +1119,7 @@ impl Copies {
             osc_param(osc, LEVEL),
         ]
         .iter()
-        .any(|index| matrix.modulated[*index])
+        .any(|index| matrix.modulates(*index))
     }
 }
 
@@ -1119,7 +1149,7 @@ impl OscPlan {
             ratio: approx::exp2(offset / 12.0),
             modulated: [SHAPE, SEMI, FINE]
                 .iter()
-                .any(|offset| matrix.modulated[osc_param(osc, *offset)]),
+                .any(|offset| matrix.modulates(osc_param(osc, *offset))),
             own_copies: Copies::modulated(osc, matrix),
         }
     }
@@ -1161,7 +1191,7 @@ impl FilterPlan {
             env: base[first + ENV_AMOUNT],
             modulated: [CUTOFF, RESONANCE, DRIVE, KEY_TRACK, ENV_AMOUNT]
                 .iter()
-                .any(|offset| matrix.modulated[first + offset]),
+                .any(|offset| matrix.modulates(first + offset)),
         }
     }
 }
@@ -1202,6 +1232,18 @@ struct Frame<'a> {
     stereo: bool,
     /// The frames of one control block.
     control_frames: u32,
+    /// Tells if a route modulates an audio-rate target.
+    audio_rate: bool,
+    /// The modulators and the routes of the patch.
+    kit: &'a Kit,
+    /// Tells if the matrix modulates an envelope time or sustain.
+    envelopes: bool,
+    /// The release velocity of each note, from 0 to 1.
+    release_velocity: &'a [f32; 128],
+    /// The level of the audio follower.
+    follower: f32,
+    /// The number of voices of the polyphony, for the voice source.
+    voice_count: usize,
 }
 
 /// The synth. See the module documentation.
@@ -1221,9 +1263,22 @@ pub struct Synth2 {
     live: u32,
     /// The frames in a row with no voice and an output under [`QUIET_LEVEL`].
     quiet_frames: u32,
-    matrix: Matrix,
-    /// The modulation of the current voice, for each parameter.
-    mods: [f32; PARAM_COUNT],
+    /// The modulators and the routes of the patch.
+    kit: Box<Kit>,
+    /// The compiled slots and routes.
+    matrix: Box<Matrix>,
+    /// Tells if the matrix modulates an envelope time or sustain.
+    envelope_mods: bool,
+    /// Tells if a route modulates an audio-rate target.
+    audio_rate: bool,
+    /// The number of voices that the polyphony allows, for the voice source.
+    voice_count: usize,
+    /// The work arrays of the voices.
+    scratch: Scratch,
+    /// The release velocity of each note, from 0 to 1.
+    release_velocity: [f32; 128],
+    /// The audio follower of the voice sum.
+    follower: Follower,
     /// The unison copies of each oscillator without modulation.
     copies: [Copies; OSCILLATORS],
     oscs: [OscPlan; OSCILLATORS],
@@ -1267,6 +1322,11 @@ impl Synth2 {
     /// Missing values get the default value. The first synth makes the
     /// wavetables: make it outside the audio thread.
     pub fn new(sample_rate: f32, values: &[f32]) -> Self {
+        Self::with_mods(sample_rate, values, &ModPatch::default())
+    }
+
+    /// Make a synth like [`Synth2::new`] with the routes and the modulators of `mods`.
+    pub fn with_mods(sample_rate: f32, values: &[f32], mods: &ModPatch) -> Self {
         let ramps = Ramps::new(&PARAMS, values, sample_rate);
         let base: [f32; PARAM_COUNT] = std::array::from_fn(|i| ramps.target(i));
         let spans = std::array::from_fn(|i| {
@@ -1310,9 +1370,14 @@ impl Synth2 {
             increments_key: [(f32::NAN, 0); OSCILLATORS],
             filter_cache: [(f32::NAN, 0.0, 0.0); 2],
             cutoff_cache: [((f32::NAN, 0.0), 0.0); 2],
+            index: 0,
+            kit: VoiceMods::default(),
+            ramps: [Ramp::default(); AUDIO_TARGETS.len()],
+            fresh: true,
         };
         let mut voices = [voice; VOICES];
         for (index, voice) in voices.iter_mut().enumerate() {
+            voice.index = index as u8;
             let seed = 0x9e37_79b9_u32.wrapping_mul(index as u32 + 1);
             voice.noise = Noise::new(seed);
             voice.lfos = [Lfo::new(0.0, seed ^ 0x55), Lfo::new(0.0, seed ^ 0xaa)];
@@ -1326,10 +1391,21 @@ impl Synth2 {
         };
         let mut expression = Expression::new(sample_rate);
         expression.set_bend_range(base[BEND_RANGE]);
+        let kit = Box::new(Kit::new(mods));
         let mut synth = Self {
             sample_rate,
-            matrix: Matrix::new(&base),
-            mods: [0.0; PARAM_COUNT],
+            follower: Follower::new(kit.follower(), sample_rate),
+            kit,
+            matrix: Box::new(Matrix::new()),
+            envelope_mods: false,
+            audio_rate: false,
+            voice_count: VOICES,
+            scratch: Scratch {
+                mods: [0.0; PARAM_COUNT],
+                audio: [0.0; PARAM_COUNT],
+                sources: [0.0; SOURCE_COUNT],
+            },
+            release_velocity: [0.5; 128],
             copies: [Copies::default(); OSCILLATORS],
             oscs: [OscPlan::default(); OSCILLATORS],
             filters: [FilterPlan::default(); 2],
@@ -1367,8 +1443,25 @@ impl Synth2 {
         for index in DRIVE_ON..=REVERB_MIX {
             synth.update_effect(index);
         }
+        synth.build_matrix();
         synth.refresh();
         synth
+    }
+
+    /// Compile the slots of the matrix and the routes of the kit.
+    fn build_matrix(&mut self) {
+        let params = self.params();
+        self.matrix.build(
+            slot_routes(&params),
+            self.kit.routes(),
+            PARAM_COUNT,
+            audio_target,
+        );
+        self.envelope_mods = modulates_envelopes(&self.matrix);
+        self.audio_rate = AUDIO_TARGETS
+            .iter()
+            .any(|index| self.matrix.modulates_audio(*index));
+        self.dirty = true;
     }
 
     /// The current parameter values in index order (the targets of the ramps).
@@ -1450,6 +1543,8 @@ impl Synth2 {
         }
         voice.filter_env.gate_on();
         voice.mod_env.gate_on();
+        voice.kit.start(&self.kit);
+        voice.fresh = true;
         for (lfo, retrigger) in voice.lfos.iter_mut().zip(retrigger) {
             if retrigger {
                 lfo.reset(0.0);
@@ -1567,8 +1662,7 @@ impl Synth2 {
             voice.state.sustained = true;
         } else {
             voice.state.amp.gate_off();
-            voice.filter_env.gate_off();
-            voice.mod_env.gate_off();
+            voice.release_mods();
         }
     }
 
@@ -1578,11 +1672,12 @@ impl Synth2 {
             *value = self.ramps.get(index);
         }
         self.volume = db_to_gain(self.base[VOLUME]);
+        self.voice_count = self.voice_limit();
         let v = Values {
             base: &self.base,
             spans: &self.spans,
             matrix: &self.matrix,
-            mods: &self.mods,
+            mods: &self.scratch.mods,
         };
         self.copies = std::array::from_fn(|osc| Copies::new(osc, &v));
         self.oscs = std::array::from_fn(|osc| OscPlan::new(osc, &self.base, &self.matrix));
@@ -1590,7 +1685,7 @@ impl Synth2 {
         self.generation = self.generation.wrapping_add(1);
         let base = &self.base;
         let matrix = &self.matrix;
-        let wide = |index: usize| base[index] != 0.0 || matrix.modulated[index];
+        let wide = |index: usize| base[index] != 0.0 || matrix.modulates(index);
         self.stereo = (base[UNISON_VOICES] > 0.0 && wide(UNISON_SPREAD))
             || (0..OSCILLATORS).any(|osc| wide(osc_param(osc, PAN)));
         self.dirty = false;
@@ -1668,6 +1763,16 @@ fn lfo_fade(age: u32, delay: f32, fade: f32, rate: f32) -> f32 {
     }
 }
 
+/// The work arrays that the voices share, one voice after the other.
+struct Scratch {
+    /// The modulation of the current voice, for each parameter.
+    mods: [f32; PARAM_COUNT],
+    /// The modulation of the audio-rate targets of the current voice.
+    audio: [f32; PARAM_COUNT],
+    /// The source values of the current voice.
+    sources: SourceValues,
+}
+
 /// The settings of one oscillator of a voice for one control block.
 #[derive(Debug, Clone, Copy, Default)]
 struct OscControl {
@@ -1696,6 +1801,12 @@ struct VoiceControl {
     osc1_increment: f32,
     /// The gain of the velocity and the amp level.
     amp_scale: f32,
+    /// The gain of the velocity, for the audio-rate amp level.
+    amp_velocity: f32,
+    /// The amp level with the control-rate modulation.
+    amp_level: f32,
+    /// Tells if the [`SynthVoice::ramps`] move the audio-rate targets in this block.
+    audio_rate: bool,
     /// The change of the phase increments for each frame: a glide or a bend
     /// moves the pitch smoothly inside the block. 1 for a pitch that stays.
     pitch_ramp: f32,
@@ -1703,9 +1814,9 @@ struct VoiceControl {
 
 impl SynthVoice {
     /// Give the next stereo frame of the voice.
-    fn render(&mut self, frame: &Frame<'_>, mods: &mut [f32; PARAM_COUNT]) -> (f32, f32) {
+    fn render(&mut self, frame: &Frame<'_>, scratch: &mut Scratch) -> (f32, f32) {
         if self.countdown == 0 {
-            self.control(frame, mods);
+            self.control(frame, scratch);
             self.countdown = frame.control_frames;
         }
         self.countdown -= 1;
@@ -1716,6 +1827,17 @@ impl SynthVoice {
             self.ramp_pitch();
         }
         let ctl = &self.block;
+        // The audio-rate targets: amp level, FM and ring.
+        let (level_mod, fm, ring) = if ctl.audio_rate {
+            let [level, fm, ring] = &mut self.ramps;
+            (
+                level.next_value(),
+                (ctl.fm + fm.next_value()).clamp(0.0, 1.0),
+                (ctl.ring + ring.next_value()).clamp(0.0, 1.0),
+            )
+        } else {
+            (0.0, ctl.fm, ctl.ring)
+        };
 
         // The oscillators.
         let (mut left, mut right) = (0.0, 0.0);
@@ -1727,7 +1849,7 @@ impl SynthVoice {
                 continue;
             }
             let phase_shift = if osc == 1 {
-                ctl.fm * FM_DEPTH * osc1_mono
+                fm * FM_DEPTH * osc1_mono
             } else {
                 0.0
             };
@@ -1774,7 +1896,7 @@ impl SynthVoice {
                 osc2_mono = mono;
             }
         }
-        let mut center = ctl.ring * osc1_mono * osc2_mono;
+        let mut center = ring * osc1_mono * osc2_mono;
         if ctl.sub > 0.0 {
             let increment = ctl.osc1_increment * 0.5;
             let t = self.sub_phase;
@@ -1820,7 +1942,11 @@ impl SynthVoice {
         }
 
         // The amplifier.
-        let gain = amp * ctl.amp_scale;
+        let gain = if ctl.audio_rate {
+            amp * ctl.amp_velocity * (ctl.amp_level + level_mod).clamp(0.0, 1.0)
+        } else {
+            amp * ctl.amp_scale
+        };
         (out[0] * gain, out[1] * gain)
     }
 
@@ -1841,7 +1967,7 @@ impl SynthVoice {
     /// Make the settings of the next control block: the sources, the matrix,
     /// the LFOs, the pitch, the oscillators and the filters. Move the filter and
     /// mod envelopes, the glide and the note bend over the block.
-    fn control(&mut self, frame: &Frame<'_>, mods: &mut [f32; PARAM_COUNT]) {
+    fn control(&mut self, frame: &Frame<'_>, scratch: &mut Scratch) {
         let base = frame.base;
         let matrix = frame.matrix;
         let frames = frame.control_frames;
@@ -1854,43 +1980,57 @@ impl SynthVoice {
             advance(&mut self.filter_env, frames),
             base[FILTER_ENV + CURVE],
         ) * velocity_scale(base[FILTER_ENV + VELOCITY], velocity);
-        // Only a slot reads the mod envelope: it waits while no slot uses it.
-        let mod_env = if matrix.used[SRC_MOD_ENV] {
+        // Only a route reads the mod envelope: it waits while no route uses it.
+        let mod_env = if matrix.uses(Source::Env(2)) {
             curve(advance(&mut self.mod_env, frames), base[MOD_ENV + CURVE])
                 * velocity_scale(base[MOD_ENV + VELOCITY], velocity)
         } else {
             0.0
         };
         let note = usize::from(self.state.note);
-        let source = |source: usize| match source {
-            SRC_AMP_ENV => amp,
-            SRC_FILTER_ENV => filter_env,
-            SRC_MOD_ENV => mod_env,
-            // The LFOs give the values of the last block: their rates can have a modulation.
-            SRC_LFO1 => self.lfo_values[0],
-            5 => self.lfo_values[1],
-            SRC_VELOCITY => velocity,
-            SRC_KEY => (note as f32 - 64.0) / 64.0,
-            SRC_MOD_WHEEL => frame.mod_wheel,
-            SRC_PITCH_BEND => frame.bend_source,
-            SRC_AFTERTOUCH => frame.aftertouch,
-            SRC_NOTE_PRESSURE => frame.note_pressure[note],
-            SRC_NOTE_SLIDE => frame.note_slide[note],
-            SRC_RANDOM => self.random,
-            SRC_NOTE_BEND => frame.note_bend[note] / MPE_BEND_RANGE,
-            macro_step => base[MACRO1 + (macro_step - SRC_MACRO1).min(MACROS - 1)],
+        // Only the sources that a route uses are read: the others can keep old values.
+        let Scratch {
+            mods,
+            audio,
+            sources,
+        } = scratch;
+        let mut set = |source: Source, value: f32| sources[source.index()] = value;
+        set(Source::Env(0), amp);
+        set(Source::Env(1), filter_env);
+        set(Source::Env(2), mod_env);
+        // The LFOs give the values of the last block: their rates can have a modulation.
+        set(Source::Lfo(0), self.lfo_values[0]);
+        set(Source::Lfo(1), self.lfo_values[1]);
+        set(Source::Velocity, velocity);
+        set(Source::ReleaseVelocity, frame.release_velocity[note]);
+        set(Source::Key, (note as f32 - 64.0) / 64.0);
+        set(Source::ModWheel, frame.mod_wheel);
+        set(Source::PitchBend, frame.bend_source);
+        set(Source::Aftertouch, frame.aftertouch);
+        set(Source::NotePressure, frame.note_pressure[note]);
+        set(Source::NoteSlide, frame.note_slide[note]);
+        set(Source::NoteBend, frame.note_bend[note] / MPE_BEND_RANGE);
+        set(Source::Random, self.random);
+        set(
+            Source::Voice,
+            f32::from(self.index) / frame.voice_count.saturating_sub(1).max(1) as f32,
+        );
+        set(Source::Follower, frame.follower);
+        for n in 0..MACROS {
+            set(Source::Macro(n as u8), base[MACRO1 + n]);
+        }
+        let context = VoiceContext {
+            transport: frame.transport,
+            seconds: frames as f32 / frame.rate,
+            first_lfo: FIRST_KIT_LFO,
+            first_envelope: FIRST_KIT_ENVELOPE,
         };
+        self.kit.next_values(frame.kit, matrix, &context, sources);
 
         // The matrix.
-        for slot in matrix.slots() {
-            mods[slot.target] = 0.0;
-        }
-        let mut modulation = false;
-        for slot in matrix.slots() {
-            let value = source(slot.source) * base[slot.amount];
-            mods[slot.target] += value;
-            modulation |= value != 0.0;
-        }
+        matrix.clear(mods, audio);
+        let modulation = matrix.run(sources, base, mods, audio);
+        self.next_ramps(frame, audio);
         // Without a modulation now, the voice takes the values of the plans.
         let v = Values {
             base,
@@ -1898,7 +2038,7 @@ impl SynthVoice {
             matrix: if modulation { matrix } else { &QUIET },
             mods,
         };
-        if matrix.envelopes {
+        if frame.envelopes {
             for (env, base) in [
                 (&mut self.state.amp, AMP_ENV),
                 (&mut self.filter_env, FILTER_ENV),
@@ -1939,12 +2079,15 @@ impl SynthVoice {
         let fm = v.get(FM);
         let ring = v.get(RING);
         let sub = v.get(SUB_LEVEL);
+        // An audio-rate route can turn the FM or the ring on inside the block.
+        let fm_on = fm > 0.0 || matrix.modulates_audio(FM);
+        let ring_on = ring > 0.0 || matrix.modulates_audio(RING);
         let mut osc1_increment = 0.0;
         for osc in 0..OSCILLATORS {
             let level = v.get(osc_param(osc, LEVEL));
             let needed = level > 0.0
-                || (osc == 0 && (sync || fm > 0.0 || ring > 0.0 || sub > 0.0))
-                || (osc == 1 && ring > 0.0);
+                || (osc == 0 && (sync || fm_on || ring_on || sub > 0.0))
+                || (osc == 1 && ring_on);
             let control = &mut self.block.oscs[osc];
             control.needed = needed;
             if !needed {
@@ -2049,7 +2192,30 @@ impl SynthVoice {
         control.balance = v.get(FILTER_BALANCE);
         control.osc1_increment = osc1_increment;
         control.pitch_ramp = pitch_ramp;
-        control.amp_scale = velocity_scale(base[AMP_ENV + VELOCITY], velocity) * v.get(AMP_LEVEL);
+        control.amp_velocity = velocity_scale(base[AMP_ENV + VELOCITY], velocity);
+        control.amp_level = v.get(AMP_LEVEL);
+        control.amp_scale = control.amp_velocity * control.amp_level;
+    }
+
+    /// Set the ramps of the audio-rate targets to the modulation of this block.
+    fn next_ramps(&mut self, frame: &Frame<'_>, audio: &[f32; PARAM_COUNT]) {
+        let fresh = std::mem::replace(&mut self.fresh, false);
+        self.block.audio_rate = frame.audio_rate;
+        if !frame.audio_rate {
+            return;
+        }
+        for (ramp, index) in self.ramps.iter_mut().zip(AUDIO_TARGETS) {
+            let target = if frame.matrix.modulates_audio(index) {
+                audio[index] * frame.spans[index]
+            } else {
+                0.0
+            };
+            if fresh {
+                ramp.jump(target);
+            } else {
+                ramp.set(target, frame.control_frames);
+            }
+        }
     }
 
     /// Move the LFOs that a slot uses one control block and keep their values for the next block.
@@ -2057,7 +2223,7 @@ impl SynthVoice {
         // A sample rate of the block length moves an LFO over the whole block in one step.
         let block_rate = frame.rate / frame.control_frames as f32;
         for (i, first) in [LFO1, LFO2].into_iter().enumerate() {
-            if !frame.matrix.used[SRC_LFO1 + i] {
+            if !frame.matrix.uses(Source::Lfo(i as u8)) {
                 continue;
             }
             let value = if frame.base[first + LFO_MODE] >= 2.0 {
@@ -2204,10 +2370,9 @@ impl Instrument for Synth2 {
             self.voices_idle && (!effects_on || self.quiet_frames as f32 >= self.sleep_after());
         // A mono LFO runs on in silence: a skipped block would move its phase.
         quiet
-            && ![LFO1, LFO2]
-                .iter()
-                .enumerate()
-                .any(|(i, lfo)| self.matrix.used[SRC_LFO1 + i] && self.base[lfo + LFO_MODE] >= 2.0)
+            && ![LFO1, LFO2].iter().enumerate().any(|(i, lfo)| {
+                self.matrix.uses(Source::Lfo(i as u8)) && self.base[lfo + LFO_MODE] >= 2.0
+            })
     }
 
     fn active_voices(&self) -> usize {
@@ -2230,6 +2395,20 @@ impl Instrument for Synth2 {
             .fold(0, |mask, (index, _)| mask | 1 << index);
     }
 
+    fn note_off_velocity(&mut self, pitch: u8, velocity: u8) {
+        self.release_velocity[usize::from(pitch & 127)] = f32::from(velocity.min(127)) / 127.0;
+        self.note_off(pitch);
+    }
+
+    fn edit_mods(&mut self, edit: &ModEdit) {
+        if self.kit.apply(edit) {
+            self.build_matrix();
+        }
+        if let ModEdit::Follower(settings) = edit {
+            self.follower.set(settings, self.sample_rate);
+        }
+    }
+
     fn note_off(&mut self, pitch: u8) {
         if self.mono() {
             self.mono_note_off(pitch);
@@ -2238,8 +2417,7 @@ impl Instrument for Synth2 {
         instrument::note_off(&mut self.voices, pitch, self.expression.sustain);
         for voice in &mut self.voices {
             if !voice.state.held && !voice.state.sustained && voice.state.note == pitch {
-                voice.filter_env.gate_off();
-                voice.mod_env.gate_off();
+                voice.release_mods();
             }
         }
     }
@@ -2277,8 +2455,7 @@ impl Instrument for Synth2 {
                     };
                     for (index, voice) in self.voices.iter_mut().enumerate() {
                         if ended & (1 << index) != 0 {
-                            voice.filter_env.gate_off();
-                            voice.mod_env.gate_off();
+                            voice.release_mods();
                         }
                     }
                 }
@@ -2291,8 +2468,7 @@ impl Instrument for Synth2 {
         self.held_count = 0;
         instrument::release_all(&mut self.voices);
         for voice in &mut self.voices {
-            voice.filter_env.gate_off();
-            voice.mod_env.gate_off();
+            voice.release_mods();
         }
     }
 
@@ -2303,7 +2479,7 @@ impl Instrument for Synth2 {
         let bend = self.expression.next_semitones();
         let mut mono_lfos = [0.0; 2];
         for (i, lfo_base) in [LFO1, LFO2].into_iter().enumerate() {
-            if self.matrix.used[SRC_LFO1 + i] && self.base[lfo_base + LFO_MODE] >= 2.0 {
+            if self.matrix.uses(Source::Lfo(i as u8)) && self.base[lfo_base + LFO_MODE] >= 2.0 {
                 mono_lfos[i] = self.mono_lfos[i].next_value(
                     LfoShape::from_step(self.base[lfo_base + LFO_SHAPE]),
                     self.base[lfo_base + LFO_RATE],
@@ -2359,6 +2535,12 @@ impl Instrument for Synth2 {
             generation: self.generation,
             stereo: self.stereo,
             control_frames: self.control_frames,
+            audio_rate: self.audio_rate,
+            kit: &self.kit,
+            envelopes: self.envelope_mods,
+            release_velocity: &self.release_velocity,
+            follower: self.follower.level(),
+            voice_count: self.voice_count,
         };
         let (mut left, mut right) = (0.0, 0.0);
         let mut live = 0;
@@ -2374,9 +2556,12 @@ impl Instrument for Synth2 {
                 continue;
             }
             live |= 1 << index;
-            let (l, r) = voice.render(&frame, &mut self.mods);
+            let (l, r) = voice.render(&frame, &mut self.scratch);
             left += l;
             right += r;
+        }
+        if self.matrix.uses(Source::Follower) {
+            self.follower.process(0.5 * (left + right));
         }
         self.live = live;
         self.voices_idle = live == 0;
@@ -2437,8 +2622,8 @@ impl Device for Synth2 {
         self.dirty = true;
         match index {
             i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => self.update_envelopes(),
-            i if (MATRIX..VOICE_MODE).contains(&i) => {
-                self.matrix = Matrix::new(&self.params());
+            i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..PARAM_COUNT).contains(&i) => {
+                self.build_matrix();
             }
             VOICE_MODE => self.release_all(),
             BEND_RANGE => self

@@ -256,6 +256,7 @@ impl Controller {
             plugin: model.plugin,
             id: Some(self.project.new_device_id()),
             sample: None,
+            mods: Default::default(),
         };
         self.put_chain_instrument(track, index, Some(instrument))
     }

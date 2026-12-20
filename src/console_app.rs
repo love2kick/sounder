@@ -816,6 +816,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::Params(track) => views::print_params(controller.project(), track),
+        ConsoleCommand::Mod(track, command) => run_mod(controller, track, command),
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
@@ -1708,6 +1709,66 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
         }
         EditCommand::ExternalInput(track, input) => controller.set_external_input(track, input),
     }
+}
+
+/// Run a console `mod` command: show, add, change or remove the Mod kit
+/// routes of the instrument of a track. Each change shows the routes.
+fn run_mod(
+    controller: &mut Controller,
+    track: TrackId,
+    command: console::ModCommand,
+) -> Result<(), String> {
+    use controller::mods::{parse_source, parse_target};
+    use sounder_modkit::{Route, Source};
+
+    let apply = |route: &mut Route, options: &[console::RouteOption]| -> Result<(), String> {
+        for option in options {
+            match option {
+                console::RouteOption::Amount(amount) => route.amount = *amount,
+                console::RouteOption::Curve(curve) => route.curve = *curve,
+                console::RouteOption::Bipolar(bipolar) => route.bipolar = *bipolar,
+                console::RouteOption::Aux(None) => route.aux = Source::Off,
+                console::RouteOption::Aux(Some(name)) => route.aux = parse_source(name)?,
+                console::RouteOption::On(on) => route.on = *on,
+            }
+        }
+        Ok(())
+    };
+    match command {
+        console::ModCommand::List => {}
+        console::ModCommand::Add(source, param, options) => {
+            let (_, infos) = controller.instrument_mods(track)?;
+            let mut route = Route::new(parse_source(&source)?, parse_target(infos, &param)?, 0.0);
+            apply(&mut route, &options)?;
+            controller.add_mod_route(track, route)?;
+        }
+        console::ModCommand::Set(index, options) => {
+            let (mods, _) = controller.instrument_mods(track)?;
+            let mut route = *mods
+                .routes
+                .get(index)
+                .ok_or_else(|| format!("Route {} does not exist.", index + 1))?;
+            apply(&mut route, &options)?;
+            controller.change_mod_route(track, index, |r| *r = route)?;
+        }
+        console::ModCommand::Remove(index) => controller.remove_mod_route(track, index)?,
+        console::ModCommand::Modulator(modulator, number, settings) => {
+            controller.set_mod_modulator(track, modulator, number, &settings)?;
+        }
+    }
+    let (mods, infos) = controller.instrument_mods(track)?;
+    if mods.routes.is_empty() {
+        say!(
+            "Track {track} has no routes. Add one with `mod {track} add <SOURCE> <PARAM> <AMOUNT>`."
+        );
+    }
+    for index in 0..mods.routes.len() {
+        say!(
+            "{}",
+            controller::mods::describe_route(infos, &mods.routes, index)
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

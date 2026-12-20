@@ -52,6 +52,7 @@ mod midi_files;
 mod midi_record;
 mod midi_tools;
 mod mixing;
+pub mod mods;
 mod modulation;
 mod plugins;
 mod presets;

@@ -31,6 +31,19 @@ pub trait Instrument: Device {
     /// End a note. The release stage starts.
     fn note_off(&mut self, pitch: u8);
 
+    /// End a note with a release velocity from 0 to 127. The default ignores the velocity.
+    fn note_off_velocity(&mut self, pitch: u8, velocity: u8) {
+        let _ = velocity;
+        self.note_off(pitch);
+    }
+
+    /// Apply one change of the Mod kit patch of the instrument (see
+    /// [`sounder_modkit::ModPatch::diff`]). The default ignores it: only
+    /// instruments with the kit use it.
+    fn edit_mods(&mut self, edit: &sounder_modkit::ModEdit) {
+        let _ = edit;
+    }
+
     /// End all notes: the release stage starts for all voices.
     fn release_all(&mut self);
 

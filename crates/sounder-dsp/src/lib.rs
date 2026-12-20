@@ -30,7 +30,7 @@ pub mod sampler;
 pub mod smoothed;
 pub mod synth;
 pub mod synth2;
-pub mod transport;
+pub use sounder_core::transport;
 pub mod warp;
 pub mod wavetable;
 
