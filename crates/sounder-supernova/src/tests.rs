@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use sounder_dsp::analysis::{magnitude, peak, zero_crossing_pitch};
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
+use sounder_synths::kit::replace_kit;
 use sounder_synths::testing::{
     engine_with, has_bad_samples, inharmonic_ratio, render, render_note,
 };
@@ -373,14 +374,22 @@ fn preset_folder() -> PathBuf {
 fn factory_preset_files_match_the_code() {
     let folder = preset_folder();
     let write = std::env::var_os("SOUNDER_WRITE_PRESETS").is_some();
-    for (name, changes) in PRESETS {
-        let preset = PluginPreset {
-            plugin_id: ID.to_owned(),
-            name: name.to_owned(),
-            state: Some(preset_state(changes).into_bytes()),
-            rack: None,
-            tags: Vec::new(),
-        };
+    let plain = PRESETS.iter().map(|(name, changes)| PluginPreset {
+        plugin_id: ID.to_owned(),
+        name: (*name).to_owned(),
+        state: Some(preset_state(changes).into_bytes()),
+        rack: None,
+        tags: Vec::new(),
+    });
+    let with_kit = kit_presets().into_iter().map(|preset| PluginPreset {
+        plugin_id: ID.to_owned(),
+        name: preset.name.to_owned(),
+        state: Some(replace_kit(&preset_state(&preset.changes), &preset.kit).into_bytes()),
+        rack: None,
+        tags: preset.tags.iter().map(|t| (*t).to_owned()).collect(),
+    });
+    for preset in plain.chain(with_kit) {
+        let name = preset.name.clone();
         let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
         if write {
             std::fs::create_dir_all(&folder).unwrap();
@@ -389,6 +398,23 @@ fn factory_preset_files_match_the_code() {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let saved = PluginPreset::from_ron(&text).ok();
         assert_eq!(saved.as_ref(), Some(&preset), "{}", path.display());
+    }
+}
+
+#[test]
+fn kit_presets_are_in_range_and_route_to_targets() {
+    for preset in kit_presets() {
+        for (id, value) in &preset.changes {
+            let spec = &PARAMS[*id as usize - 1];
+            assert_eq!(spec.clamp(*value), *value, "{}: {}", preset.name, spec.name);
+        }
+        for route in &preset.kit.routes {
+            let sounder_modkit::Target::Param(index) = route.target else {
+                panic!("{}: a route on a route", preset.name);
+            };
+            assert!(MOD_TARGETS.contains(&usize::from(index)), "{}", preset.name);
+        }
+        assert!(PRESETS.iter().all(|(name, _)| *name != preset.name));
     }
 }
 

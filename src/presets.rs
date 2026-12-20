@@ -343,6 +343,20 @@ pub fn description(path: &Path) -> Option<String> {
         .filter(|d| !d.is_empty())
 }
 
+/// The categories of the synth presets, in the order of the preset menus.
+pub const CATEGORIES: [&str; 13] = [
+    "init", "bass", "lead", "pad", "keys", "pluck", "arp", "bell", "brass", "strings", "drone",
+    "fx", "drums",
+];
+
+/// Give the category of a preset: the first of its tags (see [`all_tags`])
+/// that is one of [`CATEGORIES`], or `None`.
+pub fn category(tags: &[String]) -> Option<&'static str> {
+    tags.iter()
+        .find_map(|tag| CATEGORIES.iter().find(|c| **c == tag.as_str()))
+        .copied()
+}
+
 /// Give the tags of a preset: the tags of the file, then the extra tags of
 /// its description that the file does not have.
 pub fn all_tags(path: &Path, file_tags: Vec<String>) -> Vec<String> {

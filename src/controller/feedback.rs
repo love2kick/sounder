@@ -30,12 +30,90 @@ pub const WAVE_SAMPLES: usize = 4096;
 /// The level under which the scope sees silence (about -90 dB).
 const SILENCE: f32 = 3.2e-5;
 
+/// The time after a note end that the voice playheads keep the note: longer
+/// than the longest release of the synths.
+const RELEASED_KEEP: Duration = Duration::from_secs(12);
+
+/// The most notes of one track that the voice playheads keep.
+const MAX_VOICE_NOTES: usize = 32;
+
+/// A note of the instrument of a track, for the playheads of the synth
+/// displays (see [`Controller::voice_times`]). The times come from the meter
+/// reports of the engine: they are exact to about 30 ms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceTime {
+    /// The pitch (MIDI note number).
+    pub pitch: u8,
+    /// The time since the note start in seconds.
+    pub on: f32,
+    /// The time since the note end in seconds, or `None` while the note is held.
+    pub off: Option<f32>,
+}
+
+/// The start and the end of a note for the voice playheads.
+#[derive(Debug, Clone, Copy)]
+struct NoteSpan {
+    pitch: u8,
+    on: Instant,
+    off: Option<Instant>,
+}
+
+/// Give the pitches of the set bits of a note set (bit `n` is pitch `n`).
+fn pitches(mut set: u128) -> impl Iterator<Item = u8> {
+    std::iter::from_fn(move || {
+        (set != 0).then(|| {
+            let pitch = set.trailing_zeros() as u8;
+            set &= set - 1;
+            pitch
+        })
+    })
+}
+
+/// Bring the notes of one track up to date with a meter report: the notes
+/// that started, the notes that are held now and the time of the report.
+fn update_spans(spans: &mut Vec<NoteSpan>, started: u128, held: u128, now: Instant) {
+    for pitch in pitches(started) {
+        // A new start of a held pitch ends the note before it.
+        for span in spans.iter_mut().filter(|s| s.pitch == pitch) {
+            span.off.get_or_insert(now);
+        }
+        let off = (held & (1 << pitch) == 0).then_some(now);
+        spans.push(NoteSpan {
+            pitch,
+            on: now,
+            off,
+        });
+    }
+    for pitch in pitches(held & !started) {
+        if !spans.iter().any(|s| s.pitch == pitch && s.off.is_none()) {
+            spans.push(NoteSpan {
+                pitch,
+                on: now,
+                off: None,
+            });
+        }
+    }
+    for span in spans.iter_mut() {
+        if held & (1 << span.pitch) == 0 {
+            span.off.get_or_insert(now);
+        }
+    }
+    spans.retain(|s| {
+        s.off
+            .is_none_or(|off| now.duration_since(off) < RELEASED_KEEP)
+    });
+    let excess = spans.len().saturating_sub(MAX_VOICE_NOTES);
+    spans.drain(..excess);
+}
+
 /// The feedback state of the controller. See the module documentation.
 pub(crate) struct Feedback {
     devices: HashMap<DeviceId, DeviceStatus>,
     instruments: HashMap<TrackId, InstrumentStatus>,
     /// The time of the last note start of each MIDI track.
     notes: HashMap<TrackId, Instant>,
+    /// The notes of each MIDI track for the voice playheads.
+    spans: HashMap<TrackId, Vec<NoteSpan>>,
     /// The device of the spectrum display.
     scope: Option<DeviceId>,
     spectrum: Spectrum,
@@ -63,6 +141,7 @@ impl Default for Feedback {
             devices: HashMap::new(),
             instruments: HashMap::new(),
             notes: HashMap::new(),
+            spans: HashMap::new(),
             scope: None,
             spectrum: Spectrum::default(),
             pitch: None,
@@ -107,6 +186,13 @@ impl Feedback {
         if status.notes {
             self.notes.insert(track, Instant::now());
         }
+        if status.held | status.started != 0 || self.spans.contains_key(&track) {
+            let spans = self.spans.entry(track).or_default();
+            update_spans(spans, status.started, status.held, Instant::now());
+            if spans.is_empty() {
+                self.spans.remove(&track);
+            }
+        }
         self.instruments.insert(track, status);
     }
 }
@@ -120,6 +206,24 @@ impl Controller {
     /// The last meter values of the instrument of a MIDI track, or `None` before the first report.
     pub fn instrument_status(&self, track: TrackId) -> Option<InstrumentStatus> {
         self.feedback.instruments.get(&track).copied()
+    }
+
+    /// Give the notes of the instrument of `track` that sound now or ended a
+    /// short time ago, the oldest first, for the voice playheads of the synth
+    /// displays. Empty while nothing plays.
+    pub fn voice_times(&self, track: TrackId) -> Vec<VoiceTime> {
+        let now = Instant::now();
+        self.feedback
+            .spans
+            .get(&track)
+            .into_iter()
+            .flatten()
+            .map(|span| VoiceTime {
+                pitch: span.pitch,
+                on: now.duration_since(span.on).as_secs_f32(),
+                off: span.off.map(|off| now.duration_since(off).as_secs_f32()),
+            })
+            .collect()
     }
 
     /// Tell if a note started on a MIDI track a short time ago.
@@ -246,7 +350,11 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use sounder_engine::{DeviceId, InstrumentStatus, TrackId};
+
+    use super::{RELEASED_KEEP, update_spans};
 
     use crate::controller::offline_controller;
 
@@ -277,6 +385,8 @@ mod tests {
             notes: false,
             load: 0.0,
             display: 0.0,
+            held: 0,
+            started: 0,
         };
         controller.feedback.instrument(track, quiet);
         assert!(!controller.midi_activity(track));
@@ -290,6 +400,31 @@ mod tests {
         );
         assert!(controller.midi_activity(track));
         assert_eq!(controller.instrument_status(track).unwrap().voices, 2);
+    }
+
+    #[test]
+    fn voice_times_follow_the_held_notes() {
+        let start = Instant::now();
+        let mut spans = Vec::new();
+        // C4 and E4 start, E4 ends in the same report.
+        update_spans(&mut spans, (1 << 60) | (1 << 64), 1 << 60, start);
+        assert_eq!(spans.len(), 2);
+        assert!(spans[0].off.is_none() && spans[1].off == Some(start));
+        // A report without the start of C4 but with it held keeps it.
+        let later = start + Duration::from_millis(30);
+        update_spans(&mut spans, 0, 1 << 60, later);
+        assert_eq!(spans.len(), 2);
+        // C4 starts again: the old note ends, a new one starts.
+        update_spans(&mut spans, 1 << 60, 1 << 60, later);
+        assert_eq!(spans.iter().filter(|s| s.off.is_none()).count(), 1);
+        // All notes end, and after the keep time they are gone.
+        update_spans(&mut spans, 0, 0, later);
+        assert!(spans.iter().all(|s| s.off.is_some()));
+        update_spans(&mut spans, 0, 0, later + RELEASED_KEEP);
+        assert!(spans.is_empty());
+        // A held note that the reports missed comes in at the report time.
+        update_spans(&mut spans, 0, 1 << 127, later);
+        assert_eq!(spans[0].pitch, 127);
     }
 
     #[test]

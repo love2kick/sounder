@@ -254,6 +254,13 @@ pub enum Action {
     FilterResponse(crate::controller::mods::ModOwner, usize, Vec<[f32; 2]>),
     /// Put a state of a built-in instrument (values, Mod kit, tables, route) in one undo step with a label.
     ApplyState(sounder_plugin::Owner, Vec<u8>, String),
+    /// Play A (`false`) or B (`true`) of the A/B compare of an instrument.
+    CompareSelect(sounder_plugin::Owner, bool),
+    /// Copy the state that plays to the other side of the A/B compare.
+    CompareCopy(sounder_plugin::Owner),
+    /// Move the continuous parameters of the instrument of a track by random
+    /// steps: the amount (0 to 1) and the seed (see `Controller::mutate`).
+    Mutate(TrackId, f32, u64),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
     /// Open the file dialog for the sample of the sampler of a rack chain (track, chain index).
@@ -956,7 +963,12 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.set_filter_response(owner, filter, points)?;
         }
         Action::ApplyState(owner, state, label) => {
-            controller.apply_builtin_state(owner, state, &label)?;
+            controller.apply_state(owner, state, &label)?;
+        }
+        Action::CompareSelect(owner, b) => controller.compare_select(owner, b)?,
+        Action::CompareCopy(owner) => controller.compare_copy(owner)?,
+        Action::Mutate(track, amount, seed) => {
+            controller.mutate(track, amount, seed)?;
         }
         Action::ImportWavetable(track, osc, path) => controller.import_wavetable(
             ModOwner::Track(track),

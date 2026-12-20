@@ -3397,3 +3397,127 @@ fn the_patch_panel_and_the_browser_category_work() {
     assert_eq!(entry.group, "Instruments · Bass");
     std::fs::remove_file(path).unwrap();
 }
+
+/// W-042: the preset browser of the synth header finds a preset by search
+/// and by category, loads it, marks a favourite, and "Mutate" moves the
+/// knobs in one undo step.
+#[test]
+fn the_synth_header_browses_marks_and_mutates_presets() {
+    let mut harness = window();
+    let track = synth2_page(&mut harness, 0);
+    let owner = sounder_plugin::Owner::Instrument(track);
+    click_label(&mut harness, "Presets ⏷");
+    type_text(&mut harness, "table pad");
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "Choir table pad").is_empty());
+    assert!(rects_of(&harness, "Sub bass").is_empty());
+    // A category chip shows its presets only.
+    let search = rects_of(&harness, "Search names, tags and descriptions");
+    if let Some(field) = search.first() {
+        click_at(&mut harness, field.center(), Modifiers::NONE);
+    }
+    press_key(&mut harness, egui::Key::A, Modifiers::COMMAND);
+    press_key(&mut harness, egui::Key::Backspace, Modifiers::NONE);
+    frames(&mut harness, 2);
+    click_label(&mut harness, "Bass ");
+    let listed = |h: &Harness<'static, SounderApp>, name: &str| !rects_of(h, name).is_empty();
+    assert!(listed(&harness, "Ladder acid bass"));
+    assert!(!listed(&harness, "Choir table pad"));
+    click_label(&mut harness, "Ladder acid bass");
+    frames(&mut harness, 2);
+    assert_eq!(
+        controller(&harness).preset_name(owner),
+        Some("Ladder acid bass")
+    );
+    // The star marks a favourite in the settings, and the filter shows it.
+    let preset = harness
+        .state()
+        .settings
+        .saved()
+        .favorites
+        .iter()
+        .any(|k| k.ends_with("Ladder acid bass.sounderpreset"));
+    assert!(!preset);
+    // The browser stays open after a load: the next preset is one click away.
+    let row = nearest_rect(&harness, "Ladder acid bass", Pos2::ZERO);
+    let star = nearest_rect(&harness, "☆", row.left_center());
+    click_at(&mut harness, star.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(
+        harness
+            .state()
+            .settings
+            .saved()
+            .favorites
+            .iter()
+            .any(|k| k.ends_with("Ladder acid bass.sounderpreset"))
+    );
+    click_label(&mut harness, "★ Favourites");
+    assert!(shows_text(&harness, "1 of "));
+    press_key(&mut harness, egui::Key::Escape, Modifiers::NONE);
+    // Mutate changes knobs in one undo step, and undo brings them back.
+    let before = instrument_values(&harness, track);
+    click_exact(&mut harness, "Mutate");
+    frames(&mut harness, 2);
+    let after = instrument_values(&harness, track);
+    assert_ne!(before, after);
+    assert_eq!(controller(&harness).undo_label(), Some("Mutate"));
+    let volume = sounder_dsp::synth2::VOLUME;
+    assert_eq!(before[volume], after[volume]);
+    controller_mut(&mut harness).undo().unwrap();
+    assert_eq!(instrument_values(&harness, track), before);
+}
+
+/// W-043: Supernova shows the shared synth pages: the tabs, the displays
+/// and the knobs of one page, the Mod page with the kit, and the synth header.
+#[test]
+fn supernova_shows_the_shared_synth_pages() {
+    use crate::controller::{InstrumentChoice, NewTrack, register_builtin_synths};
+    let mut harness = window();
+    register_builtin_synths();
+    let track = {
+        let controller = controller_mut(&mut harness);
+        let empty = std::env::temp_dir().join(format!("sounder-w043-{}", std::process::id()));
+        controller.set_plugin_catalog(sounder_plugin::catalog::scan(
+            &[empty],
+            &sounder_plugin::Scanner::InProcess,
+            None,
+            false,
+        ));
+        controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Plugin(
+                    sounder_supernova::ID.to_owned(),
+                ))),
+                None,
+            )
+            .unwrap()
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 4);
+    for tab in ["Osc", "Filter", "Env", "LFO", "Voice", "Arp", "FX", "Mod"] {
+        assert!(!rects_of(&harness, tab).is_empty(), "no tab {tab}");
+    }
+    assert!(!rects_of(&harness, "Control 1").is_empty());
+    // The tab "Filter" is next to the tab "Osc" (the browser lists the Filter effect too).
+    let osc = *rects_of(&harness, "Osc").last().unwrap();
+    let filter = nearest_rect(&harness, "Filter", osc.center());
+    click_at(&mut harness, filter.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "Cutoff").is_empty());
+    assert!(!rects_of(&harness, "Mutate").is_empty());
+    assert!(!rects_of(&harness, "B").is_empty());
+    // The preset browser lists the Supernova presets with categories.
+    click_label(&mut harness, "Presets ⏷");
+    type_text(&mut harness, "kit");
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "Kit Wobble Bass").is_empty());
+    let panel = Rect::from_min_max(egui::pos2(0.0, SIZE.y * 0.4), SIZE.to_pos2());
+    press_key(&mut harness, egui::Key::Escape, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(overlaps(&texts_in(&harness, panel)), []);
+}

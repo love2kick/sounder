@@ -345,8 +345,9 @@ fn show(
             ),
             (View::Graph, "Graph", "The modules and the cables of the patch"),
         ] {
+            // The tabs of the shared synth window style (see `synth_ui::tabs`).
             if ui
-                .selectable_label(state.view == view, text)
+                .selectable_label(state.view == view, RichText::new(text).strong())
                 .hint(hint)
                 .clicked()
             {

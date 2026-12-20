@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "PWM glide lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDEKT3NjIDIgbGV2ZWwgPSAwCkZpbHRlciAxIGN1dG9mZiA9IDMwMDAKRmlsdGVyIDEgZW52ID0gMQpWb2ljZSBtb2RlID0gMgpHbGlkZSB0aW1lID0gMC4xMgpDaG9ydXMgPSAxClZvbHVtZSA9IDAKa2l0IDEgKHJvdXRlczpbKHNvdXJjZTpMZm8oMiksdGFyZ2V0OlBhcmFtKDIpLGFtb3VudDowLjMsYmlwb2xhcjpmYWxzZSxjdXJ2ZTowLjAsYXV4Ok9mZixvbjp0cnVlKV0sbGZvczpbKHNldHRpbmdzOihyYXRlOjQuNSxzeW5jOjAuMCxtb2RlOkZyZWUscGhhc2U6MC4wLGRlbGF5OjAuMCxyaXNlOjAuMCxzdXN0YWluOjAuNSkscG9pbnRzOlsoeDowLjAseTowLjAsY3VydmU6MC4wLHN0ZXA6ZmFsc2UpLCh4OjAuMjUseToxLjAsY3VydmU6MC4wLHN0ZXA6ZmFsc2UpLCh4OjAuNzUseTotMS4wLGN1cnZlOjAuMCxzdGVwOmZhbHNlKV0pXSxmb2xsb3dlcjooZ2FpbjowLjAsYXR0YWNrOjAuMDA1LHJlbGVhc2U6MC4xNSkpCg=="),
+    tags: [
+        "lead",
+        "mono",
+        "pwm",
+    ],
+)

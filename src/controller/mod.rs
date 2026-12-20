@@ -37,6 +37,7 @@ mod automation;
 mod browser;
 mod clipboard;
 mod clips;
+pub mod compare;
 mod control;
 mod devices;
 mod drop_plan;
@@ -77,6 +78,7 @@ pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;
 pub use devices::DeviceChoice;
 pub use drop_plan::DropPlan;
+pub use feedback::VoiceTime;
 pub use load::{CpuLoad, percent};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
@@ -249,6 +251,8 @@ pub struct Controller {
     play_owner: agent_marks::PlayOwner,
     /// The name of the last preset that each plugin loaded or saved.
     preset_names: HashMap<sounder_plugin::Owner, String>,
+    /// The A/B compare of each instrument (see [`compare`]).
+    compare: HashMap<sounder_plugin::Owner, compare::Compare>,
     /// The automated plugin values that the VST3 controllers have, by owner and
     /// parameter index (see [`Controller::sync_automated_plugins`]).
     synced_automation: HashMap<(sounder_plugin::Owner, usize), f32>,
@@ -315,6 +319,7 @@ impl Controller {
             tempo_tools: control::TempoTools::default(),
             history: History::new(),
             preset_names: HashMap::new(),
+            compare: HashMap::new(),
             synced_automation: HashMap::new(),
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),

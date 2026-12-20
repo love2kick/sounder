@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Bell table pluck",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSAxNTAwCkZpbHRlciAxIGVudiA9IDMKRmlsdGVyIGVudiBkZWNheSA9IDAuMwpGaWx0ZXIgZW52IHN1c3RhaW4gPSAwCkFtcCBkZWNheSA9IDAuOApBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjYKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yClZvbHVtZSA9IDYKd2F2ZXMgMiAodGFibGVzOihTb21lKChuYW1lOiJCZWxsIEJyaWdodCIsZmFjdG9yeTpTb21lKDEpKSksTm9uZSxOb25lKSxyZW1hcHM6KFtdLFtdLFtdKSkK"),
+    tags: [
+        "pluck",
+        "bell",
+        "wavetable",
+    ],
+)

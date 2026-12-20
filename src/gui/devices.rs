@@ -94,9 +94,19 @@ pub struct DevicePanelUi {
     /// The devices of the shown channel in the last frame: a new device in
     /// the same channel is selected and scrolls into view.
     known: Vec<DeviceId>,
+    /// The favourite browser items of the settings, for the preset browser
+    /// of the synth header (see [`Self::set_favorites`]).
+    favorites: Vec<String>,
 }
 
 impl DevicePanelUi {
+    /// Keep the favourite browser items of the settings for the synth header.
+    pub fn set_favorites(&mut self, favorites: &[String]) {
+        if self.favorites != favorites {
+            self.favorites = favorites.to_vec();
+        }
+    }
+
     /// Show a channel. The selected device stays selected only if it is in the channel.
     pub fn show_channel(&mut self, target: ChannelTarget) {
         self.channel = Some(target);
@@ -485,7 +495,7 @@ fn instrument_box(
     };
     let selected = panel.selected == Some(Selected::Instrument(id));
     let response = device_frame(ui, ("instrument box", id.0), selected, |ui| {
-        instrument::show(ui, controller, track, keys, actions);
+        instrument::show(ui, controller, track, keys, &panel.favorites, actions);
     });
     if response.clicked() && track.instrument.is_some() {
         panel.selected = Some(Selected::Instrument(id));
@@ -1113,7 +1123,9 @@ pub fn plugin_status(
             {
                 actions.push(Action::OpenPluginWindow(owner));
             }
-            preset_bar(ui, controller, owner, actions);
+            if !super::synth_header::has_header(controller, owner) {
+                preset_bar(ui, controller, owner, actions);
+            }
         }
         None => {}
     }

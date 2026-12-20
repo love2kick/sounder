@@ -286,6 +286,10 @@ pub struct InstrumentStatus {
     /// The display value of the instrument: the last latency measure of an
     /// external instrument in ms (-1 before a result, -2 for no signal), else 0.
     pub display: f32,
+    /// The notes that the instrument holds: bit `n` is pitch `n`.
+    pub held: u128,
+    /// The notes that started in the interval: bit `n` is pitch `n`.
+    pub started: u128,
 }
 
 /// The status of the engine after one block.
@@ -992,6 +996,8 @@ impl Engine {
                             notes: meter.notes,
                             load: load(meter.nanos),
                             display: meter.display,
+                            held: meter.held,
+                            started: meter.started,
                         },
                     ));
                 });

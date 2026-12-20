@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Fold kick",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDEgd2FycCAxID0gOApPc2MgMSBkZXB0aCAxID0gMC4yCk9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSAzMDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGRlY2F5ID0gMC4zNQpBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjA1ClZvbHVtZSA9IDYKa2l0IDEgKHJvdXRlczpbKHNvdXJjZTpFbnYoMyksdGFyZ2V0OlBhcmFtKDQpLGFtb3VudDowLjcsYmlwb2xhcjpmYWxzZSxjdXJ2ZTowLjAsYXV4Ok9mZixvbjp0cnVlKV0sZW52ZWxvcGVzOlsoZGVsYXk6MC4wLGF0dGFjazowLjAwMSxob2xkOjAuMCxkZWNheTowLjA4LHN1c3RhaW46MC4wLHJlbGVhc2U6MC4wNSxhdHRhY2tfY3VydmU6MC4wLGRlY2F5X2N1cnZlOjAuNSxyZWxlYXNlX2N1cnZlOjAuNSldLGZvbGxvd2VyOihnYWluOjAuMCxhdHRhY2s6MC4wMDUscmVsZWFzZTowLjE1KSkK"),
+    tags: [
+        "drums",
+        "kick",
+        "fold",
+    ],
+)

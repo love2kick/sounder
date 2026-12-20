@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Metal hat",
+    state: Some("T3NjIDEgbGV2ZWwgPSAwCk9zYyAyIGxldmVsID0gMApOb2lzZSB0eXBlID0gNwpOb2lzZSBsZXZlbCA9IDEKRmlsdGVyIDEgdHlwZSA9IDMKRmlsdGVyIDEgY3V0b2ZmID0gNzAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBkZWNheSA9IDAuMDgKQW1wIHN1c3RhaW4gPSAwCkFtcCByZWxlYXNlID0gMC4wNQpWb2x1bWUgPSA2Cg=="),
+    tags: [
+        "drums",
+        "hat",
+        "metal",
+    ],
+)

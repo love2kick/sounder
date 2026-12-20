@@ -62,6 +62,19 @@ pub fn replace_kit(state: &str, patch: &ModPatch) -> String {
     text
 }
 
+/// A factory preset of a synth plugin with Mod kit routes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KitPreset {
+    /// The preset name.
+    pub name: &'static str,
+    /// The tags: the category first.
+    pub tags: &'static [&'static str],
+    /// The values that differ from the defaults: (parameter ID, value).
+    pub changes: Vec<(u32, f64)>,
+    /// The routes and the modulators.
+    pub kit: ModPatch,
+}
+
 /// The hand-over of a [`Kit`] from the main thread to the audio thread.
 ///
 /// The main thread posts a new kit ([`KitMailbox::post`]). The audio thread

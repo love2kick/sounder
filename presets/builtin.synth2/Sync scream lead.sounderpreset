@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Sync scream lead",
+    state: Some("T3NjIDEgd2FycCAxID0gMQpPc2MgMSBkZXB0aCAxID0gMC4yCk9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSB0eXBlID0gMQpGaWx0ZXIgMSBjdXRvZmYgPSA2MDAwCkZpbHRlciAxIGVudiA9IDAuNQpWb2ljZSBtb2RlID0gMgpHbGlkZSB0aW1lID0gMC4wNQpEZWxheSA9IDEKRGVsYXkgbWl4ID0gMC4yClZvbHVtZSA9IDIKa2l0IDEgKHJvdXRlczpbKHNvdXJjZTpFbnYoMyksdGFyZ2V0OlBhcmFtKDE3NiksYW1vdW50OjAuNixiaXBvbGFyOmZhbHNlLGN1cnZlOjAuMCxhdXg6T2ZmLG9uOnRydWUpXSxlbnZlbG9wZXM6WyhkZWxheTowLjAsYXR0YWNrOjAuMDEsaG9sZDowLjAsZGVjYXk6MC42LHN1c3RhaW46MC4zLHJlbGVhc2U6MC4zLGF0dGFja19jdXJ2ZTowLjAsZGVjYXlfY3VydmU6MC41LHJlbGVhc2VfY3VydmU6MC41KV0sZm9sbG93ZXI6KGdhaW46MC4wLGF0dGFjazowLjAwNSxyZWxlYXNlOjAuMTUpKQo="),
+    tags: [
+        "lead",
+        "sync",
+        "bright",
+    ],
+)

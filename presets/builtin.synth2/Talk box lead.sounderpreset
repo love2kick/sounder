@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Talk box lead",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA1MDAwCkZpbHRlciAxIGVudiA9IDAKVm9pY2UgbW9kZSA9IDEKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4xNQpWb2x1bWUgPSA0CmtpdCAxIChyb3V0ZXM6Wyhzb3VyY2U6TGZvKDIpLHRhcmdldDpQYXJhbSgyKSxhbW91bnQ6MC41LGJpcG9sYXI6ZmFsc2UsY3VydmU6MC4wLGF1eDpPZmYsb246dHJ1ZSldLGxmb3M6WyhzZXR0aW5nczoocmF0ZToxLjAsc3luYzoyLjAsbW9kZTpSZXRyaWdnZXIscGhhc2U6MC4wLGRlbGF5OjAuMCxyaXNlOjAuMCxzdXN0YWluOjAuNSkscG9pbnRzOlsoeDowLjAseTowLjAsY3VydmU6MC4wLHN0ZXA6ZmFsc2UpLCh4OjAuMjUseToxLjAsY3VydmU6MC4wLHN0ZXA6ZmFsc2UpLCh4OjAuNzUseTotMS4wLGN1cnZlOjAuMCxzdGVwOmZhbHNlKV0pXSxmb2xsb3dlcjooZ2FpbjowLjAsYXR0YWNrOjAuMDA1LHJlbGVhc2U6MC4xNSkpCndhdmVzIDIgKHRhYmxlczooU29tZSgobmFtZToiVGFsayBZZWFoIixmYWN0b3J5OlNvbWUoMSkpKSxOb25lLE5vbmUpLHJlbWFwczooW10sW10sW10pKQo="),
+    tags: [
+        "lead",
+        "vocal",
+        "wavetable",
+    ],
+)

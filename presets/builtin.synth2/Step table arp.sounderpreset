@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Step table arp",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA1MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGRlY2F5ID0gMC4xNQpBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjEKRGVsYXkgPSAxCkRlbGF5IG1peCA9IDAuMwpWb2x1bWUgPSA0CmtpdCAxIChyb3V0ZXM6Wyhzb3VyY2U6UmFuZG9tLHRhcmdldDpQYXJhbSgyKSxhbW91bnQ6MC42LGJpcG9sYXI6ZmFsc2UsY3VydmU6MC4wLGF1eDpPZmYsb246dHJ1ZSldLGZvbGxvd2VyOihnYWluOjAuMCxhdHRhY2s6MC4wMDUscmVsZWFzZTowLjE1KSkKd2F2ZXMgMiAodGFibGVzOihTb21lKChuYW1lOiJTYW1wbGUgU3RlcHMiLGZhY3Rvcnk6U29tZSgxKSkpLE5vbmUsTm9uZSkscmVtYXBzOihbXSxbXSxbXSkpCg=="),
+    tags: [
+        "arp",
+        "digital",
+        "short",
+    ],
+)

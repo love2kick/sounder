@@ -15,7 +15,7 @@ use super::actions::Action;
 use super::devices::{plugin_status, preset_bar};
 use super::mod_kit::KitView;
 use super::params::{self, ParamTarget};
-use super::{layouts, menus};
+use super::{layouts, menus, synth_header};
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -45,12 +45,15 @@ pub fn sampler_at(ctx: &egui::Context, position: Pos2) -> Option<TrackId> {
 
 /// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
 ///
-/// `keys` tells if the computer keyboard plays notes: an armed track then shows how to play.
+/// `keys` tells if the computer keyboard plays notes: an armed track then
+/// shows how to play. `preset_favorites` are the favourite browser items of the
+/// settings, for the preset browser of the synth header.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
     keys: bool,
+    preset_favorites: &[String],
     actions: &mut Vec<Action>,
 ) {
     let Some(instrument) = &track.instrument else {
@@ -63,6 +66,7 @@ pub fn show(
         return;
     };
     let owner = Owner::Instrument(track.id);
+    let header = synth_header::has_header(controller, owner);
     let mut collapsed = false;
     let status = controller.instrument_status(track.id);
     ui.horizontal(|ui| {
@@ -83,7 +87,7 @@ pub fn show(
         if !collapsed {
             if instrument.plugin.is_some() {
                 plugin_status(ui, controller, owner, actions);
-            } else if !has_preset_header(instrument.kind) {
+            } else if !header {
                 preset_bar(ui, controller, owner, actions);
             }
         }
@@ -146,15 +150,16 @@ pub fn show(
         );
         return;
     }
-    if has_preset_header(instrument.kind) {
+    if header {
         // One row for the presets and the routes keeps the box low.
         ui.horizontal(|ui| {
-            super::synth_panel::preset_header(
+            synth_header::show(
                 ui,
                 controller,
-                track.id,
+                owner,
                 instrument_model_params(instrument),
                 &instrument.params,
+                preset_favorites,
                 actions,
             );
             ui.separator();
@@ -237,6 +242,48 @@ pub fn show(
             owner: ModOwner::Track(id),
             place,
         });
+    let layout = instrument
+        .plugin
+        .as_ref()
+        .and_then(|plugin| super::synth_layouts::plugin_layout(&plugin.id));
+    if let Some(layout) = layout {
+        let infos = instrument_model_params(instrument);
+        let values: Vec<f32> = (0..infos.len())
+            .map(|i| {
+                instrument
+                    .params
+                    .get(i)
+                    .copied()
+                    .unwrap_or(infos[i].default)
+            })
+            .collect();
+        let target = ParamTarget {
+            learn: |index| Some(LearnTarget::Instrument(id, index)),
+            action: |index, value| Action::InstrumentParam(id, index, value),
+            favorites_of: Some(owner),
+            favorites,
+            mapping: None,
+        };
+        let knobs = params::Knobs::new(
+            controller,
+            egui::Id::unique(("instrument", id.0)),
+            infos,
+            &values,
+            &target,
+        )
+        .with_kit(kit.as_ref());
+        super::synth_ui::plugin_panel(
+            ui,
+            controller,
+            id,
+            layout,
+            infos,
+            &knobs,
+            kit.as_ref(),
+            actions,
+        );
+        return;
+    }
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
         params::show_device(
             ui,
@@ -584,9 +631,4 @@ fn sample_warp(
                 .hint("The render for the project tempo is in progress");
         }
     });
-}
-
-/// Tell if a built-in instrument has the preset header of the synths instead of the preset bar.
-fn has_preset_header(kind: InstrumentKind) -> bool {
-    matches!(kind, InstrumentKind::Synth | InstrumentKind::Synth2)
 }

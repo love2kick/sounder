@@ -2315,6 +2315,65 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-033 Synth window style, synth header, A/B, Mutate and the new presets
+
+Source: phase 108.
+
+Done by: automatic in part. `the_synth_header_browses_marks_and_mutates_presets` and
+`supernova_shows_the_shared_synth_pages` (window tests W-042 and W-043), the layout
+test `layouts_name_each_parameter_one_time`, the tests of `synth_ui`, `compare` and
+`feedback` (voice dots, Mutate, voice times) and the factory preset tests check the
+widgets and the data. The ignored test `check_factory_synth_presets` checks the sound
+of the presets. A person listens and looks.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with "Synth". Click the preset name with "⏷". Type `table`. Click
+   the chip "Pad". Click "Choir table pad" and play a chord. Click "Harmonic drift pad"
+   and play the chord again. Click outside the browser.
+3. Open the browser again. Click the star of "Choir table pad". Click "★ Favourites".
+4. Click "B", turn the cutoff on the Filter page, click "A", then "B". Click "A→B".
+5. Set the Mutate slider to about 30 %. Click "Mutate" three times and play after each
+   click. Press Ctrl+Z three times.
+6. Hold a chord of three notes and look at the pages Osc, Filter, Env and LFO. Release
+   the chord. Then stop the transport and wait 10 seconds.
+7. Add a MIDI track with "Supernova". Go through its tabs. Drag the filter handle. Hold
+   a note on the Env page. Drag the chip "LFO 3" onto the cutoff knob, then open the
+   page "Mod". Load "Kit Wobble Bass" from the browser in the header.
+8. Add a MIDI track with each of Mono, FM6, Workstation and Sketch. Go through their
+   tabs. Point at a knob, Shift+drag it, double-click it.
+9. Load these new presets and play notes: "Ladder acid bass", "Talk box lead", "Comb
+   pluck", "Fold kick", "Noise riser" (Synth), "Kit Trance Pluck" (Supernova), "Kit
+   Acid Bass" (Mono).
+10. Save the project, close it and open it again.
+
+Expected:
+- Step 1: the songs sound as before phase 108.
+- Step 2: the list shows only the presets with "table" in the name, the tags or the
+  description, then only the pads among them. A click loads the preset at once, and
+  the browser stays open.
+- Step 3: the star is full, the filter shows only the favourites. After a restart of
+  Sounder the star is still there (the settings keep it).
+- Step 4: B starts as a copy of A. The change of the cutoff stays on B. "A→B" copies the
+  state that plays to the other side.
+- Step 5: each click changes the sound a little: the pitch and the volume stay. Each
+  Ctrl+Z takes one Mutate back.
+- Step 6: a dot for each held note runs along the envelopes and stays on the sustain
+  part. After the release the dots run down the release part and go. The filter page
+  shows a thin second curve that moves with the filter envelope. The Osc page shows the
+  output behind the cycle. After the release the window stops to draw (the CPU load of
+  the window goes down).
+- Step 7: Supernova has the tabs Osc, Filter, Env, LFO, Voice, Arp, FX and Mod, the
+  displays and the knobs of Synth v2. The drop adds a route with a ring on the knob.
+- Step 8: each synth has tabs and knobs of one size and style, with a value tooltip,
+  fine drag and the default on a double-click.
+- Step 9: the presets sound clean (no clicks, no clipping), in tune, at a similar
+  loudness.
+- Step 10: the presets, the routes, the tables and the A/B state of the sound come back
+  (the B side of the compare does not: it lives until Sounder stops).
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

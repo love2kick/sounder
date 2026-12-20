@@ -15,6 +15,7 @@ use sounder_model::{
 
 use crate::presets;
 
+mod design;
 mod synth2;
 
 /// A preset: the name and the values that differ from the defaults (parameter name, value).
@@ -772,6 +773,15 @@ fn all() -> Vec<PluginPreset> {
             state: Some(state(synth2, &changes)),
             rack: None,
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        });
+    }
+    for design in design::presets() {
+        list.push(PluginPreset {
+            plugin_id: presets::builtin_id(InstrumentKind::Synth2.label()),
+            name: design.name.to_owned(),
+            state: Some(design.state()),
+            rack: None,
+            tags: design.tags.iter().map(|tag| (*tag).to_owned()).collect(),
         });
     }
     let drums = instrument_params(InstrumentKind::Drums);

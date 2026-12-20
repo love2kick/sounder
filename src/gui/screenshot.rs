@@ -16,9 +16,12 @@
 //!   timeline), `audio` (the first audio clip on the timeline, also selected
 //!   in the Arrangement view) or `<track>:<scene>` (for example `3:1`).
 //! - `SOUNDER_PLAY=1` starts to play: the scene of the slot clip, else the arrangement.
-//! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
-//!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod, Wave) of the synth of the
-//!   track of the `SOUNDER_CLIP` slot clip.
+//! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` of the
+//!   synth of the track of the `SOUNDER_CLIP` slot clip. Synth v2 (from 0):
+//!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod, Wave, Route. A
+//!   Sounder synth plugin: its tabs from the left.
+//! - `SOUNDER_PRESETS=<text>` opens the preset browser of the synth header
+//!   of that track with the text in its search field.
 //! - `SOUNDER_WAVE_EDITOR=<osc>` opens the wavetable editor of oscillator
 //!   `osc` (1 to 3) of the synth of the track of the `SOUNDER_CLIP` slot clip.
 //! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
@@ -151,6 +154,8 @@ pub struct Startup {
     pub play: bool,
     /// The synth page of `SOUNDER_SYNTH_PAGE`, or `None`.
     pub synth_page: Option<usize>,
+    /// The search of the preset browser of `SOUNDER_PRESETS`, or `None`.
+    pub presets: Option<String>,
     /// The browser search of `SOUNDER_BROWSE`, or `None`.
     pub browse: Option<String>,
     /// The oscillator (from 0) of `SOUNDER_WAVE_EDITOR`, or `None`.
@@ -170,6 +175,7 @@ impl Startup {
             .ok()
             .and_then(|page| page.parse().ok());
         let browse = std::env::var("SOUNDER_BROWSE").ok();
+        let presets = std::env::var("SOUNDER_PRESETS").ok();
         let wave_editor = std::env::var("SOUNDER_WAVE_EDITOR")
             .ok()
             .and_then(|osc| osc.parse::<usize>().ok()?.checked_sub(1));
@@ -182,6 +188,7 @@ impl Startup {
             clip,
             play,
             synth_page,
+            presets,
             browse,
             wave_editor,
             clip_tab,

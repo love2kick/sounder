@@ -141,6 +141,15 @@ pub(crate) struct InstrumentMeter {
     pub nanos: u64,
     /// The display value of the instrument (see `Device::display_value`).
     pub display: f32,
+    /// The notes that are held at the end of the interval: bit `n` is pitch `n`.
+    pub held: u128,
+    /// The notes that started in the interval: bit `n` is pitch `n`.
+    pub started: u128,
+}
+
+/// Give the bit of a pitch in a note set: bit `n` is pitch `n` (0 to 127).
+fn note_bit(pitch: u8) -> u128 {
+    1 << (pitch & 0x7f)
 }
 
 /// The instrument of a MIDI track in the render graph.
@@ -347,6 +356,8 @@ struct TrackNode {
     busy_nanos: u64,
     /// The instrument meter of the current meter interval.
     instrument_meter: InstrumentMeter,
+    /// The notes that the instrument holds now: bit `n` is pitch `n`.
+    held_notes: u128,
     /// The queue of the instrument scope, if this track has it.
     instrument_scope: Option<Producer<f32>>,
     /// The transport generation of the last transport report to the devices.
@@ -729,6 +740,7 @@ pub fn compile_with(
                 recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
                 busy_nanos: 0,
                 instrument_meter: InstrumentMeter::default(),
+                held_notes: 0,
                 instrument_scope: None,
                 transport_generation: u64::MAX,
                 audio_thread_only,
@@ -1218,6 +1230,9 @@ impl RenderGraph {
             {
                 // A clip that played notes is gone: end the notes, so none hangs.
                 node.instrument.release_all();
+            } else if moved {
+                // The running instrument holds the notes of the old graph.
+                track.held_notes = previous.held_notes;
             }
             track.devices.take_state_from(&mut previous.devices);
             track.compensation.copy_state_from(&previous.compensation);
@@ -1557,6 +1572,7 @@ impl RenderGraph {
     ) {
         for track in self.tracks.iter_mut().filter(|t| t.midi) {
             let mut meter = std::mem::take(&mut track.instrument_meter);
+            meter.held = track.held_notes;
             if let Some(node) = &track.instrument {
                 meter.voices = node.instrument.active_voices().min(usize::from(u16::MAX)) as u16;
                 meter.display = node.instrument.display_value();
@@ -2546,8 +2562,14 @@ impl TrackNode {
             if self.routes_midi && self.routed.len() < TRACK_MIDI_OUT_CAPACITY {
                 self.routed.push((frame, event));
             }
-            if matches!(event, MidiEvent::NoteOn { .. }) {
-                self.instrument_meter.notes = true;
+            match event {
+                MidiEvent::NoteOn { pitch, .. } => {
+                    self.instrument_meter.notes = true;
+                    self.instrument_meter.started |= note_bit(pitch);
+                    self.held_notes |= note_bit(pitch);
+                }
+                MidiEvent::NoteOff { pitch, .. } => self.held_notes &= !note_bit(pitch),
+                MidiEvent::Control { .. } => {}
             }
             if let Some(node) = &mut self.instrument {
                 match event {
@@ -2817,6 +2839,7 @@ impl TrackNode {
             && let Some(instrument) = &mut self.instrument
         {
             instrument.instrument.release_all();
+            self.held_notes = 0;
         }
         self.armed = armed;
         self.monitor = monitor;

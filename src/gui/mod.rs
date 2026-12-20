@@ -55,7 +55,10 @@ mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
+mod synth_header;
+mod synth_layouts;
 mod synth_panel;
+mod synth_ui;
 mod tabs;
 mod tools;
 mod transport;
@@ -749,6 +752,7 @@ impl SounderApp {
     ) {
         match tab {
             ViewTab::Devices(_) => {
+                self.devices.set_favorites(&self.settings.saved().favorites);
                 ui.horizontal(|ui| devices::title(ui, controller, &mut self.devices, actions));
                 devices::show(
                     ui,
@@ -841,6 +845,7 @@ impl SounderApp {
                 .default_size(available * part)
                 .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART)
                 .show(ui, |ui| {
+                    self.devices.set_favorites(&self.settings.saved().favorites);
                     devices::show(
                         ui,
                         controller,
@@ -854,6 +859,7 @@ impl SounderApp {
         }
         match tab {
             DetailTab::Devices => {
+                self.devices.set_favorites(&self.settings.saved().favorites);
                 devices::show(
                     ui,
                     controller,
@@ -2817,6 +2823,16 @@ impl eframe::App for SounderApp {
                 }
                 if let (Some(page), ClipRef::Slot(track, _)) = (startup.synth_page, clip) {
                     synth_panel::set_page(&ctx, track, page);
+                    synth_ui::set_plugin_page(&ctx, track, page);
+                    self.devices
+                        .show_channel(sounder_engine::ChannelTarget::Track(track));
+                    self.show_detail(DetailTab::Devices);
+                }
+                if let (Some(search), ClipRef::Slot(track, _)) = (&startup.presets, clip) {
+                    let owner = sounder_plugin::Owner::Instrument(track);
+                    synth_header::open_browser(&ctx, owner, search);
+                    self.devices
+                        .show_channel(sounder_engine::ChannelTarget::Track(track));
                     self.show_detail(DetailTab::Devices);
                 }
                 if let (Some(osc), ClipRef::Slot(track, _)) = (startup.wave_editor, clip) {

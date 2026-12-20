@@ -392,6 +392,19 @@ where
         }
     }
 
+    /// Give the value of parameter `index` (0 for a parameter that does not exist).
+    pub fn value(&self, index: usize) -> f32 {
+        self.values.get(index).copied().unwrap_or_default()
+    }
+
+    /// Give the knob position (0 to 1) of parameter `index` (0 for a
+    /// parameter that does not exist).
+    pub fn position(&self, index: usize) -> f32 {
+        self.infos
+            .get(index)
+            .map_or(0.0, |info| info.to_normalized(self.value(index)))
+    }
+
     /// Show `names` (one for each parameter, from the first) instead of the parameter names.
     pub fn with_names(mut self, names: &'a [String]) -> Self {
         self.names = Some(names);
@@ -413,14 +426,15 @@ where
 
     /// Show the envelope graph with handles of the attack, decay, sustain and
     /// release parameters `stages`. A parameter `<name> curve` next to the
-    /// attack parameter `<name> attack` gets the curve drag.
+    /// attack parameter `<name> attack` gets the curve drag. Give the
+    /// response of the graph and the curve value (`None` without a curve).
     pub fn envelope(
         &self,
         ui: &mut Ui,
         size: egui::Vec2,
         stages: [usize; 4],
         actions: &mut Vec<Action>,
-    ) {
+    ) -> (Response, Option<f32>) {
         let positions = stages.map(|i| self.infos[i].to_normalized(self.values[i]));
         let attack = self.infos[stages[0]].name;
         let curve = attack
@@ -431,9 +445,10 @@ where
                     .iter()
                     .position(|p| p.name.eq_ignore_ascii_case(&format!("{prefix}curve")))
             });
+        let curve_value = curve.map(|i| self.values[i]);
         let (response, edit) =
-            sounder_ui::graphs::envelope_editor(ui, size, positions, curve.map(|i| self.values[i]));
-        response.hint(if curve.is_some() {
+            sounder_ui::graphs::envelope_editor(ui, size, positions, curve_value);
+        let response = response.hint(if curve.is_some() {
             "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
              the end for the release. Drag up or down inside the shape for the curve."
         } else {
@@ -455,6 +470,7 @@ where
             }
             None => {}
         }
+        (response, curve_value)
     }
 
     /// Show one section: the header (if `header`) and a grid of knobs in `columns` columns.

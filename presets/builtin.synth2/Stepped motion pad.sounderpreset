@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Stepped motion pad",
+    state: Some("T3NjIDIgZmluZSA9IDEwCkZpbHRlciAxIHR5cGUgPSAxCkZpbHRlciAxIGN1dG9mZiA9IDUwMApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjQKRmlsdGVyIDEgZW52ID0gMApBbXAgYXR0YWNrID0gMC40CkFtcCByZWxlYXNlID0gMS41CkRlbGF5ID0gMQpEZWxheSBtaXggPSAwLjI1ClZvbHVtZSA9IDMKa2l0IDEgKHJvdXRlczpbKHNvdXJjZTpMZm8oMiksdGFyZ2V0OlBhcmFtKDM2KSxhbW91bnQ6MC4yNSxiaXBvbGFyOmZhbHNlLGN1cnZlOjAuMCxhdXg6T2ZmLG9uOnRydWUpXSxsZm9zOlsoc2V0dGluZ3M6KHJhdGU6Mi4wLHN5bmM6MC41LG1vZGU6RnJlZSxwaGFzZTowLjAsZGVsYXk6MC4wLHJpc2U6MC4wLHN1c3RhaW46MC41KSxwb2ludHM6Wyh4OjAuMCx5OjEuMCxjdXJ2ZTowLjAsc3RlcDp0cnVlKSwoeDowLjUseTotMS4wLGN1cnZlOjAuMCxzdGVwOnRydWUpXSldLGZvbGxvd2VyOihnYWluOjAuMCxhdHRhY2s6MC4wMDUscmVsZWFzZTowLjE1KSkK"),
+    tags: [
+        "pad",
+        "dark",
+        "rhythmic",
+    ],
+)

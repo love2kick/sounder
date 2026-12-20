@@ -514,6 +514,7 @@
   "builtin.instrumentrack/Init": {
     "description": "Instrument rack. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 160 ms, mono.",
     "tags": [
+      "init",
       "warm",
       "tonal",
       "sustained",
@@ -679,7 +680,7 @@
   "builtin.patch/Classic subtractive": {
     "description": "Patch. A deep, tonal sound with a sharp attack that holds while the key is down, a short tail of 140 ms, mono.",
     "tags": [
-      "bass",
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -687,7 +688,7 @@
     ]
   },
   "builtin.patch/FM keys": {
-    "description": "Patch. A dark, tonal sound with a sharp attack that fades while the key is down, a short tail of 200 ms, narrow stereo.",
+    "description": "Patch. A dark, tonal sound with a sharp attack that fades while the key is down, a short tail of 220 ms, narrow stereo.",
     "tags": [
       "keys",
       "dark",
@@ -698,6 +699,7 @@
   "builtin.patch/Granular cloud": {
     "description": "Patch. A warm, tonal sound with a slow fade-in that holds while the key is down, a long tail of 2.5 s, wide stereo.",
     "tags": [
+      "pad",
       "warm",
       "tonal",
       "sustained",
@@ -708,6 +710,7 @@
   "builtin.patch/Init": {
     "description": "Patch. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
     "tags": [
+      "init",
       "warm",
       "tonal",
       "sustained",
@@ -717,6 +720,7 @@
   "builtin.patch/Step drums": {
     "description": "Patch. A very bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "drums",
       "bright",
       "tonal",
       "short",
@@ -970,6 +974,7 @@
   "builtin.synth/Init": {
     "description": "Synth (classic). A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 160 ms, mono.",
     "tags": [
+      "init",
       "warm",
       "tonal",
       "sustained",
@@ -1115,6 +1120,16 @@
       "synth"
     ]
   },
+  "builtin.synth2/Bell table pluck": {
+    "description": "Synth. A warm, tonal sound with a sharp attack that fades while the key is down, a short tail of 590 ms, narrow stereo.",
+    "tags": [
+      "pluck",
+      "bell",
+      "warm",
+      "tonal",
+      "synth"
+    ]
+  },
   "builtin.synth2/Bright pluck": {
     "description": "Synth. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, a long tail of 0.7 s, narrow stereo.",
     "tags": [
@@ -1128,7 +1143,19 @@
   "builtin.synth2/Choir": {
     "description": "Synth. A bright, tonal sound with a slow fade-in that holds while the key is down, a long tail of 1.4 s, wide stereo.",
     "tags": [
+      "pad",
       "bright",
+      "tonal",
+      "sustained",
+      "wide",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Choir table pad": {
+    "description": "Synth. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 1.6 s, wide stereo.",
+    "tags": [
+      "pad",
+      "warm",
       "tonal",
       "sustained",
       "wide",
@@ -1138,6 +1165,7 @@
   "builtin.synth2/Chord stab": {
     "description": "Synth. A warm, tonal sound with a sharp attack that fades while the key is down, a long tail of 0.8 s, wide stereo.",
     "tags": [
+      "keys",
       "warm",
       "tonal",
       "wide",
@@ -1158,8 +1186,29 @@
   "builtin.synth2/Clav": {
     "description": "Synth. A bright, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
     "tags": [
+      "keys",
       "bright",
       "tonal",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Comb pluck": {
+    "description": "Synth. A bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "pluck",
+      "bright",
+      "tonal",
+      "short",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Crush pluck": {
+    "description": "Synth. A deep, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "pluck",
+      "dark",
+      "tonal",
+      "short",
       "synth"
     ]
   },
@@ -1187,8 +1236,20 @@
   "builtin.synth2/Downer": {
     "description": "Synth. A dark, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
     "tags": [
+      "fx",
       "dark",
       "tonal",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Drawbar table organ": {
+    "description": "Synth. A warm, tonal sound with a sharp attack that holds while the key is down, almost no tail, wide stereo.",
+    "tags": [
+      "keys",
+      "warm",
+      "tonal",
+      "sustained",
+      "wide",
       "synth"
     ]
   },
@@ -1222,6 +1283,57 @@
       "synth"
     ]
   },
+  "builtin.synth2/FM table keys": {
+    "description": "Synth. A dark, tonal sound with a sharp attack that fades while the key is down, a short tail of 160 ms, wide stereo.",
+    "tags": [
+      "keys",
+      "dark",
+      "tonal",
+      "wide",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Fold kick": {
+    "description": "Synth. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "drums",
+      "dark",
+      "tonal",
+      "short",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Fold sub bass": {
+    "description": "Synth. A deep, tonal sound with a sharp attack that holds while the key is down, almost no tail, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Gated vowel arp": {
+    "description": "Synth. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
+    "tags": [
+      "arp",
+      "warm",
+      "tonal",
+      "sustained",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Glass hyper pad": {
+    "description": "Synth. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 2.5 s, wide stereo.",
+    "tags": [
+      "pad",
+      "dark",
+      "tonal",
+      "sustained",
+      "wide",
+      "synth"
+    ]
+  },
   "builtin.synth2/Glass pad": {
     "description": "Synth. A very bright, tonal sound with a soft attack that holds while the key is down, a long tail of 2.9 s, wide stereo.",
     "tags": [
@@ -1230,6 +1342,15 @@
       "tonal",
       "sustained",
       "wide",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Glitch drop": {
+    "description": "Synth. A bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "short",
       "synth"
     ]
   },
@@ -1242,10 +1363,21 @@
       "synth"
     ]
   },
+  "builtin.synth2/Harmonic drift pad": {
+    "description": "Synth. A deep, tonal sound with a soft attack that holds while the key is down, a long tail of 1.7 s, wide stereo.",
+    "tags": [
+      "pad",
+      "dark",
+      "tonal",
+      "sustained",
+      "wide",
+      "synth"
+    ]
+  },
   "builtin.synth2/Harp": {
     "description": "Synth. A dark, tonal sound with a sharp attack that fades while the key is down, a long tail of 1.0 s, narrow stereo.",
     "tags": [
-      "arp",
+      "pluck",
       "dark",
       "tonal",
       "synth"
@@ -1261,9 +1393,20 @@
       "synth"
     ]
   },
+  "builtin.synth2/Hyper saw lead": {
+    "description": "Synth. A bright, tonal sound with a soft attack that fades while the key is down, a long tail of 0.9 s, wide stereo, the pitch moves.",
+    "tags": [
+      "lead",
+      "bright",
+      "tonal",
+      "wide",
+      "synth"
+    ]
+  },
   "builtin.synth2/Init": {
     "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
     "tags": [
+      "init",
       "dark",
       "tonal",
       "sustained",
@@ -1273,6 +1416,7 @@
   "builtin.synth2/Kalimba": {
     "description": "Synth. A deep, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "pluck",
       "dark",
       "tonal",
       "short",
@@ -1286,6 +1430,16 @@
       "dark",
       "tonal",
       "short",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Ladder acid bass": {
+    "description": "Synth. A deep, tonal sound with a sharp attack that holds while the key is down, almost no tail, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
       "synth"
     ]
   },
@@ -1312,8 +1466,19 @@
   "builtin.synth2/Mallet": {
     "description": "Synth. A warm, tonal sound with a sharp attack that fades while the key is down, a long tail of 0.7 s, narrow stereo.",
     "tags": [
+      "keys",
       "warm",
       "tonal",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Metal hat": {
+    "description": "Synth. A very bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "drums",
+      "bright",
+      "tonal",
+      "short",
       "synth"
     ]
   },
@@ -1326,6 +1491,27 @@
       "synth"
     ]
   },
+  "builtin.synth2/Morph reese": {
+    "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, narrow stereo.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Noise riser": {
+    "description": "Synth. A bright, tonal sound with a quick attack that holds while the key is down, a long tail of 1.2 s, wide stereo.",
+    "tags": [
+      "fx",
+      "bright",
+      "tonal",
+      "sustained",
+      "wide",
+      "synth"
+    ]
+  },
   "builtin.synth2/Organ": {
     "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, almost no tail, wide stereo.",
     "tags": [
@@ -1334,6 +1520,27 @@
       "tonal",
       "sustained",
       "wide",
+      "synth"
+    ]
+  },
+  "builtin.synth2/PWM glide lead": {
+    "description": "Synth. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 150 ms, wide stereo.",
+    "tags": [
+      "lead",
+      "warm",
+      "tonal",
+      "sustained",
+      "wide",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Phase dist keys": {
+    "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
+    "tags": [
+      "keys",
+      "dark",
+      "tonal",
+      "sustained",
       "synth"
     ]
   },
@@ -1351,7 +1558,6 @@
     "description": "Synth. A deep, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
       "bass",
-      "pluck",
       "dark",
       "tonal",
       "short",
@@ -1372,6 +1578,7 @@
   "builtin.synth2/Reese": {
     "description": "Synth. A deep, tonal sound with a sharp attack that holds while the key is down, almost no tail, narrow stereo, the pitch moves.",
     "tags": [
+      "bass",
       "dark",
       "tonal",
       "sustained",
@@ -1411,6 +1618,7 @@
   "builtin.synth2/Screamer": {
     "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -1420,6 +1628,7 @@
   "builtin.synth2/Siren": {
     "description": "Synth. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono, the pitch moves.",
     "tags": [
+      "fx",
       "dark",
       "tonal",
       "sustained",
@@ -1462,6 +1671,26 @@
       "dark",
       "tonal",
       "sustained",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Step table arp": {
+    "description": "Synth. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, a long tail of 0.7 s, mono.",
+    "tags": [
+      "arp",
+      "dark",
+      "tonal",
+      "short",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Stepped motion pad": {
+    "description": "Synth. A warm, tonal sound with a soft attack that is short like a pluck or a hit, a long tail of 1.4 s, mono.",
+    "tags": [
+      "pad",
+      "warm",
+      "tonal",
+      "short",
       "synth"
     ]
   },
@@ -1517,11 +1746,40 @@
       "synth"
     ]
   },
+  "builtin.synth2/Sync scream lead": {
+    "description": "Synth. A bright, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.2 s, mono.",
+    "tags": [
+      "lead",
+      "bright",
+      "tonal",
+      "sustained",
+      "synth"
+    ]
+  },
   "builtin.synth2/Synth guitar": {
     "description": "Synth. A dark, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
     "tags": [
       "dark",
       "tonal",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Table growl bass": {
+    "description": "Synth. A deep, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "synth"
+    ]
+  },
+  "builtin.synth2/Talk box lead": {
+    "description": "Synth. A warm, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.0 s, narrow stereo.",
+    "tags": [
+      "lead",
+      "warm",
+      "tonal",
+      "sustained",
       "synth"
     ]
   },
@@ -1580,6 +1838,7 @@
   "builtin.synth2/Wind": {
     "description": "Synth. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 1.8 s, wide stereo.",
     "tags": [
+      "fx",
       "dark",
       "tonal",
       "sustained",
@@ -1698,6 +1957,7 @@
   "org.sounder.fm6/Bright EP": {
     "description": "FM6. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "sustained",
@@ -1707,6 +1967,7 @@
   "org.sounder.fm6/Cembalo": {
     "description": "FM6. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "keys",
       "warm",
       "tonal",
       "short",
@@ -1726,6 +1987,7 @@
   "org.sounder.fm6/Clarinet": {
     "description": "FM6. A dark, tonal sound with a quick attack that holds while the key is down, a short tail of 160 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -1735,6 +1997,7 @@
   "org.sounder.fm6/Clav": {
     "description": "FM6. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "short",
@@ -1744,6 +2007,7 @@
   "org.sounder.fm6/Flute": {
     "description": "FM6. A dark, tonal sound with a quick attack that holds while the key is down, a short tail of 170 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -1763,6 +2027,7 @@
   "org.sounder.fm6/Gong": {
     "description": "FM6. A dark, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.8 s, mono.",
     "tags": [
+      "bell",
       "dark",
       "tonal",
       "sustained",
@@ -1781,7 +2046,7 @@
   "org.sounder.fm6/Harp": {
     "description": "FM6. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
-      "arp",
+      "pluck",
       "dark",
       "tonal",
       "short",
@@ -1791,6 +2056,7 @@
   "org.sounder.fm6/Init": {
     "description": "FM6. A deep, tonal sound with a sharp attack that holds while the key is down, almost no tail, mono.",
     "tags": [
+      "init",
       "dark",
       "tonal",
       "sustained",
@@ -1800,6 +2066,7 @@
   "org.sounder.fm6/Kalimba": {
     "description": "FM6. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "pluck",
       "dark",
       "tonal",
       "short",
@@ -1809,6 +2076,7 @@
   "org.sounder.fm6/Marimba": {
     "description": "FM6. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "short",
@@ -1818,6 +2086,7 @@
   "org.sounder.fm6/Oboe": {
     "description": "FM6. A dark, tonal sound with a quick attack that fades while the key is down, a short tail of 170 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "fm6"
@@ -1847,7 +2116,6 @@
     "description": "FM6. A deep, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
       "bass",
-      "pluck",
       "dark",
       "tonal",
       "short",
@@ -1921,6 +2189,7 @@
   "org.sounder.fm6/Steel Drum": {
     "description": "FM6. A deep, tonal sound with a sharp attack that fades while the key is down, a short tail of 170 ms, mono.",
     "tags": [
+      "pluck",
       "dark",
       "tonal",
       "fm6"
@@ -1967,6 +2236,7 @@
   "org.sounder.fm6/Vibraphone": {
     "description": "FM6. A deep, tonal sound with a sharp attack that fades while the key is down, a short tail of 350 ms, mono.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "fm6"
@@ -2035,6 +2305,7 @@
   "org.sounder.mono/High Pass Pulse": {
     "description": "Mono. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 130 ms, mono.",
     "tags": [
+      "lead",
       "bright",
       "tonal",
       "sustained",
@@ -2044,9 +2315,59 @@
   "org.sounder.mono/Init": {
     "description": "Mono. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 120 ms, mono.",
     "tags": [
+      "init",
       "warm",
       "tonal",
       "sustained",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Kit Acid Bass": {
+    "description": "Mono. A deep, tonal sound with a sharp attack that holds while the key is down, almost no tail, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Kit Drift Drone": {
+    "description": "Mono. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 1.3 s, mono.",
+    "tags": [
+      "drone",
+      "dark",
+      "tonal",
+      "sustained",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Kit Metal Lead": {
+    "description": "Mono. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 120 ms, mono.",
+    "tags": [
+      "lead",
+      "warm",
+      "tonal",
+      "sustained",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Kit Noise Snare": {
+    "description": "Mono. A very bright, noisy sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "drums",
+      "bright",
+      "noisy",
+      "short",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Kit Pulse Arp": {
+    "description": "Mono. A warm, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
+    "tags": [
+      "arp",
+      "warm",
+      "tonal",
       "mono"
     ]
   },
@@ -2083,6 +2404,7 @@
   "org.sounder.mono/Notch Sweep": {
     "description": "Mono. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 120 ms, mono.",
     "tags": [
+      "fx",
       "bright",
       "tonal",
       "sustained",
@@ -2130,6 +2452,7 @@
   "org.sounder.mono/Screamer": {
     "description": "Mono. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 120 ms, mono.",
     "tags": [
+      "lead",
       "warm",
       "tonal",
       "sustained",
@@ -2139,6 +2462,7 @@
   "org.sounder.mono/Soft Flute": {
     "description": "Mono. A dark, tonal sound with a quick attack that holds while the key is down, a short tail of 160 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2148,6 +2472,7 @@
   "org.sounder.mono/Squelch Line": {
     "description": "Mono. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 120 ms, mono.",
     "tags": [
+      "bass",
       "dark",
       "tonal",
       "sustained",
@@ -2157,7 +2482,6 @@
   "org.sounder.mono/Sub Drone": {
     "description": "Mono. A deep, tonal sound with a soft attack that holds while the key is down, a long tail of 1.3 s, mono.",
     "tags": [
-      "bass",
       "drone",
       "dark",
       "tonal",
@@ -2196,6 +2520,7 @@
   "org.sounder.mono/Whistle": {
     "description": "Mono. A deep, tonal sound with a soft attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2205,6 +2530,7 @@
   "org.sounder.mono/Wind": {
     "description": "Mono. A bright, rich sound with a soft attack that holds while the key is down, a long tail of 1.0 s, mono.",
     "tags": [
+      "fx",
       "bright",
       "rich",
       "sustained",
@@ -2234,6 +2560,7 @@
   "org.sounder.sketch/Init": {
     "description": "Sketch. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
     "tags": [
+      "init",
       "bright",
       "tonal",
       "sustained",
@@ -2263,6 +2590,7 @@
   "org.sounder.supernova/Acid Saw": {
     "description": "Supernova. A dark, tonal sound with a quick attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "bass",
       "dark",
       "tonal",
       "sustained",
@@ -2281,7 +2609,6 @@
   "org.sounder.supernova/Arp Swing Pluck": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
     "tags": [
-      "pluck",
       "arp",
       "bright",
       "tonal",
@@ -2301,6 +2628,7 @@
   "org.sounder.supernova/Chord Stab": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that is short like a pluck or a hit, a long tail of 1.0 s, mono.",
     "tags": [
+      "keys",
       "bright",
       "tonal",
       "short",
@@ -2310,6 +2638,7 @@
   "org.sounder.supernova/Cross Mod Metal": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 150 ms, mono.",
     "tags": [
+      "fx",
       "bright",
       "tonal",
       "supernova"
@@ -2358,6 +2687,7 @@
   "org.sounder.supernova/Feedback Growl": {
     "description": "Supernova. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "bass",
       "dark",
       "tonal",
       "sustained",
@@ -2388,6 +2718,7 @@
   "org.sounder.supernova/High Pass Shimmer": {
     "description": "Supernova. A very bright, rich sound with a soft attack that holds while the key is down, a long tail of 1.6 s, narrow stereo.",
     "tags": [
+      "pad",
       "bright",
       "rich",
       "sustained",
@@ -2397,6 +2728,7 @@
   "org.sounder.supernova/Hollow Pulse": {
     "description": "Supernova. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 170 ms, mono.",
     "tags": [
+      "lead",
       "warm",
       "tonal",
       "sustained",
@@ -2406,7 +2738,67 @@
   "org.sounder.supernova/Init": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 170 ms, mono.",
     "tags": [
+      "init",
       "bright",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Gate Lead": {
+    "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.2 s, mono.",
+    "tags": [
+      "lead",
+      "bright",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Ring Arp": {
+    "description": "Supernova. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, a long tail of 1.4 s, mono.",
+    "tags": [
+      "arp",
+      "warm",
+      "tonal",
+      "short",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Sweep Pad": {
+    "description": "Supernova. A dark, tonal sound with a slow fade-in that holds while the key is down, a long tail of 1.0 s, narrow stereo.",
+    "tags": [
+      "pad",
+      "dark",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Trance Pluck": {
+    "description": "Supernova. A bright, tonal sound with a sharp attack that fades while the key is down, a long tail of 1.0 s, mono.",
+    "tags": [
+      "pluck",
+      "bright",
+      "tonal",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Velocity Keys": {
+    "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 200 ms, narrow stereo.",
+    "tags": [
+      "keys",
+      "bright",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Kit Wobble Bass": {
+    "description": "Supernova. A dark, tonal sound with a quick attack that holds while the key is down, a short tail of 160 ms, mono.",
+    "tags": [
+      "bass",
+      "dark",
       "tonal",
       "sustained",
       "supernova"
@@ -2424,6 +2816,7 @@
   "org.sounder.supernova/Noise Sweep": {
     "description": "Supernova. A very bright, rich sound with a soft attack that holds while the key is down, a long tail of 0.8 s, mono.",
     "tags": [
+      "fx",
       "bright",
       "rich",
       "sustained",
@@ -2453,6 +2846,7 @@
   "org.sounder.supernova/Rave Stack": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 160 ms, wide stereo.",
     "tags": [
+      "lead",
       "bright",
       "tonal",
       "sustained",
@@ -2561,6 +2955,7 @@
   "org.sounder.supernova/Vibrato Whistle": {
     "description": "Supernova. A deep, tonal sound with a quick attack that holds while the key is down, a short tail of 190 ms, mono.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2570,6 +2965,7 @@
   "org.sounder.supernova/Wobble": {
     "description": "Supernova. A dark, tonal sound with a soft attack that is short like a pluck or a hit, a short tail of 120 ms, mono.",
     "tags": [
+      "bass",
       "dark",
       "tonal",
       "short",
@@ -2613,6 +3009,7 @@
   "org.sounder.workstation/Breath Flute": {
     "description": "Workstation. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 1.8 s, wide stereo.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2643,6 +3040,7 @@
   "org.sounder.workstation/Cello Solo": {
     "description": "Workstation. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 0.7 s, narrow stereo.",
     "tags": [
+      "strings",
       "warm",
       "tonal",
       "sustained",
@@ -2652,6 +3050,7 @@
   "org.sounder.workstation/Choir": {
     "description": "Workstation. A warm, tonal sound with a soft attack that fades while the key is down, a long tail of 1.9 s, wide stereo.",
     "tags": [
+      "pad",
       "warm",
       "tonal",
       "wide",
@@ -2672,7 +3071,6 @@
     "description": "Workstation. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 560 ms, narrow stereo.",
     "tags": [
       "bass",
-      "keys",
       "warm",
       "tonal",
       "sustained",
@@ -2693,6 +3091,7 @@
   "org.sounder.workstation/Combi Choir and Bells": {
     "description": "Workstation. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 2.0 s, wide stereo.",
     "tags": [
+      "pad",
       "bell",
       "warm",
       "tonal",
@@ -2704,6 +3103,7 @@
   "org.sounder.workstation/Combi Drums and Bass": {
     "description": "Workstation. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, narrow stereo.",
     "tags": [
+      "drums",
       "bass",
       "dark",
       "tonal",
@@ -2714,6 +3114,7 @@
   "org.sounder.workstation/Combi Mallets": {
     "description": "Workstation. A warm, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.8 s, wide stereo.",
     "tags": [
+      "keys",
       "warm",
       "tonal",
       "sustained",
@@ -2724,6 +3125,7 @@
   "org.sounder.workstation/Combi Orchestra": {
     "description": "Workstation. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 1.9 s, wide stereo.",
     "tags": [
+      "strings",
       "warm",
       "tonal",
       "sustained",
@@ -2734,8 +3136,8 @@
   "org.sounder.workstation/Combi Organ and Bass": {
     "description": "Workstation. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 570 ms, narrow stereo.",
     "tags": [
-      "bass",
       "keys",
+      "bass",
       "warm",
       "tonal",
       "sustained",
@@ -2768,6 +3170,7 @@
   "org.sounder.workstation/Combi Wide Stack": {
     "description": "Workstation. A warm, tonal sound with a sharp attack that holds while the key is down, a long tail of 0.8 s, narrow stereo.",
     "tags": [
+      "pad",
       "warm",
       "tonal",
       "sustained",
@@ -2787,6 +3190,7 @@
   "org.sounder.workstation/Drum Kit": {
     "description": "Workstation. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, narrow stereo.",
     "tags": [
+      "drums",
       "dark",
       "tonal",
       "short",
@@ -2807,6 +3211,7 @@
   "org.sounder.workstation/Flute": {
     "description": "Workstation. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 0.7 s, narrow stereo.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2816,6 +3221,7 @@
   "org.sounder.workstation/French Horn": {
     "description": "Workstation. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 1.4 s, narrow stereo.",
     "tags": [
+      "brass",
       "dark",
       "tonal",
       "sustained",
@@ -2836,6 +3242,7 @@
   "org.sounder.workstation/Glockenspiel": {
     "description": "Workstation. A warm, tonal sound with a quick attack that holds while the key is down, a long tail of 1.7 s, wide stereo, the pitch moves.",
     "tags": [
+      "bell",
       "warm",
       "tonal",
       "sustained",
@@ -2846,7 +3253,7 @@
   "org.sounder.workstation/Harp": {
     "description": "Workstation. A dark, tonal sound with a quick attack that holds while the key is down, a long tail of 1.8 s, wide stereo.",
     "tags": [
-      "arp",
+      "pluck",
       "dark",
       "tonal",
       "sustained",
@@ -2857,6 +3264,7 @@
   "org.sounder.workstation/Init": {
     "description": "Workstation. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 150 ms, mono.",
     "tags": [
+      "init",
       "dark",
       "tonal",
       "sustained",
@@ -2866,6 +3274,7 @@
   "org.sounder.workstation/Mallet Stack": {
     "description": "Workstation. A dark, tonal sound with a quick attack that fades while the key is down, a long tail of 1.7 s, wide stereo.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "wide",
@@ -2875,6 +3284,7 @@
   "org.sounder.workstation/Marimba": {
     "description": "Workstation. A dark, tonal sound with a quick attack that fades while the key is down, a short tail of 530 ms, narrow stereo.",
     "tags": [
+      "keys",
       "dark",
       "tonal",
       "workstation"
@@ -2883,6 +3293,7 @@
   "org.sounder.workstation/Noise Sweep": {
     "description": "Workstation. A dark, tonal sound with a soft attack that holds while the key is down, a long tail of 2.0 s, wide stereo.",
     "tags": [
+      "fx",
       "dark",
       "tonal",
       "sustained",
@@ -2894,7 +3305,6 @@
     "description": "Workstation. A warm, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.9 s, wide stereo.",
     "tags": [
       "pad",
-      "keys",
       "warm",
       "tonal",
       "sustained",
@@ -2957,6 +3367,7 @@
   "org.sounder.workstation/Soft Sine": {
     "description": "Workstation. A dark, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.9 s, wide stereo.",
     "tags": [
+      "lead",
       "dark",
       "tonal",
       "sustained",
@@ -2967,6 +3378,7 @@
   "org.sounder.workstation/Solo Trumpet": {
     "description": "Workstation. A warm, tonal sound with a quick attack that holds while the key is down, a long tail of 0.6 s, wide stereo.",
     "tags": [
+      "brass",
       "warm",
       "tonal",
       "sustained",

@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Noise riser",
+    state: Some("T3NjIDEgbGV2ZWwgPSAwCk9zYyAyIGxldmVsID0gMApOb2lzZSBsZXZlbCA9IDEKRmlsdGVyIDEgdHlwZSA9IDQKRmlsdGVyIDEgY3V0b2ZmID0gMzAwCkZpbHRlciAxIHJlc29uYW5jZSA9IDAuNQpGaWx0ZXIgMSBlbnYgPSAwClJldmVyYiA9IDEKUmV2ZXJiIG1peCA9IDAuMwpWb2x1bWUgPSAtNgpraXQgMSAocm91dGVzOlsoc291cmNlOkVudigzKSx0YXJnZXQ6UGFyYW0oMzYpLGFtb3VudDowLjgsYmlwb2xhcjpmYWxzZSxjdXJ2ZTowLjAsYXV4Ok9mZixvbjp0cnVlKV0sZW52ZWxvcGVzOlsoZGVsYXk6MC4wLGF0dGFjazoyLjAsaG9sZDowLjAsZGVjYXk6MC4xLHN1c3RhaW46MS4wLHJlbGVhc2U6MS4wLGF0dGFja19jdXJ2ZTowLjAsZGVjYXlfY3VydmU6MC41LHJlbGVhc2VfY3VydmU6MC41KV0sZm9sbG93ZXI6KGdhaW46MC4wLGF0dGFjazowLjAwNSxyZWxlYXNlOjAuMTUpKQo="),
+    tags: [
+        "fx",
+        "riser",
+        "noise",
+    ],
+)

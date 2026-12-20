@@ -1714,21 +1714,10 @@ The instrument box of the synth has these rows:
 
 1. The title: the name, the preset, the voices that play and the unison
    copies of each voice ("4 voices · 2 unison"), the output meter.
-2. The preset header and the MIDI routes:
-   - The preset menu has a submenu for each category. A dot after the name
-     ("Warm pad •") tells that you changed the sound after the load.
-   - The chips show the category and the tags of the preset.
-   - ◀ and ▶ load the previous or next preset of the same category.
-   - "Save" writes your changes into your preset (a factory preset does not
-     change). "Save as…" asks for a name and tags. The first tag is the
-     category.
-   - "Init" loads the default sound. "Random" loads a random preset of the
-     same category.
-   - A and B: two states for a compare. Click the other letter to hear the
-     other state. B starts as a copy of A. "A→B" copies the state that plays
-     to the other one.
-   - The button with "In: … · Out: …" opens the MIDI input, the monitor and
-     the MIDI output of the track. The mixer strip has the same controls.
+2. The synth header and the MIDI routes (see "The synth header and the
+   preset browser" below). The button with "In: … · Out: …" opens the MIDI
+   input, the monitor and the MIDI output of the track. The mixer strip has
+   the same controls.
 3. The piano strip and the scope: one period of the output of the synth. Noise
    and chords have no clear period: then the scope shows about 20 ms.
 4. The page tabs (Osc, Wave, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod)
@@ -1737,13 +1726,13 @@ The instrument box of the synth has these rows:
 
 | Page   | What it shows |
 |--------|---------------|
-| Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. Drag left or right on it to change the shape (the pulse width or the table position). |
+| Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. While the synth sounds, a thin line behind it shows one period of the output. Drag left or right on it to change the shape (the pulse width or the table position). |
 | Wave   | For each oscillator: the user table ("Import…", "Clip", "Factory", "Edit…", "✕"), the 3D view of the frames, the cycle with the warps, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
 | Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
-| Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. A filter with the type "Drawn" shows the editor of its response next to the curve (see "The voice route and the insert effects" below). |
+| Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. While a note sounds, a thin line shows the curve that the filter envelope of the newest voice moves the filters to. A filter with the type "Drawn" shows the editor of its response next to the curve (see "The voice route and the insert effects" below). |
 | Route  | The voice route as a graph: the blocks of a voice, the links between them with their levels, and the knobs of the selected block (see "The Route page" below). |
-| Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
-| LFO    | The shape of each LFO. While the transport plays, a dot moves at the rate of the LFO. |
+| Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. A dot for each voice that sounds moves along the shape. |
+| LFO    | The shape of each LFO. An LFO in the mode "Retrigger" shows a dot for each held voice. A free LFO shows one dot while a note sounds or the transport plays. |
 | Matrix | The used slots of the matrix: an on/off box, source, target, amount and a trash button. A slot that is off keeps its settings: turn it off to hear the sound without it. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
 | FX     | The effect chain after the voices: hyper/dimension, distortion, flanger, phaser, chorus, delay, compressor (OTT style), reverb, EQ and filter, in the order that you set (see "The effect chain" below). |
 | Voice  | The voice mode, glide, polyphony, bend range, transpose, the output and the macros. |
@@ -1785,6 +1774,74 @@ parameters of the oscillators, the mixer, the unison, the filters, the
 envelopes, the LFO rates and the transpose. The slots 1 to 3 start with the
 note slide, the note pressure and the aftertouch on the cutoff of filter 1: an
 MPE controller or the aftertouch of a keyboard opens the filter at once.
+
+#### The synth header and the preset browser
+
+Synth v2, Synth (classic), Sounder Patch and the Sounder synth plugins
+(Supernova, Mono, FM6, Workstation, Sketch) have the same header above their
+knobs:
+
+- The preset name with "⏷" opens the preset browser:
+  - The search field finds the names, the tags and the descriptions.
+  - The chips filter by category (bass, lead, pad, keys, pluck, arp, bell,
+    brass, strings, drone, FX, drums). The number on a chip is the count of
+    its presets.
+  - "★ Favourites" shows only your favourites. The star (☆ or ★) in front of a
+    preset adds it to the favourites or removes it. The favourites are the
+    favourites of the browser: the settings keep them.
+  - Click a name to load the preset. The browser stays open, so you can hear
+    one preset after the other. Point at a factory preset for its
+    description. Click outside the browser to close it.
+  - A dot after the name ("Warm pad •") tells that you changed the sound after
+    the load (not for a plugin).
+- The chips after the name show the category and the tags of the preset.
+- ◀ and ▶ load the previous or next preset of the same category.
+- "Save" writes your changes into your preset (a factory preset does not
+  change). "Save as…" asks for a name and tags. The first tag is the
+  category.
+- "Init" loads the default sound. "Random" loads a random preset of the same
+  category.
+- A and B: two states for a compare. Click the other letter to hear the other
+  state. B starts as a copy of A. "A→B" copies the state that plays to the
+  other one. The state is the whole sound: the values, the Mod kit, the
+  tables, the voice route and the effect chain (a plugin: its full state).
+  Each swap is one undo step.
+- "Mutate" moves each knob by a random step around its value. The slider
+  sets the largest step (1 % to 100 % of the knob range). The pitch, the
+  volume, the voice count, the split and the arpeggiator swing do not move.
+  Each "Mutate" is one undo step: Ctrl+Z goes back.
+- FM6 also has "Import .syx…" and "Export .syx…".
+
+#### One window style for all synths
+
+The Sounder synth plugins use the same window style as Synth v2:
+
+- The page tabs in the first row, and the source chips of the Mod kit next to
+  them (Supernova and Mono). The last tab "Mod" shows the routes and the
+  editors of the Mod kit.
+- Each page has blocks side by side: a title, a display and the knobs.
+- The displays: one cycle of the oscillator with the output of the synth
+  behind it, the filter curve with a handle (drag it for the cutoff and the
+  resonance) and the curve that the filter envelope moves it to, the
+  envelopes with handles and a dot for each voice, the LFO shapes with a dot.
+- The knobs are the same in all synths: point at a knob for its name and
+  value, drag up or down, Shift + drag for fine steps, double-click for the
+  default value, click to type a value, right-click for more.
+
+| Synth | Pages |
+|-------|-------|
+| Supernova | Osc (oscillators 1 and 2, mix, pitch envelope), Filter, Env, LFO, Voice (voice, layers), Arp (arpeggiator, motion), FX (chorus, delay), Mod |
+| Mono | Osc (the oscillator mixer, sub, envelope modulation), Filter, Env, LFO, Voice (voice, arpeggiator), Mod |
+| Sketch | Osc (oscillator, filter, envelope), LFO (LFO, voice) |
+| FM6 | Global (algorithm, LFO, voice), Pitch env, Op 1 to Op 6 |
+| Workstation | Osc, Filter, Env, LFO, FX, Combi (timbres 1 to 4), Combi 5-8 |
+
+Sounder Patch keeps its own panel (see "Sounder Patch" below) with the same
+knobs and tabs.
+
+The displays draw again only while a voice sounds or the transport plays.
+The voice dots come from the notes of the track: they are exact to about 30
+ms.
 
 #### The Mod kit (routes without slots)
 
@@ -1884,9 +1941,9 @@ The "Mod" page has the route list and the editors of the kit modulators:
   Right-click on a step for a glide to the next step. Above: the number of
   steps, the step length, the rate and "Retrigger".
 
-Supernova and Mono show the same chips, rings and editors in the "Mod kit"
-section below their knobs. A Synth v2, Supernova or Mono in a chain of an
-instrument rack has the section too. The routes of a synth in a rack chain
+Supernova and Mono show the same chips and rings, and the route list and the
+editors on their "Mod" page. A Synth v2, Supernova or Mono in a chain of an
+instrument rack has a "Mod kit" section below its knobs. The routes of a synth in a rack chain
 make a new render graph at each change: a held note can stop.
 
 | Synth | Own sources | Kit LFOs and envelopes | Targets |
@@ -2263,9 +2320,13 @@ ends with the velocity 64 (the middle).
 - Glide "Legato" glides only between connected notes.
 - The synth has 32 voices. A new note in a full synth takes the oldest
   released voice, or the oldest voice, after a 3 ms fade.
-- The synth has 60 factory presets in eight categories: bass, lead, pad, keys,
+- The synth has 84 factory presets in eight categories: bass, lead, pad, keys,
   pluck, arp, FX and drums. Each preset has tags: type a tag (for example
-  `bass` or `mpe`) in the search field of the browser.
+  `bass` or `mpe`) in the search field of the browser or of the synth
+  header. 24 presets show the newer parts of the synth: the factory
+  wavetables, the warps, the voice route with the insert effects, the effect
+  chain and the Mod kit (for example "Choir table pad", "Ladder acid bass",
+  "Talk box lead", "Comb pluck").
 
 ### Synth (classic)
 
@@ -3281,7 +3342,7 @@ through the drive and the filter to the amplifier.
   each second step later, "Arp gate" sets the note length.
 - Pressure (aftertouch) opens the filter ("Pressure to cutoff").
 
-Mono has 24 factory presets. Mono has no audio input: a MIDI track gives
+Mono has 29 factory presets. The 5 presets "Kit …" use the Mod kit. Mono has no audio input: a MIDI track gives
 no audio to its instrument.
 
 ### Supernova
@@ -3354,8 +3415,8 @@ then through the chorus and the delay.
   time" with "Delay sync" off. "Delay mix" 0 turns the delay off.
 - Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range".
 
-Supernova has 33 factory presets: leads, pads, plucks, basses, arpeggios,
-and dual and split sounds.
+Supernova has 39 factory presets: leads, pads, plucks, basses, arpeggios,
+and dual and split sounds. The 6 presets "Kit …" use the Mod kit.
 
 ### FM6
 

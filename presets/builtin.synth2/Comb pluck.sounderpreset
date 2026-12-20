@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Comb pluck",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwCk5vaXNlIHR5cGUgPSAxCk5vaXNlIGxldmVsID0gMC4zCkZpbHRlciAxIGN1dG9mZiA9IDUwMDAKRmlsdGVyIDEgZW52ID0gMQpGWCAxIHR5cGUgPSA2CkZYIDEgZmVlZGJhY2sgPSAwLjcKRlggMSBrZXkgdHJhY2sgPSAxCkFtcCBkZWNheSA9IDAuNApBbXAgc3VzdGFpbiA9IDAKQW1wIHJlbGVhc2UgPSAwLjMKVm9sdW1lID0gMgo="),
+    tags: [
+        "pluck",
+        "comb",
+        "insert",
+    ],
+)

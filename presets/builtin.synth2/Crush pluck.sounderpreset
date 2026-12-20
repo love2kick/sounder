@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Crush pluck",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAyIGxldmVsID0gMApGWCAxIHR5cGUgPSA1CkZYIDEgYW1vdW50ID0gMC4zCkZpbHRlciAxIGN1dG9mZiA9IDI1MDAKRmlsdGVyIDEgZW52ID0gMgpGaWx0ZXIgZW52IGRlY2F5ID0gMC4yCkZpbHRlciBlbnYgc3VzdGFpbiA9IDAKQW1wIGRlY2F5ID0gMC4zCkFtcCBzdXN0YWluID0gMApBbXAgcmVsZWFzZSA9IDAuMgpWb2x1bWUgPSA1CndhdmVzIDIgKHRhYmxlczooU29tZSgobmFtZToiQml0IENydXNoIixmYWN0b3J5OlNvbWUoMSkpKSxOb25lLE5vbmUpLHJlbWFwczooW10sW10sW10pKQo="),
+    tags: [
+        "pluck",
+        "digital",
+        "crush",
+    ],
+)

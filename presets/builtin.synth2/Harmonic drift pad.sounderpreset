@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Harmonic drift pad",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAyIGxldmVsID0gMApVbmlzb24gdm9pY2VzID0gMgpVbmlzb24gZGV0dW5lID0gMTIKRmlsdGVyIDEgY3V0b2ZmID0gMzAwMApGaWx0ZXIgMSBlbnYgPSAwCkFtcCBhdHRhY2sgPSAxLjIKQW1wIHJlbGVhc2UgPSAyLjUKUGhhc2VyID0gMQpSZXZlcmIgPSAxClJldmVyYiBtaXggPSAwLjMKVm9sdW1lID0gNgpraXQgMSAocm91dGVzOlsoc291cmNlOkVudigzKSx0YXJnZXQ6UGFyYW0oMiksYW1vdW50OjAuNyxiaXBvbGFyOmZhbHNlLGN1cnZlOjAuMCxhdXg6T2ZmLG9uOnRydWUpXSxlbnZlbG9wZXM6WyhkZWxheTowLjAsYXR0YWNrOjMuMCxob2xkOjAuMCxkZWNheToyLjAsc3VzdGFpbjowLjYscmVsZWFzZToyLjAsYXR0YWNrX2N1cnZlOjAuMCxkZWNheV9jdXJ2ZTowLjUscmVsZWFzZV9jdXJ2ZTowLjUpXSxmb2xsb3dlcjooZ2FpbjowLjAsYXR0YWNrOjAuMDA1LHJlbGVhc2U6MC4xNSkpCndhdmVzIDIgKHRhYmxlczooU29tZSgobmFtZToiSGFybW9uaWMgU3dlZXAiLGZhY3Rvcnk6U29tZSgxKSkpLE5vbmUsTm9uZSkscmVtYXBzOihbXSxbXSxbXSkpCg=="),
+    tags: [
+        "pad",
+        "evolving",
+        "wavetable",
+    ],
+)

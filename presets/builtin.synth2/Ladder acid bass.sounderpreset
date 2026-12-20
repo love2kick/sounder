@@ -1,0 +1,11 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Ladder acid bass",
+    state: Some("T3NjIDIgbGV2ZWwgPSAwCkZpbHRlciAxIHR5cGUgPSA3CkZpbHRlciAxIGN1dG9mZiA9IDM1MApGaWx0ZXIgMSByZXNvbmFuY2UgPSAwLjQ1CkZpbHRlciAxIGVudiA9IDQKRmlsdGVyIGVudiBkZWNheSA9IDAuMgpGaWx0ZXIgZW52IHN1c3RhaW4gPSAwCkZYIDEgdHlwZSA9IDMKRlggMSBhbW91bnQgPSAwLjUKVm9pY2UgbW9kZSA9IDEKQW1wIHJlbGVhc2UgPSAwLjA2ClZvbHVtZSA9IDAKcm91dGUgMSAobGlua3M6Wyhmcm9tOk9zYygwKSx0bzpGaWx0ZXIoMCksbGV2ZWw6MS4wKSwoZnJvbTpPc2MoMSksdG86RmlsdGVyKDApLGxldmVsOjEuMCksKGZyb206T3NjKDIpLHRvOkZpbHRlcigwKSxsZXZlbDoxLjApLChmcm9tOlN1Yix0bzpGaWx0ZXIoMCksbGV2ZWw6MS4wKSwoZnJvbTpOb2lzZSx0bzpGaWx0ZXIoMCksbGV2ZWw6MS4wKSwoZnJvbTpSaW5nLHRvOkZpbHRlcigwKSxsZXZlbDoxLjApLChmcm9tOkZpbHRlcigwKSx0bzpGaWx0ZXIoMSksbGV2ZWw6MS4wKSwoZnJvbTpGaWx0ZXIoMSksdG86SW5zZXJ0KDApLGxldmVsOjEuMCksKGZyb206SW5zZXJ0KDApLHRvOk91dCxsZXZlbDoxLjApXSxyZXNwb25zZXM6KFtdLFtdKSkK"),
+    tags: [
+        "bass",
+        "acid",
+        "route",
+        "resonant",
+    ],
+)

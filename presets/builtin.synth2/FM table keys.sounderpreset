@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "FM table keys",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAxIHNoYXBlID0gMC4xCk9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA2MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGRlY2F5ID0gMS41CkFtcCBzdXN0YWluID0gMC4zCkFtcCByZWxlYXNlID0gMC40CkNob3J1cyA9IDEKVm9sdW1lID0gNgpraXQgMSAocm91dGVzOlsoc291cmNlOlZlbG9jaXR5LHRhcmdldDpQYXJhbSgyKSxhbW91bnQ6MC4yNSxiaXBvbGFyOmZhbHNlLGN1cnZlOjAuMCxhdXg6T2ZmLG9uOnRydWUpXSxmb2xsb3dlcjooZ2FpbjowLjAsYXR0YWNrOjAuMDA1LHJlbGVhc2U6MC4xNSkpCndhdmVzIDIgKHRhYmxlczooU29tZSgobmFtZToiRk0gMiB0byAxIixmYWN0b3J5OlNvbWUoMSkpKSxOb25lLE5vbmUpLHJlbWFwczooW10sW10sW10pKQo="),
+    tags: [
+        "keys",
+        "fm",
+        "electric",
+    ],
+)

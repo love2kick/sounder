@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Fold sub bass",
+    state: Some("T3NjIDEgd2F2ZSA9IDMKT3NjIDEgd2FycCAxID0gOApPc2MgMSBkZXB0aCAxID0gMC4zCk9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSB0eXBlID0gMApGaWx0ZXIgMSBjdXRvZmYgPSAyMDAwCkZpbHRlciAxIGVudiA9IDAKVm9pY2UgbW9kZSA9IDEKQW1wIHJlbGVhc2UgPSAwLjA4ClZvbHVtZSA9IDIKa2l0IDEgKHJvdXRlczpbKHNvdXJjZTpFbnYoMyksdGFyZ2V0OlBhcmFtKDE3NiksYW1vdW50OjAuNSxiaXBvbGFyOmZhbHNlLGN1cnZlOjAuMCxhdXg6T2ZmLG9uOnRydWUpXSxlbnZlbG9wZXM6WyhkZWxheTowLjAsYXR0YWNrOjAuMDAyLGhvbGQ6MC4wLGRlY2F5OjAuMjUsc3VzdGFpbjowLjIscmVsZWFzZTowLjEsYXR0YWNrX2N1cnZlOjAuMCxkZWNheV9jdXJ2ZTowLjUscmVsZWFzZV9jdXJ2ZTowLjUpXSxmb2xsb3dlcjooZ2FpbjowLjAsYXR0YWNrOjAuMDA1LHJlbGVhc2U6MC4xNSkpCg=="),
+    tags: [
+        "bass",
+        "deep",
+        "fold",
+    ],
+)

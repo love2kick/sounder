@@ -316,7 +316,24 @@ pub fn envelope_editor(
 /// width, a center line, and a dot at `marker` (0 to 1 of the width) if it
 /// is `Some`. The response senses clicks and drags.
 pub fn cycle(ui: &mut Ui, size: Vec2, samples: &[f32], marker: Option<f32>) -> Response {
+    cycle_with(ui, size, samples, marker.as_slice(), &[])
+}
+
+/// Show one cycle of a wave like [`cycle`] with a dot at each of `markers`
+/// (0 to 1 of the width) and, behind it, a thin line of `ghost` (samples
+/// from -1 to 1 over the width, for example the live output). An empty
+/// `ghost` draws no line.
+pub fn cycle_with(
+    ui: &mut Ui,
+    size: Vec2,
+    samples: &[f32],
+    markers: &[f32],
+    ghost: &[f32],
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let visuals = ui.visuals();
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
@@ -326,20 +343,27 @@ pub fn cycle(ui: &mut Ui, size: Vec2, samples: &[f32], marker: Option<f32>) -> R
         [pos2(rect.left(), middle), pos2(rect.right(), middle)],
         grid,
     );
+    let half = rect.height() / 2.0 - 3.0;
+    let y = |value: f32| middle - half * value.clamp(-1.2, 1.2) / 1.2;
+    let line = |values: &[f32]| -> Vec<Pos2> {
+        let last = (values.len() - 1).max(1) as f32;
+        values
+            .iter()
+            .enumerate()
+            .map(|(n, value)| pos2(rect.left() + rect.width() * n as f32 / last, y(*value)))
+            .collect()
+    };
+    if !ghost.is_empty() {
+        let color = visuals.weak_text_color().gamma_multiply(0.6);
+        painter.add(Shape::line(line(ghost), Stroke::new(1.0, color)));
+    }
     if samples.is_empty() {
         return response;
     }
-    let half = rect.height() / 2.0 - 3.0;
-    let y = |value: f32| middle - half * value.clamp(-1.2, 1.2) / 1.2;
-    let last = (samples.len() - 1).max(1) as f32;
-    let points: Vec<Pos2> = samples
-        .iter()
-        .enumerate()
-        .map(|(n, value)| pos2(rect.left() + rect.width() * n as f32 / last, y(*value)))
-        .collect();
     let color = visuals.selection.stroke.color;
-    painter.add(Shape::line(points, Stroke::new(1.5, color)));
-    if let Some(at) = marker {
+    painter.add(Shape::line(line(samples), Stroke::new(1.5, color)));
+    let last = (samples.len() - 1).max(1) as f32;
+    for at in markers {
         let at = at.rem_euclid(1.0);
         let index = ((at * last).round() as usize).min(samples.len() - 1);
         painter.circle_filled(
@@ -349,6 +373,44 @@ pub fn cycle(ui: &mut Ui, size: Vec2, samples: &[f32], marker: Option<f32>) -> R
         );
     }
     response
+}
+
+/// Give the point of an envelope graph in `rect` (as [`envelope_editor`]
+/// draws it with `stages` and `curve`) at `fraction` (0 to 1) of segment
+/// `segment`: 0 attack, 1 decay, 2 the sustain hold, 3 release. A voice
+/// playhead sits there.
+pub fn envelope_point(
+    rect: Rect,
+    stages: [f32; 4],
+    curve: Option<f32>,
+    segment: usize,
+    fraction: f32,
+) -> Pos2 {
+    let stages = stages.map(|s| s.clamp(0.0, 1.0));
+    let corners = envelope_corners(rect, stages);
+    let level = |value: f32| rect.bottom() - 2.0 - (rect.height() - 4.0) * value;
+    let t = fraction.clamp(0.0, 1.0);
+    let amount = curve.unwrap_or(0.0);
+    let sustain = stages[2];
+    let (x, y) = match segment.min(3) {
+        0 => (
+            (corners[0], corners[1]),
+            (level(0.0), level(1.0), 1.0 - bend(1.0 - t, amount)),
+        ),
+        1 => (
+            (corners[1], corners[2]),
+            (level(1.0), level(sustain), bend(t, -amount)),
+        ),
+        2 => (
+            (corners[2], corners[3]),
+            (level(sustain), level(sustain), t),
+        ),
+        _ => (
+            (corners[3], corners[4]),
+            (level(sustain), level(0.0), bend(t, -amount)),
+        ),
+    };
+    pos2(x.0 + (x.1 - x.0) * t, y.0 + (y.1 - y.0) * y.2)
 }
 
 /// Give a color for a filled handle of a plot: the selection color, or a
@@ -399,6 +461,11 @@ mod tests {
         // A curve of 0 is a straight line, a positive curve is above it.
         assert!((bend(0.5, 0.0) - 0.5).abs() < 1e-6);
         assert!(bend(0.5, 1.0) > 0.5);
+        // A playhead at the end of the attack is the peak, at the end of the release the end.
+        let peak = envelope_point(rect, stages, None, 0, 1.0);
+        assert!((peak.x - corners[1]).abs() < 1e-4 && (peak.y - 2.0).abs() < 1e-4);
+        let end = envelope_point(rect, stages, Some(0.5), 3, 1.0);
+        assert!((end.x - corners[4]).abs() < 1e-4 && (end.y - 48.0).abs() < 1e-4);
     }
 
     #[test]

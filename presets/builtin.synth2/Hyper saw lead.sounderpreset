@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Hyper saw lead",
+    state: Some("VW5pc29uIHZvaWNlcyA9IDYKVW5pc29uIGRldHVuZSA9IDE4ClVuaXNvbiBzcHJlYWQgPSAwLjgKRmlsdGVyIDEgY3V0b2ZmID0gNDUwMApGaWx0ZXIgMSBlbnYgPSAxCkh5cGVyID0gMQpIeXBlciBtaXggPSAwLjQKUmV2ZXJiID0gMQpSZXZlcmIgbWl4ID0gMC4yClZvbHVtZSA9IDYK"),
+    tags: [
+        "lead",
+        "wide",
+        "supersaw",
+    ],
+)

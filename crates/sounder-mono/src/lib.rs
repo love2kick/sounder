@@ -19,6 +19,7 @@
 //! the plugin state.
 
 pub mod filter;
+mod kit_presets;
 
 pub use sounder_synths::arp;
 pub mod osc;
@@ -251,7 +252,7 @@ pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
 ];
 
 /// Give a preset change for the parameter at `index`: (ID, value).
-const fn p(index: usize, value: f64) -> (u32, f64) {
+pub(crate) const fn p(index: usize, value: f64) -> (u32, f64) {
     (index as u32 + 1, value)
 }
 
@@ -570,6 +571,8 @@ pub const PRESETS: [(&str, &[(u32, f64)]); 24] = [
         ],
     ),
 ];
+
+pub use kit_presets::kit_presets;
 
 /// Give the state text of a factory preset.
 pub fn preset_state(changes: &[(u32, f64)]) -> String {

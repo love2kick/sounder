@@ -1,25 +1,30 @@
-//! The panel of the built-in synth (version 2) in the instrument box, and the
-//! preset header of the built-in synths.
+//! The panel of the built-in synth (version 2) in the instrument box, in the
+//! shared synth window style (see [`super::synth_ui`]). The preset header
+//! above it is [`super::synth_header`].
 //!
 //! The panel has a page for each part of the synth: Osc, Wave, Mix, Filter,
 //! Env, LFO, Matrix, FX, Voice and Mod. The tabs in the first row select the
 //! page. A scope next to the piano strip shows the output of the synth (see
 //! [`scope`]).
 //!
-//! - Osc: one cycle of each oscillator with its warps. A drag left or right
-//!   on the picture changes the shape (the pulse width or the table
-//!   position).
+//! - Osc: one cycle of each oscillator with its warps, and the output of
+//!   the synth behind it while it sounds. A drag left or right on the
+//!   picture changes the shape (the pulse width or the table position).
 //! - Wave (the tab after Osc): the user table of each oscillator (import a
 //!   WAV file, make it from an audio clip, a factory table, the editor
 //!   window of [`super::wave_editor`], remove it), a 3D view of the frames,
 //!   the cycle with the warps, the table, the position and the two warps.
 //! - Filter: the curve of both filters over the spectrum of the synth
 //!   output. The handle moves the cutoff and the resonance of filter 1. A
-//!   filter of the type "Drawn" shows the editor of its response curve.
+//!   filter of the type "Drawn" shows the editor of its response curve. A
+//!   thin line shows the curve that the filter envelope of the newest voice
+//!   moves the filter to.
 //! - Route: the voice route as a graph (see [`super::route_page`]) with the
 //!   knobs of the selected block.
-//! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
-//! - LFO: the shape of each LFO with a moving dot while the transport plays.
+//! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`])
+//!   and a dot for each voice that sounds.
+//! - LFO: the shape of each LFO with a dot for each voice (an LFO that
+//!   starts again at each note) or one dot (a free LFO).
 //! - Matrix: a table of the used slots: source, target, amount.
 //! - FX: the effect chain after the voices. The chips set the order (drag
 //!   a chip to a new place) and turn each effect on or off. The knobs of
@@ -31,36 +36,25 @@
 //! the range of the modulation in the color of the source. A right-click on
 //! a knob gives "Modulate with…" (a slot) and the rings of the routes. A drag
 //! of a source chip (above each page) onto a knob adds a route with 50 %.
-//!
-//! The preset header shows the preset name (a dot after it when the values
-//! differ from the preset), the category and the tags, and the buttons to
-//! step in the category, save, init, a random preset and the A/B compare.
-//! Init, Random and A/B change the whole state of a Synth v2: the values,
-//! the Mod kit routes and modulators, the tables, the voice route and the
-//! effect chain.
 
 use eframe::egui::{
     self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
 };
 use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
-use sounder_dsp::ParamInfo;
 use sounder_dsp::synth2::{self as s2, Modulation};
 use sounder_engine::TrackId;
-use sounder_plugin::Owner;
 use sounder_ui::graphs;
-use sounder_ui::knob::{self, KNOB_CELL};
+use sounder_ui::knob;
 
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::{Knobs, ParamTarget};
-use super::route_page;
-use super::wave_editor;
-use crate::browser::category_title;
+use super::synth_ui::{self, COLUMN, DISPLAY_HEIGHT, DISPLAY_POINTS, FilterView, Voices};
+use super::{route_page, wave_editor};
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
-use crate::presets::{self, PresetEntry};
 
 /// The pages of the panel. New pages come at the end: `SOUNDER_SYNTH_PAGE`
 /// and the tests use the indices.
@@ -89,38 +83,17 @@ pub const FX_PAGE: usize = 6;
 /// The size of the editor of a drawn filter response in points.
 const DRAWN_EDITOR: [f32; 2] = [200.0, 80.0];
 
-/// The width of a knob column in points (a knob and the grid spacing).
-const COLUMN: f32 = KNOB_CELL.x + 4.0;
-
-/// The height of the wave, envelope and LFO pictures in points.
-const PICTURE_HEIGHT: f32 = 36.0;
-
 /// The height of the 3D view and the cycle of the Wave page in points.
 const VIEW_HEIGHT: f32 = 56.0;
 
 /// The frames of the 3D view of the Wave page.
 const VIEW_SLICES: usize = 24;
 
-/// The size of the filter plot in points.
-const FILTER_PLOT: [f32; 2] = [240.0, 120.0];
-
-/// The dB range of the filter plot.
-const FILTER_RANGE: (f32, f32) = (24.0, -48.0);
-
-/// The part of the filter plot height that the resonance handle uses, from the bottom.
-const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);
-
 /// The size of the scope in points.
 const SCOPE_SIZE: [f32; 2] = [160.0, 38.0];
 
 /// The number of samples that the scope shows (about 21 ms at 48 kHz).
 const SCOPE_SAMPLES: usize = 1024;
-
-/// The number of points of a wave or LFO picture.
-const PICTURE_POINTS: usize = 128;
-
-/// The time in seconds that a preset list stays in the cache before a new read.
-const CATALOG_SECONDS: f64 = 3.0;
 
 /// The amount of a new matrix slot.
 const NEW_AMOUNT: f32 = 0.5;
@@ -245,15 +218,13 @@ pub fn show(
         knobs: &knobs,
         kit: kit.as_ref(),
         modulations: s2::modulations(values).collect(),
+        voices: Voices::of(ui, controller, track),
     };
     let page_id = page_id(track);
-    let mut page = ui.data(|d| d.get_temp::<usize>(page_id)).unwrap_or(0);
+    let mut page = synth_ui::page(ui, page_id);
     ui.horizontal(|ui| {
-        for n in TAB_ORDER {
-            if ui.selectable_label(page == n, PAGES[n]).clicked() {
-                page = n;
-            }
-        }
+        let tabs: Vec<(usize, &str)> = TAB_ORDER.iter().map(|&n| (n, PAGES[n])).collect();
+        synth_ui::tabs(ui, &mut page, &tabs);
         if page != MATRIX_PAGE
             && let Some(kit) = &kit
         {
@@ -275,7 +246,7 @@ pub fn show(
         ROUTE_PAGE => panel.route_page(ui, actions),
         _ => panel.voice_page(ui, actions),
     }
-    ui.data_mut(|d| d.insert_temp(page_id, page));
+    synth_ui::keep_page(ui, page_id, page);
 }
 
 /// Show page `page` (an index of [`PAGES`]) of the synth panel of `track`.
@@ -296,6 +267,8 @@ struct Panel<'a, L, A> {
     knobs: &'a Knobs<'a, L, A>,
     kit: Option<&'a KitView<'a>>,
     modulations: Vec<Modulation>,
+    /// The notes that sound, for the voice dots of the displays.
+    voices: Voices,
 }
 
 impl<L, A> Panel<'_, L, A>
@@ -474,7 +447,7 @@ where
         waves: Option<&WavePatch>,
         actions: &mut Vec<Action>,
     ) {
-        self.picture(ui, osc, waves, vec2(COLUMN * 4.0, PICTURE_HEIGHT), actions);
+        self.picture(ui, osc, waves, vec2(COLUMN * 4.0, DISPLAY_HEIGHT), actions);
     }
 
     /// Show one cycle of oscillator `osc` with its warps in `size`. A
@@ -487,12 +460,13 @@ where
         size: egui::Vec2,
         actions: &mut Vec<Action>,
     ) {
-        let mut samples = [0.0; PICTURE_POINTS];
+        let mut samples = [0.0; DISPLAY_POINTS];
         let table = waves.and_then(|w| w.tables[osc].as_deref());
         let remap = waves.map_or(&[][..], |w| &w.remaps[osc]);
         s2::wave_cycle_with(self.values, osc, table, remap, &mut samples);
-        let response = graphs::cycle(ui, size, &samples, None)
-            .hint("One cycle of the wave with the warps. Drag left or right: the shape (the pulse width or the table position).");
+        let live = synth_ui::live_cycle(self.controller, self.track);
+        let response = synth_ui::wave(ui, size, &samples, &live)
+            .hint("One cycle of the wave with the warps, and the output of the synth behind it while it sounds. Drag left or right: the shape (the pulse width or the table position).");
         self.drag_shape(osc, &response, size.x, actions);
     }
 
@@ -534,7 +508,7 @@ where
             (0..VIEW_SLICES)
                 .map(|n| {
                     values[s2::osc_param(osc, s2::SHAPE)] = n as f32 / (VIEW_SLICES - 1) as f32;
-                    let mut samples = vec![0.0; PICTURE_POINTS / 2];
+                    let mut samples = vec![0.0; DISPLAY_POINTS / 2];
                     s2::wave_cycle_with(&values, osc, table, &[], &mut samples);
                     samples
                 })
@@ -692,48 +666,51 @@ where
         }
     }
 
-    /// Show the curve of the filters over the spectrum of the synth, with the handle of filter 1.
+    /// Show the curve of the filters over the spectrum of the synth, with the
+    /// handle of filter 1 and the curve that the filter envelope of the
+    /// newest voice moves the filters to.
     fn filter_plot(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let rate = self.controller.sample_rate().unwrap_or(48_000) as f32;
         let responses = self.responses();
+        let drawn = [&responses[0][..], &responses[1][..]];
         let spectrum = self.controller.instrument_spectrum(self.track);
         let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
-        let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
-        let (_, axes) = graphs::frequency_plot(
-            ui,
-            vec2(FILTER_PLOT[0], FILTER_PLOT[1]),
-            FILTER_RANGE,
-            |hz| {
-                s2::filter_response_db_with(self.values, &[&responses[0], &responses[1]], hz, rate)
-            },
-            level,
-        );
+        let response = |hz| s2::filter_response_db_with(self.values, &drawn, hz, rate);
+        let moved_values = self.moved_filters();
+        let moved = moved_values
+            .as_ref()
+            .map(|values| move |hz| s2::filter_response_db_with(values, &drawn, hz, rate));
+        let view = FilterView {
+            response: &response,
+            moved: moved.as_ref().map(|f| f as &dyn Fn(f32) -> f32),
+            spectrum: level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32),
+        };
         let cutoff = s2::FILTER1 + s2::CUTOFF;
         let resonance = s2::FILTER1 + s2::RESONANCE;
-        let (low, high) = RESONANCE_SPAN;
-        let rect = axes.rect;
-        let y = rect.bottom() - rect.height() * (low + (high - low) * self.values[resonance]);
-        let center = pos2(axes.x(self.values[cutoff]), y);
-        let handle = ui
-            .interact(
-                Rect::from_center_size(center, vec2(16.0, 16.0)),
-                Id::unique(("synth2 filter handle", self.track.0)),
-                Sense::drag(),
-            )
-            .hint("Filter 1: drag left and right for the cutoff, up and down for the resonance");
-        if handle.dragged()
-            && let Some(pointer) = handle.interact_pointer_pos()
-        {
-            let fraction = (rect.bottom() - pointer.y) / rect.height();
-            let value = ((fraction - low) / (high - low)).clamp(0.0, 1.0);
+        let size = vec2(synth_ui::FILTER_SIZE[0], synth_ui::FILTER_SIZE[1]);
+        let id = Id::unique(("synth2 filter handle", self.track.0));
+        let (hz, res) = (self.values[cutoff], self.values[resonance]);
+        if let Some((hz, res)) = synth_ui::filter(ui, id, size, &view, hz, res) {
             actions.push(Action::InstrumentParams(
                 self.track,
-                vec![(cutoff, axes.hz(pointer.x)), (resonance, value)],
+                vec![(cutoff, hz), (resonance, res)],
             ));
         }
-        let active = handle.hovered() || handle.dragged();
-        ui.painter()
-            .circle_filled(center, 5.0, graphs::handle_color(ui, active));
+    }
+
+    /// Give the values with the cutoffs that the filter envelope of the
+    /// newest voice moves now, or `None` while no voice sounds.
+    fn moved_filters(&self) -> Option<Vec<f32>> {
+        let env = |offset: usize| self.values[s2::FILTER_ENV + offset];
+        let times = [s2::ATTACK, s2::DECAY, s2::RELEASE].map(env);
+        let level = self.voices.newest_level(times, env(s2::SUSTAIN))?;
+        let mut values = self.values.to_vec();
+        for first in [s2::FILTER1, s2::FILTER2] {
+            let octaves = values[first + s2::ENV_AMOUNT] * level;
+            let cutoff = &mut values[first + s2::CUTOFF];
+            *cutoff = (*cutoff * 2_f32.powf(octaves)).clamp(20.0, 20_000.0);
+        }
+        Some(values)
     }
 
     fn env_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -751,10 +728,12 @@ where
                 }
                 ui.vertical(|ui| {
                     ui.label(RichText::new(name).small().strong());
-                    self.knobs.envelope(
+                    synth_ui::envelope(
                         ui,
-                        vec2(COLUMN * 4.0, PICTURE_HEIGHT),
+                        self.knobs,
+                        vec2(COLUMN * 4.0, DISPLAY_HEIGHT),
                         [s2::ATTACK, s2::DECAY, s2::SUSTAIN, s2::RELEASE].map(|o| first + o),
+                        &self.voices,
                         actions,
                     );
                     self.grid(ui, name, first..first + count, 4, actions);
@@ -764,27 +743,24 @@ where
     }
 
     fn lfo_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let settings = self.controller.settings();
+        let tempo = self.controller.settings().tempo;
         ui.horizontal_top(|ui| {
             for lfo in 0..2 {
                 if lfo > 0 {
                     ui.separator();
                 }
                 let name = format!("LFO {}", lfo + 1);
+                let first = s2::LFO1 + lfo * s2::LFO_PARAMS;
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&name).small().strong());
-                    let samples: Vec<f32> = (0..PICTURE_POINTS)
-                        .map(|n| s2::lfo_value(self.values, lfo, n as f32 / PICTURE_POINTS as f32))
+                    let samples: Vec<f32> = (0..DISPLAY_POINTS)
+                        .map(|n| s2::lfo_value(self.values, lfo, n as f32 / DISPLAY_POINTS as f32))
                         .collect();
-                    // The dot runs at the rate of the LFO while the transport plays.
-                    // The window draws frames at the play frame rate then.
-                    let marker = settings.playing.then(|| {
-                        let hz = s2::lfo_cycle_hz(self.values, lfo, settings.tempo);
-                        (ui.input(|i| i.time) * f64::from(hz)).fract() as f32
-                    });
-                    graphs::cycle(ui, vec2(COLUMN * 3.0, PICTURE_HEIGHT), &samples, marker)
-                        .hint("The shape of the LFO. The dot moves at its rate while the transport plays.");
-                    let first = s2::LFO1 + lfo * s2::LFO_PARAMS;
+                    let hz = s2::lfo_cycle_hz(self.values, lfo, tempo);
+                    // The first mode starts the LFO again at each note: a dot for each voice.
+                    let retrigger = self.values[first + s2::LFO_MODE] < 0.5;
+                    let phases = self.voices.lfo_phases(hz, retrigger);
+                    synth_ui::lfo(ui, vec2(COLUMN * 3.0, DISPLAY_HEIGHT), &samples, &phases);
                     self.grid(ui, &name, first..first + s2::LFO_PARAMS, 3, actions);
                 });
             }
@@ -1001,24 +977,9 @@ where
 
     /// Show the routes of the Mod kit and the editors of its modulators.
     fn mod_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let Some(kit) = self.kit else {
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("All sources:").small().weak());
-            mod_kit::chips(ui, kit, true);
-        });
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Routes").small().strong());
-                mod_kit::route_list(ui, kit, actions);
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.label(RichText::new("LFOs, envelopes and lanes").small().strong());
-                mod_kit::modulators(ui, kit, actions);
-            });
-        });
+        if let Some(kit) = self.kit {
+            synth_ui::mod_page(ui, kit, actions);
+        }
     }
 
     fn voice_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -1085,14 +1046,14 @@ fn node_params(node: Node) -> Vec<usize> {
 /// rising zero crossing.
 pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
     let wave = controller.instrument_wave(track).unwrap_or_default();
-    let (points, hint) = match one_period(wave) {
+    let (points, hint) = match synth_ui::one_period(wave) {
         Some(period) => (
-            resample(period, PICTURE_POINTS),
+            synth_ui::resample(period, DISPLAY_POINTS),
             "The output of the synth: one period of the wave",
         ),
         None => {
             let window = &wave[wave.len().saturating_sub(SCOPE_SAMPLES)..];
-            let step = (window.len() / PICTURE_POINTS).max(1);
+            let step = (window.len() / DISPLAY_POINTS).max(1);
             (
                 window.iter().step_by(step).copied().collect(),
                 "The output of the synth: about 20 ms (no clear period, for example noise or a chord)",
@@ -1110,423 +1071,9 @@ pub fn scope(ui: &mut Ui, controller: &Controller, track: TrackId) {
     }
 }
 
-/// Give the last full period of `wave`: the samples between the last two
-/// rising zero crossings that are the same distance apart as the two before
-/// them (within 2 %). Gives `None` for noise, a chord or a silence.
-fn one_period(wave: &[f32]) -> Option<&[f32]> {
-    let crossings: Vec<usize> = (1..wave.len())
-        .rev()
-        .filter(|&i| wave[i - 1] <= 0.0 && wave[i] > 0.0)
-        .take(3)
-        .collect();
-    let [end, start, before] = crossings[..] else {
-        return None;
-    };
-    let (length, previous) = ((end - start) as f32, (start - before) as f32);
-    ((length - previous).abs() <= 0.02 * length && length >= 8.0).then(|| &wave[start..end])
-}
-
-/// Give `count` points of `samples` with linear interpolation.
-fn resample(samples: &[f32], count: usize) -> Vec<f32> {
-    let last = samples.len().saturating_sub(1) as f32;
-    (0..count)
-        .map(|n| {
-            let at = n as f32 / (count - 1).max(1) as f32 * last;
-            let (i, fraction) = (at as usize, at.fract());
-            let next = samples.get(i + 1).copied().unwrap_or(samples[i]);
-            samples[i] + (next - samples[i]) * fraction
-        })
-        .collect()
-}
-
-/// The presets of a device with their tags, and the time of the read.
-#[derive(Clone)]
-struct Catalog {
-    at: f64,
-    entries: Vec<(PresetEntry, Vec<String>)>,
-}
-
-/// Give the presets of the device of `owner` with their tags. The list stays
-/// in a cache for [`CATALOG_SECONDS`], so the files are not read in each frame.
-fn catalog(ui: &Ui, controller: &Controller, owner: Owner) -> Vec<(PresetEntry, Vec<String>)> {
-    let id = Id::unique(("preset catalog", owner));
-    let now = ui.input(|i| i.time);
-    if let Some(cached) = ui
-        .data(|d| d.get_temp::<Catalog>(id))
-        .filter(|c| now - c.at < CATALOG_SECONDS)
-    {
-        return cached.entries;
-    }
-    let entries: Vec<_> = controller
-        .presets(owner)
-        .into_iter()
-        .map(|entry| {
-            let tags = presets::read(&entry.path)
-                .map(|preset| preset.tags)
-                .unwrap_or_default();
-            (entry, tags)
-        })
-        .collect();
-    ui.data_mut(|d| {
-        d.insert_temp(
-            id,
-            Catalog {
-                at: now,
-                entries: entries.clone(),
-            },
-        );
-    });
-    entries
-}
-
-/// The current preset of a device: its file, tags and values.
-#[derive(Clone)]
-struct CurrentPreset {
-    at: f64,
-    name: String,
-    factory: bool,
-    tags: Vec<String>,
-    values: Vec<f32>,
-}
-
-/// Give the current preset of the device of `owner`, or `None` if it has no preset.
-fn current_preset(
-    ui: &Ui,
-    controller: &Controller,
-    owner: Owner,
-    infos: &[ParamInfo],
-) -> Option<CurrentPreset> {
-    let name = controller.preset_name(owner)?;
-    let id = Id::unique(("preset current", owner));
-    let now = ui.input(|i| i.time);
-    if let Some(cached) = ui
-        .data(|d| d.get_temp::<CurrentPreset>(id))
-        .filter(|c| c.name == name && now - c.at < CATALOG_SECONDS)
-    {
-        return Some(cached);
-    }
-    let (entry, tags) = catalog(ui, controller, owner)
-        .into_iter()
-        .find(|(entry, _)| entry.name == name)?;
-    let values = presets::read(&entry.path)
-        .ok()
-        .and_then(|preset| preset.state)
-        .and_then(|state| presets::decode_values(infos, &state).ok())
-        .unwrap_or_default();
-    let current = CurrentPreset {
-        at: now,
-        name: entry.name,
-        factory: entry.factory,
-        tags,
-        values,
-    };
-    ui.data_mut(|d| d.insert_temp(id, current.clone()));
-    Some(current)
-}
-
-/// Tell if the `values` differ from the values of a preset.
-fn edited(preset: &[f32], values: &[f32]) -> bool {
-    !preset.is_empty()
-        && preset
-            .iter()
-            .zip(values)
-            .any(|(a, b)| (a - b).abs() > 1e-6 * a.abs().max(1.0))
-}
-
-/// The two states of the A/B compare: the state that does not play now.
-#[derive(Clone, Default)]
-struct Compare {
-    /// Tells if B plays now.
-    b: bool,
-    /// The other state as a preset state (see [`Controller::builtin_state`]):
-    /// the values and for a Synth v2 the Mod kit, the tables, the voice route
-    /// and the effect chain. `None` until the first swap: then B is a copy of A.
-    other: Option<Vec<u8>>,
-}
-
-/// Show the preset header of a built-in instrument: the preset menu by
-/// category, the category and tags, the step buttons in the category, Save,
-/// Save as, Init, Random and the A/B compare.
-pub fn preset_header(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    infos: &'static [ParamInfo],
-    values: &[f32],
-    actions: &mut Vec<Action>,
-) {
-    let owner = Owner::Instrument(track);
-    let current = current_preset(ui, controller, owner, infos);
-    let changed = current.as_ref().is_some_and(|c| edited(&c.values, values));
-    let title = match (&current, controller.preset_name(owner)) {
-        (Some(c), _) if changed => format!("{} •", c.name),
-        (Some(c), _) => c.name.clone(),
-        (None, Some(name)) => name.to_owned(),
-        (None, None) => "Presets".to_owned(),
-    };
-    let category = current.as_ref().and_then(|c| c.tags.first().cloned());
-    ui.horizontal(|ui| {
-        ui.menu_button(title, |ui| preset_menu(ui, controller, owner, actions))
-            .response
-            .hint(if changed {
-                "The preset menu. The dot: the values differ from the preset."
-            } else {
-                "The preset menu, by category"
-            });
-        if let Some(c) = &current {
-            for (n, tag) in c.tags.iter().enumerate() {
-                let text = if n == 0 {
-                    category_title(tag)
-                } else {
-                    tag.clone()
-                };
-                chip(ui, &text, n == 0);
-            }
-        }
-        for (text, step, hint) in [
-            ("◀", -1, "Previous preset of the category"),
-            ("▶", 1, "Next preset of the category"),
-        ] {
-            if ui.small_button(text).hint(hint).clicked() {
-                let list = in_category(&catalog(ui, controller, owner), category.as_deref());
-                let name = controller.preset_name(owner);
-                let index = list.iter().position(|e| Some(e.name.as_str()) == name);
-                let next = match index {
-                    Some(index) => (index as isize + step).rem_euclid(list.len() as isize) as usize,
-                    None => 0,
-                };
-                if let Some(entry) = list.get(next) {
-                    actions.push(Action::LoadPreset(owner, entry.path.clone()));
-                }
-            }
-        }
-        let user = current.as_ref().filter(|c| !c.factory);
-        if ui
-            .add_enabled(user.is_some(), Button::new("Save").small())
-            .hint("Save the changes into the user preset")
-            .on_disabled_hover_text("A factory preset does not change: use Save as")
-            .clicked()
-            && let Some(c) = user
-        {
-            actions.push(Action::SavePreset(owner, c.name.clone(), c.tags.clone()));
-        }
-        if ui
-            .small_button("Save as…")
-            .hint("Save the state as a new user preset with a name and tags")
-            .clicked()
-        {
-            actions.push(Action::OpenSavePreset(owner));
-        }
-        if ui
-            .small_button("Init")
-            .hint("Load the default sound: the default values, no Mod kit routes, no user tables, no voice route and the default effect chain")
-            .clicked()
-        {
-            let list = catalog(ui, controller, owner);
-            match list.iter().find(|(e, _)| e.factory && e.name == "Init") {
-                Some((entry, _)) => actions.push(Action::LoadPreset(owner, entry.path.clone())),
-                None => {
-                    let defaults: Vec<f32> = infos.iter().map(|p| p.default).collect();
-                    let state = presets::encode_values(infos, &defaults);
-                    actions.push(Action::ApplyState(owner, state, "Init".to_owned()));
-                }
-            }
-        }
-        if ui
-            .small_button("Random")
-            .hint("Load a random preset of the same category: its values, Mod kit routes, tables, voice route and effect chain")
-            .clicked()
-        {
-            let list = catalog(ui, controller, owner);
-            let mut choices = in_category(&list, category.as_deref());
-            choices.retain(|e| Some(e.name.as_str()) != controller.preset_name(owner));
-            if !choices.is_empty() {
-                let seed = (ui.input(|i| i.time) * 1e6) as usize;
-                actions.push(Action::LoadPreset(
-                    owner,
-                    choices[seed % choices.len()].path.clone(),
-                ));
-            }
-        }
-        compare(ui, controller, owner, actions);
-    });
-}
-
-/// Show the A/B compare: two buttons that swap the states and a copy button.
-fn compare(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
-    let Owner::Instrument(track) = owner else {
-        return;
-    };
-    let id = Id::unique(("preset compare", track.0));
-    let mut state = ui.data(|d| d.get_temp::<Compare>(id)).unwrap_or_default();
-    for (b, text) in [(false, "A"), (true, "B")] {
-        if ui
-            .add(Button::new(text).small().selected(state.b == b))
-            .hint("A/B compare: two states of the synth (the values, the Mod kit, the tables, the voice route and the effect chain). A click on the other one swaps them.")
-            .clicked()
-            && state.b != b
-        {
-            let current = controller.builtin_state(owner).unwrap_or_default();
-            let other = state.other.take().unwrap_or_else(|| current.clone());
-            if other != current {
-                actions.push(Action::ApplyState(owner, other, format!("A/B compare: {text}")));
-            }
-            state.other = Some(current);
-            state.b = b;
-        }
-    }
-    let (from, to) = if state.b { ("B", "A") } else { ("A", "B") };
-    if ui
-        .small_button(format!("{from}→{to}"))
-        .hint_with(|| format!("Copy {from} to {to}"))
-        .clicked()
-    {
-        state.other = controller.builtin_state(owner);
-    }
-    ui.data_mut(|d| d.insert_temp(id, state));
-}
-
-/// Show a small chip with a tag. The `strong` chip is the category.
-fn chip(ui: &mut Ui, text: &str, strong: bool) {
-    let visuals = ui.visuals();
-    let (fill, color) = if strong {
-        (visuals.selection.bg_fill, visuals.strong_text_color())
-    } else {
-        (visuals.widgets.inactive.bg_fill, visuals.text_color())
-    };
-    ui.label(
-        RichText::new(text)
-            .small()
-            .color(color)
-            .background_color(fill),
-    );
-}
-
-/// Give the presets of a category (the first tag), or all presets for `None`.
-fn in_category(list: &[(PresetEntry, Vec<String>)], category: Option<&str>) -> Vec<PresetEntry> {
-    list.iter()
-        .filter(|(_, tags)| category.is_none_or(|c| tags.first().map(String::as_str) == Some(c)))
-        .map(|(entry, _)| entry.clone())
-        .collect()
-}
-
-/// The categories of the presets in the order of the menu.
-const CATEGORIES: [&str; 9] = [
-    "init", "bass", "lead", "pad", "keys", "pluck", "arp", "fx", "drums",
-];
-
-/// Show the preset menu: a submenu for each category, the presets without a
-/// category, and the user presets without a category in "User".
-fn preset_menu(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
-    let list = catalog(ui, controller, owner);
-    if list.is_empty() {
-        ui.weak("No presets");
-        return;
-    }
-    let mut categories: Vec<&str> = CATEGORIES.to_vec();
-    for (_, tags) in &list {
-        if let Some(tag) = tags.first()
-            && !categories.contains(&tag.as_str())
-        {
-            categories.push(tag);
-        }
-    }
-    let mut load = |ui: &mut Ui, entry: &PresetEntry| {
-        if ui.button(&entry.name).clicked() {
-            actions.push(Action::LoadPreset(owner, entry.path.clone()));
-            ui.close();
-        }
-    };
-    for category in categories {
-        let entries = in_category(&list, Some(category));
-        match entries.as_slice() {
-            [] => {}
-            // A category with one preset (Init) needs no submenu.
-            [entry] => load(ui, entry),
-            _ => {
-                ui.menu_button(category_title(category), |ui| {
-                    for entry in &entries {
-                        load(ui, entry);
-                    }
-                });
-            }
-        }
-    }
-    let plain = |factory: bool| {
-        list.iter()
-            .filter(move |(entry, tags)| tags.is_empty() && entry.factory == factory)
-            .map(|(entry, _)| entry)
-    };
-    for entry in plain(true) {
-        load(ui, entry);
-    }
-    let user: Vec<&PresetEntry> = plain(false).collect();
-    if !user.is_empty() {
-        ui.menu_button("User", |ui| {
-            for entry in user {
-                load(ui, entry);
-            }
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
-
-    fn entry(name: &str) -> PresetEntry {
-        PresetEntry {
-            name: name.to_owned(),
-            path: PathBuf::from(name),
-            factory: true,
-        }
-    }
-
-    #[test]
-    fn categories_filter_by_the_first_tag() {
-        let list = vec![
-            (entry("Sub"), vec!["bass".to_owned(), "deep".to_owned()]),
-            (entry("Lead"), vec!["lead".to_owned(), "bass".to_owned()]),
-            (entry("Plain"), Vec::new()),
-        ];
-        let names =
-            |c| -> Vec<String> { in_category(&list, c).into_iter().map(|e| e.name).collect() };
-        assert_eq!(names(Some("bass")), ["Sub"]);
-        assert_eq!(names(None).len(), 3);
-    }
-
-    #[test]
-    fn edited_compares_with_a_tolerance() {
-        assert!(!edited(&[1.0, 1000.0], &[1.0, 1000.0001]));
-        assert!(edited(&[1.0, 2.0], &[1.0, 2.5]));
-        // No preset values: nothing to compare.
-        assert!(!edited(&[], &[1.0]));
-    }
-
-    #[test]
-    fn the_scope_finds_one_period_of_a_steady_wave() {
-        let period = 100;
-        let wave: Vec<f32> = (0..1_000)
-            .map(|n| (std::f32::consts::TAU * (n as f32 + 0.5) / period as f32).sin())
-            .collect();
-        let found = one_period(&wave).unwrap();
-        assert_eq!(found.len(), period);
-        assert!(found[0] > 0.0 && found[found.len() - 1] < 0.0);
-        let points = resample(found, 64);
-        assert_eq!(points.len(), 64);
-        assert!((points[0] - found[0]).abs() < 1e-6);
-        // Noise with no steady period gives no period.
-        let mut seed = 1u32;
-        let noise: Vec<f32> = (0..1_000)
-            .map(|_| {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
-            })
-            .collect();
-        assert!(one_period(&noise).is_none());
-    }
 
     #[test]
     fn a_slot_goes_into_the_first_free_place() {

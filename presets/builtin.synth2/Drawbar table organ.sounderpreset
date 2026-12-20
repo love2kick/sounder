@@ -1,0 +1,10 @@
+(
+    plugin_id: "builtin.synth2",
+    name: "Drawbar table organ",
+    state: Some("T3NjIDEgd2F2ZSA9IDQKT3NjIDEgdGFibGUgPSA1Ck9zYyAxIHNoYXBlID0gMC41Ck9zYyAyIGxldmVsID0gMApGaWx0ZXIgMSBjdXRvZmYgPSA4MDAwCkZpbHRlciAxIGVudiA9IDAKQW1wIGF0dGFjayA9IDAuMDA1CkFtcCByZWxlYXNlID0gMC4wOApDaG9ydXMgPSAxClZvbHVtZSA9IDYKd2F2ZXMgMiAodGFibGVzOihTb21lKChuYW1lOiJPcmdhbiBEcmF3YmFycyIsZmFjdG9yeTpTb21lKDEpKSksTm9uZSxOb25lKSxyZW1hcHM6KFtdLFtdLFtdKSkK"),
+    tags: [
+        "keys",
+        "organ",
+        "wavetable",
+    ],
+)
