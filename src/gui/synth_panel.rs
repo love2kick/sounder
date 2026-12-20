@@ -1,12 +1,17 @@
 //! The panel of the built-in synth (version 2) in the instrument box, and the
 //! preset header of the built-in synths.
 //!
-//! The panel has a page for each part of the synth: Osc, Mix, Filter, Env,
-//! LFO, Matrix, FX and Voice. The tabs in the first row select the page. A
-//! scope next to the piano strip shows the output of the synth (see [`scope`]).
+//! The panel has a page for each part of the synth: Osc, Wave, Mix, Filter,
+//! Env, LFO, Matrix, FX, Voice and Mod. The tabs in the first row select the
+//! page. A scope next to the piano strip shows the output of the synth (see
+//! [`scope`]).
 //!
-//! - Osc: one cycle of each oscillator. A drag left or right on the picture
-//!   changes the shape (the pulse width or the table position).
+//! - Osc: one cycle of each oscillator with its warps. A drag left or right
+//!   on the picture changes the shape (the pulse width or the table
+//!   position).
+//! - Wave (the tab after Osc): the user table of each oscillator (import a
+//!   WAV file, make it from an audio clip, remove it), the table, the
+//!   position and the two warps.
 //! - Filter: the curve of both filters over the spectrum of the synth
 //!   output. The handle moves the cutoff and the resonance of filter 1.
 //! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
@@ -27,6 +32,7 @@
 use eframe::egui::{
     self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
 };
+use sounder_core::wave::WavePatch;
 use sounder_dsp::ParamInfo;
 use sounder_dsp::synth2::{self as s2, Modulation};
 use sounder_engine::TrackId;
@@ -43,16 +49,23 @@ use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 use crate::presets::{self, PresetEntry};
 
-/// The pages of the panel.
-const PAGES: [&str; 9] = [
-    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod",
+/// The pages of the panel. New pages come at the end: `SOUNDER_SYNTH_PAGE`
+/// and the tests use the indices.
+const PAGES: [&str; 10] = [
+    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod", "Wave",
 ];
+
+/// The order of the page tabs: the indices of [`PAGES`].
+const TAB_ORDER: [usize; 10] = [0, WAVE_PAGE, 1, 2, 3, 4, 5, 6, 7, 8];
 
 /// The index of the matrix page: it has no source chips.
 const MATRIX_PAGE: usize = 5;
 
 /// The index of the Mod kit page.
 const MOD_PAGE: usize = 8;
+
+/// The index of the page of the user tables and the warps.
+const WAVE_PAGE: usize = 9;
 
 /// The width of a knob column in points (a knob and the grid spacing).
 const COLUMN: f32 = KNOB_CELL.x + 4.0;
@@ -208,8 +221,8 @@ pub fn show(
     let page_id = page_id(track);
     let mut page = ui.data(|d| d.get_temp::<usize>(page_id)).unwrap_or(0);
     ui.horizontal(|ui| {
-        for (n, name) in PAGES.iter().enumerate() {
-            if ui.selectable_label(page == n, *name).clicked() {
+        for n in TAB_ORDER {
+            if ui.selectable_label(page == n, PAGES[n]).clicked() {
                 page = n;
             }
         }
@@ -230,6 +243,7 @@ pub fn show(
         MATRIX_PAGE => panel.matrix_page(ui, actions),
         6 => panel.fx_page(ui, actions),
         MOD_PAGE => panel.mod_page(ui, actions),
+        WAVE_PAGE => panel.wave_page(ui, actions),
         _ => panel.voice_page(ui, actions),
     }
     ui.data_mut(|d| d.insert_temp(page_id, page));
@@ -293,7 +307,10 @@ where
         columns: usize,
         actions: &mut Vec<Action>,
     ) {
-        egui::Grid::new(("synth2 grid", self.track.0, section))
+        let params: Vec<usize> = params.into_iter().collect();
+        // A section can have more than one grid: the first parameter tells them apart.
+        let first = params.first().copied().unwrap_or_default();
+        egui::Grid::new(("synth2 grid", self.track.0, section, first))
             .num_columns(columns)
             .spacing([4.0, 2.0])
             .show(ui, |ui| {
@@ -322,6 +339,7 @@ where
     }
 
     fn osc_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let waves = self.controller.waves(ModOwner::Track(self.track)).ok();
         ui.horizontal_top(|ui| {
             for osc in 0..s2::OSCILLATORS {
                 if osc > 0 {
@@ -330,7 +348,7 @@ where
                 let name = format!("Osc {}", osc + 1);
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&name).small().strong());
-                    self.wave_picture(ui, osc, actions);
+                    self.wave_picture(ui, osc, waves, actions);
                     let params = (0..s2::OSC_PARAMS).map(|offset| s2::osc_param(osc, offset));
                     self.grid(ui, &name, params, 4, actions);
                 });
@@ -338,10 +356,93 @@ where
         });
     }
 
-    /// Show one cycle of oscillator `osc`. A horizontal drag changes its shape.
-    fn wave_picture(&self, ui: &mut Ui, osc: usize, actions: &mut Vec<Action>) {
+    /// Show the page of the user tables and the warps: for each oscillator
+    /// the wave, the table row, the table, the position and the two warps.
+    fn wave_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let waves = self.controller.waves(ModOwner::Track(self.track)).ok();
+        ui.horizontal_top(|ui| {
+            for osc in 0..s2::OSCILLATORS {
+                if osc > 0 {
+                    ui.separator();
+                }
+                let name = format!("Osc {}", osc + 1);
+                ui.vertical(|ui| {
+                    self.table_row(ui, &name, osc, waves, actions);
+                    self.wave_picture(ui, osc, waves, actions);
+                    let params = [s2::TABLE, s2::SHAPE]
+                        .map(|offset| s2::osc_param(osc, offset))
+                        .into_iter()
+                        .chain((0..s2::WARP_PARAMS).map(|offset| s2::warp_param(osc, offset)));
+                    self.grid(ui, &name, params, 4, actions);
+                });
+            }
+        });
+    }
+
+    /// Show the name `name` of oscillator `osc` and its user table with the
+    /// buttons that import, make (from an audio clip) and remove it.
+    fn table_row(
+        &self,
+        ui: &mut Ui,
+        name: &str,
+        osc: usize,
+        waves: Option<&WavePatch>,
+        actions: &mut Vec<Action>,
+    ) {
+        let table = waves.and_then(|w| w.tables[osc].as_deref());
+        ui.horizontal(|ui| {
+            ui.set_max_width(COLUMN * 4.0);
+            ui.label(RichText::new(name).small().strong());
+            if ui
+                .small_button("Import…")
+                .hint("Import a WAV wavetable: frames of 256 to 4096 samples (also with the clm chunk of Serum), one cycle, or a sample cut into 64 frames at its pitch")
+                .clicked()
+            {
+                actions.push(Action::OpenWavetableDialog(self.track, osc));
+            }
+            ui.menu_button(RichText::new("Clip").small(), |ui| {
+                let clips = self.controller.audio_clips();
+                if clips.is_empty() {
+                    ui.label("The project has no audio clips");
+                }
+                for (clip, track, name) in clips {
+                    if ui.button(format!("{name} (track {track})")).clicked() {
+                        actions.push(Action::WavetableFromClip(self.track, osc, clip));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .hint("Make the table from an audio clip of the project: 64 frames cut at its pitch");
+            if table.is_some()
+                && ui
+                    .small_button("✕")
+                    .hint("Remove the user table")
+                    .clicked()
+            {
+                actions.push(Action::ClearWavetable(self.track, osc));
+            }
+            let text = table.map_or_else(
+                || "No user table".to_owned(),
+                |t| format!("{} · {} frames", t.name, t.frame_count()),
+            );
+            ui.add(egui::Label::new(RichText::new(text).small()).truncate())
+                .hint("The user table of the oscillator: the table step \"User\" plays it");
+        });
+    }
+
+    /// Show one cycle of oscillator `osc` with its warps. A horizontal drag changes its shape.
+    fn wave_picture(
+        &self,
+        ui: &mut Ui,
+        osc: usize,
+        waves: Option<&WavePatch>,
+        actions: &mut Vec<Action>,
+    ) {
         let mut samples = [0.0; PICTURE_POINTS];
-        s2::wave_cycle(self.values, osc, &mut samples);
+        let table = waves.and_then(|w| w.tables[osc].as_deref());
+        let remap = waves.map_or(&[][..], |w| &w.remaps[osc]);
+        s2::wave_cycle_with(self.values, osc, table, remap, &mut samples);
         let shape = s2::osc_param(osc, s2::SHAPE);
         let response = graphs::cycle(ui, vec2(COLUMN * 4.0, PICTURE_HEIGHT), &samples, None)
             .hint("One cycle of the wave. Drag left or right: the shape (the pulse width or the table position).");
@@ -354,15 +455,19 @@ where
 
     fn mix_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
-            self.section(ui, "Mixer", s2::HARD_SYNC..=s2::NOISE_TYPE, 4, actions);
+            let mixer = (s2::HARD_SYNC..=s2::NOISE_TYPE).chain([
+                s2::NOISE_PITCH,
+                s2::NOISE_KEY_TRACK,
+                s2::SUB_OCTAVE,
+            ]);
+            self.section(ui, "Mixer", mixer, 5, actions);
             ui.separator();
-            self.section(
-                ui,
-                "Unison",
-                s2::UNISON_VOICES..=s2::UNISON_BLEND,
-                2,
-                actions,
-            );
+            let unison = (s2::UNISON_VOICES..=s2::UNISON_BLEND).chain([
+                s2::UNISON_CURVE,
+                s2::UNISON_WARP_SPREAD,
+                s2::UNISON_PHASE,
+            ]);
+            self.section(ui, "Unison", unison, 4, actions);
         });
     }
 

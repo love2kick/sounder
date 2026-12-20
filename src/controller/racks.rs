@@ -257,6 +257,7 @@ impl Controller {
             id: Some(self.project.new_device_id()),
             sample: None,
             mods: Default::default(),
+            waves: Default::default(),
         };
         self.put_chain_instrument(track, index, Some(instrument))
     }

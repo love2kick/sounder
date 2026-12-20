@@ -339,7 +339,30 @@ fn midi_project() -> Project {
     let synth2_params = {
         use sounder_dsp::synth2::*;
         let mut values = defaults(&PARAMS);
-        values[UNISON_VOICES] = 3.0;
+        values[UNISON_VOICES] = 15.0;
+        values[UNISON_WARP_SPREAD] = 0.5;
+        values[UNISON_PHASE] = 1.0;
+        // The user table with two warps on oscillator 1, a spectral filter
+        // and a flip on oscillator 2, a remap on oscillator 3.
+        values[osc_param(0, WAVE)] = 4.0;
+        values[osc_param(0, TABLE)] = USER_TABLE as f32;
+        values[warp_param(0, WARP1_MODE)] = 1.0;
+        values[warp_param(0, WARP1_AMOUNT)] = 0.4;
+        values[warp_param(0, WARP2_MODE)] = 11.0;
+        values[warp_param(0, WARP2_AMOUNT)] = 0.3;
+        values[warp_param(1, WARP1_MODE)] = 15.0;
+        values[warp_param(1, WARP1_AMOUNT)] = 0.5;
+        values[warp_param(1, WARP2_MODE)] = 7.0;
+        values[warp_param(1, WARP2_AMOUNT)] = 0.3;
+        values[osc_param(2, LEVEL)] = 0.3;
+        values[warp_param(2, WARP1_MODE)] = 10.0;
+        values[warp_param(2, WARP1_AMOUNT)] = 1.0;
+        values[warp_param(2, WARP_SOURCE)] = 3.0;
+        values[NOISE_LEVEL] = 0.2;
+        values[NOISE_TYPE] = 6.0;
+        values[SUB_LEVEL] = 0.3;
+        values[SUB_WAVE] = 3.0;
+        values[SUB_OCTAVE] = 1.0;
         values[FILTER2 + FILTER_TYPE] = 8.0;
         values[OVERSAMPLE] = 1.0;
         values[slot_param(3, SOURCE)] = SRC_LFO1 as f32;
@@ -361,6 +384,7 @@ fn midi_project() -> Project {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: synth2_mods(),
+            waves: synth2_waves(),
         }),
     );
     let sampler = project.add_midi_track(
@@ -389,6 +413,7 @@ fn midi_project() -> Project {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -414,6 +439,7 @@ fn midi_project() -> Project {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         }),
     );
     // A sampler with zones: two velocity layers and a round-robin pair.
@@ -447,6 +473,7 @@ fn midi_project() -> Project {
                 zone(2, (64, 127), 1),
             ],
             mods: Default::default(),
+            waves: Default::default(),
         }),
     );
     // A layer track that plays the MIDI of the synth, and an external instrument.
@@ -461,6 +488,7 @@ fn midi_project() -> Project {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         }),
     );
     project
@@ -477,6 +505,7 @@ fn midi_project() -> Project {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         }),
     );
     project.add_return("pads");
@@ -1131,6 +1160,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         id: None,
                         sample: None,
                         mods: Default::default(),
+                        waves: Default::default(),
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,
@@ -1186,6 +1216,7 @@ fn racks_need_no_allocation() {
         pad_chains: Vec::new(),
         zones: Vec::new(),
         mods: Default::default(),
+        waves: Default::default(),
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1205,6 +1236,7 @@ fn racks_need_no_allocation() {
             .collect(),
         zones: Vec::new(),
         mods: Default::default(),
+        waves: Default::default(),
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));
@@ -1386,6 +1418,27 @@ fn the_stretch_and_the_swap_to_a_new_render_need_no_allocation() {
     }
     assert_eq!(std::iter::from_fn(|| handle.pop_returned()).count(), 1);
     assert!(block.iter().any(|s| *s != 0.0));
+}
+
+/// The user table (four frames) and the remap curve of oscillator 3 of the
+/// synth version 2 of the real-time test.
+fn synth2_waves() -> sounder_core::wave::WavePatch {
+    use sounder_core::wave::{FRAME_SIZE, TableData, WavePatch};
+    let samples = (0..4 * FRAME_SIZE)
+        .map(|n| {
+            let x = (n % FRAME_SIZE) as f32 / FRAME_SIZE as f32;
+            (std::f32::consts::TAU * x).sin() + 0.3 * (n / FRAME_SIZE) as f32 * (2.0 * x - 1.0)
+        })
+        .collect();
+    let table = TableData::new("Test", samples).map(Arc::new);
+    WavePatch {
+        tables: [table, None, None],
+        remaps: [
+            Vec::new(),
+            Vec::new(),
+            vec![[0.0, 0.0], [0.2, 0.7], [1.0, 1.0]],
+        ],
+    }
 }
 
 /// The Mod kit of the synth version 2 of the real-time test: a drawn LFO,

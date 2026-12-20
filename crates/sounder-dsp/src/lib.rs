@@ -32,6 +32,7 @@ pub mod synth;
 pub mod synth2;
 pub use sounder_core::transport;
 pub mod warp;
+pub mod wavebank;
 pub mod wavetable;
 
 pub use click::ClickVoice;

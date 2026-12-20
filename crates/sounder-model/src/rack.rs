@@ -113,6 +113,12 @@ pub struct ChainInstrument {
     /// The routes and the modulators of the Mod kit (Synth v2).
     #[serde(default, skip_serializing_if = "sounder_modkit::ModPatch::is_empty")]
     pub mods: sounder_modkit::ModPatch,
+    /// The user wavetables and the remap curves of the oscillators (Synth v2).
+    #[serde(
+        default,
+        skip_serializing_if = "sounder_core::wave::WavePatch::is_empty"
+    )]
+    pub waves: sounder_core::wave::WavePatch,
 }
 
 impl ChainInstrument {
@@ -127,6 +133,7 @@ impl ChainInstrument {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: self.mods.clone(),
+            waves: self.waves.clone(),
         }
     }
 

@@ -820,6 +820,9 @@ pub struct InstrumentModel {
     /// The routes and the modulators of the Mod kit (Synth v2). Empty for
     /// the other kinds.
     pub mods: sounder_modkit::ModPatch,
+    /// The user wavetables and the remap curves of the oscillators (Synth
+    /// v2). Empty for the other kinds.
+    pub waves: sounder_core::wave::WavePatch,
 }
 
 impl InstrumentModel {

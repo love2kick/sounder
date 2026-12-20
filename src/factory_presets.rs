@@ -831,6 +831,7 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
         id: None,
         sample: None,
         mods: Default::default(),
+        waves: Default::default(),
     });
     chain
 }

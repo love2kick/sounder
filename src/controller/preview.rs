@@ -92,7 +92,9 @@ impl Controller {
         } else {
             model.params = presets::decode_values(instrument_model_params(&model), &state)?;
             if model.kind == InstrumentKind::Synth2 {
-                model.mods = sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&state));
+                let text = String::from_utf8_lossy(&state);
+                model.mods = sounder_synths::kit::decode_kit(&text);
+                model.waves = presets::decode_waves(&text);
             }
         }
         if let Some(rack) = preset.rack {

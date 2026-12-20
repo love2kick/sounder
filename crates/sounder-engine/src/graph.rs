@@ -901,7 +901,12 @@ fn instrument_node(
     };
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
-        InstrumentKind::Synth2 => Box::new(Synth2::with_mods(rate, &model.params, &model.mods)),
+        InstrumentKind::Synth2 => Box::new(Synth2::with_patch(
+            rate,
+            &model.params,
+            &model.mods,
+            &model.waves,
+        )),
         InstrumentKind::Sampler if model.zones.is_empty() => {
             Box::new(Sampler::new(rate, &model.params, sample(0)))
         }
@@ -3117,6 +3122,7 @@ mod tests {
                     pad_chains: Vec::new(),
                     zones: Vec::new(),
                     mods: Default::default(),
+                    waves: Default::default(),
                 }),
             );
             let mut graph = compile(&project, RATE);
@@ -3419,6 +3425,7 @@ mod tests {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -3776,6 +3783,7 @@ mod tests {
             pad_chains: Vec::new(),
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -3824,6 +3832,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             };
             let mut project = Project::new();
             let track = project.add_midi_track("sampler", Some(instrument));
@@ -3876,6 +3885,7 @@ mod tests {
             }]],
             zones: Vec::new(),
             mods: Default::default(),
+            waves: Default::default(),
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

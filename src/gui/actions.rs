@@ -20,6 +20,7 @@ use sounder_plugin::Owner;
 
 use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
+use crate::controller::mods::ModOwner;
 use crate::controller::{
     ChainChange, ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
 };
@@ -358,6 +359,14 @@ pub enum Action {
     OpenVstPresetDialog(Owner, bool),
     /// Open the window with all parameters of a plugin and a search field.
     OpenPluginParams(Owner),
+    /// Open the file dialog for the user wavetable of oscillator `usize` (from 0) of a Synth v2.
+    OpenWavetableDialog(TrackId, usize),
+    /// Import a WAV file as the user wavetable of an oscillator of a Synth v2.
+    ImportWavetable(TrackId, usize, PathBuf),
+    /// Make the user wavetable of an oscillator of a Synth v2 from an audio clip.
+    WavetableFromClip(TrackId, usize, ClipId),
+    /// Remove the user wavetable of an oscillator of a Synth v2.
+    ClearWavetable(TrackId, usize),
     /// Remove an effect device.
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
@@ -726,6 +735,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSysexDialog(..)
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
+        | Action::OpenWavetableDialog(..)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_)
         | Action::SelectDevice(..)
@@ -887,6 +897,21 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_mod_route(owner, route)?;
         }
         Action::SetMods(owner, mods) => controller.set_mods(owner, mods)?,
+        Action::ImportWavetable(track, osc, path) => controller.import_wavetable(
+            ModOwner::Track(track),
+            osc,
+            &path,
+            sounder_dsp::wavebank::TableForm::Auto,
+        )?,
+        Action::WavetableFromClip(track, osc, clip) => controller.wavetable_from_clip(
+            ModOwner::Track(track),
+            osc,
+            clip,
+            sounder_dsp::wavebank::TableForm::Auto,
+        )?,
+        Action::ClearWavetable(track, osc) => {
+            controller.set_wavetable(ModOwner::Track(track), osc, None)?;
+        }
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
         Action::LoadSampleFolder(track, folder) => {
             controller.load_sample_folder(track, &folder)?;

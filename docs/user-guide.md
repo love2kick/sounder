@@ -1727,13 +1727,14 @@ The instrument box of the synth has these rows:
      the MIDI output of the track. The mixer strip has the same controls.
 3. The piano strip and the scope: one period of the output of the synth. Noise
    and chords have no clear period: then the scope shows about 20 ms.
-4. The page tabs (Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod) and
-   the source chips of the Mod kit.
+4. The page tabs (Osc, Wave, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod)
+   and the source chips of the Mod kit.
 5. The page.
 
 | Page   | What it shows |
 |--------|---------------|
-| Osc    | The three oscillators side by side. The picture shows one cycle of the wave. Drag left or right on it to change the shape (the pulse width or the table position). |
+| Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. Drag left or right on it to change the shape (the pulse width or the table position). |
+| Wave   | For each oscillator: the user table ("Import…", "Clip", "✕"), the picture, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
 | Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
 | Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. |
 | Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
@@ -1759,9 +1760,9 @@ The parameter groups of the synth:
 
 | Section    | Parameters |
 |------------|------------|
-| Osc 1, 2, 3 | Wave (saw, pulse, triangle, sine, table), table, shape, octave, semi, fine, level, pan. Shape: the width of the pulse (50 % to 5 %) or the position in the wavetable. |
-| Mixer      | Hard sync (oscillator 2 restarts with oscillator 1), FM (oscillator 1 moves the phase of oscillator 2), ring mod (oscillator 1 × oscillator 2), sub level and wave (one octave below oscillator 1), noise level and type (white, pink). |
-| Unison     | Voices (1 to 8 copies of each oscillator), detune of the outer copies in cents, spread in stereo, blend (the level of the outer copies against the center copies). |
+| Osc 1, 2, 3 | Wave (saw, pulse, triangle, sine, table), table (Basic, Harmonics, Vocal, Pulse, Organ, User), shape, octave, semi, fine, level, pan. Shape: the width of the pulse (50 % to 5 %) or the position in the wavetable. Warp 1 and warp 2 with depth 1 and depth 2, and the source of the FM, AM and RM warps (Osc 1, Osc 2, Osc 3, Noise). |
+| Mixer      | Hard sync (oscillator 2 restarts with oscillator 1), FM (oscillator 1 moves the phase of oscillator 2), ring mod (oscillator 1 × oscillator 2), sub level, wave (sine, square, triangle, saw) and octave (one or two octaves below oscillator 1), noise level and type (white, pink, brown, crackle, vinyl, digital, wind, metal, breath), noise pitch and noise key track. |
+| Unison     | Voices (1 to 16 copies of each oscillator), detune of the outer copies in cents, spread in stereo, blend (the level of the outer copies against the center copies), curve (the places of the copies between the center and the outer detune), warp spread (each copy gets another warp depth) and phase random (each note starts the copies at random phases). |
 | Filter 1, Filter 2 | Type (low, high and band pass with 12 or 24 dB/octave, notch, ladder, formant), cutoff, resonance, drive, key track, env (octaves of the filter envelope). Filter 2 is off by default. Routing: serial or parallel, with a balance for parallel. The formant filter reads the cutoff as the vowel: from A (low) to U (high). |
 | Amp, Filter env, Mod env | Attack, decay, sustain, release, curve (-1 slow to 1 fast), velocity (how much the velocity changes the level). The amp section also has the level. |
 | LFO 1, LFO 2 | Shape, rate in Hz, sync (a note value instead of the rate), delay and fade after the note start, mode: "Retrigger" (starts again with each note), "Free" (each voice runs on), "Mono" (one LFO for all voices). |
@@ -1899,13 +1900,101 @@ an old project sounds as before. Supernova and Mono run the kit once each
 `kit 1 …` after the values). A preset without the line loads with no routes.
 The A/B compare, "Init" and the random preset change the values only.
 
+#### Wavetables and warps
+
+Each oscillator of Synth v2 can play a user wavetable: up to 256 frames
+(single cycles). The position (the "Shape" knob) moves through the frames
+with a crossfade. A route of the Mod kit or a slot can move the position: an
+LFO on "Osc 1 shape" sweeps through the table.
+
+Get a table:
+
+- **A WAV file.** On the Wave page, click "Import…" above the oscillator. The
+  import reads the file in this order:
+  1. A `clm` chunk (the format of Serum): frames of the size in the chunk.
+  2. A length that is a multiple of 2048 samples: frames of 2048 samples.
+  3. A length of 256 to 4096 samples: one frame (one cycle).
+  4. Other audio: a sample. The import finds its pitch and cuts 64 frames of
+     one cycle each, from the start to the end of the sample.
+- **An audio clip of the project.** Click "Clip" and select the clip. The
+  import cuts the clip (up to 20 s) into 64 frames at its pitch.
+
+The import sets the wave of the oscillator to "Table" and the table to
+"User". Each frame becomes 2048 samples without DC. The loudest frame gets a
+peak of 1. "✕" removes the table. Each change is one undo step and makes the
+synth again: notes that play stop.
+
+The synth makes band-limited copies of each frame. The oscillator reads the
+copy whose highest harmonic stays below half the sample rate, with a cubic
+interpolation. The aliasing stays under -95 dB from 30 Hz to 10 kHz.
+
+Each oscillator has two warps. A warp changes the wave before you hear it.
+The depth goes from 0 (no change) to 100 %. Warp 1 comes before warp 2.
+
+| Warp | What it does |
+|------|--------------|
+| Sync | Plays the wave up to 16 times in one cycle (a hard sync inside the wave). |
+| Bend +, Bend - | Squeezes the wave to the middle of the cycle (+) or to its ends (-). |
+| PWM | Plays the wave in a shorter part of the cycle and holds its end value for the rest. |
+| Asym +, Asym - | Slow in the first half and fast in the second (+), or the opposite (-). |
+| Flip | Turns the wave over from a point of the cycle to its end. |
+| Mirror | Plays the wave forward, then backward. |
+| Quantize | Fewer levels of the value: a rough, digital sound. |
+| Remap | Reads the wave through a drawn curve (the console sets the curve). |
+| FM | Moves the phase with the signal of the source. |
+| AM, RM | Multiplies the level by the signal of the source (AM keeps a part of the wave). |
+| Phase dist | The phase distortion of Casio synths: a fast first half and a slow second half. |
+| Spectral LP, Spectral HP | Takes away the high (LP) or the low (HP) harmonics. |
+| Formant | Moves the formants of the wave up (a sync with a window). |
+
+The source of FM, AM and RM is "Osc 1", "Osc 2", "Osc 3" or "Noise". An
+oscillator with level 0 still plays as a source. The Mod kit can move the
+depths: drag a chip onto a depth knob.
+
+The warps keep the band limit: the read takes a copy with fewer harmonics
+for the fast parts of the wave. Steps and corners of a warp get a correction
+(BLEP and BLAMP). Sync, Bend, Asym, FM, AM, RM, the spectral warps and
+Formant stay under -90 dB up to 3.4 kHz. PWM, Flip, Mirror, Remap and Phase
+dist keep some aliasing on high notes of a bright table (about -40 dB at 2 to
+3 kHz, under -65 dB at 60 Hz). Quantize makes aliasing on purpose. Many
+warped unison copies need much processor time: a warped copy costs about
+ten times a saw copy.
+
+Unison has up to 16 copies of each oscillator. "Warp spread" gives each
+copy another depth: the outer copies get more or less warp. "Phase random"
+starts each copy of a note at a random phase.
+
+The noise oscillator plays white or pink noise, or a loop of noise that the
+program makes: brown, crackle, vinyl, digital, wind, metal and breath. Noise
+pitch (-48 to 48 semitones) and key track (0: the same speed on all keys,
+100 %: one octave for each octave of the key) set the speed of the loop.
+
+Edit the tables with the console (or the MCP `console` tool for agents):
+
+```
+wavetable 3                                  (show the tables of track 3)
+wavetable 3 1 import "/home/me/tables/glass.wav"   (a table for oscillator 1)
+wavetable 3 1 import "/home/me/voice.wav" cut=32   (32 frames cut from a sample)
+wavetable 3 2 import "/home/me/odd.wav" frames=600 (frames of 600 samples)
+wavetable 3 2 clip c4                        (a table from audio clip 4)
+wavetable 3 2 clear                          (remove the table of oscillator 2)
+wavetable 3 1 remap 0:0,0.3:0.8,1:1          (the curve of the Remap warp)
+param 3 176 2                                (Osc 1 warp 1: Bend +)
+```
+
+The project file keeps the tables (format version 18): the samples are
+Base64 text in the file. A Synth v2 preset keeps them too (a line `waves 1 …`
+after the values). An older project or preset opens with the same sound.
+
 **Release velocity.** The note end of a MIDI keyboard has a velocity. The
 source "Release velocity" gets it: in Synth v2, and through the CLAP note end
 in Supernova and Mono (also in a plugin process of its own). A note of a clip
 ends with the velocity 64 (the middle).
 
-- The wavetables (Basic, Harmonics, Vocal, Pulse, Organ) are made by the
-  program from harmonic spectra. Each table has 16 waves.
+- The built-in wavetables (Basic, Harmonics, Vocal, Pulse, Organ) are made
+  by the program from harmonic spectra. Each table has 16 waves. The table
+  step "User" plays the user table of the oscillator (see "Wavetables and
+  warps").
 - In "Mono" each new key starts the envelopes again. In "Legato" a key that
   you play while another key is down changes only the pitch. A release goes
   back to the newest key that is still down.

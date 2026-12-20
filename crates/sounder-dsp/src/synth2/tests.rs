@@ -838,3 +838,256 @@ fn the_kit_sources_have_their_synth_names() {
     assert_eq!(kit_source(SRC_MACRO1 + 7), Source::Macro(7));
     assert_eq!(kit_source(99), Source::Off);
 }
+
+/// Give a user table of a sine frame and a square frame (odd harmonics up to 31).
+fn sine_square() -> WavePatch {
+    use sounder_core::wave::{FRAME_SIZE, TableData};
+    use std::f32::consts::TAU;
+    let mut samples: Vec<f32> = (0..FRAME_SIZE)
+        .map(|n| (TAU * n as f32 / FRAME_SIZE as f32).sin())
+        .collect();
+    samples.extend((0..FRAME_SIZE).map(|n| {
+        let x = n as f32 / FRAME_SIZE as f32;
+        (1..32)
+            .step_by(2)
+            .map(|h| (TAU * h as f32 * x).sin() / h as f32)
+            .sum::<f32>()
+    }));
+    WavePatch {
+        tables: [
+            Some(Arc::new(TableData::new("Sine square", samples).unwrap())),
+            None,
+            None,
+        ],
+        ..WavePatch::default()
+    }
+}
+
+/// The values of a plain patch with the user table on oscillator 1 at `position`.
+fn user_table(position: f32, changes: &[(usize, f32)]) -> Vec<f32> {
+    let mut values = plain(&[
+        (osc_param(0, WAVE), 4.0),
+        (osc_param(0, TABLE), USER_TABLE as f32),
+        (osc_param(0, SHAPE), position),
+    ]);
+    for (index, value) in changes {
+        values[*index] = *value;
+    }
+    values
+}
+
+/// Give 0.5 s of note 57 (220 Hz) after 0.1 s.
+fn note_57(synth: &mut Synth2) -> Vec<f32> {
+    synth.note_on(57, 100);
+    left(synth, 4_800);
+    left(synth, 24_000)
+}
+
+#[test]
+fn a_user_table_plays_and_its_position_morphs() {
+    let waves = sine_square();
+    let mods = ModPatch::default();
+    let sine = note_57(&mut Synth2::with_patch(
+        RATE,
+        &user_table(0.0, &[]),
+        &mods,
+        &waves,
+    ));
+    let square = note_57(&mut Synth2::with_patch(
+        RATE,
+        &user_table(1.0, &[]),
+        &mods,
+        &waves,
+    ));
+    assert!((zero_crossing_pitch(&sine, RATE).unwrap() - 220.0).abs() < 1.0);
+    let third = |out: &[f32]| magnitude(out, 660.0, RATE) / magnitude(out, 220.0, RATE);
+    assert!(third(&sine) < 0.01, "{}", third(&sine));
+    assert!(
+        (third(&square) - 1.0 / 3.0).abs() < 0.03,
+        "{}",
+        third(&square)
+    );
+    // Without a user table the step reads the basic table (a sine at position 0).
+    let basic = note_57(&mut Synth2::new(RATE, &user_table(0.0, &[])));
+    assert!(third(&basic) < 0.01);
+}
+
+#[test]
+fn a_route_sweeps_the_position_and_a_warp_amount() {
+    let waves = sine_square();
+    let values = user_table(0.0, &[(warp_param(0, WARP1_MODE), 2.0)]);
+    let plain_out = note_57(&mut Synth2::with_patch(
+        RATE,
+        &values,
+        &ModPatch::default(),
+        &waves,
+    ));
+    for target in [osc_param(0, SHAPE), warp_param(0, WARP1_AMOUNT)] {
+        assert!(is_mod_target(target), "{}", PARAMS[target].name);
+        let mods = ModPatch {
+            routes: vec![Route::new(Source::Velocity, target as u16, 1.0)],
+            ..ModPatch::default()
+        };
+        let routed = note_57(&mut Synth2::with_patch(RATE, &values, &mods, &waves));
+        let third = |out: &[f32]| magnitude(out, 660.0, RATE) / magnitude(out, 220.0, RATE);
+        assert!(
+            third(&routed) > third(&plain_out) + 0.05,
+            "{}",
+            PARAMS[target].name
+        );
+    }
+    assert!(!is_mod_target(warp_param(0, WARP1_MODE)));
+}
+
+#[test]
+fn each_warp_changes_the_sound_and_stays_finite() {
+    let waves = sine_square();
+    let mods = ModPatch::default();
+    let reference = note_57(&mut Synth2::with_patch(
+        RATE,
+        &user_table(0.5, &[]),
+        &mods,
+        &waves,
+    ));
+    for (step, name) in WARP_NAMES.iter().enumerate().skip(1) {
+        let values = user_table(
+            0.5,
+            &[
+                (warp_param(0, WARP1_MODE), step as f32),
+                (warp_param(0, WARP1_AMOUNT), 0.6),
+                (warp_param(0, WARP_SOURCE), 3.0),
+                (UNISON_VOICES, 15.0),
+                (UNISON_WARP_SPREAD, 1.0),
+            ],
+        );
+        let out = note_57(&mut Synth2::with_patch(RATE, &values, &mods, &waves));
+        assert!(out.iter().all(|s| s.is_finite()), "{}", name);
+        assert!(peak(&out) < 2.0, "{}", name);
+        let difference: Vec<f32> = out.iter().zip(&reference).map(|(a, b)| a - b).collect();
+        assert!(rms(&difference) > 0.01 * rms(&reference), "{}", name);
+    }
+}
+
+#[test]
+fn a_warp_source_plays_even_at_level_zero() {
+    // FM of oscillator 1 from oscillator 2, whose level is 0.
+    let fm = [
+        (warp_param(0, WARP1_MODE), 11.0),
+        (warp_param(0, WARP1_AMOUNT), 0.5),
+        (warp_param(0, WARP_SOURCE), 1.0),
+        (osc_param(1, WAVE), 3.0),
+        (osc_param(1, OCTAVE), 4.0),
+    ];
+    let with = note_57(&mut synth(&fm));
+    let without = note_57(&mut synth(&fm[3..]));
+    let third = |out: &[f32]| magnitude(out, 660.0, RATE) / magnitude(out, 220.0, RATE);
+    assert!((third(&with) - third(&without)).abs() > 0.05);
+}
+
+#[test]
+fn sixteen_unison_copies_keep_the_level() {
+    let one = note_57(&mut synth(&[]));
+    let many = note_57(&mut synth(&[(UNISON_VOICES, 15.0), (UNISON_PHASE, 1.0)]));
+    let ratio = rms(&many) / rms(&one);
+    assert!((0.5..2.0).contains(&ratio), "{ratio}");
+    // The detune curve moves the copies but keeps the outer ones.
+    let v = |curve: f32| {
+        let mut values = plain(&[(UNISON_VOICES, 15.0), (UNISON_CURVE, curve)]);
+        values.resize(PARAM_COUNT, 0.0);
+        let base: [f32; PARAM_COUNT] = values.try_into().unwrap();
+        let spans = [1.0; PARAM_COUNT];
+        let mods = [0.0; PARAM_COUNT];
+        let v = Values {
+            base: &base,
+            spans: &spans,
+            matrix: &QUIET,
+            mods: &mods,
+        };
+        Copies::new(0, &v)
+    };
+    let (flat, inner, outer) = (v(0.0), v(1.0), v(-1.0));
+    assert_eq!(flat.count, 16);
+    assert_eq!(inner.ratio[0], flat.ratio[0]);
+    assert!(inner.ratio[5] > flat.ratio[5] && flat.ratio[5] > outer.ratio[5]);
+}
+
+#[test]
+fn phase_random_starts_each_note_at_another_phase() {
+    let start = |random: f32| {
+        let mut synth = synth(&[(UNISON_PHASE, random), (AMP_ENV + ATTACK, 0.001)]);
+        let mut firsts = Vec::new();
+        for _ in 0..2 {
+            synth.note_on(57, 100);
+            firsts.push(left(&mut synth, 200));
+            synth.note_off(57);
+            left(&mut synth, 48_000);
+        }
+        firsts
+    };
+    // The DC filter keeps a tiny rest of the first note.
+    let difference = |notes: &[Vec<f32>]| {
+        notes[0]
+            .iter()
+            .zip(&notes[1])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max)
+    };
+    assert!(difference(&start(0.0)) < 1e-6);
+    assert!(difference(&start(1.0)) > 0.01);
+}
+
+#[test]
+fn the_sub_plays_one_or_two_octaves_down_with_four_waves() {
+    let sub_only = |changes: &[(usize, f32)]| {
+        let mut values = plain(&[(SUB_LEVEL, 1.0), (osc_param(0, LEVEL), 0.0)]);
+        for (index, value) in changes {
+            values[*index] = *value;
+        }
+        Synth2::new(RATE, &values)
+    };
+    assert!((pitch_of_57(&mut sub_only(&[])) - 110.0).abs() < 1.0);
+    assert!((pitch_of_57(&mut sub_only(&[(SUB_OCTAVE, 1.0)])) - 55.0).abs() < 1.0);
+    for (wave, name) in SUB_WAVES.iter().enumerate().skip(1) {
+        let out = note_57(&mut sub_only(&[(SUB_WAVE, wave as f32)]));
+        let third = magnitude(&out, 330.0, RATE) / magnitude(&out, 110.0, RATE);
+        assert!(third > 0.05, "{}", name);
+    }
+}
+
+/// Give the pitch of note 57 after 0.1 s.
+fn pitch_of_57(synth: &mut Synth2) -> f32 {
+    zero_crossing_pitch(&note_57(synth), RATE).unwrap()
+}
+
+#[test]
+fn noise_loops_play_and_follow_the_key() {
+    let crossings = |out: &[f32]| out.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    for (kind, name) in NOISE_TYPES.iter().enumerate().skip(noise::GENERATED) {
+        let mut values = plain(&[
+            (NOISE_LEVEL, 1.0),
+            (NOISE_TYPE, kind as f32),
+            (osc_param(0, LEVEL), 0.0),
+            (NOISE_KEY_TRACK, 1.0),
+        ]);
+        let low = note_57(&mut Synth2::new(RATE, &values));
+        assert!(rms(&low) > 1e-3, "{}", name);
+        values[NOISE_PITCH] = 12.0;
+        let high = note_57(&mut Synth2::new(RATE, &values));
+        if *name == "Wind" {
+            // An octave up doubles the rate of the loop.
+            let ratio = crossings(&high) as f32 / crossings(&low) as f32;
+            assert!((1.6..2.4).contains(&ratio), "{ratio}");
+        }
+    }
+}
+
+#[test]
+fn the_tables_make_a_new_instance_key() {
+    let values = defaults(&PARAMS);
+    let mods = ModPatch::default();
+    assert_eq!(Synth2::new(RATE, &values).instance_key(), 0);
+    let with = Synth2::with_patch(RATE, &values, &mods, &sine_square());
+    assert_ne!(with.instance_key(), 0);
+    let again = Synth2::with_patch(RATE, &values, &mods, &sine_square());
+    assert_eq!(with.instance_key(), again.instance_key());
+}

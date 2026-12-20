@@ -2001,6 +2001,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -2185,6 +2186,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         project.track_mut(track).unwrap().armed = true;

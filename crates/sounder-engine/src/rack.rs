@@ -557,10 +557,11 @@ fn chain_instrument(
     let rate = sample_rate as f32;
     match model.kind {
         InstrumentKind::Synth => Some(Box::new(Synth::new(rate, &model.params))),
-        InstrumentKind::Synth2 => Some(Box::new(Synth2::with_mods(
+        InstrumentKind::Synth2 => Some(Box::new(Synth2::with_patch(
             rate,
             &model.params,
             &model.mods,
+            &model.waves,
         ))),
         InstrumentKind::Sampler => Some(Box::new(Sampler::new(rate, &model.params, sample))),
         InstrumentKind::Plugin => {
@@ -892,6 +893,7 @@ mod tests {
             id: None,
             sample: None,
             mods: Default::default(),
+            waves: Default::default(),
         };
         let mut low = RackChain::new("low");
         low.instrument = Some(synth.clone());
@@ -931,6 +933,7 @@ mod tests {
             id: None,
             sample: Some(1),
             mods: Default::default(),
+            waves: Default::default(),
         };
         let mut chain = RackChain::new("sampler");
         chain.instrument = Some(sampler);
@@ -983,6 +986,7 @@ mod tests {
             id: None,
             sample: None,
             mods: Default::default(),
+            waves: Default::default(),
         });
         let model = RackModel {
             chains: vec![chain],

@@ -817,6 +817,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Params(track) => views::print_params(controller.project(), track),
         ConsoleCommand::Mod(track, command) => run_mod(controller, track, command),
+        ConsoleCommand::Wavetable(track, command) => run_wavetable(controller, track, command),
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
@@ -1774,6 +1775,44 @@ fn run_mod(
             "{}",
             controller::mods::describe_route(place.kit, place.infos, &place.mods.routes, index)
         );
+    }
+    Ok(())
+}
+
+/// Run a console `wavetable` command and show the tables of the track.
+fn run_wavetable(
+    controller: &mut Controller,
+    track: TrackId,
+    command: console::WavetableCommand,
+) -> Result<(), String> {
+    use console::WavetableCommand;
+    use controller::mods::ModOwner;
+
+    let owner = ModOwner::Track(track);
+    match command {
+        WavetableCommand::List => {}
+        WavetableCommand::Import(osc, path, form) => {
+            controller.import_wavetable(owner, osc, &path, form)?;
+        }
+        WavetableCommand::Clip(osc, clip, form) => {
+            controller.wavetable_from_clip(owner, osc, clip, form)?;
+        }
+        WavetableCommand::Clear(osc) => controller.set_wavetable(owner, osc, None)?,
+        WavetableCommand::Remap(osc, points) => controller.set_remap(owner, osc, points)?,
+    }
+    let waves = controller.waves(owner)?;
+    for (osc, (table, remap)) in waves.tables.iter().zip(&waves.remaps).enumerate() {
+        let table = table.as_ref().map_or_else(
+            || "no user table".to_owned(),
+            |t| format!("table '{}', {} frame(s)", t.name, t.frame_count()),
+        );
+        let remap = if remap.is_empty() {
+            String::new()
+        } else {
+            let points: Vec<String> = remap.iter().map(|[x, y]| format!("{x}:{y}")).collect();
+            format!(", remap {}", points.join(","))
+        };
+        say!("Osc {}: {table}{remap}", osc + 1);
     }
     Ok(())
 }

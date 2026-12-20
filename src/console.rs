@@ -300,6 +300,17 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
                       Options: bipolar, unipolar, curve=C, aux=SOURCE, aux=off, on, off.
   mod <TRACK> set <N> [amount=A] [OPTIONS]  Change route N.
   mod <TRACK> remove <N>  Remove route N and the routes on its amount.
+  wavetable <TRACK>   Show the user wavetables and remap curves of the Synth v2 of a track.
+  wavetable <TRACK> <OSC> import <PATH> [frames=N|cut=N]
+                      Import a WAV file as the table of oscillator OSC (1 to 3). The
+                      oscillator plays it at once. Without a form: the `clm` frame size,
+                      frames of 2048, one cycle of 256 to 4096 samples, else 64 frames
+                      cut from the sample at its pitch. frames=N: frames of N samples.
+                      cut=N: N frames cut from the sample.
+  wavetable <TRACK> <OSC> clip <CLIP> [frames=N|cut=N]
+                      Make the table of oscillator OSC from audio clip CLIP (for example c3).
+  wavetable <TRACK> <OSC> clear      Remove the table of oscillator OSC.
+  wavetable <TRACK> <OSC> remap <X:Y,X:Y...>|off  Set the curve of the Remap warp.
   mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
                       lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
                       LFO: rate (Hz), sync (quarter notes, 0 is free), mode
@@ -774,6 +785,8 @@ pub enum ConsoleCommand {
     Param(TrackId, usize, f32),
     /// Show or change the Mod kit routes of the instrument of a track.
     Mod(TrackId, ModCommand),
+    /// Show or change the user wavetables of the Synth v2 of a track.
+    Wavetable(TrackId, WavetableCommand),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
@@ -1125,6 +1138,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     }
     if let Some(rest) = line.trim_start().strip_prefix("mod ") {
         return parse_mod(rest).map(Some);
+    }
+    if let Some(rest) = line.trim_start().strip_prefix("wavetable ") {
+        return parse_wavetable(rest).map(Some);
     }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
@@ -2325,6 +2341,76 @@ pub enum ModCommand {
         usize,
         Vec<(String, String)>,
     ),
+}
+
+/// A change of the user wavetables of a Synth v2 (console `wavetable`).
+/// The oscillators count from 0.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WavetableCommand {
+    /// Show the tables and the remap curves.
+    List,
+    /// Import a WAV file as the table of an oscillator in a form.
+    Import(usize, PathBuf, sounder_dsp::wavebank::TableForm),
+    /// Make the table of an oscillator from an audio clip in a form.
+    Clip(usize, ClipId, sounder_dsp::wavebank::TableForm),
+    /// Remove the table of an oscillator.
+    Clear(usize),
+    /// Set the remap curve of an oscillator (no points: none).
+    Remap(usize, Vec<[f32; 2]>),
+}
+
+/// Read the words after `wavetable`.
+fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
+    use sounder_dsp::wavebank::TableForm;
+    let message = "Type `wavetable <TRACK>`, `wavetable <TRACK> <OSC> import <PATH>`, \
+                   `wavetable <TRACK> <OSC> clip <CLIP>`, `wavetable <TRACK> <OSC> clear` \
+                   or `wavetable <TRACK> <OSC> remap <X:Y,...>|off`.";
+    let words = quoted_words(rest)?;
+    let osc = |text: &str| match text.parse::<usize>() {
+        Ok(n @ 1..=3) => Ok(n - 1),
+        _ => Err(format!("`{text}` is not an oscillator. Type 1, 2 or 3.")),
+    };
+    let form = |options: &[String]| -> Result<TableForm, String> {
+        match options {
+            [] => Ok(TableForm::Auto),
+            [option] => match option.split_once('=') {
+                Some(("frames", n)) => Ok(TableForm::Frames(parse_number(n)?)),
+                Some(("cut", n)) => Ok(TableForm::Cut(parse_number(n)?)),
+                _ => Err(format!("`{option}` is not a form. Type frames=N or cut=N.")),
+            },
+            _ => Err("Give one form: frames=N or cut=N.".into()),
+        }
+    };
+    let (track, command) = match words.as_slice() {
+        [track] => (track, WavetableCommand::List),
+        [track, n, import, path, options @ ..] if import == "import" => (
+            track,
+            WavetableCommand::Import(osc(n)?, PathBuf::from(path), form(options)?),
+        ),
+        [track, n, clip, id, options @ ..] if clip == "clip" => (
+            track,
+            WavetableCommand::Clip(osc(n)?, parse_clip(id)?, form(options)?),
+        ),
+        [track, n, clear] if clear == "clear" => (track, WavetableCommand::Clear(osc(n)?)),
+        [track, n, remap, points] if remap == "remap" => {
+            let points = if points == "off" {
+                Vec::new()
+            } else {
+                points
+                    .split(',')
+                    .map(|point| {
+                        let (x, y) = point.trim().split_once(':').ok_or_else(|| {
+                            format!("`{point}` is not a point. Type x:y, for example 0.5:0.8.")
+                        })?;
+                        Ok([parse_number(x)?, parse_number(y)?])
+                    })
+                    .collect::<Result<_, String>>()?
+            };
+            (track, WavetableCommand::Remap(osc(n)?, points))
+        }
+        _ => return Err(message.into()),
+    };
+    Ok(ConsoleCommand::Wavetable(parse_track(track)?, command))
 }
 
 /// One setting of a route in a console `mod` line.
@@ -4152,6 +4238,46 @@ mod tests {
         assert_eq!(request.file_type, FileType::Mp3);
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
+    }
+
+    #[test]
+    fn reads_wavetable_commands() {
+        use super::WavetableCommand;
+        use sounder_dsp::wavebank::TableForm;
+        let command = |words| match parse(words) {
+            Ok(Some(ConsoleCommand::Wavetable(TrackId(2), command))) => command,
+            other => panic!("{words}: {other:?}"),
+        };
+        assert_eq!(command("wavetable 2"), WavetableCommand::List);
+        assert_eq!(
+            command("wavetable 2 1 import \"/tmp/my table.wav\""),
+            WavetableCommand::Import(0, PathBuf::from("/tmp/my table.wav"), TableForm::Auto)
+        );
+        assert_eq!(
+            command("wavetable 2 3 import a.wav frames=600"),
+            WavetableCommand::Import(2, PathBuf::from("a.wav"), TableForm::Frames(600))
+        );
+        assert_eq!(
+            command("wavetable 2 2 clip c4 cut=16"),
+            WavetableCommand::Clip(1, ClipId(4), TableForm::Cut(16))
+        );
+        assert_eq!(command("wavetable 2 2 clear"), WavetableCommand::Clear(1));
+        assert_eq!(
+            command("wavetable 2 1 remap 0:0,0.4:0.9,1:1"),
+            WavetableCommand::Remap(0, vec![[0.0, 0.0], [0.4, 0.9], [1.0, 1.0]])
+        );
+        assert_eq!(
+            command("wavetable 2 1 remap off"),
+            WavetableCommand::Remap(0, Vec::new())
+        );
+        for wrong in [
+            "wavetable 2 4 clear",
+            "wavetable 2 1 import a.wav size=3",
+            "wavetable 2 1 remap 0.5",
+            "wavetable 2 1 play",
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

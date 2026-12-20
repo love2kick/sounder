@@ -55,6 +55,28 @@ pub fn sin_cycles(phase: f32) -> f32 {
     sin_half(x * 2.0)
 }
 
+/// Give the sine of a phase in cycles like [`sin_cycles`], for a phase from
+/// -0.5 to 2^31. It is faster: it needs no `floor`, which is a slow library
+/// call on the base x86-64 target.
+pub fn sin_cycles_positive(phase: f32) -> f32 {
+    let t = phase - ((phase + 0.5) as u32) as f32;
+    let x = if t > 0.25 {
+        0.5 - t
+    } else if t < -0.25 {
+        -0.5 - t
+    } else {
+        t
+    };
+    sin_half(x * 2.0)
+}
+
+/// Give the part of `x` after the point, from 0 to 1, for any `x` from
+/// -2^31 to 2^31. It needs no `floor` (see [`sin_cycles_positive`]).
+pub fn wrap(x: f32) -> f32 {
+    let t = x - (x as i32) as f32;
+    if t < 0.0 { t + 1.0 } else { t }
+}
+
 /// Give a soft clip that is close to `tanh` and smooth: the output stays from -1 to 1.
 pub fn tanh(x: f32) -> f32 {
     let x = x.clamp(-3.0, 3.0);

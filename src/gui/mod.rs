@@ -327,6 +327,8 @@ enum DialogTarget {
     Sysex(sounder_plugin::Owner, bool),
     /// A `.vstpreset` file to load into (`false`) or to save from (`true`) a VST3 plugin.
     VstPreset(sounder_plugin::Owner, bool),
+    /// A WAV file for the user wavetable of an oscillator (from 0) of a Synth v2.
+    Wavetable(TrackId, usize),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -1277,6 +1279,11 @@ impl SounderApp {
                     }
                     .map(|file| vec![file])
                 }
+                DialogTarget::Wavetable(..) => rfd::FileDialog::new()
+                    .add_filter("WAV wavetable", &["wav", "wave"])
+                    .set_title("Import a wavetable: frames of 256 to 4096 samples, one cycle or a sample")
+                    .pick_file()
+                    .map(|file| vec![file]),
                 DialogTarget::VstPreset(_, save) => {
                     let preset = rfd::FileDialog::new().add_filter("VST3 preset", &["vstpreset"]);
                     if *save {
@@ -1389,6 +1396,10 @@ impl SounderApp {
                 controller.export_vstpreset(owner, &first.with_extension("vstpreset"))
             }
             DialogTarget::VstPreset(owner, false) => controller.import_vstpreset(owner, &first),
+            DialogTarget::Wavetable(track, osc) => {
+                actions.push(Action::ImportWavetable(track, osc, first));
+                Ok(())
+            }
         };
         if let Err(text) = result {
             self.add_notice(Notice {
@@ -3142,6 +3153,10 @@ impl eframe::App for SounderApp {
                 Action::OpenPluginParams(owner) => self.plugin_params.open(owner),
                 Action::OpenSysexDialog(owner, export) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sysex(owner, export));
+                    continue;
+                }
+                Action::OpenWavetableDialog(track, osc) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Wavetable(track, osc));
                     continue;
                 }
                 Action::OpenTab(tab) => {

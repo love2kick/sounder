@@ -75,6 +75,10 @@
 //! 17. The Mod kit: instruments have the routes and the modulators of the
 //!     Mod kit (`mods`). An instrument of an older file has none. The new
 //!     field has a default.
+//! 18. Wavetables: instruments have the user wavetables and the remap
+//!     curves of the oscillators of Synth v2 (`waves`). The samples of a
+//!     table are Base64 text in the file. An instrument of an older file
+//!     has none. The new field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -112,7 +116,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 17;
+pub const FORMAT_VERSION: u32 = 18;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -313,6 +317,12 @@ pub struct InstrumentFile {
     /// The routes and the modulators of the Mod kit (version 17 and later).
     #[serde(default, skip_serializing_if = "sounder_modkit::ModPatch::is_empty")]
     pub mods: sounder_modkit::ModPatch,
+    /// The user wavetables and the remap curves of Synth v2 (version 18 and later).
+    #[serde(
+        default,
+        skip_serializing_if = "sounder_core::wave::WavePatch::is_empty"
+    )]
+    pub waves: sounder_core::wave::WavePatch,
 }
 
 /// A track in a project file.
@@ -585,6 +595,7 @@ impl ProjectFile {
                             Vec::new()
                         },
                         mods: instrument.mods.clone(),
+                        waves: instrument.waves.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -800,6 +811,7 @@ impl ProjectFile {
                         pad_chains: instrument.pad_chains,
                         zones: instrument.zones,
                         mods: instrument.mods.normalized(),
+                        waves: instrument.waves.normalized(),
                     }
                 });
                 TrackModel {
@@ -1336,6 +1348,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         let id = project.new_clip_id();
@@ -1504,6 +1517,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         let device = project
@@ -1791,6 +1805,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         let clip = project
@@ -1864,6 +1879,7 @@ mod tests {
                     group: 2,
                 }],
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         project.set_midi_input_track(sampler, Some(source)).unwrap();
@@ -2329,6 +2345,7 @@ mod tests {
             id: Some(DeviceId(77)),
             sample: Some(3),
             mods: Default::default(),
+            waves: Default::default(),
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(
@@ -2345,6 +2362,7 @@ mod tests {
                 pad_chains: Vec::new(),
                 zones: Vec::new(),
                 mods: Default::default(),
+                waves: Default::default(),
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

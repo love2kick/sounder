@@ -78,7 +78,33 @@ impl Wavetable {
     /// Give the sample at `phase` (cycles, 0 to 1) and `position` (0 to 1) for
     /// an oscillator with the phase `increment` for each sample.
     pub fn sample(&self, phase: f32, position: f32, increment: f32) -> f32 {
-        let level = level_for(increment);
+        self.morph(phase, position, level_for(increment))
+    }
+
+    /// Give the sample at `phase` and `position` of copy `level`, a level
+    /// from 0 with a part: the part crossfades two levels. From
+    /// `LEVELS - 1` to `LEVELS` the sound fades out.
+    pub fn sample_level(&self, phase: f32, position: f32, level: f32) -> f32 {
+        let level = level.max(0.0);
+        let first = level as usize;
+        if first >= LEVELS {
+            return 0.0;
+        }
+        let mix = level - first as f32;
+        let a = self.morph(phase, position, first);
+        if mix == 0.0 {
+            return a;
+        }
+        let b = if first + 1 < LEVELS {
+            self.morph(phase, position, first + 1)
+        } else {
+            0.0
+        };
+        a + (b - a) * mix
+    }
+
+    /// Give the sample of copy `level` with the crossfade of the two nearest waves.
+    fn morph(&self, phase: f32, position: f32, level: usize) -> f32 {
         let place = position.clamp(0.0, 1.0) * (FRAMES - 1) as f32;
         let frame = (place as usize).min(FRAMES - 2);
         let mix = place - frame as f32;
@@ -101,7 +127,7 @@ impl Wavetable {
 
 /// Give the copy level for a phase increment: the first copy whose highest
 /// harmonic stays below half the sample rate.
-fn level_for(increment: f32) -> usize {
+pub fn level_for(increment: f32) -> usize {
     // The highest harmonic of level `n` is `512 >> n`. It must be below `0.5 / increment`.
     let x = increment * (2 * MAX_HARMONIC) as f32;
     if x <= 1.0 {

@@ -4387,6 +4387,8 @@ dependencies = [
 name = "sounder-core"
 version = "0.5.0"
 dependencies = [
+ "base64",
+ "ron",
  "rtrb",
  "serde",
 ]

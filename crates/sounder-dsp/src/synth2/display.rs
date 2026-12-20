@@ -4,10 +4,14 @@
 //! These functions run in the user interface thread. They read the parameter
 //! values of the project, so they show the settings without the modulation.
 
+use sounder_core::wave::TableData;
+
+use super::warp::{Remap, TableRef, Warp, Warper, WaveRead};
 use super::{
     AMOUNT, FILTER_BALANCE, FILTER_ROUTING, FILTER_TYPE, FILTER1, FILTER2, FilterKind, LFO_PARAMS,
     LFO_RATE, LFO_SHAPE, LFO_SYNC, LFO1, PARAMS, RESONANCE, SHAPE, SLOT_ON1, SLOTS, SOURCE, TABLE,
-    TARGET, TARGETS, WAVE, Wave, osc_param, slot_param,
+    TARGET, TARGETS, USER_TABLE, WARP1_AMOUNT, WARP1_MODE, WARP2_AMOUNT, WARP2_MODE, WAVE, Wave,
+    osc_param, slot_param, warp_param,
 };
 use crate::filter::{Formant, Ladder, StackedSvf};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -23,14 +27,69 @@ fn value(params: &[f32], index: usize) -> f32 {
 
 /// Fill `out` with one cycle of oscillator `osc` (0 to 2), from -1 to 1.
 pub fn wave_cycle(params: &[f32], osc: usize, out: &mut [f32]) {
+    wave_cycle_with(params, osc, None, &[], out);
+}
+
+/// Fill `out` with one cycle of oscillator `osc` like [`wave_cycle`], with
+/// its user table `table`, its remap curve `remap` and its warps. The
+/// picture takes 0 for the source of the FM, AM and RM warps.
+pub fn wave_cycle_with(
+    params: &[f32],
+    osc: usize,
+    table: Option<&TableData>,
+    remap: &[[f32; 2]],
+    out: &mut [f32],
+) {
     let wave = Wave::from_step(value(params, osc_param(osc, WAVE)));
     let shape = value(params, osc_param(osc, SHAPE));
     let tables = wavetable::tables();
-    let table = &tables[(value(params, osc_param(osc, TABLE)) as usize).min(tables.len() - 1)];
+    let table = match (value(params, osc_param(osc, TABLE)) as usize, table) {
+        (USER_TABLE, Some(table)) => TableRef::Raw(table),
+        (index, _) => TableRef::Builtin(&tables[index.min(tables.len() - 1)]),
+    };
+    let modes =
+        [WARP1_MODE, WARP2_MODE].map(|m| Warp::from_step(value(params, warp_param(osc, m))));
+    let amounts = [WARP1_AMOUNT, WARP2_AMOUNT].map(|m| value(params, warp_param(osc, m)));
+    let warped = modes
+        .iter()
+        .zip(amounts)
+        .any(|(mode, amount)| *mode != Warp::Off && amount > 0.0);
+    let remap = Remap::new(remap);
+    let (warp_table, position) = wave.warp_table(table, shape);
+    let warped_sample = |t: f32| match warp_table {
+        TableRef::Builtin(table) => picture_warp(table, position, modes, &remap, t, amounts),
+        TableRef::User(bank) => picture_warp(bank, position, modes, &remap, t, amounts),
+        TableRef::Raw(table) => picture_warp(table, position, modes, &remap, t, amounts),
+    };
     let count = out.len().max(1) as f32;
     for (n, sample) in out.iter_mut().enumerate() {
-        *sample = wave.sample(n as f32 / count, PICTURE_INCREMENT, shape, table);
+        let t = n as f32 / count;
+        *sample = if warped {
+            warped_sample(t)
+        } else {
+            wave.sample(t, PICTURE_INCREMENT, shape, table)
+        };
     }
+}
+
+/// Give the warped value at `t` for a picture: the source of the FM, AM and RM is 0.
+fn picture_warp<T: WaveRead>(
+    table: &T,
+    position: f32,
+    modes: [Warp; 2],
+    remap: &Remap,
+    t: f32,
+    amounts: [f32; 2],
+) -> f32 {
+    let warper = Warper {
+        table,
+        position,
+        modes,
+        remap,
+        source: 0.0,
+        source_increment: 0.0,
+    };
+    warper.sample(t, PICTURE_INCREMENT, amounts)
 }
 
 /// Give the gain in dB of filter `first` (the first parameter of filter 1 or 2) at `hz`.

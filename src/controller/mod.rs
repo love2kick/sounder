@@ -67,6 +67,7 @@ mod surfaces;
 mod timeline;
 mod tracks;
 mod warp_queue;
+mod waves;
 
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;

@@ -3,11 +3,17 @@
 //!
 //! Each voice has:
 //!
-//! - Three oscillators (saw, pulse with width, triangle, sine or a wavetable
-//!   of [`crate::wavetable`]) with octave, semitone, fine tune, level and pan.
-//!   Hard sync of oscillator 2 to oscillator 1, FM from 1 to 2, ring
-//!   modulation, a sub oscillator and noise.
-//! - Unison: up to 8 copies of each oscillator with detune, stereo spread and blend.
+//! - Three oscillators (saw, pulse with width, triangle, sine or a wavetable:
+//!   a built-in table of [`crate::wavetable`] or a user table of
+//!   [`crate::wavebank`]) with octave, semitone, fine tune, level and pan.
+//!   Each oscillator has two warps ([`warp`]: sync, bend, PWM, asym, flip,
+//!   mirror, quantize, remap, FM, AM, RM, phase distortion, spectral filters
+//!   and formant). Hard sync of oscillator 2 to oscillator 1, FM from 1 to
+//!   2, ring modulation, a sub oscillator (sine, square, triangle or saw, one
+//!   or two octaves down) and a noise oscillator (white, pink or a noise
+//!   loop of [`noise`] with a pitch).
+//! - Unison: up to 16 copies of each oscillator with detune and a detune
+//!   curve, stereo spread, blend, a warp spread and a random start phase.
 //! - Two filters in series or in parallel: low, high and band pass with 12 or
 //!   24 dB/octave, notch, a ladder low pass and a formant filter, each with
 //!   drive, key tracking and an envelope amount.
@@ -32,13 +38,20 @@
 //! the input interpolated: this keeps a high resonance and the drive clean
 //! and adds no latency.
 //!
+//! The user tables and the remap curves are a [`WavePatch`] (see
+//! [`Synth2::with_patch`]): the synth gets them when it is made, outside the
+//! audio thread.
+//!
 //! Parameter indices never change: the project files and the automation
 //! keep them. The 16 slots stay parameters, so older projects and presets
 //! keep their sound: each slot is a route of the kit with its amount
 //! parameter, and the slots add up before the routes of the patch.
 
+use std::sync::Arc;
+
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::{ControlKind, MPE_BEND_RANGE};
+use sounder_core::wave::WavePatch;
 
 use crate::approx;
 use crate::device::Device;
@@ -51,6 +64,7 @@ use crate::lfo::{self, Lfo, LfoShape};
 use crate::oscillator::poly_blep;
 use crate::param::{ParamInfo, Unit};
 use crate::transport::TransportInfo;
+use crate::wavebank::{self, WaveBank};
 use crate::wavetable::{self, Wavetable};
 use crate::{Chorus, Echo, Reverb};
 use sounder_modkit::{
@@ -68,7 +82,7 @@ const _: () = assert!(VOICES <= 32);
 pub const OSCILLATORS: usize = 3;
 
 /// The highest number of unison copies of an oscillator.
-pub const MAX_UNISON: usize = 8;
+pub const MAX_UNISON: usize = 16;
 
 /// The number of slots of the modulation matrix.
 pub const SLOTS: usize = 16;
@@ -105,7 +119,7 @@ const FM_DEPTH: f32 = 2.0;
 pub const OSC_PARAMS: usize = 8;
 /// Oscillator parameter offset: the wave (see [`WAVES`]).
 pub const WAVE: usize = 0;
-/// Oscillator parameter offset: the wavetable (see [`wavetable::NAMES`]).
+/// Oscillator parameter offset: the wavetable (see [`TABLE_NAMES`]).
 pub const TABLE: usize = 1;
 /// Oscillator parameter offset: the shape, from 0 to 1. Pulse: the width
 /// from 50 % to 5 %. Table: the position in the table.
@@ -281,11 +295,60 @@ pub const MACRO1: usize = 151;
 /// Parameter index: the on/off switch of matrix slot 1. The switches of slots 2 to 16 follow.
 pub const SLOT_ON1: usize = MACRO1 + MACROS;
 
+/// Parameter index: the first warp parameter of oscillator 1. The warp
+/// parameters of oscillators 2 and 3 follow (see [`warp_param`]).
+pub const OSC_WARPS: usize = SLOT_ON1 + SLOTS;
+/// The number of warp parameters of one oscillator.
+pub const WARP_PARAMS: usize = 5;
+/// Warp parameter offset: the mode of warp 1 (see [`WARP_NAMES`]).
+pub const WARP1_MODE: usize = 0;
+/// Warp parameter offset: the amount of warp 1, from 0 to 1.
+pub const WARP1_AMOUNT: usize = 1;
+/// Warp parameter offset: the mode of warp 2.
+pub const WARP2_MODE: usize = 2;
+/// Warp parameter offset: the amount of warp 2.
+pub const WARP2_AMOUNT: usize = 3;
+/// Warp parameter offset: the source of the FM, AM and RM warps (see [`WARP_SOURCES`]).
+pub const WARP_SOURCE: usize = 4;
+
+/// Give the index of warp parameter `offset` of oscillator `osc` (0 to 2).
+pub const fn warp_param(osc: usize, offset: usize) -> usize {
+    OSC_WARPS + osc * WARP_PARAMS + offset
+}
+
+/// Parameter index: the detune curve of the unison, from -1 (the copies
+/// near the outer detune) to 1 (the copies near the center). 0 is a straight line.
+pub const UNISON_CURVE: usize = OSC_WARPS + OSCILLATORS * WARP_PARAMS;
+/// Parameter index: the spread of the warp amounts over the unison copies, from 0 to 1.
+pub const UNISON_WARP_SPREAD: usize = UNISON_CURVE + 1;
+/// Parameter index: the random start phase of the unison copies at a note, from 0 to 1.
+pub const UNISON_PHASE: usize = UNISON_CURVE + 2;
+/// Parameter index: the pitch of a noise loop in semitones.
+pub const NOISE_PITCH: usize = UNISON_CURVE + 3;
+/// Parameter index: the key tracking of the pitch of a noise loop, from 0 to 1.
+pub const NOISE_KEY_TRACK: usize = UNISON_CURVE + 4;
+/// Parameter index: the octave of the sub oscillator (one or two octaves below oscillator 1).
+pub const SUB_OCTAVE: usize = UNISON_CURVE + 5;
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = SLOT_ON1 + SLOTS;
+pub const PARAM_COUNT: usize = SUB_OCTAVE + 1;
 
 /// The waves of an oscillator.
 pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
+
+/// The tables of an oscillator: the built-in tables, then the user table of the oscillator.
+pub const TABLE_NAMES: [&str; 6] = ["Basic", "Harmonics", "Vocal", "Pulse", "Organ", "User"];
+
+/// The table step of the user table. Without a user table the oscillator reads "Basic".
+pub const USER_TABLE: usize = 5;
+
+const _: () = assert!(USER_TABLE == wavetable::NAMES.len());
+
+pub use noise::NAMES as NOISE_TYPES;
+pub use warp::{WARP_NAMES, WARP_SOURCES};
+
+/// The waves of the sub oscillator.
+pub const SUB_WAVES: &[&str] = &["Sine", "Square", "Triangle", "Saw"];
 
 /// The filter types, in the order of the steps of filter 1.
 pub const FILTER_TYPES: &[&str] = &[
@@ -309,7 +372,9 @@ const POLYPHONY_COUNTS: [usize; 9] = [1, 2, 4, 6, 8, 12, 16, 24, 32];
 
 const OFF_ON: &[&str] = &["Off", "On"];
 const OCTAVES: &[&str] = &["-3", "-2", "-1", "0", "+1", "+2", "+3"];
-const UNISON_STEPS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
+const UNISON_STEPS: &[&str] = &[
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+];
 
 /// The modulation sources, in the order of the steps of a slot source.
 ///
@@ -408,9 +473,20 @@ pub fn source_name(source: Source) -> &'static str {
 }
 
 /// Tell if a route can modulate parameter `index`: the targets of the slots
-/// ([`TARGETS`]) and the key tracking of the filters.
+/// ([`TARGETS`]), the key tracking of the filters, the warp amounts, the
+/// warp spread and the noise pitch.
 pub fn is_mod_target(index: usize) -> bool {
-    TARGETS.contains(&index) || index == FILTER1 + KEY_TRACK || index == FILTER2 + KEY_TRACK
+    let warp_amount = (OSC_WARPS..UNISON_CURVE).contains(&index)
+        && matches!(
+            (index - OSC_WARPS) % WARP_PARAMS,
+            WARP1_AMOUNT | WARP2_AMOUNT
+        );
+    TARGETS.contains(&index)
+        || index == FILTER1 + KEY_TRACK
+        || index == FILTER2 + KEY_TRACK
+        || warp_amount
+        || index == UNISON_WARP_SPREAD
+        || index == NOISE_PITCH
 }
 
 /// The parameters that the routes of the patch modulate sample by sample.
@@ -559,6 +635,10 @@ const fn target(name: &'static str, default: u8) -> ParamInfo {
     ParamInfo::stepped(name, TARGET_NAMES, default).in_group("Matrix")
 }
 
+const fn warp_mode(name: &'static str, group: &'static str) -> ParamInfo {
+    ParamInfo::stepped(name, &WARP_NAMES, 0).in_group(group)
+}
+
 const fn slot_on(name: &'static str) -> ParamInfo {
     ParamInfo::stepped(name, OFF_ON, 1).in_group("Matrix")
 }
@@ -574,7 +654,7 @@ const TARGET_FILTER1_CUTOFF: u8 = 23;
 pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     // Oscillator 1.
     osc("Osc 1 wave").in_group("Osc 1"),
-    ParamInfo::stepped("Osc 1 table", &wavetable::NAMES, 0).in_group("Osc 1"),
+    ParamInfo::stepped("Osc 1 table", &TABLE_NAMES, 0).in_group("Osc 1"),
     part("Osc 1 shape", 0.0, "Osc 1"),
     ParamInfo::stepped("Osc 1 octave", OCTAVES, 3).in_group("Osc 1"),
     ParamInfo::linear("Osc 1 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 1"),
@@ -583,7 +663,7 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     ParamInfo::linear("Osc 1 pan", -1.0, 1.0, 0.0, Unit::None).in_group("Osc 1"),
     // Oscillator 2.
     osc("Osc 2 wave").in_group("Osc 2"),
-    ParamInfo::stepped("Osc 2 table", &wavetable::NAMES, 0).in_group("Osc 2"),
+    ParamInfo::stepped("Osc 2 table", &TABLE_NAMES, 0).in_group("Osc 2"),
     part("Osc 2 shape", 0.0, "Osc 2"),
     ParamInfo::stepped("Osc 2 octave", OCTAVES, 3).in_group("Osc 2"),
     ParamInfo::linear("Osc 2 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 2"),
@@ -592,7 +672,7 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     ParamInfo::linear("Osc 2 pan", -1.0, 1.0, 0.0, Unit::None).in_group("Osc 2"),
     // Oscillator 3.
     osc("Osc 3 wave").in_group("Osc 3"),
-    ParamInfo::stepped("Osc 3 table", &wavetable::NAMES, 0).in_group("Osc 3"),
+    ParamInfo::stepped("Osc 3 table", &TABLE_NAMES, 0).in_group("Osc 3"),
     part("Osc 3 shape", 0.0, "Osc 3"),
     ParamInfo::stepped("Osc 3 octave", OCTAVES, 2).in_group("Osc 3"),
     ParamInfo::linear("Osc 3 semi", -12.0, 12.0, 0.0, Unit::Semitones).in_group("Osc 3"),
@@ -604,9 +684,9 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     part("FM", 0.0, "Mixer"),
     part("Ring mod", 0.0, "Mixer"),
     part("Sub level", 0.0, "Mixer"),
-    ParamInfo::stepped("Sub wave", &["Sine", "Square"], 0).in_group("Mixer"),
+    ParamInfo::stepped("Sub wave", SUB_WAVES, 0).in_group("Mixer"),
     part("Noise level", 0.0, "Mixer"),
-    ParamInfo::stepped("Noise type", &["White", "Pink"], 0).in_group("Mixer"),
+    ParamInfo::stepped("Noise type", &NOISE_TYPES, 0).in_group("Mixer"),
     // Unison.
     ParamInfo::stepped("Unison voices", UNISON_STEPS, 0).in_group("Unison"),
     ParamInfo::linear("Unison detune", 0.0, 100.0, 20.0, Unit::Cents).in_group("Unison"),
@@ -771,6 +851,29 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     slot_on("Mod 14 on"),
     slot_on("Mod 15 on"),
     slot_on("Mod 16 on"),
+    // The warps of the oscillators, the unison and noise settings and the
+    // sub octave. They come after the slot switches (phase 105).
+    warp_mode("Osc 1 warp 1", "Osc 1"),
+    part("Osc 1 depth 1", 0.0, "Osc 1"),
+    warp_mode("Osc 1 warp 2", "Osc 1"),
+    part("Osc 1 depth 2", 0.0, "Osc 1"),
+    ParamInfo::stepped("Osc 1 source", &WARP_SOURCES, 1).in_group("Osc 1"),
+    warp_mode("Osc 2 warp 1", "Osc 2"),
+    part("Osc 2 depth 1", 0.0, "Osc 2"),
+    warp_mode("Osc 2 warp 2", "Osc 2"),
+    part("Osc 2 depth 2", 0.0, "Osc 2"),
+    ParamInfo::stepped("Osc 2 source", &WARP_SOURCES, 0).in_group("Osc 2"),
+    warp_mode("Osc 3 warp 1", "Osc 3"),
+    part("Osc 3 depth 1", 0.0, "Osc 3"),
+    warp_mode("Osc 3 warp 2", "Osc 3"),
+    part("Osc 3 depth 2", 0.0, "Osc 3"),
+    ParamInfo::stepped("Osc 3 source", &WARP_SOURCES, 0).in_group("Osc 3"),
+    ParamInfo::linear("Unison curve", -1.0, 1.0, 0.0, Unit::None).in_group("Unison"),
+    part("Unison warp spread", 0.0, "Unison"),
+    part("Unison phase random", 0.0, "Unison"),
+    ParamInfo::linear("Noise pitch", -48.0, 48.0, 0.0, Unit::Semitones).in_group("Mixer"),
+    part("Noise key track", 0.0, "Mixer"),
+    ParamInfo::stepped("Sub octave", &["-1", "-2"], 0).in_group("Mixer"),
 ];
 
 /// The wave of an oscillator.
@@ -796,7 +899,7 @@ impl Wave {
     }
 
     /// Give the sample at phase `t` (cycles) for a phase `increment` and a `shape` from 0 to 1.
-    fn sample(self, t: f32, increment: f32, shape: f32, table: &Wavetable) -> f32 {
+    fn sample(self, t: f32, increment: f32, shape: f32, table: TableRef<'_>) -> f32 {
         match self {
             Self::Saw => 2.0 * t - 1.0 - poly_blep(t, increment),
             Self::Pulse => {
@@ -811,6 +914,19 @@ impl Wave {
             Self::Triangle => table_basic().sample(t, 1.0 / 3.0, increment),
             Self::Sine => approx::sin_cycles(t),
             Self::Table => table.sample(t, shape, increment),
+        }
+    }
+
+    /// Give the table and the position that the warps read for this wave:
+    /// the wave of the basic table that sounds most like it.
+    fn warp_table<'a>(self, table: TableRef<'a>, shape: f32) -> (TableRef<'a>, f32) {
+        let basic = TableRef::Builtin(table_basic());
+        match self {
+            Self::Table => (table, shape),
+            Self::Sine => (basic, 0.0),
+            Self::Triangle => (basic, 1.0 / 3.0),
+            Self::Saw => (basic, 2.0 / 3.0),
+            Self::Pulse => (basic, 1.0),
         }
     }
 }
@@ -996,6 +1112,12 @@ struct SynthVoice {
     ramps: [Ramp; AUDIO_TARGETS.len()],
     /// Tells if the next control block is the first one of the note: the ramps jump.
     fresh: bool,
+    /// The mono signal of each oscillator in the last frame, a source of the warps.
+    last_mono: [f32; OSCILLATORS],
+    /// The noise source of the warps.
+    warp_noise: Noise,
+    /// The read place in the noise loop, in samples.
+    noise_place: f32,
 }
 
 impl SynthVoice {
@@ -1075,6 +1197,8 @@ impl Values<'_> {
 #[derive(Debug, Clone, Copy, Default)]
 struct Copies {
     count: usize,
+    /// The place of each copy from -1 to 1, for the warp spread.
+    offset: [f32; MAX_UNISON],
     ratio: [f32; MAX_UNISON],
     weight: [f32; MAX_UNISON],
     left: [f32; MAX_UNISON],
@@ -1087,6 +1211,7 @@ impl Copies {
         let count = v.base[UNISON_VOICES] as usize + 1;
         let weight = unison_weights(count, v.get(UNISON_BLEND));
         let detune = v.get(UNISON_DETUNE);
+        let curve = v.base[UNISON_CURVE];
         let spread = v.get(UNISON_SPREAD);
         let pan = v.get(osc_param(osc, PAN));
         let level = v.get(osc_param(osc, LEVEL));
@@ -1101,7 +1226,13 @@ impl Copies {
             } else {
                 copy as f32 / (count - 1) as f32 * 2.0 - 1.0
             };
-            copies.ratio[copy] = approx::exp2(detune * offset / 1_200.0);
+            let shaped = if curve == 0.0 {
+                offset
+            } else {
+                offset.signum() * offset.abs().powf(approx::exp2(2.0 * curve))
+            };
+            copies.offset[copy] = offset;
+            copies.ratio[copy] = approx::exp2(detune * shaped / 1_200.0);
             let (l, r) = pan_gains(pan + spread * offset);
             copies.left[copy] = l * level * weight;
             copies.right[copy] = r * level * weight;
@@ -1135,6 +1266,10 @@ struct OscPlan {
     modulated: bool,
     /// Tells if the matrix modulates a setting of the unison copies: then each voice makes its own.
     own_copies: bool,
+    /// The modes of the two warps.
+    warps: [Warp; 2],
+    /// The source of the FM, AM and RM warps (see [`WARP_SOURCES`]).
+    source: usize,
 }
 
 impl OscPlan {
@@ -1144,13 +1279,15 @@ impl OscPlan {
             + base[osc_param(osc, FINE)] / 100.0;
         Self {
             wave: Wave::from_step(base[osc_param(osc, WAVE)]),
-            table: (base[osc_param(osc, TABLE)] as usize).min(wavetable::NAMES.len() - 1),
+            table: (base[osc_param(osc, TABLE)] as usize).min(TABLE_NAMES.len() - 1),
             shape: base[osc_param(osc, SHAPE)],
             ratio: approx::exp2(offset / 12.0),
             modulated: [SHAPE, SEMI, FINE]
                 .iter()
                 .any(|offset| matrix.modulates(osc_param(osc, *offset))),
             own_copies: Copies::modulated(osc, matrix),
+            warps: [WARP1_MODE, WARP2_MODE].map(|m| Warp::from_step(base[warp_param(osc, m)])),
+            source: (base[warp_param(osc, WARP_SOURCE)] as usize).min(WARP_SOURCES.len() - 1),
         }
     }
 }
@@ -1244,6 +1381,23 @@ struct Frame<'a> {
     follower: f32,
     /// The number of voices of the polyphony, for the voice source.
     voice_count: usize,
+    /// The user table of each oscillator.
+    banks: &'a [Option<Arc<WaveBank>>; OSCILLATORS],
+    /// The remap curve of each oscillator.
+    remaps: &'a [Remap; OSCILLATORS],
+    /// The loops of the noise oscillator.
+    noise_tables: &'static NoiseTables,
+}
+
+impl Frame<'_> {
+    /// Give the table with step `index` of [`TABLE_NAMES`] for oscillator `osc`.
+    fn table(&self, osc: usize, index: usize) -> TableRef<'_> {
+        match (index, &self.banks[osc]) {
+            (USER_TABLE, Some(bank)) => TableRef::User(bank),
+            (USER_TABLE, None) => TableRef::Builtin(&self.tables[0]),
+            (index, _) => TableRef::Builtin(&self.tables[index]),
+        }
+    }
 }
 
 /// The synth. See the module documentation.
@@ -1314,6 +1468,13 @@ pub struct Synth2 {
     chorus: Chorus,
     echo: Echo,
     reverb: Reverb,
+    /// The user table of each oscillator.
+    banks: [Option<Arc<WaveBank>>; OSCILLATORS],
+    /// The remap curve of each oscillator.
+    remaps: [Remap; OSCILLATORS],
+    /// The key of the [`WavePatch`]: 0 without one.
+    waves_key: u64,
+    noise_tables: &'static NoiseTables,
 }
 
 impl Synth2 {
@@ -1327,6 +1488,18 @@ impl Synth2 {
 
     /// Make a synth like [`Synth2::new`] with the routes and the modulators of `mods`.
     pub fn with_mods(sample_rate: f32, values: &[f32], mods: &ModPatch) -> Self {
+        Self::with_patch(sample_rate, values, mods, &WavePatch::default())
+    }
+
+    /// Make a synth like [`Synth2::with_mods`] with the user tables and the
+    /// remap curves of `waves`. The band-limited copies of a new table take
+    /// some time (see [`wavebank::bank`]): call it outside the audio thread.
+    pub fn with_patch(
+        sample_rate: f32,
+        values: &[f32],
+        mods: &ModPatch,
+        waves: &WavePatch,
+    ) -> Self {
         let ramps = Ramps::new(&PARAMS, values, sample_rate);
         let base: [f32; PARAM_COUNT] = std::array::from_fn(|i| ramps.target(i));
         let spans = std::array::from_fn(|i| {
@@ -1374,12 +1547,16 @@ impl Synth2 {
             kit: VoiceMods::default(),
             ramps: [Ramp::default(); AUDIO_TARGETS.len()],
             fresh: true,
+            last_mono: [0.0; OSCILLATORS],
+            warp_noise: Noise::new(1),
+            noise_place: 0.0,
         };
         let mut voices = [voice; VOICES];
         for (index, voice) in voices.iter_mut().enumerate() {
             voice.index = index as u8;
             let seed = 0x9e37_79b9_u32.wrapping_mul(index as u32 + 1);
             voice.noise = Noise::new(seed);
+            voice.warp_noise = Noise::new(seed.rotate_left(16) ^ 0x5bd1_e995);
             voice.lfos = [Lfo::new(0.0, seed ^ 0x55), Lfo::new(0.0, seed ^ 0xaa)];
         }
         let fx = |params: &[ParamInfo], changes: &[(usize, f32)]| {
@@ -1439,6 +1616,13 @@ impl Synth2 {
             voices_idle: false,
             live: 0,
             quiet_frames: 0,
+            banks: waves
+                .tables
+                .each_ref()
+                .map(|table| table.as_deref().map(wavebank::bank)),
+            remaps: waves.remaps.each_ref().map(|points| Remap::new(points)),
+            waves_key: waves.key(),
+            noise_tables: noise::tables(),
         };
         for index in DRIVE_ON..=REVERB_MIX {
             synth.update_effect(index);
@@ -1531,6 +1715,7 @@ impl Synth2 {
         let p = |i: usize| self.ramps.target(i);
         let glide_time = p(GLIDE_TIME);
         let retrigger = [p(LFO1 + LFO_MODE) == 0.0, p(LFO2 + LFO_MODE) == 0.0];
+        let phase_random = p(UNISON_PHASE);
         let rate = self.sample_rate;
         let voice = &mut self.voices[index];
         let note = f32::from(voice.state.note);
@@ -1555,8 +1740,24 @@ impl Synth2 {
             .set_target_in(self.note_bend[usize::from(voice.state.note)], 0);
         voice.age = 0;
         voice.random = random;
+        voice.noise_place = (0.5 + 0.5 * random) * (noise::LENGTH - 1) as f32;
         voice.countdown = 0;
         self.last_note = Some(note);
+        if phase_random > 0.0 {
+            self.random_phases(index, phase_random);
+        }
+    }
+
+    /// Move the phase of each unison copy of voice `index` by a random part
+    /// of a cycle, up to `amount` (0 to 1) of a cycle.
+    fn random_phases(&mut self, index: usize, amount: f32) {
+        for osc in 0..OSCILLATORS {
+            for copy in 0..MAX_UNISON {
+                let shift = amount * (0.5 + 0.5 * self.next_random());
+                let phase = &mut self.voices[index].phases[osc][copy];
+                *phase = (*phase + shift).fract();
+            }
+        }
     }
 
     /// Give the pitch to glide from for a new note, or `None` for no glide.
@@ -1782,7 +1983,34 @@ struct OscControl {
     table: usize,
     shape: f32,
     copies: Copies,
+    warp: OscWarp,
 }
+
+/// The warps of one oscillator of a voice for one control block.
+#[derive(Debug, Clone, Copy, Default)]
+struct OscWarp {
+    modes: [Warp; 2],
+    amounts: [f32; 2],
+    /// The source of the FM, AM and RM warps (see [`WARP_SOURCES`]).
+    source: usize,
+    /// Tells if a warp has an amount above 0: then the oscillator runs through the warps.
+    on: bool,
+}
+
+impl OscWarp {
+    /// Tell if a warp with an amount above 0 reads the source.
+    fn reads_source(&self) -> bool {
+        self.on
+            && self
+                .modes
+                .iter()
+                .zip(self.amounts)
+                .any(|(mode, amount)| mode.uses_source() && amount > 0.0)
+    }
+}
+
+/// The phase increment that the FM warp takes for a noise source.
+const NOISE_INCREMENT: f32 = 0.25;
 
 /// The settings of a voice for one control block of [`CONTROL_FRAMES`] frames:
 /// the matrix, the LFOs, the filter envelope and the pitch run once for each block.
@@ -1810,6 +2038,12 @@ struct VoiceControl {
     /// The change of the phase increments for each frame: a glide or a bend
     /// moves the pitch smoothly inside the block. 1 for a pitch that stays.
     pitch_ramp: f32,
+    /// The spread of the warp amounts over the unison copies.
+    warp_spread: f32,
+    /// The frequency of the sub oscillator against oscillator 1.
+    sub_ratio: f32,
+    /// The step of the read place of a noise loop for each frame, in samples.
+    noise_step: f32,
 }
 
 impl SynthVoice {
@@ -1843,6 +2077,8 @@ impl SynthVoice {
         let (mut left, mut right) = (0.0, 0.0);
         let mut osc1_mono = 0.0;
         let mut osc2_mono = 0.0;
+        let mut monos = [0.0; OSCILLATORS];
+        let mut noise_source = None;
         let mut wrapped = [None::<f32>; MAX_UNISON];
         for (osc, o) in ctl.oscs.iter().enumerate() {
             if !o.needed {
@@ -1853,66 +2089,107 @@ impl SynthVoice {
             } else {
                 0.0
             };
-            let phases = &mut self.phases[osc];
-            let increments = &self.increments[osc];
-            let copies = &o.copies;
-            let (mono, l, r) = if phase_shift == 0.0 && !ctl.sync {
-                // The common case: a loop for each wave without the checks of FM and sync.
-                match o.wave {
-                    Wave::Saw => run_copies(phases, increments, copies, |t, i| {
-                        2.0 * t - 1.0 - poly_blep(t, i)
-                    }),
-                    Wave::Sine => {
-                        run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t))
-                    }
-                    wave => {
-                        let table = &frame.tables[o.table];
-                        run_copies(phases, increments, copies, |t, i| {
-                            wave.sample(t, i, o.shape, table)
-                        })
-                    }
+            let modulation = CopyMod {
+                osc,
+                shift: phase_shift,
+                sync: ctl.sync,
+            };
+            let (mono, l, r) = if o.warp.on {
+                // The source of this frame for an oscillator before this one, else of the last frame.
+                let (source, source_increment) = match o.warp.source {
+                    warp::NOISE_SOURCE => (
+                        *noise_source.get_or_insert_with(|| self.warp_noise.white()),
+                        NOISE_INCREMENT,
+                    ),
+                    j if j < osc => (monos[j], self.increments[j][0]),
+                    j => (self.last_mono[j], self.increments[j][0]),
+                };
+                let (table, position) = o.wave.warp_table(frame.table(osc, o.table), o.shape);
+                let settings = WarpFrame {
+                    position,
+                    modes: o.warp.modes,
+                    remap: &frame.remaps[osc],
+                    source,
+                    source_increment,
+                    amounts: o.warp.amounts,
+                    spread: ctl.warp_spread,
+                };
+                let (phases, increments) = (&mut self.phases[osc], &self.increments[osc]);
+                let copies = &o.copies;
+                // One loop for each kind of table: the reads need no switch.
+                match table {
+                    TableRef::User(bank) => run_warped(
+                        bank,
+                        &settings,
+                        modulation,
+                        phases,
+                        increments,
+                        copies,
+                        &mut wrapped,
+                    ),
+                    TableRef::Builtin(table) => run_warped(
+                        table,
+                        &settings,
+                        modulation,
+                        phases,
+                        increments,
+                        copies,
+                        &mut wrapped,
+                    ),
+                    TableRef::Raw(table) => run_warped(
+                        table,
+                        &settings,
+                        modulation,
+                        phases,
+                        increments,
+                        copies,
+                        &mut wrapped,
+                    ),
                 }
             } else {
-                run_copies_with_mod(
-                    CopyMod {
-                        osc,
-                        shift: phase_shift,
-                        sync: ctl.sync,
-                        wave: o.wave,
-                        shape: o.shape,
-                        table: &frame.tables[o.table],
-                    },
-                    phases,
-                    increments,
-                    copies,
+                run_plain(
+                    frame,
+                    osc,
+                    o,
+                    modulation,
+                    &mut self.phases[osc],
+                    &self.increments[osc],
                     &mut wrapped,
                 )
             };
             left += l;
             right += r;
+            monos[osc] = mono;
             if osc == 0 {
                 osc1_mono = mono;
             } else if osc == 1 {
                 osc2_mono = mono;
             }
         }
+        self.last_mono = monos;
         let mut center = ring * osc1_mono * osc2_mono;
         if ctl.sub > 0.0 {
-            let increment = ctl.osc1_increment * 0.5;
+            let increment = ctl.osc1_increment * ctl.sub_ratio;
             let t = self.sub_phase;
-            let value = if base[SUB_WAVE] > 0.0 {
-                Wave::Pulse.sample(t, increment, 0.0, &frame.tables[0])
-            } else {
-                approx::sin_cycles(t)
+            let basic = TableRef::Builtin(&frame.tables[0]);
+            let value = match base[SUB_WAVE] as usize {
+                0 => approx::sin_cycles(t),
+                1 => Wave::Pulse.sample(t, increment, 0.0, basic),
+                2 => Wave::Triangle.sample(t, increment, 0.0, basic),
+                _ => Wave::Saw.sample(t, increment, 0.0, basic),
             };
             self.sub_phase = (t + increment).fract();
             center += value * ctl.sub;
         }
         if ctl.noise > 0.0 {
-            let value = if base[NOISE_TYPE] > 0.0 {
-                self.noise.pink()
-            } else {
-                self.noise.white()
+            let value = match base[NOISE_TYPE] as usize {
+                0 => self.noise.white(),
+                1 => self.noise.pink(),
+                kind => noise_loop(
+                    &mut self.noise_place,
+                    &frame.noise_tables[kind - noise::GENERATED],
+                    ctl.noise_step,
+                ),
             };
             center += value * ctl.noise;
         }
@@ -2083,13 +2360,22 @@ impl SynthVoice {
         let fm_on = fm > 0.0 || matrix.modulates_audio(FM);
         let ring_on = ring > 0.0 || matrix.modulates_audio(RING);
         let mut osc1_increment = 0.0;
+        let warps: [OscWarp; OSCILLATORS] = std::array::from_fn(|osc| osc_warp(osc, frame, &v));
+        let mut sources = [false; OSCILLATORS];
+        for warp in warps.iter().filter(|w| w.reads_source()) {
+            if let Some(source) = sources.get_mut(warp.source) {
+                *source = true;
+            }
+        }
         for osc in 0..OSCILLATORS {
             let level = v.get(osc_param(osc, LEVEL));
             let needed = level > 0.0
                 || (osc == 0 && (sync || fm_on || ring_on || sub > 0.0))
-                || (osc == 1 && ring_on);
+                || (osc == 1 && ring_on)
+                || sources[osc];
             let control = &mut self.block.oscs[osc];
             control.needed = needed;
+            control.warp = warps[osc];
             if !needed {
                 continue;
             }
@@ -2195,6 +2481,18 @@ impl SynthVoice {
         control.amp_velocity = velocity_scale(base[AMP_ENV + VELOCITY], velocity);
         control.amp_level = v.get(AMP_LEVEL);
         control.amp_scale = control.amp_velocity * control.amp_level;
+        control.warp_spread = if warps.iter().any(|w| w.on) {
+            v.get(UNISON_WARP_SPREAD)
+        } else {
+            0.0
+        };
+        control.sub_ratio = if base[SUB_OCTAVE] >= 1.0 { 0.25 } else { 0.5 };
+        control.noise_step = if base[NOISE_TYPE] as usize >= noise::GENERATED {
+            let semitones = v.get(NOISE_PITCH) + base[NOISE_KEY_TRACK] * (pitch - 60.0);
+            noise::TABLE_RATE / frame.rate * approx::exp2(semitones / 12.0)
+        } else {
+            0.0
+        };
     }
 
     /// Set the ramps of the audio-rate targets to the modulation of this block.
@@ -2248,6 +2546,143 @@ impl SynthVoice {
     }
 }
 
+/// Run the unison copies of oscillator `osc` without warps for one frame.
+/// Give the sum with the blend weights, the left and the right sum.
+#[inline(always)]
+fn run_plain(
+    frame: &Frame<'_>,
+    osc: usize,
+    o: &OscControl,
+    modulation: CopyMod,
+    phases: &mut [f32; MAX_UNISON],
+    increments: &[f32; MAX_UNISON],
+    wrapped: &mut [Option<f32>; MAX_UNISON],
+) -> (f32, f32, f32) {
+    let copies = &o.copies;
+    if modulation.shift == 0.0 && !modulation.sync {
+        // The common case: a loop for each wave without the checks of FM and sync.
+        match o.wave {
+            Wave::Saw => run_copies(phases, increments, copies, |t, i| {
+                2.0 * t - 1.0 - poly_blep(t, i)
+            }),
+            Wave::Sine => run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t)),
+            // One loop for each kind of table: the reads need no switch.
+            Wave::Table => match frame.table(osc, o.table) {
+                TableRef::User(bank) => run_copies(phases, increments, copies, |t, i| {
+                    bank.sample(t, o.shape, i)
+                }),
+                TableRef::Builtin(table) => run_copies(phases, increments, copies, |t, i| {
+                    table.sample(t, o.shape, i)
+                }),
+                table @ TableRef::Raw(_) => run_copies(phases, increments, copies, |t, i| {
+                    o.wave.sample(t, i, o.shape, table)
+                }),
+            },
+            // Pulse and triangle read no user table.
+            wave => {
+                let table = TableRef::Builtin(&frame.tables[0]);
+                run_copies(phases, increments, copies, |t, i| {
+                    wave.sample(t, i, o.shape, table)
+                })
+            }
+        }
+    } else {
+        let table = frame.table(osc, o.table);
+        run_copies_with_mod(
+            modulation,
+            phases,
+            increments,
+            copies,
+            wrapped,
+            |_, t, i| o.wave.sample(t, i, o.shape, table),
+        )
+    }
+}
+
+/// The warps of one oscillator of a voice for one frame, without the table.
+struct WarpFrame<'a> {
+    position: f32,
+    modes: [Warp; 2],
+    remap: &'a Remap,
+    source: f32,
+    source_increment: f32,
+    amounts: [f32; 2],
+    /// The spread of the amounts over the unison copies.
+    spread: f32,
+}
+
+/// Run the unison copies of one oscillator through its warps on `table`
+/// for one frame, with the FM and the hard sync of `modulation`.
+fn run_warped<T: WaveRead>(
+    table: &T,
+    settings: &WarpFrame<'_>,
+    modulation: CopyMod,
+    phases: &mut [f32; MAX_UNISON],
+    increments: &[f32; MAX_UNISON],
+    copies: &Copies,
+    wrapped: &mut [Option<f32>; MAX_UNISON],
+) -> (f32, f32, f32) {
+    let warper = Warper {
+        table,
+        position: settings.position,
+        modes: settings.modes,
+        remap: settings.remap,
+        source: settings.source,
+        source_increment: settings.source_increment,
+    };
+    let (amounts, spread) = (settings.amounts, settings.spread);
+    run_copies_with_mod(
+        modulation,
+        phases,
+        increments,
+        copies,
+        wrapped,
+        |copy, t, increment| {
+            let amounts = if spread == 0.0 {
+                amounts
+            } else {
+                let offset = 0.5 * spread * copies.offset[copy];
+                amounts.map(|a| (a + offset).clamp(0.0, 1.0))
+            };
+            warper.sample(t, increment, amounts)
+        },
+    )
+}
+
+/// Give the next sample of a noise loop at `place` and move the place by `step` samples.
+fn noise_loop(place: &mut f32, table: &[f32], step: f32) -> f32 {
+    let index = (*place as usize).min(noise::LENGTH - 1);
+    let t = *place - index as f32;
+    let a = table[index];
+    let b = table[(index + 1) % noise::LENGTH];
+    let next = *place + step;
+    *place = if next >= noise::LENGTH as f32 {
+        next - noise::LENGTH as f32
+    } else {
+        next
+    };
+    a + (b - a) * t
+}
+
+/// Give the warps of oscillator `osc` for one control block with the values of `v`.
+fn osc_warp(osc: usize, frame: &Frame<'_>, v: &Values<'_>) -> OscWarp {
+    let plan = &frame.oscs[osc];
+    if plan.warps == [Warp::Off; 2] {
+        return OscWarp::default();
+    }
+    let amounts = [WARP1_AMOUNT, WARP2_AMOUNT].map(|offset| v.get(warp_param(osc, offset)));
+    OscWarp {
+        modes: plan.warps,
+        amounts,
+        source: plan.source,
+        on: plan
+            .warps
+            .iter()
+            .zip(amounts)
+            .any(|(mode, amount)| *mode != Warp::Off && amount > 0.0),
+    }
+}
+
 /// Give the level of `env` now and move it `frames` frames.
 fn advance(env: &mut Adsr, frames: u32) -> f32 {
     let level = env.next_level();
@@ -2280,26 +2715,26 @@ fn run_copies(
 }
 
 /// The settings of [`run_copies_with_mod`].
-struct CopyMod<'a> {
+#[derive(Debug, Clone, Copy)]
+struct CopyMod {
     osc: usize,
     /// The phase shift of the FM in cycles.
     shift: f32,
     sync: bool,
-    wave: Wave,
-    shape: f32,
-    table: &'a Wavetable,
 }
 
 /// Run the unison copies of one oscillator for one frame like [`run_copies`],
-/// with FM and hard sync. Oscillator 1 writes the place of each phase wrap
-/// into `wrapped` (as a part of the frame), oscillator 2 restarts there.
+/// with FM and hard sync and the wave function `sample(copy, phase, increment)`.
+/// Oscillator 1 writes the place of each phase wrap into `wrapped` (as a
+/// part of the frame), oscillator 2 restarts there.
 #[inline(never)]
 fn run_copies_with_mod(
-    m: CopyMod<'_>,
+    m: CopyMod,
     phases: &mut [f32; MAX_UNISON],
     increments: &[f32; MAX_UNISON],
     copies: &Copies,
     wrapped: &mut [Option<f32>; MAX_UNISON],
+    sample: impl Fn(usize, f32, f32) -> f32,
 ) -> (f32, f32, f32) {
     let mut sums = (0.0, 0.0, 0.0);
     for copy in 0..copies.count.min(MAX_UNISON) {
@@ -2310,7 +2745,7 @@ fn run_copies_with_mod(
         } else {
             (*phase + m.shift).rem_euclid(1.0)
         };
-        let sample = m.wave.sample(t, increment, m.shape, m.table);
+        let sample = sample(copy, t, increment);
         *phase += increment;
         if *phase >= 1.0 {
             *phase -= 1.0;
@@ -2541,6 +2976,9 @@ impl Instrument for Synth2 {
             release_velocity: &self.release_velocity,
             follower: self.follower.level(),
             voice_count: self.voice_count,
+            banks: &self.banks,
+            remaps: &self.remaps,
+            noise_tables: self.noise_tables,
         };
         let (mut left, mut right) = (0.0, 0.0);
         let mut live = 0;
@@ -2655,6 +3093,12 @@ impl Device for Synth2 {
         self.echo.reset();
         self.reverb.reset();
     }
+
+    /// The key of the user tables and the remap curves: a graph swap keeps
+    /// the running synth only for the same tables.
+    fn instance_key(&self) -> u64 {
+        self.waves_key
+    }
 }
 
 /// Give the parameter values of synth version 2 with the sound of a classic synth
@@ -2722,10 +3166,14 @@ pub fn classic_param_map(classic: usize) -> Option<usize> {
 }
 
 mod display;
+pub mod noise;
+pub mod warp;
 pub use display::{
     Modulation, filter_response_db, free_slot, lfo_cycle_hz, lfo_value, modulations, target_step,
-    wave_cycle,
+    wave_cycle, wave_cycle_with,
 };
+use noise::NoiseTables;
+use warp::{Remap, TableRef, Warp, Warper, WaveRead};
 
 #[cfg(test)]
 mod tests;

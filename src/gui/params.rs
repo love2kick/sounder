@@ -975,6 +975,7 @@ fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: usize) -> bo
 /// - `<x> time` or `<x> rate` while `<x> sync` follows the tempo (not step 0).
 /// - A detune while `Unison` is 1 voice.
 /// - `<x> …` while `<x> mode` is `Off`.
+/// - `<x> depth <n>` while `<x> warp <n>` is `Off` (a warp of Synth v2).
 /// - `Osc 2 …` while `Oscillators` is `Single`.
 pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     let name = infos[index].name.to_ascii_lowercase();
@@ -1025,6 +1026,13 @@ pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
         {
             return true;
         }
+    }
+    if name.contains(" depth ")
+        && let Some((warp, value)) = find(&name.replace(" depth ", " warp "))
+        && warp.steps.first() == Some(&"Off")
+        && value < 0.5
+    {
+        return true;
     }
     if name.starts_with("osc 2")
         && let Some((oscillators, value)) = find("oscillators")

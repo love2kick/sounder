@@ -10,3 +10,4 @@ pub mod realtime;
 pub mod record;
 mod resample;
 pub mod surface;
+pub mod wavetable;

@@ -72,6 +72,7 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
         pad_chains: Vec::new(),
         zones: Vec::new(),
         mods: Default::default(),
+        waves: Default::default(),
     }
 }
 
@@ -84,6 +85,7 @@ pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainIns
         id: None,
         sample: None,
         mods: Default::default(),
+        waves: Default::default(),
     }
 }
 

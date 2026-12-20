@@ -1985,6 +1985,59 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-027 Wavetables and warps of Synth v2
+
+Source: phase 105 (part 1).
+
+Done by: automatic in part. `a_sweep_to_10_khz_has_no_aliasing_above_minus_90_db`,
+`smooth_warps_keep_the_band_limit_and_corners_get_corrections`,
+`frames_of_each_size_import`, `a_sample_is_cut_into_frames_at_its_pitch`,
+`reads_samples_and_the_clm_size`, `a_wav_file_becomes_the_table_of_an_oscillator_with_undo`,
+`an_audio_clip_becomes_a_table_cut_at_its_pitch`, `a_route_sweeps_the_position_and_a_warp_amount`,
+`the_wave_page_shows_the_tables_and_the_warps` and the preset null test check the sound
+and the data. A person listens and checks the old projects.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2. Open the "Wave" page. Click "Import…" above
+   oscillator 1 and select a WAV wavetable (frames of 2048 samples, or a file of
+   Serum with a `clm` chunk).
+3. Play a held chord in the middle of the keyboard. Drag the "Shape" knob of
+   oscillator 1 from 0 % to 100 %.
+4. Drag the chip "LFO 1" onto "Shape" of oscillator 1. Play the chord.
+5. Set "Warp 1" to "Bend +" and "Depth 1" to 50 %. Then set "Warp 2" to
+   "Spectral LP" with 30 %. Play notes from C1 to C7.
+6. Set "Warp 1" to "FM", "Source" to "Osc 2", "Depth 1" to 40 %. Set the level of
+   oscillator 2 to 0 %.
+7. On the Mix page set "Unison voices" to 16, "Warp spread" to 100 %, "Phase random"
+   to 100 %. Play single notes.
+8. Set "Noise type" to "Wind", "Noise level" to 50 %, "Noise key track" to 100 %.
+   Play C2 and C5. Set "Sub wave" to "Saw" and "Sub octave" to "-2".
+9. Import an audio clip (a sung note or a bass note) into an audio track. On the
+   Wave page of the synth click "Clip" above oscillator 2 and select the clip.
+10. Press Ctrl+Z, then Ctrl+Shift+Z. Save the project, close it, open it again.
+11. Save the sound as a user preset. Load it on a new Synth v2 track.
+12. Ask an agent (MCP `console`) for `wavetable N 3 import "<path>" cut=32`.
+
+Expected:
+- Step 1: the songs sound as before phase 105.
+- Step 2: the row shows the file name and the frames. The picture shows the first
+  frame. The table step shows "User".
+- Step 3: the sound and the picture move through the frames without clicks.
+- Step 4: the timbre moves with the LFO.
+- Step 5: the warps change the sound. No metallic tones that go down when the
+  note goes up (no aliasing), also on the high notes.
+- Step 6: oscillator 1 sounds like FM, although oscillator 2 has level 0.
+- Step 7: a wide, thick sound. Each note starts in another way.
+- Step 8: the wind noise goes up three octaves with the key. A deep saw sub.
+- Step 9: oscillator 2 sounds like the clip, with 64 frames.
+- Step 10: undo removes the table, redo puts it back. The tables are the same after
+  the load.
+- Step 11: the new track has the same tables and warps.
+- Step 12: the agent gets the table list with 32 frames on oscillator 3.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

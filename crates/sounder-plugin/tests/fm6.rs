@@ -39,6 +39,7 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         pad_chains: Vec::new(),
         zones: Vec::new(),
         mods: Default::default(),
+        waves: Default::default(),
     }
 }
 

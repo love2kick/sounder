@@ -1075,6 +1075,53 @@ fn device_panel_shows_the_impulse_and_the_measure() {
     assert!(!rects_of(&harness, "Measure").is_empty());
 }
 
+/// W-035: the Wave page of Synth v2 shows the user table and the warps of
+/// each oscillator in the panel of the default height, with no text over text.
+#[test]
+fn the_wave_page_shows_the_tables_and_the_warps() {
+    use sounder_core::wave::{FRAME_SIZE, TableData};
+
+    use crate::controller::mods::ModOwner;
+    use crate::controller::{InstrumentChoice, NewTrack};
+    let mut harness = window();
+    let track = {
+        let controller = harness.state_mut().controller.as_mut().unwrap();
+        let track = controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
+                None,
+            )
+            .unwrap();
+        let samples = (0..2 * FRAME_SIZE)
+            .map(|n| (n as f32 * 0.01).sin())
+            .collect();
+        let table = TableData::new("Glass", samples).unwrap();
+        controller
+            .set_wavetable(ModOwner::Track(track), 0, Some(table))
+            .unwrap();
+        track
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    synth_panel::set_page(&harness.ctx, track, 9);
+    frames(&mut harness, 4);
+    assert_eq!(rects_of(&harness, "Import…").len(), 3);
+    assert!(shows_text(&harness, "Glass · 2 frames"));
+    assert!(shows_text(&harness, "No user table"));
+    let depth = rects_of(&harness, "Depth 2");
+    assert_eq!(depth.len(), 3);
+    // The last row of knobs fits in the window.
+    assert!(
+        depth.iter().all(|rect| rect.bottom() < SIZE.y - 30.0),
+        "{depth:?}"
+    );
+    let panel = Rect::from_min_max(egui::pos2(0.0, SIZE.y * 0.4), SIZE.to_pos2());
+    assert_eq!(overlaps(&texts_in(&harness, panel)), []);
+}
+
 /// Quick win of the v5.4 review: `ui_find` also finds the texts of plain labels.
 #[test]
 fn agent_window_tools_find_plain_labels() {

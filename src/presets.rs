@@ -76,6 +76,39 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
         .into_bytes()
 }
 
+/// The first word of the state line of the wavetables of a Synth v2 preset.
+pub const WAVES_WORD: &str = "waves";
+
+/// The version of the wavetable line. A load ignores a line of another version.
+pub const WAVES_VERSION: u32 = 1;
+
+/// Give the state line of the wavetables and the remap curves `waves` with
+/// its line end, or an empty text for an empty patch. The samples are Base64
+/// text in the RON line.
+pub fn encode_waves(waves: &sounder_core::wave::WavePatch) -> String {
+    if waves.is_empty() {
+        return String::new();
+    }
+    // A patch has only names, Base64 text and numbers: the RON text does not fail.
+    let text = ron::to_string(waves).unwrap_or_default();
+    format!("{WAVES_WORD} {WAVES_VERSION} {text}\n")
+}
+
+/// Read the wavetable line of a state text. A state without a line, with a
+/// line of another version or with a bad line gives an empty patch.
+pub fn decode_waves(state: &str) -> sounder_core::wave::WavePatch {
+    state
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
+            let (version, text) = rest.split_once(' ')?;
+            (version.parse() == Ok(WAVES_VERSION)).then_some(text)
+        })
+        .and_then(|text| ron::from_str::<sounder_core::wave::WavePatch>(text).ok())
+        .map(sounder_core::wave::WavePatch::normalized)
+        .unwrap_or_default()
+}
+
 /// Read the state text of a built-in device into a full list of values.
 ///
 /// A parameter that the text does not name gets its default value, so a
@@ -89,9 +122,13 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
 pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, String> {
     let text = std::str::from_utf8(state).map_err(|_| "The preset is not text.".to_owned())?;
     let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
-    // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]).
-    let values_only =
-        |line: &&str| !line.is_empty() && !line.starts_with(sounder_synths::kit::KIT_WORD);
+    // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]),
+    // the wavetable line has the tables (see [`encode_waves`]).
+    let values_only = |line: &&str| {
+        !line.is_empty()
+            && !line.starts_with(sounder_synths::kit::KIT_WORD)
+            && !line.starts_with(WAVES_WORD)
+    };
     for line in text.lines().map(str::trim).filter(values_only) {
         let (name, value) = line
             .rsplit_once('=')

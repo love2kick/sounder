@@ -264,6 +264,7 @@ fn isolated_instrument_takes_the_audio_input_of_its_track() {
         pad_chains: Vec::new(),
         zones: Vec::new(),
         mods: Default::default(),
+        waves: Default::default(),
     };
     let owner = Owner::Instrument(TrackId(1));
     let mut instrument = host.instrument(TrackId(1), &model, RATE);

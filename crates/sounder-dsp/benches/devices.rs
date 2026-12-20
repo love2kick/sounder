@@ -200,6 +200,68 @@ fn synth2_voices(c: &mut Criterion) {
         synth.note_on(pitch, 100);
     }
     bench_device(c, "synth2 32 voices unison 4 full kit", Box::new(synth));
+    synth2_unison_16(c);
+}
+
+/// The synth version 2 with 32 voices and 16 unison copies: the default
+/// sound, a user table on oscillators 1 and 2, then two warps on
+/// oscillator 1 (Bend + and Spectral LP) and a warp spread.
+fn synth2_unison_16(c: &mut Criterion) {
+    use synth2::{
+        POLYPHONY, SHAPE, TABLE, UNISON_VOICES, UNISON_WARP_SPREAD, USER_TABLE, WARP1_AMOUNT,
+        WARP1_MODE, WARP2_AMOUNT, WARP2_MODE, WAVE, osc_param, warp_param,
+    };
+    let mut values = defaults(&synth2::PARAMS);
+    values[POLYPHONY] = 8.0;
+    values[UNISON_VOICES] = 15.0;
+    let start = |values: &[f32], waves: &sounder_core::wave::WavePatch| {
+        let mods = sounder_modkit::ModPatch::default();
+        let mut synth = Synth2::with_patch(RATE, values, &mods, waves);
+        for pitch in 40..72 {
+            synth.note_on(pitch, 100);
+        }
+        Box::new(synth)
+    };
+    let none = sounder_core::wave::WavePatch::default();
+    bench_device(c, "synth2 32 voices unison 16", start(&values, &none));
+    for osc in 0..2 {
+        values[osc_param(osc, WAVE)] = 4.0;
+        values[osc_param(osc, TABLE)] = USER_TABLE as f32;
+        values[osc_param(osc, SHAPE)] = 0.4;
+    }
+    bench_device(
+        c,
+        "synth2 32 voices unison 16 table",
+        start(&values, &bench_table()),
+    );
+    values[warp_param(0, WARP1_MODE)] = 2.0;
+    values[warp_param(0, WARP1_AMOUNT)] = 0.5;
+    values[warp_param(0, WARP2_MODE)] = 15.0;
+    values[warp_param(0, WARP2_AMOUNT)] = 0.3;
+    values[UNISON_WARP_SPREAD] = 0.5;
+    bench_device(
+        c,
+        "synth2 32 voices unison 16 table warps",
+        start(&values, &bench_table()),
+    );
+}
+
+/// A user table of 64 frames from a sine to a bright wave, on oscillators 1 and 2.
+fn bench_table() -> sounder_core::wave::WavePatch {
+    use sounder_core::wave::{FRAME_SIZE, TableData, WavePatch};
+    let samples = (0..64 * FRAME_SIZE)
+        .map(|n| {
+            let (frame, x) = (n / FRAME_SIZE, (n % FRAME_SIZE) as f32 / FRAME_SIZE as f32);
+            (1..=1 + frame * 4)
+                .map(|h| (std::f32::consts::TAU * h as f32 * x).sin() / h as f32)
+                .sum::<f32>()
+        })
+        .collect();
+    let table = TableData::new("Bench", samples).map(std::sync::Arc::new);
+    WavePatch {
+        tables: [table.clone(), table, None],
+        ..WavePatch::default()
+    }
 }
 
 /// The Mod kit patch of the synth benchmark.
