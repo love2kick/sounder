@@ -45,6 +45,35 @@ pub enum DetailTab {
     Clip,
 }
 
+/// A tab of the view tab bar at the top of the central area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ViewTab {
+    /// The Session view.
+    Session,
+    /// The Arrangement view.
+    Arrangement,
+    /// The mixer.
+    Mixer,
+    /// The clip editor of a timeline clip.
+    TimelineClip(sounder_model::ClipId),
+    /// The clip editor of a slot clip (track, scene index).
+    SlotClip(sounder_model::TrackId, usize),
+    /// The device chain of a channel.
+    Devices(sounder_model::ChannelTarget),
+    /// The agent panel.
+    Agent,
+}
+
+impl ViewTab {
+    /// The three main views. They are always open.
+    pub const MAIN: [ViewTab; 3] = [ViewTab::Session, ViewTab::Arrangement, ViewTab::Mixer];
+
+    /// Tell if the tab is one of the three main views, which have no close mark.
+    pub fn is_main(self) -> bool {
+        Self::MAIN.contains(&self)
+    }
+}
+
 /// The frame rates of the window while the transport plays, in frames per second.
 pub const PLAY_FRAME_RATES: [u32; 3] = [60, 30, 20];
 
@@ -144,6 +173,12 @@ pub struct Settings {
     pub agent_paths: Vec<PathBuf>,
     /// The control surfaces (Settings → Controllers).
     pub surfaces: Vec<SurfaceSetting>,
+    /// The open tabs of the view tab bar in their order. Empty gives the
+    /// three main views.
+    pub view_tabs: Vec<ViewTab>,
+    /// The project file of the clip, device and agent tabs in `view_tabs`.
+    /// Another project at the start opens only the main tabs.
+    pub view_tabs_project: Option<PathBuf>,
 }
 
 /// The protocol of a control surface in the settings file.
@@ -263,6 +298,8 @@ impl Default for Settings {
             agent_token: String::new(),
             agent_paths: Vec::new(),
             surfaces: Vec::new(),
+            view_tabs: Vec::new(),
+            view_tabs_project: None,
         }
     }
 }
@@ -448,6 +485,14 @@ mod tests {
             user_folders: vec!["/music/samples".into()],
             favorites: vec!["effect:eq".into()],
             recent: vec!["instrument:synth".into()],
+            view_tabs: vec![
+                ViewTab::Mixer,
+                ViewTab::Session,
+                ViewTab::SlotClip(sounder_model::TrackId(2), 1),
+                ViewTab::Arrangement,
+                ViewTab::Devices(sounder_model::ChannelTarget::Master),
+            ],
+            view_tabs_project: Some("/music/song.sounder".into()),
             ..Settings::default()
         };
         settings.save(&path).unwrap();

@@ -1186,12 +1186,19 @@ pub fn track_clip(project: &Project, track: TrackId, open: Option<ClipRef>) -> O
 /// detail area, or `None` if the editor shows no clip.
 pub fn title(controller: &Controller, state: &ClipEditorUi) -> Option<(TrackId, String)> {
     let clip = state.clip?;
+    Some((clip_track(controller, clip)?, clip_label(controller, clip)?))
+}
+
+/// Give the name of a clip, or the track and the place of a clip without a
+/// name. `None` if the clip does not exist.
+pub fn clip_label(controller: &Controller, clip: ClipRef) -> Option<String> {
     let track = clip_track(controller, clip)?;
-    let name = controller
-        .clip_name(clip)
-        .filter(|n| !n.is_empty())
-        .map_or_else(|| clip_title(controller, clip, track), str::to_owned);
-    Some((track, name))
+    Some(
+        controller
+            .clip_name(clip)
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| clip_title(controller, clip, track), str::to_owned),
+    )
 }
 
 /// Give the title of a clip: the track name and the scene, or the track name

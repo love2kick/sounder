@@ -134,7 +134,7 @@ impl HelpUi {
             .striped(true)
             .max_col_width(HELP_TEXT_WIDTH)
             .show(ui, |ui| {
-                for binding in shortcuts::GLOBAL {
+                for binding in shortcuts::listed() {
                     if !matches(&self.search, &[binding.keys, binding.text, GLOBAL]) {
                         continue;
                     }

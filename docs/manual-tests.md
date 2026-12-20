@@ -934,6 +934,49 @@ Result: date ____ · pass / fail · note ____
 
 ## K: Keyboard
 
+### W-034 View tabs like a web browser
+
+Source: phase 102.
+
+Done by: automatic in part (`a_click_on_each_main_tab_shows_its_view`,
+`ctrl_tab_cycles_the_tabs_and_ctrl_numbers_pick_one`, `a_clip_editor_tab_opens_and_closes`,
+`the_tab_order_survives_a_restart_of_the_window_layout`,
+`the_tab_menu_moves_and_closes_tabs_and_agent_tabs_have_the_mark`,
+`a_narrow_window_puts_the_last_tabs_into_the_overflow_menu`). A person checks the look
+and the feel.
+
+1. Open the demo project. Look at the tab bar at the top of the view.
+2. Click "Arrangement", then "Mixer". Press Ctrl+Tab three times, then Ctrl+Shift+Tab.
+   Press Ctrl+1, Ctrl+9 and Tab.
+3. In the Session view, right-click a clip and click "Open as a tab".
+4. Edit some notes in the tab. Look at the detail area at the bottom.
+5. Right-click the header of a track and click "Open the devices as a tab".
+6. Drag the device tab to the left of "Session". Right-click it and click "Move to the
+   right".
+7. Click in the browser search field and press Ctrl+W. Then click the clip tab and press
+   Ctrl+W. Middle-click the device tab.
+8. Open a clip tab again. Make the window narrow until "»" shows. Click "»".
+9. Close Sounder and start it again with the same project.
+
+Expected:
+- Step 1: "Session", "Arrangement" and "Mixer" have icons and round top corners. The
+  active tab has the color of the view and no line under it. "☰ Browser" and "?" are at
+  the right end.
+- Step 2: each click and key shows the view of the tab. Tab goes from Session to
+  Arrangement to Mixer.
+- Step 3: the tab "✎ <clip name>" with × opens and shows the clip editor in the large
+  area.
+- Step 4: the edits play. The detail area shows the devices and "The clip editor is in
+  its tab".
+- Step 5: the tab "<track name> devices" opens. The detail area shows the clip editor.
+- Step 6: the order changes during the drag and with the menu item.
+- Step 7: Ctrl+W in the search field closes no tab. The other Ctrl+W and the
+  middle-click close the tabs. The last main view shows again.
+- Step 8: the tabs get narrower, then "»" lists the tabs that do not fit.
+- Step 9: the tabs open in the same order. The Session view is active.
+
+Result: date ____ · pass / fail · note ____
+
 ### K-001 Computer keyboard piano
 
 Source: phases 7, 23.

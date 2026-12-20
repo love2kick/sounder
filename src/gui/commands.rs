@@ -11,6 +11,7 @@ use super::actions::{Action, EditAction, RoutingAction};
 use super::clip_editor::EditorCommand;
 use super::shortcuts::{self, Shortcut};
 use crate::controller::{ClipRef, Controller, RenderMode};
+use crate::settings::ViewTab;
 
 /// What a command does when the user runs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +93,12 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
             "Open the clip in the editor",
             "",
             Run::Action(Action::OpenEditor(clip)),
+        ));
+        list.push(Command::new(
+            "Clip",
+            "Open the clip editor as a tab",
+            "",
+            Run::Action(Action::OpenTab(super::tabs::clip_tab(clip))),
         ));
     }
     if let Some(clip) = clip
@@ -253,6 +260,12 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
         ),
         Command::new(
             "Track",
+            "Open the devices as a tab",
+            "",
+            Run::Action(Action::OpenTab(ViewTab::Devices(ChannelTarget::Track(id)))),
+        ),
+        Command::new(
+            "Track",
             "Duplicate the track",
             "",
             Run::Action(Action::DuplicateTrack(id)),
@@ -323,12 +336,27 @@ fn device_commands(device: Option<(ChannelTarget, DeviceId)>, list: &mut Vec<Com
     ]);
 }
 
-/// Give the commands of the global shortcuts. An action with two key
-/// combinations shows once.
+/// Give the commands of the global shortcuts and of the main views. An
+/// action with two key combinations shows once. The tab numbers give the
+/// main views by name instead: the order of the tabs can change.
 fn global_commands() -> Vec<Command> {
     let mut list: Vec<Command> = Vec::new();
+    for (name, tab) in [
+        ("Session view", ViewTab::Session),
+        ("Arrangement view", ViewTab::Arrangement),
+        ("Mixer view", ViewTab::Mixer),
+    ] {
+        list.push(Command::new(
+            "Global",
+            name,
+            "",
+            Run::Action(Action::OpenTab(tab)),
+        ));
+    }
     for binding in shortcuts::GLOBAL {
-        if list.iter().any(|c| c.run == Run::Shortcut(binding.action)) {
+        if list.iter().any(|c| c.run == Run::Shortcut(binding.action))
+            || matches!(binding.action, Shortcut::Tab(_))
+        {
             continue;
         }
         list.push(Command::new(

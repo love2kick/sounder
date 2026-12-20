@@ -113,10 +113,10 @@ The window has six parts:
 1. The transport bar at the top.
 2. The browser at the left, from the transport bar to the status bar:
    instruments, effects, plugins, presets, drum kits and samples. See
-   [Browser](#browser) below. "☰ Browser" at the top of the view (or
+   [Browser](#browser) below. "☰ Browser" at the right end of the tab bar (or
    Ctrl+Alt+B) shows or hides it.
-3. The view in the middle. "Session", "Arrangement" and "Mixer" at the top of
-   the view (or the Tab key) select it:
+3. The view in the middle, with a tab bar at the top. The tabs "Session",
+   "Arrangement" and "Mixer" select the view (see [View tabs](#view-tabs)):
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track, then the return tracks,
@@ -133,8 +133,10 @@ The window has six parts:
    right are the height buttons "S", "M" and "L" and the tabs.
 
    Click a tab, or press Shift+Tab to switch the tab (while the clip editor
-   has the keys, Tab and Shift+Tab select notes). Ctrl+4 shows "Clip",
-   Ctrl+5 shows "Devices". The button "✎ Notes" of the instrument box shows
+   has the keys, Tab and Shift+Tab select notes). Alt+4 shows "Clip",
+   Alt+5 shows "Devices". "Open as a tab" in the title row shows the clip
+   editor or the devices as a tab of the view (see [View tabs](#view-tabs)).
+   The button "✎ Notes" of the instrument box shows
    the notes of a clip of the track: the open clip, else the first clip.
    Drag the top edge of the area to make it higher or lower. A double-click
    on the top edge gives the normal height ("M"). Sounder keeps the height
@@ -249,6 +251,54 @@ Other actions:
   "Errors only" to see only the errors.
 - Click "History" in the status bar (or press Ctrl+H) to see the undo
   history. See [Undo history](#undo-history) below.
+
+### View tabs
+
+The tab bar at the top of the view works like the tabs of a web browser.
+The active tab has the color of the view under it. The other tabs are dim.
+The hover text of a tab shows its keys.
+
+- "Session", "Arrangement" and "Mixer" are always open. They have no close
+  mark.
+- You can open more tabs. A tab has a close mark (×):
+  - "✎ <clip name>": the clip editor of a clip. Right-click a clip in the
+    Session view or on the timeline and click "Open as a tab". Or click
+    "Open as a tab" in the title row of the detail area while it shows the
+    clip.
+  - "<track name> devices": the device chain of a track, a return track or
+    the master. Right-click a track header (or a return or master strip) and
+    click "Open the devices as a tab". Or click "Open as a tab" in the title
+    row of the detail area while it shows the devices.
+  - "Agent": the agent panel. Click "Open as a tab" in the agent panel.
+- While a clip tab is active, the detail area shows the devices. While a
+  device tab is active, the detail area shows the clip editor.
+- A clip tab follows the clip editor: open another clip and the tab shows
+  it. A device tab follows the channel menu in the same way.
+- A tab that an agent opened with the window tools has the violet agent
+  mark. The mark goes when you click the tab.
+- Drag a tab to change the order. Right-click a tab for "Close", "Close
+  other tabs", "Move to the left" and "Move to the right". A middle-click
+  closes a tab.
+- When the tabs do not fit, they get narrower. Then "»" at the right of the
+  tabs lists the tabs that do not fit.
+- "☰ Browser" and "?" are at the right end of the tab bar. "?" opens the
+  Help window at the keys of the active tab.
+- Sounder keeps the open tabs and their order in the settings with the
+  window layout, not in the project file. At the next start, the clip and
+  device tabs open again only for the same project. A new or opened project
+  closes them. A deleted clip or track closes its tab.
+
+| Keys                  | Function                                              |
+|-----------------------|-------------------------------------------------------|
+| Ctrl+Tab              | Go to the next tab.                                   |
+| Ctrl+Shift+Tab        | Go to the previous tab.                               |
+| Ctrl+1 to Ctrl+8      | Go to the tab with this number.                       |
+| Ctrl+9                | Go to the last tab.                                   |
+| Ctrl+W                | Close the active tab (not Session, Arrangement or Mixer). |
+| Tab                   | Go to the next main view: Session, Arrangement, Mixer. |
+
+A text field with the focus gets these keys first. While the clip editor has
+the keys, Tab selects the next note.
 
 ### Command palette
 
@@ -1373,7 +1423,7 @@ Keys (after a click in the editor, when no text field has the focus):
 | Delete, Backspace | Remove the selected notes.                                   |
 | Ctrl+A           | Select all notes.                                             |
 | Esc              | Clear the selection.                                          |
-| Tab, Shift+Tab   | Select the next or the previous note (in time, then in pitch). While the editor has the keys, Tab does not change the view. Use Ctrl+1 to Ctrl+5. |
+| Tab, Shift+Tab   | Select the next or the previous note (in time, then in pitch). While the editor has the keys, Tab does not change the view. Use Ctrl+1 to Ctrl+9, Ctrl+Tab, Alt+4 and Alt+5. |
 | Ctrl+C, Ctrl+V   | Copy the selected notes. Paste them at the insert position (the yellow line: the last click). |
 | Ctrl+D           | Put a copy of the selected notes after them.                  |
 | Up, Down         | Move the selected notes one semitone up or down. With Shift: one octave. |
@@ -3033,10 +3083,13 @@ the focus.
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
-| Tab            | Show the next view (the clip editor with the keys: the next note). |
+| Tab            | Show the next main view: Session, Arrangement, Mixer (the clip editor with the keys: the next note). |
 | Shift+Tab      | Switch the tab of the detail area: devices or clip (the clip editor with the keys: the previous note). |
-| Ctrl+1 to Ctrl+3 | Show the Session view, the Arrangement view, the Mixer. |
-| Ctrl+4, Ctrl+5 | Show the clip editor, the devices in the detail area. |
+| Ctrl+Tab, Ctrl+Shift+Tab | Go to the next or the previous view tab. |
+| Ctrl+1 to Ctrl+8 | Go to the view tab with this number. At the start, Ctrl+1 to Ctrl+3 show the Session view, the Arrangement view and the Mixer. |
+| Ctrl+9         | Go to the last view tab.                         |
+| Ctrl+W         | Close the active view tab (a clip, device or agent tab). |
+| Alt+4, Alt+5   | Show the clip editor, the devices in the detail area. |
 | Ctrl+Shift+K   | Turn the computer keyboard piano on or off.      |
 | Ctrl+Z         | Undo.                                            |
 | Ctrl+Shift+Z, Ctrl+Y | Redo.                                      |

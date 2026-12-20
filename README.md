@@ -191,7 +191,8 @@ The window saves its own content as a PNG file after the delay (default 3 s)
 and closes if `SOUNDER_SCREENSHOT_EXIT` is set. With unsaved changes the
 window asks for a save first. `SOUNDER_SCREENSHOT_EXIT=discard` closes without
 the question and loses the changes. `SOUNDER_VIEW=arrangement`
-(or `mixer`) selects the view at the start, and `SOUNDER_WINDOWS=mappings,history`
+(or `mixer`) selects the view at the start. `SOUNDER_VIEW=clip` with
+`SOUNDER_CLIP` opens that clip as a view tab. `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
 `messages`.

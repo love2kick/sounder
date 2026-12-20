@@ -6,7 +6,8 @@ A click on a drum pad plays it on any track. The step view has a header row, and
 Sounder uses about half the CPU for the audio and nothing for the window while the transport stops.
 The synths Sketch, Mono, Supernova, FM6 and Workstation are built in: no build step, always in the browser.
 Console lines in the command palette show their answer in a window.
-The clip editor is in the bottom area: the "Clip" tab next to "Devices" (Ctrl+4, Ctrl+5, Shift+Tab).
+The views are tabs like in a web browser. A clip editor, a device chain or the agent panel can open as a tab (Ctrl+Tab, Ctrl+1 to Ctrl+9, Ctrl+W).
+The clip editor is in the bottom area: the "Clip" tab next to "Devices" (Alt+4, Alt+5, Shift+Tab).
 The piano roll has an Auto grid, triplets, row zoom, line drags in the velocity lane and right-click menus.
 New MIDI tools: Transform and Generate menus, note chance and mute, the project scale, step input (Ctrl+Shift+E).
 A double-click on an empty slot or on a MIDI track row makes a clip. "Record ⏷" has all record options.

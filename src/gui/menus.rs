@@ -17,6 +17,7 @@ use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
 use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack, RenderMode};
 use crate::gui::info::Hint;
+use crate::settings::ViewTab;
 
 /// The track colors. A track without a color uses the color of its position.
 pub const TRACK_COLORS: [Color32; 12] = [
@@ -108,6 +109,12 @@ pub fn track_menu(
         });
     }
     freeze_items(ui, controller, track.id, actions);
+    open_tab_item(
+        ui,
+        "Open the devices as a tab",
+        ViewTab::Devices(ChannelTarget::Track(track.id)),
+        actions,
+    );
     ask_agent_item(ui, AskTarget::Track(track.id), actions);
     ui.separator();
     if ui.button("Delete the track").clicked() {
@@ -222,6 +229,19 @@ pub fn ask_agent_item(ui: &mut Ui, target: AskTarget, actions: &mut Vec<Action>)
     }
 }
 
+/// Show the "Open as a tab" item: the clip editor or the device chain in its
+/// own tab of the view tab bar.
+pub fn open_tab_item(ui: &mut Ui, text: &str, tab: ViewTab, actions: &mut Vec<Action>) {
+    if ui
+        .button(text)
+        .hint("Keep it open as its own tab next to Session, Arrangement and Mixer")
+        .clicked()
+    {
+        actions.push(Action::OpenTab(tab));
+        ui.close();
+    }
+}
+
 /// Show the menu of a return track (`Some`) or of the master (`None`).
 pub fn bus_menu(
     ui: &mut Ui,
@@ -241,6 +261,12 @@ pub fn bus_menu(
             actions,
         );
     });
+    open_tab_item(
+        ui,
+        "Open the devices as a tab",
+        ViewTab::Devices(target),
+        actions,
+    );
     ui.separator();
     if ui.button("Add return track").clicked() {
         actions.push(Action::AddReturn);

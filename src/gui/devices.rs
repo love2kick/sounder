@@ -728,6 +728,18 @@ fn channel_name(project: &Project, target: ChannelTarget) -> String {
     }
 }
 
+/// Give the name of a channel for its device tab: "Bass", "Reverb", "Master".
+pub fn channel_label(project: &Project, target: ChannelTarget) -> String {
+    match target {
+        ChannelTarget::Track(id) => project.track(id).map_or("", |t| t.name.as_str()).to_owned(),
+        ChannelTarget::Return(id) => project
+            .return_track(id)
+            .map_or("", |r| r.name.as_str())
+            .to_owned(),
+        ChannelTarget::Master => "Master".to_owned(),
+    }
+}
+
 /// Show a device box with a frame in the selection color for a selected
 /// box. Give the response of its background for the clicks, the drops and
 /// the right-click menu.

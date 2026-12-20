@@ -3008,6 +3008,12 @@ fn clip_block(
             actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
             ui.close();
         }
+        menus::open_tab_item(
+            ui,
+            "Open as a tab",
+            crate::settings::ViewTab::TimelineClip(clip.id),
+            actions,
+        );
         if ui.button("Split here").clicked() {
             actions.push(Action::SplitClip(
                 clip.id,

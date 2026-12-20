@@ -5,8 +5,9 @@
 //! 1. Calls [`Controller::tick`]: reads the engine status, finished imports and
 //!    device events. This never waits for the audio thread.
 //! 2. Updates the meter displays.
-//! 3. Shows the views: the transport bar, the Session view, the Arrangement
-//!    view or the mixer, and the detail area at the bottom with two tabs: the
+//! 3. Shows the views: the transport bar, the view tab bar (see [`tabs`]),
+//!    the Session view, the Arrangement view, the mixer or the content of
+//!    another tab, and the detail area at the bottom with two tabs: the
 //!    device panel (instrument and effects) of the selected channel and the
 //!    clip editor of the selected clip. A wide window can show both side by
 //!    side. The views give a list of [`Action`] values. The computer keyboard
@@ -50,6 +51,7 @@ mod session;
 mod settings;
 mod shortcuts;
 mod synth_panel;
+mod tabs;
 mod tools;
 mod transport;
 mod ui_driver;
@@ -76,7 +78,7 @@ use crate::controller::{
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::settings::{
     DEFAULT_PANEL_HEIGHT, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS,
-    SIDE_BY_SIDE_WIDTH,
+    SIDE_BY_SIDE_WIDTH, ViewTab,
 };
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
@@ -240,6 +242,7 @@ enum View {
 impl View {
     /// Give the view of the start: `SOUNDER_VIEW` (`session`, `arrangement`
     /// or `mixer`) for screenshots of the live checks, else the Session view.
+    /// `clip` opens the clip of `SOUNDER_CLIP` as a tab (see [`screenshot::Startup`]).
     fn from_env() -> Self {
         match std::env::var("SOUNDER_VIEW").as_deref() {
             Ok("arrangement") => Self::Arrangement,
@@ -254,6 +257,25 @@ impl View {
             Self::Session => Self::Arrangement,
             Self::Arrangement => Self::Mixer,
             Self::Mixer => Self::Session,
+        }
+    }
+
+    /// The tab of the view in the view tab bar.
+    fn tab(self) -> ViewTab {
+        match self {
+            Self::Session => ViewTab::Session,
+            Self::Arrangement => ViewTab::Arrangement,
+            Self::Mixer => ViewTab::Mixer,
+        }
+    }
+
+    /// The view of a main tab, or `None` for a clip, device or agent tab.
+    fn of(tab: ViewTab) -> Option<Self> {
+        match tab {
+            ViewTab::Session => Some(Self::Session),
+            ViewTab::Arrangement => Some(Self::Arrangement),
+            ViewTab::Mixer => Some(Self::Mixer),
+            _ => None,
         }
     }
 }
@@ -373,7 +395,16 @@ struct SounderApp {
     console_answer: Option<(String, String)>,
     /// The result of an open file dialog.
     dialog: Option<Receiver<DialogResult>>,
+    /// The last main view. It shows when no clip, device or agent tab is active.
     view: View,
+    /// The tabs of the view tab bar.
+    tabs: tabs::Tabs,
+    /// The project loads of the controller when the clip and device tabs
+    /// opened: a new project closes them.
+    project_loads: u64,
+    /// Tells if the input of this frame comes from the window tools of an
+    /// agent: a tab that opens gets the agent mark.
+    agent_input: bool,
     session: SessionUi,
     arrangement: ArrangementUi,
     editor: ClipEditorUi,
@@ -465,7 +496,11 @@ impl SounderApp {
         let mut agents = agents::AgentsUi::new(settings.saved());
         agents.show_panel = window_from_env("agent");
         settings.open |= window_from_env("settings");
+        let saved = settings.saved();
+        let same_project = saved.view_tabs_project.as_deref() == controller.project_path();
+        let tabs = tabs::Tabs::new(&saved.view_tabs, same_project);
         Self {
+            project_loads: controller.project_loads(),
             controller: Some(controller),
             meters: MeterDisplay::new(),
             limiter_gain: 1.0,
@@ -475,6 +510,8 @@ impl SounderApp {
             console_answer: None,
             dialog: None,
             view: View::from_env(),
+            tabs,
+            agent_input: false,
             session: SessionUi::default(),
             arrangement: ArrangementUi::default(),
             editor: ClipEditorUi::default(),
@@ -536,23 +573,238 @@ impl SounderApp {
         }
     }
 
+    /// The active tab of the view tab bar.
+    fn active_tab(&self) -> ViewTab {
+        self.tabs.active(self.view.tab())
+    }
+
+    /// The main view in the central area, or `None` while a clip, device or
+    /// agent tab is active.
+    fn shown_view(&self) -> Option<View> {
+        self.tabs.extra().is_none().then_some(self.view)
+    }
+
+    /// Make a tab active and show its content: the view, the clip in the
+    /// editor, the channel in the device panel. A tab that is not open opens.
+    fn activate_tab(&mut self, controller: &Controller, tab: ViewTab) {
+        if let Some(view) = View::of(tab) {
+            self.view = view;
+        } else if let Some(clip) = tabs::tab_clip(tab) {
+            self.editor.open(clip);
+            self.follow_clip_track(controller, clip);
+        } else if let ViewTab::Devices(target) = tab {
+            self.devices.show_channel(target);
+        }
+        self.tabs.set_active(tab, self.agent_input);
+    }
+
+    /// Keep the tabs in step with the project: a new project closes the clip
+    /// and device tabs, a deleted clip or track closes its tab, and the
+    /// active tab follows its editor or device panel to another clip or
+    /// channel. Save a changed tab list with the window layout.
+    fn sync_tabs(&mut self, controller: &Controller) {
+        let loads = controller.project_loads();
+        if loads != self.project_loads {
+            self.project_loads = loads;
+            self.tabs.retain(|_| false);
+        }
+        let project = controller.project();
+        self.tabs.retain(|tab| match tab {
+            ViewTab::Devices(target) => project.has_channel(target),
+            ViewTab::Agent => true,
+            tab => tabs::tab_clip(tab).is_some_and(|clip| controller.clip_name(clip).is_some()),
+        });
+        if self.agents.show_panel && self.tabs.contains(ViewTab::Agent) {
+            self.agents.show_panel = false;
+            self.activate_tab(controller, ViewTab::Agent);
+        }
+        let followed = match self.tabs.extra() {
+            Some(ViewTab::Devices(_)) => self.devices.channel().map(ViewTab::Devices),
+            Some(tab) if tabs::tab_clip(tab).is_some() => self.editor.clip().map(tabs::clip_tab),
+            _ => None,
+        };
+        if let (Some(old), Some(new)) = (self.tabs.extra(), followed)
+            && old != new
+        {
+            self.tabs.retarget(old, new);
+        }
+        let path = controller.project_path();
+        let moved = self.settings.saved().view_tabs_project.as_deref() != path;
+        if let Some(list) = self
+            .tabs
+            .take_changed()
+            .or_else(|| moved.then(|| self.tabs.list().collect()))
+        {
+            let path = path.map(Path::to_path_buf);
+            self.update_settings(move |s| {
+                s.view_tabs.clone_from(&list);
+                s.view_tabs_project.clone_from(&path);
+            });
+        }
+    }
+
+    /// Give the names of the open tabs in their order: "Session", "✎ Chords",
+    /// "Bass devices", "Agent".
+    fn tab_labels(&self, controller: &Controller) -> Vec<String> {
+        self.tabs
+            .list()
+            .map(|tab| match tab {
+                ViewTab::Devices(target) => {
+                    format!(
+                        "{} devices",
+                        devices::channel_label(controller.project(), target)
+                    )
+                }
+                tab => tabs::tab_clip(tab)
+                    .and_then(|clip| clip_editor::clip_label(controller, clip))
+                    .map_or_else(
+                        || tabs::fallback_label(tab).to_owned(),
+                        |name| format!("✎ {name}"),
+                    ),
+            })
+            .collect()
+    }
+
+    /// Show the view tab bar at the top of the central area: the tabs from
+    /// the left, "☰ Browser" and "?" at the right end.
+    fn tab_bar(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+        let fill = tabs::bar_fill(ui.visuals());
+        let frame = egui::Frame::new().fill(fill).inner_margin(egui::Margin {
+            left: 6,
+            right: 6,
+            top: 4,
+            bottom: 0,
+        });
+        let labels = self.tab_labels(controller);
+        let active = self.active_tab();
+        let bar = egui::Panel::top("view tabs")
+            .frame(frame)
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_height(tabs::TAB_HEIGHT);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let place = match active {
+                            ViewTab::Devices(_) => "Device panel",
+                            ViewTab::Agent => "Global",
+                            tab => View::of(tab).map_or("Clip editor", view_name),
+                        };
+                        if ui
+                            .small_button("?")
+                            .hint("The keys of the active tab (Help window)")
+                            .clicked()
+                        {
+                            self.help.open_at(place);
+                        }
+                        let shown = self.settings.saved().show_browser;
+                        if ui
+                            .selectable_label(shown, "☰ Browser")
+                            .hint("Show or hide the browser (Ctrl+Alt+B)")
+                            .clicked()
+                        {
+                            actions.push(Action::ShowBrowser(!shown));
+                        }
+                        let room = ui.available_size();
+                        ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Max), |ui| {
+                            self.tabs.show(ui, active, &labels, |tab| match tab {
+                                ViewTab::Session | ViewTab::Arrangement | ViewTab::Mixer => ", Tab",
+                                ViewTab::Agent => ", Ctrl+Shift+G",
+                                _ => "",
+                            })
+                        })
+                        .inner
+                    })
+                    .inner
+                })
+                .inner
+            });
+        tabs::paint_bar_line(ui, bar.response.rect);
+        if let Some(tab) = bar.inner {
+            self.activate_tab(controller, tab);
+        }
+    }
+
+    /// Show the content of the active clip, device or agent tab.
+    fn tab_content(
+        &mut self,
+        ui: &mut Ui,
+        controller: &Controller,
+        tab: ViewTab,
+        actions: &mut Vec<Action>,
+    ) {
+        match tab {
+            ViewTab::Devices(_) => {
+                ui.horizontal(|ui| devices::title(ui, controller, &mut self.devices, actions));
+                devices::show(
+                    ui,
+                    controller,
+                    &mut self.devices,
+                    self.keyboard.enabled,
+                    actions,
+                );
+            }
+            ViewTab::Agent => self.agents.body(ui, controller, actions),
+            _ => {
+                if let Some((track, name)) = clip_editor::title(controller, &self.editor) {
+                    ui.horizontal(|ui| devices::clip_title(ui, controller, track, &name));
+                }
+                self.editor_rect = Some(self.show_editor(ui, controller, actions));
+            }
+        }
+    }
+
+    /// Show the clip editor in the room of `ui` and give its rectangle.
+    fn show_editor(
+        &mut self,
+        ui: &mut Ui,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+    ) -> egui::Rect {
+        let rect = ui.available_rect_before_wrap();
+        let mut follow = self.arrangement.follow();
+        let saved_lane_height = self.settings.saved().lane_height;
+        let mut lane_height = saved_lane_height;
+        self.editor.set_piano(self.keyboard.enabled);
+        clip_editor::show(
+            ui,
+            controller,
+            &mut self.editor,
+            &mut follow,
+            self.settings.saved().play_steps,
+            &mut lane_height,
+            actions,
+        );
+        self.arrangement.set_follow(follow);
+        if lane_height != saved_lane_height {
+            self.update_settings(move |s| s.lane_height = lane_height);
+        }
+        rect
+    }
+
     /// Show the detail area: the tabs, then the devices or the clip editor,
     /// or both side by side in a wide window. Give the rectangle of the clip
-    /// editor if it shows.
+    /// editor if it shows. While the active view tab holds the clip editor or
+    /// the devices, the detail area shows the other part.
     fn detail_area(
         &mut self,
         ui: &mut Ui,
         controller: &Controller,
         actions: &mut Vec<Action>,
     ) -> Option<egui::Rect> {
-        let side_by_side = self.settings.saved().side_by_side
-            && ui.ctx().content_rect().width() > SIDE_BY_SIDE_WIDTH;
-        let tab = self.settings.saved().detail_tab;
-        let mut follow = self.arrangement.follow();
-        let play_steps = self.settings.saved().play_steps;
-        let saved_lane_height = self.settings.saved().lane_height;
-        let mut lane_height = saved_lane_height;
-        self.editor.set_piano(self.keyboard.enabled);
+        let held = match self.tabs.extra() {
+            Some(ViewTab::Devices(_)) => Some(DetailTab::Devices),
+            Some(ViewTab::Agent) | None => None,
+            Some(_) => Some(DetailTab::Clip),
+        };
+        let (tab, side_by_side) = match held {
+            Some(DetailTab::Clip) => (DetailTab::Devices, false),
+            Some(DetailTab::Devices) => (DetailTab::Clip, false),
+            None => (
+                self.settings.saved().detail_tab,
+                self.settings.saved().side_by_side
+                    && ui.ctx().content_rect().width() > SIDE_BY_SIDE_WIDTH,
+            ),
+        };
         // With no open clip, the Clip tab shows a clip of the selected track:
         // "No clip" for a track with clips sent people to look for them.
         if self.editor.clip().is_none()
@@ -560,8 +812,7 @@ impl SounderApp {
         {
             self.editor.open(clip);
         }
-        let mut editor_rect = None;
-        self.title_row(ui, controller, tab, side_by_side, actions);
+        self.title_row(ui, controller, tab, side_by_side, held.is_some(), actions);
         if side_by_side {
             let available = ui.available_width();
             let part = self
@@ -583,46 +834,21 @@ impl SounderApp {
                     );
                 });
             self.keep_side_part(ui, panel.response.rect.width() / available, part);
-            editor_rect = Some(ui.available_rect_before_wrap());
-            clip_editor::show(
-                ui,
-                controller,
-                &mut self.editor,
-                &mut follow,
-                play_steps,
-                &mut lane_height,
-                actions,
-            );
-        } else {
-            match tab {
-                DetailTab::Devices => {
-                    devices::show(
-                        ui,
-                        controller,
-                        &mut self.devices,
-                        self.keyboard.enabled,
-                        actions,
-                    );
-                }
-                DetailTab::Clip => {
-                    editor_rect = Some(ui.available_rect_before_wrap());
-                    clip_editor::show(
-                        ui,
-                        controller,
-                        &mut self.editor,
-                        &mut follow,
-                        play_steps,
-                        &mut lane_height,
-                        actions,
-                    );
-                }
+            return Some(self.show_editor(ui, controller, actions));
+        }
+        match tab {
+            DetailTab::Devices => {
+                devices::show(
+                    ui,
+                    controller,
+                    &mut self.devices,
+                    self.keyboard.enabled,
+                    actions,
+                );
+                None
             }
+            DetailTab::Clip => Some(self.show_editor(ui, controller, actions)),
         }
-        self.arrangement.set_follow(follow);
-        if lane_height != saved_lane_height {
-            self.update_settings(move |s| s.lane_height = lane_height);
-        }
-        editor_rect
     }
 
     /// Show the title row of the detail area: the channel of the devices or
@@ -634,6 +860,7 @@ impl SounderApp {
         controller: &Controller,
         tab: DetailTab,
         side_by_side: bool,
+        held: bool,
         actions: &mut Vec<Action>,
     ) {
         ui.horizontal(|ui| {
@@ -643,17 +870,23 @@ impl SounderApp {
                 devices::clip_title(ui, controller, track, &name);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !side_by_side {
+                if held {
+                    ui.weak(match tab {
+                        DetailTab::Devices => "The clip editor is in its tab",
+                        DetailTab::Clip => "The devices are in their tab",
+                    });
+                    ui.separator();
+                } else if !side_by_side {
                     for (value, text, hint) in [
                         (
                             DetailTab::Clip,
                             "Clip",
-                            "The notes or the envelopes of the selected clip (Ctrl+4)",
+                            "The notes or the envelopes of the selected clip (Alt+4)",
                         ),
                         (
                             DetailTab::Devices,
                             "Devices",
-                            "The instrument and the effects of the selected track (Ctrl+5)",
+                            "The instrument and the effects of the selected track (Alt+5)",
                         ),
                     ] {
                         if ui
@@ -663,6 +896,18 @@ impl SounderApp {
                         {
                             actions.push(Action::ShowDetail(value));
                         }
+                    }
+                    let open = match tab {
+                        DetailTab::Clip => self.editor.clip().map(tabs::clip_tab),
+                        DetailTab::Devices => self.devices.channel().map(ViewTab::Devices),
+                    };
+                    if let Some(open) = open
+                        && ui
+                            .small_button("Open as a tab")
+                            .hint("Show this part as its own tab next to Session, Arrangement and Mixer")
+                            .clicked()
+                    {
+                        actions.push(Action::OpenTab(open));
                     }
                     ui.separator();
                 }
@@ -1468,10 +1713,11 @@ impl SounderApp {
     /// mixer, and in the Arrangement view when no clip is selected (else it
     /// removes the clip). A text field with the focus gets the key first.
     fn delete_key_removes_track(&self, ctx: &egui::Context) -> bool {
-        let view_allows = match self.view {
-            View::Session => !self.session.has_selected_slot(),
-            View::Mixer => true,
-            View::Arrangement => !self.arrangement.has_selected_clip(),
+        let view_allows = match self.shown_view() {
+            Some(View::Session) => !self.session.has_selected_slot(),
+            Some(View::Mixer) => true,
+            Some(View::Arrangement) => !self.arrangement.has_selected_clip(),
+            None => false,
         };
         view_allows
             && self.rename.is_none()
@@ -1680,10 +1926,22 @@ impl SounderApp {
             }
             Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
             Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
-            Shortcut::NextView => self.view = self.view.next(),
-            Shortcut::Session => self.view = View::Session,
-            Shortcut::Arrangement => self.view = View::Arrangement,
-            Shortcut::Mixer => self.view = View::Mixer,
+            Shortcut::NextView => self.activate_tab(controller, self.view.next().tab()),
+            Shortcut::NextTab | Shortcut::PreviousTab => {
+                let step = if shortcut == Shortcut::NextTab { 1 } else { -1 };
+                let tab = self.tabs.next(self.active_tab(), step);
+                self.activate_tab(controller, tab);
+            }
+            Shortcut::Tab(number) => {
+                if let Some(tab) = self.tabs.nth(usize::from(number)) {
+                    self.activate_tab(controller, tab);
+                }
+            }
+            Shortcut::CloseTab => {
+                if let Some(next) = self.tabs.extra().and_then(|tab| self.tabs.close(tab)) {
+                    self.activate_tab(controller, next);
+                }
+            }
             Shortcut::ClipEditor => {
                 self.show_detail(DetailTab::Clip);
                 self.editor.set_focus(true);
@@ -1692,7 +1950,7 @@ impl SounderApp {
             Shortcut::ClipSettings => {
                 // The clip editor shows the selected clip: a click selects it.
                 if let Some(id) = self.arrangement.selected_clip()
-                    && self.view == View::Arrangement
+                    && self.shown_view() == Some(View::Arrangement)
                 {
                     self.editor.open(ClipRef::Timeline(id));
                 }
@@ -1752,7 +2010,13 @@ impl SounderApp {
             }
             Shortcut::Mappings => self.show_mappings = !self.show_mappings,
             Shortcut::History => self.show_history = !self.show_history,
-            Shortcut::AgentPanel => self.agents.show_panel = !self.agents.show_panel,
+            Shortcut::AgentPanel => {
+                if self.tabs.contains(ViewTab::Agent) {
+                    self.activate_tab(controller, ViewTab::Agent);
+                } else {
+                    self.agents.show_panel = !self.agents.show_panel;
+                }
+            }
         }
     }
 
@@ -2374,9 +2638,13 @@ impl eframe::App for SounderApp {
         for notice in polled.notices {
             self.add_notice(notice);
         }
+        // The input of the window tools comes in the input hook of this frame.
+        self.agent_input = ui_driver::busy(&ctx);
         if let Some(view) = polled.view {
-            self.view = view;
+            self.agent_input = true;
+            self.activate_tab(&controller, view.tab());
         }
+        self.sync_tabs(&controller);
         self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
         // settings, for example the folders that agents can use.
@@ -2525,6 +2793,9 @@ impl eframe::App for SounderApp {
                     synth_panel::set_page(&ctx, track, page);
                     self.show_detail(DetailTab::Devices);
                 }
+                if startup.clip_tab {
+                    self.activate_tab(&controller, tabs::clip_tab(clip));
+                }
             }
             if startup.play {
                 actions.push(match clip {
@@ -2635,60 +2906,38 @@ impl eframe::App for SounderApp {
             });
         }
         self.agents.proposal_bar(ui, &mut actions);
-        self.agents.panel(ui, &controller, &mut actions);
-        let _view = egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let shown = self.settings.saved().show_browser;
-                if ui
-                    .selectable_label(shown, "☰ Browser")
-                    .hint("Show or hide the browser (Ctrl+Alt+B)")
-                    .clicked()
-                {
-                    actions.push(Action::ShowBrowser(!shown));
-                }
-                ui.separator();
-                ui.selectable_value(&mut self.view, View::Session, "Session")
-                    .hint("The grid of clip slots (Tab)");
-                ui.selectable_value(&mut self.view, View::Arrangement, "Arrangement")
-                    .hint("The timeline with the clips of each track (Tab)");
-                ui.selectable_value(&mut self.view, View::Mixer, "Mixer")
-                    .hint("The channel strips (Tab)");
-                let place = view_name(self.view);
-                if ui
-                    .small_button("?")
-                    .hint_with(|| format!("The keys of the {place} view (Help window)"))
-                    .clicked()
-                {
-                    self.help.open_at(place);
-                }
-            });
-            ui.separator();
-            match self.view {
-                View::Session => {
-                    self.session.keyboard_piano = self.keyboard.enabled;
-                    session::show(
-                        ui,
-                        &controller,
-                        &mut self.session,
-                        self.selected_track,
-                        &mut actions,
-                    )
-                }
-                View::Arrangement => arrangement::show(
+        let agent_tab = self.tabs.contains(ViewTab::Agent);
+        self.agents.panel(ui, &controller, agent_tab, &mut actions);
+        self.tab_bar(ui, &controller, &mut actions);
+        let _view = egui::CentralPanel::default().show(ui, |ui| match self.shown_view() {
+            Some(View::Session) => {
+                self.session.keyboard_piano = self.keyboard.enabled;
+                session::show(
                     ui,
                     &controller,
-                    &mut self.arrangement,
-                    self.keyboard.enabled,
-                    &mut actions,
-                ),
-                View::Mixer => mixer::show(
-                    ui,
-                    &controller,
-                    &self.meters,
-                    self.limiter_gain,
+                    &mut self.session,
                     self.selected_track,
                     &mut actions,
-                ),
+                )
+            }
+            Some(View::Arrangement) => arrangement::show(
+                ui,
+                &controller,
+                &mut self.arrangement,
+                self.keyboard.enabled,
+                &mut actions,
+            ),
+            Some(View::Mixer) => mixer::show(
+                ui,
+                &controller,
+                &self.meters,
+                self.limiter_gain,
+                self.selected_track,
+                &mut actions,
+            ),
+            None => {
+                let tab = self.active_tab();
+                self.tab_content(ui, &controller, tab, &mut actions);
             }
         });
         #[cfg(test)]
@@ -2719,7 +2968,7 @@ impl eframe::App for SounderApp {
         // track, makes a clip there. Other files make new tracks.
         let signature = controller.settings().time_signature;
         let timeline_drop = drop_position
-            .filter(|_| self.view == View::Arrangement)
+            .filter(|_| self.shown_view() == Some(View::Arrangement))
             .and_then(|position| self.arrangement.drop_target(position, signature))
             .and_then(|(track, at)| {
                 let midi = controller.project().track(track)?.is_midi();
@@ -2754,7 +3003,7 @@ impl eframe::App for SounderApp {
         }
         if !dropped.is_empty() {
             let slot = drop_position
-                .filter(|_| self.view == View::Session)
+                .filter(|_| self.shown_view() == Some(View::Session))
                 .and_then(|position| self.session.slot_at(position));
             match slot {
                 Some((track, scene)) => {
@@ -2800,8 +3049,8 @@ impl eframe::App for SounderApp {
         // The info view of the next frame: the text of the control under the
         // pointer, or the part of the window under the pointer.
         self.info_text = info::take(&ctx);
-        self.info_area = ctx.pointer_hover_pos().map(|position| {
-            if transport_rect.contains(position) {
+        self.info_area = ctx.pointer_hover_pos().and_then(|position| {
+            Some(if transport_rect.contains(position) {
                 info::Area::Transport
             } else if status.response.rect.contains(position) {
                 info::Area::Status
@@ -2812,12 +3061,16 @@ impl eframe::App for SounderApp {
             } else if browser_rect.is_some_and(|rect| rect.contains(position)) {
                 info::Area::Browser
             } else {
-                match self.view {
-                    View::Session => info::Area::Session,
-                    View::Arrangement => info::Area::Arrangement,
-                    View::Mixer => info::Area::Mixer,
+                match self.active_tab() {
+                    ViewTab::Session => info::Area::Session,
+                    ViewTab::Arrangement => info::Area::Arrangement,
+                    ViewTab::Mixer => info::Area::Mixer,
+                    ViewTab::Devices(_) => info::Area::Devices,
+                    ViewTab::TimelineClip(_) | ViewTab::SlotClip(..) => info::Area::Clip,
+                    // The agent panel explains itself.
+                    ViewTab::Agent => return None,
                 }
-            }
+            })
         });
         self.settings
             .show(&ctx, &mut controller, &self.agents.state_text());
@@ -2887,6 +3140,10 @@ impl eframe::App for SounderApp {
                 Action::OpenPluginParams(owner) => self.plugin_params.open(owner),
                 Action::OpenSysexDialog(owner, export) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sysex(owner, export));
+                    continue;
+                }
+                Action::OpenTab(tab) => {
+                    self.activate_tab(&controller, tab);
                     continue;
                 }
                 Action::OpenEditor(clip) => {

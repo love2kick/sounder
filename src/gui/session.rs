@@ -1508,6 +1508,12 @@ fn slot_menu(
             crate::mcp::companion::AskTarget::Clip(ClipRef::Slot(track, scene)),
             actions,
         );
+        menus::open_tab_item(
+            ui,
+            "Open as a tab",
+            crate::settings::ViewTab::SlotClip(track, scene),
+            actions,
+        );
         for mode in LaunchMode::ALL {
             if ui.radio(slot.mode == mode, mode.label()).clicked() {
                 actions.push(Action::SlotMode(track, scene, mode));

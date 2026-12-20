@@ -158,6 +158,9 @@ pub(super) struct ProjectState {
     last_export_file: Option<PathBuf>,
     /// The audio files of an opened project that wait for a running output.
     waiting: Vec<(PathBuf, ImportKind)>,
+    /// The number of project loads (open, new, recover). A new number tells
+    /// the views that the IDs of the old project are gone.
+    loads: u64,
 }
 
 impl Default for ProjectState {
@@ -184,6 +187,7 @@ impl Default for ProjectState {
             last_export: None,
             last_export_file: None,
             waiting: Vec::new(),
+            loads: 0,
         }
     }
 }
@@ -194,6 +198,11 @@ impl Controller {
     /// The project file, or `None` for a project without a file.
     pub fn project_path(&self) -> Option<&Path> {
         self.file.path.as_deref()
+    }
+
+    /// The number of project loads (open, new, recover) since the start.
+    pub fn project_loads(&self) -> u64 {
+        self.file.loads
     }
 
     /// The project name for people.
@@ -850,6 +859,7 @@ impl Controller {
         // project: the old plugin instances must not continue.
         self.plugins.retire_all();
         self.project = project;
+        self.file.loads += 1;
         self.history.clear();
         self.session.clear();
         self.record.clear();

@@ -21,14 +21,16 @@ pub enum Shortcut {
     Metronome,
     /// Turn the loop on or off.
     Loop,
-    /// Show the next view.
+    /// Show the next main view: Session, Arrangement, Mixer.
     NextView,
-    /// Show the Session view.
-    Session,
-    /// Show the Arrangement view.
-    Arrangement,
-    /// Show the Mixer view.
-    Mixer,
+    /// Go to the next tab of the view tab bar.
+    NextTab,
+    /// Go to the previous tab of the view tab bar.
+    PreviousTab,
+    /// Go to the tab with this number (from 1). 9 is the last tab.
+    Tab(u8),
+    /// Close the active tab if it is a clip, device or agent tab.
+    CloseTab,
     /// Show the "Clip" tab of the detail area.
     ClipEditor,
     /// Show the "Devices" tab of the detail area.
@@ -138,6 +140,7 @@ const CMD: Modifiers = Modifiers::COMMAND;
 const CMD_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 const CMD_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
 const SHIFT: Modifiers = Modifiers::SHIFT;
+const ALT: Modifiers = Modifiers::ALT;
 
 /// The global shortcuts. The order is the order of the Help list. A
 /// shortcut with more modifiers comes first, so it wins over a shorter one.
@@ -214,34 +217,79 @@ pub const GLOBAL: &[Binding] = &[
     ),
     bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
     bind(
+        CMD_SHIFT,
+        Key::Tab,
+        Shortcut::PreviousTab,
+        "Ctrl+Shift+Tab",
+        "Previous tab",
+    ),
+    bind(CMD, Key::Tab, Shortcut::NextTab, "Ctrl+Tab", "Next tab"),
+    bind(
         SHIFT,
         Key::Tab,
         Shortcut::NextDetailTab,
         "Shift+Tab",
         "Switch the bottom area: devices or clip",
     ),
-    bind(NONE, Key::Tab, Shortcut::NextView, "Tab", "Next view"),
-    bind(CMD, Key::Num1, Shortcut::Session, "Ctrl+1", "Session view"),
+    bind(
+        NONE,
+        Key::Tab,
+        Shortcut::NextView,
+        "Tab",
+        "Next main view: Session, Arrangement, Mixer",
+    ),
+    bind(
+        CMD,
+        Key::Num1,
+        Shortcut::Tab(1),
+        "Ctrl+1",
+        "Tab 1 (Session at the start)",
+    ),
     bind(
         CMD,
         Key::Num2,
-        Shortcut::Arrangement,
+        Shortcut::Tab(2),
         "Ctrl+2",
-        "Arrangement view",
+        "Tab 2 (Arrangement at the start)",
     ),
-    bind(CMD, Key::Num3, Shortcut::Mixer, "Ctrl+3", "Mixer view"),
+    bind(
+        CMD,
+        Key::Num3,
+        Shortcut::Tab(3),
+        "Ctrl+3",
+        "Tab 3 (Mixer at the start)",
+    ),
     bind(
         CMD,
         Key::Num4,
+        Shortcut::Tab(4),
+        "Ctrl+4 to Ctrl+8",
+        "Tab 4 to tab 8",
+    ),
+    bind(CMD, Key::Num5, Shortcut::Tab(5), "", ""),
+    bind(CMD, Key::Num6, Shortcut::Tab(6), "", ""),
+    bind(CMD, Key::Num7, Shortcut::Tab(7), "", ""),
+    bind(CMD, Key::Num8, Shortcut::Tab(8), "", ""),
+    bind(CMD, Key::Num9, Shortcut::Tab(9), "Ctrl+9", "The last tab"),
+    bind(
+        CMD,
+        Key::W,
+        Shortcut::CloseTab,
+        "Ctrl+W",
+        "Close the tab (clip, devices or agent)",
+    ),
+    bind(
+        ALT,
+        Key::Num4,
         Shortcut::ClipEditor,
-        "Ctrl+4",
+        "Alt+4",
         "Clip editor in the bottom area",
     ),
     bind(
-        CMD,
+        ALT,
         Key::Num5,
         Shortcut::DevicesTab,
-        "Ctrl+5",
+        "Alt+5",
         "Devices in the bottom area",
     ),
     bind(CMD_SHIFT, Key::Z, Shortcut::Redo, "Ctrl+Shift+Z", "Redo"),
@@ -633,6 +681,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The global shortcuts for the Help list: a binding with empty keys shares
+/// the line of the binding before it (Ctrl+4 to Ctrl+8).
+pub fn listed() -> impl Iterator<Item = &'static Binding> {
+    GLOBAL.iter().filter(|binding| !binding.keys.is_empty())
+}
+
 /// Give the actions of the shortcuts that the user pressed in this frame.
 ///
 /// The keys of each pressed shortcut are consumed, so a view does not use them
@@ -702,9 +756,12 @@ mod tests {
             Shortcut::Metronome,
             Shortcut::Loop,
             Shortcut::NextView,
-            Shortcut::Session,
-            Shortcut::Arrangement,
-            Shortcut::Mixer,
+            Shortcut::NextTab,
+            Shortcut::PreviousTab,
+            Shortcut::Tab(1),
+            Shortcut::Tab(5),
+            Shortcut::Tab(9),
+            Shortcut::CloseTab,
             Shortcut::ClipEditor,
             Shortcut::DevicesTab,
             Shortcut::NextDetailTab,

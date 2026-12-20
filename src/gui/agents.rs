@@ -326,9 +326,16 @@ impl AgentsUi {
         }
     }
 
-    /// Show the agent panel at the right side if it is open.
-    pub fn panel(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-        if !self.show_panel {
+    /// Show the agent panel at the right side if it is open. `in_tab` tells
+    /// that the agent tab is open: the panel then shows only there.
+    pub fn panel(
+        &mut self,
+        ui: &mut Ui,
+        controller: &Controller,
+        in_tab: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        if !self.show_panel || in_tab {
             return;
         }
         egui::Panel::right("agent")
@@ -341,43 +348,55 @@ impl AgentsUi {
                         if ui.small_button("✕").hint("Close (Ctrl+Shift+G)").clicked() {
                             self.show_panel = false;
                         }
+                        if ui
+                            .small_button("Open as a tab")
+                            .hint("Show the agent panel as a tab next to Session, Arrangement and Mixer")
+                            .clicked()
+                        {
+                            actions.push(Action::OpenTab(crate::settings::ViewTab::Agent));
+                        }
                     });
                 });
-                ui.label(self.connection_text());
-                let mut paused = self.agent.paused();
-                if ui
-                    .checkbox(&mut paused, "Pause agent")
-                    .hint("Block new tool calls. The agent gets a message that you paused it.")
-                    .changed()
-                {
-                    self.agent.set_paused(paused);
-                }
-                ui.separator();
-                // The panel can be short above the detail area: one scroll
-                // area holds the form, the tasks and the log.
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.connection_help(ui);
-                        self.task_list(ui, controller, actions);
-                        ui.separator();
-                        self.ask_form(ui, actions);
-                        ui.separator();
-                        ui.weak("The last 20 tool calls, the newest first. \"Undo to here\" puts back the project before the call.");
-                        let mut empty = true;
-                        for line in self.agent.log().collect::<Vec<_>>().into_iter().rev() {
-                            empty = false;
-                            log_line(ui, line, controller, actions);
-                        }
-                        if empty {
-                            ui.weak("No calls yet.");
-                        }
-                    });
+                self.body(ui, controller, actions);
             });
-        if self.show_panel {
-            // The times in the panel count up.
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// Show the content of the agent panel: the connection, the pause switch,
+    /// the tasks, the "Ask the agent" form and the log. The agent tab shows
+    /// it in the central area.
+    pub fn body(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+        ui.label(self.connection_text());
+        let mut paused = self.agent.paused();
+        if ui
+            .checkbox(&mut paused, "Pause agent")
+            .hint("Block new tool calls. The agent gets a message that you paused it.")
+            .changed()
+        {
+            self.agent.set_paused(paused);
         }
+        ui.separator();
+        // The panel can be short above the detail area: one scroll
+        // area holds the form, the tasks and the log.
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.connection_help(ui);
+                self.task_list(ui, controller, actions);
+                ui.separator();
+                self.ask_form(ui, actions);
+                ui.separator();
+                ui.weak("The last 20 tool calls, the newest first. \"Undo to here\" puts back the project before the call.");
+                let mut empty = true;
+                for line in self.agent.log().collect::<Vec<_>>().into_iter().rev() {
+                    empty = false;
+                    log_line(ui, line, controller, actions);
+                }
+                if empty {
+                    ui.weak("No calls yet.");
+                }
+            });
+        // The times in the panel count up.
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
 
     /// Tell the person how to connect an agent when none is connected.

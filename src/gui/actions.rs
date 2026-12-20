@@ -395,6 +395,8 @@ pub enum Action {
     OpenEditor(ClipRef),
     /// Select a clip: the clip editor shows it.
     SelectClip(ClipRef),
+    /// Open a tab of the view tab bar, or make it active if it is open.
+    OpenTab(crate::settings::ViewTab),
     /// Show a tab of the detail area at the bottom of the window.
     ShowDetail(crate::settings::DetailTab),
     /// Show the notes of a clip of a track in the "Clip" tab: the open clip
@@ -710,6 +712,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
         | Action::SelectClip(_)
+        | Action::OpenTab(_)
         | Action::ShowDetail(_)
         | Action::EditNotes(_)
         | Action::OpenRecordedClip(_)

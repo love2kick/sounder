@@ -21,6 +21,7 @@
 //!   track of the `SOUNDER_CLIP` slot clip.
 //! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
 //!   and selects the first result, as Enter in the search field does.
+//! - `SOUNDER_VIEW=clip` opens the `SOUNDER_CLIP` clip as a tab of the view tab bar.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -132,6 +133,8 @@ pub struct Startup {
     pub synth_page: Option<usize>,
     /// The browser search of `SOUNDER_BROWSE`, or `None`.
     pub browse: Option<String>,
+    /// Tells if `SOUNDER_VIEW=clip` asks for the clip of `SOUNDER_CLIP` as a tab.
+    pub clip_tab: bool,
 }
 
 impl Startup {
@@ -143,11 +146,13 @@ impl Startup {
             .ok()
             .and_then(|page| page.parse().ok());
         let browse = std::env::var("SOUNDER_BROWSE").ok();
+        let clip_tab = std::env::var("SOUNDER_VIEW").is_ok_and(|view| view == "clip");
         (clip.is_some() || play || synth_page.is_some() || browse.is_some()).then_some(Self {
             clip,
             play,
             synth_page,
             browse,
+            clip_tab,
         })
     }
 
