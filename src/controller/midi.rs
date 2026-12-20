@@ -74,6 +74,8 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: (kind == InstrumentKind::Patch)
+            .then(|| Box::new(sounder_patch::factory::init_instrument())),
     }
 }
 

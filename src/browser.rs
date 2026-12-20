@@ -498,6 +498,7 @@ pub fn instrument_name(kind: InstrumentKind) -> &'static str {
         InstrumentKind::Plugin => "Plugin",
         InstrumentKind::Rack => "Instrument rack",
         InstrumentKind::External => "External instrument",
+        InstrumentKind::Patch => "Sounder Patch",
     }
 }
 
@@ -519,6 +520,7 @@ fn instrument_detail(kind: InstrumentKind) -> &'static str {
         InstrumentKind::External => {
             "A hardware synth: notes out through a MIDI port, sound back on the audio input"
         }
+        InstrumentKind::Patch => "A modular instrument: build it from modules and cables",
     }
 }
 
@@ -530,6 +532,7 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
         DeviceKind::Reverb => "Room and hall reverb",
+        DeviceKind::Patch => "A modular effect: build it from modules and cables",
         DeviceKind::Convolution => "Reverb from an impulse file or a factory space",
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
@@ -790,7 +793,7 @@ mod tests {
         };
         let catalog = scan(&input);
         // The racks are in the lists too.
-        assert_eq!(catalog.category(Category::Instruments).count(), 6);
+        assert_eq!(catalog.category(Category::Instruments).count(), 7);
         assert_eq!(catalog.category(Category::MidiEffects).count(), 7);
         assert_eq!(
             catalog.category(Category::AudioEffects).count(),

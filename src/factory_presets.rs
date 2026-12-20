@@ -785,7 +785,33 @@ fn all() -> Vec<PluginPreset> {
         });
     }
     list.extend(rack_presets());
+    list.extend(patch_presets());
     list
+}
+
+/// The factory presets of the Sounder Patch instrument and effect: the
+/// factory patches with the default knob values.
+fn patch_presets() -> Vec<PluginPreset> {
+    use sounder_patch::{PatchKind, factory};
+    let instrument = [factory::init_instrument(), factory::subtractive()];
+    let effect = [factory::init_effect(), factory::dub_delay()];
+    instrument
+        .into_iter()
+        .chain(effect)
+        .map(|patch| {
+            let label = match patch.kind {
+                PatchKind::Instrument => InstrumentKind::Patch.label(),
+                PatchKind::Effect => DeviceKind::Patch.label(),
+            };
+            PluginPreset {
+                plugin_id: presets::builtin_id(label),
+                name: patch.name.clone(),
+                state: Some(presets::encode_patch(&patch).into_bytes()),
+                rack: None,
+                tags: patch.tags.clone(),
+            }
+        })
+        .collect()
 }
 
 /// Give a device model with the default values and the changes (parameter name, value).
@@ -800,6 +826,7 @@ fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
         plugin: None,
         rack: None,
         impulse: None,
+        patch: None,
     }
 }
 

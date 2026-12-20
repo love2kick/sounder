@@ -210,7 +210,8 @@ impl Controller {
     /// the values of a built-in device. A Synth v2 adds the kit line of its
     /// routes (see [`sounder_synths::kit`]), the line of its wavetables
     /// (see [`presets::encode_waves`]) and the line of its voice route (see
-    /// [`presets::encode_route`]).
+    /// [`presets::encode_route`]). A Sounder Patch adds the line of its patch
+    /// (see [`presets::encode_patch`]).
     ///
     /// # Errors
     ///
@@ -258,6 +259,14 @@ impl Controller {
             && let Ok(route) = self.route(super::mods::ModOwner::Track(track))
         {
             state.extend(presets::encode_route(route).into_bytes());
+        }
+        let patch_owner = match owner {
+            Owner::Instrument(track) => Some(super::PatchOwner::Track(track)),
+            Owner::Device(id) => Some(super::PatchOwner::Device(id)),
+            Owner::Chain(_) => None,
+        };
+        if let Some(patch) = patch_owner.and_then(|o| self.patch(o).ok()) {
+            state.extend(presets::encode_patch(&patch).into_bytes());
         }
         Some(state)
     }
@@ -476,6 +485,10 @@ fn put_preset(
             .and_then(|t| t.instrument.as_mut())
             .map(|i| (&mut i.params, i.plugin.as_mut())),
     };
+    let patch = preset
+        .state
+        .as_deref()
+        .and_then(|state| presets::decode_patch(&String::from_utf8_lossy(state)));
     if let Some((params, plugin_ref)) = model {
         *params = values;
         if let Some(plugin_ref) = plugin_ref {
@@ -492,6 +505,25 @@ fn put_preset(
             instrument.waves = presets::decode_waves(&state);
             instrument.route = presets::decode_route(&state);
         }
+    }
+    // A Sounder Patch preset has its patch in the patch line. A preset
+    // without it, or with a patch of the other kind, keeps the patch.
+    let slot = match owner {
+        Owner::Device(id) => project
+            .device_mut(id)
+            .filter(|d| d.kind == sounder_engine::DeviceKind::Patch)
+            .map(|d| (&mut d.patch, sounder_patch::PatchKind::Effect)),
+        Owner::Instrument(track) => project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+            .filter(|i| i.kind == InstrumentKind::Patch)
+            .map(|i| (&mut i.patch, sounder_patch::PatchKind::Instrument)),
+        Owner::Chain(_) => None,
+    };
+    if let (Some((slot, kind)), Some(patch)) = (slot, patch)
+        && patch.kind == kind
+    {
+        *slot = Some(Box::new(patch));
     }
     if let (Some(rack_model), Some(owner)) = (preset.rack, rack) {
         project.replace_rack(owner, rack_model);

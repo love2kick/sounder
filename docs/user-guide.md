@@ -2322,6 +2322,165 @@ fits the bars. Each key still changes the pitch of the render, as without warp.
 - The setting applies to the first sample. Each zone sample can also have it
   through the console and agent tools (see `sampler_warp`).
 
+### Sounder Patch (modular instrument and effect)
+
+Sounder Patch is a modular device. You build an instrument or an effect from
+modules and cables, save it, and use it like a built-in device. Add the
+instrument with `miditrack patch` (or the instrument menu). Add the effect
+with `addfx <CHANNEL> patchfx` (or the effect menu). A new instrument plays
+the "Init" patch: a saw through a low pass with an envelope. A new effect
+lets its input through.
+
+In this version you edit a patch with the console (or the MCP `console`
+tool). The window shows the 16 knobs of the device. The graph editor and the
+panel editor come in a later version.
+
+A patch has:
+
+- Modules. Each module has a kind, an ID (1, 2, 3 and so on), parameters,
+  inputs and outputs. `patch <TRACK> kinds` shows all kinds with their ports.
+- Cables. A cable goes from an output to an input. More cables into one
+  input add up.
+- Knobs. The device has 16 parameters, "Knob 1" to "Knob 16". A `knob`
+  module gives the value of one knob in a range. Automation, MIDI learn and
+  the Mod kit move the knobs like any device parameter.
+- Voices. An instrument has 1 to 32 voices (8 by default). An effect has
+  none.
+
+The module kinds:
+
+| Group | Kinds |
+|-------|-------|
+| In/out | `voice` (pitch, gate, velocity, trigger of a note), `mpe` (pressure, slide, bend of a note), `midi` (pitch bend, mod wheel, pressure, one CC), `in` (the audio input of an effect), `out` (the audio output), `knob`, `const` |
+| Sources | `osc` (saw, square, triangle, sine), `wavetable` (a factory table), `noise` (white, pink and the noise loops of Synth v2) |
+| Filters | `filter` (low pass, band pass, high pass, notch, ladder, diode, Sallen-Key) |
+| Envelopes | `adsr`, `decay` (attack and decay for hits) |
+| Modulation | `lfo`, `clock` (gates at a rate or on the tempo grid), `seq` (16 steps) |
+| Math | `add`, `sub`, `mul`, `scale`, `mix`, `clip`, `curve`, `compare`, `select`, `slew`, `hold` (sample and hold), `tocontrol` |
+| Logic | `gate`, `trigger`, `counter`, `divider`, `logic` (AND, OR, XOR, NOT) |
+| Delays | `delay` (with feedback and a time input) |
+| Effects | `reverb`, `echo`, `chorus`, `phaser`, `compressor`, `eq`, `saturator`, `redux` (the Sounder effects, in stereo) |
+| Sub-patches | `subpatch`, `subin`, `subout` |
+| Core | `core` (your own DSP code) |
+
+Pitch signals are in semitones (MIDI note numbers: 60 is middle C). The
+cutoff input of a filter adds semitones to the cutoff. Gates and triggers
+are on above 0.
+
+#### Rates and voices
+
+Each signal has a rate:
+
+- Audio: a value for each frame.
+- Control: one value for each block of frames (at most 64). A new block
+  starts at each note, so a note starts at its exact frame.
+
+An audio input takes both rates. A control input (the rate and reset inputs
+of an LFO) takes only control signals. A cable from an audio output into a
+control input is an error: put a `tocontrol` module between them. Math and
+logic modules have the rate of their inputs.
+
+Each module runs once for each voice or once for all voices:
+
+- `voice` and `mpe` run for each voice. A module that gets a signal from them
+  runs for each voice too.
+- `midi`, `in`, `out`, `knob` and the effects run once for all voices. The
+  signals of all voices into them add up.
+- The other modules run once for all voices if no voice signal comes in (a
+  vibrato LFO for all notes).
+- `patch <OWNER> voicing <MODULE> mono|poly|auto` sets it by hand. For
+  example `poly` gives each voice its own free LFO.
+
+A voice stops 50 ms after its note ends and its signal is below -80 dB.
+
+#### Loops and sub-patches
+
+A cable loop (feedback) is correct. The cable that closes the loop reads the
+signal of the block before (64 frames or less). For a loop of one sample, use
+a Core module with a state cell.
+
+A `subpatch` module has a graph inside. The `subin` and `subout` modules
+inside are its ports (the "Port" parameter gives the number, the module name
+gives the port name). Add modules into a sub-patch with `in <PATH>`, for
+example `patch 3 add osc in 5`. The path of module 2 in sub-patch 5 is `5/2`.
+
+#### Core code
+
+A `core` module runs your own code for each frame. Example, a one-pole low
+pass with a knob:
+
+```
+in x;
+out y;
+param amount = 0.1 [0, 1];
+state s;
+s = s + (x - s) * amount;
+y = s;
+```
+
+- `in` and `out` give the ports. `param` gives a parameter with a default and
+  a range. `state` gives cells that keep their value from frame to frame.
+  `delay d[0.5];` gives a delay line of 0.5 seconds: `d.write(x);` and
+  `d.read(frames)`.
+- Operators: `+ - * / %`, comparisons, `&& || !`, `c ? a : b`. Functions:
+  `sin cos tan tanh exp exp2 log log2 sqrt abs floor ceil round fract sign`,
+  `min max pow atan2`, `clamp(x, lo, hi)`, `mix(a, b, t)`, `noise()`. Names:
+  `pi`, `sr` (the sample rate).
+- An error gives its line and column, for example `line 2, column 5: ...`.
+- A state cell that gets a value that is not a number keeps 0.
+
+Sounder compiles the code to a bytecode. An interpreter runs each
+instruction for a block of frames. The parts with state cells run frame by
+frame.
+
+#### Build a patch in the console
+
+```
+miditrack patch                  (a new MIDI track with the "Init" patch, say track 3)
+patch 3 clear                    (an empty patch)
+patch 3 add voice                (module 1)
+patch 3 add osc                  (module 2)
+patch 3 add adsr                 (module 3)
+patch 3 add mul                  (module 4)
+patch 3 add out                  (module 5)
+patch 3 connect 1.Pitch 2.Pitch
+patch 3 connect 1.Gate 3.Gate
+patch 3 connect 2.Out 4.A
+patch 3 connect 3.Out 4.B
+patch 3 connect 4.Out 5.L
+patch 3 connect 4.Out 5.R
+patch 3 set 2 Wave 1             (a square)
+patch 3                          (show the modules, the cables and the errors)
+patch 3 save mysynth.sounderpatch
+```
+
+Each command is one undo step and changes the sound at once without a
+click: the new patch fades in over 10 ms, and held notes play on. A change
+of a value only (`set`) keeps the running patch and takes the new value.
+After each change the console tells if the patch compiles. A patch that does
+not compile is silent, and the console shows the errors (for example a cable
+into a control input).
+
+Other commands: `remove`, `disconnect`, `code`, `name`, `voices`, `knob`
+(the name of a knob), `load <FILE>` or `load factory:<NAME>`. See `help`.
+
+#### Files, presets and factory patches
+
+- A patch file has the extension `.sounderpatch` (RON text with a format
+  version). A newer version gives an error. An older version loads.
+- The project keeps the patch of each Sounder Patch device (project format
+  21). Older projects load as before.
+- A preset of a Sounder Patch keeps the knob values and the patch.
+- Factory patches (also as factory presets): "Classic subtractive" (two
+  detuned saws, a ladder filter with its envelope and key tracking, vibrato
+  on the mod wheel, knobs Cutoff, Resonance, Env amount and Level) and "Dub
+  delay" (an effect: two delay lines in ping-pong with a tone filter and a
+  soft clip in Core code in the feedback loop, knobs Time, Feedback, Tone and
+  Wet).
+
+Limits of this version: a Sounder Patch instrument cannot be in a chain of
+an instrument rack. The device meter of the instrument shows no level.
+
 ### External instrument
 
 The external instrument plays a hardware synth like a built-in instrument. The
@@ -3852,8 +4011,9 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|classic\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none) and arm it. `classic` is the classic synth. |
-| `instrument <TRACK> synth\|classic\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
+| `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none) and arm it. `classic` is the classic synth, `patch` a Sounder Patch. |
+| `instrument <TRACK> synth\|classic\|patch\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
+| `patch <TRACK>\|<DEVICE> [COMMAND]` | Show or change the patch of a Sounder Patch instrument or effect: `kinds`, `add`, `remove`, `connect`, `disconnect`, `set`, `code`, `name`, `voicing`, `voices`, `knob`, `load`, `save`, `clear` (see "Sounder Patch"). |
 | `convertsynth <TRACK>` | Change the classic synth of a track into the synth with the same settings. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |

@@ -59,6 +59,7 @@ use sounder_model::{
     LaunchMode, MidiInputRoute, MidiOutputRoute, Monitor, Project, RackModel, RecordedEvent,
     ReturnId, SampleZone, SamplerSample, Tap, TimelineContent, TrackId,
 };
+use sounder_patch::PatchSynth;
 
 use crate::automation::{
     AUTOMATION_STEP, Automated, LaneNode, LaneTarget, ModNode, automate, compile_channel_lanes,
@@ -928,6 +929,14 @@ fn instrument_node(
             Box::new(Sampler::with_zones(rate, &model.params, zones))
         }
         InstrumentKind::External => Box::new(ExternalInstrument::new(rate, &model.params)),
+        InstrumentKind::Patch => Box::new(match &model.patch {
+            Some(patch) => PatchSynth::new(patch, rate, &model.params),
+            None => PatchSynth::new(
+                &sounder_patch::factory::init_instrument(),
+                rate,
+                &model.params,
+            ),
+        }),
         InstrumentKind::Drums => Box::new(Rack::drums(
             DrumMachine::new(rate, &model.params, std::array::from_fn(sample)),
             &model.pad_chains,
@@ -973,6 +982,11 @@ fn external_channels(params: &[f32]) -> ExternalInput {
 /// The rack of an instrument node: an instrument rack or a drum machine.
 fn rack_of(node: &mut InstrumentNode) -> Option<&mut Rack> {
     node.instrument.as_any_mut()?.downcast_mut::<Rack>()
+}
+
+/// The patch of an instrument: a Sounder Patch instrument.
+fn patch_synth(instrument: &mut dyn Instrument) -> Option<&mut PatchSynth> {
+    instrument.as_any_mut()?.downcast_mut::<PatchSynth>()
 }
 
 impl RenderGraph {
@@ -1141,6 +1155,13 @@ impl RenderGraph {
                 if let (Some(running), Some(fresh)) = (
                     node.instrument.voice_route(),
                     old_node.instrument.voice_route(),
+                ) {
+                    running.take_from(fresh);
+                }
+                // A running patch takes the program of the new one.
+                if let (Some(running), Some(fresh)) = (
+                    patch_synth(node.instrument.as_mut()),
+                    patch_synth(old_node.instrument.as_mut()),
                 ) {
                     running.take_from(fresh);
                 }
@@ -3132,6 +3153,7 @@ mod tests {
                     mods: Default::default(),
                     waves: Default::default(),
                     route: Default::default(),
+                    patch: None,
                 }),
             );
             let mut graph = compile(&project, RATE);
@@ -3436,6 +3458,7 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -3452,6 +3475,7 @@ mod tests {
                     rack: None,
                     sidechain: None,
                     impulse: None,
+                    patch: None,
                 },
             )
             .unwrap();
@@ -3795,6 +3819,7 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -3818,6 +3843,7 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut transport = playing_transport();
@@ -3896,6 +3922,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             };
             let mut project = Project::new();
             let track = project.add_midi_track("sampler", Some(instrument));
@@ -3945,11 +3972,13 @@ mod tests {
                 plugin: None,
                 rack: None,
                 impulse: None,
+                patch: None,
             }]],
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

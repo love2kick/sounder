@@ -41,6 +41,7 @@ pub fn device(host: &mut PluginHost, id: u32, plugin_id: &str) -> DeviceModel {
         plugin: Some(plugin),
         rack: None,
         impulse: None,
+        patch: None,
     }
 }
 
@@ -60,5 +61,6 @@ pub fn instrument(host: &mut PluginHost, plugin_id: &str) -> InstrumentModel {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     }
 }

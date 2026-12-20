@@ -83,6 +83,7 @@ fn builtin_instrument_plays_from_its_path() {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     };
     let mut synth = host.instrument(TrackId(1), &model, RATE);
     synth.note_on(69, 100);

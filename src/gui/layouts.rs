@@ -237,6 +237,14 @@ pub const PAD: Layout = &[
     ("Kit", &["Volume"]),
 ];
 
+const PATCH: Layout = &[(
+    "Knobs",
+    &[
+        "Knob 1", "Knob 2", "Knob 3", "Knob 4", "Knob 5", "Knob 6", "Knob 7", "Knob 8", "Knob 9",
+        "Knob 10", "Knob 11", "Knob 12", "Knob 13", "Knob 14", "Knob 15", "Knob 16",
+    ],
+)];
+
 const RACK: Layout = &[
     (
         "Macros",
@@ -286,6 +294,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::EnvelopeFollower => FOLLOWER,
         DeviceKind::StepModulator => STEP_MODULATOR,
         DeviceKind::RandomModulator => RANDOM_MODULATOR,
+        DeviceKind::Patch => PATCH,
         DeviceKind::Plugin => return None,
     })
 }
@@ -329,6 +338,7 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::EnvelopeFollower => &["Gain", "Attack", "Release"],
         DeviceKind::StepModulator => &["Sync", "Length", "Glide"],
         DeviceKind::RandomModulator => &["Rate", "Sync", "Smooth"],
+        DeviceKind::Patch => &["Knob 1", "Knob 2", "Knob 3"],
         DeviceKind::Spectrum | DeviceKind::Plugin => &[],
     }
 }
@@ -342,6 +352,7 @@ pub fn main_instrument_params(kind: InstrumentKind) -> &'static [&'static str] {
         InstrumentKind::Sampler => &["Tune", "Release", "Volume"],
         InstrumentKind::Rack => &["Macro 1", "Macro 2", "Macro 3"],
         InstrumentKind::External => &["Gain", "Latency"],
+        InstrumentKind::Patch => &["Knob 1", "Knob 2", "Knob 3"],
         InstrumentKind::Drums | InstrumentKind::Plugin => &[],
     }
 }
@@ -355,6 +366,7 @@ pub fn instrument_layout(kind: InstrumentKind) -> Option<Layout> {
         InstrumentKind::Sampler => Some(SAMPLER),
         InstrumentKind::Rack => Some(RACK),
         InstrumentKind::External => Some(EXTERNAL),
+        InstrumentKind::Patch => Some(PATCH),
         InstrumentKind::Drums | InstrumentKind::Plugin | InstrumentKind::Synth2 => None,
     }
 }

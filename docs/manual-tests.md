@@ -2197,6 +2197,56 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-031 Sounder Patch: build an instrument and an effect from modules
+
+Source: phase 107 (part 1).
+
+Done by: automatic in part. The tests of `sounder-patch` check each module against a
+reference, the compiler (voices, rates, loops, sub-patches, errors), the Core language,
+the swap and the files. `sounder_patches_play_and_swap_without_allocation` (engine),
+`patch_lines_build_an_instrument_and_an_effect` (console) and
+`patches_round_trip_and_version_20_files_have_none` (project file) check the rest. A
+person listens.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. In the console (or the MCP `console` tool), type `miditrack patch`. Play notes on the
+   computer keyboard.
+3. Type `patch <TRACK> load "factory:Classic subtractive"`. Play held notes and chords.
+   Move the mod wheel (`cc 1 100`). Turn "Knob 1" (Cutoff) and "Knob 2" (Resonance) in
+   the device panel while a note plays.
+4. Build the small synth of the user guide ("Build a patch in the console") on a new
+   track. Before the last cable, look at the answer: the patch does not compile yet.
+5. Type `patch <TRACK> add lfo`, then connect the oscillator output into the LFO rate.
+6. While a note plays, type `patch <TRACK> set 2 Wave 1`, then
+   `patch <TRACK> add noise` and connect it into the output.
+7. Type `addfx <TRACK> patchfx`, then `patch d<ID> load "factory:Dub delay"` (`fx
+   <TRACK>` shows the device ID). Play short notes. Turn the four knobs.
+8. Add a `core` module with `patch d<ID> add core` and set its code with a typo, for
+   example `patch d<ID> code 15 "in x; out y; y = x * gian;"`.
+9. Type `patch <TRACK> save test.sounderpatch`, then `patch <TRACK> clear`, then
+   `patch <TRACK> load test.sounderpatch`.
+10. Press Ctrl+Z several times. Save the project, close it and open it again. Save a user
+    preset of the patch effect and load it on a new `patchfx` device.
+
+Expected:
+- Step 1: the songs sound as before phase 107.
+- Step 3: a warm, classic synth sound. The mod wheel gives a vibrato. The knobs change
+  the sound without clicks.
+- Step 4: the answer names the missing parts. After the last cable it says "The patch
+  compiles".
+- Step 5: an error: an audio signal into a control input, with the hint `tocontrol`.
+- Step 6: the held note changes to a square without a click and plays on. The noise
+  fades in.
+- Step 7: echoes alternate left and right, get darker and warm, and do not run away at
+  full feedback.
+- Step 8: the error names the line and the column of `gian`. The sound stays.
+- Step 9: the patch comes back.
+- Step 10: each change undoes alone. The patches come back after the load and with the
+  preset.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

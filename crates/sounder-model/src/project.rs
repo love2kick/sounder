@@ -1690,6 +1690,7 @@ impl Project {
             plugin,
             rack: kind.is_rack().then(Box::default),
             impulse: None,
+            patch: None,
         };
         let position = if kind.is_midi() {
             midi_effect_count(chain)
@@ -1952,6 +1953,7 @@ impl Project {
                     ..RackModel::default()
                 })),
                 impulse: None,
+                patch: None,
             },
         );
         self.next_device += 1;
@@ -2607,6 +2609,7 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }
     }
 

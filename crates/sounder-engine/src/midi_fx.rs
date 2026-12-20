@@ -986,6 +986,7 @@ mod tests {
             plugin: None,
             rack: None,
             impulse: None,
+            patch: None,
         }
     }
 

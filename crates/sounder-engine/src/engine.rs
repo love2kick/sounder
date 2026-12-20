@@ -2003,6 +2003,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -2189,6 +2190,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         project.track_mut(track).unwrap().armed = true;
@@ -2428,6 +2430,7 @@ mod tests {
             sidechain: None,
             modulation: Vec::new(),
             impulse: None,
+            patch: None,
         };
         project.track_mut(TrackId(1)).unwrap().devices.push(chord);
         let layer = project.add_midi_track(

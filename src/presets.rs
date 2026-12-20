@@ -152,6 +152,34 @@ pub fn decode_route(state: &str) -> sounder_core::route::RoutePatch {
         .unwrap_or_default()
 }
 
+/// The first word of the state line of the patch of a Sounder Patch preset.
+pub const PATCH_WORD: &str = "patch";
+
+/// The version of the patch line. A load ignores a line of another version.
+/// The patch has its own format version inside.
+const PATCH_VERSION: u32 = 1;
+
+/// Give the state line of the patch `patch` with its line end.
+pub fn encode_patch(patch: &sounder_patch::Patch) -> String {
+    // A patch has only names, code text and numbers: the RON text does not fail.
+    let text = ron::to_string(patch).unwrap_or_default();
+    format!("{PATCH_WORD} {PATCH_VERSION} {text}\n")
+}
+
+/// Read the patch line of a state text, or `None` for a state without a
+/// line, with a line of another version, with a bad line or with a patch of
+/// a newer format.
+pub fn decode_patch(state: &str) -> Option<sounder_patch::Patch> {
+    state
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(PATCH_WORD)?.strip_prefix(' ')?;
+            let (version, text) = rest.split_once(' ')?;
+            (version.parse() == Ok(PATCH_VERSION)).then_some(text)
+        })
+        .and_then(|text| sounder_patch::file::from_text(text).ok())
+}
+
 /// Read the state text of a built-in device into a full list of values.
 ///
 /// A parameter that the text does not name gets its default value, so a
@@ -167,12 +195,14 @@ pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, Str
     let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
     // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]),
     // the wavetable line has the tables (see [`encode_waves`]), the route
-    // line the voice route (see [`encode_route`]).
+    // line the voice route (see [`encode_route`]), the patch line the patch
+    // of a Sounder Patch (see [`encode_patch`]).
     let values_only = |line: &&str| {
         !line.is_empty()
             && !line.starts_with(sounder_synths::kit::KIT_WORD)
             && !line.starts_with(WAVES_WORD)
             && !line.starts_with(&format!("{ROUTE_WORD} "))
+            && !line.starts_with(&format!("{PATCH_WORD} "))
     };
     for line in text.lines().map(str::trim).filter(values_only) {
         let (name, value) = line

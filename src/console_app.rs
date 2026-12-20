@@ -820,6 +820,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Wavetable(track, command) => run_wavetable(controller, track, command),
         ConsoleCommand::Route(track, command) => run_route(controller, track, command),
         ConsoleCommand::SynthFx(track, command) => run_synth_fx(controller, track, command),
+        ConsoleCommand::Patch(owner, command) => run_patch(controller, owner, command),
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
@@ -1958,10 +1959,250 @@ fn run_route(
     Ok(())
 }
 
+/// Run a `patch` command, then show the patch (for `show`) or its compile state.
+fn run_patch(
+    controller: &mut Controller,
+    owner: controller::PatchOwner,
+    command: console::PatchCommand,
+) -> Result<(), String> {
+    use console::PatchCommand;
+    use sounder_patch::model::EditError;
+
+    /// Give the graph at `path`, or an error.
+    fn graph<'a>(
+        patch: &'a mut sounder_patch::Patch,
+        path: &[sounder_patch::ModuleId],
+    ) -> Result<&'a mut sounder_patch::Graph, EditError> {
+        patch.graph.graph_at_mut(path).ok_or_else(|| {
+            EditError::NoModule(
+                path.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            )
+        })
+    }
+    /// Give the module at `path`, or an error.
+    fn module<'a>(
+        patch: &'a mut sounder_patch::Patch,
+        (path, id): &console::ModulePath,
+    ) -> Result<&'a mut sounder_patch::Module, EditError> {
+        graph(patch, path)?
+            .module_mut(*id)
+            .ok_or_else(|| EditError::NoModule(id.to_string()))
+    }
+
+    match command {
+        PatchCommand::Show => {
+            for line in views::describe_patch(&controller.patch(owner)?) {
+                say!("{line}");
+            }
+        }
+        PatchCommand::Kinds => {
+            for line in views::describe_module_kinds() {
+                say!("{line}");
+            }
+            return Ok(());
+        }
+        PatchCommand::Add(kind, path, name) => {
+            let id = controller.edit_patch(owner, "Add module", |patch| {
+                let graph = graph(patch, &path)?;
+                let id = graph.add(kind)?;
+                if let (Some(name), Some(module)) = (name, graph.module_mut(id)) {
+                    module.name = name;
+                }
+                Ok(id)
+            })?;
+            let mut full: Vec<String> = path.iter().map(ToString::to_string).collect();
+            full.push(id.to_string());
+            say!("Module {} ({}).", full.join("/"), kind.label());
+        }
+        PatchCommand::Remove((path, id)) => {
+            controller.edit_patch(owner, "Remove module", |patch| {
+                graph(patch, &path)?.remove(id)
+            })?;
+        }
+        PatchCommand::Connect((from_path, from), output, (to_path, to), input) => {
+            if from_path != to_path {
+                return Err(
+                    "A cable connects two modules of the same graph. A sub-patch \
+                            has input and output modules (subin, subout)."
+                        .into(),
+                );
+            }
+            controller.edit_patch(owner, "Connect", |patch| {
+                graph(patch, &from_path)?.connect_named(from, &output, to, &input)
+            })?;
+        }
+        PatchCommand::Disconnect((path, to), input, from) => {
+            let removed = controller.edit_patch(owner, "Disconnect", |patch| {
+                let graph = graph(patch, &path)?;
+                let input = graph.input_index(to, &input)?;
+                let from = match from {
+                    Some(((_, id), output)) => Some((id, graph.output_index(id, &output)?)),
+                    None => None,
+                };
+                Ok(graph.disconnect(to, input, from))
+            })?;
+            say!("{removed} cable(s) removed.");
+        }
+        PatchCommand::Set(place, param, value) => {
+            let value = controller.edit_patch(owner, "Module value", |patch| {
+                let path = place.1.to_string();
+                module(patch, &place)?.set_param(&path, &param, value)
+            })?;
+            say!("{param} = {value}");
+        }
+        PatchCommand::Code(place, code) => {
+            controller.edit_patch(owner, "Core code", |patch| {
+                module(patch, &place)?.set_code(&code)
+            })?;
+        }
+        PatchCommand::Name(place, name) => {
+            controller.edit_patch(owner, "Module name", |patch| {
+                module(patch, &place)?.name = name;
+                Ok(())
+            })?;
+        }
+        PatchCommand::Voicing(place, voicing) => {
+            controller.edit_patch(owner, "Module voices", |patch| {
+                module(patch, &place)?.voicing = voicing;
+                Ok(())
+            })?;
+        }
+        PatchCommand::Voices(count) => {
+            controller.edit_patch(owner, "Patch voices", |patch| {
+                if patch.kind == sounder_patch::PatchKind::Effect {
+                    return Err(EditError::Invalid("An effect patch has no voices.".into()));
+                }
+                patch.voices = count.clamp(1, sounder_patch::model::MAX_VOICES);
+                Ok(())
+            })?;
+        }
+        PatchCommand::Knob(index, name) => {
+            controller.edit_patch(owner, "Knob name", |patch| {
+                if patch.knobs.len() <= index {
+                    patch.knobs.resize(index + 1, String::new());
+                }
+                patch.knobs[index] = name;
+                Ok(())
+            })?;
+        }
+        PatchCommand::Load(source) => {
+            let name = controller.load_patch(owner, &source)?;
+            say!("Patch \"{name}\" loaded.");
+        }
+        PatchCommand::Save(path) => {
+            controller.save_patch(owner, &path)?;
+            say!("Saved {}.", path.display());
+            return Ok(());
+        }
+        PatchCommand::Clear => {
+            let kind = controller.patch(owner)?.kind;
+            controller.set_patch(
+                owner,
+                sounder_patch::Patch::new(kind, "Empty"),
+                "Clear patch",
+            )?;
+        }
+    }
+    let errors = controller.patch_errors(owner)?;
+    if errors.is_empty() {
+        let patch = controller.patch(owner)?;
+        let program = sounder_patch::compile(&patch).map_err(|e| e.to_string())?;
+        say!(
+            "The patch compiles: {} modules, {} voice(s), {} cable(s) with one block of delay.",
+            program.nodes.len(),
+            program.voices,
+            program.delayed
+        );
+    } else {
+        say!("The patch does not compile. The device is silent until it does:");
+        for line in errors {
+            say!("  {line}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::controller::offline_controller;
+
+    #[test]
+    fn patch_lines_build_an_instrument_and_an_effect() {
+        let mut controller = offline_controller();
+        let run = |c: &mut Controller, line: &str| run_window_line(c, line);
+        run(&mut controller, "miditrack patch").unwrap();
+        let track = controller.project().tracks().last().unwrap().id;
+        let t = track.to_string();
+        let lines = [
+            "patch T clear",
+            "patch T add voice name=Voice",
+            "patch T add osc",
+            "patch T add adsr",
+            "patch T add mul",
+            "patch T add out",
+            "patch T connect 1.Pitch 2.Pitch",
+            "patch T connect 1.Gate 3.Gate",
+            "patch T connect 2.Out 4.A",
+            "patch T connect 3.Out 4.B",
+            "patch T set 2 Wave Square",
+        ];
+        for line in lines.iter().take(10) {
+            run(&mut controller, &line.replace('T', &t)).unwrap();
+        }
+        // A value is a number: a step has its index.
+        assert!(run(&mut controller, &lines[10].replace('T', &t)).is_err());
+        let answer = run(&mut controller, &format!("patch {t} connect 4.Out 5.L")).unwrap();
+        assert!(
+            answer.contains("The patch compiles: 5 modules, 8 voice(s)"),
+            "{answer}"
+        );
+        let answer = run(&mut controller, &format!("patch {t} add lfo")).unwrap();
+        assert!(answer.contains("Module 6 (lfo)"), "{answer}");
+        let answer = run(&mut controller, &format!("patch {t} connect 2.Out 6.Rate")).unwrap();
+        assert!(answer.contains("does not compile"), "{answer}");
+        assert!(answer.contains("tocontrol"), "{answer}");
+        run(&mut controller, &format!("patch {t} remove 6")).unwrap();
+        run(&mut controller, &format!("patch {t} add core")).unwrap();
+        run(
+            &mut controller,
+            &format!("patch {t} code 6 \"in x; out y; y = tanh(x * 2);\""),
+        )
+        .unwrap();
+        let answer = run(
+            &mut controller,
+            &format!("patch {t} code 6 \"out y; y = q;\""),
+        );
+        assert!(answer.unwrap_err().contains("line 1, column 12"));
+        let shown = run(&mut controller, &format!("patch {t}")).unwrap();
+        assert!(
+            shown.contains("2 osc \"Oscillator 2\"  Wave=Saw"),
+            "{shown}"
+        );
+        assert!(shown.contains("1.Pitch -> 2.Pitch"), "{shown}");
+        assert!(
+            run(&mut controller, &format!("patch {t} kinds"))
+                .unwrap()
+                .contains("wavetable")
+        );
+        // An effect patch on the same track, from the factory.
+        run(&mut controller, &format!("addfx {t} patchfx")).unwrap();
+        let device = controller.project().track(track).unwrap().devices[0].id;
+        let answer = run(
+            &mut controller,
+            &format!("patch {device} load \"factory:Dub delay\""),
+        )
+        .unwrap();
+        assert!(
+            answer.contains("1 cable(s) with one block of delay"),
+            "{answer}"
+        );
+        assert!(run(&mut controller, &format!("patch {device} voices 4")).is_err());
+        controller.shutdown();
+    }
 
     #[test]
     fn route_lines_build_the_route_of_the_stop_condition() {

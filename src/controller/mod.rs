@@ -54,6 +54,7 @@ mod midi_tools;
 mod mixing;
 pub mod mods;
 mod modulation;
+mod patches;
 mod plugins;
 mod presets;
 mod preview;
@@ -83,6 +84,7 @@ pub use mixing::{
     RenderMode, RenderRegion, Stem, live_project, live_tracks, rest_project, stem_project,
 };
 pub use modulation::is_bipolar;
+pub use patches::PatchOwner;
 pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
 pub use project::{Exporter, engine_settings, export_text, read_project, transport_file};

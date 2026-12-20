@@ -70,6 +70,8 @@ impl Controller {
             plugin,
             rack: kind.is_rack().then(Box::default),
             impulse: None,
+            patch: (kind == DeviceKind::Patch)
+                .then(|| Box::new(sounder_patch::factory::init_effect())),
         };
         let id = self
             .project

@@ -391,6 +391,7 @@ fn midi_project() -> Project {
             mods: synth2_mods(),
             waves: synth2_waves(),
             route: synth2_route(),
+            patch: None,
         }),
     );
     let sampler = project.add_midi_track(
@@ -421,6 +422,7 @@ fn midi_project() -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -448,6 +450,7 @@ fn midi_project() -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     // A sampler with zones: two velocity layers and a round-robin pair.
@@ -483,6 +486,7 @@ fn midi_project() -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     // A layer track that plays the MIDI of the synth, and an external instrument.
@@ -499,6 +503,7 @@ fn midi_project() -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     project
@@ -517,6 +522,7 @@ fn midi_project() -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     project.add_return("pads");
@@ -1206,6 +1212,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         plugin: None,
                         rack: None,
                         impulse: None,
+                        patch: None,
                     });
                 }
                 chain
@@ -1246,6 +1253,7 @@ fn racks_need_no_allocation() {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1267,6 +1275,7 @@ fn racks_need_no_allocation() {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));
@@ -1529,4 +1538,94 @@ fn synth2_mods() -> sounder_modkit::ModPatch {
         lanes: vec![LaneDef::default()],
         ..ModPatch::default()
     }
+}
+
+#[test]
+fn sounder_patches_play_and_swap_without_allocation() {
+    use sounder_dsp::param::defaults;
+    use sounder_model::{InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, Note};
+    use sounder_patch::{factory, library::DEVICE_PARAMS};
+
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    let mut project = Project::new();
+    let notes = (0..8)
+        .map(|n| Note {
+            start: f64::from(n) * 240.0,
+            length: 400.0,
+            pitch: 48 + n as u8 * 4,
+            velocity: 100,
+            ..Default::default()
+        })
+        .collect();
+    let clip = Arc::new(MidiClip::new(notes, 3_840.0, true));
+    let track = project.add_midi_track(
+        "patch",
+        Some(InstrumentModel {
+            kind: InstrumentKind::Patch,
+            params: defaults(&DEVICE_PARAMS),
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
+            mods: Default::default(),
+            waves: Default::default(),
+            route: Default::default(),
+            patch: Some(Box::new(factory::subtractive())),
+        }),
+    );
+    let content = TimelineContent::Midi(MidiArrangementClip {
+        clip,
+        start: 0.0,
+        length: 3_840.0 * 8.0,
+        offset: 0.0,
+    });
+    project.add_clip(track, "notes", None, content);
+    let effect = project
+        .add_device(
+            ChannelTarget::Track(track),
+            DeviceKind::Patch,
+            defaults(&DEVICE_PARAMS),
+        )
+        .unwrap();
+    project.device_mut(effect).unwrap().patch = Some(Box::new(factory::dub_delay()));
+    engine.set_graph(compile(&project, 48_000));
+    let mut block = vec![0.0_f32; 256 * 2];
+    let mut energy = 0.0;
+    handle.send(Command::Play).unwrap();
+    for i in 0..400 {
+        let swap = match i {
+            // New values of the same structure: the programs take them.
+            60 | 160 => {
+                let patch = project.track_mut(track).unwrap().instrument.as_mut();
+                let module = &mut patch.unwrap().patch.as_mut().unwrap().graph.modules[5];
+                module.params[1] = if i == 60 { 12.0 } else { 0.0 };
+                let device = project.device_mut(effect).unwrap();
+                device.patch.as_mut().unwrap().graph.modules[7].params[0] = 0.01;
+                true
+            }
+            // A new structure: the new programs fade in.
+            110 | 210 => {
+                let patch = project.track_mut(track).unwrap().instrument.as_mut();
+                patch.unwrap().patch.as_mut().unwrap().graph.cables.pop();
+                let device = project.device_mut(effect).unwrap();
+                device.patch.as_mut().unwrap().graph.cables.pop();
+                true
+            }
+            _ => false,
+        };
+        if swap {
+            handle
+                .send(Command::SwapGraph(compile(&project, 48_000)))
+                .unwrap();
+        }
+        assert_no_alloc(|| engine.process(&mut block, 2));
+        energy += block.iter().map(|s| s * s).sum::<f32>();
+        while handle.pop_status().is_some() {}
+        while let Some(graph) = handle.pop_returned() {
+            drop(graph);
+        }
+    }
+    assert!(block.iter().all(|s| s.is_finite()));
+    assert!(energy > 1.0, "{energy}");
 }

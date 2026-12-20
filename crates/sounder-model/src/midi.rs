@@ -669,12 +669,16 @@ pub enum InstrumentKind {
     /// A hardware synth: the notes go out through the MIDI output of the
     /// track, the sound comes back on two channels of the audio input.
     External,
+    /// A modular patch: the user builds the instrument from modules.
+    /// [`InstrumentModel::patch`] has the patch.
+    Patch,
 }
 
 impl InstrumentKind {
     /// All built-in kinds, in the order of the menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Synth2,
+        Self::Patch,
         Self::Sampler,
         Self::Drums,
         Self::Rack,
@@ -695,6 +699,7 @@ impl InstrumentKind {
             Self::Plugin => "plugin",
             Self::Rack => "instrumentrack",
             Self::External => "external",
+            Self::Patch => "patch",
         }
     }
 
@@ -826,6 +831,9 @@ pub struct InstrumentModel {
     /// The voice route and the drawn filter responses (Synth v2). Empty for
     /// the other kinds and for the fixed flow.
     pub route: sounder_core::route::RoutePatch,
+    /// The modules and cables of a Sounder Patch instrument, or `None` for
+    /// the other kinds (a patch instrument without one plays the default patch).
+    pub patch: Option<Box<sounder_patch::Patch>>,
 }
 
 impl InstrumentModel {
@@ -884,6 +892,7 @@ impl InstrumentModel {
             (None, InstrumentKind::Plugin) => "Plugin",
             (None, InstrumentKind::Rack) => "Instrument rack",
             (None, InstrumentKind::External) => "External instrument",
+            (None, InstrumentKind::Patch) => "Sounder Patch",
         }
     }
 }

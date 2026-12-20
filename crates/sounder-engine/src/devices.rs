@@ -33,6 +33,7 @@ use std::time::Instant;
 
 use rtrb::Producer;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel, Sidechain, Tap};
+use sounder_patch::PatchEffect;
 
 use crate::plugins::PluginProvider;
 use crate::rack::Rack;
@@ -78,6 +79,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::EnvelopeFollower => &modulator::follower::PARAMS,
         DeviceKind::StepModulator => &modulator::steps::PARAMS,
         DeviceKind::RandomModulator => &modulator::random::PARAMS,
+        DeviceKind::Patch => &sounder_patch::library::DEVICE_PARAMS,
         _ => crate::midi_fx::midi_effect_params(kind).unwrap_or_default(),
     }
 }
@@ -132,6 +134,11 @@ fn convolution_device(model: &DeviceModel, sample_rate: u32) -> Convolution {
         Some(sides) => Convolution::new(rate, &model.params, Some([&sides[0], &sides[1]])),
         None => Convolution::new(rate, &model.params, Some([&[], &[]])),
     }
+}
+
+/// The patch of a device: a Sounder Patch effect.
+fn patch_effect(device: &mut dyn Device) -> Option<&mut PatchEffect> {
+    device.device_any_mut()?.downcast_mut::<PatchEffect>()
 }
 
 /// The processing instance of a device: a device or an audio effect rack.
@@ -223,6 +230,10 @@ fn create_device(
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
         DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
         DeviceKind::RandomModulator => Box::new(RandomModulator::new(rate, params)),
+        DeviceKind::Patch => Box::new(match &model.patch {
+            Some(patch) => PatchEffect::new(patch, rate, params),
+            None => PatchEffect::new(&sounder_patch::factory::init_effect(), rate, params),
+        }),
         // `DeviceChain::new` leaves the MIDI effects out: `MidiChain` has them.
         kind => unreachable!("{kind:?} is a MIDI effect"),
     }
@@ -279,6 +290,13 @@ impl DeviceNode {
     /// parameter values of this node. `previous` gets the processor of this node.
     fn continue_from(&mut self, previous: &mut DeviceNode) {
         std::mem::swap(&mut self.device, &mut previous.device);
+        // A running patch takes the program of the new one.
+        if let (Some(running), Some(fresh)) = (
+            patch_effect(self.device.device_mut()),
+            patch_effect(previous.device.device_mut()),
+        ) {
+            running.take_from(fresh);
+        }
         self.device.device_mut().set_params(&self.params);
         self.dry.copy_state_from(&previous.dry);
         self.active = crate::mixer::continued(previous.active, self.active.target());
@@ -859,6 +877,7 @@ mod tests {
             plugin: None,
             rack: None,
             impulse: None,
+            patch: None,
         }
     }
 
@@ -876,6 +895,7 @@ mod tests {
                 plugin: None,
                 rack: None,
                 impulse: None,
+                patch: None,
             };
             let mut device = create_device(&model, RATE, &mut NoPlugins);
             let (l, r) = device.process(0.1, 0.1);

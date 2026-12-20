@@ -44,6 +44,7 @@ pub fn instrument_params(kind: InstrumentKind) -> &'static [ParamInfo] {
         InstrumentKind::Plugin => &[],
         InstrumentKind::Rack => crate::rack::rack_params(),
         InstrumentKind::External => &sounder_dsp::external::PARAMS,
+        InstrumentKind::Patch => &sounder_patch::library::DEVICE_PARAMS,
     }
 }
 

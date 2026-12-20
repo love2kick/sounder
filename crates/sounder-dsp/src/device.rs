@@ -136,6 +136,13 @@ pub trait Device: Send {
     fn loudness(&self) -> Option<crate::loudness::Loudness> {
         None
     }
+
+    /// Give the device as [`std::any::Any`], so a graph swap can find a
+    /// device type of another crate (a Sounder Patch effect) and move its
+    /// program into the running device. The default is `None`.
+    fn device_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
 }
 
 /// Set all parameters of a device from saved values. A missing value keeps the current value.

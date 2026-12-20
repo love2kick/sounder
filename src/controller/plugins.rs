@@ -557,6 +557,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             };
             let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
             synth.note_on(60, 110);

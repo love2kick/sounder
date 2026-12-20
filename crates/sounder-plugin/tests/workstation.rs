@@ -42,6 +42,7 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     }
 }
 

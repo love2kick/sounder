@@ -82,6 +82,7 @@ fn synth_with_lfo(amount: f32) -> Project {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
         }),
     );
     let note = Note {

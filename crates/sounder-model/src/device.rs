@@ -106,11 +106,14 @@ pub enum DeviceKind {
     StepModulator,
     /// A modulator: random values move its targets.
     RandomModulator,
+    /// A modular patch: the user builds the effect from modules.
+    /// [`DeviceModel::patch`] has the patch.
+    Patch,
 }
 
 impl DeviceKind {
     /// All built-in audio effects and the modulators, in the order of the menu.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -132,6 +135,7 @@ impl DeviceKind {
         Self::Reverb,
         Self::Convolution,
         Self::Vocoder,
+        Self::Patch,
         Self::Utility,
         Self::Spectrum,
         Self::Tuner,
@@ -230,6 +234,9 @@ impl DeviceKind {
             Self::EnvelopeFollower => "follower",
             Self::StepModulator => "steps",
             Self::RandomModulator => "randommod",
+            // Not `patch`: the instrument has that label, and the presets of
+            // a built-in device are in a folder of its label.
+            Self::Patch => "patchfx",
         }
     }
 
@@ -274,6 +281,7 @@ impl DeviceKind {
             Self::EnvelopeFollower => "Envelope follower",
             Self::StepModulator => "Step modulator",
             Self::RandomModulator => "Random modulator",
+            Self::Patch => "Sounder Patch",
         }
     }
 
@@ -314,6 +322,11 @@ pub struct DeviceModel {
     /// later), or `None` for the factory space of its "Space" parameter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impulse: Option<std::path::PathBuf>,
+    /// The modules and cables of a Sounder Patch effect (version 21 and
+    /// later), or `None` for the other kinds (a patch effect without one
+    /// plays the default patch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Box<sounder_patch::Patch>>,
 }
 
 /// One target of a modulator: a parameter of the same channel and an amount.

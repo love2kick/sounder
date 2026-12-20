@@ -676,6 +676,37 @@
       "overdrive"
     ]
   },
+  "builtin.patch/Classic subtractive": {
+    "description": "Patch. A deep, tonal sound with a sharp attack that holds while the key is down, a short tail of 140 ms, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
+      "patch"
+    ]
+  },
+  "builtin.patch/Init": {
+    "description": "Patch. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
+    "tags": [
+      "warm",
+      "tonal",
+      "sustained",
+      "patch"
+    ]
+  },
+  "builtin.patchfx/Dub delay": {
+    "description": "Patchfx with the default values.",
+    "tags": [
+      "patchfx"
+    ]
+  },
+  "builtin.patchfx/Init": {
+    "description": "Patchfx with the default values.",
+    "tags": [
+      "patchfx"
+    ]
+  },
   "builtin.phaser/Flanger": {
     "description": "Phaser: Mode Flanger, Center 500 Hz, Feedback 0.70.",
     "tags": [

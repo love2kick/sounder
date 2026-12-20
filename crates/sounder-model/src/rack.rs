@@ -141,6 +141,7 @@ impl ChainInstrument {
             mods: self.mods.clone(),
             waves: self.waves.clone(),
             route: self.route.clone(),
+            patch: None,
         }
     }
 
@@ -402,6 +403,7 @@ mod tests {
             plugin: None,
             rack: rack.map(Box::new),
             impulse: None,
+            patch: None,
         }
     }
 

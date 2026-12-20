@@ -86,6 +86,7 @@ fn device(host: &mut PluginHost, id: u32, isolated: bool) -> DeviceModel {
         plugin: Some(plugin),
         rack: None,
         impulse: None,
+        patch: None,
     }
 }
 
@@ -104,6 +105,7 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
     }
 }
 

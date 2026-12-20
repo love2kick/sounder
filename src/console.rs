@@ -268,10 +268,10 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
   vstpreset <DEVICE>|<TRACK> load|save <FILE>  Load or save a .vstpreset file of a VST3 plugin.
 MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
-  miditrack synth|classic|sampler|drums|rack|none
+  miditrack synth|classic|patch|sampler|drums|rack|none
                       Add a MIDI track with an instrument (or none) and arm it.
                       `classic` is the first synth of Sounder.
-  instrument <TRACK> synth|classic|sampler|drums|rack|none
+  instrument <TRACK> synth|classic|patch|sampler|drums|rack|none
                       Replace or remove the instrument of a MIDI track.
   convertsynth <TRACK>  Change the classic synth of a track into the new synth with the same sound.
   mididevices         Show the MIDI ports with their numbers and the open ports.
@@ -341,6 +341,31 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   route <TRACK> response <1|2> <X:Y,...>|off  Set the response of the \"Drawn\" type of
                       a filter: x from 4 octaves below to 4 above the cutoff, y from
                       -24 dB to +24 dB (0.5 is 0 dB).
+  patch <TRACK>|<DEVICE>  Show the patch of a Sounder Patch instrument (track) or effect
+                      (device, for example d4): the modules with their ports and values,
+                      the cables and the compile errors. `miditrack patch` and
+                      `addfx <CHANNEL> patchfx` add a Sounder Patch.
+  patch <OWNER> kinds  Show the module kinds with their ports and parameters.
+  patch <OWNER> add <KIND> [in <PATH>] [name=NAME]  Add a module (into the sub-patch at
+                      PATH, for example `in 5`). A module path is an ID, or IDs with /
+                      for a module in a sub-patch (`5/2`).
+  patch <OWNER> remove <PATH>  Remove a module and its cables.
+  patch <OWNER> connect <PATH>.<OUT> <PATH>.<IN>  Connect two ports (names or numbers),
+                      for example `patch 2 connect 1.Pitch 3.Pitch`. More cables into one
+                      input add up. A cable loop gets one block of delay.
+  patch <OWNER> disconnect <PATH>.<IN> [<PATH>.<OUT>]  Remove the cables into an input.
+  patch <OWNER> set <PATH> <PARAM> <VALUE>  Set a parameter (name or number).
+  patch <OWNER> code <PATH> \"<CODE>\"  Set the code of a Core module, for example
+                      \"in x; out y; state s; s = s + (x - s) * 0.1; y = s;\".
+  patch <OWNER> name <PATH> <NAME>  Name a module (a sub-patch port takes the name).
+  patch <OWNER> voicing <PATH> auto|mono|poly  Run a module once for all voices or once
+                      for each voice. Auto: for each voice if a voice signal comes in.
+  patch <OWNER> voices <N>  Set the number of voices of an instrument (1 to 32).
+  patch <OWNER> knob <N> <NAME>  Name panel knob N (1 to 16, the device parameters).
+  patch <OWNER> load <FILE>|factory:<NAME>  Load a .sounderpatch file or a factory patch
+                      (\"factory:Classic subtractive\", \"factory:Dub delay\").
+  patch <OWNER> save <FILE>  Save the patch as a .sounderpatch file.
+  patch <OWNER> clear  Put an empty patch.
   synthfx <TRACK>     Show the effect chain of the Synth v2 of a track: the order, the
                       effects that are on and the numbers of their knobs for `param`.
   synthfx <TRACK> order <FX>...  Put these effects first in this order (hyper, distortion,
@@ -826,6 +851,8 @@ pub enum ConsoleCommand {
     Route(TrackId, RouteCommand),
     /// Show or change the effect chain of the Synth v2 of a track.
     SynthFx(TrackId, SynthFxCommand),
+    /// Show or change the patch of a Sounder Patch instrument or effect.
+    Patch(crate::controller::PatchOwner, PatchCommand),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
@@ -1186,6 +1213,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     }
     if let Some(rest) = line.trim_start().strip_prefix("synthfx ") {
         return parse_synthfx(rest).map(Some);
+    }
+    if let Some(rest) = line.trim_start().strip_prefix("patch ") {
+        return parse_patch(rest).map(Some);
     }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
@@ -2337,7 +2367,7 @@ pub fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
             .map(Some)
             .ok_or_else(|| {
                 format!(
-                    "`{value}` is not an instrument. Type synth, classic, sampler, drums, rack, external or none."
+                    "`{value}` is not an instrument. Type synth, classic, patch, sampler, drums, rack, external or none."
                 )
             }),
     }
@@ -2473,6 +2503,162 @@ fn parse_route(rest: &str) -> Result<ConsoleCommand, String> {
         _ => return Err(message.into()),
     };
     Ok(ConsoleCommand::Route(parse_track(track)?, command))
+}
+
+/// A module of a patch: the path of its graph (the sub-patch modules from
+/// the top) and its ID in that graph.
+pub type ModulePath = (Vec<sounder_patch::ModuleId>, sounder_patch::ModuleId);
+
+/// A change of the patch of a Sounder Patch (console `patch`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatchCommand {
+    /// Show the patch: modules, ports, cables, errors.
+    Show,
+    /// Show the module kinds.
+    Kinds,
+    /// Add a module of a kind into the graph at the path, with a name.
+    Add(
+        sounder_patch::ModuleKind,
+        Vec<sounder_patch::ModuleId>,
+        Option<String>,
+    ),
+    /// Remove a module and its cables.
+    Remove(ModulePath),
+    /// Connect an output port to an input port (names or numbers).
+    Connect(ModulePath, String, ModulePath, String),
+    /// Remove the cables into an input port, or only the one from an output port.
+    Disconnect(ModulePath, String, Option<(ModulePath, String)>),
+    /// Set a parameter (name or number) of a module.
+    Set(ModulePath, String, f32),
+    /// Set the code of a Core module.
+    Code(ModulePath, String),
+    /// Set the name of a module.
+    Name(ModulePath, String),
+    /// Set how a module runs for the voices.
+    Voicing(ModulePath, sounder_patch::Voicing),
+    /// Set the number of voices of an instrument.
+    Voices(u8),
+    /// Set the name of a panel knob (from 0).
+    Knob(usize, String),
+    /// Load a patch file or a factory patch (`factory:<NAME>`).
+    Load(String),
+    /// Save the patch into a file.
+    Save(PathBuf),
+    /// Put an empty patch.
+    Clear,
+}
+
+/// Read a module path: `5` or `5/2` (module 2 in the sub-patch module 5).
+fn parse_module_path(word: &str) -> Result<ModulePath, String> {
+    let mut path = sounder_patch::model::parse_path(word).map_err(|e| e.to_string())?;
+    let id = path
+        .pop()
+        .ok_or_else(|| format!("`{word}` is not a module."))?;
+    Ok((path, id))
+}
+
+/// Read a port: `<MODULE>.<PORT>`, for example `5.Out` or `5/2.1`.
+fn parse_patch_port(word: &str) -> Result<(ModulePath, String), String> {
+    let (module, port) = word.split_once('.').ok_or_else(|| {
+        format!("`{word}` is not a port. Type a module and a port, for example `3.Out`.")
+    })?;
+    Ok((parse_module_path(module)?, port.to_owned()))
+}
+
+/// Read the words after `patch`.
+fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
+    use crate::controller::PatchOwner;
+    use sounder_patch::{ModuleKind, Voicing};
+    let message = "Type `patch <TRACK>|<DEVICE>` and a command: show, kinds, add, remove, \
+                   connect, disconnect, set, code, name, voicing, voices, knob, load, save \
+                   or clear. `help` shows them.";
+    let words = quoted_words(rest)?;
+    let Some((owner, words)) = words.split_first() else {
+        return Err(message.into());
+    };
+    let owner = if owner.starts_with('d') {
+        PatchOwner::Device(parse_device(owner)?)
+    } else {
+        PatchOwner::Track(parse_track(owner)?)
+    };
+    let kind = |word: &str| {
+        ModuleKind::parse(word).ok_or_else(|| {
+            format!("`{word}` is not a module kind. `patch <TRACK> kinds` shows them.")
+        })
+    };
+    let command = match words {
+        [] => PatchCommand::Show,
+        [show] if show == "show" => PatchCommand::Show,
+        [kinds] if kinds == "kinds" => PatchCommand::Kinds,
+        [add, kind_word, more @ ..] if add == "add" && more.len() <= 3 => {
+            let mut graph = Vec::new();
+            let mut name = None;
+            let mut rest = more;
+            while let Some((word, tail)) = rest.split_first() {
+                match (word.as_str(), tail) {
+                    ("in", [path, tail @ ..]) => {
+                        graph =
+                            sounder_patch::model::parse_path(path).map_err(|e| e.to_string())?;
+                        rest = tail;
+                    }
+                    (word, tail) if word.starts_with("name=") => {
+                        name = Some(word["name=".len()..].to_owned());
+                        rest = tail;
+                    }
+                    _ => return Err(message.into()),
+                }
+            }
+            PatchCommand::Add(kind(kind_word)?, graph, name)
+        }
+        [remove, module] if remove == "remove" => PatchCommand::Remove(parse_module_path(module)?),
+        [connect, from, to] if connect == "connect" => {
+            let (from, output) = parse_patch_port(from)?;
+            let (to, input) = parse_patch_port(to)?;
+            PatchCommand::Connect(from, output, to, input)
+        }
+        [disconnect, to, from @ ..] if disconnect == "disconnect" && from.len() <= 1 => {
+            let (to, input) = parse_patch_port(to)?;
+            let from = from.first().map(|f| parse_patch_port(f)).transpose()?;
+            PatchCommand::Disconnect(to, input, from)
+        }
+        [set, module, param, value] if set == "set" => PatchCommand::Set(
+            parse_module_path(module)?,
+            param.clone(),
+            parse_number(value)?,
+        ),
+        [code, module, text] if code == "code" => {
+            PatchCommand::Code(parse_module_path(module)?, text.clone())
+        }
+        [name, module, text] if name == "name" => {
+            PatchCommand::Name(parse_module_path(module)?, text.clone())
+        }
+        [voicing, module, mode] if voicing == "voicing" => {
+            let mode = match mode.as_str() {
+                "auto" => Voicing::Auto,
+                "mono" => Voicing::Mono,
+                "poly" => Voicing::Poly,
+                _ => {
+                    return Err(format!(
+                        "`{mode}` is not a voicing. Type auto, mono or poly."
+                    ));
+                }
+            };
+            PatchCommand::Voicing(parse_module_path(module)?, mode)
+        }
+        [voices, count] if voices == "voices" => PatchCommand::Voices(parse_number(count)?),
+        [knob, number, name] if knob == "knob" => {
+            let number: usize = parse_number(number)?;
+            if !(1..=sounder_patch::library::KNOBS).contains(&number) {
+                return Err(format!("Knobs are 1 to {}.", sounder_patch::library::KNOBS));
+            }
+            PatchCommand::Knob(number - 1, name.clone())
+        }
+        [load, source] if load == "load" => PatchCommand::Load(source.clone()),
+        [save, path] if save == "save" => PatchCommand::Save(PathBuf::from(path)),
+        [clear] if clear == "clear" => PatchCommand::Clear,
+        _ => return Err(message.into()),
+    };
+    Ok(ConsoleCommand::Patch(owner, command))
 }
 
 /// A change of the effect chain of a Synth v2 (console `synthfx`).

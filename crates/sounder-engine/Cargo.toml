@@ -12,6 +12,7 @@ sounder-core.workspace = true
 sounder-dsp.workspace = true
 sounder-modkit.workspace = true
 sounder-model.workspace = true
+sounder-patch.workspace = true
 
 rtrb.workspace = true
 

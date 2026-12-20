@@ -181,6 +181,7 @@ fn rack_project(chains: usize) -> Project {
                         plugin: None,
                         rack: None,
                         impulse: None,
+                        patch: None,
                     });
                 }
                 chain

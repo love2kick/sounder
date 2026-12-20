@@ -266,6 +266,7 @@ mod tests {
             plugin: Some(plugin(2.0)),
             rack: None,
             impulse: None,
+            patch: None,
         };
         assert_eq!(model_params(&device).len(), 2);
         device.plugin = None;

@@ -85,6 +85,9 @@
 //! 20. Voice routes: instruments have the voice route and the drawn filter
 //!     responses of Synth v2 (`route`). An instrument of an older file has
 //!     none: the fixed flow. The new field has a default.
+//! 21. Sounder Patch: an instrument of the kind `Patch` and an effect device
+//!     of the kind `Patch` have their modules and cables (`patch`). Older
+//!     files have none. The new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -122,7 +125,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 20;
+pub const FORMAT_VERSION: u32 = 21;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -335,6 +338,9 @@ pub struct InstrumentFile {
         skip_serializing_if = "sounder_core::route::RoutePatch::is_empty"
     )]
     pub route: sounder_core::route::RoutePatch,
+    /// The modules and cables of a Sounder Patch instrument (version 21 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Box<sounder_patch::Patch>>,
 }
 
 /// A track in a project file.
@@ -609,6 +615,7 @@ impl ProjectFile {
                         mods: instrument.mods.clone(),
                         waves: instrument.waves.clone(),
                         route: instrument.route.clone(),
+                        patch: instrument.patch.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -826,6 +833,7 @@ impl ProjectFile {
                         mods: instrument.mods.normalized(),
                         waves: instrument.waves.normalized(),
                         route: instrument.route.normalized(),
+                        patch: instrument.patch.map(|p| Box::new(p.normalized())),
                     }
                 });
                 TrackModel {
@@ -1364,6 +1372,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         let id = project.new_clip_id();
@@ -1534,6 +1543,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         let device = project
@@ -1823,6 +1833,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         let clip = project
@@ -1898,6 +1909,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         project.set_midi_input_track(sampler, Some(source)).unwrap();
@@ -1937,6 +1949,67 @@ mod tests {
         assert_eq!(read.version, FORMAT_VERSION);
         let loaded = read.into_project(None);
         assert_eq!(loaded.project.tracks()[0].midi_input.track, None);
+    }
+
+    #[test]
+    fn patches_round_trip_and_version_20_files_have_none() {
+        let mut project = Project::new();
+        let track = project.add_midi_track(
+            "modular",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Patch,
+                params: vec![0.25; 16],
+                samples: Vec::new(),
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+                mods: Default::default(),
+                waves: Default::default(),
+                route: Default::default(),
+                patch: Some(Box::new(sounder_patch::factory::subtractive())),
+            }),
+        );
+        let effect = project
+            .add_device(
+                ChannelTarget::Track(track),
+                DeviceKind::Patch,
+                vec![0.5; 16],
+            )
+            .unwrap();
+        project.device_mut(effect).unwrap().patch =
+            Some(Box::new(sounder_patch::factory::dub_delay()));
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let instrument = loaded
+            .project
+            .track(track)
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap();
+        assert_eq!(instrument.kind, InstrumentKind::Patch);
+        assert_eq!(
+            instrument.patch.as_deref(),
+            Some(&sounder_patch::factory::subtractive())
+        );
+        assert_eq!(
+            loaded.project.device(effect).unwrap().patch.as_deref(),
+            Some(&sounder_patch::factory::dub_delay())
+        );
+
+        // A version 20 file has no patches.
+        let mut plain = Project::new();
+        plain.add_midi_track("keys", None);
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 20");
+        assert!(!text.contains("patch"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
     }
 
     #[test]
@@ -2330,6 +2403,7 @@ mod tests {
                     plugin: None,
                     rack: None,
                     impulse: None,
+                    patch: None,
                 },
             )
             .unwrap();
@@ -2383,6 +2457,7 @@ mod tests {
                 mods: Default::default(),
                 waves: Default::default(),
                 route: Default::default(),
+                patch: None,
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

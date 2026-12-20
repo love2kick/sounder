@@ -15,6 +15,7 @@ sounder-model = { path = "crates/sounder-model" }
 sounder-engine = { path = "crates/sounder-engine" }
 sounder-dsp = { path = "crates/sounder-dsp" }
 sounder-modkit = { path = "crates/sounder-modkit" }
+sounder-patch = { path = "crates/sounder-patch" }
 sounder-io = { path = "crates/sounder-io" }
 sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
@@ -91,6 +92,7 @@ publish.workspace = true
 [dependencies]
 sounder-core.workspace = true
 sounder-model.workspace = true
+sounder-patch.workspace = true
 sounder-engine.workspace = true
 sounder-dsp.workspace = true
 sounder-modkit.workspace = true

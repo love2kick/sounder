@@ -97,6 +97,11 @@ impl Controller {
                 model.waves = presets::decode_waves(&text);
                 model.route = presets::decode_route(&text);
             }
+            if model.kind == InstrumentKind::Patch
+                && let Some(patch) = presets::decode_patch(&String::from_utf8_lossy(&state))
+            {
+                model.patch = Some(Box::new(patch));
+            }
         }
         if let Some(rack) = preset.rack {
             model.rack = Some(Box::new(rack));
