@@ -14,3 +14,7 @@ dev_plan.md
 /demo/*/Renders/
 /demo/*/*.backups/
 /demo/*/__pycache__/
+
+# Autosave files of open projects
+*.autosave
+*.autosave.lock
