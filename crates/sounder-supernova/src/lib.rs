@@ -16,6 +16,10 @@
 //!   loop and play it again ([`motion`]). The recordings are part of the state.
 //! - An arpeggiator with tempo sync (shared with Mono), a chorus or flanger,
 //!   and a delay with tempo sync.
+//! - The Mod kit ([`sounder_synths::kit`]): routes from LFO 1 and 2, the
+//!   envelopes (amp, filter, pitch), LFOs 3 to 8, envelopes 4 to 6, the lanes
+//!   and the controllers to the parameters of [`MOD_TARGETS`], per voice. The
+//!   routes are in the plugin state.
 
 pub mod filter;
 pub mod motion;
@@ -26,7 +30,9 @@ use std::f32::consts::FRAC_PI_4;
 use sounder_dsp::effects::{chorus, echo};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::{Adsr, Chorus, Device, Echo, SmoothedValue, TransportInfo};
+use sounder_modkit::{Kit, Source, SourceValues};
 use sounder_synths::arp::{self, ArpEvent, ArpMode, ArpSettings, Arpeggiator, HeldKeys};
+use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
@@ -231,8 +237,45 @@ pub const MOTION_TARGETS: [usize; 8] = [
     index::CROSS_MOD,
 ];
 
+/// The number of parameters.
+pub const PARAM_COUNT: usize = 77;
+
+/// The number of the first LFO of the Mod kit (LFO 3): LFO 1 and 2 are the
+/// LFOs of the synth.
+pub const FIRST_KIT_LFO: usize = 2;
+
+/// The number of the first envelope of the Mod kit (Env 4): Env 1 to 3 are
+/// the amp, filter and pitch envelopes of the synth.
+pub const FIRST_KIT_ENVELOPE: usize = 3;
+
+/// The names of the envelopes of the synth for the Mod kit, from Env 1.
+pub const ENVELOPE_NAMES: [&str; 3] = ["Amp env", "Filter env", "Pitch env"];
+
+/// The parameters that the routes of the Mod kit can modulate: the voice
+/// settings that change while a note plays.
+pub const MOD_TARGETS: [usize; 18] = [
+    index::OSC1_CTRL1,
+    index::OSC1_CTRL2,
+    index::OSC2_COARSE,
+    index::OSC2_FINE,
+    index::RING,
+    index::CROSS_MOD,
+    index::BALANCE,
+    index::PITCH_ENV_DEPTH,
+    index::CUTOFF,
+    index::RESONANCE,
+    index::KEY_TRACK,
+    index::FILTER_ENV_AMOUNT,
+    index::LFO1_PITCH,
+    index::LFO1_CUTOFF,
+    index::LFO1_AMP,
+    index::LFO2_PITCH,
+    index::LFO2_CUTOFF,
+    index::LFO2_AMP,
+];
+
 /// The parameters of Supernova. The IDs never change: projects and presets save them.
-pub static PARAMS: [ParamSpec; 77] = [
+pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
     ParamSpec::stepped(1, "Osc 1 wave", &Osc1Wave::NAMES, 0),
     ParamSpec::new(2, "Osc 1 control 1", 0.0, 1.0, 0.5, ""),
     ParamSpec::new(3, "Osc 1 control 2", 0.0, 1.0, 0.6, ""),
@@ -811,6 +854,7 @@ impl SynthDef for Supernova {
         (76, "Output"),
     ];
     const EXTRA_STATE: usize = EXTRA_STATE;
+    const KIT: bool = true;
     type Engine = SupernovaEngine;
 
     fn engine(sample_rate: f32) -> SupernovaEngine {
@@ -872,6 +916,16 @@ struct Voice {
     pan: (f32, f32),
     /// The time since the note start in seconds (for the LFO 1 fade).
     age: f32,
+    /// The key of the note.
+    key: u8,
+    /// A random value from -1 to 1 for each note (a source of the Mod kit).
+    random: f32,
+    /// The supersaw shape with the modulation of the Mod kit.
+    supersaw: SupersawShape,
+    /// Tells if the Mod kit must start the modulators of the voice.
+    kit_start: bool,
+    /// Tells if the Mod kit must release the modulators of the voice.
+    kit_release: bool,
     /// Tells if the voice must set its coefficients in the next frame (after a start).
     control_due: bool,
     active: bool,
@@ -905,6 +959,16 @@ pub struct SupernovaEngine {
     motion_changed: bool,
     /// The own clock of the motion control in quarter notes, for a stopped transport.
     motion_clock: f64,
+    /// The Mod kit of the voices.
+    kit: KitVoices<VOICES, PARAM_COUNT>,
+    /// The parameter values of each voice with the modulation of the Mod kit.
+    voice_values: Box<[[f32; PARAM_COUNT]; VOICES]>,
+    /// The last values of LFO 1 and 2.
+    lfo_values: [f32; 2],
+    /// The release velocity of each key (0 to 1).
+    release_velocity: [f32; 128],
+    /// The state of the random numbers of the notes.
+    seed: u32,
 }
 
 impl SupernovaEngine {
@@ -927,6 +991,11 @@ impl SupernovaEngine {
             detune: 0.0,
             pan: (1.0, 1.0),
             age: 0.0,
+            key: 0,
+            random: 0.0,
+            supersaw: SupersawShape::new(0.5, 0.6),
+            kit_start: false,
+            kit_release: false,
             control_due: true,
             active: false,
         };
@@ -957,6 +1026,11 @@ impl SupernovaEngine {
             motion_modes: [MotionMode::Off; 2],
             motion_changed: false,
             motion_clock: 0.0,
+            kit: KitVoices::new(FIRST_KIT_LFO, FIRST_KIT_ENVELOPE),
+            voice_values: Box::new([values; VOICES]),
+            lfo_values: [0.0; 2],
+            release_velocity: [0.5; 128],
+            seed: 0x5eed_1234,
         };
         engine.update_envelopes();
         engine.configure_voices();
@@ -1106,6 +1180,7 @@ impl SupernovaEngine {
             voices,
             effective,
             sample_rate,
+            seed,
             ..
         } = self;
         for &layer in layers {
@@ -1118,7 +1193,7 @@ impl SupernovaEngine {
                     values: effective,
                     sample_rate: *sample_rate,
                 };
-                apply(voices, action, &start);
+                apply(voices, action, &start, seed);
             });
         }
     }
@@ -1224,6 +1299,54 @@ impl SupernovaEngine {
         }
     }
 
+    /// Run the Mod kit for the active voices for the next `frames` frames:
+    /// the modulated parameter values of each voice.
+    fn update_kit(&mut self, transport: &TransportInfo, frames: usize) {
+        let seconds = frames as f32 / self.sample_rate;
+        let Self {
+            kit,
+            voices,
+            voice_values,
+            effective,
+            expression,
+            lfo_values,
+            release_velocity,
+            ..
+        } = self;
+        for (n, voice) in voices.iter_mut().enumerate() {
+            if std::mem::take(&mut voice.kit_start) {
+                kit.start(n);
+            }
+            if std::mem::take(&mut voice.kit_release) {
+                kit.release(n);
+            }
+            if !voice.active || !kit.is_on() {
+                continue;
+            }
+            kit.run(n, transport, seconds, |sources: &mut SourceValues| {
+                let mut set = |source: Source, value: f32| sources[source.index()] = value;
+                set(Source::Lfo(0), lfo_values[0]);
+                set(Source::Lfo(1), lfo_values[1]);
+                set(Source::Env(0), voice.amp_env.level());
+                set(Source::Env(1), voice.filter_env.level());
+                set(Source::Env(2), voice.pitch_env.level());
+                set(Source::Velocity, voice.velocity);
+                set(
+                    Source::ReleaseVelocity,
+                    release_velocity[usize::from(voice.key)],
+                );
+                set(Source::Key, (f32::from(voice.key) - 64.0) / 64.0);
+                set(Source::ModWheel, expression.modulation);
+                set(Source::PitchBend, expression.bend);
+                set(Source::Aftertouch, expression.pressure);
+                set(Source::NotePressure, expression.pressure);
+                set(Source::Random, voice.random);
+                set(Source::Voice, n as f32 / VOICES as f32);
+            });
+            kit.values(n, &PARAMS, effective, &mut voice_values[n]);
+        }
+    }
+
     /// Give the voice settings of the current control block.
     fn block_settings(&self) -> BlockSettings {
         let v = &self.effective;
@@ -1238,7 +1361,6 @@ impl SupernovaEngine {
             steep: v[index::FILTER_SLOPE] >= 0.5,
             pitch1: pitch_target != 2,
             pitch2: pitch_target != 1,
-            osc2_offset: v[index::OSC2_COARSE].round() + v[index::OSC2_FINE] / 100.0,
             b_offset: v[index::B_TRANSPOSE].round() + v[index::B_DETUNE] / 100.0,
             b_gain: db_to_gain(v[index::B_LEVEL]),
         }
@@ -1253,16 +1375,36 @@ impl SupernovaEngine {
         now: &FrameValues,
         update: bool,
     ) -> (f32, f32) {
-        let v = &self.effective;
         let rate = self.sample_rate;
-        let bend = self.expression.bend * v[index::BEND_RANGE];
-        let vibrato = now.lfo2
-            * (v[index::LFO2_PITCH] + self.expression.modulation * v[index::WHEEL_VIBRATO]);
-        let fade_time = v[index::LFO1_FADE];
-        let balance = v[index::BALANCE];
-        let lfo2_gain = 1.0 - v[index::LFO2_AMP] * 0.5 * (1.0 - now.lfo2);
+        let kit_on = self.kit.is_on();
+        let kit_supersaw =
+            self.kit.modulates(index::OSC1_CTRL1) || self.kit.modulates(index::OSC1_CTRL2);
+        let Self {
+            voices,
+            effective,
+            voice_values,
+            expression,
+            allocators,
+            ..
+        } = self;
         let (mut sum_l, mut sum_r) = (0.0, 0.0);
-        for voice in self.voices.iter_mut().filter(|voice| voice.active) {
+        for (n, voice) in voices.iter_mut().enumerate() {
+            if !voice.active {
+                continue;
+            }
+            // Without routes all voices use the values of the synth.
+            let v = if kit_on {
+                &voice_values[n]
+            } else {
+                &*effective
+            };
+            let bend = expression.bend * v[index::BEND_RANGE];
+            let vibrato =
+                now.lfo2 * (v[index::LFO2_PITCH] + expression.modulation * v[index::WHEEL_VIBRATO]);
+            let fade_time = v[index::LFO1_FADE];
+            let balance = v[index::BALANCE];
+            let lfo2_gain = 1.0 - v[index::LFO2_AMP] * 0.5 * (1.0 - now.lfo2);
+            let osc2_offset = v[index::OSC2_COARSE].round() + v[index::OSC2_FINE] / 100.0;
             voice.age += 1.0 / rate;
             let fade = if fade_time > 0.0 {
                 (voice.age / fade_time).min(1.0)
@@ -1280,18 +1422,25 @@ impl SupernovaEngine {
                 + vibrato
                 + now.lfo1 * fade * v[index::LFO1_PITCH];
             let note1 = note + if block.pitch1 { pitch_env } else { 0.0 };
-            let note2 = note + block.osc2_offset + if block.pitch2 { pitch_env } else { 0.0 };
+            let note2 = note + osc2_offset + if block.pitch2 { pitch_env } else { 0.0 };
             let base1 = note_frequency(note1) / rate;
             let increment2 = (note_frequency(note2) / rate).min(0.45);
             if update || voice.control_due {
                 voice.control_due = false;
-                let octaves = filter_level * v[index::FILTER_ENV_AMOUNT]
+                let mut octaves = filter_level * v[index::FILTER_ENV_AMOUNT]
                     + v[index::KEY_TRACK] * (note - 60.0) / 12.0
                     + v[index::VELOCITY_CUTOFF] * (voice.velocity - 1.0)
                     + now.lfo1 * fade * v[index::LFO1_CUTOFF]
                     + now.lfo2 * v[index::LFO2_CUTOFF]
-                    + self.expression.pressure
+                    + expression.pressure
                     + if layer_b { v[index::B_CUTOFF] } else { 0.0 };
+                if kit_on {
+                    // The base cutoff has a ramp: the kit moves it in octaves.
+                    octaves += (v[index::CUTOFF] / effective[index::CUTOFF]).log2();
+                }
+                if kit_supersaw {
+                    voice.supersaw = SupersawShape::new(v[index::OSC1_CTRL1], v[index::OSC1_CTRL2]);
+                }
                 voice
                     .filter
                     .set(now.cutoff * octaves.exp2(), v[index::RESONANCE], rate);
@@ -1305,7 +1454,11 @@ impl SupernovaEngine {
                 wave: if layer_b { block.wave_b } else { block.wave_a },
                 control1: v[index::OSC1_CTRL1],
                 control2: v[index::OSC1_CTRL2],
-                supersaw: block.supersaw,
+                supersaw: if kit_supersaw {
+                    voice.supersaw
+                } else {
+                    block.supersaw
+                },
                 lfo: now.lfo1 * fade,
             };
             let out1 = voice.osc1.next_sample(&settings, increment1, rate);
@@ -1324,7 +1477,7 @@ impl SupernovaEngine {
             sum_r += out * voice.pan.1;
             if voice.amp_env.is_idle() {
                 voice.active = false;
-                self.allocators[voice.layer].voice_ended(voice.slot);
+                allocators[voice.layer].voice_ended(voice.slot);
             }
         }
         (sum_l, sum_r)
@@ -1344,8 +1497,6 @@ struct BlockSettings {
     pitch1: bool,
     /// Tells if the pitch envelope moves oscillator 2.
     pitch2: bool,
-    /// The pitch of oscillator 2 over oscillator 1 in semitones.
-    osc2_offset: f32,
     /// The pitch of layer B over layer A in semitones.
     b_offset: f32,
     b_gain: f32,
@@ -1380,10 +1531,11 @@ fn release_slot(voices: &mut [Voice; VOICES], layer: usize, slot: usize) {
     voice.pitch_env.gate_off();
     voice.filter_env.gate_off();
     voice.amp_env.gate_off();
+    voice.kit_release = true;
 }
 
 /// Do one voice action.
-fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext) {
+fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext, seed: &mut u32) {
     match action {
         VoiceAction::Start {
             voice: slot,
@@ -1428,11 +1580,16 @@ fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext
             voice.slot = slot;
             voice.control_due = true;
             voice.velocity = velocity;
+            voice.key = key;
             if retrigger || !voice.active {
                 voice.pitch_env.gate_on();
                 voice.filter_env.gate_on();
                 voice.amp_env.gate_on();
                 voice.age = 0.0;
+                *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                voice.random = (*seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                voice.kit_start = true;
+                voice.kit_release = false;
             }
             voice.active = true;
         }
@@ -1482,6 +1639,16 @@ impl SynthEngine for SupernovaEngine {
         }
     }
 
+    fn set_release_velocity(&mut self, key: u8, velocity: f32) {
+        self.release_velocity[usize::from(key & 127)] = velocity;
+    }
+
+    fn swap_kit(&mut self, kit: &mut Kit) {
+        self.kit.swap(kit);
+        let values = self.effective;
+        self.voice_values.fill(values);
+    }
+
     fn set_expression(&mut self, expression: &Expression) {
         self.expression = *expression;
     }
@@ -1493,6 +1660,7 @@ impl SynthEngine for SupernovaEngine {
             let end = (start + CONTROL_FRAMES).min(left.len());
             let block = transport.advanced(start as u32);
             self.update_motion(&block, end - start);
+            self.update_kit(&block, end - start);
             self.delay.set_tempo(block.tempo);
             let v = self.effective;
             let settings = self.block_settings();
@@ -1530,6 +1698,7 @@ impl SynthEngine for SupernovaEngine {
                     ),
                     cutoff: self.cutoff.next_value(),
                 };
+                self.lfo_values = [values.lfo1, values.lfo2];
                 let gain = self.volume.next_value();
                 let update = (frame - start) % FILTER_FRAMES == 0;
                 let (sum_l, sum_r) = self.render_voices(&settings, &values, update);

@@ -1727,8 +1727,8 @@ The instrument box of the synth has these rows:
      the MIDI output of the track. The mixer strip has the same controls.
 3. The piano strip and the scope: one period of the output of the synth. Noise
    and chords have no clear period: then the scope shows about 20 ms.
-4. The page tabs (Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) and the
-   source badges.
+4. The page tabs (Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod) and
+   the source chips of the Mod kit.
 5. The page.
 
 | Page   | What it shows |
@@ -1741,16 +1741,19 @@ The instrument box of the synth has these rows:
 | Matrix | The used slots of the matrix: an on/off box, source, target, amount and a trash button. A slot that is off keeps its settings: turn it off to hear the sound without it. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
 | FX     | Drive, chorus, delay and reverb. |
 | Voice  | The voice mode, glide, polyphony, bend range, transpose, the output and the macros. |
+| Mod    | The routes of the Mod kit and the editors of its LFOs, envelopes and lanes (see "The Mod kit" below). |
 
 Modulation on the knobs:
 
-- A knob that the matrix modulates has a colored ring outside the dial: the
-  range of the modulation, in the color of the source (orange: envelopes,
-  green: LFOs, purple: velocity and key, blue: controllers, red: random).
-- Drag a source badge (above the page) onto a knob: a free slot of the
-  matrix modulates the knob with 50 %.
-- Right-click a knob → "Modulate with…" → a source does the same.
-  "Remove … modulation" clears the slot.
+- A knob that a slot or a route modulates has a colored ring outside the
+  dial: the range of the modulation, in the color of the source (orange:
+  envelopes, green: LFOs, yellow: macros, cyan: lanes, purple: velocity and
+  key, blue: controllers, red: random and the note triggers).
+- Drag a source chip (above the page) onto a knob: a new route of the Mod kit
+  modulates the knob with 50 %.
+- Right-click a knob → "Modulate with…" → a source puts it into a free slot
+  of the matrix. "Remove … modulation" clears the slot. The same menu shows
+  the rings of the routes (see "The Mod kit" below).
 
 The parameter groups of the synth:
 
@@ -1778,9 +1781,10 @@ MPE controller or the aftertouch of a keyboard opens the filter at once.
 
 #### The Mod kit (routes without slots)
 
-Synth v2 has the Mod kit: one modulation system that the Sounder synths
-share. The 16 slots of the matrix stay. In addition, the synth keeps a list
-of routes. The list has no slots: it holds up to 256 routes.
+Synth v2, Supernova and Mono have the Mod kit: one modulation system that
+the Sounder synths share. The 16 slots of the Synth v2 matrix stay. In
+addition, the synth keeps a list of routes. The list has no slots: it holds
+up to 256 routes.
 
 A route has:
 
@@ -1837,8 +1841,68 @@ adds the kit modulators up to it with the default settings: a triangle at
 Each change is one undo step. The synth plays on during the change. The
 project file keeps the routes and the modulators (format version 17). An older
 project opens with the same sound: the slots of the matrix play as before.
-The window does not show the routes and the LFO, envelope and lane editors
-yet (phase 104, part 2).
+
+**Routes in the window.** Above each page of the Synth v2 panel there is a
+row of source chips ("Drag to a knob:"). The row shows the LFOs and the
+envelopes that the synth has, the next new one of each kind, the first two
+macros, velocity, key, mod wheel and aftertouch. The "Mod" page shows all
+sources.
+
+1. Drag a chip onto a knob. A new route modulates the knob with 50 %. A
+   route from a new kit modulator (for example LFO 3) adds the modulator.
+2. The knob shows a ring outside the dial in the color of the source: the
+   range of the modulation. A bipolar route (or a source from -1 to 1, such
+   as an LFO) shows the ring to both sides. A route that is off shows a pale
+   ring. The rings of the 16 slots are outside the rings of the routes.
+3. Right-click the knob. The menu shows each ring of the knob with its
+   amount slider (double-click: 0), "±" (bipolar), "On" and a remove button.
+
+The "Mod" page has the route list and the editors of the kit modulators:
+
+- The route list: source, target (a parameter or the amount of another
+  route), amount, bipolar, curve, aux source, on and remove. "+ Route" adds
+  a route from LFO 1.
+- A tab for each kit LFO, envelope and lane, and "+ LFO", "+ Env" and
+  "+ Lane".
+- The LFO editor: drag a point to move it. Double-click adds a point.
+  Right-click on a point removes it. Shift+click on a point makes it a step
+  (the value stays until the next point). Alt+drag up or down on a line
+  changes its curve. "Snap" puts the points on a grid of 4, 8, 16 or 32
+  parts. The buttons Sine, Triangle, Saw, Ramp and Square replace the shape.
+  Below: the sync (a note value or "Free" with a rate in Hz), the mode, the
+  start phase, the delay, the rise and the sustain phase.
+- The envelope editor: the shape of the DAHDSR envelope and its times, the
+  sustain level and the three curves.
+- The lane editor: click or drag to set the steps (with the snap grid).
+  Right-click on a step for a glide to the next step. Above: the number of
+  steps, the step length, the rate and "Retrigger".
+
+Supernova and Mono show the same chips, rings and editors in the "Mod kit"
+section below their knobs. A Synth v2, Supernova or Mono in a chain of an
+instrument rack has the section too. The routes of a synth in a rack chain
+make a new render graph at each change: a held note can stop.
+
+| Synth | Own sources | Kit LFOs and envelopes | Targets |
+|-------|-------------|------------------------|---------|
+| Synth v2 | LFO 1 and 2, Env 1 to 3 (amp, filter, mod), the macros, MPE, voice, follower | LFO 3 to 8, Env 4 to 6 | the targets of the slots and the key tracking |
+| Supernova | LFO 1 and 2, Env 1 to 3 (amp, filter, pitch), note pressure (the channel pressure), voice | LFO 3 to 8, Env 4 to 6 | the oscillator controls, osc 2 coarse and fine, ring, cross mod, balance, pitch env depth, cutoff, resonance, key track, filter env amount, the LFO 1 and 2 amounts |
+| Mono | LFO 1 and 2, Env 1 and 2 (amp, filter) | LFO 3 to 8, Env 3 to 6 | the oscillator levels, width, metalizer, cutoff, resonance, drive, brute factor, key track, env amount, the LFO 1 amounts and the vibrato |
+
+All three have velocity, release velocity, key, mod wheel, aftertouch, pitch
+bend, random, note on, note off and lanes 1 to 4. Supernova and Mono keep
+their routes in the plugin state (a line `kit 1 …`): the project and the
+plugin presets have them. A plugin state without the line has no routes, so
+an old project sounds as before. Supernova and Mono run the kit once each
+32 or 16 frames.
+
+**Presets.** A Synth v2 preset keeps its routes and kit modulators (a line
+`kit 1 …` after the values). A preset without the line loads with no routes.
+The A/B compare, "Init" and the random preset change the values only.
+
+**Release velocity.** The note end of a MIDI keyboard has a velocity. The
+source "Release velocity" gets it: in Synth v2, and through the CLAP note end
+in Supernova and Mono (also in a plugin process of its own). A note of a clip
+ends with the velocity 64 (the middle).
 
 - The wavetables (Basic, Harmonics, Vocal, Pulse, Organ) are made by the
   program from harmonic spectra. Each table has 16 waves.

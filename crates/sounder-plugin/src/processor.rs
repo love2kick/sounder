@@ -116,8 +116,8 @@ pub(crate) trait Runner: Send {
     fn param(&mut self, frame: u32, index: usize, value: f32);
     /// Queue a note on at `frame`.
     fn note_on(&mut self, frame: u32, pitch: u8, velocity: u8);
-    /// Queue a note off at `frame`.
-    fn note_off(&mut self, frame: u32, pitch: u8);
+    /// Queue a note off at `frame` with a release velocity from 0 to 127.
+    fn note_off(&mut self, frame: u32, pitch: u8, velocity: u8);
     /// Queue a controller value at `frame`.
     fn control(&mut self, frame: u32, kind: ControlKind, value: u16);
     /// Run one block of [`BLOCK_FRAMES`] frames. `transport` is the transport
@@ -420,11 +420,15 @@ impl Instrument for PluginProcessor {
     }
 
     fn note_off(&mut self, pitch: u8) {
+        self.note_off_velocity(pitch, 0);
+    }
+
+    fn note_off_velocity(&mut self, pitch: u8, velocity: u8) {
         if let Some(active) = &mut self.active {
             active.held[usize::from(pitch.min(127))] = false;
         }
         if let Some((runner, frame)) = self.runner() {
-            runner.note_off(frame, pitch);
+            runner.note_off(frame, pitch, velocity);
         }
     }
 
@@ -498,7 +502,7 @@ mod tests {
             }
         }
         fn note_on(&mut self, _frame: u32, _pitch: u8, _velocity: u8) {}
-        fn note_off(&mut self, _frame: u32, _pitch: u8) {}
+        fn note_off(&mut self, _frame: u32, _pitch: u8, _velocity: u8) {}
         fn control(&mut self, _frame: u32, _kind: ControlKind, _value: u16) {}
         fn run(
             &mut self,

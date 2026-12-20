@@ -2207,7 +2207,11 @@ mod tests {
     fn note_off(time: u64, pitch: u8) -> TimedMidi {
         TimedMidi {
             time,
-            message: crate::midi::MidiMessage::NoteOff { channel: 0, pitch },
+            message: crate::midi::MidiMessage::NoteOff {
+                channel: 0,
+                pitch,
+                velocity: 64,
+            },
             port: 0,
         }
     }
@@ -2288,7 +2292,7 @@ mod tests {
                 velocity: 100
             }
         );
-        assert_eq!(recorded[1].event, MidiEvent::NoteOff { pitch: 60 });
+        assert_eq!(recorded[1].event, MidiEvent::note_off(60));
         let finished = finished.unwrap();
         assert_eq!(finished.slot, 0);
         assert_eq!(finished.start, 0.0);

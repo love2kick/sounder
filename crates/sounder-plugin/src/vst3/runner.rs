@@ -264,12 +264,12 @@ impl Runner for Vst3Runner {
         self.push_event(frame, EventTypes_::kNoteOnEvent, data);
     }
 
-    fn note_off(&mut self, frame: u32, pitch: u8) {
+    fn note_off(&mut self, frame: u32, pitch: u8, velocity: u8) {
         let data = Event__type0 {
             noteOff: NoteOffEvent {
                 channel: 0,
                 pitch: i16::from(pitch),
-                velocity: 0.0,
+                velocity: f32::from(velocity) / 127.0,
                 noteId: i32::from(pitch),
                 tuning: 0.0,
             },

@@ -109,6 +109,8 @@ pub enum MidiEvent {
     NoteOff {
         /// The note number.
         pitch: u8,
+        /// The release velocity from 0 to 127 (see [`DEFAULT_RELEASE_VELOCITY`]).
+        velocity: u8,
     },
     /// A controller value changes.
     Control {
@@ -119,9 +121,23 @@ pub enum MidiEvent {
     },
 }
 
+/// The release velocity of a note end that has none (a clip note, a note
+/// start with velocity 0): the middle value of MIDI 1.0.
+pub const DEFAULT_RELEASE_VELOCITY: u8 = 64;
+
 impl Default for MidiEvent {
     fn default() -> Self {
-        Self::NoteOff { pitch: 0 }
+        Self::note_off(0)
+    }
+}
+
+impl MidiEvent {
+    /// Make the end of note `pitch` with [`DEFAULT_RELEASE_VELOCITY`].
+    pub const fn note_off(pitch: u8) -> Self {
+        Self::NoteOff {
+            pitch,
+            velocity: DEFAULT_RELEASE_VELOCITY,
+        }
     }
 }
 

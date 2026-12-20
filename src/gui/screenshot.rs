@@ -17,7 +17,7 @@
 //!   in the Arrangement view) or `<track>:<scene>` (for example `3:1`).
 //! - `SOUNDER_PLAY=1` starts to play: the scene of the slot clip, else the arrangement.
 //! - `SOUNDER_SYNTH_PAGE=<n>` shows the Devices tab and page `n` (from 0:
-//!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice) of the synth of the
+//!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod) of the synth of the
 //!   track of the `SOUNDER_CLIP` slot clip.
 //! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
 //!   and selects the first result, as Enter in the search field does.

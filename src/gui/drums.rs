@@ -418,6 +418,7 @@ fn pad_params(
             favorites: Vec::new(),
             mapping: None,
         },
+        None,
         actions,
     );
     ui.separator();

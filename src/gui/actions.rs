@@ -215,6 +215,10 @@ pub enum Action {
     InstrumentParams(TrackId, Vec<(usize, f32)>),
     /// Show the output of the instrument of a track in the synth scope, or of no instrument.
     InstrumentScope(Option<TrackId>),
+    /// Add a Mod kit route to an instrument (with the kit modulators that it reads).
+    AddModRoute(crate::controller::mods::ModOwner, sounder_modkit::Route),
+    /// Replace the Mod kit patch of an instrument: routes, LFOs, envelopes and lanes.
+    SetMods(crate::controller::mods::ModOwner, sounder_modkit::ModPatch),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
     /// Open the file dialog for the sample of the sampler of a rack chain (track, chain index).
@@ -879,6 +883,10 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.set_instrument_params(track, &changes)?;
         }
         Action::InstrumentScope(track) => controller.set_instrument_scope(track),
+        Action::AddModRoute(owner, route) => {
+            controller.add_mod_route(owner, route)?;
+        }
+        Action::SetMods(owner, mods) => controller.set_mods(owner, mods)?,
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
         Action::LoadSampleFolder(track, folder) => {
             controller.load_sample_folder(track, &folder)?;

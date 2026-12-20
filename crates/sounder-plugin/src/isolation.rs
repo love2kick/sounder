@@ -797,8 +797,12 @@ impl Instrument for RemoteProcessor {
     }
 
     fn note_off(&mut self, pitch: u8) {
+        self.note_off_velocity(pitch, 0);
+    }
+
+    fn note_off_velocity(&mut self, pitch: u8, velocity: u8) {
         self.held[usize::from(pitch.min(127))] = false;
-        self.push(EVENT_NOTE_OFF, u32::from(pitch), 0);
+        self.push(EVENT_NOTE_OFF, u32::from(pitch), u32::from(velocity));
     }
 
     fn release_all(&mut self) {
@@ -1046,7 +1050,7 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
             match event.kind.load(Ordering::Relaxed) {
                 EVENT_PARAM => processor.set_param(a as usize, f32::from_bits(b)),
                 EVENT_NOTE_ON => processor.note_on(a as u8, b as u8),
-                EVENT_NOTE_OFF => processor.note_off(a as u8),
+                EVENT_NOTE_OFF => processor.note_off_velocity(a as u8, b.min(127) as u8),
                 EVENT_CONTROL => processor.control(control_kind(a), b as u16),
                 EVENT_RESET => Device::reset(&mut processor),
                 _ => {}

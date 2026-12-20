@@ -1939,6 +1939,52 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-026 Mod kit in the window, Supernova and Mono
+
+Source: phase 104 (part 2).
+
+Done by: automatic in part. `a_kit_lfo_on_the_cutoff_moves_the_brightness` (Supernova
+and Mono), `the_release_velocity_reaches_the_kit`,
+`kit_routes_load_with_the_state_and_play_without_allocation`,
+`supernova_keeps_its_routes_in_the_plugin_state`, `a_synth2_preset_keeps_its_routes`
+and the preset null tests of Supernova and Mono check the sound and the state. A person
+drags, listens and checks the old projects.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2. Open the Filter page. Drag the chip "LFO 3" from the
+   row above the page onto the knob "Cutoff" of filter 1. Play a held chord.
+3. Right-click the knob. Move the amount of the LFO 3 ring to -30 %, set "±" off and on,
+   set "On" off and on.
+4. Open the "Mod" page. Select the tab "LFO 3". Set "Snap 8". Drag the second point down,
+   double-click to add a point, Shift+click a point, Alt+drag a line up. Play the chord.
+5. Click "+ Lane", draw steps, right-click a step. Change the route source to "Lane 1" in
+   the route list. Play the chord.
+6. Save the Synth v2 sound as a user preset. Add a second Synth v2 track and load the
+   preset there. Open the "Mod" page.
+7. Add a MIDI track with Supernova and one with Mono. Open "Mod kit" below their knobs.
+   Drag "LFO 3" onto "Cutoff" of each. Play a held note. Save a preset of each, load it
+   on a new track of the same plugin.
+8. Press Ctrl+Z, then Ctrl+Shift+Z, on the Supernova track.
+9. Add an instrument rack with a Synth v2 chain. Drag "Env 4" onto a knob of the chain
+   instrument.
+10. With a MIDI keyboard that sends the release velocity: add a route "Release velocity"
+    → "Filter env amount" (Supernova). Release keys fast and slow.
+
+Expected:
+- Step 1: the song sounds as before phase 104.
+- Step 2: the knob shows a green ring to both sides of the dial. The filter opens and
+  closes at 2 Hz.
+- Step 3: the ring follows the amount. A pale ring when "On" is off, and no movement.
+- Step 4: the points jump to the grid. The shape and the sound follow the edits.
+- Step 5: the lane steps move the cutoff in time.
+- Step 6: the second track has the same routes, LFO and lane.
+- Step 7: rings on the knobs, the filter moves, the presets keep the routes.
+- Step 8: the route goes away and comes back, the sound follows.
+- Step 9: the chain instrument knob shows a ring and the sound follows.
+- Step 10: the filter envelope of the release changes with the release speed.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

@@ -13,8 +13,10 @@ use sounder_plugin::Owner;
 
 use super::actions::Action;
 use super::devices::{plugin_status, preset_bar};
+use super::mod_kit::KitView;
 use super::params::{self, ParamTarget};
 use super::{layouts, menus};
+use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -209,6 +211,13 @@ pub fn show(
         .as_ref()
         .map(sounder_model::PluginRef::favorite_indices)
         .unwrap_or_default();
+    let kit = controller
+        .mods(ModOwner::Track(id))
+        .ok()
+        .map(|place| KitView {
+            owner: ModOwner::Track(id),
+            place,
+        });
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
         params::show_device(
             ui,
@@ -224,8 +233,12 @@ pub fn show(
                 favorites,
                 mapping: None,
             },
+            kit.as_ref(),
             actions,
         );
+        if let Some(kit) = &kit {
+            super::mod_kit::section(ui, kit, actions);
+        }
     };
     match &instrument.rack {
         // The chains of a rack go to the right of its knobs: the box stays low.

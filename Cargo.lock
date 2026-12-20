@@ -4481,6 +4481,7 @@ dependencies = [
  "criterion",
  "sounder-dsp",
  "sounder-model",
+ "sounder-modkit",
  "sounder-synths",
 ]
 
@@ -4510,6 +4511,7 @@ dependencies = [
  "sounder-engine",
  "sounder-fm6",
  "sounder-model",
+ "sounder-modkit",
  "sounder-mono",
  "sounder-sketch",
  "sounder-supernova",
@@ -4547,6 +4549,7 @@ dependencies = [
  "criterion",
  "sounder-dsp",
  "sounder-model",
+ "sounder-modkit",
  "sounder-synths",
 ]
 
@@ -4564,7 +4567,9 @@ version = "0.5.0"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
+ "ron",
  "sounder-dsp",
+ "sounder-modkit",
 ]
 
 [[package]]

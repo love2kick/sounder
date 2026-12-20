@@ -12,6 +12,11 @@
 //!   with tempo sync, octaves and swing ([`arp`], shared with the other synths).
 //!
 //! The drive, the brute factor and the filter run at twice the sample rate.
+//!
+//! The Mod kit ([`sounder_synths::kit`]) adds routes from LFO 1 and 2, the
+//! amp and filter envelopes, LFOs 3 to 8, envelopes 3 to 6, the lanes and
+//! the controllers to the parameters of [`MOD_TARGETS`]. The routes are in
+//! the plugin state.
 
 pub mod filter;
 
@@ -20,6 +25,8 @@ pub mod osc;
 
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
+use sounder_modkit::{Kit, Source, SourceValues};
+use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, db_to_gain, note_frequency, set_smoothed,
@@ -31,6 +38,47 @@ use crate::osc::{OscSettings, Oscillator};
 
 /// The plugin ID.
 pub const ID: &str = "org.sounder.mono";
+
+/// The number of parameters.
+pub const PARAM_COUNT: usize = 54;
+
+/// The number of the first LFO of the Mod kit (LFO 3): LFO 1 and 2 are the
+/// LFOs of the synth.
+pub const FIRST_KIT_LFO: usize = 2;
+
+/// The number of the first envelope of the Mod kit (Env 3): Env 1 and 2 are
+/// the amp and filter envelopes of the synth.
+pub const FIRST_KIT_ENVELOPE: usize = 2;
+
+/// The names of the envelopes of the synth for the Mod kit, from Env 1.
+pub const ENVELOPE_NAMES: [&str; 2] = ["Amp env", "Filter env"];
+
+/// The parameters that the routes of the Mod kit can modulate.
+pub const MOD_TARGETS: [usize; 20] = [
+    index::SAW,
+    index::ULTRA,
+    index::PULSE,
+    index::WIDTH,
+    index::TRIANGLE,
+    index::METAL,
+    index::SUB,
+    index::NOISE,
+    index::CUTOFF,
+    index::RESONANCE,
+    index::DRIVE,
+    index::BRUTE,
+    index::KEY_TRACK,
+    index::ENV_AMOUNT,
+    index::LFO1_PITCH,
+    index::LFO1_WIDTH,
+    index::LFO1_METAL,
+    index::LFO1_CUTOFF,
+    index::LFO1_AMP,
+    index::VIBRATO,
+];
+
+/// The frames of one control block of the Mod kit.
+const KIT_FRAMES: u32 = 16;
 
 /// The parameter indices of Mono, in the order of [`PARAMS`]. The parameter ID is the index + 1.
 pub mod index {
@@ -145,7 +193,7 @@ pub mod index {
 }
 
 /// The parameters of Mono. The IDs never change: projects and presets save them.
-pub static PARAMS: [ParamSpec; 54] = [
+pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
     ParamSpec::new(1, "Saw", 0.0, 1.0, 1.0, ""),
     ParamSpec::new(2, "Ultrasaw", 0.0, 1.0, 0.0, ""),
     ParamSpec::new(3, "Ultrasaw rate", 0.05, 10.0, 0.8, "Hz"),
@@ -539,6 +587,7 @@ impl SynthDef for Mono {
     const FEATURES: &'static [&'static std::ffi::CStr] =
         &[c"instrument", c"synthesizer", c"mono", c"stereo"];
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const KIT: bool = true;
     const GROUPS: &'static [(usize, &'static str)] = &[
         (0, "Oscillator"),
         (11, "Filter"),
@@ -596,6 +645,70 @@ pub struct MonoEngine {
     active: bool,
     /// Tells if the note is held (the envelopes are not in the release).
     gated: bool,
+    /// The Mod kit of the voice.
+    kit: KitVoices<1, PARAM_COUNT>,
+    /// The parameter values with the modulation of the Mod kit.
+    kit_values: [f32; PARAM_COUNT],
+    /// The frames until the next control block of the Mod kit.
+    kit_left: u32,
+    /// The release velocity of each key (0 to 1).
+    release_velocity: [f32; 128],
+    /// A random value from -1 to 1 for each note (a source of the Mod kit).
+    random: f32,
+    /// The state of the random numbers of the notes.
+    seed: u32,
+}
+
+/// The settings of the voice that come from the parameter values.
+struct Settings {
+    shape1: LfoShape,
+    sync1: Option<f64>,
+    shape2: LfoShape,
+    sync2: Option<f64>,
+    mode: FilterMode,
+    resonance: f32,
+    drive: f32,
+    brute: f32,
+    bend: f32,
+    vibrato_depth: f32,
+    pressure: f32,
+    base: OscSettings,
+}
+
+impl Settings {
+    /// Give the settings of the values `v` and the controllers.
+    fn new(v: &[f32; PARAM_COUNT], expression: &Expression) -> Self {
+        Self {
+            shape1: LfoShape::from_step(v[index::LFO1_SHAPE]),
+            sync1: lfo::sync_beats(v[index::LFO1_SYNC]),
+            shape2: LfoShape::from_step(v[index::LFO2_SHAPE]),
+            sync2: lfo::sync_beats(v[index::LFO2_SYNC]),
+            mode: FilterMode::from_step(v[index::FILTER_MODE]),
+            resonance: v[index::RESONANCE],
+            drive: 1.0 + (DRIVE_GAIN - 1.0) * v[index::DRIVE],
+            brute: BRUTE_GAIN * v[index::BRUTE],
+            bend: expression.bend * v[index::BEND_RANGE],
+            vibrato_depth: v[index::VIBRATO] + expression.modulation * v[index::WHEEL_VIBRATO],
+            pressure: expression.pressure * v[index::PRESSURE_CUTOFF],
+            base: OscSettings {
+                saw: v[index::SAW],
+                ultra: v[index::ULTRA],
+                ultra_rate: v[index::ULTRA_RATE],
+                pulse: v[index::PULSE],
+                width: v[index::WIDTH],
+                triangle: v[index::TRIANGLE],
+                metal: v[index::METAL],
+                sub: v[index::SUB],
+                sub_divider: if v[index::SUB_OCTAVE] >= 0.5 {
+                    4.0
+                } else {
+                    2.0
+                },
+                sub_sine: v[index::SUB_WAVE] >= 0.5,
+                noise: v[index::NOISE],
+            },
+        }
+    }
 }
 
 impl MonoEngine {
@@ -625,6 +738,12 @@ impl MonoEngine {
             velocity: 0.0,
             active: false,
             gated: false,
+            kit: KitVoices::new(FIRST_KIT_LFO, FIRST_KIT_ENVELOPE),
+            kit_values: values,
+            kit_left: 0,
+            release_velocity: [0.5; 128],
+            random: 0.0,
+            seed: 0x00b2_07e3,
         };
         engine.update_envelopes();
         engine
@@ -679,6 +798,13 @@ impl MonoEngine {
             self.filter_env.gate_on();
             self.amp_env.gate_on();
             self.velocity = velocity;
+            self.seed = self
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
+            self.random = (self.seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+            self.kit.start(0);
+            self.kit_left = 0;
         }
         self.key = Some(key);
         self.active = true;
@@ -688,7 +814,44 @@ impl MonoEngine {
     fn release(&mut self) {
         self.filter_env.gate_off();
         self.amp_env.gate_off();
+        if self.gated {
+            self.kit.release(0);
+        }
         self.gated = false;
+    }
+
+    /// Run the Mod kit for one control block: the modulated values.
+    fn update_kit(&mut self, transport: &TransportInfo, lfos: [f32; 2]) {
+        let Self {
+            kit,
+            amp_env,
+            filter_env,
+            expression,
+            ..
+        } = self;
+        let key = self.key.unwrap_or(60);
+        let (velocity, release, random) = (
+            self.velocity,
+            self.release_velocity[usize::from(key)],
+            self.random,
+        );
+        let seconds = KIT_FRAMES as f32 / self.sample_rate;
+        kit.run(0, transport, seconds, |sources: &mut SourceValues| {
+            let mut set = |source: Source, value: f32| sources[source.index()] = value;
+            set(Source::Lfo(0), lfos[0]);
+            set(Source::Lfo(1), lfos[1]);
+            set(Source::Env(0), amp_env.level());
+            set(Source::Env(1), filter_env.level());
+            set(Source::Velocity, velocity);
+            set(Source::ReleaseVelocity, release);
+            set(Source::Key, (f32::from(key) - 64.0) / 64.0);
+            set(Source::ModWheel, expression.modulation);
+            set(Source::PitchBend, expression.bend);
+            set(Source::Aftertouch, expression.pressure);
+            set(Source::NotePressure, expression.pressure);
+            set(Source::Random, random);
+        });
+        kit.values(0, &PARAMS, &self.values, &mut self.kit_values);
     }
 
     /// Play the key that the priority chooses, if it is not the key that plays now.
@@ -763,40 +926,24 @@ impl SynthEngine for MonoEngine {
         self.expression = *expression;
     }
 
+    fn set_release_velocity(&mut self, key: u8, velocity: f32) {
+        self.release_velocity[usize::from(key & 127)] = velocity;
+    }
+
+    fn swap_kit(&mut self, kit: &mut Kit) {
+        self.kit.swap(kit);
+        self.kit_values = self.values;
+        self.kit_left = 0;
+    }
+
     fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
-        let v = self.values;
+        let mut v = self.values;
         let rate = self.sample_rate;
         let oversampled_rate = 2.0 * rate;
         let arp = self.arp_settings();
-        let shape1 = LfoShape::from_step(v[index::LFO1_SHAPE]);
-        let sync1 = lfo::sync_beats(v[index::LFO1_SYNC]);
-        let shape2 = LfoShape::from_step(v[index::LFO2_SHAPE]);
-        let sync2 = lfo::sync_beats(v[index::LFO2_SYNC]);
-        let mode = FilterMode::from_step(v[index::FILTER_MODE]);
-        let resonance = v[index::RESONANCE];
-        let drive = 1.0 + (DRIVE_GAIN - 1.0) * v[index::DRIVE];
-        let brute = BRUTE_GAIN * v[index::BRUTE];
-        let bend = self.expression.bend * v[index::BEND_RANGE];
-        let vibrato_depth =
-            v[index::VIBRATO] + self.expression.modulation * v[index::WHEEL_VIBRATO];
-        let pressure = self.expression.pressure * v[index::PRESSURE_CUTOFF];
-        let base = OscSettings {
-            saw: v[index::SAW],
-            ultra: v[index::ULTRA],
-            ultra_rate: v[index::ULTRA_RATE],
-            pulse: v[index::PULSE],
-            width: v[index::WIDTH],
-            triangle: v[index::TRIANGLE],
-            metal: v[index::METAL],
-            sub: v[index::SUB],
-            sub_divider: if v[index::SUB_OCTAVE] >= 0.5 {
-                4.0
-            } else {
-                2.0
-            },
-            sub_sine: v[index::SUB_WAVE] >= 0.5,
-            noise: v[index::NOISE],
-        };
+        let kit_on = self.kit.is_on();
+        let mut settings = Settings::new(&v, &self.expression);
+        let mut lfos = [0.0; 2];
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let now = transport.advanced(frame as u32);
             if arp.mode != ArpMode::Off {
@@ -808,12 +955,36 @@ impl SynthEngine for MonoEngine {
                     None => {}
                 }
             }
+            if kit_on && self.active {
+                if self.kit_left == 0 {
+                    self.kit_left = KIT_FRAMES;
+                    self.update_kit(&now, lfos);
+                    v = self.kit_values;
+                    settings = Settings::new(&v, &self.expression);
+                }
+                self.kit_left -= 1;
+            }
+            let Settings {
+                shape1,
+                sync1,
+                shape2,
+                sync2,
+                mode,
+                resonance,
+                drive,
+                brute,
+                bend,
+                vibrato_depth,
+                pressure,
+                base,
+            } = settings;
             let lfo1 = self
                 .lfo1
                 .next_value(shape1, v[index::LFO1_RATE], sync1, &now, rate);
             let lfo2 = self
                 .lfo2
                 .next_value(shape2, v[index::LFO2_RATE], sync2, &now, rate);
+            lfos = [lfo1, lfo2];
             let base_cutoff = self.cutoff.next_value();
             let gain = self.volume.next_value();
             if !self.active {
@@ -841,11 +1012,15 @@ impl SynthEngine for MonoEngine {
             let mixed = self.oscillator.next_sample(&settings, increment, rate)
                 + NOISE_FLOOR * self.oscillator.noise();
 
-            let octaves = filter_level * v[index::ENV_AMOUNT]
+            let mut octaves = filter_level * v[index::ENV_AMOUNT]
                 + v[index::KEY_TRACK] * (note - 60.0) / 12.0
                 + v[index::VELOCITY_CUTOFF] * (self.velocity - 1.0)
                 + lfo1 * v[index::LFO1_CUTOFF]
                 + pressure;
+            if kit_on {
+                // The base cutoff has a ramp: the kit moves it in octaves.
+                octaves += (v[index::CUTOFF] / self.values[index::CUTOFF]).log2();
+            }
             let cutoff = base_cutoff * octaves.exp2();
             let Self {
                 oversampler,

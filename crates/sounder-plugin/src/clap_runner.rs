@@ -97,9 +97,9 @@ impl Runner for ClapRunner {
         self.push_event(&event);
     }
 
-    fn note_off(&mut self, frame: u32, pitch: u8) {
+    fn note_off(&mut self, frame: u32, pitch: u8, velocity: u8) {
         let pckn = Pckn::new(0u16, 0u16, u16::from(pitch), Match::All);
-        let event = NoteOffEvent::new(frame, pckn, 0.0);
+        let event = NoteOffEvent::new(frame, pckn, f64::from(velocity) / 127.0);
         self.push_event(&event);
     }
 

@@ -404,6 +404,7 @@ impl Controller {
         self.midi.send_input(MidiMessage::NoteOff {
             channel: 0,
             pitch: pitch.min(127),
+            velocity: sounder_core::midi::DEFAULT_RELEASE_VELOCITY,
         });
     }
 

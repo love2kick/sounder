@@ -413,7 +413,7 @@ fn mpe_events(clip: &MidiClip) -> Vec<(u64, u8, TrackEventKind<'static>)> {
             velocity: note.velocity.clamp(1, 127),
         };
         timed.push((tick(note.start), 1, start));
-        let end = MidiEvent::NoteOff { pitch: note.pitch };
+        let end = MidiEvent::note_off(note.pitch);
         timed.push((tick(note.start + note.length), 0, end));
     }
     for point in clip.controls() {
@@ -451,11 +451,15 @@ fn file_event(message: EngineMessage) -> Option<TrackEventKind<'static>> {
                 vel: byte(velocity),
             },
         ),
-        EngineMessage::NoteOff { channel, pitch } => (
+        EngineMessage::NoteOff {
+            channel,
+            pitch,
+            velocity,
+        } => (
             channel,
             MidiMessage::NoteOff {
                 key: byte(pitch),
-                vel: u7::new(64),
+                vel: u7::new(velocity.min(127)),
             },
         ),
         EngineMessage::ControlChange {

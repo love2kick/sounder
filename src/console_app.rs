@@ -1718,9 +1718,11 @@ fn run_mod(
     track: TrackId,
     command: console::ModCommand,
 ) -> Result<(), String> {
-    use controller::mods::{parse_source, parse_target};
+    use controller::mods::{ModOwner, parse_target};
     use sounder_modkit::{Route, Source};
 
+    let owner = ModOwner::Track(track);
+    let kit = controller.mods(owner)?.kit;
     let apply = |route: &mut Route, options: &[console::RouteOption]| -> Result<(), String> {
         for option in options {
             match option {
@@ -1728,7 +1730,7 @@ fn run_mod(
                 console::RouteOption::Curve(curve) => route.curve = *curve,
                 console::RouteOption::Bipolar(bipolar) => route.bipolar = *bipolar,
                 console::RouteOption::Aux(None) => route.aux = Source::Off,
-                console::RouteOption::Aux(Some(name)) => route.aux = parse_source(name)?,
+                console::RouteOption::Aux(Some(name)) => route.aux = kit.parse_source(name)?,
                 console::RouteOption::On(on) => route.on = *on,
             }
         }
@@ -1737,35 +1739,40 @@ fn run_mod(
     match command {
         console::ModCommand::List => {}
         console::ModCommand::Add(source, param, options) => {
-            let (_, infos) = controller.instrument_mods(track)?;
-            let mut route = Route::new(parse_source(&source)?, parse_target(infos, &param)?, 0.0);
+            let infos = controller.mods(owner)?.infos;
+            let mut route = Route::new(
+                kit.parse_source(&source)?,
+                parse_target(infos, &param)?,
+                0.0,
+            );
             apply(&mut route, &options)?;
-            controller.add_mod_route(track, route)?;
+            controller.add_mod_route(owner, route)?;
         }
         console::ModCommand::Set(index, options) => {
-            let (mods, _) = controller.instrument_mods(track)?;
-            let mut route = *mods
+            let mut route = *controller
+                .mods(owner)?
+                .mods
                 .routes
                 .get(index)
                 .ok_or_else(|| format!("Route {} does not exist.", index + 1))?;
             apply(&mut route, &options)?;
-            controller.change_mod_route(track, index, |r| *r = route)?;
+            controller.change_mod_route(owner, index, |r| *r = route)?;
         }
-        console::ModCommand::Remove(index) => controller.remove_mod_route(track, index)?,
+        console::ModCommand::Remove(index) => controller.remove_mod_route(owner, index)?,
         console::ModCommand::Modulator(modulator, number, settings) => {
-            controller.set_mod_modulator(track, modulator, number, &settings)?;
+            controller.set_mod_modulator(owner, modulator, number, &settings)?;
         }
     }
-    let (mods, infos) = controller.instrument_mods(track)?;
-    if mods.routes.is_empty() {
+    let place = controller.mods(owner)?;
+    if place.mods.routes.is_empty() {
         say!(
             "Track {track} has no routes. Add one with `mod {track} add <SOURCE> <PARAM> <AMOUNT>`."
         );
     }
-    for index in 0..mods.routes.len() {
+    for index in 0..place.mods.routes.len() {
         say!(
             "{}",
-            controller::mods::describe_route(infos, &mods.routes, index)
+            controller::mods::describe_route(place.kit, place.infos, &place.mods.routes, index)
         );
     }
     Ok(())

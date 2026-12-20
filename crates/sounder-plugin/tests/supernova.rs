@@ -8,9 +8,11 @@ use sounder_core::midi::ControlKind;
 use sounder_dsp::{Instrument, TransportInfo};
 use sounder_engine::PluginProvider;
 use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
+use sounder_modkit::{LfoDef, ModPatch, Route, Source};
 use sounder_plugin::{Catalog, Owner, PluginHost, catalog};
 use sounder_supernova::{ID, PARAMS, Supernova, index};
 use sounder_synths::SynthEntry;
+use sounder_synths::kit::{decode_kit, replace_kit};
 
 const RATE: u32 = 48_000;
 
@@ -143,4 +145,30 @@ fn motion_recording_is_saved_in_the_plugin_state() {
         .expect("the preset loads");
     let cleared = host.current_state(other).expect("a state");
     assert!(motion_lines(&cleared).is_empty());
+}
+
+#[test]
+fn kit_routes_load_with_the_state_and_play_without_allocation() {
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let patch = ModPatch {
+        routes: vec![Route::new(Source::Lfo(2), index::CUTOFF as u16, 0.4)],
+        lfos: vec![LfoDef::default()],
+        ..ModPatch::default()
+    };
+    let state = host.current_state(owner).expect("a state");
+    let state = replace_kit(&String::from_utf8_lossy(&state), &patch);
+    host.load_preset_state(owner, state.as_bytes())
+        .expect("the state loads");
+    let mut peak = 0.0;
+    assert_no_alloc(|| {
+        synth.note_on(48, 100);
+        peak = play(&mut synth, 0, 24_000);
+        synth.note_off(48);
+    });
+    assert!(peak > 0.02 && peak < 1.0, "{peak}");
+    let saved = host.current_state(owner).expect("a state");
+    assert_eq!(decode_kit(&String::from_utf8_lossy(&saved)), patch);
 }

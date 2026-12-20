@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 sounder-dsp.workspace = true
+sounder-modkit.workspace = true
+
+ron.workspace = true
 
 clack-extensions = { workspace = true, features = [
     "audio-ports",

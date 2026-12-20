@@ -23,6 +23,9 @@ pub trait SynthDef: 'static {
     const PARAMS: &'static [ParamSpec];
     /// The number of extra state values (see [`SynthEngine::extra_state`]). 0 for none.
     const EXTRA_STATE: usize = 0;
+    /// Tells if the synth has the Mod kit: its state then keeps the routes
+    /// (see [`crate::kit`]) and the engine gets them in [`SynthEngine::swap_kit`].
+    const KIT: bool = false;
     /// The sections of [`SynthDef::PARAMS`] for the host panel: the index of
     /// the first parameter of each section and its name, in the order of the
     /// list. A section goes to the start of the next one. Empty for no sections.
@@ -55,6 +58,11 @@ pub trait SynthEngine: Send + 'static {
     /// End a note. The shared code holds note ends while the sustain pedal is down.
     fn note_off(&mut self, key: u8);
 
+    /// Keep the release velocity (0 to 1) of `key` for its next note end.
+    /// The plugin calls it at each note end, also while the sustain pedal
+    /// holds the end. The default ignores it.
+    fn set_release_velocity(&mut self, _key: u8, _velocity: f32) {}
+
     /// Start a note on MIDI channel `channel` (0 to 15). The default ignores the channel.
     fn note_on_channel(&mut self, _channel: u8, key: u8, velocity: f32) {
         self.note_on(key, velocity);
@@ -85,6 +93,10 @@ pub trait SynthEngine: Send + 'static {
 
     /// Replace the extra state after a state load. `values` has [`SynthDef::EXTRA_STATE`] values.
     fn load_extra_state(&mut self, _values: &[f32]) {}
+
+    /// Exchange the Mod kit of the engine with `kit` (after a state load).
+    /// Only a synth with [`SynthDef::KIT`] gets it. The default does nothing.
+    fn swap_kit(&mut self, _kit: &mut sounder_modkit::Kit) {}
 
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {

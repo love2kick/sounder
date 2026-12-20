@@ -12,19 +12,20 @@
 //! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
 //! - LFO: the shape of each LFO with a moving dot while the transport plays.
 //! - Matrix: a table of the used slots: source, target, amount.
+//! - Mod: the routes of the Mod kit and the editors of its LFOs, envelopes
+//!   and lanes (see [`super::mod_kit`]).
 //!
-//! A knob that the matrix modulates shows a ring outside the dial: the range
-//! of the modulation in the color of the source. A right-click on a knob
-//! gives "Modulate with…". A drag of a source badge (above each page) onto a
-//! knob adds a matrix slot with 50 %.
+//! A knob that a slot or a route modulates shows a ring outside the dial:
+//! the range of the modulation in the color of the source. A right-click on
+//! a knob gives "Modulate with…" (a slot) and the rings of the routes. A drag
+//! of a source chip (above each page) onto a knob adds a route with 50 %.
 //!
 //! The preset header shows the preset name (a dot after it when the values
 //! differ from the preset), the category and the tags, and the buttons to
 //! step in the category, save, init, a random preset and the A/B compare.
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
 };
 use sounder_dsp::ParamInfo;
 use sounder_dsp::synth2::{self as s2, Modulation};
@@ -34,32 +35,24 @@ use sounder_ui::graphs;
 use sounder_ui::knob::{self, KNOB_CELL};
 
 use super::actions::Action;
+use super::mod_kit::{self, KitView};
 use super::params::{Knobs, ParamTarget};
 use crate::browser::category_title;
+use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 use crate::presets::{self, PresetEntry};
 
 /// The pages of the panel.
-const PAGES: [&str; 8] = [
-    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice",
+const PAGES: [&str; 9] = [
+    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod",
 ];
 
-/// The index of the matrix page: it has no source badges.
+/// The index of the matrix page: it has no source chips.
 const MATRIX_PAGE: usize = 5;
 
-/// The sources of the badges: the most used sources.
-const BADGES: [usize; 9] = [
-    s2::SRC_FILTER_ENV,
-    s2::SRC_MOD_ENV,
-    s2::SRC_LFO1,
-    s2::SRC_LFO1 + 1,
-    s2::SRC_VELOCITY,
-    s2::SRC_KEY,
-    s2::SRC_MOD_WHEEL,
-    s2::SRC_AFTERTOUCH,
-    s2::SRC_RANDOM,
-];
+/// The index of the Mod kit page.
+const MOD_PAGE: usize = 8;
 
 /// The width of a knob column in points (a knob and the grid spacing).
 const COLUMN: f32 = KNOB_CELL.x + 4.0;
@@ -90,10 +83,6 @@ const CATALOG_SECONDS: f64 = 3.0;
 
 /// The amount of a new matrix slot.
 const NEW_AMOUNT: f32 = 0.5;
-
-/// The payload of a drag of a source badge: the source step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ModSource(usize);
 
 /// Give the color of a modulation source.
 fn source_color(source: usize) -> Color32 {
@@ -194,6 +183,11 @@ pub fn show(
     let menu = |ui: &mut Ui, index: usize, actions: &mut Vec<Action>| {
         modulate_menu(ui, track, values, index, actions);
     };
+    let owner = ModOwner::Track(track);
+    let kit = controller
+        .mods(owner)
+        .ok()
+        .map(|place| KitView { owner, place });
     let knobs = Knobs::new(
         controller,
         Id::unique(("synth2", track.0)),
@@ -201,12 +195,14 @@ pub fn show(
         values,
         &target,
     )
-    .with_menu(&menu);
+    .with_menu(&menu)
+    .with_kit(kit.as_ref());
     let panel = Panel {
         controller,
         track,
         values,
         knobs: &knobs,
+        kit: kit.as_ref(),
         modulations: s2::modulations(values).collect(),
     };
     let page_id = page_id(track);
@@ -217,9 +213,12 @@ pub fn show(
                 page = n;
             }
         }
-        if page != MATRIX_PAGE {
+        if page != MATRIX_PAGE
+            && let Some(kit) = &kit
+        {
             ui.separator();
-            badges(ui);
+            ui.label(RichText::new("Drag to a knob:").small().weak());
+            mod_kit::chips(ui, kit, false);
         }
     });
     match page {
@@ -230,6 +229,7 @@ pub fn show(
         4 => panel.lfo_page(ui, actions),
         MATRIX_PAGE => panel.matrix_page(ui, actions),
         6 => panel.fx_page(ui, actions),
+        MOD_PAGE => panel.mod_page(ui, actions),
         _ => panel.voice_page(ui, actions),
     }
     ui.data_mut(|d| d.insert_temp(page_id, page));
@@ -245,36 +245,13 @@ fn page_id(track: TrackId) -> Id {
     Id::unique(("synth2 page", track.0))
 }
 
-/// Show the source badges in the current row: drag one onto a knob to modulate it.
-fn badges(ui: &mut Ui) {
-    ui.label(RichText::new("Drag to a knob:").small().weak());
-    {
-        for source in BADGES {
-            let name = s2::SOURCE_NAMES[source];
-            ui.dnd_drag_source(Id::unique(("mod badge", source)), ModSource(source), |ui| {
-                ui.label(
-                    RichText::new(name)
-                        .small()
-                        .color(Color32::BLACK)
-                        .background_color(source_color(source)),
-                )
-            })
-            .response
-            .hint_with(|| {
-                format!(
-                    "Drag {name} onto a knob: a new slot of the matrix modulates the knob with 50 %"
-                )
-            });
-        }
-    }
-}
-
 /// The synth of one track and its controls, for the pages.
 struct Panel<'a, L, A> {
     controller: &'a Controller,
     track: TrackId,
     values: &'a [f32],
     knobs: &'a Knobs<'a, L, A>,
+    kit: Option<&'a KitView<'a>>,
     modulations: Vec<Modulation>,
 }
 
@@ -283,7 +260,8 @@ where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
-    /// Show the knob of parameter `index` with its modulation rings. A source badge dropped on it adds a slot.
+    /// Show the knob of parameter `index` with the rings of its slots
+    /// outside the rings of its kit routes ([`Knobs::control`] paints those).
     fn knob(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
         let Some(response) = self.knobs.control(ui, index, section, actions) else {
             return;
@@ -291,6 +269,7 @@ where
         let info = &s2::PARAMS[index];
         if info.steps.is_empty() {
             let position = info.to_normalized(self.values[index]);
+            let first = self.kit.map_or(0, |kit| mod_kit::ring_count(kit, index));
             let rings = self.modulations.iter().filter(|m| m.target == index);
             for (ring, modulation) in rings.enumerate() {
                 knob::modulation_ring(
@@ -299,23 +278,9 @@ where
                     position,
                     modulation.amount,
                     source_color(modulation.source),
-                    ring,
+                    first + ring,
                 );
             }
-        }
-        if s2::target_step(index).is_none() {
-            return;
-        }
-        if response.dnd_hover_payload::<ModSource>().is_some() {
-            ui.painter().rect_stroke(
-                response.rect,
-                3.0,
-                Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                StrokeKind::Inside,
-            );
-        }
-        if let Some(source) = super::dnd::take::<ModSource>(&response) {
-            actions.extend(add_slot(self.track, self.values, source.0, index));
         }
     }
 
@@ -620,6 +585,28 @@ where
             self.section(ui, "Delay", s2::DELAY_ON..=s2::DELAY_MIX, 3, actions);
             ui.separator();
             self.section(ui, "Reverb", s2::REVERB_ON..=s2::REVERB_MIX, 2, actions);
+        });
+    }
+
+    /// Show the routes of the Mod kit and the editors of its modulators.
+    fn mod_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some(kit) = self.kit else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("All sources:").small().weak());
+            mod_kit::chips(ui, kit, true);
+        });
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Routes").small().strong());
+                mod_kit::route_list(ui, kit, actions);
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(RichText::new("LFOs, envelopes and lanes").small().strong());
+                mod_kit::modulators(ui, kit, actions);
+            });
         });
     }
 

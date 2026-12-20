@@ -111,7 +111,8 @@ pub struct ParamTarget<L, A> {
 ///
 /// `layout` is the hand-made layout of a built-in device, or `None` for the
 /// sections of the parameter groups. `values` has the current values (a
-/// missing value shows the default).
+/// missing value shows the default). `kit` is the Mod kit of a synth with
+/// the kit: its rings and chip drops go on the knobs.
 #[expect(
     clippy::too_many_arguments,
     reason = "the panel needs the parameters, their values, the layout and the targets of one device"
@@ -124,6 +125,7 @@ pub fn show_device<L, A>(
     values: &[f32],
     layout: Option<HandLayout>,
     target: &ParamTarget<L, A>,
+    kit: Option<&super::mod_kit::KitView<'_>>,
     actions: &mut Vec<Action>,
 ) where
     L: Fn(usize) -> Option<LearnTarget>,
@@ -132,7 +134,7 @@ pub fn show_device<L, A>(
     let all: Vec<f32> = (0..infos.len())
         .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
         .collect();
-    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target);
+    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target).with_kit(kit);
     let sections = sections(infos, layout);
     if !target.favorites.is_empty() {
         let favorites = Section {
@@ -360,6 +362,7 @@ pub struct Knobs<'a, L, A> {
     values: &'a [f32],
     target: &'a ParamTarget<L, A>,
     extra_menu: Option<ExtraMenu<'a>>,
+    kit: Option<&'a super::mod_kit::KitView<'a>>,
 }
 
 impl<'a, L, A> Knobs<'a, L, A>
@@ -382,7 +385,15 @@ where
             values,
             target,
             extra_menu: None,
+            kit: None,
         }
+    }
+
+    /// Show the rings of the Mod kit routes on the knobs, take dropped
+    /// source chips and add the rings to the right-click menus.
+    pub fn with_kit(mut self, kit: Option<&'a super::mod_kit::KitView<'a>>) -> Self {
+        self.kit = kit;
+        self
     }
 
     /// Add the items of `menu` to the right-click menu of each control.
@@ -522,6 +533,18 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
+        if let Some(kit) = self.kit
+            && info.steps.is_empty()
+        {
+            super::mod_kit::knob(
+                ui,
+                kit,
+                &response,
+                index,
+                info.to_normalized(value),
+                actions,
+            );
+        }
         if let Some(learn) = learn
             && info.steps.is_empty()
         {
@@ -571,6 +594,9 @@ where
             control_menu(ui, self.controller, id, info, learn, &action, actions);
             if let Some(menu) = self.extra_menu {
                 menu(ui, index, actions);
+            }
+            if let Some(kit) = self.kit {
+                super::mod_kit::knob_menu(ui, kit, index, actions);
             }
             if let Some((owner, source)) = mapping {
                 macro_menu(ui, self.controller, owner, source.target(index), actions);

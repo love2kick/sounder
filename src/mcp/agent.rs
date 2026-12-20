@@ -2406,7 +2406,12 @@ mod tests {
             panic!("a text: {answer:?}");
         };
         assert_eq!(text, "1: LFO 1 → Filter 1 cutoff +40 %, bipolar");
-        let routes = &c.instrument_mods(track).unwrap().0.routes;
+        let routes = c
+            .mods(crate::controller::mods::ModOwner::Track(track))
+            .unwrap()
+            .mods
+            .into_owned()
+            .routes;
         assert_eq!(routes.len(), 1);
         assert!(routes[0].bipolar);
     }

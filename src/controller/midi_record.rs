@@ -504,7 +504,7 @@ impl Controller {
                     .open
                     .insert((track, pitch), (slot, position, velocity));
             }
-            MidiEvent::NoteOff { pitch } => {
+            MidiEvent::NoteOff { pitch, .. } => {
                 let Some((slot, start, velocity)) = self.record.open.remove(&(track, pitch)) else {
                     return;
                 };
@@ -834,7 +834,7 @@ mod tests {
     }
 
     fn off(pitch: u8) -> MidiEvent {
-        MidiEvent::NoteOff { pitch }
+        MidiEvent::note_off(pitch)
     }
 
     #[test]

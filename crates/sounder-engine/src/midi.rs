@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use sounder_core::midi::{BEND_MAX, ControlKind, MidiEvent};
+use sounder_core::midi::{BEND_MAX, ControlKind, DEFAULT_RELEASE_VELOCITY, MidiEvent};
 
 /// The largest number of note events for one track in one frame.
 const NOTE_BUFFER_CAPACITY: usize = 64;
@@ -37,6 +37,8 @@ pub enum MidiMessage {
         channel: u8,
         /// The note number.
         pitch: u8,
+        /// The release velocity.
+        velocity: u8,
     },
     /// A controller value changes.
     ControlChange {
@@ -121,10 +123,12 @@ impl MidiMessage {
             0x80 => Some(Self::NoteOff {
                 channel,
                 pitch: data1,
+                velocity: data2.unwrap_or(DEFAULT_RELEASE_VELOCITY),
             }),
             0x90 if data2? == 0 => Some(Self::NoteOff {
                 channel,
                 pitch: data1,
+                velocity: DEFAULT_RELEASE_VELOCITY,
             }),
             0x90 => Some(Self::NoteOn {
                 channel,
@@ -169,7 +173,11 @@ impl MidiMessage {
                 pitch,
                 velocity,
             } => three(0x90, channel, pitch, velocity),
-            Self::NoteOff { channel, pitch } => three(0x80, channel, pitch, 0),
+            Self::NoteOff {
+                channel,
+                pitch,
+                velocity,
+            } => three(0x80, channel, pitch, velocity),
             Self::ControlChange {
                 channel,
                 controller,
@@ -217,7 +225,9 @@ impl MidiMessage {
             Self::NoteOn {
                 pitch, velocity, ..
             } => MidiEvent::NoteOn { pitch, velocity },
-            Self::NoteOff { pitch, .. } => MidiEvent::NoteOff { pitch },
+            Self::NoteOff {
+                pitch, velocity, ..
+            } => MidiEvent::NoteOff { pitch, velocity },
             Self::ControlChange {
                 controller, value, ..
             } => MidiEvent::Control {
@@ -253,7 +263,11 @@ impl MidiMessage {
                 pitch,
                 velocity,
             },
-            MidiEvent::NoteOff { pitch } => Self::NoteOff { channel, pitch },
+            MidiEvent::NoteOff { pitch, velocity } => Self::NoteOff {
+                channel,
+                pitch,
+                velocity,
+            },
             MidiEvent::Control { kind, value } => match kind {
                 ControlKind::PitchBend => Self::PitchBend {
                     channel,
@@ -384,13 +398,20 @@ impl MpeOutput {
                 };
                 [Some(center), Some(on)]
             }
-            MidiEvent::NoteOff { pitch } => {
+            MidiEvent::NoteOff { pitch, velocity } => {
                 let channel = self.channel_of[usize::from(pitch & 0x7f)];
                 if channel != 0 && self.note_on[usize::from(channel)] == Some(pitch) {
                     self.note_on[usize::from(channel)] = None;
                 }
                 self.channel_of[usize::from(pitch & 0x7f)] = 0;
-                [Some(MidiMessage::NoteOff { channel, pitch }), None]
+                [
+                    Some(MidiMessage::NoteOff {
+                        channel,
+                        pitch,
+                        velocity,
+                    }),
+                    None,
+                ]
             }
             MidiEvent::Control { kind, value } => match note_control(kind) {
                 Some(pitch) => {
@@ -520,13 +541,13 @@ impl NoteBuffer {
 
     /// Add a note end.
     pub(crate) fn note_off(&mut self, pitch: u8) {
-        self.push(MidiEvent::NoteOff { pitch });
+        self.push(MidiEvent::note_off(pitch));
     }
 
     /// Add an event. A note start with velocity 0 becomes a note end.
     pub(crate) fn push(&mut self, event: MidiEvent) {
         let event = match event {
-            MidiEvent::NoteOn { pitch, velocity: 0 } => MidiEvent::NoteOff { pitch },
+            MidiEvent::NoteOn { pitch, velocity: 0 } => MidiEvent::note_off(pitch),
             other => other,
         };
         if self.len < NOTE_BUFFER_CAPACITY {
@@ -640,10 +661,11 @@ mod tests {
             Some(MidiMessage::ControlChange { channel: 0, .. })
         ));
         assert_eq!(
-            mpe.messages(MidiEvent::NoteOff { pitch: 60 })[0],
+            mpe.messages(MidiEvent::note_off(60))[0],
             Some(MidiMessage::NoteOff {
                 channel: 1,
-                pitch: 60
+                pitch: 60,
+                velocity: DEFAULT_RELEASE_VELOCITY,
             })
         );
         // The freed channel 1 was used longest ago, but channel 3 was never used.
@@ -738,14 +760,16 @@ mod tests {
             MidiMessage::parse(&[0x90, 60, 0]),
             Some(MidiMessage::NoteOff {
                 channel: 0,
-                pitch: 60
+                pitch: 60,
+                velocity: DEFAULT_RELEASE_VELOCITY,
             })
         );
         assert_eq!(
-            MidiMessage::parse(&[0x82, 61, 64]),
+            MidiMessage::parse(&[0x82, 61, 20]),
             Some(MidiMessage::NoteOff {
                 channel: 2,
-                pitch: 61
+                pitch: 61,
+                velocity: 20,
             })
         );
         assert_eq!(
@@ -787,6 +811,7 @@ mod tests {
             MidiMessage::NoteOff {
                 channel: 15,
                 pitch: 0,
+                velocity: 30,
             },
             MidiMessage::ControlChange {
                 channel: 0,

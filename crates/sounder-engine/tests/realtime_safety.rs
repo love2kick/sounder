@@ -544,7 +544,11 @@ fn midi_instruments_and_recording_need_no_allocation() {
                     velocity: 90,
                 }
             } else {
-                MidiMessage::NoteOff { channel: 0, pitch }
+                MidiMessage::NoteOff {
+                    channel: 0,
+                    pitch,
+                    velocity: 64,
+                }
             };
             let _ = input.push(TimedMidi {
                 time: now - 10 * ms + offset * ms,

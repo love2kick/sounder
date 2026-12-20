@@ -1209,7 +1209,7 @@ mod tests {
             );
             events.extend(notes.events().iter().filter_map(|e| match *e {
                 MidiEvent::NoteOn { pitch, velocity } => Some((n, pitch, velocity)),
-                MidiEvent::NoteOff { pitch } => Some((n, pitch, 0)),
+                MidiEvent::NoteOff { pitch, .. } => Some((n, pitch, 0)),
                 MidiEvent::Control { .. } => None,
             }));
             t.step();

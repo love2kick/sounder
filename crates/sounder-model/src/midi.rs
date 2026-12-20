@@ -608,7 +608,7 @@ pub fn notes_from_recording(events: &[RecordedEvent], start: f64, end: f64) -> V
     for event in events.iter().filter(|e| e.tick >= start && e.tick < end) {
         let (pitch, velocity) = match event.event {
             MidiEvent::NoteOn { pitch, velocity } => (pitch, velocity),
-            MidiEvent::NoteOff { pitch } => (pitch, 0),
+            MidiEvent::NoteOff { pitch, .. } => (pitch, 0),
             MidiEvent::Control { .. } => continue,
         };
         if let Some(index) = open.iter().position(|(p, ..)| *p == pitch) {
@@ -965,7 +965,7 @@ mod tests {
             event: if velocity > 0 {
                 MidiEvent::NoteOn { pitch, velocity }
             } else {
-                MidiEvent::NoteOff { pitch }
+                MidiEvent::note_off(pitch)
             },
             overdub: None,
             captured: false,
@@ -1027,7 +1027,7 @@ mod tests {
             // The loop wrapped: the end comes at a lower position.
             RecordedEvent {
                 tick: 100.0,
-                event: MidiEvent::NoteOff { pitch: 60 },
+                event: MidiEvent::note_off(60),
                 overdub: None,
                 captured: false,
                 step: false,

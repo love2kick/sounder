@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use clack_plugin;
@@ -32,9 +33,11 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 use sounder_dsp::TransportInfo;
+use sounder_modkit::{Kit, ModPatch};
 
 use crate::engine::{SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
+use crate::kit::{KitMailbox, decode_kit, encode_kit};
 use crate::params::{Params, decode_extra, encode_extra};
 
 /// The number of MIDI keys.
@@ -66,16 +69,44 @@ pub struct SynthShared {
     extra_generation: AtomicU32,
     /// The sections of the parameter list ([`SynthDef::GROUPS`]).
     groups: &'static [(usize, &'static str)],
+    /// Tells if the synth has the Mod kit ([`SynthDef::KIT`]).
+    has_kit: bool,
+    /// The Mod kit patch of the last state load, for the next save. Only the
+    /// main thread locks it.
+    kit_patch: Mutex<ModPatch>,
+    /// The new kits for the audio thread.
+    kit: KitMailbox,
 }
 
 impl SynthShared {
-    fn new(params: Params, extra: usize, groups: &'static [(usize, &'static str)]) -> Self {
+    fn new<D: SynthDef>() -> Self {
         Self {
-            params,
-            extra: (0..extra).map(|_| AtomicU32::new(0)).collect(),
+            params: Params::new(D::PARAMS),
+            extra: (0..D::EXTRA_STATE).map(|_| AtomicU32::new(0)).collect(),
             extra_generation: AtomicU32::new(0),
-            groups,
+            groups: D::GROUPS,
+            has_kit: D::KIT,
+            kit_patch: Mutex::new(ModPatch::default()),
+            kit: KitMailbox::default(),
         }
+    }
+
+    /// Give the Mod kit patch of the last state load.
+    fn kit_patch(&self) -> ModPatch {
+        // A panic of another main thread call cannot leave a half patch: use it.
+        self.kit_patch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keep `patch` for the saves and give its kit to the audio thread.
+    fn set_kit_patch(&self, patch: ModPatch) {
+        self.kit.post(Box::new(Kit::new(&patch)));
+        *self
+            .kit_patch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = patch;
     }
 
     fn extra_values(&self) -> Vec<f32> {
@@ -154,7 +185,10 @@ impl PluginMainThreadParams for SynthMainThread<'_> {
 
 impl PluginStateImpl for SynthMainThread<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
-        let text = self.shared.params.save() + &encode_extra(&self.shared.extra_values());
+        let mut text = self.shared.params.save() + &encode_extra(&self.shared.extra_values());
+        if self.shared.has_kit {
+            text += &encode_kit(&self.shared.kit_patch());
+        }
         output
             .write_all(text.as_bytes())
             .map_err(|_| PluginError::Message("cannot write the state"))
@@ -176,6 +210,9 @@ impl PluginStateImpl for SynthMainThread<'_> {
                 slot.store(value.to_bits(), Ordering::Relaxed);
             }
             self.shared.extra_generation.fetch_add(1, Ordering::Release);
+        }
+        if self.shared.has_kit {
+            self.shared.set_kit_patch(decode_kit(&text));
         }
         Ok(())
     }
@@ -303,7 +340,10 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
             Some(CoreEventSpace::NoteOff(note)) => {
                 if let Some(key) = note.key().into_specific() {
                     let channel = note_channel(note.channel().into_specific());
-                    self.note_off(channel, key.min(127) as u8);
+                    let key = key.min(127) as u8;
+                    self.engine
+                        .set_release_velocity(key, note.velocity().clamp(0.0, 1.0) as f32);
+                    self.note_off(channel, key);
                 }
             }
             Some(CoreEventSpace::ParamValue(change)) => {
@@ -387,6 +427,10 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
     ) -> Result<Self, PluginError> {
         let sample_rate = config.sample_rate as f32;
         let frames = config.max_frames_count as usize;
+        if shared.has_kit {
+            // The new engine has no routes: the first block gets the kit of the state.
+            shared.set_kit_patch(shared.kit_patch());
+        }
         Ok(Self {
             shared,
             engine: D::engine(sample_rate),
@@ -418,6 +462,10 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             .unwrap_or_default();
         self.sync_params();
         self.sync_extra_state();
+        if self.shared.has_kit {
+            let engine = &mut self.engine;
+            self.shared.kit.take(|kit| engine.swap_kit(kit));
+        }
         let frames = (audio.frames_count() as usize).min(self.left.len());
         let mut start = 0;
         for event in events.input {
@@ -494,13 +542,7 @@ impl<D: SynthDef> PluginFactoryImpl for SynthFactory<D> {
             PluginInstance::new::<SynthPlugin<D>>(
                 host_info,
                 &self.descriptor,
-                |_| {
-                    Ok(SynthShared::new(
-                        Params::new(D::PARAMS),
-                        D::EXTRA_STATE,
-                        D::GROUPS,
-                    ))
-                },
+                |_| Ok(SynthShared::new::<D>()),
                 |_, shared| Ok(SynthMainThread { shared }),
             )
         })

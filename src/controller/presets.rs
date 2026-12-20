@@ -206,6 +206,45 @@ impl Controller {
             .unwrap_or_default()
     }
 
+    /// Give the preset state of the device of `owner`: the plugin state, or
+    /// the values of a built-in device. A Synth v2 adds the kit line of its
+    /// routes (see [`sounder_synths::kit`]).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device does not exist or a plugin does not run.
+    pub(super) fn preset_state(&mut self, owner: Owner) -> Result<Vec<u8>, String> {
+        if self.owner_plugin_id(owner).is_some() {
+            return self
+                .plugins
+                .current_state(owner)
+                .ok_or_else(|| "The plugin does not run or cannot save its state.".to_owned());
+        }
+        let params = self
+            .builtin_params(owner)
+            .ok_or("The device does not exist.")?;
+        let values = match owner {
+            Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
+            Owner::Chain(id) => self
+                .project
+                .chain_instrument(id)
+                .map(|i| i.params.as_slice()),
+            Owner::Instrument(track) => self
+                .project
+                .track(track)
+                .and_then(|t| t.instrument.as_ref())
+                .map(|i| i.params.as_slice()),
+        }
+        .unwrap_or_default();
+        let mut state = presets::encode_values(params, values);
+        if let Owner::Instrument(track) = owner
+            && let Ok(place) = self.mods(super::mods::ModOwner::Track(track))
+        {
+            state.extend(sounder_synths::kit::encode_kit(&place.mods).into_bytes());
+        }
+        Ok(state)
+    }
+
     /// Save the current state of the device of `owner` as the user preset
     /// `name` with `tags` (the first tag is the category in the browser).
     ///
@@ -219,29 +258,7 @@ impl Controller {
         tags: Vec<String>,
     ) -> Result<PathBuf, String> {
         let plugin_id = self.preset_id(owner).ok_or("The device does not exist.")?;
-        let state = if self.owner_plugin_id(owner).is_some() {
-            self.plugins
-                .current_state(owner)
-                .ok_or("The plugin does not run or cannot save its state.")?
-        } else {
-            let params = self
-                .builtin_params(owner)
-                .ok_or("The device does not exist.")?;
-            let values = match owner {
-                Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
-                Owner::Chain(id) => self
-                    .project
-                    .chain_instrument(id)
-                    .map(|i| i.params.as_slice()),
-                Owner::Instrument(track) => self
-                    .project
-                    .track(track)
-                    .and_then(|t| t.instrument.as_ref())
-                    .map(|i| i.params.as_slice()),
-            }
-            .unwrap_or_default();
-            presets::encode_values(params, values)
-        };
+        let state = self.preset_state(owner)?;
         let root = presets::user_root().ok_or("The data folder is unknown.")?;
         let rack = self
             .rack_owner(owner)
@@ -412,6 +429,13 @@ fn put_preset(
         *params = values;
         if let Some(plugin_ref) = plugin_ref {
             plugin_ref.state = preset.state;
+        } else if let Owner::Instrument(track) = owner
+            && let Some(instrument) = project.track_mut(track).and_then(|t| t.instrument.as_mut())
+            && instrument.kind == InstrumentKind::Synth2
+        {
+            // A Synth v2 preset has its routes in the kit line. A preset without it has none.
+            let state = preset.state.as_deref().unwrap_or_default();
+            instrument.mods = sounder_synths::kit::decode_kit(&String::from_utf8_lossy(state));
         }
     }
     if let (Some(rack_model), Some(owner)) = (preset.rack, rack) {
@@ -481,5 +505,67 @@ mod tests {
             );
             assert_eq!(controller.preset_name(owner), Some(preset));
         }
+    }
+
+    #[test]
+    fn a_synth2_preset_keeps_its_routes() {
+        use crate::controller::mods::ModOwner;
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+        use sounder_modkit::{LfoDef, ModPatch, Route, Source};
+
+        let mut controller = offline_controller();
+        let mut add = || {
+            controller
+                .add_track(
+                    NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
+                    None,
+                )
+                .unwrap()
+        };
+        let (first, second) = (add(), add());
+        let patch = ModPatch {
+            routes: vec![Route::new(Source::Lfo(2), 36, 0.5)],
+            lfos: vec![LfoDef::default()],
+            ..ModPatch::default()
+        };
+        controller
+            .set_mods(ModOwner::Track(first), patch.clone())
+            .unwrap();
+        let owner = Owner::Instrument(first);
+        let preset = PluginPreset {
+            plugin_id: controller.preset_id(owner).unwrap(),
+            name: "Moving".into(),
+            state: Some(controller.preset_state(owner).unwrap()),
+            rack: None,
+            tags: Vec::new(),
+        };
+        let root =
+            std::env::temp_dir().join(format!("sounder-test-kit-preset-{}", std::process::id()));
+        let path = presets::save(&root, &preset).unwrap();
+        controller
+            .load_preset(Owner::Instrument(second), &path)
+            .unwrap();
+        let loaded = controller.mods(ModOwner::Track(second)).unwrap().mods;
+        assert_eq!(*loaded, patch);
+        // The values still read: the kit line is not a value.
+        assert_eq!(
+            controller
+                .project()
+                .track(second)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .params,
+            controller
+                .project()
+                .track(first)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .params
+        );
+        std::fs::remove_dir_all(&root).ok();
     }
 }

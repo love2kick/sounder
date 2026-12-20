@@ -40,6 +40,7 @@ assert_no_alloc.workspace = true
 sounder-mono.workspace = true
 sounder-supernova.workspace = true
 sounder-fm6.workspace = true
+sounder-modkit.workspace = true
 sounder-workstation.workspace = true
 sounder-sketch.workspace = true
 sounder-synths.workspace = true

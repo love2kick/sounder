@@ -492,7 +492,7 @@ mod tests {
     }
 
     fn off(pitch: u8) -> MidiEvent {
-        MidiEvent::NoteOff { pitch }
+        MidiEvent::note_off(pitch)
     }
 
     fn bend(value: u16) -> MidiEvent {

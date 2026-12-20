@@ -2481,7 +2481,9 @@ impl TrackNode {
                     MidiEvent::NoteOn { pitch, velocity } => {
                         node.instrument.note_on(pitch, velocity);
                     }
-                    MidiEvent::NoteOff { pitch } => node.instrument.note_off(pitch),
+                    MidiEvent::NoteOff { pitch, velocity } => {
+                        node.instrument.note_off_velocity(pitch, velocity);
+                    }
                     MidiEvent::Control { kind, value } => node.instrument.control(kind, value),
                 }
             }

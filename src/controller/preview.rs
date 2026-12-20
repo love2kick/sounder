@@ -91,6 +91,9 @@ impl Controller {
             model.params = values;
         } else {
             model.params = presets::decode_values(instrument_model_params(&model), &state)?;
+            if model.kind == InstrumentKind::Synth2 {
+                model.mods = sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&state));
+            }
         }
         if let Some(rack) = preset.rack {
             model.rack = Some(Box::new(rack));

@@ -239,7 +239,7 @@ impl Arpeggiator {
                     }
                     self.hold(pitch, velocity);
                 }
-                MidiEvent::NoteOff { pitch } => self.release(pitch),
+                MidiEvent::NoteOff { pitch, .. } => self.release(pitch),
                 MidiEvent::Control { .. } => out.push(*event),
             }
         }
@@ -409,7 +409,7 @@ impl Chord {
                     }
                     self.added[usize::from(pitch)] = added;
                 }
-                MidiEvent::NoteOff { pitch } => {
+                MidiEvent::NoteOff { pitch, .. } => {
                     out.note_off(pitch);
                     self.end(pitch, out);
                 }
@@ -564,7 +564,7 @@ impl MidiEffect {
                         MidiEvent::NoteOn { pitch, velocity } => {
                             memory.note_on(pitch, scale.snap(root, pitch), velocity, out);
                         }
-                        MidiEvent::NoteOff { pitch } => memory.note_off(pitch, out),
+                        MidiEvent::NoteOff { pitch, .. } => memory.note_off(pitch, out),
                         MidiEvent::Control { .. } => out.push(*event),
                     }
                 }
@@ -605,7 +605,7 @@ impl MidiEffect {
                             }
                             memory.note_on(pitch, to, velocity, out);
                         }
-                        MidiEvent::NoteOff { pitch } => memory.note_off(pitch, out),
+                        MidiEvent::NoteOff { pitch, .. } => memory.note_off(pitch, out),
                         MidiEvent::Control { .. } => out.push(*event),
                     }
                 }
@@ -746,7 +746,7 @@ impl MidiRack {
                             events.push(*event);
                         }
                     }
-                    MidiEvent::NoteOff { pitch } => {
+                    MidiEvent::NoteOff { pitch, .. } => {
                         let bit = 1u128 << (pitch & 0x7f);
                         if chain.held & bit != 0 {
                             chain.held &= !bit;
@@ -994,7 +994,7 @@ mod tests {
     }
 
     fn off(pitch: u8) -> MidiEvent {
-        MidiEvent::NoteOff { pitch }
+        MidiEvent::note_off(pitch)
     }
 
     fn buffer(events: &[MidiEvent]) -> NoteBuffer {

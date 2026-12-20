@@ -235,6 +235,7 @@ impl Controller {
             self.rebuild_after_scene_change(map);
         }
         self.refresh_warp();
+        self.sync_plugin_kits();
         // An undo can go back to the saved state: compare the text at once.
         self.forget_dirty_check();
     }

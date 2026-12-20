@@ -8,6 +8,8 @@
 //! - [`plugin`]: the CLAP plugin, the parameter and state extensions, the
 //!   event handling at the exact frame, and the sustain pedal.
 //! - [`params`]: the parameter table that the threads share, and the state format.
+//! - [`kit`]: the Mod kit in a synth: the routes in the state and the
+//!   modulation of the voices.
 //! - [`voices`]: voice allocation for poly, mono, legato and unison play.
 //! - [`expression`]: pitch bend, mod wheel, pressure and sustain from MIDI.
 //! - [`glide`]: the pitch glide (portamento).
@@ -19,6 +21,7 @@
 pub mod arp;
 pub mod engine;
 pub mod expression;
+pub mod kit;
 pub use sounder_dsp::glide;
 pub mod params;
 pub mod plugin;

@@ -64,7 +64,9 @@ impl NoteRepeat {
                     self.held_len += 1;
                 }
             }
-            MidiEvent::NoteOn { pitch, .. } | MidiEvent::NoteOff { pitch } => self.release(pitch),
+            MidiEvent::NoteOn { pitch, .. } | MidiEvent::NoteOff { pitch, .. } => {
+                self.release(pitch)
+            }
             MidiEvent::Control { .. } => {}
         }
     }
@@ -188,7 +190,7 @@ mod tests {
         // The press at tick 0 played step 0. Steps 1 to 3 repeat.
         assert_eq!(starts(&mut repeat, 0.0, 4.0 * STEP, true), 3);
         let mut out = NoteBuffer::default();
-        repeat.live(MidiEvent::NoteOff { pitch: 36 }, &mut out);
+        repeat.live(MidiEvent::note_off(36), &mut out);
         assert_eq!(starts(&mut repeat, 4.0 * STEP, 8.0 * STEP, true), 0);
     }
 

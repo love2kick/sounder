@@ -89,7 +89,10 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
 pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, String> {
     let text = std::str::from_utf8(state).map_err(|_| "The preset is not text.".to_owned())?;
     let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]).
+    let values_only =
+        |line: &&str| !line.is_empty() && !line.starts_with(sounder_synths::kit::KIT_WORD);
+    for line in text.lines().map(str::trim).filter(values_only) {
         let (name, value) = line
             .rsplit_once('=')
             .ok_or_else(|| format!("The preset line `{line}` has no `=`."))?;

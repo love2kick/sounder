@@ -301,3 +301,69 @@ fn preset_volume_applies_to_the_first_note() {
 fn parameter_sections_cover_the_list() {
     sounder_synths::testing::assert_groups::<Mono>();
 }
+
+/// The null test of the factory presets against reference renders of an
+/// older build. Set `SOUNDER_PRESET_REF` to a folder: a preset with no file
+/// there gets its render written, a preset with a file gets compared.
+#[test]
+#[ignore = "needs the reference folder in SOUNDER_PRESET_REF"]
+fn presets_null_against_reference() {
+    let Ok(folder) = std::env::var("SOUNDER_PRESET_REF") else {
+        return;
+    };
+    let worst = sounder_synths::testing::null_against_reference::<Mono>(
+        std::path::Path::new(&folder),
+        &PRESETS,
+    );
+    println!("worst difference peak {worst:.1} dBFS");
+    assert!(worst < -80.0, "difference peak {worst:.1} dBFS");
+}
+
+#[test]
+fn a_kit_lfo_on_the_cutoff_moves_the_brightness() {
+    use sounder_modkit::{Kit, LfoDef, ModPatch, Route};
+    use sounder_synths::testing::brightness_spread;
+
+    let patch = ModPatch {
+        routes: vec![Route::new(Source::Lfo(2), index::CUTOFF as u16, 0.3)],
+        lfos: vec![LfoDef::default()],
+        ..ModPatch::default()
+    };
+    let base = values(&[(index::CUTOFF, 600.0), (index::RESONANCE, 0.0)]);
+    let mut plain = engine_with::<Mono>(RATE, &base);
+    let mut moved = engine_with::<Mono>(RATE, &base);
+    moved.swap_kit(&mut Kit::new(&patch));
+    // The default kit LFO is a 2 Hz triangle: windows of 1/16 s see it move.
+    let plain = render_note(&mut plain, 48, 1.0, 24_000, 0);
+    let moved = render_note(&mut moved, 48, 1.0, 24_000, 0);
+    let (plain, moved) = (
+        brightness_spread(&plain[6_000..], 3_000),
+        brightness_spread(&moved[6_000..], 3_000),
+    );
+    assert!(moved > 2.0 * plain, "{moved} {plain}");
+}
+
+#[test]
+fn the_release_velocity_reaches_the_kit() {
+    use sounder_modkit::{Kit, ModPatch, Route};
+
+    // The release velocity closes the filter after the note end.
+    let patch = ModPatch {
+        routes: vec![Route::new(
+            Source::ReleaseVelocity,
+            index::CUTOFF as u16,
+            -0.5,
+        )],
+        ..ModPatch::default()
+    };
+    let tail = |velocity: f32| {
+        let mut engine = engine_with::<Mono>(RATE, &values(&[(index::CUTOFF, 4_000.0)]));
+        engine.swap_kit(&mut Kit::new(&patch));
+        engine.note_on(48, 1.0);
+        render(&mut engine, 4_800);
+        engine.set_release_velocity(48, velocity);
+        engine.note_off(48);
+        render(&mut engine, 2_400).0
+    };
+    assert_ne!(tail(0.0), tail(1.0));
+}

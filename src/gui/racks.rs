@@ -11,8 +11,10 @@ use sounder_model::{
 };
 
 use super::actions::Action;
+use super::mod_kit::KitView;
 use super::params::{self, MacroSource, ParamTarget};
 use super::{layouts, menus};
+use crate::controller::mods::ModOwner;
 use crate::controller::{ChainChange, Controller, Place};
 use crate::gui::info::Hint;
 
@@ -323,6 +325,11 @@ fn chain_instrument(
                 chain_sample_row(ui, controller, track, chain, instrument, actions);
             }
             macro_row(ui, controller, track, rack, actions);
+            let owner = ModOwner::Chain(track, chain);
+            let kit = controller
+                .mods(owner)
+                .ok()
+                .map(|place| KitView { owner, place });
             params::show_device(
                 ui,
                 controller,
@@ -340,8 +347,12 @@ fn chain_instrument(
                         MacroSource::ChainInstrument(chain),
                     )),
                 },
+                kit.as_ref(),
                 actions,
             );
+            if let Some(kit) = &kit {
+                super::mod_kit::section(ui, kit, actions);
+            }
         });
     });
 }

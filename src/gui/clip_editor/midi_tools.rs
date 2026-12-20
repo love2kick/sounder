@@ -664,7 +664,7 @@ fn hold_step_notes(state: &mut ClipEditorUi, played: &[MidiEvent]) {
                     state.step_chord.push((pitch, velocity));
                 }
             }
-            MidiEvent::NoteOff { pitch } => state.step_held.retain(|p| *p != pitch),
+            MidiEvent::NoteOff { pitch, .. } => state.step_held.retain(|p| *p != pitch),
             MidiEvent::Control { .. } => {}
         }
     }
@@ -724,7 +724,7 @@ mod tests {
             pitch,
             velocity: 90,
         };
-        let off = |pitch| MidiEvent::NoteOff { pitch };
+        let off = MidiEvent::note_off;
         hold_step_notes(&mut state, &[on(60), on(64)]);
         hold_step_notes(&mut state, &[off(60)]);
         assert_eq!(state.step_held, [64], "one key is still down");
