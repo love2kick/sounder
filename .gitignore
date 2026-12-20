@@ -18,3 +18,4 @@ dev_plan.md
 # Autosave files of open projects
 *.autosave
 *.autosave.lock
+/demo/*/*.mp3

@@ -1,7 +1,9 @@
 # Demo sounds: sources and licenses
 
-All files in `audio/` are free to use, change and distribute for any
-purpose. You do not have to give attribution.
+The files from the sample pack and `bass_sounder_120.wav` are free to use,
+change and distribute for any purpose. You do not have to give attribution.
+The synthesized drum samples in the group folders of `audio/drums/` have
+the license of the Sounder repository (see the last section).
 
 ## Files from the Stargate sample pack
 
@@ -64,3 +66,32 @@ machine. They have no audio file.
 
 - Author: the Sounder project. A script made the file from sine waves.
 - License: CC0 1.0 Universal (public domain dedication).
+
+## Synthesized drum samples in `audio/drums/<group>/` and the kits in `kits/`
+
+- Author: the Sounder project. Sounder made each sound: one note of a
+  synth renders alone through the MCP server (`render` with `track`). No
+  sound comes from another sample pack or recording.
+- License: the same license as the Sounder repository.
+- `kits/make_drums.py` makes all files again (start it from the repository
+  folder). It keeps the parameters of each sound.
+- Processing after the render (the script): sum to mono (all kicks, snares,
+  claps and toms, and each sound with almost no stereo), remove the DC
+  (10 Hz high-pass), cut the silence, a short fade-out, true peak at -1 dB,
+  24-bit 48 kHz WAV. `fx/reverse_cymbal.wav` is a crash played backwards.
+
+| Group      | Files                                                                                               | Presets and devices used                                                                                     |
+|------------|-----------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| `kicks/`   | `kick_909`, `kick_808_long`, `kick_808_short`, `kick_gabber`, `kick_hardcore`, `kick_industrial`, `kick_tight`, `kick_boom` | Synth v2 "Kick" and "Fold kick" (pitch envelope, fold warp, Distortion, Crush insert), Overdrive, Saturator, Redux |
+| `snares/`  | `snare_tight`, `snare_fat`, `snare_noise`, `snare_industrial`, `snare_rim`, `snare_808`, `snare_gated` | Synth v2 "Snare" (noise types Pink and Metal, Ring insert, Reverb), Overdrive, Redux                          |
+| `claps/`   | `clap_808`, `clap_tight`, `clap_big`, `clap_dirty`                                                  | Synth v2 "Clap" (four notes 11 ms apart), Overdrive, Redux                                                  |
+| `hats/`    | `hat_closed_tight`, `hat_closed_metal`, `hat_closed_dirty`, `hat_pedal`, `hat_open`, `hat_open_metal`, `hat_open_trash` | Synth v2 "Hi-hat" and "Metal hat", Redux                                                    |
+| `cymbals/` | `ride_metal`, `ride_bell`, `crash_bright`, `crash_dark`, `china`                                    | Synth v2 "Metal hat" and "Hi-hat" (Hyper, Ring insert, Reverb), FM6 "Matrix Bell 8"                          |
+| `toms/`    | `tom_low`, `tom_mid`, `tom_high`, `tom_industrial`                                                  | Synth v2 "Tom" (Metal noise, Crush insert), Overdrive                                                       |
+| `perc/`    | `cowbell`, `shaker`, `clave`, `zap`, `metal_hit`, `noise_burst`, `fm_bell`, `steel_hit`, `laser`    | Synth v2 "Init", "Zap perc", "Metallic hit"; Supernova noise with a Fold insert; FM6 "Tube Bell", "Steel Drum"; Mono "Laser Zap" |
+| `fx/`      | `reverse_cymbal`, `riser_hit`, `impact`, `downer`, `gong`                                           | Synth v2 "Metal hat", "Noise riser", "Kick" (low note, Reverb, Distortion), "Downer"; FM6 "Gong"             |
+
+The kits use these samples on all 16 pads (notes 36 to 51, General MIDI
+drum names; the hats on notes 42, 44 and 46 choke each other):
+`kits/industrial.sounderkit`, `kits/hardcore.sounderkit`,
+`kits/electro.sounderkit` and `kits/acoustic-ish.sounderkit`.
